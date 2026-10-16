@@ -287,46 +287,88 @@ func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id
 	return delivered, found && !delivered && turn == domain.TurnStateQueued, err
 }
 
-// Caller holds key's send lock, which serializes this key's
+// Caller holds every item key's send lock, which serializes the items'
 // settle-send-record span. react.mu is taken only around the shared maps and
 // the persisted payload, so a slow Chat store read or relay never blocks
 // other keys. A queued Chat relay is an attempt, not delivery. Its stable id
 // lets another observation or a restart settle it without a second paste.
-// Only turns that never started retry within the attempt cap.
-func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int) (sendOnceOutcome, error) {
+// Only turns that never started retry within the attempt cap. The relay
+// covers every item still due as one message; its id comes from the first due
+// item, so items sent together (and so sharing an attempt count) settle
+// together.
+func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, prURL string, items []nudgeItem, build func(due []bool) string, maxAttempts int) (sendOnceOutcome, error) {
+	seen := make([]bool, len(items))
+	attempts := make([]int, len(items))
 	m.react.mu.Lock()
-	attempts, seen := m.react.attempts[key], m.react.seen[key]
+	for i, it := range items {
+		seen[i] = m.react.seen[it.key] == it.sig
+		attempts[i] = m.react.attempts[it.key]
+	}
 	m.react.mu.Unlock()
-	if attempts > 0 {
-		delivered, queued, err := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts-1)
+
+	var settled []int
+	// record stores what this pass settled and, after a relay, the attempt it
+	// spent on each sent item, then persists the PR's payload.
+	record := func(sent []bool, delivered bool) error {
+		if len(settled) == 0 && sent == nil {
+			return nil
+		}
+		m.react.mu.Lock()
+		defer m.react.mu.Unlock()
+		for _, i := range settled {
+			m.react.seen[items[i].key] = items[i].sig
+		}
+		for i, it := range items {
+			if sent != nil && sent[i] {
+				m.react.attempts[it.key] = attempts[i] + 1
+				if delivered {
+					m.react.seen[it.key] = it.sig
+				}
+			}
+		}
+		return m.persistPRSignaturesLocked(ctx, prURL)
+	}
+
+	checked := map[int]bool{}
+	for i, it := range items {
+		if seen[i] || attempts[i] == 0 || checked[attempts[i]] {
+			continue
+		}
+		checked[attempts[i]] = true
+		delivered, queued, err := chatReviewFeedbackState(ctx, chat, id, it.key, it.sig, attempts[i]-1)
 		if err != nil || queued {
-			return sendOnceSuppressed, err
+			return sendOnceSuppressed, errors.Join(err, record(nil, false))
 		}
 		if delivered {
-			if seen == sig {
-				return sendOnceAccounted, nil
+			for j := range items {
+				if !seen[j] && attempts[j] == attempts[i] {
+					seen[j] = true
+					settled = append(settled, j)
+				}
 			}
-			m.react.mu.Lock()
-			defer m.react.mu.Unlock()
-			m.react.seen[key] = sig
-			return sendOnceAccounted, m.persistPRSignaturesLocked(ctx, prURL)
 		}
 	}
-	if seen == sig || (maxAttempts > 0 && attempts >= maxAttempts) {
-		return sendOnceAccounted, nil
+	due := make([]bool, len(items))
+	lead := -1
+	for i := range items {
+		if seen[i] || (maxAttempts > 0 && attempts[i] >= maxAttempts) {
+			continue
+		}
+		due[i] = true
+		if lead < 0 {
+			lead = i
+		}
 	}
-	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, reviewFeedbackClientID(key, sig, attempts)), id, msg)
+	if lead < 0 {
+		return sendOnceAccounted, record(nil, false)
+	}
+	leadItem := items[lead]
+	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, reviewFeedbackClientID(leadItem.key, leadItem.sig, attempts[lead])), id, build(due))
 	if outcome != sessionguard.Sent {
-		return sendOnceSuppressed, sendErr
+		return sendOnceSuppressed, errors.Join(sendErr, record(nil, false))
 	}
-	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts)
-	m.react.mu.Lock()
-	m.react.attempts[key] = attempts + 1
-	if delivered && readErr == nil {
-		m.react.seen[key] = sig
-	}
-	persistErr := m.persistPRSignaturesLocked(ctx, prURL)
-	m.react.mu.Unlock()
+	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, leadItem.key, leadItem.sig, attempts[lead])
+	persistErr := record(due, delivered && readErr == nil)
 	if err := errors.Join(sendErr, readErr, persistErr); err != nil {
 		return sendOnceAccounted, err
 	}

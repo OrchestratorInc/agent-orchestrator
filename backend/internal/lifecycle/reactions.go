@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -68,6 +69,26 @@ func (r *reactionState) lockKey(key string) func() {
 	return l.Unlock
 }
 
+// lockKeys takes the send lock of every item's key, in sorted order so two
+// batches sharing keys cannot deadlock, and returns their unlock.
+func (r *reactionState) lockKeys(items []nudgeItem) func() {
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
+		keys = append(keys, it.key)
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	unlocks := make([]func(), 0, len(keys))
+	for _, k := range keys {
+		unlocks = append(unlocks, r.lockKey(k))
+	}
+	return func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}
+}
+
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
 // Keeping the schema explicit (and stable) lets the daemon restart and resume
 // the existing dedup state without re-nudging an agent.
@@ -91,8 +112,23 @@ type pendingNudge struct {
 	// merge-conflict nudge (see ApplyPRObservation) — every other nudge type
 	// keeps the ordinary Nudge gate.
 	urgent bool
-	// threadID is the review thread a review-comment nudge relays; it is
-	// re-checked against the provider right before sending.
+	// items and build, when set, make this one message covering several
+	// independently deduped items (the review-feedback batch). key/sig/msg are
+	// then unused: build receives which items are still due and renders only
+	// those.
+	items []nudgeItem
+	build func(due []bool) string
+	// feedback is the review-feedback batch items and build come from, so the
+	// send-time thread re-check can drop resolved threads from it.
+	feedback *reviewFeedback
+}
+
+// nudgeItem is one reaction-dedup slot: its key and the signature that, once
+// stored, marks it delivered. threadID is the review thread a comment item
+// relays; it is re-checked against the provider right before sending.
+type nudgeItem struct {
+	key      string
+	sig      string
 	threadID string
 }
 
@@ -246,44 +282,45 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 		}
 
-		if hasUnresolvedComments(o.Comments) {
-			comments := unresolvedReviewComments(o.Comments)
-			for _, comment := range comments {
-				if !comment.AutoInjectReview {
+		// Every review-feedback item that is due goes out as ONE message per PR.
+		// A review lands on the SCM atomically (body plus all inline comments),
+		// so one observation already holds the full set; sending each comment as
+		// its own message made a chat worker start a turn on the first comment,
+		// push and request a re-review before it had seen the rest. Dedup stays
+		// per item (see commentNudgeKey), so the batch carries only the items
+		// not yet delivered and each keeps its own attempt budget.
+		feedback := &reviewFeedback{allReviews: reviews}
+		for _, comment := range unresolvedReviewComments(o.Comments) {
+			if !comment.AutoInjectReview {
+				continue
+			}
+			sig := reviewCommentsSignature([]ports.PRCommentObservation{comment})
+			if sig == "" {
+				sig = string(o.Review)
+			}
+			feedback.items = append(feedback.items, nudgeItem{key: commentNudgeKey(o.URL, comment), sig: sig, threadID: comment.ThreadID})
+			feedback.comments = append(feedback.comments, comment)
+		}
+		if o.Review == domain.ReviewChangesRequest {
+			for _, review := range reviews {
+				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview {
 					continue
 				}
-				commentSlice := []ports.PRCommentObservation{comment}
-				msg := formatReviewCommentsMessage(commentSlice)
+				feedback.items = append(feedback.items, nudgeItem{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State)})
+				feedback.reviews = append(feedback.reviews, review)
+			}
+		}
+		if len(feedback.items) > 0 {
+			nudges = append(nudges, pendingNudge{items: feedback.items, feedback: feedback, build: func(due []bool) string {
+				msg := feedback.format(due)
 				if ident != "your PR" {
 					msg = strings.Replace(msg, "your PR", ident, 1)
 				}
 				if o.URL != "" {
 					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 				}
-				sig := reviewCommentsSignature(commentSlice)
-				if sig == "" {
-					sig = string(o.Review)
-				}
-				// Per comment, like the review loop below: a shared key is a
-				// shared signature slot and a shared attempt budget.
-				nudges = append(nudges, pendingNudge{key: commentNudgeKey(o.URL, comment), sig: sig, msg: msg, maxAttempts: reviewMaxNudge, threadID: comment.ThreadID})
-			}
-		}
-
-		if o.Review == domain.ReviewChangesRequest {
-			for _, review := range reviews {
-				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview {
-					continue
-				}
-				msg := formatReviewChangesRequestedMessage(review)
-				if ident != "your PR" {
-					msg = strings.Replace(msg, "your PR", ident, 1)
-				}
-				if o.URL != "" && review.URL == "" {
-					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-				}
-				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge})
-			}
+				return msg
+			}, maxAttempts: reviewMaxNudge})
 		}
 	}
 
@@ -340,7 +377,13 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		return err
 	}
 	for _, n := range nudges {
-		if _, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent); err != nil {
+		var err error
+		if n.build != nil {
+			_, err = m.sendBatchOnce(ctx, id, o.URL, n.items, n.build, n.maxAttempts, n.urgent)
+		} else {
+			_, err = m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -362,11 +405,12 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 }
 
 // dropResolvedThreads re-reads the PR's review threads from the provider when
-// a review-comment nudge is still due, and drops the nudges whose thread was
-// resolved after the poll that stored it. A thread a re-read reported resolved
-// stays dropped until a later re-read reports it unresolved, even if a partial
-// window leaves it out. A failed or timed-out read keeps the stored threads the
-// nudges were built from, minus those already seen resolved.
+// a review-comment item is still due, and drops from the review-feedback batch
+// the comments whose thread was resolved after the poll that stored it. A
+// thread a re-read reported resolved stays dropped until a later re-read
+// reports it unresolved, even if a partial window leaves it out. A failed or
+// timed-out read keeps the stored threads the batch was built from, minus those
+// already seen resolved.
 func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObservation, prURL string, nudges []pendingNudge) ([]pendingNudge, error) {
 	m.mu.Lock()
 	reader := m.reviewThreads
@@ -376,15 +420,20 @@ func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObserva
 	}
 	due := false
 	for _, n := range nudges {
-		if n.threadID == "" {
-			continue
+		for _, it := range n.items {
+			if it.threadID == "" {
+				continue
+			}
+			ok, _, err := m.nudgeDue(ctx, prURL, it.key, it.sig, n.maxAttempts)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				due = true
+				break
+			}
 		}
-		ok, _, err := m.nudgeDue(ctx, prURL, n.key, n.sig, n.maxAttempts)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			due = true
+		if due {
 			break
 		}
 	}
@@ -415,9 +464,14 @@ func (m *Manager) dropResolvedThreads(ctx context.Context, scm *ports.SCMObserva
 	}
 	kept := make([]pendingNudge, 0, len(nudges))
 	for _, n := range nudges {
-		if n.threadID == "" || !resolved[n.threadID] {
-			kept = append(kept, n)
+		if n.feedback != nil {
+			n.feedback.dropThreads(resolved)
+			n.items = n.feedback.items
+			if len(n.items) == 0 {
+				continue
+			}
 		}
+		kept = append(kept, n)
 	}
 	return kept, nil
 }
@@ -931,15 +985,6 @@ func prIdentity(o ports.PRObservation) string {
 	return id
 }
 
-func hasUnresolvedComments(comments []ports.PRCommentObservation) bool {
-	for _, c := range comments {
-		if !c.Resolved {
-			return true
-		}
-	}
-	return false
-}
-
 // failedPRChecks selects the checks the CI nudge sends to the agent. Only real
 // failures qualify. A current cancelled check still makes CI failing and is
 // listed with its link for people (UI-actionable), but it is deliberately not
@@ -1025,73 +1070,203 @@ func reviewCommentsSignature(comments []ports.PRCommentObservation) string {
 	return strings.Join(parts, "\x01")
 }
 
-func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string {
+// reviewFeedback is the review-feedback batch for one PR observation. items
+// holds one dedup slot per comment (in comments order) followed by one per
+// changes-requested review (in reviews order); format renders the due subset.
+type reviewFeedback struct {
+	comments   []ports.PRCommentObservation
+	reviews    []domain.PullRequestReview
+	allReviews []domain.PullRequestReview
+	items      []nudgeItem
+}
+
+// format renders every due item as one message, grouping comments under the
+// review they were submitted with (and that review's body when AO has it), and
+// closes with the PR's total unresolved thread count so the agent fixes the
+// whole set before pushing and asking for another review.
+func (f reviewFeedback) format(due []bool) string {
+	type group struct {
+		review   *domain.PullRequestReview
+		comments []ports.PRCommentObservation
+	}
+	var groups []*group
+	byReview := map[string]*group{}
+	groupFor := func(reviewID string) *group {
+		var review *domain.PullRequestReview
+		if reviewID != "" {
+			if r, ok := findReview(f.allReviews, reviewID); ok {
+				review, reviewID = &r, r.ID
+			}
+		}
+		if g, ok := byReview[reviewID]; ok {
+			return g
+		}
+		g := &group{review: review}
+		byReview[reviewID] = g
+		groups = append(groups, g)
+		return g
+	}
+	reviewCount, commentCount := 0, 0
+	for i, r := range f.reviews {
+		if !due[len(f.comments)+i] {
+			continue
+		}
+		g := groupFor(r.ID)
+		g.review = &f.reviews[i]
+		reviewCount++
+	}
+	for i, c := range f.comments {
+		if !due[i] {
+			continue
+		}
+		g := groupFor(strings.TrimSpace(c.ReviewID))
+		g.comments = append(g.comments, c)
+		commentCount++
+	}
+
 	var msg strings.Builder
+	var parts []string
+	if reviewCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d changes-requested review(s)", reviewCount))
+	}
+	if commentCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d unresolved review comment(s)", commentCount))
+	}
+	fmt.Fprintf(&msg, "The following review feedback is on your PR as of just now, delivered together: %s. You should not need to re-fetch this data unless you need additional context.", strings.Join(parts, " and "))
+	// When the newest due comment was written, not when AO delivered it; the
+	// chat shows this time on the event row.
+	if newest := newestCommentTime(f.dueComments(due)); !newest.IsZero() {
+		fmt.Fprintf(&msg, " Newest comment posted at %s.", providerEventTime(newest))
+	}
+	msg.WriteString("\n")
+	n := 0
+	for _, g := range groups {
+		if g.review != nil {
+			writeReviewHeader(&msg, *g.review)
+		} else if len(groups) > 1 {
+			msg.WriteString("\n---\nOther review comments:\n")
+		}
+		for _, c := range g.comments {
+			n++
+			writeReviewComment(&msg, n, c)
+		}
+	}
+	if threads := countThreads(f.comments); threads > 0 {
+		fmt.Fprintf(&msg, "\n%d unresolved review thread(s) are open on this PR. Address all of them, push once, and resolve each thread (use its thread ID when available); if you request a re-review, request it once, after every thread is handled.", threads)
+	} else {
+		msg.WriteString("\nAddress the requested changes and push once.")
+	}
+	msg.WriteString(" You should not need to re-fetch review data unless you need additional context beyond what is provided here.")
+	return msg.String()
+}
+
+// dropThreads removes the comments on a resolved thread, with their dedup
+// slots, so the batch neither relays them nor counts their threads as open.
+func (f *reviewFeedback) dropThreads(resolved map[string]bool) {
+	if len(resolved) == 0 {
+		return
+	}
+	comments := f.comments[:0]
+	items := make([]nudgeItem, 0, len(f.items))
+	for i, c := range f.comments {
+		if c.ThreadID != "" && resolved[c.ThreadID] {
+			continue
+		}
+		comments = append(comments, c)
+		items = append(items, f.items[i])
+	}
+	f.comments = comments
+	f.items = append(items, f.items[len(f.items)-len(f.reviews):]...)
+}
+
+// dueComments returns the comments whose dedup slot is still due.
+func (f reviewFeedback) dueComments(due []bool) []ports.PRCommentObservation {
+	var out []ports.PRCommentObservation
+	for i, c := range f.comments {
+		if due[i] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func writeReviewHeader(msg *strings.Builder, review domain.PullRequestReview) {
 	author := domain.SanitizeControlChars(review.Author)
 	if strings.TrimSpace(author) == "" {
 		author = "unknown reviewer"
 	}
-	fmt.Fprintf(&msg, "A changes-requested review from @%s is on your PR.", author)
+	fmt.Fprintf(msg, "\n---\nReview from @%s", author)
+	if review.State == domain.ReviewChangesRequest {
+		msg.WriteString(" (changes requested)")
+	}
 	// When the reviewer submitted it, not when AO delivered it: a nudge held
-	// while the session waited on the user can arrive long after. The chat
-	// shows this time on the event row. It ends the first line, which older
-	// chat clients read only for the PR identity, so they still parse the rest.
+	// while the session waited on the user can arrive long after.
 	if !review.SubmittedAt.IsZero() {
-		fmt.Fprintf(&msg, " Submitted at %s.", providerEventTime(review.SubmittedAt))
+		fmt.Fprintf(msg, ", submitted at %s", providerEventTime(review.SubmittedAt))
 	}
-	if body := domain.SanitizeControlChars(review.Body); strings.TrimSpace(body) != "" {
-		fmt.Fprintf(&msg, "\n\nReview body:\n%s", body)
-	}
+	msg.WriteString(":")
 	if review.URL != "" {
-		fmt.Fprintf(&msg, "\n\nReview URL: %s", domain.SanitizeControlChars(review.URL))
+		fmt.Fprintf(msg, "\nReview URL: %s", domain.SanitizeControlChars(review.URL))
 	}
 	if review.ID != "" {
-		fmt.Fprintf(&msg, "\nReview ID: %s", domain.SanitizeControlChars(review.ID))
+		fmt.Fprintf(msg, "\nReview ID: %s", domain.SanitizeControlChars(review.ID))
 	}
-	msg.WriteString("\n\nAddress the requested changes and push. You should not need to re-fetch the review unless you need additional context beyond what Orchestrator has provided here.")
-	return msg.String()
-}
-
-func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
-	if len(comments) == 0 {
-		return "A reviewer left feedback on your PR. Address it and push. Fetch the review details only if you need additional context beyond what Orchestrator has provided here."
-	}
-	var msg strings.Builder
-	fmt.Fprintf(&msg, "The following %d unresolved review comment(s) are on your PR as of just now. You should not need to re-fetch this data unless you need additional context.", len(comments))
-	// When the newest comment was written, not when AO delivered it; the chat
-	// shows this time on the event row. Like the changes-requested nudge, it
-	// ends the first line so older chat clients still parse the message.
-	if newest := newestCommentTime(comments); !newest.IsZero() {
-		fmt.Fprintf(&msg, " Newest comment posted at %s.", providerEventTime(newest))
+	// Review and comment bodies are attacker-influenced (anyone who can review
+	// the PR) and get pasted into the agent's live pane; strip control/escape
+	// chars before formatting them.
+	if body := domain.SanitizeControlChars(review.Body); strings.TrimSpace(body) != "" {
+		fmt.Fprintf(msg, "\nReview body:\n%s", body)
 	}
 	msg.WriteString("\n")
-	for i, c := range comments {
-		location := "(general)"
-		if c.File != "" {
-			location = domain.SanitizeControlChars(c.File)
-			if c.Line > 0 {
-				location = fmt.Sprintf("%s:%d", location, c.Line)
-			}
+}
+
+func writeReviewComment(msg *strings.Builder, n int, c ports.PRCommentObservation) {
+	location := "(general)"
+	if c.File != "" {
+		location = domain.SanitizeControlChars(c.File)
+		if c.Line > 0 {
+			location = fmt.Sprintf("%s:%d", location, c.Line)
 		}
-		author := domain.SanitizeControlChars(c.Author)
-		if strings.TrimSpace(author) == "" {
-			author = "unknown reviewer"
-		}
-		// Comment bodies are attacker-influenced (anyone who can comment on the
-		// PR) and get pasted into the agent's live pane; strip control/escape
-		// chars before formatting them.
-		body := domain.SanitizeControlChars(c.Body)
-		fmt.Fprintf(&msg, "\n%d. %s (@%s):\n%s", i+1, location, author, body)
-		if c.URL != "" {
-			fmt.Fprintf(&msg, "\n   %s", domain.SanitizeControlChars(c.URL))
-		}
-		if c.ThreadID != "" {
-			fmt.Fprintf(&msg, "\n   Thread ID: %s", domain.SanitizeControlChars(c.ThreadID))
-		}
-		msg.WriteString("\n")
 	}
-	msg.WriteString("\nAddress each comment and push fixes. Use the thread ID to resolve each thread directly after pushing when available. You should not need to re-fetch review data unless you need additional context beyond what is provided here.")
-	return msg.String()
+	author := domain.SanitizeControlChars(c.Author)
+	if strings.TrimSpace(author) == "" {
+		author = "unknown reviewer"
+	}
+	fmt.Fprintf(msg, "\n%d. %s (@%s):\n%s", n, location, author, domain.SanitizeControlChars(c.Body))
+	if c.URL != "" {
+		fmt.Fprintf(msg, "\n   %s", domain.SanitizeControlChars(c.URL))
+	}
+	if c.ThreadID != "" {
+		fmt.Fprintf(msg, "\n   Thread ID: %s", domain.SanitizeControlChars(c.ThreadID))
+	}
+	msg.WriteString("\n")
+}
+
+// findReview returns the persisted review a comment was submitted with. A
+// comment carries its parent review's numeric database id while GitHub review
+// rows are keyed by node id, so the review URL's #pullrequestreview-<id>
+// anchor is the join; an exact id match covers providers that use one id.
+func findReview(reviews []domain.PullRequestReview, reviewID string) (domain.PullRequestReview, bool) {
+	for _, r := range reviews {
+		if r.ID == reviewID || strings.HasSuffix(r.URL, "#pullrequestreview-"+reviewID) {
+			return r, true
+		}
+	}
+	return domain.PullRequestReview{}, false
+}
+
+// countThreads counts distinct review threads among comments; a comment
+// without a thread id counts as its own thread.
+func countThreads(comments []ports.PRCommentObservation) int {
+	seen := map[string]bool{}
+	for _, c := range comments {
+		key := strings.TrimSpace(c.ThreadID)
+		if key == "" {
+			key = "comment:" + strings.TrimSpace(c.ID)
+		}
+		seen[key] = true
+	}
+	return len(seen)
 }
 
 func newestCommentTime(comments []ports.PRCommentObservation) time.Time {
@@ -1148,15 +1323,34 @@ const (
 )
 
 func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool) (sendOnceOutcome, error) {
+	return m.sendBatchOnce(ctx, id, prURL, []nudgeItem{{key: key, sig: sig}}, func([]bool) string { return msg }, maxAttempts, urgent)
+}
+
+// anyCommentItem reports whether one of the items is a review comment, the
+// kind a Chat session receives through its stored turns.
+func anyCommentItem(items []nudgeItem) bool {
+	for _, it := range items {
+		if strings.HasPrefix(it.key, "comment:") {
+			return true
+		}
+	}
+	return false
+}
+
+// sendBatchOnce sends one message covering every item that is still due -- not
+// yet stored with its signature and within its attempt budget -- and then
+// records each of those items as sent. build renders the message from the due
+// mask (due[i] reports items[i]); nothing is sent when no item is due.
+func (m *Manager) sendBatchOnce(ctx context.Context, id domain.SessionID, prURL string, items []nudgeItem, build func(due []bool) string, maxAttempts int, urgent bool) (sendOnceOutcome, error) {
 	if m.guard == nil {
 		return sendOnceAccounted, nil
 	}
-	defer m.react.lockKey(key)()
-	due, attempts, err := m.nudgeDue(ctx, prURL, key, sig, maxAttempts)
+	defer m.react.lockKeys(items)()
+	due, anyDue, err := m.batchDue(ctx, prURL, items, maxAttempts)
 	if err != nil {
 		return sendOnceAccounted, err
 	}
-	if chat, ok := m.store.(reviewNoticeChatStore); ok && strings.HasPrefix(key, "comment:") {
+	if chat, ok := m.store.(reviewNoticeChatStore); ok && anyCommentItem(items) {
 		rec, found, err := m.store.GetSession(ctx, id)
 		if err != nil {
 			return sendOnceSuppressed, err
@@ -1164,13 +1358,14 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		if found && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			// A Chat relay queues a turn rather than pasting into a pane, and
 			// it settles a queued attempt before deciding to send. The key
-			// lock held above serializes that span; mu guards only the maps.
-			return m.sendChatReviewFeedback(ctx, chat, id, prURL, key, sig, msg, maxAttempts)
+			// locks held above serialize that span; mu guards only the maps.
+			return m.sendChatReviewFeedback(ctx, chat, id, prURL, items, build, maxAttempts)
 		}
 	}
-	if !due {
+	if !anyDue {
 		return sendOnceAccounted, nil
 	}
+	msg := build(due)
 	// The guard re-reads the session immediately before pasting: the caller's
 	// NeedsInput() entry check ran before this function's dedup/persist I/O, so
 	// a permission hook could have stored blocked (or the session could have
@@ -1210,8 +1405,12 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	// send, then crash mid-call) which would silently lose a real nudge.
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
-	m.react.seen[key] = sig
-	m.react.attempts[key] = attempts + 1
+	for i, it := range items {
+		if due[i] {
+			m.react.seen[it.key] = it.sig
+			m.react.attempts[it.key]++
+		}
+	}
 	if prURL != "" {
 		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 			return sendOnceAccounted, err
@@ -1234,6 +1433,21 @@ func (m *Manager) nudgeDue(ctx context.Context, prURL, key, sig string, maxAttem
 	attempts := m.react.attempts[key]
 	due := m.react.seen[key] != sig && (maxAttempts <= 0 || attempts < maxAttempts)
 	return due, attempts, nil
+}
+
+// batchDue reports which items still owe a send of their signature, within
+// their attempt budget, after loading prURL's persisted dedup state.
+func (m *Manager) batchDue(ctx context.Context, prURL string, items []nudgeItem, maxAttempts int) ([]bool, bool, error) {
+	due := make([]bool, len(items))
+	anyDue := false
+	for i, it := range items {
+		ok, _, err := m.nudgeDue(ctx, prURL, it.key, it.sig, maxAttempts)
+		if err != nil {
+			return nil, false, err
+		}
+		due[i], anyDue = ok, anyDue || ok
+	}
+	return due, anyDue, nil
 }
 
 // loadPRSignaturesLocked merges any previously persisted reaction-dedup state
