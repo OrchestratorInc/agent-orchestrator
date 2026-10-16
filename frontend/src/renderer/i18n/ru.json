@@ -4452,6 +4452,7 @@
 	"chat.startup.status.pending": "Ожидание",
 	"chat.startup.status.running": "Выполняется",
 	"chat.startup.status.done": "Готово",
+	"chat.startup.status.warning": "Готово с предупреждением",
 	"chat.startup.status.failed": "Ошибка",
 	"chat.startup.retry": "Повторить запуск",
 	"chat.startup.retrying": "Повторная попытка",

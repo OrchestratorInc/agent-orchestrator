@@ -4303,6 +4303,7 @@
 	"chat.startup.status.pending": "대기 중",
 	"chat.startup.status.running": "진행 중",
 	"chat.startup.status.done": "완료",
+	"chat.startup.status.warning": "경고와 함께 완료",
 	"chat.startup.status.failed": "실패",
 	"chat.startup.retry": "시작 다시 시도",
 	"chat.startup.retrying": "다시 시도하는 중",

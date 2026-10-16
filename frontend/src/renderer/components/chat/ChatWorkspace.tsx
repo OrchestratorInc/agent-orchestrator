@@ -290,7 +290,7 @@ import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
-import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
+import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, SpawnWarningNotice, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
@@ -3407,6 +3407,10 @@ function ChatWorkspaceContent({
 									) : null}
 									{connectorDock}
 									{goalDock}
+									<SpawnWarningNotice
+										warnings={session?.spawnWarnings}
+										placement={conversationEmpty ? "below" : "above"}
+									/>
 									<McpServerBanner
 										key={draftScopeKey}
 										sessionId={uiSessionId}
@@ -5314,7 +5318,7 @@ export function Timeline({
 		startup &&
 			(startup.failed ||
 				!(turn?.state === "running" && turn.id === openingTurnId &&
-					startup.steps.length > 0 && startup.steps.every((step) => step.status === "done"))),
+					startup.steps.length > 0 && startup.steps.every((step) => step.status === "done" || step.status === "warning"))),
 	);
 	const queued = useMemo(() => {
 		const ids = queuedTurnIds(snapshot);

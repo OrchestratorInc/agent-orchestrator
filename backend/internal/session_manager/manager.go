@@ -434,6 +434,7 @@ type Store interface {
 	DeleteSessionWorktrees(ctx context.Context, id domain.SessionID) error
 	SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error)
 	SetSessionProvisionSteps(ctx context.Context, id domain.SessionID, steps []domain.SessionProvisionStep, now time.Time) error
+	SetSessionSpawnWarnings(ctx context.Context, id domain.SessionID, warnings []string, now time.Time) error
 	SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error)
 	SetSessionTaskBranch(ctx context.Context, id domain.SessionID, expectedBranch, branch string, repoBranches map[string]string, now time.Time) (bool, error)
 	SetSessionBranchNaming(ctx context.Context, id domain.SessionID, naming bool) error
@@ -2096,7 +2097,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project, strings.TrimSpace(cfg.BaseBranch) != "")
+		baseRefs, spawnWarnings := m.refreshDefaultBranchesBestEffort(ctx, project, strings.TrimSpace(cfg.BaseBranch) != "")
+		m.recordSpawnWarnings(ctx, id, spawnWarnings)
+		rec.SpawnWarnings = spawnWarnings
 		m.fetchRequestedBranchBestEffort(ctx, project, cfg.Branch)
 		fetched(nil)
 		created := BeginSpawnStep(ctx, SpawnStepWorktree)
@@ -3111,16 +3114,16 @@ func (m *Manager) fetchRequestedBranchBestEffort(ctx context.Context, project do
 	}
 }
 
-func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord, explicitBaseOverride bool) map[string]string {
+func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord, explicitBaseOverride bool) (map[string]string, []string) {
 	if project.Kind.WithDefault() == domain.ProjectKindScratch {
-		return nil
+		return nil, nil
 	}
 	if strings.TrimSpace(project.Path) == "" {
-		return nil
+		return nil, nil
 	}
 	refresher, ok := m.workspace.(ports.WorkspaceDefaultBranchRefresher)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	baseRefs := make(map[string]string)
 	targets := []defaultBranchRefreshTarget{{
@@ -3182,6 +3185,10 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 		}
 	}
 
+	if project.Config.DisableFetchBeforeSpawn {
+		return baseRefs, nil
+	}
+	var warnings []string
 	for _, target := range targets {
 		if target.resolved.BaseRef == "" {
 			continue
@@ -3207,11 +3214,26 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 		}
 		if err := refresher.FetchDefaultBranch(fetchCtx, target.repoPath, target.resolved); err != nil {
 			m.logDefaultBranchFetchFailure(project.ID, target, err)
+			warnings = append(warnings, staleBaseWarning(target.resolved, target.repoPath))
 			continue
 		}
 		m.recordDefaultBranchFresh(target.repoPath, target.resolved.BaseRef)
 	}
-	return baseRefs
+	return baseRefs, warnings
+}
+
+func staleBaseWarning(target ports.WorkspaceDefaultBranch, repoPath string) string {
+	return fmt.Sprintf("Could not fetch %s/%s for %s before spawning, so the worktree may start from a stale local base.",
+		target.Remote, target.Branch, filepath.Base(repoPath))
+}
+
+func (m *Manager) recordSpawnWarnings(ctx context.Context, id domain.SessionID, warnings []string) {
+	if len(warnings) == 0 {
+		return
+	}
+	if err := m.store.SetSessionSpawnWarnings(ctx, id, warnings, m.clock()); err != nil {
+		m.logger.Warn("spawn: record spawn warnings", "sessionID", id, "error", err)
+	}
 }
 
 // fetchDefaultBranchInBackground refreshes a base off the spawn's path. It has

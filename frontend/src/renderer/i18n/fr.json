@@ -4428,6 +4428,7 @@
 	"chat.startup.status.pending": "En attente",
 	"chat.startup.status.running": "En cours",
 	"chat.startup.status.done": "Terminé",
+	"chat.startup.status.warning": "Terminé avec un avertissement",
 	"chat.startup.status.failed": "Échec",
 	"chat.startup.retry": "Relancer le démarrage",
 	"chat.startup.retrying": "Nouvelle tentative",

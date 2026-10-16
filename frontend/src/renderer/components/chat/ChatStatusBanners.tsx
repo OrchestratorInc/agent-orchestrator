@@ -200,6 +200,29 @@ function rememberMcpNotice(sessionId: string): void {
 	}
 }
 
+export const SpawnWarningNotice = memo(function SpawnWarningNotice({
+	warnings,
+	placement = "above",
+}: {
+	warnings?: string[];
+	/** Relative to the composer, which the parent wraps in a positioned box. */
+	placement?: "above" | "below";
+}) {
+	if (!warnings?.length) return null;
+	return (
+		<div
+			role="status"
+			data-testid="spawn-warning-notice"
+			className={cn(
+				"pointer-events-none absolute left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground",
+				placement === "below" ? "top-full mt-1.5" : "bottom-full mb-1.5",
+			)}
+		>
+			{warnings.join(" ")}
+		</div>
+	);
+});
+
 /**
  * A brief, once-per-session note that some tool servers did not start.
  *

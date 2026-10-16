@@ -10489,6 +10489,7 @@ export interface components {
             roleAgent?: string;
             /** @enum {string} */
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
+            spawnWarnings?: string[];
             staleBinary?: components["schemas"]["SessionStaleBinary"];
             /** @enum {string} */
             status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "idle" | "terminated" | "no_signal";
@@ -12498,6 +12499,7 @@ export interface components {
             containerReap?: components["schemas"]["ContainerReapConfig"];
             defaultBranch?: string;
             digest?: components["schemas"]["DomainDigestConfig"];
+            disableFetchBeforeSpawn?: boolean;
             doneReports?: string;
             env?: {
                 [key: string]: string;
@@ -13276,6 +13278,7 @@ export interface components {
             reviewerHarness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
             /** @enum {string} */
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
+            spawnWarnings?: string[];
             staleBinary?: components["schemas"]["SessionStaleBinary"];
             /** @enum {string} */
             status: "working" | "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged" | "needs_input" | "exited" | "idle" | "terminated" | "no_signal";
@@ -13679,7 +13682,7 @@ export interface components {
             /** Format: date-time */
             startedAt?: null | string;
             /** @enum {string} */
-            status: "pending" | "running" | "done";
+            status: "pending" | "running" | "done" | "warning";
         };
         SessionResponse: {
             session: components["schemas"]["ControllersSessionView"];

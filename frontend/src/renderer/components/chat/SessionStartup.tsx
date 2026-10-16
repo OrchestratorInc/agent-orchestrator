@@ -88,7 +88,7 @@ export function SessionStartup({
 										"min-w-0 truncate",
 										status === "pending" && "text-passive",
 										status === "running" && "text-foreground",
-										status === "done" && "text-muted-foreground",
+										(status === "done" || status === "warning") && "text-muted-foreground",
 										status === "failed" && "text-destructive",
 									)}
 								>

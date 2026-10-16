@@ -4281,6 +4281,7 @@
 	"chat.startup.status.pending": "Bekliyor",
 	"chat.startup.status.running": "Devam ediyor",
 	"chat.startup.status.done": "Tamamlandı",
+	"chat.startup.status.warning": "Uyarıyla tamamlandı",
 	"chat.startup.status.failed": "Başarısız",
 	"chat.startup.retry": "Başlatmayı yeniden dene",
 	"chat.startup.retrying": "Yeniden deneniyor",
