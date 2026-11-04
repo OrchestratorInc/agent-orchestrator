@@ -185,7 +185,7 @@ func TestPersistentACPReconnectSendsRestoredSettingsOnTheNextTurn(t *testing.T) 
 	if err := conv.ActivateLiveReconnect(ctx, ""); err != nil {
 		t.Fatalf("ActivateLiveReconnect: %v", err)
 	}
-	if err := conv.applyTurnSettings(ctx, settings); err != nil {
+	if err := conv.applyTurnSettings(ctx, settings, false); err != nil {
 		t.Fatalf("first turn settings: %v", err)
 	}
 	agent.mu.Lock()
@@ -194,7 +194,7 @@ func TestPersistentACPReconnectSendsRestoredSettingsOnTheNextTurn(t *testing.T) 
 	if calls != 2 || model != "opus" || effort != "high" {
 		t.Fatalf("first turn after reconnect sent %d settings (model %q, effort %q), want model opus and effort high sent", calls, model, effort)
 	}
-	if err := conv.applyTurnSettings(ctx, settings); err != nil {
+	if err := conv.applyTurnSettings(ctx, settings, false); err != nil {
 		t.Fatalf("second turn settings: %v", err)
 	}
 	agent.mu.Lock()
@@ -302,13 +302,13 @@ func TestPersistentACPReconnectRevertsARejectedRestoredSetting(t *testing.T) {
 		t.Fatalf("ActivateLiveReconnect: %v", err)
 	}
 	settings := ports.ChatTurnSettings{Model: "opus"}
-	if err := conv.applyTurnSettings(ctx, settings); err != nil {
+	if err := conv.applyTurnSettings(ctx, settings, false); err != nil {
 		t.Fatalf("first turn settings: %v", err)
 	}
 	if current := conv.configOptionCurrent("model"); current != "default" {
 		t.Fatalf("model current after rejection = %q, want the snapshot's default", current)
 	}
-	if err := conv.applyTurnSettings(ctx, settings); err != nil {
+	if err := conv.applyTurnSettings(ctx, settings, false); err != nil {
 		t.Fatalf("second turn settings: %v", err)
 	}
 	agent.mu.Lock()
