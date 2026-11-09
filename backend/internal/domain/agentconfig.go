@@ -183,9 +183,10 @@ func PortablePermissionMode(harness AgentHarness, mode PermissionMode) Permissio
 // refused when it is set (CLI/API) rather than silently dropped at spawn.
 func (c AgentConfig) Validate() error {
 	switch c.Mode {
-	case "", "low", "medium", "high", "ultra":
+	case "", "low", "medium", "high", "ultra",
+		"plan", "build", "edit", "yolo", "guarded":
 	default:
-		return errors.Errorf("invalid mode %q: want one of low, medium, high, ultra", c.Mode)
+		return errors.Errorf("invalid mode %q: want one of low, medium, high, ultra, plan, build, edit, yolo, guarded", c.Mode)
 	}
 	if c.Permissions.Valid() {
 		return nil
