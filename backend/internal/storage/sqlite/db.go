@@ -2454,7 +2454,8 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	needsOpenInterpreter := !strings.Contains(schema, "'open-interpreter'")
 	needsTau := !strings.Contains(schema, "'tau'")
 	needsMastraCode := !strings.Contains(schema, "'mastra-code'")
-	if !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau {
+	needsZCode := !strings.Contains(schema, "'zcode'")
+	if !needsMastraCode && !needsNativeAssistant && !needsMemcode && !needsStakpak && !needsMuse && !needsKimchi && !needsPrimeAgent && !needsOMP && !needsGemini && !needsUnreal && !needsCodewhale && !needsMiMo && !needsDeepSeek && !needsOpenHands && !needsCommandCode && !needsDockerAgent && !needsFX && !needsOpenCodeV2 && !needsMiniMaxCode && !needsOpenInterpreter && !needsTau && !needsZCode {
 		return nil
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = ON`); err != nil {
@@ -2468,6 +2469,14 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 			return errors.Errorf("schema repair: normalize Hermes constraint: %w", err)
 		}
 		needsNativeAssistant = true
+	}
+	if !needsZCode {
+		// ZCode's migration runs before Stakpak's, so remove it the same way
+		// before the exact repairs and append it again in migration order.
+		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''zcode'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
+			return errors.Errorf("schema repair: normalize ZCode constraint: %w", err)
+		}
+		needsZCode = true
 	}
 	if !needsStakpak {
 		// Stakpak's migration also inserts it before 'fake', so remove it the
@@ -2644,6 +2653,9 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	if needsMemcode {
 		repairs = append(repairs, replacement{"'fake'))", "'memcode', 'fake'))"})
 	}
+	if needsZCode {
+		repairs = append(repairs, replacement{"'fake'))", "'zcode', 'fake'))"})
+	}
 	if needsStakpak {
 		repairs = append(repairs, replacement{"'fake'))", "'stakpak', 'fake'))"})
 	}
@@ -2742,6 +2754,9 @@ WHERE type = 'table' AND name = 'sessions'`,
 	}
 	if !strings.Contains(schema, "'mastra-code'") {
 		return errors.Errorf("schema repair: sessions harness constraint is missing Mastra Code")
+	}
+	if !strings.Contains(schema, "'zcode'") {
+		return fmt.Errorf("schema repair: sessions harness constraint is missing zcode and did not match known pre-ZCode schema")
 	}
 	return nil
 }
