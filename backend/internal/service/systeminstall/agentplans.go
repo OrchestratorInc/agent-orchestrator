@@ -62,6 +62,7 @@ var agentDocumentationURLs = map[Target]string{
 	TargetStakpak:         "https://github.com/stakpak/agent#installation",
 	TargetOpenInterpreter: "https://www.openinterpreter.com/docs/terminal/install",
 	TargetTau:             "https://github.com/huggingface/tau",
+	TargetZCode:           "https://github.com/zai-org/ZCode",
 }
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
@@ -342,6 +343,10 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		} else {
 			plans = []Plan{{Target: target, Method: "manual", Unsupported: true, Reason: "Download stakpak-windows-x86_64.zip from the official GitHub release and put stakpak.exe on PATH", DocsURL: agentDocumentationURLs[target]}}
 		}
+	case TargetZCode:
+		// The official CLI ships as the @zcode/cli npm package; the binary the
+		// adapter resolves is `zcode` from that install (docs/harnesses/zcode.md).
+		plans = []Plan{s.planNPM(target, "@zcode/cli")}
 	default:
 		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: "unknown install target"}}
 	}
