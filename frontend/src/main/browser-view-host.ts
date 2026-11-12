@@ -70,7 +70,10 @@ import {
   DEFAULT_ENTRY_READY_TIMEOUT_MS,
   DEFAULT_NATIVE_DEVTOOLS_PLACEMENT,
   MAX_BROWSER_SIGNAL_BYTES,
+  HIDDEN_DISCARD_IDLE_MS,
+  HIDDEN_DISCARD_RECHECK_MS,
   MAX_BROWSER_SIGNALS,
+  MAX_HIDDEN_LIVE_TABS,
   OFFSCREEN_BOUNDS,
   POPUP_TARGET_SYNC_TIMEOUT_MS,
   PROFILE_SWITCH_SETTLE_MS,
@@ -85,6 +88,7 @@ import {
   type BrowserDevToolsState,
   type BrowserElectronSession,
   type BrowserEntry,
+  type BrowserHiddenTabsEvent,
   type BrowserFindInput,
   type BrowserFindState,
   type BrowserFindStopInput,
@@ -103,6 +107,7 @@ import {
   type BrowserViewLike,
   type BrowserWebContents,
   type InternalBrowserDevToolsOperation,
+  type SavedBrowserTab,
   type TabDriver,
   type TabNavCommand,
 } from "./browser-host/types";
@@ -173,6 +178,7 @@ export type {
   BrowserFindInput,
   BrowserFindState,
   BrowserFindStopInput,
+  BrowserHiddenTabsEvent,
   BrowserNavState,
   BrowserRect,
   BrowserRuntimeState,
@@ -437,6 +443,7 @@ export function createBrowserViewHost(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    session.lastUsedAt = Date.now();
     // A person's request on the command's tab that never started (back with
     // no history) must not claim the agent's next load there. A person's
     // navigation already under way, or on another tab, keeps its owner.
@@ -956,6 +963,7 @@ export function createBrowserViewHost(
     // panel is hidden), and a page that starts playing audio must keep going.
     view.webContents.on("audio-state-changed", () => syncBackgroundThrottling(session));
     syncBackgroundThrottling(session);
+    scheduleHiddenTabCap();
     return entry;
   };
 
@@ -973,6 +981,7 @@ export function createBrowserViewHost(
       session = {
         sessionId,
         viewId,
+        lastUsedAt: Date.now(),
         hostId,
         profileId,
         // Temporary workers still use a persist: partition: Electron's built-in
@@ -1097,11 +1106,13 @@ export function createBrowserViewHost(
     operation: () => Promise<T>,
   ): Promise<T> => {
     session.browserOperations += 1;
+    session.lastUsedAt = Date.now();
     syncBackgroundThrottling(session);
     try {
       return await operation();
     } finally {
       session.browserOperations = Math.max(0, session.browserOperations - 1);
+      session.lastUsedAt = Date.now();
       syncBackgroundThrottling(session);
       wakeIfIdle(session);
     }
@@ -1968,6 +1979,7 @@ export function createBrowserViewHost(
     url?: string,
     preview = false,
   ): Promise<BrowserTabsState> => {
+    if (session.discarded || session.restoring) await restoreSession(session);
     if (!options.agentBrowserRuntime) {
       await openTab(session, url, true, "opened", false, preview);
       return listTabs(session);
@@ -2053,6 +2065,7 @@ export function createBrowserViewHost(
     session: BrowserSessionEntry,
     tabId: string,
   ): Promise<BrowserTabsState> => {
+    if (session.discarded || session.restoring) await restoreSession(session);
     if (!session.tabs.has(tabId)) return listTabs(session);
     const entry = session.tabs.get(tabId)!;
     const wasActive = session.activeTabId === tabId;
@@ -2563,10 +2576,12 @@ export function createBrowserViewHost(
     session.zoomFactor = effectiveZoomFactor;
     if (!visible) {
       session.bounds = OFFSCREEN_BOUNDS;
+      if (session.visible) session.lastUsedAt = Date.now();
       session.visible = false;
       if (!session.profileSwitching && session.tabs.size > 0)
         applySessionBounds(session, activeEntry(session));
       syncBackgroundThrottling(session);
+      scheduleHiddenTabCap();
       // Hiding the native surface (blank tab, transient measure) must not drop
       // the browser shortcut target — the panel chrome is still the context.
       forgetNativeFocus(viewId);
@@ -2591,6 +2606,9 @@ export function createBrowserViewHost(
         height: session.bounds.height,
       };
     }
+    session.lastUsedAt = Date.now();
+    if (session.discarded && !session.profileSwitching)
+      void restoreSession(session).catch(() => undefined);
     // A profile replacement may temporarily have no active tab. Keep accepting
     // renderer geometry during that interval; rebuilt tabs receive the latest
     // bounds instead of a stale pre-switch viewport.
@@ -2615,6 +2633,7 @@ export function createBrowserViewHost(
         "Browser target is unavailable",
       );
     assertProfileStable(session);
+    if (session.discarded || session.restoring) await restoreSession(session);
     return withBrowserOperation(session, async () => {
       // What the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's tab: its next command acts there.
@@ -2705,6 +2724,7 @@ export function createBrowserViewHost(
         "Browser target is unavailable",
       );
     assertProfileStable(session);
+    if (session.discarded || session.restoring) await restoreSession(session);
     session.livePreviewPending = false;
     return withBrowserOperation(session, async () => {
       if (!session.tabs.size) return emptyNavState(viewId);
@@ -2883,11 +2903,6 @@ export function createBrowserViewHost(
     entry.view.webContents.close?.();
   };
 
-  // agentTab and viewer: an agent tab's binding and, until it is first shown,
-  // its viewer (BrowserEntry). They are kept as is: its address says nothing
-  // while its host is away.
-  type SavedBrowserTab = { tabId: string; url?: string; agentTab?: string; viewer?: string };
-
   const disposeSessionTabs = (session: BrowserSessionEntry): void => {
     for (const entry of session.tabs.values()) {
       tabsByWebContentsId.delete(entry.view.webContents.id);
@@ -2913,6 +2928,7 @@ export function createBrowserViewHost(
           agentTab,
           viewer,
           ...(isAllowedBrowserURL(url, options.rendererOrigin) ? { url } : {}),
+          ...(entry.view.webContents.isAudioMuted() ? { muted: true } : {}),
         };
       } catch {
         return { tabId, agentTab, viewer };
@@ -2925,6 +2941,8 @@ export function createBrowserViewHost(
     activeTabId: string,
     nextTabNumber: number,
     assertCurrentSession: () => void,
+    // Load the active tab's page before the others.
+    activeFirst = false,
   ): Promise<void> => {
     assertCurrentSession();
     session.activeTabId = "";
@@ -2945,6 +2963,7 @@ export function createBrowserViewHost(
       // An agent tab stays one, bound to the same page.
       entry.agentTab = saved.agentTab;
       entry.viewer = saved.viewer;
+      if (saved.muted) entry.view.webContents.setAudioMuted(true);
     }
     session.nextTabNumber = Math.max(nextTabNumber, highestTabNumber + 1);
     // Activate before reloading: pages can take seconds to load in the new
@@ -2954,7 +2973,10 @@ export function createBrowserViewHost(
       ? activeTabId
       : tabs[0]!.tabId;
     activateTab(session, nextActiveTabId, false);
-    for (const saved of tabs) {
+    const loadOrder = activeFirst
+      ? [...tabs].sort((a, b) => Number(b.tabId === nextActiveTabId) - Number(a.tabId === nextActiveTabId))
+      : tabs;
+    for (const saved of loadOrder) {
       if (!saved.url) continue;
       const entry = session.tabs.get(saved.tabId);
       if (!entry) continue;
@@ -2980,6 +3002,181 @@ export function createBrowserViewHost(
     // as active. Preserve that distinction so the next agent command selects
     // the right target.
     session.nativeActiveTabId = tabs.find((tab) => tab.agentTab === undefined)?.tabId;
+  };
+
+  // Whether a hidden session's views may be closed to free memory.
+  const canDiscard = (session: BrowserSessionEntry, now: number): boolean =>
+    !session.discarded &&
+    // A remote host's session: this daemon cannot say whether its agent works.
+    !session.hostId &&
+    session.tabs.size > 0 &&
+    !session.visible &&
+    !session.live &&
+    !session.devtools &&
+    !session.profileSwitching &&
+    !session.profileReplacing &&
+    isBrowserIdle(session) &&
+    now - session.lastUsedAt >= HIDDEN_DISCARD_IDLE_MS &&
+    [...session.tabs.values()].every(
+      (tab) =>
+        // An agent tab's viewer is how a remote agent's pages reach the panel.
+        tab.agentTab === undefined &&
+        !tab.networkCapture &&
+        !tab.annotationEnabled &&
+        ![...tab.annotationSessions.values()].some(
+          ({ session: saved }) =>
+            saved.annotations.length > 0 || saved.screenshots.length > 0 || saved.draft,
+        ) &&
+        !tab.pendingNavigation &&
+        !tab.view.webContents.isLoading() &&
+        tab.view.webContents.isCurrentlyAudible?.() !== true,
+    );
+
+  // Closes a hidden session's views and keeps what restoreSession needs. Runs
+  // on the session's native queue: a command in flight finishes first, and
+  // the next one waits for agent-browser to close.
+  const discardSession = (session: BrowserSessionEntry): Promise<boolean> =>
+    queueNativeOperation(session, async () => {
+      if (entries.get(session.viewId) !== session || !canDiscard(session, Date.now()))
+        return false;
+      const active = session.tabs.get(session.activeTabId);
+      options.onHiddenTabs?.({
+        kind: "discarded",
+        sessionId: session.sessionId,
+        tabs: session.tabs.size,
+        osProcessIds: [
+          ...new Set(
+            [...session.tabs.values()].flatMap(
+              (tab) => tab.view.webContents.getOSProcessId?.() ?? [],
+            ),
+          ),
+        ],
+        panelShown: session.lastVisibleSize !== undefined,
+      });
+      session.discarded = {
+        tabs: savedTabsForSession(session),
+        activeTabId: session.activeTabId,
+        nextTabNumber: session.nextTabNumber,
+        tabsState: listTabs(session),
+        navState: active ? readNavState(active) : emptyNavState(session.viewId),
+      };
+      // As in a profile switch: a closing view must not report its tab closed.
+      session.profileReplacing = true;
+      try {
+        unregisterBrowserSignalWatcher(session);
+        disposeSessionTabs(session);
+      } finally {
+        session.profileReplacing = false;
+      }
+      forgetNativeFocus(session.viewId);
+      await options.agentBrowserRuntime?.closeSession(session.sessionId);
+      return true;
+    });
+
+  // Rebuilds a discarded session's tabs. The tabs exist again when this
+  // returns; the promise settles once their pages have loaded.
+  const restoreSession = (session: BrowserSessionEntry): Promise<void> => {
+    const saved = session.discarded;
+    if (!saved) return session.restoring ?? Promise.resolve();
+    session.discarded = undefined;
+    session.lastUsedAt = Date.now();
+    // A browser operation, so the rebuilt pages load unthrottled although the
+    // session is hidden and has no command running yet.
+    const restoring = withBrowserOperation(session, () =>
+      rebuildSessionTabs(
+        session,
+        saved.tabs,
+        saved.activeTabId,
+        saved.nextTabNumber,
+        () => {
+          if (entries.get(session.viewId) !== session)
+            throw browserError(
+              "BROWSER_TARGET_UNAVAILABLE",
+              "Browser target is no longer available",
+            );
+        },
+        true,
+      ),
+    )
+      .then(() => {
+        registerBrowserSignalWatcher(session);
+        pushTabsState(options, session);
+        if (session.tabs.size) pushNavState(options, activeEntry(session));
+        options.onHiddenTabs?.({
+          kind: "restored",
+          sessionId: session.sessionId,
+          tabs: session.tabs.size,
+          osProcessIds: [],
+          panelShown: session.lastVisibleSize !== undefined,
+        });
+      })
+      .catch((error: unknown) => {
+        // No view could be made: keep the tabs for the next attempt.
+        if (entries.get(session.viewId) === session && session.tabs.size === 0)
+          session.discarded = saved;
+        throw error;
+      })
+      .finally(() => {
+        if (session.restoring === restoring) session.restoring = undefined;
+      });
+    session.restoring = restoring;
+    return restoring;
+  };
+
+  let hiddenTabCapTimer: ReturnType<typeof setTimeout> | undefined;
+  let enforcingHiddenTabCap = false;
+  const hiddenLiveSessions = (): BrowserSessionEntry[] =>
+    [...entries.values()].filter((session) => !session.visible && session.tabs.size > 0);
+  const overHiddenTabCap = (sessions: BrowserSessionEntry[]): boolean =>
+    sessions.reduce((count, session) => count + session.tabs.size, 0) > MAX_HIDDEN_LIVE_TABS;
+
+  // While the cap is exceeded, one timer waits for the next hidden session to
+  // reach its idle time. recheck: nothing could be closed just now.
+  function scheduleHiddenTabCap(recheck = false): void {
+    if (!options.isAgentWorking || hiddenTabCapTimer !== undefined || disposePromise) return;
+    const hidden = hiddenLiveSessions();
+    if (!overHiddenTabCap(hidden)) return;
+    const now = Date.now();
+    const waits = hidden.map((session) => session.lastUsedAt + HIDDEN_DISCARD_IDLE_MS - now);
+    // A session already past its idle time can go now, unless it was just
+    // found held: then wait for the next session's time, or look again later.
+    const overdue = waits.some((wait) => wait <= 0);
+    const delay =
+      overdue && !recheck
+        ? 0
+        : Math.min(...waits.filter((wait) => wait > 0), ...(overdue ? [HIDDEN_DISCARD_RECHECK_MS] : []));
+    hiddenTabCapTimer = setTimeout(() => {
+      hiddenTabCapTimer = undefined;
+      void enforceHiddenTabCap();
+    }, delay);
+    hiddenTabCapTimer.unref?.();
+  }
+
+  // Closes the least recently used hidden sessions until the cap holds or no
+  // session may go.
+  const enforceHiddenTabCap = async (): Promise<void> => {
+    const isAgentWorking = options.isAgentWorking;
+    if (!isAgentWorking || enforcingHiddenTabCap) return;
+    enforcingHiddenTabCap = true;
+    // Sessions that stay in this pass: a working agent, or a change since the check.
+    const kept = new Set<BrowserSessionEntry>();
+    try {
+      while (!disposePromise) {
+        const hidden = hiddenLiveSessions();
+        if (!overHiddenTabCap(hidden)) return;
+        const now = Date.now();
+        const [candidate] = hidden
+          .filter((session) => !kept.has(session) && canDiscard(session, now))
+          .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+        if (!candidate) return;
+        const working = await isAgentWorking(candidate.sessionId).catch(() => true);
+        if (working || !(await discardSession(candidate).catch(() => false)))
+          kept.add(candidate);
+      }
+    } finally {
+      enforcingHiddenTabCap = false;
+      scheduleHiddenTabCap(true);
+    }
   };
 
   const switchProfile = async (
@@ -3056,6 +3253,9 @@ export function createBrowserViewHost(
       }
     };
     try {
+      // A discarded session's tabs come back first: the switch below saves
+      // and rebuilds whatever tabs the session has.
+      if (session.discarded || session.restoring) await restoreSession(session);
       // A confirmed human switch outranks in-flight browser work. Setting
       // profileSwitching above already refuses new agent commands; let the ones
       // in flight finish. Page loads can stay pending for as long as a slow page
@@ -3188,9 +3388,9 @@ export function createBrowserViewHost(
     const session = entries.get(viewId);
     if (!session) return null;
     return {
-      hasNavigated: [...session.tabs.values()].some(
-        (entry) => !isBlankBrowserEntry(entry),
-      ),
+      hasNavigated:
+        [...session.tabs.values()].some((entry) => !isBlankBrowserEntry(entry)) ||
+        Boolean(session.discarded?.tabs.some((tab) => tab.url)),
       // Renderer page loads do not block: switchProfile stops them itself.
       agentActive: session.agentBrowserCommands > 0 || session.profileSwitching,
     };
@@ -3497,6 +3697,7 @@ export function createBrowserViewHost(
     pushFindState,
     focusLocation,
     activateTab,
+    restoreSession,
     closeUserTab,
     setLastUsedViewId: (viewId) => {
       lastUsedViewId = viewId;
@@ -3631,6 +3832,7 @@ export function createBrowserViewHost(
 		if (!Number.isSafeInteger(streamId) || streamId <= 0) throw browserError("INVALID_ARGUMENT", "streamId is invalid");
 		const disconnects = liveDisconnects;
 		const session = await ensureSessionReady(sessionId);
+		if (session.discarded || session.restoring) await restoreSession(session);
 		if (liveDisconnects !== disconnects) {
 			throw browserError("BROWSER_STREAM_DISCONNECTED", "The live link disconnected before the stream started");
 		}
@@ -3834,11 +4036,14 @@ export function createBrowserViewHost(
       devtoolsAction,
       captureScreenshotFallback,
       syncBackgroundThrottling,
+      restoreSession,
     }),
     dispose: () => {
       if (disposePromise) return disposePromise;
       disposePromise = (async () => {
         ipcDisposers.splice(0).forEach((dispose) => dispose());
+        if (hiddenTabCapTimer !== undefined) clearTimeout(hiddenTabCapTimer);
+        hiddenTabCapTimer = undefined;
         options.browserDownloadManager?.dispose();
         for (const viewId of [...entries.keys()]) {
           destroy(viewId);

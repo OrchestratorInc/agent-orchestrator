@@ -126,6 +126,7 @@ export type AgentCommandContext = {
     signal?: AbortSignal,
   ) => Promise<NativeImage>;
   syncBackgroundThrottling: (session: BrowserSessionEntry) => void;
+  restoreSession: (session: BrowserSessionEntry) => Promise<void>;
 };
 
 export function createAgentCommandExecutor(ctx: AgentCommandContext) {
@@ -147,6 +148,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     devtoolsAction,
     captureScreenshotFallback,
     syncBackgroundThrottling,
+    restoreSession,
   } = ctx;
 
   return async (
@@ -180,6 +182,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       "Browser profile switching is in progress",
     );
   }
+  if (session.discarded || session.restoring) await restoreSession(session);
   if (session.hostId) await options.routeBrowserPartition?.(session.profilePartition, session.hostId);
   let rawArgv: string[] | undefined;
   if (action === "__raw-args") {

@@ -254,6 +254,7 @@ export type BrowserWebContents = Pick<
   isFocused?: () => boolean;
   setBackgroundThrottling?: (allowed: boolean) => void;
   isCurrentlyAudible?: () => boolean;
+  getOSProcessId?: () => number;
   session?: Pick<
     Session,
     | "on"
@@ -395,6 +396,21 @@ export type BrowserViewHostOptions = {
   // Test hook: how long the agent's queue stays idle before its tab stops
   // drawing out of sight. See releaseIdleAgentTabs.
   agentIdleReleaseMs?: number;
+  // Whether the session's agent is working. Such a session keeps its hidden
+  // tabs. Without this, or when it fails, no hidden tab is ever closed.
+  isAgentWorking?: (sessionId: string) => Promise<boolean>;
+  // A hidden session's tabs were closed to free memory, or rebuilt.
+  onHiddenTabs?: (event: BrowserHiddenTabsEvent) => void;
+};
+
+export type BrowserHiddenTabsEvent = {
+  kind: "discarded" | "restored";
+  sessionId: string;
+  tabs: number;
+  // Renderer processes of the closed tabs. Empty for "restored".
+  osProcessIds: number[];
+  // Whether the session's panel was ever on screen.
+  panelShown: boolean;
 };
 
 export type BrowserViewHost = {
@@ -563,9 +579,26 @@ export type BrowserEntry = {
   faviconRequestToken?: number;
 };
 
+// agentTab and viewer: an agent tab's binding and, until it is first shown,
+// its viewer (BrowserEntry). They are kept as is: its address says nothing
+// while its host is away.
+export type SavedBrowserTab = { tabId: string; url?: string; agentTab?: string; viewer?: string; muted?: boolean };
+
 export type BrowserSessionEntry = {
   sessionId: string;
   viewId: string;
+  // When the person or the agent last used this browser.
+  lastUsedAt: number;
+  // Set while the session's views are closed to free memory (discardSession):
+  // what restoreSession rebuilds, and what the panel shows until then.
+  discarded?: {
+    tabs: SavedBrowserTab[];
+    activeTabId: string;
+    nextTabNumber: number;
+    tabsState: BrowserTabsState & { untrustedExternalContent: true };
+    navState: BrowserNavState;
+  };
+  restoring?: Promise<void>;
   hostId?: string;
   previewTabId?: string;
   profileId: BrowserProfileId | null;
@@ -738,6 +771,16 @@ export const MAX_EXTERNAL_TEXT_BYTES = 1 << 20;
 // dispatched an action. It must never inherit agent-browser's 60 second command
 // timeout and hold every later command behind the per-session queue.
 export const POPUP_TARGET_SYNC_TIMEOUT_MS = 5_000;
+// Tabs kept live in sessions whose panel is not on screen. Past this, the
+// least recently used hidden session's tabs are closed (discardSession) and
+// rebuilt from their URLs on next use.
+export const MAX_HIDDEN_LIVE_TABS = 3;
+// A hidden session keeps its tabs this long after its last browser use.
+// agent-browser's own daemon exits after the same idle time.
+export const HIDDEN_DISCARD_IDLE_MS = 5 * 60_000;
+// When every hidden session past the idle time is held (a working agent, a
+// phone watching), look again after this long.
+export const HIDDEN_DISCARD_RECHECK_MS = 60_000;
 // Annotation submit must never feel laggy: capture is best-effort and bounded
 // so a slow/hung capturePage() can't delay the send past this ceiling.
 export const ANNOTATION_SNAPSHOT_TIMEOUT_MS = 200;
