@@ -19,6 +19,8 @@ export function pastedImageAssets(tag: number, images: readonly PastedImage[], n
  * Lets the composer's own TextInput take images from Paste (and, on Android, the
  * keyboard's image insertion). Attach the returned handler to the field's onLayout.
  */
+type PasteEvent = { tag: number; images?: PastedImage[]; overflow?: string };
+
 export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?: PasteOverflow) => void) | null) {
 	const [tag, setTag] = useState<number>();
 	const callback = useRef(onPaste);
@@ -27,7 +29,7 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 	useEffect(() => {
 		const native = NativeModules.AOImagePaste;
 		if (!native || !tag || !enabled) return;
-		const subscription = new NativeEventEmitter(native).addListener("AOImagePaste", (event: { tag: number; images?: PastedImage[]; overflow?: string }) => {
+		const subscription = new NativeEventEmitter<{ AOImagePaste: [PasteEvent] }>(native).addListener("AOImagePaste", (event) => {
 			// Native stops at the composer's batch limits and says which one it hit.
 			const overflow = event.overflow === "count" || event.overflow === "size" ? event.overflow : undefined;
 			if (event.tag === tag && Array.isArray(event.images) && event.images.length) callback.current?.(pastedImageAssets(tag, event.images), overflow);

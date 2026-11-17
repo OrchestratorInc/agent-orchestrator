@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { usePreventRemove } from "expo-router/build/react-navigation/core";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
 import { backOr } from "../../../../lib/backNavigation";

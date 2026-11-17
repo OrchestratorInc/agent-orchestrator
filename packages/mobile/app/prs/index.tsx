@@ -303,7 +303,7 @@ function PRList() {
 								message={filter === "open" ? "No open PRs right now." : "Nothing here yet."}
 							/>
 						)
-					) : null
+					) : undefined
 				}
 			/>
 

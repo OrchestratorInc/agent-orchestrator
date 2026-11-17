@@ -1,4 +1,5 @@
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { usePreventRemove } from "expo-router/react-navigation";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
@@ -433,10 +434,14 @@ function SpawnPage() {
 	// A started request can't be called back, so the page holds while it runs.
 	// A ref, not state, so the success path can let go and replace the page in
 	// the same tick.
+	//
+	// React Navigation 8 has no `beforeRemove` event: the page holds while busy,
+	// and a removal that arrives after the request let go (the success path's
+	// replace, in the same tick) leaves through the hold.
 	const holding = useRef(false);
-	useEffect(() => navigation.addListener("beforeRemove", (event) => {
-		if (holding.current) event.preventDefault();
-	}), [navigation]);
+	usePreventRemove(busy, ({ data }) => {
+		if (!holding.current) navigation.dispatch(data.action);
+	});
 
 	// Seed from this machine's routed project, the project last worked in on it,
 	// or the selected machine's active project. A project id is never carried

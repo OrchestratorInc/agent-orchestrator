@@ -1,8 +1,8 @@
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ExpoUIModule.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
-index f7f0d1b..9e83aae 100644
+index 48a0fd7..23ea014 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
-@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.toArgb
+@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.toArgb
  import expo.modules.kotlin.exception.Exceptions
  import expo.modules.kotlin.modules.Module
  import expo.modules.kotlin.modules.ModuleDefinition
@@ -11,7 +11,7 @@ index f7f0d1b..9e83aae 100644
  import expo.modules.ui.colors.MaterialColorsOptions
  import expo.modules.ui.colors.isDynamicColorSupported
  import expo.modules.ui.colors.isSystemInDarkTheme
-@@ -162,6 +164,10 @@ class ExpoUIModule : Module() {
+@@ -171,6 +173,10 @@ class ExpoUIModule : Module() {
        return@Constant isDynamicColorSupported
      }
  
@@ -23,10 +23,10 @@ index f7f0d1b..9e83aae 100644
        val context = appContext.currentActivity
          ?: appContext.reactContext
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
-index 5b3e528..9368a9e 100644
+index 2a4ce00..3d339ed 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
-@@ -4,7 +4,10 @@
+@@ -4,7 +4,10 @@ package expo.modules.ui
  
  import android.annotation.SuppressLint
  import android.content.Context
@@ -37,7 +37,7 @@ index 5b3e528..9368a9e 100644
  import androidx.compose.foundation.isSystemInDarkTheme
  import androidx.compose.foundation.layout.WindowInsets
  import androidx.compose.foundation.layout.displayCutout
-@@ -50,6 +53,10 @@
+@@ -51,6 +54,10 @@ import expo.modules.kotlin.views.ComposableScope
  import expo.modules.kotlin.views.ComposeProps
  import expo.modules.kotlin.views.ExpoComposeView
  import expo.modules.kotlin.views.OptimizedComposeProps
@@ -47,9 +47,9 @@ index 5b3e528..9368a9e 100644
 +import expo.modules.ui.colors.withAppColors
  import expo.modules.ui.colors.isDynamicColorSupported
  import expo.modules.ui.colors.seedColorScheme
- 
-@@ -125,6 +132,110 @@
-     }
+ import expo.modules.ui.colors.withOverrides
+@@ -174,6 +181,110 @@ internal class HostView(context: Context, appContext: AppContext) :
+     return handled
    }
  
 +  /**
@@ -159,26 +159,24 @@ index 5b3e528..9368a9e 100644
    @Composable
    override fun ComposableScope.Content() {
      val context = LocalContext.current
-@@ -137,9 +248,17 @@
-     val seededScheme = remember(seedArgb, isDark) {
-       seedArgb?.let { seedColorScheme(it, isDark) }
-     }
--    val colorScheme = seededScheme
-+    val baseScheme = seededScheme
+@@ -189,7 +300,15 @@ internal class HostView(context: Context, appContext: AppContext) :
+     val baseColorScheme = seededScheme
        ?: props.colorScheme.value?.toColorScheme(context)
        ?: ExpoColorScheme.defaultColorScheme(context, isSystemInDarkTheme())
+-    val colorScheme = baseColorScheme.withOverrides(props.colorOverrides.value.orEmpty())
++    val overriddenScheme = baseColorScheme.withOverrides(props.colorOverrides.value.orEmpty())
 +    // The app's palette, type and shapes, when it has set them for this scheme.
 +    // A seed colour is the call site's own choice and wins.
 +    val appTheme = AppTheme.options.value?.takeIf { it.dark == isDark && seededScheme == null }
-+    val colorScheme = remember(baseScheme, appTheme) {
-+      appTheme?.let { baseScheme.withAppColors(it.colors) } ?: baseScheme
++    val colorScheme = remember(overriddenScheme, appTheme) {
++      appTheme?.let { overriddenScheme.withAppColors(it.colors) } ?: overriddenScheme
 +    }
 +    val typography = remember(appTheme?.fonts) { appTheme?.fonts?.let { appTypography(it, context) } }
 +    val shapes = remember(appTheme?.extraSmallCorner) { appShapes(appTheme?.extraSmallCorner) }
      val layoutDirection = props.layoutDirection.value.toLayoutDirection()
  
      // Material3's `MaterialTheme` does not provide `LocalContentColor` — only `Surface` does — so
-@@ -149,7 +268,7 @@
+@@ -199,7 +318,7 @@ internal class HostView(context: Context, appContext: AppContext) :
        LocalLayoutDirection provides layoutDirection,
        LocalContentColor provides colorScheme.onSurface
      ) {
@@ -188,7 +186,7 @@ index 5b3e528..9368a9e 100644
            Children(this@Content)
          }
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/TextView.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/TextView.kt
-index 66905c6..def53f2 100644
+index 9bd672a..65ad885 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/TextView.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/TextView.kt
 @@ -3,6 +3,7 @@ package expo.modules.ui
@@ -199,7 +197,7 @@ index 66905c6..def53f2 100644
  import androidx.compose.material3.MaterialTheme
  import androidx.compose.material3.Text
  import androidx.compose.runtime.Composable
-@@ -298,7 +299,10 @@ fun FunctionalComposableScope.TextContent(props: TextProps) {
+@@ -300,7 +301,10 @@ fun FunctionalComposableScope.TextContent(props: TextProps) {
        fontSize = props.fontSize?.sp ?: androidx.compose.ui.unit.TextUnit.Unspecified,
        fontWeight = props.fontWeight?.toComposeFontWeight(),
        fontStyle = props.fontStyle?.toComposeFontStyle(),
@@ -341,10 +339,10 @@ index 0000000..c37c190
 +  return Shapes().copy(extraSmall = RoundedCornerShape(corner.dp))
 +}
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/menu/DropdownMenu.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/menu/DropdownMenu.kt
-index fe05cb3..5f69512 100644
+index 292a3a8..42a5329 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/menu/DropdownMenu.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/menu/DropdownMenu.kt
-@@ -1,10 +1,38 @@
+@@ -1,11 +1,39 @@
  package expo.modules.ui.menu
  
 +import android.app.Activity
@@ -359,12 +357,13 @@ index fe05cb3..5f69512 100644
 +import androidx.compose.animation.fadeOut
 +import androidx.compose.animation.scaleIn
  import androidx.compose.foundation.layout.Box
--import androidx.compose.material3.DropdownMenu
 +import androidx.compose.foundation.layout.Column
 +import androidx.compose.foundation.layout.IntrinsicSize
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.width
 +import androidx.compose.foundation.rememberScrollState
+ import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.material3.DropdownMenu
 +import androidx.compose.foundation.verticalScroll
  import androidx.compose.material3.MenuDefaults
 +import androidx.compose.material3.Surface
@@ -384,7 +383,7 @@ index fe05cb3..5f69512 100644
  import androidx.compose.ui.window.PopupProperties
  import expo.modules.kotlin.views.FunctionalComposableScope
  import expo.modules.ui.UIComposableScope
-@@ -13,33 +41,129 @@ import expo.modules.ui.composeOrNull
+@@ -14,34 +42,129 @@ import expo.modules.ui.composeOrNull
  import expo.modules.ui.findChildSlotView
  import expo.modules.ui.isSlotView
  
@@ -476,6 +475,7 @@ index fe05cb3..5f69512 100644
  
 -    DropdownMenu(
 -      containerColor = props.color?.composeOrNull ?: MenuDefaults.containerColor,
+-      shape = props.cornerRadius?.let { RoundedCornerShape(it.dp) } ?: MenuDefaults.shape,
 -      shadowElevation = props.shadowElevation?.dp ?: MenuDefaults.ShadowElevation,
 -      expanded = props.expanded,
 -      onDismissRequest = onDismissRequest,
@@ -508,7 +508,7 @@ index fe05cb3..5f69512 100644
 +          exit = fadeOut(tween(durationMillis = 75))
 +        ) {
 +          Surface(
-+            shape = MenuDefaults.shape,
++            shape = props.cornerRadius?.let { RoundedCornerShape(it.dp) } ?: MenuDefaults.shape,
 +            color = props.color?.composeOrNull ?: MenuDefaults.containerColor,
 +            tonalElevation = MenuDefaults.TonalElevation,
 +            shadowElevation = props.shadowElevation?.dp ?: MenuDefaults.ShadowElevation
@@ -531,10 +531,10 @@ index fe05cb3..5f69512 100644
          }
        }
 diff --git a/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx b/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
-index c38eb76..2cc8471 100644
+index e498189..bea1a37 100644
 --- a/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
 +++ b/node_modules/@expo/ui/src/jetpack-compose/Host/index.tsx
-@@ -111,6 +111,12 @@ export function Host(props: HostProps) {
+@@ -138,6 +138,12 @@ export function Host(props: HostProps) {
        <TextInputHostProvider hostRef={hostRef}>
          <HostNativeView
            {...restProps}

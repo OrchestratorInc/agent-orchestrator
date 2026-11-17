@@ -46,7 +46,7 @@ vi.mock("expo-router", async () => {
 		useRouter: () => router,
 	};
 });
-vi.mock("expo-router/build/react-navigation/core", () => ({
+vi.mock("expo-router/react-navigation", () => ({
 	usePreventRemove: (prevent: boolean, callback: (event: { data: { action: unknown } }) => void) => {
 		fixtures.preventRemove.prevent = prevent;
 		fixtures.preventRemove.callback = callback;
