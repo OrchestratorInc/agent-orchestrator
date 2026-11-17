@@ -1,5 +1,6 @@
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
+import { leaveThroughHold } from "../lib/navigationHold";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
@@ -437,10 +438,12 @@ function SpawnPage() {
 	//
 	// React Navigation 8 has no `beforeRemove` event: the page holds while busy,
 	// and a removal that arrives after the request let go (the success path's
-	// replace, in the same tick) leaves through the hold.
+	// replace, in the same tick) leaves through the hold. Dispatching it again
+	// directly would be held again, over and over, until React gave up
+	// ("Maximum update depth exceeded"); see leaveThroughHold.
 	const holding = useRef(false);
-	usePreventRemove(busy, ({ data }) => {
-		if (!holding.current) navigation.dispatch(data.action);
+	const letGo = usePreventRemove(busy, ({ data }) => {
+		if (!holding.current) leaveThroughHold(letGo, () => navigation.dispatch(data.action));
 	});
 
 	// Seed from this machine's routed project, the project last worked in on it,
