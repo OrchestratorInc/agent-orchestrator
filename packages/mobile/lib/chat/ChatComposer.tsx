@@ -953,10 +953,10 @@ function Composer({
 		// Not while the keyboard moves: nothing is typed then.
 		const progress = keyboard.progress.value;
 		if (progress > 0 && progress < 1) return;
-		// Nor while a request card stands in for the row. The unmounted row reads
-		// null here, and measure() passes that to the native side (it only checks
-		// for -1), which throws on the UI thread and takes the whole app down.
-		if (!fieldRow()) return;
+		// While a request card stands in for the row, the row isn't rendered and
+		// measure() gives null (Reanimated 4.7 checks the view itself). Don't call
+		// the ref to check first: on the UI thread it is not a function, and the
+		// throw takes the whole app down.
 		const layout = measure(fieldRow);
 		if (layout) takeFieldRow(layout.y, layout.height);
 	}, false);
