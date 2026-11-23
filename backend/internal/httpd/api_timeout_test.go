@@ -713,3 +713,27 @@ func TestDeviceCommandRoutesOutlastTheRESTBudget(t *testing.T) {
 		}
 	}
 }
+
+type providerSwitchBudgetProbe struct {
+	controllers.ConversationService
+	budget time.Duration
+}
+
+func (p *providerSwitchBudgetProbe) SwitchProviderReport(ctx context.Context, _ domain.SessionID, _ domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error) {
+	p.budget = remainingRequestBudget(ctx)
+	return domain.ProviderSwitchResult{}, nil
+}
+
+// A provider switch loads the session's whole conversation for its handoff; a
+// long-lived orchestrator on a busy store needed more than the 60 s REST budget.
+func TestProviderSwitchUsesExtendedTimeout(t *testing.T) {
+	probe := &providerSwitchBudgetProbe{}
+	router := NewRouterWithControl(config.Config{RequestTimeout: 250 * time.Millisecond}, discardLogger(), nil, APIDeps{Conversations: probe}, ControlDeps{})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/ao-1/provider-switch", strings.NewReader(`{"targetHarness":"claude-code"}`))
+	req.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, req)
+	if probe.budget < 9*time.Minute || probe.budget > 10*time.Minute {
+		t.Fatalf("provider-switch budget = %s, want about 10 minutes: status=%d body=%s", probe.budget, response.Code, response.Body)
+	}
+}
