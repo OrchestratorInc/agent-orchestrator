@@ -352,9 +352,7 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		for i, it := range items {
 			if sent != nil && sent[i] {
 				m.react.attempts[it.key] = attempts[i] + 1
-				if relay != "" {
-					m.react.relays[it.key] = feedbackRelay{Sig: it.sig, ID: relay}
-				}
+				m.react.relays[it.key] = feedbackRelay{Sig: it.sig, ID: relay}
 				if delivered {
 					m.react.seen[it.key] = it.sig
 				}
@@ -403,15 +401,14 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 	if outcome != sessionguard.Sent {
 		return sendOnceSuppressed, errors.Join(sendErr, record(nil, "", false))
 	}
-	if sendErr != nil {
-		// Chat did not take the relay. Count the attempt against the budget, but
-		// record no relay and settle nothing: reading this id back could find an
-		// older turn and mark items delivered that never reached the worker.
-		return sendOnceSuppressed, errors.Join(sendErr, record(due, "", false))
-	}
+	// Sent with an error means the write was attempted: Chat may already hold
+	// the relay. Record it either way, so the next observation looks this id up
+	// instead of pasting the batch again, and settle only what a readback of
+	// this relay's own turn confirms. The id covers every item in the batch, so
+	// a turn found under it can only be one that carried exactly these items.
 	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, relay)
 	persistErr := record(due, relay, delivered && readErr == nil)
-	if err := errors.Join(readErr, persistErr); err != nil {
+	if err := errors.Join(sendErr, readErr, persistErr); err != nil {
 		return sendOnceAccounted, err
 	}
 	if delivered {
