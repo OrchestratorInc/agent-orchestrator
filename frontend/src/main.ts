@@ -5116,13 +5116,15 @@ app.whenReady().then(async () => {
 	void writeAppStateOnLaunch().catch((err) => {
 		console.error("failed to write app-state marker:", err);
 	});
-	void ensureShellEnv()
-		.then(retryFailedEarlyShellEnvProbe)
-		.then(() => linkCliOnFirstLaunch(cachedShellEnv?.PATH))
-		.then((result) => {
-			if (result) console.log(result.ok ? `AO: first launch linked ao at ${result.linkPath}` : `AO: first launch did not link ao: ${result.message}`);
-		})
-		.catch((err) => console.error("AO: first launch ao link failed:", err));
+	if (cliShadowEnabled(process.env, app.isPackaged) && (process.platform !== "darwin" || app.isInApplicationsFolder())) {
+		void ensureShellEnv()
+			.then(retryFailedEarlyShellEnvProbe)
+			.then(() => linkCliOnFirstLaunch(cachedShellEnv?.PATH))
+			.then((result) => {
+				if (result) console.log(result.ok ? `AO: first launch linked ao at ${result.linkPath}` : `AO: first launch did not link ao: ${result.message}`);
+			})
+			.catch((err) => console.error("AO: first launch ao link failed:", err));
+	}
 
 	const keybindingRunFile = runFilePath();
 	const settingsDir = keybindingRunFile ? path.dirname(keybindingRunFile) : null;
