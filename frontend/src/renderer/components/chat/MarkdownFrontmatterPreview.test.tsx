@@ -291,4 +291,33 @@ describe("markdown link hover", () => {
 		expect(await screen.findByText("Unable to load this file.")).toBeInTheDocument();
 		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/file", expect.anything());
 	});
+
+	it("does not show hover preview for a session artifact link", async () => {
+		const onFileOpen = vi.fn();
+		renderWithQuery(
+			<ChatLinkProvider sessionId="sess-1" markdownFileSource={{ kind: "workspace", sessionId: "sess-1" }} onFileOpen={onFileOpen}>
+				<ChatMarkdown text="[Report](/workspace/.ao/worker/artifacts/sess-1/report.md)" />
+			</ChatLinkProvider>,
+		);
+		fireEvent.pointerOver(screen.getByRole("link", { name: "Report" }), { pointerType: "mouse" });
+		await waitFor(() => expect(getMock).not.toHaveBeenCalled());
+		expect(screen.queryByText("Unable to load this file.")).not.toBeInTheDocument();
+	});
+
+	it("renders preview for a link with a heading anchor", async () => {
+		getMock.mockResolvedValue(fileResponse(doc));
+		renderLinks("[Usage](docs/check.md#usage)", { kind: "workspace", sessionId: "sess-1" });
+		fireEvent.pointerOver(screen.getByRole("link", { name: "Usage" }), { pointerType: "mouse" });
+		expect(await screen.findByText("Steps to verify a build before deployment.")).toBeInTheDocument();
+		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/file", expect.objectContaining({
+			params: { path: { sessionId: "sess-1" }, query: { path: "docs/check.md" } },
+		}));
+	});
+
+	it("does not render preview for a file whose resolved extension is not markdown", async () => {
+		renderLinks("[Catalog](docs/guide.md%3Fdraft)", { kind: "workspace", sessionId: "sess-1" });
+		fireEvent.pointerOver(screen.getByRole("link", { name: "Catalog" }), { pointerType: "mouse" });
+		await waitFor(() => expect(getMock).not.toHaveBeenCalled());
+		expect(screen.queryByText("Unable to load this file.")).not.toBeInTheDocument();
+	});
 });
