@@ -73,7 +73,7 @@ jobs:
       win32-arm64: ${{ steps.resolve.outputs.win32-arm64 }}
       sha: ${{ steps.sha.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
           sparse-checkout: frontend/scripts
@@ -118,10 +118,10 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.build-matrix.outputs.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
@@ -130,7 +130,7 @@ jobs:
             packages/product-ui/package-lock.json
       # The daemon is compiled by build-daemon.mjs during premake, so the Go
       # toolchain must be present and pinned on every runner.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
@@ -144,7 +144,7 @@ jobs:
           fi
       - name: Cache bundled tmux
         if: steps.tmux-cache-support.outputs.enabled == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             .cache/bundled-tmux/*/tmux
@@ -154,7 +154,7 @@ jobs:
       - name: Cache macOS Swift helpers
         id: swift-helpers-cache
         if: runner.os == 'macOS'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             frontend/update-helper
@@ -384,7 +384,7 @@ jobs:
       # fail the platform job (and with it the artifact upload) otherwise.
       - name: Check out packaging receipt tool
         continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.workflow_sha }}
           path: receipt-tools
@@ -443,7 +443,7 @@ jobs:
       - name: Upload packaging receipt
         if: steps.receipt.outcome == 'success'
         continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: receipt-${{ matrix.platform }}
           path: frontend/dist-receipt/receipt-${{ matrix.platform }}.json
@@ -471,7 +471,7 @@ jobs:
           echo "linux-x64: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Linux .deb artifact
         if: matrix.platform == 'linux-x64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-deb
           path: frontend/dist-deb/agent-orchestrator-linux-x64.deb
@@ -498,14 +498,14 @@ jobs:
           echo "linux-x64: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Linux .rpm artifact
         if: matrix.platform == 'linux-x64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-rpm
           path: frontend/dist-rpm/agent-orchestrator-linux-x64.rpm
           retention-days: 1
           if-no-files-found: error
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.artifact }}
           path: frontend/dist-artifact/agent-orchestrator-${{ matrix.platform }}.*
@@ -517,7 +517,7 @@ jobs:
       # the three preloads (preload, annotate-preload, privacy-guide-preload);
       # the renderer assets include the diff-parser worker.
       - name: Upload Sentry source maps
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sentry-sourcemaps-${{ matrix.platform }}
           path: |
@@ -528,7 +528,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Upload digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: digest-${{ matrix.platform }}
           path: frontend/dist-artifact/${{ matrix.platform }}.digest.json
@@ -556,7 +556,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: digest-*
           merge-multiple: true
@@ -565,7 +565,7 @@ jobs:
         run: |
           jq -s 'add' ./*.digest.json > digests.json
           { echo '### Artifact digests'; echo '```json'; cat digests.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: digests
           path: digests.json
@@ -581,7 +581,7 @@ jobs:
     timeout-minutes: 15
     continue-on-error: ${{ needs.receipt-policy.outputs.required != 'true' }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: receipt-*
           path: receipts
@@ -600,7 +600,7 @@ jobs:
             jq -e '.schema == "ao.desktop.packaging-receipt" and .schema_version == 1 and .stage == "build-output"' "$file" > /dev/null
           done
           { echo '### Packaging receipts'; echo '```json'; jq -s . receipts/receipt-*.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: packaging-receipts
