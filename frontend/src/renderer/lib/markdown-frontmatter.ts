@@ -23,6 +23,19 @@ export function stripMarkdownFrontmatter(content: string): string {
 
 const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
 
+export function isMarkdownFilePath(path: string): boolean {
+	return MARKDOWN_FILE.test(path);
+}
+
+export function stripMarkdownPreviewAnchor(path: string): string {
+	if (MARKDOWN_FILE.test(path)) return path;
+	const hashIndex = path.lastIndexOf("#");
+	if (hashIndex >= 0 && MARKDOWN_FILE.test(path.slice(0, hashIndex))) {
+		return path.slice(0, hashIndex);
+	}
+	return path;
+}
+
 export function isMarkdownPreviewPath(path: string): boolean {
 	// A caller may already have decoded the target into a real filename, where
 	// a literal "#" or "?" is part of the name. Check the whole reference first
