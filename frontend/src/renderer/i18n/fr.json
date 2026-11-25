@@ -3708,8 +3708,6 @@
 	"settings.harness.updateJobFailed": "La mise à jour a échoué.",
 	"settings.harness.updateMethodChanged": "L’installation de {{agent}} a changé depuis le chargement de cette page. Vérifiez-la, puis réessayez.",
 	"settings.harness.working": "En cours…",
-	"settings.harness.expandOptions": "Développer les options de {{agent}}",
-	"settings.harness.collapseOptions": "Réduire les options de {{agent}}",
 	"settings.harness.updating": "Mise à jour…",
 	"settings.harness.updateElapsed": "{{time}} jusqu’ici",
 	"settings.harness.updateProgressLabel": "Progression de la mise à jour de {{agent}}",
