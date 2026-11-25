@@ -391,7 +391,7 @@ beforeEach(() => {
   navigateMock.mockReset();
   patchMock.mockReset();
   postMock.mockReset();
-  useUiStore.setState({ developerMode: false, prView: false, inspectorSessions: {}, settingsModal: null });
+  useUiStore.setState({ developerMode: false, prView: false, modularSidebar: false, inspectorSessions: {}, settingsModal: null });
   putMock.mockReset();
   mockCommonGets();
   patchMock.mockResolvedValue({
@@ -7559,3 +7559,40 @@ describe("SessionInspector without the PR view", () => {
     );
   });
 });
+
+describe("SessionInspector modular sidebar", () => {
+  it.each([
+    ["off", { developerMode: false, modularSidebar: false }, ["Summary", "Files", "Reviews", "Browser"]],
+    ["on without Developer mode", { developerMode: false, modularSidebar: true }, ["Summary", "Files", "Reviews", "Browser"]],
+    ["off in Developer mode", { developerMode: true, modularSidebar: false }, ["Summary", "Files", "Reviews", "Browser", "Device"]],
+  ])("keeps classic static inspector tabs when Modular sidebar is %s", (_label, flags, expectedTabs) => {
+    useUiStore.setState(flags);
+    renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(expectedTabs);
+    expect(screen.queryByTestId("inspector-add-tab")).not.toBeInTheDocument();
+  });
+
+  it("shows pinned Summary with closable modular tabs and + New tab launcher when Modular sidebar is enabled in Developer mode", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    expect(screen.getByTestId("inspector-add-tab")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-new")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-reviews")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-files")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-browser")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-reviews"));
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Reviews"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Reviews" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+  });
+});
+

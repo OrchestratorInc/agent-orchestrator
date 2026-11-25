@@ -26,6 +26,7 @@ import {
 	SessionInspectorShellView,
 	SessionInspectorSummaryView,
 	inspectorEmptyClass,
+	type InspectorLauncherItem,
 	type InspectorPullRequest,
 	type InspectorTimelineEvent,
 	type InspectorView,
@@ -102,8 +103,12 @@ import {
 import { getAgentActivityView, getSessionTimelinePillView } from "../lib/session-presentation";
 import { BrowserPanelView, type BrowserAnnotationQueueModel } from "./BrowserPanel";
 import type { BrowserViewModel } from "../hooks/useBrowserView";
+import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
-import { useUiStore } from "../stores/ui-store";
+import { normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { isMacPlatform } from "../lib/platform";
+import { useModularSidebarEnabled } from "../lib/modular-sidebar";
+import { defaultShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { cn } from "../lib/utils";
@@ -149,6 +154,8 @@ type OpenReviewerTerminal = (target: { handleId: string; harness: string }) => v
 type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
+
+const LAUNCHER_ORDER: readonly InspectorView[] = ["browser", "files", "reviews", "device", "artifacts", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorView;
@@ -205,6 +212,7 @@ export const SessionInspector = memo(function SessionInspector({
 	subagentsView,
 	view: viewProp,
 	onViewChange,
+	onLauncherOpenChange,
 	standaloneAgent = false,
 }: {
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
@@ -235,24 +243,35 @@ export const SessionInspector = memo(function SessionInspector({
 	/** Controlled active tab. Omit to let the inspector own its own selection. */
 	view?: InspectorView;
 	onViewChange?: (view: InspectorView) => void;
+	/** Reports when the modular `+` panel launcher covers the inspector body (hides native browser overlays). */
+	onLauncherOpenChange?: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const panelVisible = useContext(InspectorPanelVisibleContext);
 	const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
+	const modularSidebar = useModularSidebarEnabled();
 	const hostId = hostIdProp ?? session?.hostId;
+	const uiSessionId = session ? sessionUiKey(session.id, hostId) : undefined;
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
+	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
+	const [newTabOpen, setNewTabOpen] = useState(false);
+	const [launcherOpen, setLauncherOpen] = useState(false);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);
 	const requestedView = viewProp ?? internalView;
+	const storedOpenTabs = useUiStore((state) => (uiSessionId ? state.inspectorSessions[uiSessionId]?.openTabs : undefined));
+	const openInspectorTab = useUiStore((state) => state.openInspectorTab);
+	const closeInspectorTab = useUiStore((state) => state.closeInspectorTab);
+	const reorderInspectorTabs = useUiStore((state) => state.reorderInspectorTabs);
 	// Badge the Browser tab when a preview target arrived without us opening it.
 	const browserUnseen = useUiStore((state) =>
-		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.browserUnseen) : false,
+		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.browserUnseen) : false,
 	);
 	const devicesEnabled = useDevicesEnabled();
 	// Badge the Artifacts tab when an artifact was registered while Browser or Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
-		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.artifactsUnseen) : false,
+		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
 	);
 	// The Background tasks tab: every task this chat ran, and one at a time when opened.
 	const uiKey = session ? sessionUiKey(session.id, hostId) : "";
@@ -261,8 +280,10 @@ export const SessionInspector = memo(function SessionInspector({
 	const activeTaskTabId = useUiStore((state) => (uiKey ? state.inspectorSessions[uiKey]?.activeTaskTab : undefined));
 	const activeTaskTab = taskTabs?.find((tab) => tab.task.id === activeTaskTabId);
 	const tasksWatchable = Boolean(session && supportsBackgroundTasks(session));
+	const activeLauncherOpen = modularSidebar && launcherOpen;
+	const activeNewTabOpen = modularSidebar && newTabOpen;
 	// Polls every 2 s only while the tab shows; each reading asks the provider.
-	const tasksQuery = useBackgroundTasks(session?.id ?? "", tasksWatchable, requestedView === "task" && isInspectorVisible, hostId);
+	const tasksQuery = useBackgroundTasks(session?.id ?? "", tasksWatchable, requestedView === "task" && isInspectorVisible && !activeLauncherOpen, hostId);
 	const tasksReading = tasksQuery.data;
 	// A failed refresh keeps the last reading: still shown, but marked stale.
 	const tasksStale = tasksQuery.isError && tasksReading !== undefined;
@@ -274,6 +295,20 @@ export const SessionInspector = memo(function SessionInspector({
 		if (!tasksWatchable || tasksReading?.availability === "unavailable") useUiStore.getState().syncTaskTabs(uiKey, []);
 		else if (tasksReading) useUiStore.getState().syncTaskTabs(uiKey, tasksReading.tasks);
 	}, [tasksReading, tasksWatchable, uiKey]);
+	const updateLauncherOpen = useCallback((next: boolean) => {
+		setLauncherOpen(next);
+		onLauncherOpenChange?.(next);
+	}, [onLauncherOpenChange]);
+	useEffect(() => {
+		setNewTabOpen(false);
+		updateLauncherOpen(false);
+	}, [modularSidebar, uiSessionId, updateLauncherOpen]);
+	useEffect(() => {
+		if (!isInspectorVisible) {
+			setNewTabOpen(false);
+			updateLauncherOpen(false);
+		}
+	}, [isInspectorVisible, updateLauncherOpen]);
 	const inspectorQueryClient = useQueryClient();
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
@@ -307,11 +342,14 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 	}, [artifactRequest, session?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
+		updateLauncherOpen(false);
 		setInternalView(next);
+		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
+		if (uiSessionId) openInspectorTab(uiSessionId, next);
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange]);
+	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
@@ -360,11 +398,42 @@ export const SessionInspector = memo(function SessionInspector({
 		setInternalView(view);
 		onViewChange?.(view);
 	}, [awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
-	const tabs = availableViewDefs.map((entry) => {
+	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
+	const openTabIds = normalizeInspectorOpenTabs(
+		uiSessionId ? (storedOpenTabs ?? internalOpenTabs) : internalOpenTabs,
+		view,
+	).filter((id) => availableById.has(id));
+	const openTabSet = new Set(openTabIds);
+	const handleCloseTab = useCallback((target: InspectorView) => {
+		if (target === "summary") return;
+		const index = openTabIds.indexOf(target);
+		const nextTabIds = openTabIds.filter((id) => id !== target);
+		const nextView = target === view
+			? (nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)] ?? "summary")
+			: view;
+		setInternalOpenTabs(nextTabIds);
+		if (uiSessionId) closeInspectorTab(uiSessionId, target);
+		if (target === view) {
+			setInternalView(nextView);
+			onViewChange?.(nextView);
+		}
+	}, [closeInspectorTab, onViewChange, openTabIds, uiSessionId, view]);
+	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
+		setInternalOpenTabs((prev) => {
+			const next = [...orderedVisible];
+			for (const id of prev) {
+				if (!next.includes(id)) next.push(id);
+			}
+			return normalizeInspectorOpenTabs(next);
+		});
+		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
+	}, [reorderInspectorTabs, uiSessionId]);
+	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
 		const label = t(entry.labelKey);
 		return {
 			...entry,
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			closable: modularSidebar && entry.id !== "summary",
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -372,7 +441,75 @@ export const SessionInspector = memo(function SessionInspector({
 					: label,
 			label,
 		};
-	});
+	};
+	const tabs = modularSidebar
+		? openTabIds
+			.map((id) => availableById.get(id))
+			.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
+			.map(buildTab)
+		: availableViewDefs.map(buildTab);
+	const totalModularTabs = modularSidebar ? tabs.length + (activeNewTabOpen ? 1 : 0) : 0;
+	const {
+		scrollRef: modularTabScrollRef,
+		scrollToEnd: scrollModularTabsToEnd,
+	} = useTabScrollEdges([totalModularTabs, isInspectorVisible, modularSidebar]);
+	const previousModularTabCountRef = useRef(totalModularTabs);
+	useEffect(() => {
+		if (!modularSidebar) {
+			previousModularTabCountRef.current = 0;
+			return;
+		}
+		if (totalModularTabs > previousModularTabCountRef.current) {
+			scrollModularTabsToEnd();
+		} else {
+			modularTabScrollRef.current
+				?.querySelector<HTMLElement>("[data-terminal-tab-frame][data-active]")
+				?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		}
+		previousModularTabCountRef.current = totalModularTabs;
+	}, [activeLauncherOpen, modularSidebar, modularTabScrollRef, scrollModularTabsToEnd, totalModularTabs, view]);
+	const isMac = isMacPlatform();
+	const diffShortcutBinding = defaultShortcutBindings("toggle-diff", isMac)[0];
+	const diffShortcutLabel = diffShortcutBinding ? shortcutBindingLabel(diffShortcutBinding, isMac) : undefined;
+	const launcherTabs: InspectorLauncherItem[] = LAUNCHER_ORDER
+		.map((id) => availableById.get(id))
+		.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
+		.map((entry) => ({
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			count:
+				entry.id === "files"
+					? filesChangedCount
+					: entry.id === "artifacts"
+						? session?.artifactFiles?.length
+						: undefined,
+			icon: entry.icon,
+			id: entry.id,
+			isOpen: openTabSet.has(entry.id),
+			label: t(entry.labelKey),
+			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
+		}));
+	const classicHeaderActions = (
+		<>
+			{view === "browser" && !browserPoppedOut ? (
+				<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
+			) : view === "files" && filesView ? (
+				<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
+			) : null}
+			<div className="session-inspector__trailing flex shrink-0 items-center">
+				{view === "files" && filesView ? <div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} /> : null}
+			</div>
+		</>
+	);
+	const toolbar = view === "browser" && !browserPoppedOut ? (
+		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
+	) : view === "files" && filesView ? (
+		<>
+			<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
+			<div className="session-inspector__trailing flex shrink-0 items-center">
+				<div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} />
+			</div>
+		</>
+	) : undefined;
 	return (
 		// SessionInspectorShellView (packages/product-ui) doesn't accept a
 		// className, but styles.css's native-composition transparency cascade
@@ -381,7 +518,8 @@ export const SessionInspector = memo(function SessionInspector({
 		// shell is raised for an overlay). `contents` keeps this wrapper out of
 		// layout/flex entirely — it exists purely as a CSS selector anchor.
 		<div className="session-inspector contents">
-			<InspectorPanelVisibleContext.Provider value={isInspectorVisible}>
+			{/* The launcher replaces the panel body, so panels read as hidden while it is open. */}
+			<InspectorPanelVisibleContext.Provider value={isInspectorVisible && !activeLauncherOpen}>
 			<SessionInspectorShellView
 				sideChatView={sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>}
 				subagentsView={subagentsView}
@@ -389,24 +527,25 @@ export const SessionInspector = memo(function SessionInspector({
 				ariaLabel={t("inspector.aria")}
 				artifactsView={
 					session ? (
-						<SessionArtifactsView active={isInspectorVisible && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
+						<SessionArtifactsView active={isInspectorVisible && !activeLauncherOpen && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
 					) : undefined
 				}
 				browserPoppedOut={browserPoppedOut}
-				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible} key={session.id} sessionId={session.id} /> : undefined}
+				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
 				browserView={
 					session && (!hostId || browserView) ? (
 						<BrowserView
 							browserPoppedOut={browserPoppedOut}
 							browserAnnotationQueue={browserAnnotationQueue}
 							browserView={browserView}
-							isActive={isInspectorVisible && !browserPoppedOut}
+							isActive={isInspectorVisible && !activeLauncherOpen && !browserPoppedOut}
 							onTogglePopOut={onToggleBrowserPopOut}
 							session={session}
 							topbarHost={browserTopbarHost}
 						/>
 					) : undefined
 				}
+				closeTabLabel={modularSidebar ? (tabLabel) => t("inspector.closeTab", { tab: tabLabel }) : undefined}
 				filesView={
 					session ? (
 						<FilesTopbarHostContext.Provider value={filesTopbarHost}>
@@ -416,20 +555,22 @@ export const SessionInspector = memo(function SessionInspector({
 						</FilesTopbarHostContext.Provider>
 					) : undefined
 				}
-				headerActions={
-					<>
-						{view === "browser" && !browserPoppedOut ? (
-							<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
-						) : view === "files" && filesView ? (
-							<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
-						) : null}
-						<div className="session-inspector__trailing flex shrink-0 items-center">
-							{view === "files" && filesView ? <div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} /> : null}
-						</div>
-					</>
-				}
+				headerActions={modularSidebar ? undefined : classicHeaderActions}
 				isVisible={isInspectorVisible}
+				launcherAriaLabel={modularSidebar ? t("inspector.launcherAria") : undefined}
+				launcherOpen={activeLauncherOpen}
+				launcherTabs={modularSidebar ? launcherTabs : undefined}
 				loadingText={session ? undefined : t("inspector.loadingSession")}
+				newTabLabel={modularSidebar ? t("inspector.newTab") : undefined}
+				newTabOpen={activeNewTabOpen}
+				onCloseTab={modularSidebar ? handleCloseTab : undefined}
+				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
+				onNewTabOpenChange={modularSidebar ? setNewTabOpen : undefined}
+				onOpenLauncherTab={modularSidebar ? (next) => {
+					setNewTabOpen(false);
+					setView(next);
+				} : undefined}
+				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
 				onViewChange={setView}
 				reviewsView={
 					session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined
@@ -450,10 +591,12 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined
 				}
+				tabStripRef={modularSidebar ? modularTabScrollRef : undefined}
 				tabs={tabs}
 				taskView={session && taskTabs?.length ? (
-					<BackgroundTasksPanel hostId={hostId} isVisible={isInspectorVisible} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} tasks={taskTabs} uiKey={uiKey} />
+					<BackgroundTasksPanel hostId={hostId} isVisible={isInspectorVisible && !activeLauncherOpen} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} tasks={taskTabs} uiKey={uiKey} />
 				) : undefined}
+				toolbar={modularSidebar ? toolbar : undefined}
 			/>
 			</InspectorPanelVisibleContext.Provider>
 		</div>
