@@ -6502,5 +6502,7 @@
 	"quickDetails.filesChanged_one": "{{count}} Datei",
 	"quickDetails.filesChanged_other": "{{count}} Dateien",
 	"quickDetails.viewAll": "Alle anzeigen",
-	"quickDetails.actions": "Sitzungsaktionen"
+	"quickDetails.actions": "Sitzungsaktionen",
+	"markdownPreview.loading": "Dateivorschau wird geladen",
+	"markdownPreview.frontmatterReadFailed": "Das Frontmatter dieser Datei konnte nicht gelesen werden."
 }
