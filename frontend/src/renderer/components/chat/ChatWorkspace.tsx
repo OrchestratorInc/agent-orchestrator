@@ -1,4 +1,5 @@
 import { useTelemetrySurface } from "../../lib/ui-usage-telemetry";
+import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
@@ -3602,20 +3603,22 @@ const CHAT_TURN_GAP = 18;
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
  * Space the minimap needs between the text column and its track. The hovered
- * dash grows 7px past the track's left edge; the rest keeps it off the text.
+ * dash grows 7px past the track's right edge; the rest keeps it off the text.
  */
 const MINIMAP_TEXT_CLEARANCE_PX = 16;
 
 /**
- * Whether the minimap, in the timeline's right gutter, would sit over the
+ * Whether the minimap, in the timeline's gutter, would sit over the
  * centered text column: the chat is too narrow for both.
  */
-function minimapCrowdsText(track: HTMLElement, content: HTMLElement): boolean {
+function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left" | "right"): boolean {
 	const trackRect = track.getBoundingClientRect();
 	const contentRect = content.getBoundingClientRect();
 	// Not laid out yet: nothing on screen to overlap.
 	if (!trackRect.width || !contentRect.width) return false;
-	return trackRect.left - contentRect.right < MINIMAP_TEXT_CLEARANCE_PX;
+	return side === "left"
+		? contentRect.left - trackRect.right < MINIMAP_TEXT_CLEARANCE_PX
+		: trackRect.left - contentRect.right < MINIMAP_TEXT_CLEARANCE_PX;
 }
 
 /**
@@ -3759,6 +3762,7 @@ export function Timeline({
 	onFindRequestHandled?: ChatWorkspaceProps["onFindRequestHandled"];
 }) {
 	useTelemetrySurface("chat");
+	const minimapSide = useModularSidebarEnabled() ? "left" : "right";
 	const findSurface = useRef<HTMLDivElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
 	const pauseFindFollow = useRef<() => void>(() => {});
@@ -4406,7 +4410,7 @@ export function Timeline({
 		const crowdsText = () => {
 			const track = scrollTrack.current;
 			const content = scrollContent.current;
-			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content));
+			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content, minimapSide));
 		};
 		setCrowded(crowdsText());
 		const node = scroller.current;
@@ -4417,7 +4421,7 @@ export function Timeline({
 		});
 		observer.observe(node);
 		return () => observer.disconnect();
-	}, [minimapEnabled]);
+	}, [minimapEnabled, minimapSide]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
 	const retryableTurns = useMemo(
@@ -6413,6 +6417,7 @@ export function Timeline({
 					role="scrollbar"
 					data-testid="chat-conversation-minimap"
 					data-crowded={minimapCrowdedRef.current}
+					data-minimap-side={minimapSide}
 					tabIndex={minimapEnabled && !minimapCrowdedRef.current ? 0 : -1}
 					aria-hidden={minimapCrowdedRef.current}
 				aria-label="Conversation scrollbar"
@@ -6438,7 +6443,8 @@ export function Timeline({
 				onBlur={() => setHoveredMarker(null)}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
-						"group/scroll absolute inset-y-3 right-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
+						"group/scroll absolute inset-y-3 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
+						minimapSide === "left" ? "left-1" : "right-1",
 						minimapRevealed && "transition-opacity",
 						minimapEnabled && !minimapCrowdedRef.current
 							? "cursor-pointer opacity-100"
@@ -6486,7 +6492,10 @@ export function Timeline({
 				previews[hoveredMarker] ? (
 					<div
 						role="tooltip"
-						className="chat-scroll-preview pointer-events-none absolute right-full z-20 mr-3 w-80 rounded-xl border border-(--color-border-overlay) bg-raised px-3.5 py-3 shadow-(--shadow-popover)"
+						className={cn(
+							"chat-scroll-preview pointer-events-none absolute z-20 w-80 rounded-xl border border-(--color-border-overlay) bg-raised px-3.5 py-3 shadow-(--shadow-popover)",
+							minimapSide === "left" ? "left-full ml-3" : "right-full mr-3",
+						)}
 						style={{
 							top: `clamp(4rem, ${scrollbar.markers[hoveredMarker].top}px, calc(100% - 4rem))`,
 						}}

@@ -105,4 +105,51 @@ describe("SessionInspectorRail session navigation", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("shares a single flex gap and container between Quick Details and the full right sidebar", () => {
+		const onClose = vi.fn();
+		const renderShared = (isOpen: boolean, quickDetailsOpen: boolean, settledClosed: boolean) => (
+			<SessionInspectorRail
+				sessionKey="first"
+				isOpen={isOpen}
+				onCloseAnimationComplete={onClose}
+				quickDetails={<div data-testid="qd-body">Quick details</div>}
+				quickDetailsDocked={quickDetailsOpen}
+				quickDetailsOpen={quickDetailsOpen}
+				quickDetailsWidthPx={316}
+				settledClosed={settledClosed}
+				sizing={inspectorSizing("summary")}
+				splitRef={splitRef}
+			>
+				<div>Inspector body</div>
+			</SessionInspectorRail>
+		);
+
+		const { rerender, container } = render(renderShared(false, true, true));
+		const gap = container.querySelector('[data-slot="inspector-gap"]') as HTMLElement;
+		const panel = screen.getByTestId("panel-inspector");
+		expect(gap.style.width).toBe("316px");
+		expect(panel.style.width).toBe("316px");
+		expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
+		expect(panel).toHaveAttribute("data-rail-state", "expanded");
+		expect(panel).not.toHaveAttribute("hidden");
+
+		// Morphing to the right sidebar keeps the same container expanded and animates one width.
+		rerender(renderShared(true, false, false));
+		expect(gap.style.width).toContain("var(--ao-inspector-w");
+		expect(panel).toHaveAttribute("data-rail-mode", "inspector");
+		expect(panel).toHaveAttribute("data-rail-state", "expanded");
+		expect(panel).toHaveAttribute("data-motion", "animated");
+
+		// Returning to Quick Details settles the inspector on width transitionend (not transform).
+		rerender(renderShared(false, true, false));
+		expect(gap.style.width).toBe("316px");
+		expect(panel.style.width).toBe("316px");
+		expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
+		expect(panel).toHaveAttribute("data-rail-state", "expanded");
+		const end = new Event("transitionend");
+		Object.defineProperty(end, "propertyName", { value: "width" });
+		fireEvent(panel, end);
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
 });

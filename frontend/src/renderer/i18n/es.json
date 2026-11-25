@@ -3299,6 +3299,8 @@
 	"settings.newDesktopUiHint": "Un panel central más oscuro, pestañas y menús desplegables planos, un compositor con borde, y hovers y menús instantáneos.",
 	"settings.prView": "Vista de PR",
 	"settings.prViewHint": "Abre un pull request en su propia pestaña, con su descripción, comentarios, comprobaciones y pila.",
+	"settings.modularSidebar": "Barra lateral modular",
+	"settings.modularSidebarHint": "Usa el panel compacto de Detalles rápidos, el deslizador de chat a la izquierda y pestañas modulares cerrables en la barra lateral derecha.",
 	"settings.chromeAgents.label": "Usar agentes en mi Chrome",
 	"settings.chromeAgents.hint": "Permite que los agentes naveguen en tu propio Chrome, con tus sesiones iniciadas. Configúralo en los ajustes del navegador.",
 	"settings.chromeAgents.goTo": "Ir",
@@ -6319,5 +6321,15 @@
 	"automations.hook.turnOnRemote": "Configurar",
 	"automations.hook.addressAfterCreate": "Se muestra después de crearla.",
 	"automations.hook.copyAddress": "Copiar dirección",
-	"automations.hook.copied": "Copiado"
+	"automations.hook.copied": "Copiado",
+	"quickDetails.open": "Abrir detalles de la sesión",
+	"quickDetails.close": "Cerrar detalles de la sesión",
+	"quickDetails.aria": "Detalles rápidos de la sesión",
+	"quickDetails.changes": "Cambios",
+	"quickDetails.noChanges": "Sin cambios",
+	"quickDetails.filesChanged_one": "{{count}} archivo",
+	"quickDetails.filesChanged_many": "{{count}} archivos",
+	"quickDetails.filesChanged_other": "{{count}} archivos",
+	"quickDetails.viewAll": "Ver todo",
+	"quickDetails.actions": "Acciones de la sesión"
 }

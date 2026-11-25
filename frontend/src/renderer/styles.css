@@ -2960,9 +2960,22 @@ body.is-resizing-x [data-slot="inspector-container"] {
 
 /* Inspector rail geometry is plain CSS so a session switch paints the
  * destination's open state and width in its first frame. Only an open/close
- * inside the current session (data-motion="animated") slides. */
-[data-slot="inspector-container"][data-state="collapsed"] {
+ * inside the current session (data-motion="animated") slides. Quick Details and
+ * the right sidebar share this single gap and container so switching between
+ * them morphs one width instead of running two competing spacers. */
+[data-slot="inspector-container"][data-rail-state="collapsed"] {
 	transform: translateX(100%);
+}
+
+[data-slot="inspector-container"][data-rail-mode="quick-details"],
+.center-panel-shell--floating-topbar [data-slot="inspector-container"][data-rail-mode="quick-details"] {
+	border-left-color: transparent;
+	background-color: transparent;
+	pointer-events: none;
+}
+
+[data-slot="inspector-container"][data-rail-mode="quick-details"] [data-slot="quick-details-card"][data-state="expanded"] {
+	pointer-events: auto;
 }
 
 [data-slot="inspector-gap"][data-motion="animated"],
@@ -2971,19 +2984,97 @@ body.is-resizing-x [data-slot="inspector-container"] {
 		width var(--session-inspector-motion-duration, 300ms)
 			var(--session-inspector-motion-easing, ease-out),
 		transform var(--session-inspector-motion-duration, 300ms)
-			var(--session-inspector-motion-easing, ease-out);
+			var(--session-inspector-motion-easing, ease-out),
+		background-color 160ms ease-out,
+		border-left-color 160ms ease-out;
 }
 
 /* Opening a settled (display: none) rail has no before-change style. */
 @starting-style {
-	[data-slot="inspector-container"][data-motion="animated"][data-state="expanded"] {
+	[data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"] {
 		transform: translateX(100%);
+	}
+}
+
+/* Cross-fade full inspector content when morphing between Quick Details and the right sidebar. */
+[data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"] > [data-slot="inspector-content"] {
+	transition: opacity 160ms ease-out;
+}
+
+[data-slot="inspector-container"][data-rail-state="expanded"] > [data-slot="inspector-content"][data-state="collapsed"] {
+	opacity: 0;
+	pointer-events: none;
+}
+
+@starting-style {
+	[data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"] > [data-slot="inspector-content"][data-state="expanded"] {
+		opacity: 0;
+	}
+}
+
+[data-slot="quick-details-card"][data-state="collapsed"] {
+	opacity: 0;
+	transform: translateX(calc(100% + 14px));
+	pointer-events: none;
+}
+
+/* Embedded inside the shared right rail (or handing over with the inspector):
+ * keep the card anchored in place and cross-fade cleanly while the shared rail
+ * owns all horizontal slide and width motion. */
+[data-slot="quick-details-card"][data-embedded="true"][data-state="collapsed"],
+[data-slot="quick-details-card"][data-transition="handover"][data-state="collapsed"] {
+	transform: translateX(0);
+}
+
+[data-slot="quick-details-card"][data-embedded="true"][data-transition="slide"][data-state="collapsed"] {
+	opacity: 1;
+}
+
+[data-slot="quick-details-gap"][data-motion="animated"] {
+	transition: width var(--session-inspector-motion-duration, 300ms)
+		var(--session-inspector-motion-easing, ease-out);
+}
+
+[data-slot="quick-details-card"][data-motion="animated"] {
+	transition:
+		transform var(--session-inspector-motion-duration, 300ms)
+			var(--session-inspector-motion-easing, ease-out),
+		opacity 180ms ease-out;
+}
+
+[data-slot="quick-details-card"][data-motion="animated"][data-embedded="true"][data-transition="slide"] {
+	transition: none;
+}
+
+[data-slot="quick-details-card"][data-motion="animated"][data-transition="handover"][data-state="collapsed"] {
+	transition: opacity 120ms ease-out;
+}
+
+[data-slot="quick-details-card"][data-motion="animated"][data-transition="handover"][data-state="expanded"] {
+	transition: opacity 180ms ease-out 40ms;
+}
+
+@starting-style {
+	[data-slot="quick-details-card"][data-motion="animated"][data-state="expanded"] {
+		opacity: 0;
+		transform: translateX(calc(100% + 14px));
+	}
+
+	[data-slot="quick-details-card"][data-motion="animated"][data-embedded="true"][data-state="expanded"],
+	[data-slot="quick-details-card"][data-motion="animated"][data-transition="handover"][data-state="expanded"] {
+		opacity: 0;
+		transform: translateX(0);
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
 	[data-slot="inspector-gap"][data-motion="animated"],
-	[data-slot="inspector-container"][data-motion="animated"] {
+	[data-slot="inspector-container"][data-motion="animated"],
+	[data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"] > [data-slot="inspector-content"],
+	[data-slot="quick-details-gap"][data-motion="animated"],
+	[data-slot="quick-details-card"][data-motion="animated"],
+	[data-slot="quick-details-card"][data-motion="animated"][data-transition="handover"][data-state="collapsed"],
+	[data-slot="quick-details-card"][data-motion="animated"][data-transition="handover"][data-state="expanded"] {
 		transition: none;
 	}
 }
@@ -4047,6 +4138,11 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 		opacity 140ms ease;
 }
 
+[data-minimap-side="left"] .chat-scroll-marker {
+	right: auto;
+	left: 3px;
+}
+
 .chat-scroll-marker-hit {
 	position: absolute;
 	left: 0;
@@ -4096,6 +4192,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .chat-scroll-preview {
 	transform: translate(-6px, -50%);
+}
+
+[data-minimap-side="left"] .chat-scroll-preview {
+	transform: translate(6px, -50%);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -8574,13 +8674,11 @@ html[data-new-desktop-ui] :is([data-field="field"], [data-field="compact"], [dat
 	initial-value: 0px;
 }
 
-/* Interface v2: with the inspector open, the session and the inspector are
- * two panels, each with the centre panel's fill, edge and corners, divided by
- * a narrow gap instead of a line. The shared surface stops drawing its
- * fill and edge; the session column draws its own from the panel's top, and
- * the rail draws one that starts an inset in from its left edge, which its
- * content clears. */
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"]) {
+/* Interface v2: while the inspector is open or sliding closed (:not([data-settled="true"])),
+ * the session and the inspector are two panels, each with the centre panel's fill, edge and
+ * corners, divided by a narrow gap instead of a line. Keeping the split styling until the
+ * close slide settles avoids a frame-0 corner and padding snap as the rail slides out. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"]:not([data-settled="true"])) {
 	/* Half the window inset: close enough to read as one workspace. */
 	--split-panel-gap: calc(var(--size-center-panel-inset-mac) / 2);
 	/* Each panel paints what the shared surface's ::before would have. */
@@ -8589,45 +8687,63 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-s
 
 /* Translucent dark: that fill is the darker centre plate, not the clear
  * primary surface, so both panels stay a step darker than the frame. */
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]):not([data-browser-native-live]) .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"]) {
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]):not([data-browser-native-live]) .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"]:not([data-settled="true"])) {
 	--split-panel-fill: var(--ao-center-plate);
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"])::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"]))::before {
 	background-color: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"])::after {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"]))::after {
 	border-color: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"])) > [data-panel]:first-child {
 	isolation: isolate;
+	-webkit-mask:
+		linear-gradient(#000 0 0) 0 0 / 100% var(--floating-panel-top) no-repeat,
+		linear-gradient(#000 0 0) 0 calc(var(--floating-panel-top) + var(--floating-panel-radius)) / 100% calc(100% - var(--floating-panel-top) - 2 * var(--floating-panel-radius)) no-repeat,
+		linear-gradient(#000 0 0) var(--floating-panel-radius) var(--floating-panel-top) / calc(100% - 2 * var(--floating-panel-radius)) calc(100% - var(--floating-panel-top)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 0 var(--floating-panel-top) / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 100% var(--floating-panel-top) / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 0 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat,
+		radial-gradient(circle, #000 70%, transparent 71%) 100% 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child::before,
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"]::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"])) > [data-panel]:first-child::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"])::before {
 	content: "";
 	position: absolute;
 	inset: var(--floating-panel-top) 0 0;
 	z-index: -1;
-	border: 1px solid var(--center-panel-edge);
 	border-radius: var(--floating-panel-radius);
 	background-color: var(--split-panel-fill);
 	pointer-events: none;
 }
 
-/* The session's edge is its own box now, not the divider on its last pixel. */
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child::after {
-	content: none;
+/* Each split panel draws its own border above content (like .center-panel-surface::after)
+ * so opaque chat, terminal, or file surfaces cannot paint over the rounded edge. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"])) > [data-panel]:first-child::after,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"])::after {
+	content: "";
+	position: absolute;
+	inset: var(--floating-panel-top) 0 0;
+	width: auto;
+	z-index: var(--z-index-chrome);
+	border: 1px solid var(--center-panel-edge);
+	border-radius: var(--floating-panel-radius);
+	background: transparent;
+	pointer-events: none;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"]) {
 	padding-left: var(--split-panel-gap);
 	background: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"]::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"])::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"])::after {
 	left: var(--split-panel-gap);
 }
 
@@ -8797,4 +8913,74 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.butto
 
 html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.button-classic, .button-emphasis, [aria-haspopup], [role="combobox"], [data-slot="select-trigger"]):active:not(:disabled) {
 	--button-color: color-mix(in oklab, var(--foreground) 15%, transparent);
+}
+
+/* When handing back from the right sidebar to Quick Details inside the shared
+ * container, fade out the split-panel chrome in sync with the inspector body. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"]::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"]::after {
+	transition: opacity 160ms ease-out;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-rail-state="expanded"][data-state="collapsed"]::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-rail-state="expanded"][data-state="collapsed"]::after {
+	opacity: 0;
+}
+
+/* Quick Details panel joins the Interface v2 overlay family: concentric corners
+ * (R = r + d: 8px rows + 6px inner padding + 1px border = 15px), quiet 5%
+ * foreground hairline, and lifted popover fill (6% lighter in translucent dark
+ * so it stays above the darker centre plate). Docked mode drops the transient
+ * shadow; floating mode keeps --shadow-popover. */
+html[data-new-desktop-ui] [data-slot="quick-details-card"] {
+	--quick-details-radius: calc(var(--radius-overlay-row) + 1px + 6px);
+	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+	background-color: var(--popover);
+	color: var(--popover-foreground);
+	box-shadow: var(--shadow-popover);
+}
+
+html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
+	box-shadow: none;
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="quick-details-card"] {
+	background-color: var(--ao-float-fill);
+}
+
+html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-row] {
+	border-radius: var(--radius-overlay-row);
+	padding-block: 4px;
+	font-size: var(--font-size-base);
+	line-height: 20px;
+}
+
+html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-static-row] {
+	padding-block: 4px;
+	font-size: var(--font-size-base);
+	line-height: 20px;
+}
+
+html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-row]:not([data-muted="true"]) {
+	color: var(--foreground);
+}
+
+html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-row]:is(:hover, :focus-visible) {
+	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+
+html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-testid="quick-details-actions-trigger"] {
+	border-radius: var(--radius-overlay-row);
+}
+
+html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-divider] {
+	border-color: color-mix(in oklab, var(--border), transparent 35%);
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) [data-slot="quick-details-card"] [data-quick-details-preview] {
+	--tw-ring-color: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) [data-slot="quick-details-card"] [data-testid="quick-details-artifact-preview"]:hover [data-quick-details-preview] {
+	--tw-ring-color: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
 }
