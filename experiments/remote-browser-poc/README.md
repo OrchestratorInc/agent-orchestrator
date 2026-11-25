@@ -1,0 +1,35 @@
+# Shared remote browser experiment
+
+These launchers run a Chromium profile that AO workers and a human viewer can control together. Everyone with the browser token can access its tabs and signed-in sites. Use a dedicated profile for this experiment.
+
+Run the commands below from `experiments/remote-browser-poc`. The launchers build `rbhost` from the last publicly available AO Cloud source, identified by commit and archive checksum in `rbhost-source.json`. The Windows build applies the process and browser startup changes in `windows/`. Both launchers use AO's pinned `agent-browser` binary.
+
+## Linux containers
+
+With a Linux Docker engine, Go, Node.js, Bash, curl, tar and OpenSSL installed:
+
+```bash
+./linux/up.sh
+export RB_URL=http://127.0.0.1:8080
+export RB_TOKEN="$(cat /tmp/rbpoc-token)"
+./linux/browser get title
+```
+
+`PORT` and `NAME` override the port and container name. The launcher can also share a containerized AO daemon's network namespace through `NETNS`. The default profile volume is `rbpoc-profile`.
+
+## Windows containers
+
+Use a local Windows x64 Docker Engine compatible with the Windows Server 2022 container image, PowerShell 7.4 or later, Go 1.27.1 or later, Git, tar and Node.js. In PowerShell, set a browser token, then start the launcher:
+
+```powershell
+$env:RB_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+./windows/up.ps1
+```
+
+Supply the same token to AO and to any shell running `./windows/browser.ps1 get title`. Keep the launcher running while using the browser. It listens on Windows loopback and forwards viewer and agent connections to the container's private NAT address. Ctrl+C stops the launcher and its container. Start it again with the same `-Name` to reuse the profile volume. `-Port` selects the loopback port.
+
+## Connect AO
+
+Set `AO_AGENT_BROWSER_URL` to the launcher's loopback HTTP URL and `AO_AGENT_BROWSER_TOKEN` to its token in the environment of the self-hosted AO daemon. Restart that daemon to pick up the settings. An AO worker can then run `ao browser snapshot` against the profile shown in the remote Browser panel.
+
+To exercise a disposable profile, set `RB_TOKEN` and run `node smoke.mjs` with Node.js 22.4 or later. Set `RB_URL` when using a port other than 8080. The test opens a synthetic page, clicks its button, reads its title, and receives a Chromium frame through the viewer WebSocket.
