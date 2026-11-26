@@ -30,6 +30,8 @@ The launcher downloads Chrome for Testing on the Windows host, caches the archiv
 
 Supply the same token to AO and to any shell running `./windows/browser.ps1 get title`. Keep the launcher running while using the browser. It listens on Windows loopback and forwards viewer and agent connections to the container's private NAT address. Ctrl+C stops the launcher and its container. Start it again with the same `-Name` to reuse the profile volume. `-Port` selects the loopback port.
 
+The Windows launcher creates a local Docker volume named `<Name>-profile` and labels it for that instance. On first use, a temporary offline container creates a private directory in the empty volume and grants `ContainerUser` access. The browser always runs as `ContainerUser`. If an older or unrelated volume already uses the name, choose a different `-Name` to keep the existing data.
+
 ## Connect AO
 
 Set `AO_AGENT_BROWSER_URL` to the launcher's loopback HTTP URL and `AO_AGENT_BROWSER_TOKEN` to its token in the environment of the self-hosted AO daemon. Restart that daemon to pick up the settings. An AO worker can then run `ao browser snapshot` against the profile shown in the remote Browser panel.

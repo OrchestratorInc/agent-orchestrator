@@ -1,4 +1,5 @@
 *
+!Prepare-Profile.ps1
 !dist/
 dist/*
 !dist/rbhost.exe

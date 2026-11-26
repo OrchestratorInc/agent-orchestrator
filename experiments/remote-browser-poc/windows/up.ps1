@@ -39,13 +39,15 @@ try {
 } finally {
     Pop-Location
 }
-$image = 'rbpoc:windows'
-docker build --tag $image $PSScriptRoot
+$image = docker build --quiet --tag rbpoc:windows $PSScriptRoot
+if ($image -isnot [string] -or $image -cnotmatch '^sha256:[0-9a-f]{64}$') {
+    throw 'Docker did not return the built image ID.'
+}
 
 # Windows NAT cannot bind a published port to one host IP. Leave the container
 # unpublished and relay only Windows loopback. The token is inherited by name.
-$volume = "${Name}-profile"
-$runArgs = @('create', '--name', $Name, '--network', 'nat', '--restart', 'on-failure:3',
+$volume = & (Join-Path $PSScriptRoot 'Initialize-ProfileVolume.ps1') -Name $Name -Image $image
+$runArgs = @('create', '--name', $Name, '--user', 'ContainerUser', '--network', 'nat', '--restart', 'on-failure:3',
     '--label', 'ao.experiment=remote-browser-poc', '--env', 'RB_TOKEN',
     '--mount', "type=volume,src=$volume,dst=C:\Users\ContainerUser\AppData\Local\rbpoc")
 foreach ($key in @('RB_LANG', 'RB_TZ', 'RB_SCHEME', 'RB_CHROME_LOG')) {
