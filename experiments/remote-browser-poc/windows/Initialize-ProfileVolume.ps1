@@ -19,7 +19,7 @@ foreach ($label in $labels.GetEnumerator()) {
 # Docker returns an existing volume with its original configuration and labels.
 docker @createArgs $volume | Out-Null
 $info = docker volume inspect --format '{{json .}}' $volume | ConvertFrom-Json -AsHashtable
-if ($info.Name -cne $volume -or $info.Driver -cne 'local' -or $info.Scope -cne 'local' -or $info.Options.Count) {
+if ($info.Name -cne $volume -or $info.Driver -cne 'local' -or $info.Scope -cne 'local' -or $info.Options.psbase.Count) {
     throw "Volume '$volume' is not a plain local Docker volume. Choose another -Name."
 }
 foreach ($label in $labels.GetEnumerator()) {
