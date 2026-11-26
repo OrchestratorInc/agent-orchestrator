@@ -1,0 +1,103 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSessionScmSummary } from "../../hooks/useSessionScmSummary";
+import type { ReviewTarget } from "../../hooks/useSessionWorkspaceFiles";
+import { openThreads, shownCommit, threadsForCommit, type DiffThread } from "../../lib/diff-threads";
+import type { WorkspaceSession } from "../../types/workspace";
+
+/** What the reader did to threads here, kept while their cards scroll out of view. */
+export type DiffThreadState = {
+	resolvedHere: ReadonlySet<string>;
+	sent: ReadonlySet<string>;
+	/** Open replies and their text, by thread. */
+	replies: ReadonlyMap<string, string>;
+	/** Threads opened from their one-line row; the rest stay folded. */
+	expanded: ReadonlySet<string>;
+	expand: (key: string) => void;
+	toggle: (key: string) => void;
+	markResolved: (key: string) => void;
+	markSent: (key: string) => void;
+	openReply: (key: string) => void;
+	saveReply: (key: string, text: string) => void;
+	closeReply: (key: string) => void;
+};
+
+export type DiffThreads = {
+	/** Every open thread on the session's open PRs. */
+	open: DiffThread[];
+	/** Threads of the commit on screen, whose lines can be trusted. */
+	onCommit: DiffThread[];
+	state: DiffThreadState;
+};
+
+const added = <T,>(set: ReadonlySet<T>, value: T): ReadonlySet<T> => (set.has(value) ? set : new Set(set).add(value));
+
+/** The session's PR review threads for the diff on screen; none without a session or the PR view. */
+export function useDiffThreads({ enabled, hostId, session, showResolved, target }: {
+	enabled: boolean;
+	hostId?: string;
+	session?: WorkspaceSession;
+	showResolved: boolean;
+	target: ReviewTarget;
+}): DiffThreads {
+	const on = enabled && session !== undefined && !session.cloud;
+	const query = useSessionScmSummary(session?.id, on, undefined, false, hostId);
+	const prs = on ? query.data?.prs : undefined;
+	const [resolvedHere, setResolvedHere] = useState<ReadonlySet<string>>(() => new Set());
+	const [sent, setSent] = useState<ReadonlySet<string>>(() => new Set());
+	const [replies, setReplies] = useState<ReadonlyMap<string, string>>(() => new Map());
+	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+	// Resolved from here: kept on their line as a folded row after GitHub confirms.
+	const [settledHere, setSettledHere] = useState<ReadonlySet<string>>(() => new Set());
+	const sessionId = session?.id;
+	useEffect(() => {
+		setResolvedHere(new Set());
+		setSent(new Set());
+		setReplies(new Map());
+		setExpanded(new Set());
+		setSettledHere(new Set());
+	}, [hostId, sessionId]);
+	// Once the summary says a thread is resolved the provider owns the state
+	// again, so one reopened on GitHub later shows open.
+	useEffect(() => {
+		const confirmed = new Set((prs ?? []).flatMap((pr) => (pr.threads ?? []).filter((thread) => thread.resolved).map((thread) => `${pr.url}#${thread.id}`)));
+		setResolvedHere((current) => ([...current].some((key) => confirmed.has(key)) ? new Set([...current].filter((key) => !confirmed.has(key))) : current));
+	}, [prs]);
+
+	const markResolved = useCallback((key: string) => {
+		setResolvedHere((current) => added(current, key));
+		setSettledHere((current) => added(current, key));
+		setExpanded((current) => {
+			if (!current.has(key)) return current;
+			const next = new Set(current);
+			next.delete(key);
+			return next;
+		});
+	}, []);
+	const expand = useCallback((key: string) => setExpanded((current) => added(current, key)), []);
+	const toggle = useCallback((key: string) => setExpanded((current) => {
+		const next = new Set(current);
+		if (!next.delete(key)) next.add(key);
+		return next;
+	}), []);
+	const markSent = useCallback((key: string) => setSent((current) => added(current, key)), []);
+	const saveReply = useCallback((key: string, text: string) => setReplies((current) => (!current.has(key) || current.get(key) === text ? current : new Map(current).set(key, text))), []);
+	const openReply = useCallback((key: string) => setReplies((current) => (current.has(key) ? current : new Map(current).set(key, ""))), []);
+	const closeReply = useCallback((key: string) => setReplies((current) => {
+		if (!current.has(key)) return current;
+		const next = new Map(current);
+		next.delete(key);
+		return next;
+	}), []);
+	const state = useMemo(
+		() => ({ resolvedHere, sent, replies, expanded, expand, toggle, markResolved, markSent, openReply, saveReply, closeReply }),
+		[closeReply, expand, expanded, markResolved, markSent, openReply, replies, resolvedHere, saveReply, sent, toggle],
+	);
+
+	const commit = shownCommit(target, session?.branchState?.head);
+	const open = useMemo(() => openThreads(prs ?? []).filter((entry) => !resolvedHere.has(entry.key)), [prs, resolvedHere]);
+	const onCommit = useMemo(
+		() => threadsForCommit(prs ?? [], commit).filter((entry) => showResolved || settledHere.has(entry.key) || !entry.thread.resolved),
+		[commit, prs, settledHere, showResolved],
+	);
+	return { open, onCommit, state };
+}

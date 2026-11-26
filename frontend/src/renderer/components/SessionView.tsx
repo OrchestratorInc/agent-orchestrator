@@ -2641,6 +2641,25 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[revealResolvedWorkspaceFile],
 	);
 
+	// A review thread the Files review should bring into view, until it has.
+	const [diffThreadRequest, setDiffThreadRequest] = useState<{ sessionId: string; threadId: string; key: number }>();
+	const setFilesSelection = useUiStore((state) => state.setFilesSelection);
+	const handleViewThreadInDiff = useCallback(
+		(target: { line?: number; path: string; threadId?: string }) => {
+			const { threadId } = target;
+			if (!threadId) {
+				handleOpenReviewFile(target);
+				return;
+			}
+			setFilesSelection(uiSessionId, { branch: { kind: "checked_out" }, changes: { kind: "commits", shas: [] } });
+			prepareFilesInspector();
+			setDiffThreadRequest((current) => ({ sessionId: uiSessionId, threadId, key: (current?.key ?? 0) + 1 }));
+		},
+		[handleOpenReviewFile, prepareFilesInspector, setFilesSelection, uiSessionId],
+	);
+	const shownThreadRequest = diffThreadRequest?.sessionId === uiSessionId ? diffThreadRequest : undefined;
+	const handleThreadRequestHandled = useCallback(() => setDiffThreadRequest((current) => (current ? { ...current, sessionId: "" } : current)), []);
+
 	const handleOpenFile = useCallback(
 		(path: string, line?: number) => {
 			void revealResolvedWorkspaceFile(path, { line, mode: "file" });
@@ -3330,7 +3349,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										// Not on screen while a maximized Browser or Files covers the workspace.
 										active={url === activePRUrl && !browserPoppedOut && !filesPoppedOut}
 										hostId={hostId}
-										onViewInDiff={handleOpenReviewFile}
+										onViewInDiff={handleViewThreadInDiff}
 										request={prTabs.request?.url === url ? prTabs.request : undefined}
 										session={session}
 										url={url}
@@ -3385,9 +3404,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 											onToggleMaximized={handleToggleFilesPopOut}
 											checkedOutBranch={session.branch}
 											projectKind={filesKind}
+											session={session}
 											sessionId={session.id}
 											split={filesSplit}
 											workspacePending={!sessionWorkspaceReady(session)}
+											threadRequest={shownThreadRequest}
+											onThreadRequestHandled={handleThreadRequestHandled}
 										/>
 									)
 								) : null
@@ -3480,6 +3502,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										onToggleMaximized={handleToggleFilesPopOut}
 										checkedOutBranch={session.branch}
 										projectKind={filesKind}
+										session={session}
 										sessionId={session.id}
 										split={filesSplit}
 										workspacePending={!sessionWorkspaceReady(session)}

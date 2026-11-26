@@ -249,7 +249,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	active?: boolean;
 	hostId?: string;
 	/** Opens a file's diff at a line, for a review thread's "View in diff". */
-	onViewInDiff?: (target: { line?: number; path: string }) => void;
+	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	/** The part the card asked to show; a new key asks again. */
 	request?: { section: PRTabSection; key: number };
 	session: WorkspaceSession;
