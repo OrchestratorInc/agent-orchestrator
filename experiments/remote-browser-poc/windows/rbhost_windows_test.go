@@ -36,6 +36,38 @@ func freePort(t *testing.T) string {
 	return fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
 }
 
+func TestMain(m *testing.M) {
+	if os.Getenv("RBHOST_TEST_EARLY_EXIT") == "1" {
+		fmt.Fprintln(os.Stderr, "private Chromium output")
+		os.Exit(23)
+	}
+	os.Exit(m.Run())
+}
+
+func TestWindowsChromeStartupFailure(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RB_TOKEN", rand.Text())
+	t.Setenv("RB_CHROME_LOG", "")
+	t.Setenv("RBHOST_TEST_EARLY_EXIT", "1")
+	for _, tc := range []struct{ name, exe, want string }{
+		{"start failure", filepath.Join(t.TempDir(), "missing.exe"), "start Chromium:"},
+		{"early exit", self, "exited with status 0x17"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, *rbhost, "-chrome", tc.exe, "-data", t.TempDir(), "-cdp-port", freePort(t))
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), tc.want) || strings.Contains(string(out), "private Chromium output") {
+				t.Fatalf("unexpected startup result: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 func TestWindowsBrowser(t *testing.T) {
 	if *rbhost == "" || *chrome == "" || *agent == "" || *ao == "" {
 		t.Fatal("specify -rbhost, -chrome, -agent-browser and -ao")

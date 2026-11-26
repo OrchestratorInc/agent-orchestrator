@@ -34,7 +34,7 @@ index 0000000..8342d51
 +	return err
 +}
 diff --git a/internal/agentbrowser/host/main.go b/internal/agentbrowser/host/main.go
-index dc34b2e..afb2390 100644
+index dc34b2e..67c54be 100644
 --- a/internal/agentbrowser/host/main.go
 +++ b/internal/agentbrowser/host/main.go
 @@ -9,4 +9,5 @@ import (
@@ -125,7 +125,16 @@ index dc34b2e..afb2390 100644
 -	DieWithParent(cmd.SysProcAttr, syscall.SIGKILL)
  	cmd.Env = chromeEnv()
  	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-@@ -446,15 +431,6 @@ func launchChromeArgs(ctx context.Context, bin string, port int, args []string)
+@@ -439,26 +424,25 @@ func launchChromeArgs(ctx context.Context, bin string, port int, args []string)
+ 	}
+ 	if err := cmd.Start(); err != nil {
+-		return "", err
++		return "", fmt.Errorf("start Chromium: %w", err)
+ 	}
+ 	go func() {
+-		_ = cmd.Wait()
++		waitErr := cmd.Wait()
+ 		if stopping.Load() {
  			os.Exit(0)
  		}
 -		// Chromium crashed, was killed (OOM) or lost its CDP connection. Start
@@ -137,13 +146,34 @@ index dc34b2e..afb2390 100644
 -		self, err := os.Executable()
 -		if err == nil {
 -			err = syscall.Exec(self, os.Args, os.Environ())
--		}
--		log.Fatalf("restart: %v", err)
 +		// The container restart policy relaunches rbhost with its persisted profile.
-+		log.Fatal("Chromium exited")
++		if cmd.ProcessState == nil {
++			log.Fatalf("wait for Chromium (PID %d): %v", cmd.Process.Pid, waitErr)
+ 		}
+-		log.Fatalf("restart: %v", err)
++		log.Fatalf("Chromium (PID %d) exited with status %#x", cmd.Process.Pid, cmd.ProcessState.ExitCode())
  	}()
- 	deadline := time.Now().Add(20 * time.Second)
-@@ -799,29 +775,17 @@ func (h *host) runAgent(ctx context.Context, args []string) ([]byte, error) {
+-	deadline := time.Now().Add(20 * time.Second)
+-	for time.Now().Before(deadline) {
+-		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", port))
++	readyCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
++	defer cancel()
++	req, err := http.NewRequestWithContext(readyCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/json/version", port), nil)
++	if err != nil {
++		return "", err
++	}
++	for readyCtx.Err() == nil {
++		resp, err := http.DefaultClient.Do(req)
+ 		if err == nil {
+ 			var v struct {
+@@ -473,5 +457,5 @@ func launchChromeArgs(ctx context.Context, bin string, port int, args []string)
+ 		time.Sleep(200 * time.Millisecond)
+ 	}
+-	return "", fmt.Errorf("no CDP endpoint on port %d", port)
++	return "", fmt.Errorf("Chromium (PID %d) started but did not publish a CDP endpoint on port %d: %w", cmd.Process.Pid, port, readyCtx.Err())
+ }
+ 
+@@ -799,29 +783,17 @@ func (h *host) runAgent(ctx context.Context, args []string) ([]byte, error) {
  	// that daemon is none of this service's.
  	cmd.Env = append(os.Environ(), "AGENT_BROWSER_SOCKET_DIR="+agentSocketDir)
 -	return cmd.CombinedOutput()
@@ -183,7 +213,7 @@ index dc34b2e..afb2390 100644
 +var agentSession = "rb-" + rand.Text()
  
  // agentDir is agent-browser's working directory, and agentSocketDir its
-@@ -974,5 +938,5 @@ func (h *host) handleAgent(w http.ResponseWriter, r *http.Request) {
+@@ -974,5 +946,5 @@ func (h *host) handleAgent(w http.ResponseWriter, r *http.Request) {
  // absPath finds the absolute paths in agent-browser's output (a file saved
  // where it chose): a "/" that starts a word, not the one in "./shot.png".
 -var absPath = regexp.MustCompile(`(?:^|[\s'"])(/[^\s'"]+)`)
