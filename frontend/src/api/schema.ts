@@ -9788,6 +9788,8 @@ export interface components {
             line?: number;
             path?: string;
             resolved: boolean;
+            /** @description LEFT when line counts in the old file (a comment on a deleted line); otherwise it counts in the new one. */
+            side?: string;
         };
         SessionPRUnresolvedReviewer: {
             count: number;

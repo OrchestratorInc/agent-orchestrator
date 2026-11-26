@@ -27704,6 +27704,10 @@ components:
           type: string
         resolved:
           type: boolean
+        side:
+          description: LEFT when line counts in the old file (a comment on a deleted
+            line); otherwise it counts in the new one.
+          type: string
       required:
       - id
       - resolved
