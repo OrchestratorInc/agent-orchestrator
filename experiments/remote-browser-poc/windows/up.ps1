@@ -7,7 +7,8 @@ param(
     [ValidateRange(1, 65535)]
     [int] $Port = 8080,
     [string] $GoCommand = 'go',
-    [string] $SourceArchive
+    [string] $SourceArchive,
+    [string] $ChromeArchive
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -30,6 +31,7 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $build = @{ OutputPath = (Join-Path $dist 'rbhost.exe'); GoCommand = $GoCommand }
 if ($SourceArchive) { $build.SourceArchive = $SourceArchive }
 & (Join-Path $PSScriptRoot 'Build-Rbhost.ps1') @build
+& (Join-Path $PSScriptRoot 'Prepare-Chrome.ps1') -ChromeArchive $ChromeArchive
 Push-Location -LiteralPath $dist
 try {
     # Reuse AO's verified binaries and third-party notices.

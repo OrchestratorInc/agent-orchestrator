@@ -26,6 +26,8 @@ $env:RB_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenera
 ./windows/up.ps1
 ```
 
+The launcher downloads Chrome for Testing on the Windows host, caches the archive in `windows/dist`, and verifies its pinned SHA-256 before extracting it for Docker. To reuse an existing copy across checkouts, pass `-ChromeArchive <path-to-chrome-win64.zip>`. Once the base image is available locally, the Docker build uses only staged files.
+
 Supply the same token to AO and to any shell running `./windows/browser.ps1 get title`. Keep the launcher running while using the browser. It listens on Windows loopback and forwards viewer and agent connections to the container's private NAT address. Ctrl+C stops the launcher and its container. Start it again with the same `-Name` to reuse the profile volume. `-Port` selects the loopback port.
 
 ## Connect AO
