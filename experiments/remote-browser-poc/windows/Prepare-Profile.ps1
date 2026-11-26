@@ -33,6 +33,7 @@ if ([IO.File]::GetAttributes($state) -band [IO.FileAttributes]::ReparsePoint) {
     throw 'The profile directory must not be a reparse point.'
 }
 $probe = [IO.Path]::Combine($state, [guid]::NewGuid().ToString('N'))
-$stream = [IO.FileStream]::new($probe, 'CreateNew', 'Write', 'None', 1, 'DeleteOnClose')
+$stream = [IO.FileStream]::new($probe, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+    [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
 try { $stream.WriteByte(1) } finally { $stream.Dispose() }
 'ready'
