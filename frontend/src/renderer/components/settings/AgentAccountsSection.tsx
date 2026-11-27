@@ -5,7 +5,7 @@ import type { components } from "../../../api/schema";
 import { getAgentUILogin, type AgentLoginSnapshot } from "../../hooks/useAgentAuth";
 import type { AgentAccountColor } from "../../hooks/useAgentAccounts";
 import { useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../hooks/useAgentEndpoint";
-import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type AgentAccountProvider } from "../../hooks/useAgentAccounts";
+import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderNames, agentAccountProviderReadsLimits, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type AgentAccountProvider } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { baseUrlForHost } from "../../lib/host-clients";
@@ -402,7 +402,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				badged={rows.length > 1}
 				letters={letters.get(account.id)}
 			/>; })}
-			{!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
+			{/* Moving at a usage limit needs the limits AO reads; it reads no Antigravity limits. */}
+			{!hostId && hasMultipleAccounts && agentAccountProviderReadsLimits(provider) ? <AccountHandoffRow /> : null}
 		</HarnessDetailGroup>
 		{editing ? <AccountEditDialog
 			account={editing}
