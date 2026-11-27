@@ -210,6 +210,11 @@ func TestTickMaterializesNewestDueOccurrence(t *testing.T) {
 	if len(store.runs) != 1 || len(spawner.calls) != 1 {
 		t.Fatalf("runs=%d spawns=%d, want 1 and 1", len(store.runs), len(spawner.calls))
 	}
+	select {
+	case <-svc.Kicks():
+	default:
+		t.Fatal("a launch did not kick the next pass")
+	}
 	if got := store.automations["automation-1"].NextRunAt; !got.Equal(base.Add(6 * time.Hour)) {
 		t.Fatalf("next run = %s, want %s", got, base.Add(6*time.Hour))
 	}
