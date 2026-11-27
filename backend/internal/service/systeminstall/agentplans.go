@@ -65,6 +65,7 @@ var agentDocumentationURLs = map[Target]string{
 	TargetOpenInterpreter: "https://www.openinterpreter.com/docs/terminal/install",
 	TargetTau:             "https://github.com/huggingface/tau",
 	TargetFreebuff:        "https://www.npmjs.com/package/freebuff",
+	TargetPax:             "https://pypi.org/project/pydantic-ai-pax/",
 }
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
@@ -300,6 +301,9 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		plans = []Plan{s.planNPM(target, "freebuff")}
 	case TargetTau:
 		plans = []Plan{s.planUV(target, "tau-ai")}
+	case TargetPax:
+		// Pax's only documented installer, on every platform.
+		plans = []Plan{s.planUV(target, "pydantic-ai-pax")}
 	case TargetOpenInterpreter:
 		plan := s.officialByOS(target, "https://www.openinterpreter.com/install", "sh", "https://www.openinterpreter.com/install.ps1", agentDocumentationURLs[target])
 		if plan.Script != nil {

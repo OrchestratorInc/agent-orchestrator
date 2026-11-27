@@ -74,6 +74,9 @@ var plans = []Plan{
 	plan("open-interpreter", ActionLogin, "Log in to Open Interpreter", []string{"interpreter", "login"}, "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install"),
 	plan("perplexity", ActionLogin, "Log in to Perplexity", []string{"perplexity", "login"}, "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity"),
 	plan("freebuff", ActionLogin, "Log in to Freebuff", []string{"freebuff", "login"}, "Native browser sign-in; the login URL is also printed for copying", "https://freebuff.com"),
+	// Pax signs in only from its own /login; `pydantic-ai-pax` avoids macOS's
+	// unrelated `pax` archiver.
+	terminalInputPlan("pax", ActionLogin, "Log in to Pax", []string{"pydantic-ai-pax"}, "/login\r", "Answer Pax's folder trust question if asked, then select Open login to sign in to openai-codex or github-copilot; save other providers' API keys with /keys", "https://github.com/pydantic/pydantic-ai/tree/main/src/pydantic_ai_pax"),
 }
 
 func terminalInputPlan(agentID string, action Action, title string, command []string, terminalInput, guidance, docs string) Plan {

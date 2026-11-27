@@ -139,6 +139,9 @@ Die Unterstützung für Worker, Chat und Reviewer unterscheidet sich je nach Age
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/pax-dark.svg" /><img src="../frontend/src/renderer/assets/agents/pax-light.svg" alt="Pax" width="24" height="24" align="middle" /></picture> &nbsp; <b>Pax</b></td>
+  </tr>
 </table>
 
 <br />

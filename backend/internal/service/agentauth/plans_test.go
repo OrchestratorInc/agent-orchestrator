@@ -65,6 +65,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"open-interpreter", "Log in to Open Interpreter", "interpreter", "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install", "", ActionLogin, []string{"interpreter", "login"}},
 		{"perplexity", "Log in to Perplexity", "perplexity", "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity", "", ActionLogin, []string{"perplexity", "login"}},
 		{"freebuff", "Log in to Freebuff", "freebuff", "Native browser sign-in; the login URL is also printed for copying", "https://freebuff.com", "", ActionLogin, []string{"freebuff", "login"}},
+		{"pax", "Log in to Pax", "pydantic-ai-pax", "Answer Pax's folder trust question if asked, then select Open login to sign in to openai-codex or github-copilot; save other providers' API keys with /keys", "https://github.com/pydantic/pydantic-ai/tree/main/src/pydantic_ai_pax", "/login\r", ActionLogin, []string{"pydantic-ai-pax"}},
 	}
 
 	svc := New(foundExecutables(cases), nil)
