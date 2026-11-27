@@ -68,7 +68,7 @@ func (f *schedulerMemoryStore) ClaimNextAutomationRun(_ context.Context, now, le
 	}
 	active := map[domain.AutomationID]bool{}
 	for _, run := range f.runs {
-		if run.Status == domain.AutomationRunSpawning || run.Status == domain.AutomationRunRunning {
+		if run.Status == domain.AutomationRunSpawning || (run.Status == domain.AutomationRunRunning && f.automations[run.AutomationID].Trigger != domain.AutomationTriggerCall) {
 			active[run.AutomationID] = true
 		}
 	}
