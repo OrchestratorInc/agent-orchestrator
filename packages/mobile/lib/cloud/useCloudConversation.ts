@@ -395,7 +395,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		return !shown || showsConversation(cloudConversationSnapshot(shown, list, { partial: true }).items);
 	}, []);
 	const [readBack, setReadBack] = useState<{ key: string; generation: number; running: boolean }>();
-	const readBackStarted = Boolean(chatKey) && readBack?.key === chatKey && readBack.generation === generation.current;
+	const readBackStarted = Boolean(chatKey) && readBack !== undefined && readBack.key === chatKey && readBack.generation === generation.current;
 	const quietPage = Boolean(conversation && history?.hasOlder && !showsConversation(conversation.items));
 	const readingBack = readBackStarted ? readBack!.running : quietPage;
 	const readBackReady = active && !readBackStarted && quietPage && !history?.recentPending && !loadingOlder;
