@@ -202,7 +202,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 		/** Adds an account that runs the CLI on an API key; the daemon checks the key with the provider first. */
 		addApiKey: async (provider: AgentAccountApiKeyProvider, name: string, apiKey: string, color?: AgentAccountColor) =>
 			setAccounts(unwrap(await client(hostId).POST("/api/v1/agents/accounts/api-keys", { body: { provider, name, apiKey, ...(color ? { color } : {}) } })).accounts),
-		/** Renames a saved account and sets its color; an empty color clears it. */
+		/** Renames an account and sets its color; an empty color takes the first one no other account of the provider uses. */
 		update: async (accountId: string, change: { name?: string; color?: AgentAccountColor | "" }) => {
 			const updated = unwrap(await client(hostId).PATCH("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } }, body: change }));
 			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
