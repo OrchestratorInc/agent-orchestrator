@@ -745,13 +745,8 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	background: transparent;
 }
 
-/* The rail's line is drawn by the session column, one pixel left of the rail,
- * so the rail's own edge pixel is empty. The resize handle's hover line (which
- * the rail clips to its own box) steps onto that pixel, so it continues the
- * divider instead of floating 1px off it. */
-.center-panel-shell--floating-topbar [data-slot="inspector-container"] [data-resize-line] {
-	transform: translateX(-1px);
-}
+/* The resize handle's hover line finds that line itself (SessionInspectorRail's
+ * `edge`), so no nudge here: a fixed offset drifts as soon as the layout does. */
 
 /* Page roots (board, session, automations, …) fill the whole surface, band
  * included; the panel fill comes from the surface's ::before instead. */
@@ -2146,7 +2141,6 @@ textarea,
 	width: calc(100% / 1.8);
 	margin-left: calc(100% * 0.775 / 1.8);
 	overflow: hidden;
-	text-overflow: ellipsis;
 	white-space: nowrap;
 	/* Tinted toward the working blue at low strength, like the row's spinner, so a
 	   working title reads apart from an idle one without a row fill. */
@@ -2167,6 +2161,65 @@ textarea,
 	.sidebar-working-shimmer {
 		display: none;
 	}
+}
+
+/* Sidebar session titles: one line with no ellipsis. A title that doesn't fit
+   (useTitleMarquee sets data-overflow) fades out at its right edge; while the
+   row is hovered, after about 1.5s, it slides to its end and back in a
+   loop, fading the left edge once the start has moved out. Leaving the row
+   drops the animation, so the title snaps straight back to its start. The
+   working shimmer's copy carries its own track and moves in step. */
+@property --session-title-fade-start {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+@property --session-title-fade-end {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 24px;
+}
+
+.session-title {
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.session-title-track {
+	display: inline-block;
+	white-space: nowrap;
+}
+
+.session-title[data-overflow] {
+	/* A soft ease that is already moving at the start, so the slide reads at
+	   once instead of creeping out of a full ease-in. */
+	--session-title-ease: cubic-bezier(0.35, 0.15, 0.65, 0.85);
+	mask-image: linear-gradient(to right, transparent 0, #000 var(--session-title-fade-start), #000 calc(100% - var(--session-title-fade-end)), transparent 100%);
+}
+
+/* Only with motion allowed: under reduced motion the title keeps its static
+   fade and never slides. */
+@media (prefers-reduced-motion: no-preference) {
+	.group\/session-row:is(:hover, :has(:focus-visible)) .session-title[data-overflow] {
+		animation: session-title-fade var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
+	}
+
+	.group\/session-row:is(:hover, :has(:focus-visible)) .session-title[data-overflow] .session-title-track {
+		animation: session-title-scroll var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
+	}
+}
+
+@keyframes session-title-scroll {
+	0%, 12% { translate: 0; }
+	88%, 100% { translate: calc(-1 * var(--marquee-distance)); }
+}
+
+@keyframes session-title-fade {
+	0%, 12% { --session-title-fade-start: 0px; --session-title-fade-end: 24px; }
+	24% { --session-title-fade-start: 16px; }
+	76% { --session-title-fade-end: 24px; }
+	88%, 100% { --session-title-fade-start: 16px; --session-title-fade-end: 0px; }
 }
 
 /* Project → session tree rail. A muted spine drops from under the project
@@ -3215,6 +3268,7 @@ html.sidebar-reordering * {
 .cursor-chat-timeline .chat-md li,
 .cursor-chat-timeline .chat-md blockquote,
 .cursor-chat-timeline .cursor-chat-human-message,
+.cursor-chat-timeline .chat-bubble,
 .cursor-chat-timeline .cursor-chat-origin-message > p {
 	font-size: var(--chat-readable-font-size);
 	line-height: 1.58;
@@ -3247,7 +3301,10 @@ html.sidebar-reordering * {
 	font-size: var(--chat-readable-code-font-size);
 }
 
-.cursor-chat-timeline .cursor-chat-human-message {
+/* The bubble's text, and that of every message drawn in its shape (CHAT_BUBBLE_SHAPE:
+   a tagged message's dashed box, a focused steer), so they lay out alike. */
+.cursor-chat-timeline .cursor-chat-human-message,
+.cursor-chat-timeline .chat-bubble {
 	font-size: 14px;
 }
 
@@ -3409,6 +3466,34 @@ html.sidebar-reordering * {
 [data-composer-notice] + .cursor-chat-composer {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
+}
+
+/*
+ * Opening a mention or "Jump to message": the message it scrolled to (its
+ * bubble when it has one, see lib/chat-flash.ts) takes a background tint that
+ * fades back to its own surface, so the eye lands on it. One treatment for
+ * both, and no ring or glow on permanent content. The animation has no end
+ * keyframe, so it fades to whatever background the surface already has.
+ * Reduced motion keeps a 1px outline for the same moment instead.
+ */
+[data-chat-flash] {
+	border-radius: var(--radius-lg);
+	animation: chat-target-flash 1.6s ease-out;
+}
+
+@keyframes chat-target-flash {
+	0%,
+	35% {
+		background-color: var(--color-accent-weak);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-chat-flash] {
+		animation: none;
+		outline: 1px solid var(--color-accent);
+		outline-offset: 2px;
+	}
 }
 
 /* Dragging remains visible without changing the composer's structural edge. */
@@ -6542,6 +6627,22 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	color: inherit;
 }
 
+/*
+ * Comments on a shared Cloud session: a commented passage gets a soft tint
+ * (no underline, no border), a little stronger while its thread is open.
+ * --color-comment-quote-edge (tokens.css) is the quote's edge in the comment
+ * pane and the "From a comment thread" card, the same hue.
+ */
+[data-chat-find-surface] ::highlight(ao-comment) {
+	background-color: var(--color-comment-highlight);
+	color: inherit;
+}
+
+[data-chat-find-surface] ::highlight(ao-comment-active) {
+	background-color: var(--color-comment-highlight-strong);
+	color: inherit;
+}
+
 /* Text selected in an artifact preview while its ask bar has focus. */
 [data-artifact-selection-scope] ::highlight(artifact-selection) {
 	background-color: var(--color-term-selection-light);
@@ -6992,13 +7093,6 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	mask-repeat: repeat, no-repeat;
 	-webkit-mask-composite: source-in, source-over;
 	mask-composite: intersect, add;
-}
-
-/* Guided tour (GuidedTour): the rest of the window fades back toward the page
- * rather than greying out, and a thin focus-coloured ring marks what's lit. */
-:root {
-	--tour-scrim: color-mix(in oklch, var(--background) 68%, transparent);
-	--tour-ring: color-mix(in oklch, var(--ring) 80%, transparent);
 }
 
 /* Onboarding illustration style: a black-and-white line drawing. Strokes
@@ -7542,8 +7636,10 @@ html[data-new-desktop-ui] {
 	--sidebar-width-rail: calc(var(--sidebar-rail-button) + 16px);
 }
 
+/* Open, 2px past the right edge stay painted: the resize line is centered on
+ * the panel's border, which starts where the sidebar ends. */
 html[data-new-desktop-ui] .sidebar-rail-clip {
-	clip-path: inset(0 0 0 0);
+	clip-path: inset(0 -2px 0 0);
 	transition: clip-path var(--ease-shell-panel);
 }
 
@@ -7895,7 +7991,8 @@ html[data-new-desktop-ui] .cursor-chat-composer {
 
 /* The user's message bubble tightens by 1px on every side: 9px above and
  * below and 11px at the sides (10px and 12px with the flag off). */
-html[data-new-desktop-ui] .cursor-chat-human-message {
+html[data-new-desktop-ui] .cursor-chat-human-message,
+html[data-new-desktop-ui] .chat-bubble {
 	padding: 9px 11px;
 }
 
@@ -8132,6 +8229,13 @@ html[data-new-desktop-ui] [role="menu"]:not(:has(> [role="menuitem"]:not([aria-h
 	display: none;
 }
 
+/* Stay Awake's switch row wraps its icon in a span, which the rule above
+ * doesn't reach; drop it too so the Mobile menu is words only. Its paused
+ * warning still shows as the row's red second line and on the footer icon. */
+html[data-new-desktop-ui] [role="menu"] [data-awake-menu-icon] {
+	display: none;
+}
+
 /* The menu's edge: a slight hairline so the panel holds its shape over any
  * surface; the overlay border token is too faint to read on its own. */
 html[data-new-desktop-ui] [role="menu"] {
@@ -8149,7 +8253,8 @@ html[data-new-desktop-ui] [role="menu"] :is([role="menuitem"], [role="menuitemch
 
 /* A destructive row under the pointer takes a soft red fill instead, so the
  * row reads as a warning before it runs. */
-html[data-new-desktop-ui] [role="menu"] .text-destructive:is(:focus, [data-highlighted]):not([data-disabled]) {
+/* Same selector shape as the fill rule above, so this one outranks it. */
+html[data-new-desktop-ui] [role="menu"] :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]).text-destructive:is(:focus, [data-highlighted]):not([data-disabled], .settings-menu-surface [class*="before:absolute"]) {
 	background-color: color-mix(in oklab, var(--destructive) 22%, transparent);
 	color: color-mix(in oklab, var(--destructive) 75%, var(--foreground));
 }
@@ -8389,4 +8494,69 @@ html[data-new-desktop-ui] [data-field="inline"] {
  * the input inside it uses the field's text size. */
 html[data-new-desktop-ui] :is([data-field="field"], [data-field="compact"], [data-field="search"]) :where(input:not(.font-mono)) {
 	font-size: var(--font-size-base);
+}
+
+/* Registered so it computes to a length: the inspector's resize line reads it
+ * (SessionInspectorRail) to sit in the middle of the gap. 0 = no split. */
+@property --split-panel-gap {
+	syntax: "<length>";
+	inherits: true;
+	initial-value: 0px;
+}
+
+/* Interface v2: with the inspector open, the session and the inspector are
+ * two panels, each with the centre panel's fill, edge and corners, divided by
+ * a narrow gap instead of a line. The shared surface stops drawing its
+ * fill and edge; the session column draws its own from the panel's top, and
+ * the rail draws one that starts an inset in from its left edge, which its
+ * content clears. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"]) {
+	/* Half the window inset: close enough to read as one workspace. */
+	--split-panel-gap: calc(var(--size-center-panel-inset-mac) / 2);
+	/* Each panel paints what the shared surface's ::before would have. */
+	--split-panel-fill: var(--color-bg-primary);
+}
+
+/* Translucent dark: that fill is the darker centre plate, not the clear
+ * primary surface, so both panels stay a step darker than the frame. */
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]):not([data-browser-native-live]) .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"]) {
+	--split-panel-fill: var(--ao-center-plate);
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"])::before {
+	background-color: transparent;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"])::after {
+	border-color: transparent;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child {
+	isolation: isolate;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"]::before {
+	content: "";
+	position: absolute;
+	inset: var(--floating-panel-top) 0 0;
+	z-index: -1;
+	border: 1px solid var(--center-panel-edge);
+	border-radius: var(--floating-panel-radius);
+	background-color: var(--split-panel-fill);
+	pointer-events: none;
+}
+
+/* The session's edge is its own box now, not the divider on its last pixel. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child::after {
+	content: none;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] {
+	padding-left: var(--split-panel-gap);
+	background: transparent;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"]::before {
+	left: var(--split-panel-gap);
 }

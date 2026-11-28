@@ -18,27 +18,66 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 )
 
+// memStore guards its fields with mu: listing accounts can save a color, so a
+// List may write while another reads.
 type memStore struct {
+	mu       sync.Mutex
 	accounts []domain.AgentAccount
+	devices  map[string]domain.AgentAccountLabel
 	defaults map[domain.AgentAccountProvider]string
 	bindings map[domain.SessionID]string
 	hintErr  error // fails UpdateAgentAccountKeyHint
 }
 
 func (m *memStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
-	return m.accounts, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]domain.AgentAccount(nil), m.accounts...), nil
 }
 func (m *memStore) CreateAgentAccount(_ context.Context, a domain.AgentAccount) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.accounts = append(m.accounts, a)
 	return nil
 }
+func (m *memStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]domain.AgentAccountLabel, len(m.devices))
+	for id, label := range m.devices {
+		out[id] = label
+	}
+	return out, nil
+}
+func (m *memStore) SetDeviceAgentAccountIdentity(_ context.Context, id, name, color string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.devices == nil {
+		m.devices = map[string]domain.AgentAccountLabel{}
+	}
+	m.devices[id] = domain.AgentAccountLabel{Name: name, Color: color}
+	return nil
+}
 func (m *memStore) UpdateAgentAccountKeyHint(_ context.Context, id, hint string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.hintErr != nil {
 		return m.hintErr
 	}
 	for i := range m.accounts {
 		if m.accounts[i].ID == id && (m.accounts[i].APIKey() || m.accounts[i].SetupToken()) {
 			m.accounts[i].KeyHint = hint
+			return nil
+		}
+	}
+	return ports.ErrAgentAccountUnknown
+}
+func (m *memStore) UpdateAgentAccountIdentity(_ context.Context, id, name, color string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.accounts {
+		if m.accounts[i].ID == id {
+			m.accounts[i].Name, m.accounts[i].Color = name, color
 			return nil
 		}
 	}
@@ -533,6 +572,12 @@ func TestNewTaskOnAKnownBadDefaultStartsOnAnotherAccount(t *testing.T) {
 	}
 	if err := svc.BindSession(ctx, "none", domain.HarnessClaudeCode, ""); !errors.Is(err, ports.ErrAgentAccountDefaultUnusable) {
 		t.Fatalf("bind with every account signed out: %v", err)
+	}
+	// A custom endpoint sends its own key, not an account's sign-in, so the
+	// same cached signed-out default with no fallback still starts the task.
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool { return p == domain.AgentAccountProviderClaude })
+	if err := svc.BindSession(ctx, "endpoint", domain.HarnessClaudeCode, ""); err != nil || store.bindings["endpoint"] != "device-claude" {
+		t.Fatalf("bind on a custom endpoint with every account signed out: %q %v", store.bindings["endpoint"], err)
 	}
 }
 
