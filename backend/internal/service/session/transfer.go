@@ -149,6 +149,12 @@ func (s *Service) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		return domain.Session{}, false, nil, transferError(err)
 	}
 	resumed = t.Native != nil && rec.Metadata.AgentSessionID == t.Native.NativeID
+	// A carried conversation resumes in the terminal; a session that was in Chat goes back to Chat.
+	if t.Mode == domain.SessionModeChat && t.Native != nil {
+		if err := s.switchMovedSessionToChat(ctx, rec.ID); err != nil {
+			warnings = append(warnings, movedChatInTerminal)
+		}
+	}
 	for _, pr := range t.PullRequests {
 		if _, err := s.ClaimPR(ctx, rec.ID, pr, ClaimPROptions{AllowTakeover: true}); err != nil {
 			warnings = append(warnings, fmt.Sprintf("Could not claim %s here: %v", pr, err))
