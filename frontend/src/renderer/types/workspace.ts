@@ -237,6 +237,10 @@ export type WorkspaceSession = {
 	autoInjectReview?: boolean;
 	/** Whether CI failures are automatically injected into the worker. */
 	autoInjectCI?: boolean;
+	/** The Orchestrator Cloud session this session moved to; it is archived here and continues there. */
+	movedTo?: { orgId: string; sessionId: string; at?: string };
+	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */
+	moveStarted?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
 	createdAt?: string;
 	/** ISO timestamp from the daemon. */
@@ -296,6 +300,8 @@ export type WorkspaceSession = {
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */
 		createdByUserId?: string;
+		/** Set on an AO Cloud automation run's session: it is shared only to watch, with teams and by link. */
+		automationRunId?: string;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
 		sandboxProvider?: string;
@@ -310,6 +316,8 @@ export type WorkspaceSession = {
 		startupError?: { code: string; message: string; at: string; detail?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */
 		coderWorkspaceUrl?: string;
+		/** The session moved to another computer and continues there; it cannot be restored. */
+		movedAway?: true;
 	};
 };
 
