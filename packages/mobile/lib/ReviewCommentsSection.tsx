@@ -231,8 +231,10 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 					markReviewCommentsSent(sentScope, [comment.sentKey]);
 				}
 			} else {
-				await connection.sendToWorker(sessionId, reviewCommentsWorkerMessage(block, batch));
-				markReviewCommentsSent(sentScope, keys);
+				// A batch too large for one message leaves its last comments out; they stay unsent.
+				const message = reviewCommentsWorkerMessage(block, batch);
+				await connection.sendToWorker(sessionId, message.text);
+				markReviewCommentsSent(sentScope, message.included.map((comment) => comment.sentKey));
 			}
 			haptics.success();
 		} catch (cause) {

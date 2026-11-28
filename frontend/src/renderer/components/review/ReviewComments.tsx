@@ -27,6 +27,7 @@ export type ReviewCommentActions = {
 	/**
 	 * Sends every open comment on a PR to the worker agent. `onSent` is called for
 	 * each comment once it is delivered, so a failure partway keeps the ones that landed.
+	 * Only those are marked sent: one a message had no room for stays unsent.
 	 */
 	onSendAll?: (block: ReviewPRBlock, comments: ReviewComment[], onSent: (comment: ReviewComment) => void) => Promise<void>;
 	/** Resolves an inline thread on the provider. */
@@ -226,7 +227,6 @@ function ReviewPRBlockView({
 		setSendAllError(false);
 		try {
 			await actions.onSendAll(block, batch, (comment) => markSent([comment.sentKey]));
-			markSent(keys);
 		} catch {
 			setSendAllError(true);
 		} finally {

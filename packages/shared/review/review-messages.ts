@@ -43,13 +43,18 @@ export function reviewCommentWorkerMessage(comment: ReviewComment, block: Pick<R
 	});
 }
 
+/** A Send all message and the comments it carries, the ones to mark sent once it is delivered. */
+export type ReviewCommentsWorkerMessage = { text: string; included: readonly ReviewComment[] };
+
 /**
  * A PR's open comments in one message, so the worker takes them as one round.
  * Over the limit, the room left beside the fixed lines is shared out: short
  * comments stay whole and the long ones are cut to an equal share. When there
- * are too many comments for even that, the last ones are left to the PR link.
+ * are too many comments for even that, the last ones are left out (the message
+ * says how many, with the PR link) and are not in `included`, so they stay
+ * unsent for the next Send all.
  */
-export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" | "webUrl">, comments: readonly ReviewComment[]): string {
+export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" | "webUrl">, comments: readonly ReviewComment[]): ReviewCommentsWorkerMessage {
 	const header = `Pull request #${block.number} has ${comments.length} open review ${comments.length === 1 ? "comment" : "comments"}. Address the actionable ones, run the relevant tests, commit the fixes, and push the branch.`;
 	const entries = comments.map((comment, index) => {
 		const reviewer = boundPart(sanitizeWorkerMessagePart(comment.source === "orchestrator" ? `Orchestrator review (${comment.harness || "reviewer"})` : `@${comment.author}`), NAME_MAX_BYTES);
@@ -77,9 +82,9 @@ export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" 
 		const room = WORKER_MESSAGE_MAX_BYTES - utf8Length(render(shown, shown.map(() => "")));
 		const shares = shareRoom(shown.map((entry) => utf8Length(entry.body)), room);
 		const message = render(shown, shown.map((entry, index) => fitText(entry.body, shares[index]!, Boolean(entry.url))));
-		if (utf8Length(message) <= WORKER_MESSAGE_MAX_BYTES) return message;
+		if (utf8Length(message) <= WORKER_MESSAGE_MAX_BYTES) return { text: message, included: comments.slice(0, count) };
 	}
-	return render([], []);
+	return { text: render([], []), included: [] };
 }
 
 export function formatInlineReviewCommentMessage(comment: { body?: string; file?: string; line?: number; reviewerId?: string; url?: string }): string {

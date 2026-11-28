@@ -413,6 +413,34 @@ it("offers Ask again once the reviewer has answered the request", async () => {
 	expect(offered()).toBe(true);
 });
 
+// A batch too large for one message lists only the first comments; the rest
+// must stay unsent, so Send all offers exactly those again.
+it("marks only the comments that fit in the message as sent", async () => {
+	fixtures.getSession.mockRejectedValue(new Error("not found"));
+	const URL = "https://github.com/acme/repo/pull/12";
+	const threads = Array.from({ length: 60 }, (_, index) => ({
+		id: `PRRT_${index}`, path: `src/file-${index}.ts`, line: index + 1, resolved: false,
+		comments: [{ id: `c${index}`, author: "maya", isBot: false, body: `Fix number ${index}.`, url: `${URL}#discussion_r${index}`, createdAt: "2026-11-08T20:00:00Z" }],
+	}));
+	fixtures.getSessionPR.mockImplementation(async () => [{
+		url: URL, htmlUrl: URL, number: 12, title: "Improve mobile review", state: "open", provider: "github", repo: "acme/repo", author: "ao",
+		sourceBranch: "ao/fix", targetBranch: "main", additions: 1, deletions: 0, changedFiles: 1, detailsObservedAt: "2026-11-08T21:00:00Z", threads, conversation: [],
+		ci: { state: "passing", failingChecks: [] }, review: { decision: "none", hasUnresolvedHumanComments: true, unresolvedBy: [], reviews: [] },
+		mergeability: { state: "mergeable", reasons: [] }, requestedReviewers: [],
+	}]);
+	const sendAll = () => renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.accessibilityLabel === "Send all open comments to the agent");
+	await render();
+	expect(sendAll().props.label).toBe("Send 60 open to agent");
+
+	await act(async () => { await sendAll().props.onPress(); });
+	expect(fixtures.sendMessage).toHaveBeenCalledTimes(1);
+	const message = (fixtures.sendMessage.mock.calls[0] as unknown[])[2] as string;
+	const listed = message.match(/^\d+\. @maya · /gm) ?? [];
+	expect(listed.length).toBeGreaterThan(0);
+	expect(listed.length).toBeLessThan(60);
+	expect(sendAll().props.label).toBe(`Send ${60 - listed.length} open to agent`);
+});
+
 describe("a Cloud worker's pull request", () => {
 	const PR_URL = "https://github.com/acme/repo/pull/12";
 	function signedIn(state: { reviewerSurface?: object; runs?: object[]; reviews?: object[] } = {}) {

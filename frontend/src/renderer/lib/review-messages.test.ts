@@ -103,13 +103,15 @@ describe("worker messages under the daemon's limit", () => {
 		const longPR = { number: 3, webUrl: `${PR_URL}?${"q".repeat(6000)}` };
 		const many = Array.from({ length: 12 }, (_, index) => comment({ key: `c${index}`, sentKey: `c${index}`, kind: "inline", file: `${"d/".repeat(1950)}${index}.ts`, url: `${PR_URL}#${"x".repeat(3000)}` }));
 
-		expect(utf8Length(reviewCommentsWorkerMessage(longPR, many))).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
-		expect(utf8Length(reviewCommentsWorkerMessage(longPR, []))).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
+		expect(utf8Length(reviewCommentsWorkerMessage(longPR, many).text)).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
+		expect(utf8Length(reviewCommentsWorkerMessage(longPR, []).text)).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
 	});
 
 	it("sends a batch that fits unchanged", () => {
-		const message = reviewCommentsWorkerMessage(block, [comment(), comment({ key: "comment:2", author: "maya", body: "Update the docs." })]);
+		const batch = [comment(), comment({ key: "comment:2", author: "maya", body: "Update the docs." })];
+		const { text: message, included } = reviewCommentsWorkerMessage(block, batch);
 
+		expect(included).toEqual(batch);
 		expect(message).toBe([
 			"Pull request #3 has 2 open review comments. Address the actionable ones, run the relevant tests, commit the fixes, and push the branch.",
 			"",
@@ -125,17 +127,26 @@ describe("worker messages under the daemon's limit", () => {
 
 	it("keeps a batch's short comments whole and cuts only the long one", () => {
 		const inline = comment({ key: "thread:t1", kind: "inline", author: "maya", isBot: false, body: "Rename this helper.", file: "src/a.ts", line: 3, url: `${PR_URL}#discussion_r1` });
-		const message = reviewCommentsWorkerMessage(block, [comment({ body: walkthrough }), inline]);
+		const { text: message, included } = reviewCommentsWorkerMessage(block, [comment({ body: walkthrough }), inline]);
 
+		expect(included).toHaveLength(2);
 		expect(utf8Length(message)).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
 		expect(message).toContain("2. @maya · src/a.ts:3\nRename this helper.\nURL: ");
 		expect(message).toContain("…\n[Shortened to fit the message limit. The URL below has the full comment.]\nURL: ");
 		expect(message).not.toContain("more open");
 	});
 
-	it("leaves the last comments of a very large batch to the PR link", () => {
+	it("leaves the last comments of a very large batch to the PR link, and out of what it includes", () => {
 		const many = Array.from({ length: 80 }, (_, index) => comment({ key: `c${index}`, sentKey: `c${index}`, author: `reviewer-${index}`, body: walkthrough, url: `${PR_URL}#issuecomment-${index}` }));
-		const message = reviewCommentsWorkerMessage(block, many);
+		const { text: message, included } = reviewCommentsWorkerMessage(block, many);
+		const listed = [...message.matchAll(/^\d+\. @(reviewer-\d+) · /gm)].map((match) => match[1]);
+
+		// Only the comments the message lists are included, in order; the rest stay unsent.
+		expect(included.length).toBeGreaterThan(0);
+		expect(included.length).toBeLessThan(80);
+		expect(included).toEqual(many.slice(0, included.length));
+		expect(listed).toEqual(included.map((item) => item.author));
+		expect(message).toContain(`…and ${80 - included.length} more open comments`);
 
 		expect(utf8Length(message)).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
 		expect(message.startsWith("Pull request #3 has 80 open review comments.")).toBe(true);

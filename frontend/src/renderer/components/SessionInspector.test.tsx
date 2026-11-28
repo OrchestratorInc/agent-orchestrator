@@ -4629,6 +4629,29 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(2);
   });
 
+  it("marks only the comments that fit in the message as sent", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(1));
+    const message = postCallsFor("/api/v1/sessions/{sessionId}/send")[0]![1].body.message as string;
+    const listed = message.match(/^\d+\. @maya · /gm) ?? [];
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.length).toBeLessThan(60);
+    expect(message).toContain(`…and ${60 - listed.length} more open comments`);
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(listed.length));
+    // The ones left out stay unsent, so Send all is still offered for them.
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Send all open to agent" })).toBeInTheDocument();
+  });
+
   it("leaves an approval folded and out of Send all", async () => {
     serveProviderPR(prSummary(3, "open", {
       threads: [mayaThread("PRRT_1", "src/a.ts", 3, "First fix.")],

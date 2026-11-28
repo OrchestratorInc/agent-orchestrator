@@ -2537,8 +2537,10 @@ function MergedReviewsSection({
 					onSent(comment);
 				}
 			} else {
-				await sendMessageToWorker(reviewCommentsWorkerMessage(block, comments), t("inspector.sendToWorkerAgentError"));
-				for (const comment of comments) onSent(comment);
+				// A batch too large for one message leaves its last comments out; they stay unsent.
+				const message = reviewCommentsWorkerMessage(block, comments);
+				await sendMessageToWorker(message.text, t("inspector.sendToWorkerAgentError"));
+				for (const comment of message.included) onSent(comment);
 			}
 			onWorkerMessageSent?.();
 		},
