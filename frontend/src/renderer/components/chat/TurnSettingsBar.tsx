@@ -310,9 +310,17 @@ export function TurnSettingsBar({
 		Boolean(inlineExecutionMode) ||
 		grouped.toggles.length > 0 ||
 		grouped.extra.length > 0;
-	const rememberMode = modeOption
+	const catalogMode = modeOption
 		? modeOption.choices.find((choice) => choice.value === modeOption.currentValue)?.permissionMode
 		: settings.approvalMode ?? "default";
+	// When the ACP provider reports accept-edits for a session whose AO tier is auto or
+	// bypass-permissions (a many-to-one echo: both map to the same accept-edits choice),
+	// remember the effective AO tier rather than the catalog label. An explicit accept-edits
+	// selection — where settings.approvalMode is accept-edits — saves accept-edits as before.
+	const rememberMode = catalogMode === "accept-edits" && modeOption &&
+		(settings.approvalMode === "auto" || settings.approvalMode === "bypass-permissions")
+		? settings.approvalMode
+		: catalogMode;
 	// Codex's default is Full access, which the project stores as bypass.
 	const remembered = rememberMode !== undefined && rememberedPermissionMode !== undefined && (
 		rememberedPermissionMode === rememberMode ||
