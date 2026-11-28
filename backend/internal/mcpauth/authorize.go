@@ -298,7 +298,10 @@ func (s *Service) render(w http.ResponseWriter, status int, redirectURI string, 
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action "+formAction+"; frame-ancestors 'none'; base-uri 'none'")
 	h.Set("X-Frame-Options", "DENY")
-	h.Set("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: under no-referrer browsers send
+	// "Origin: null" on the form's POST, which the same-origin check refuses.
+	// The page's URL still never reaches the app's redirect target.
+	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	if err := approveTemplate.Execute(w, page); err != nil {

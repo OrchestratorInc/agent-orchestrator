@@ -154,6 +154,11 @@ func (h *harness) openApproval(clientID string) string {
 	if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
 		h.t.Fatalf("approval page lacks frame protection: %v", resp.Header)
 	}
+	// Under no-referrer, browsers post the form with "Origin: null" and the
+	// approval is refused; same-origin keeps the real Origin.
+	if got := resp.Header.Get("Referrer-Policy"); got != "same-origin" || strings.Contains(body, `name="referrer"`) {
+		h.t.Fatalf("approval page referrer policy = %q", got)
+	}
 	m := requestIDPattern.FindStringSubmatch(body)
 	if m == nil {
 		h.t.Fatalf("no request id in page: %s", body)
