@@ -10,6 +10,7 @@ import { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, withWorkspac
 import { cloudStartupProblem, isWorkspaceStartupError, resumeCloudSession, retryCloudSessionStartup } from "../../lib/cloud-lifecycle";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
+import { startupRetryErrorText } from "../CloudSessionStartupError";
 import { PanelMessage, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -68,9 +69,11 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const restart = () => {
 		if (!orgId || restarting) return;
 		setRestartError(undefined);
+		// A startup retry that fails says so as the failure card does, in the
+		// app's language.
 		void (retryStartup ? retryCloudSessionStartup(client, orgId, session.id) : resumeCloudSession(client, orgId, session.id))
 			.then(() => refreshCloudSessionLifecycle(queryClient))
-			.catch((error: unknown) => setRestartError(error instanceof Error ? error.message : String(error)));
+			.catch((error: unknown) => setRestartError(retryStartup ? startupRetryErrorText(t, error) : error instanceof Error ? error.message : String(error)));
 	};
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.cloud.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;

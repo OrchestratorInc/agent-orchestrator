@@ -253,6 +253,41 @@ describe("CloudSessionStartupError", () => {
 		expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
 	});
 
+	// Every startup error code the control plane sends: the worker's own
+	// workspace failures are retried through the worker, and every other
+	// failure, a park included, through the startup retry. A resume would
+	// leave a parked session parked.
+	it.each([
+		["repository_checkout_failed", "checkout"],
+		["working_directory_unusable", "checkout"],
+		["working_directory_occupied", "checkout"],
+		["project_setup_failed", "checkout"],
+		["agent_start_failed", "checkout"],
+		["conversation_restore_failed", "checkout"],
+		["sandbox_unresponsive", "startup retry"],
+		["worker_never_started", "startup retry"],
+		["capacity_unavailable", "startup retry"],
+		["workspace_not_ready", "startup retry"],
+		["workspace_setup_not_ready", "startup retry"],
+		["workspace_build_failed", "startup retry"],
+		["workspace_create_failed", "startup retry"],
+		["terminal_unavailable", "startup retry"],
+		["unsupported_architecture", "startup retry"],
+		["durable_root_unavailable", "startup retry"],
+		["bootstrap_failed", "startup retry"],
+		["working_directory_not_durable", "startup retry"],
+		[undefined, "startup retry"],
+	])("retries a failed startup with code %s through the %s", async (code, route) => {
+		requestWorkspaceCheckout.mockResolvedValue({ requested: true });
+		retrySessionStartup.mockResolvedValue({ session: { id: "sess-1" } });
+		mount({ phase: "failed", code, message: "The reason.", at: "2026-11-26T00:00:00Z" });
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		const [sent, unsent] = route === "checkout" ? [requestWorkspaceCheckout, retrySessionStartup] : [retrySessionStartup, requestWorkspaceCheckout];
+		await waitFor(() => expect(sent).toHaveBeenCalledWith("org-1", "sess-1"));
+		expect(sent).toHaveBeenCalledTimes(1);
+		expect(unsent).not.toHaveBeenCalled();
+	});
+
 	it("titles a runtime that ended without a startup reason as not running", () => {
 		mount({ phase: "unavailable" });
 		expect(screen.getByRole("heading", { name: "This session isn't running" })).toBeInTheDocument();

@@ -253,6 +253,44 @@ describe("CloudWorkspaceExplorer", () => {
 		expect(retrySessionStartup).not.toHaveBeenCalled();
 	});
 
+	it("wakes a runtime that ended without a startup reason, which AO did not park", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		retrySessionStartup.mockReset().mockResolvedValue({});
+		renderExplorer({ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "terminated" } });
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(resumeSession).toHaveBeenCalledWith("org-1", "session-1");
+		expect(retrySessionStartup).not.toHaveBeenCalled();
+	});
+
+	it("offers no Retry for a parked session that was then deleted", () => {
+		renderExplorer({
+			...session, runtimeConnected: false, isTerminated: true,
+			cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "terminated", startupError: { code: "sandbox_unresponsive", message: "The sandbox stopped responding.", at: "2026-11-26T00:00:00Z" } },
+		});
+		expect(screen.getByText("The sandbox stopped responding.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["a session no longer waiting on a failed startup", new CloudCpError("This session is not waiting on a failed startup, so there is nothing to retry.", { status: 409, code: "startup_retry_unavailable" }), "This session can't be retried right now."],
+		["any other refusal", new CloudCpError("Your plan's usage limit is reached.", { status: 402, code: "plan_required" }), "Couldn't retry: Your plan's usage limit is reached."],
+	])("says why a startup retry failed (%s) as the failure card does, and sends the next Retry as a startup retry", async (_name, failure, said) => {
+		resumeSession.mockReset().mockResolvedValue({});
+		retrySessionStartup.mockReset().mockRejectedValueOnce(failure).mockResolvedValue({});
+		renderExplorer({
+			...session, runtimeConnected: false,
+			cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "terminated", startupError: { code: "sandbox_unresponsive", message: "The sandbox stopped responding.", at: "2026-11-26T00:00:00Z" } },
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText(said)).toBeInTheDocument();
+		// A retry that fails again can be sent again.
+		await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(screen.queryByText(said)).not.toBeInTheDocument());
+		expect(retrySessionStartup).toHaveBeenCalledTimes(2);
+		expect(resumeSession).not.toHaveBeenCalled();
+	});
+
 	it("switches from categorized changes to the complete repository tree", async () => {
 		getWorkspaceReviewDiffs.mockResolvedValue({ workspaceVersion: "v1", groups: [{ patch: "", truncated: false, includedPaths: [], deferred: [], errors: [] }] });
 		getWorkspaceReview.mockResolvedValue({
