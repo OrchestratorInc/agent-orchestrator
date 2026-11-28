@@ -258,6 +258,12 @@ func TestStopCancelsTheHeldQueue(t *testing.T) {
 		t.Fatalf("agent note = %+v, %v, want queued", queued, err)
 	}
 
+	if err := h.svc.Interrupt(ctx, testSession); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
+		t.Fatalf("untargeted interrupt on the held queue = %v, want ErrNoActiveTurn", err)
+	}
+	if note, err := h.st.TurnByID(ctx, queued.ID); err != nil || note.State != domain.TurnStateQueued {
+		t.Fatalf("agent note after an untargeted interrupt = %q, %v, want queued", note.State, err)
+	}
 	if err := h.svc.InterruptTurn(ctx, testSession, queued.ID); err != nil {
 		t.Fatalf("Stop on the held queue = %v", err)
 	}
@@ -269,9 +275,6 @@ func TestStopCancelsTheHeldQueue(t *testing.T) {
 	}
 	if err := h.svc.SetTurnAutoResume(ctx, testSession, turn.ID, true); err != nil {
 		t.Fatalf("auto-resume after Stop = %v, want the limited prompt still resumable", err)
-	}
-	if err := h.svc.Interrupt(ctx, testSession); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
-		t.Fatalf("second Stop = %v, want ErrNoActiveTurn", err)
 	}
 }
 

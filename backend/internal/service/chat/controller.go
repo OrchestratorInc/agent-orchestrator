@@ -3018,7 +3018,10 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			return fmt.Errorf("check running turns: %w", err)
 		}
 		if len(providerTurnIDs) == 0 {
-			dropped, err := c.store.DropQueuedTurns(ctx, c.conversation.ID, cutoff, c.now())
+			var dropped int64
+			if expectedTurnID != "" {
+				dropped, err = c.store.DropQueuedTurns(ctx, c.conversation.ID, cutoff, c.now())
+			}
 			c.sendMu.Unlock()
 			if err == nil && dropped == 0 {
 				err = ErrNoActiveTurn
