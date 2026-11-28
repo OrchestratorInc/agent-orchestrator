@@ -195,7 +195,8 @@ func TestAutomationCreateWhenCalledPostsHookSettings(t *testing.T) {
 	cfg := setConfigEnv(t)
 	server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1"}}`)
 	writeRunFileFor(t, cfg, server)
-	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }}, "automation", "create", "--project", "demo", "--name", "Triage", "--prompt", "Triage {{body.issue.title}}", "--when-called", "--hook-secret", "s", "--hook-signature-header", "X-Hub-Signature-256", "--filter", "body.action=opened", "--filter", "headers.X-GitHub-Event=issues", "--dedupe-key", "{{headers.X-GitHub-Delivery}}")
+	readSecret := func(io.Reader) ([]byte, error) { return []byte("s3cret \n"), nil }
+	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }, ReadSecret: readSecret}, "automation", "create", "--project", "demo", "--name", "Triage", "--prompt", "Triage {{body.issue.title}}", "--when-called", "--hook-secret", "-", "--hook-signature-header", "X-Hub-Signature-256", "--filter", "body.action=opened", "--filter", "headers.X-GitHub-Event=issues", "--dedupe-key", "{{headers.X-GitHub-Delivery}}")
 	if err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
 	}
@@ -207,7 +208,7 @@ func TestAutomationCreateWhenCalledPostsHookSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	filters, _ := body["hookFilters"].([]any)
-	if body["trigger"] != "call" || body["timezone"] != nil || body["hookSignatureHeader"] != "X-Hub-Signature-256" || len(filters) != 2 || body["hookDedupeKey"] != "{{headers.X-GitHub-Delivery}}" {
+	if body["trigger"] != "call" || body["timezone"] != nil || body["hookSecret"] != "s3cret " || body["hookSignatureHeader"] != "X-Hub-Signature-256" || len(filters) != 2 || body["hookDedupeKey"] != "{{headers.X-GitHub-Delivery}}" {
 		t.Fatalf("body=%s", capture.body)
 	}
 	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "create", "--project", "demo", "--name", "x", "--prompt", "y", "--when-called", "--cron", "0 9 * * *"); err == nil {
@@ -224,6 +225,21 @@ func TestAutomationUpdateEmptyFilterClearsFilters(t *testing.T) {
 	}
 	if !strings.Contains(string(capture.body), `"hookFilters":[]`) {
 		t.Fatalf("body=%s", capture.body)
+	}
+}
+
+func TestAutomationGetPrintsHookSettings(t *testing.T) {
+	cfg := setConfigEnv(t)
+	server, _ := automationServer(t, http.StatusOK, `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1","hookSecretSet":true,"hookSignatureHeader":"X-Hub-Signature-256","hookFilters":["body.action=opened"],"hookDedupeKey":"{{headers.X-GitHub-Delivery}}"}}`)
+	writeRunFileFor(t, cfg, server)
+	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "get", "automation-1")
+	if err != nil {
+		t.Fatalf("get: %v stderr=%s", err, stderr)
+	}
+	for _, want := range []string{"Signature header: X-Hub-Signature-256", "Filter: body.action=opened", "Dedupe key: {{headers.X-GitHub-Delivery}}"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output=%s, missing %q", out, want)
+		}
 	}
 }
 

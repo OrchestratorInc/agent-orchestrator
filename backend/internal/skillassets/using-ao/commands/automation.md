@@ -33,7 +33,7 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 | `--cron string` | Supported five-field cron expression | One of `--rrule`, `--cron`, `--when-called` |
 | `--when-called` | Run on each POST to `/hooks/<key>` at this machine's Remote access address | One of `--rrule`, `--cron`, `--when-called` |
 | `--timezone string` | IANA timezone; not with `--when-called` | Local zone when resolvable |
-| `--hook-secret string` | HMAC-SHA256 secret that signs each call's body | - |
+| `--hook-secret string` | HMAC-SHA256 secret that signs each call's body; `-` reads it from stdin | - |
 | `--hook-signature-header string` | Header carrying the signature; required with `--hook-secret` | - |
 | `--filter string` | `path=a,b`, `path!=a,b`, or `path` under `body`, `headers`, or `query` (repeatable) | - |
 | `--dedupe-key string` | Template naming one delivery, such as `{{headers.X-GitHub-Delivery}}` | - |
@@ -46,7 +46,7 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 
 ```bash
 ao automation create --project my-app --name "Morning triage" --prompt "Review overnight issues" --cron "0 9 * * *" --timezone America/Los_Angeles
-ao automation create --project my-app --name "Issue triage" --prompt "Triage {{body.issue.title}}" --when-called --hook-secret "$SECRET" --hook-signature-header X-Hub-Signature-256 --filter body.action=opened
+printf %s "$SECRET" | ao automation create --project my-app --name "Issue triage" --prompt "Triage {{body.issue.title}}" --when-called --hook-secret - --hook-signature-header X-Hub-Signature-256 --filter body.action=opened
 ```
 
 `{{body.*}}`, `{{headers.*}}`, and `{{query.*}}` in a called automation's prompt fill in values from the call, wrapped in tags with a note asking the agent to treat them as data. The note is not a security boundary; use a signing secret and filters to limit who can start a run. The hook answers 202 when it queues a run and 200 when a filter or the dedupe key drops the call. Each queued call launches once the previous one has launched; disabling the automation drops calls that have not started.
@@ -103,7 +103,7 @@ ao automation update <id> [flags]
 | `--timezone string` | IANA timezone |
 | `--kind string` | Session kind |
 | `--harness string` | Agent harness; empty uses project default |
-| `--hook-secret string` | Replace a called automation's signing secret |
+| `--hook-secret string` | Replace a called automation's signing secret; `-` reads it from stdin |
 | `--hook-signature-header string` | Replace the signature header |
 | `--filter string` | Replace the filters (repeatable) |
 | `--dedupe-key string` | Replace the dedupe key template |

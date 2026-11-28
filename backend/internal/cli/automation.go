@@ -133,6 +133,9 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 				return usageError{errors.New("--timezone is required when the local IANA timezone cannot be resolved")}
 			}
 		}
+		if err := readHookSecret(ctx, cmd, &hookSecret); err != nil {
+			return err
+		}
 		enabled := !disabled
 		body := automationCreateDTO{TemplateID: templateID, UseCase: useCase, ProjectID: project, DisplayName: name, Prompt: prompt, Kind: kind, Harness: harness, RRule: rrule, Cron: cron, Timezone: timezone, Enabled: &enabled,
 			Trigger: trigger, HookSecret: hookSecret, HookSignatureHeader: hookHeader, HookFilters: filters, HookDedupeKey: dedupeKey}
@@ -168,8 +171,20 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
+func readHookSecret(ctx *commandContext, cmd *cobra.Command, secret *string) error {
+	if *secret != "-" {
+		return nil
+	}
+	b, err := ctx.deps.ReadSecret(cmd.InOrStdin())
+	if err != nil {
+		return fmt.Errorf("read hook secret: %w", err)
+	}
+	*secret = strings.TrimRight(string(b), "\r\n")
+	return nil
+}
+
 func addHookFlags(cmd *cobra.Command, secret, header *string, filters *[]string, dedupeKey *string) {
-	cmd.Flags().StringVar(secret, "hook-secret", "", "HMAC-SHA256 secret that signs each call's body")
+	cmd.Flags().StringVar(secret, "hook-secret", "", "HMAC-SHA256 secret that signs each call's body; - reads it from stdin")
 	cmd.Flags().StringVar(header, "hook-signature-header", "", "Header that carries the body signature, such as X-Hub-Signature-256")
 	cmd.Flags().StringArrayVar(filters, "filter", nil, "Run only when the call matches, such as body.action=opened (repeatable; --filter \"\" on update clears them)")
 	cmd.Flags().StringVar(dedupeKey, "dedupe-key", "", "Template that names one delivery, such as {{headers.X-GitHub-Delivery}}")
@@ -247,7 +262,19 @@ func newAutomationGetCommand(ctx *commandContext) *cobra.Command {
 		}
 		a := response.Automation
 		if a.Trigger == "call" {
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\nProject: %s\nRuns: when called at POST /hooks/%s\nEnabled: %t\nPrompt: %s\n", a.DisplayName, a.ProjectID, a.HookKey, a.Enabled, a.Prompt)
+			out := fmt.Sprintf("%s\nProject: %s\nRuns: when called at POST /hooks/%s\nEnabled: %t\n", a.DisplayName, a.ProjectID, a.HookKey, a.Enabled)
+			if a.HookSecretSet {
+				out += "Signature header: " + a.HookSignatureHeader + "\n"
+			} else {
+				out += "Signature: none\n"
+			}
+			for _, f := range a.HookFilters {
+				out += "Filter: " + f + "\n"
+			}
+			if a.HookDedupeKey != "" {
+				out += "Dedupe key: " + a.HookDedupeKey + "\n"
+			}
+			_, err := fmt.Fprint(cmd.OutOrStdout(), out+"Prompt: "+a.Prompt+"\n")
 			return err
 		}
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\nProject: %s\nSchedule: %s (%s)\nEnabled: %t\nNext run: %s\nPrompt: %s\n", a.DisplayName, a.ProjectID, a.RRule, a.Timezone, a.Enabled, formatAutomationTime(a.NextRunAt), a.Prompt)
@@ -279,6 +306,9 @@ func newAutomationUpdateCommand(ctx *commandContext) *cobra.Command {
 		stringFlag("timezone", timezone, &body.Timezone)
 		stringFlag("kind", kind, &body.Kind)
 		stringFlag("harness", harness, &body.Harness)
+		if err := readHookSecret(ctx, cmd, &hookSecret); err != nil {
+			return err
+		}
 		stringFlag("hook-secret", hookSecret, &body.HookSecret)
 		stringFlag("hook-signature-header", hookHeader, &body.HookSignatureHeader)
 		stringFlag("dedupe-key", dedupeKey, &body.HookDedupeKey)

@@ -171,7 +171,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		if input.RRule != "" || input.Cron != "" || input.Timezone != "" {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
 		}
-		input.HookSecret, input.HookSignatureHeader = strings.TrimSpace(input.HookSecret), strings.TrimSpace(input.HookSignatureHeader)
+		input.HookSignatureHeader = strings.TrimSpace(input.HookSignatureHeader)
 		if err := validateHook(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
 		}
@@ -369,7 +369,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	}
 	if hookChanged {
 		if input.HookSecret != nil {
-			rec.HookSecret = strings.TrimSpace(*input.HookSecret)
+			rec.HookSecret = *input.HookSecret
 		}
 		if input.HookSignatureHeader != nil {
 			rec.HookSignatureHeader = strings.TrimSpace(*input.HookSignatureHeader)
