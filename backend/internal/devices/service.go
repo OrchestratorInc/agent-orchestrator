@@ -878,6 +878,9 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 			// with nothing. The provider bounds each boot itself.
 			ctx = context.WithoutCancel(ctx)
 			s.makeRoom(ctx, plan)
+			if err := s.checkPressureBeforeBoot(current); err != nil {
+				return Lease{}, err
+			}
 		}
 		device, err := s.boot(ctx, current)
 		if err == nil {
@@ -1008,6 +1011,9 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 			}
 		}
 	}()
+	if err := s.checkPressureBeforeBoot(device); err != nil {
+		return Lease{}, err
+	}
 	booted, err := s.boot(ctx, device)
 	if err != nil {
 		return Lease{}, apierr.Unavailable("DEVICE_BOOT_FAILED", err.Error())

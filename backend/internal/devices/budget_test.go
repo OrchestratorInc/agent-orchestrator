@@ -941,6 +941,54 @@ func TestCriticallyLowOnMemoryStartsNoDevice(t *testing.T) {
 	}
 }
 
+// Pressure that turns critical while an open makes room (seconds of
+// shutdowns) stops the start: the device is not booted.
+func TestPressureTurningCriticalWhileMakingRoomStopsTheStart(t *testing.T) {
+	for _, wake := range []bool{false, true} {
+		name := "first open"
+		if wake {
+			name = "wake"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := iosFleet()
+			svc, clock := budgetService(t, p, iosDeviceMemory)
+			ctx := context.Background()
+			target, id := "C", domain.SessionID("s-2")
+			if wake {
+				// s-2 holds C asleep; waking it needs A's room.
+				openOn(t, svc, p, "s-2", OpenRequest{DeviceID: "C"})
+				clock.advance(time.Hour)
+				svc.suspendIdle(ctx)
+				p.setBooted("C", false)
+			}
+			openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+			clock.advance(time.Hour) // A idle long enough to be put to sleep for room
+			gate := make(chan struct{})
+			p.mu.Lock()
+			p.shutdownGate = gate
+			p.coldBoots = nil
+			p.mu.Unlock()
+			result := make(chan error, 1)
+			req := OpenRequest{DeviceID: target}
+			if wake {
+				req = OpenRequest{}
+			}
+			go func() { _, err := svc.Open(ctx, id, req); result <- err }()
+			waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+			setPressure(svc, PressureCritical)
+			close(gate)
+			if err := <-result; apiCode(err) != "NO_DEVICE_AVAILABLE" {
+				t.Fatalf("open = %v, want a critical-memory refusal", err)
+			}
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if slices.Contains(p.coldBoots, target) {
+				t.Fatalf("booted %s once memory turned critical", target)
+			}
+		})
+	}
+}
+
 // While AO boots a device its live lease says so, so a view can tell a start
 // under way from one still waiting for room.
 func TestALiveLeaseSaysWhenItsDeviceIsStarting(t *testing.T) {
