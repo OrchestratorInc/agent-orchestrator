@@ -7304,7 +7304,7 @@ export interface components {
                 origin?: string;
                 /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
                 senderLabel?: string;
-                /** @description With origin automation, how the message reads in the transcript when text carries more for the agent (a relayed message's prefix). */
+                /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
                 displayText?: string;
                 automation?: components["schemas"]["ChatAutomation"];
             };

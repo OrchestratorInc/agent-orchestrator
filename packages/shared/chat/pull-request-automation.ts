@@ -8,7 +8,8 @@
  * ChatAutomation): `cloudPullRequestAutomation` reads that.
  */
 
-export type PullRequestRef = { number: number; title?: string; url?: string };
+// `repository` is owner/name on the forge, when AO says it (AO Cloud does).
+export type PullRequestRef = { number: number; title?: string; url?: string; repository?: string };
 export type FailedCheck = { name: string; url?: string; log?: string };
 export type ReviewComment = { path?: string; line?: number; author: string; body: string };
 
@@ -39,7 +40,32 @@ function pullRequest(value: unknown): PullRequestRef | undefined {
 	if (!pr || number === undefined) return undefined;
 	const title = text(pr.title);
 	const url = text(pr.url);
-	return { number, ...(title ? { title } : {}), ...(url ? { url } : {}) };
+	const repository = text(pr.repository);
+	return { number, ...(title ? { title } : {}), ...(url ? { url } : {}), ...(repository ? { repository } : {}) };
+}
+
+// A pull request's own link: the URL without the query or fragment a review's
+// or a comment's link adds.
+const pullRequestLink = (url: string) => url.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+
+/**
+ * Whether two references name the same pull request: the same number, in the
+ * same repository when both say which (by name, else by link). A session can
+ * hold pull requests in several repositories, and their numbers repeat.
+ */
+export function samePullRequest(a: PullRequestRef, b: PullRequestRef): boolean {
+	if (a.number !== b.number) return false;
+	if (a.repository && b.repository) return a.repository.toLowerCase() === b.repository.toLowerCase();
+	if (a.url && b.url) return pullRequestLink(a.url) === pullRequestLink(b.url);
+	return true;
+}
+
+function failedCheck(value: unknown): FailedCheck | undefined {
+	const check = fields(value);
+	const name = text(check?.name);
+	if (!check || !name || (check.url !== undefined && typeof check.url !== "string")) return undefined;
+	const url = text(check.url);
+	return { name, ...(url ? { url } : {}) };
 }
 
 /**
@@ -57,15 +83,11 @@ export function cloudPullRequestAutomation(value: unknown): PullRequestAutomatio
 		case "merge_conflict":
 			return { kind: "mergeConflict", pr };
 		case "ci_failing": {
-			const checks = Array.isArray(automation.checks)
-				? automation.checks.flatMap((entry): FailedCheck[] => {
-					const check = fields(entry);
-					const name = text(check?.name);
-					const url = text(check?.url);
-					return name ? [{ name, ...(url ? { url } : {}) }] : [];
-				})
-				: [];
-			return checks.length > 0 ? { kind: "ciFailing", pr, checks } : undefined;
+			// The event is the whole report: one check it cannot read leaves the
+			// message's text, which names every check, to say it.
+			const checks = Array.isArray(automation.checks) ? automation.checks.map(failedCheck) : [];
+			if (checks.length === 0 || checks.some((check) => check === undefined)) return undefined;
+			return { kind: "ciFailing", pr, checks: checks as FailedCheck[] };
 		}
 		case "review_comment": {
 			const comment = fields(automation.comment);

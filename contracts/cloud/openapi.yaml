@@ -14966,9 +14966,10 @@ components:
             displayText:
               type: string
               description: >-
-                With origin automation, how the message reads in the
-                transcript when text carries more for the agent (a relayed
-                message's prefix).
+                How the message reads in the transcript when text carries more
+                for the agent: an automation message without its relay
+                prefix, or a person's message without the quotes and file
+                captures inlined into text.
             automation:
               $ref: "#/components/schemas/ChatAutomation"
         createdAt:

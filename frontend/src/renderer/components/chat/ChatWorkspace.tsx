@@ -209,7 +209,8 @@ import {
 	WorkerUpdateRows,
 	workerUpdatesOf,
 } from "./WorkerUpdates";
-import { AutomationMessage, pullRequestBursts, pullRequestFeedbackNumber, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback } from "./AutomationMessage";
+import { AutomationMessage, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
+import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -8240,18 +8241,20 @@ function openingTurnSettled(snapshot: ConversationSnapshot, controllerStopped: b
  * turn's key and id, so the line stays where it is.
  */
 function mergeQueuedPullRequestFeedback(groups: TimelineGroup[], queued: ReadonlySet<string>): TimelineGroup[] {
+	// The PR every item of the group is feedback for; none when any is not, or
+	// is for another PR (the same number in another repository is another PR).
 	const pullRequestOf = (group: TimelineGroup) => {
 		if (!group.turnId || !queued.has(group.turnId) || group.items.length === 0) return undefined;
-		const numbers = new Set(group.items.map((item) => pullRequestFeedbackNumber(item)));
-		const [number] = numbers;
-		return numbers.size === 1 ? number : undefined;
+		const prs = group.items.map((item) => pullRequestFeedbackOf(item));
+		const [first] = prs;
+		return first && prs.every((pr) => pr && samePullRequest(pr, first)) ? first : undefined;
 	};
 	const merged: TimelineGroup[] = [];
-	let runPullRequest: number | undefined;
+	let runPullRequest: PullRequestRef | undefined;
 	for (const group of groups) {
 		const pullRequest = pullRequestOf(group);
 		const previous = merged.at(-1);
-		if (pullRequest !== undefined && pullRequest === runPullRequest && previous) {
+		if (pullRequest && runPullRequest && samePullRequest(pullRequest, runPullRequest) && previous) {
 			merged[merged.length - 1] = { ...previous, items: [...previous.items, ...group.items] };
 			continue;
 		}

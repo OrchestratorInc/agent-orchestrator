@@ -49,7 +49,7 @@ import type { ConversationActivity, ConversationItem, ConversationMessage } from
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
-import type { FailedCheck, PullRequestAutomation, PullRequestRef, ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
+import { samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
 
 export type { FailedCheck, PullRequestRef, ReviewComment };
 
@@ -302,8 +302,8 @@ function feedbackOf(item: ConversationItem | undefined): PullRequestFeedback | n
 }
 
 /** The PR a message carries review comments or failing CI for, when it is AO's nudge. */
-export function pullRequestFeedbackNumber(item: ConversationItem): number | undefined {
-	return feedbackOf(item)?.pr.number;
+export function pullRequestFeedbackOf(item: ConversationItem): PullRequestRef | undefined {
+	return feedbackOf(item)?.pr;
 }
 
 /**
@@ -315,7 +315,7 @@ export function pullRequestFeedbackNumber(item: ConversationItem): number | unde
 export function pullRequestBursts(items: readonly (ConversationItem | undefined)[]): ReadonlyMap<string, readonly ConversationMessage[] | null> {
 	const bursts = new Map<string, readonly ConversationMessage[] | null>();
 	let run: ConversationMessage[] = [];
-	let pr: number | undefined;
+	let pr: PullRequestRef | undefined;
 	const close = () => {
 		if (run.length > 0) {
 			bursts.set(run[0]!.id, run);
@@ -327,9 +327,9 @@ export function pullRequestBursts(items: readonly (ConversationItem | undefined)
 	for (const item of items) {
 		const feedback = feedbackOf(item);
 		if (item?.kind === "message" && feedback) {
-			if (pr !== feedback.pr.number) close();
+			if (pr && !samePullRequest(pr, feedback.pr)) close();
 			run.push(item);
-			pr = feedback.pr.number;
+			pr = feedback.pr;
 			continue;
 		}
 		close();
@@ -348,7 +348,7 @@ export function pullRequestBursts(items: readonly (ConversationItem | undefined)
 export function reviewBursts(items: readonly (ConversationItem | undefined)[]): ReadonlyMap<string, readonly ConversationMessage[] | null> {
 	const bursts = new Map<string, readonly ConversationMessage[] | null>();
 	let run: ConversationMessage[] = [];
-	let pr: number | undefined;
+	let pr: PullRequestRef | undefined;
 	const close = () => {
 		if (run.length > 1) {
 			bursts.set(run[0]!.id, run);
@@ -362,9 +362,10 @@ export function reviewBursts(items: readonly (ConversationItem | undefined)[]): 
 		// a bubble, and the comments after it must not hide behind it.
 		const automation = item?.kind === "message" && item.origin === "automation" ? automationOf(item) : null;
 		if (item?.kind === "message" && automation?.kind === "reviewComments") {
-			if (pr !== automation.pr.number) close();
+			// The same number in another of the session's repositories is another PR.
+			if (pr && !samePullRequest(pr, automation.pr)) close();
 			run.push(item);
-			pr = automation.pr.number;
+			pr = automation.pr;
 			continue;
 		}
 		close();
