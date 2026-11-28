@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,7 +108,8 @@ describe("ArtifactFileView", () => {
 
 		renderWithQuery(<ArtifactFileView artifactName={path} path={path} rawUrl={rawUrl} sessionId="sess-1" />);
 
-		const media = await screen.findByLabelText(path);
+		// An image takes comments, so it is drawn by the comment view, named by its alt text.
+		const media = tag === "img" ? await screen.findByAltText(path) : await screen.findByLabelText(path);
 		expect(media.tagName.toLowerCase()).toBe(tag);
 		const contentUrl = `http://127.0.0.1:3001/api/v1/sessions/sess-1/preview/files/${path}?source=artifact&raw=true`;
 		expect(media).toHaveAttribute("src", expect.stringContaining(`${contentUrl}&v=`));
@@ -388,14 +389,47 @@ describe("ArtifactFileView", () => {
 
 		const textbox = await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" });
 		await userEvent.type(textbox, "Use a TTL");
-		await userEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 		const message = postMock.mock.calls[0][1].body.message as string;
+		expect(message).toContain("The user left 1 comment on the artifact \"plan.md\"");
 		expect(message).toContain("Use a TTL");
-		expect(message).toContain("- Location: Selected text");
-		expect(message).toContain("- Selected text: Cache the session list.");
-		expect(message).toContain("- Path: plan.md");
+		expect(message).toContain("Where: selected text \"Cache the session list.\"");
+		expect(message).toContain("File: plan.md");
+	});
+
+	it("keeps added comments on the file and sends them all as one message from its bar", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.\n\nShip on Friday.", { status: 200 }));
+		postMock.mockResolvedValue({ data: { status: "ok" } });
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+
+		renderWithQuery(<ArtifactFileView artifactName="queued.md" path="queued.md" rawUrl={RAW_URL} sessionId="sess-queue" />);
+
+		for (const [text, comment] of [["Cache the session list.", "Use a TTL"], ["Ship on Friday.", "Say which Friday"]] as const) {
+			const paragraph = await screen.findByText(text);
+			const range = document.createRange();
+			range.selectNodeContents(paragraph);
+			window.getSelection()?.removeAllRanges();
+			window.getSelection()?.addRange(range);
+			fireEvent.pointerUp(paragraph);
+			const textbox = await screen.findByRole("textbox", { name: "Feedback for queued.md · selected text" });
+			await userEvent.type(textbox, comment);
+			await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+			await waitFor(() => expect(screen.queryByRole("textbox", { name: "Feedback for queued.md · selected text" })).not.toBeInTheDocument());
+		}
+
+		expect(postMock).not.toHaveBeenCalled();
+		const bar = screen.getByTestId("artifact-comments-bar");
+		expect(bar).toHaveTextContent("2 comments on this file");
+		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
+
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+		const message = postMock.mock.calls[0][1].body.message as string;
+		expect(message).toContain("The user left 2 comments on the artifact \"queued.md\"");
+		expect(message).toContain("Where: selected text \"Cache the session list.\"\nFeedback:\nUse a TTL");
+		expect(message).toContain("Where: selected text \"Ship on Friday.\"\nFeedback:\nSay which Friday");
+		await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("Sent to the agent"));
 	});
 
 	it("copies text selected in the rendered artifact with the copy shortcut while the composer has focus", async () => {
@@ -479,7 +513,7 @@ describe("ArtifactFileView", () => {
 
 		const textbox = await screen.findByRole("textbox", { name: /Feedback for notes\.txt/ });
 		await userEvent.type(textbox, "Please tighten this artifact.");
-		await userEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
 
 		await waitFor(() =>
 			expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/send", {
@@ -501,7 +535,7 @@ describe("ArtifactFileView", () => {
 
 		const textbox = await screen.findByRole("textbox", { name: /Feedback for notes\.txt/ });
 		await userEvent.type(textbox, "Remote feedback.");
-		await userEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
 
 		await waitFor(() => expect(remotePostMock).toHaveBeenCalled());
 		expect(postMock).not.toHaveBeenCalled();
@@ -545,13 +579,13 @@ describe("ArtifactFileView", () => {
 
 		const textbox = await screen.findByRole("textbox", { name: "Feedback for report.pdf · selected text" });
 		await userEvent.type(textbox, "Cite the source");
-		await userEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 		const message = postMock.mock.calls[0][1].body.message as string;
 		expect(message).toContain("Cite the source");
-		expect(message).toContain("- Selected text: Revenue grew 12% quarter over quarter.");
-		expect(message).toContain("- Path: report.pdf");
+		expect(message).toContain("Where: selected text \"Revenue grew 12% quarter over quarter.\"");
+		expect(message).toContain("File: report.pdf");
 	});
 
 	it("opens a CSV artifact as a table that sorts by a clicked column", async () => {
@@ -590,10 +624,10 @@ describe("ArtifactFileView", () => {
 
 		const textbox = await screen.findByRole("textbox", { name: "Feedback for usage.csv · selected text" });
 		await userEvent.type(textbox, "Rename this");
-		await userEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-		expect(postMock.mock.calls[0][1].body.message as string).toContain("- Selected text: alpha");
+		expect(postMock.mock.calls[0][1].body.message as string).toContain("Where: selected text \"alpha\"");
 	});
 
 	it("opens a Mermaid artifact as its diagram", async () => {

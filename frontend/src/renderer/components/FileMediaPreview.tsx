@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { snapshotBlobUrl, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
@@ -8,6 +8,7 @@ import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { mediaCrossOrigin, type FileMediaKind } from "../lib/file-media";
 import { mediaPlaybackKey, rememberMediaSource } from "../lib/media-playback";
 import { ArtifactVideoPlayer } from "./artifact-comments/ArtifactCommentsMedia";
+import { LocalArtifactMediaComments, LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
 import { PdfPreview } from "./PdfPreview";
 import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -25,6 +26,8 @@ export function FileMediaPreview({ active = true, hostId, kind, path, sessionId,
 	version: number | string;
 }) {
 	const { t } = useTranslation();
+	// The artifact viewer's comment list: its current image or video takes comments.
+	const commentQueue = useContext(LocalMediaCommentsContext);
 	const { baseUrl: remoteBaseUrl } = useHostConnection(hostId);
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	// The file version a fresh cloud link was already taken for.
@@ -66,6 +69,13 @@ export function FileMediaPreview({ active = true, hostId, kind, path, sessionId,
 		}
 	};
 	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={src} onError={onError} path={path} src={src} />;
+	if (commentQueue && positionKey && (kind === "image" || kind === "video")) {
+		return (
+			<div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden p-3">
+				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onError={onError} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
+			</div>
+		);
+	}
 	return (
 		<div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden p-3">
 			{kind === "image" && imageZoom.controller ? (

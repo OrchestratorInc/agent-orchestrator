@@ -54,6 +54,12 @@ export type FileAnnotationModel = {
 	cancel: (target?: ActiveFileAnnotationTarget) => void;
 	/** Sends the comment on `target` (`text` is that box's local draft), or every written comment when no target is given. */
 	submit: (target?: ActiveFileAnnotationTarget, text?: string) => Promise<void>;
+	/**
+	 * Keeps the comment on `target` to send later with the others, and closes its
+	 * box. Present where comments wait to be sent together (an artifact's); the
+	 * box then offers Add comment, with Send now beside it.
+	 */
+	add?: (target: ActiveFileAnnotationTarget, text: string) => void;
 };
 
 /** Closes every open box that `match` picks out, leaving comments elsewhere alone. */
@@ -760,6 +766,11 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 		annotation.setDraft(target, text);
 		void annotation.submit();
 	};
+	const add = annotation.add;
+	const addComment = () => {
+		if (!add || !text.trim() || sending || sent) return;
+		add(target, text);
+	};
 
 	return (
 		<div className="p-2 font-sans">
@@ -800,6 +811,11 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						if (event.key === "Escape") {
 							event.preventDefault();
 							annotation.cancel(target);
+						} else if (add && event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
+							// Enter keeps the comment with the others; Cmd/Ctrl+Enter sends it now.
+							event.preventDefault();
+							if (event.metaKey || event.ctrlKey) submit();
+							else addComment();
 						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
 							event.preventDefault();
 							submitAll();
@@ -823,7 +839,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				) : null}
 				<div className="mt-1 flex items-center justify-end gap-1">
 					{/* Truncates rather than squeezing the buttons in a narrow split column. */}
-					<span className="mr-auto min-w-0 truncate text-caption text-passive">{writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
+					<span className="mr-auto min-w-0 truncate text-caption text-passive">{add ? t("artifactComments.local.shortcut") : writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
 					<Button
 						className="px-2"
 						disabled={sending}
@@ -834,17 +850,28 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					>
 						{t("files.cancelFeedback")}
 					</Button>
-					<Button
-						aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
-						className="disabled:opacity-100"
-						disabled={!text.trim() || sending || sent}
-						size="icon-sm"
-						title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
-						type="submit"
-						variant="quiet"
-					>
-						{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
-					</Button>
+					{add ? (
+						<>
+							<Button className="px-2" disabled={!text.trim() || sending || sent} size="sm" type="submit" variant="quiet">
+								{t("artifactComments.local.sendNow")}
+							</Button>
+							<Button className="px-2" disabled={!text.trim() || sending || sent} onClick={addComment} size="sm" type="button" variant="primary">
+								{t("artifactComments.local.add")}
+							</Button>
+						</>
+					) : (
+						<Button
+							aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+							className="disabled:opacity-100"
+							disabled={!text.trim() || sending || sent}
+							size="icon-sm"
+							title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+							type="submit"
+							variant="quiet"
+						>
+							{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
+						</Button>
+					)}
 				</div>
 			</form>
 		</div>

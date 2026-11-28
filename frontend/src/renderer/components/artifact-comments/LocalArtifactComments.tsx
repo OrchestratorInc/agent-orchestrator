@@ -1,0 +1,262 @@
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
+import { Check, ChevronDown, LoaderCircle, MessageSquare, X } from "@/components/app-icons";
+import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
+import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
+import { cn } from "../../lib/utils";
+import { useArtifactCommentsStore, usePendingArtifactComments, type PendingArtifactComment } from "../../stores/artifact-comments-store";
+import { Button } from "../ui/button";
+import { artifactCommentAnchorText } from "./anchor-label";
+import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
+import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+
+const HIGHLIGHT_NAME = "artifact-comment-pending";
+
+type HighlightRegistry = { delete: (name: string) => void; set: (name: string, highlight: unknown) => void };
+
+function highlights(): { Highlight?: new (...ranges: Range[]) => unknown; registry?: HighlightRegistry } {
+	const api = globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown; CSS?: { highlights?: HighlightRegistry } };
+	return { Highlight: api.Highlight, registry: api.CSS?.highlights };
+}
+
+/** Where a comment is, in a few words: the start of the selected text, a line, or the file. */
+export function useCommentPlaceLabel() {
+	const { t } = useTranslation();
+	return (place: ArtifactCommentPlace) => {
+		switch (place.kind) {
+			case "selection":
+				return `“${place.quote.length > 60 ? `${place.quote.slice(0, 60).trimEnd()}…` : place.quote}”`;
+			case "line":
+				return t("artifactComments.local.line", { line: place.line });
+			case "media":
+				return artifactCommentAnchorText(t, place.anchor) ?? t("artifactComments.local.wholeFile");
+			case "described":
+				return place.where.replace(/\s*\([^)]*\)$/, "");
+			case "file":
+				return t("artifactComments.local.wholeFile");
+		}
+	};
+}
+
+/**
+ * The first range in `container` whose text reads as `quote`, ignoring
+ * whitespace: the text a reader selected, found again in the page. A
+ * selection's text and the page's differ only in the spaces and line breaks
+ * between blocks, so those are left out of the match.
+ */
+export function findQuoteRange(container: HTMLElement, quote: string): Range | null {
+	const wanted = quote.replace(/\s+/g, "");
+	if (!wanted) return null;
+	// The page's text without whitespace, and where each character came from.
+	const at: { node: Text; offset: number }[] = [];
+	let text = "";
+	const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+	for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+		if (node.parentElement?.closest("[data-artifact-comment-ui]")) continue;
+		const value = node.data;
+		for (let index = 0; index < value.length; index += 1) {
+			if (/\s/.test(value[index]!)) continue;
+			text += value[index];
+			at.push({ node, offset: index });
+		}
+	}
+	const start = text.indexOf(wanted);
+	if (start < 0) return null;
+	const first = at[start]!;
+	const last = at[start + wanted.length - 1]!;
+	const range = document.createRange();
+	range.setStart(first.node, first.offset);
+	range.setEnd(last.node, last.offset + 1);
+	return range;
+}
+
+/**
+ * Unsent comments on selected text, shown in the rendered file: the text keeps
+ * a light tint and a numbered pin sits in the right margin beside it, until
+ * the comment is sent or removed.
+ */
+export function LocalArtifactCommentMarks({ containerRef, queueKey }: { containerRef: RefObject<HTMLElement | null>; queueKey: string }) {
+	const comments = usePendingArtifactComments(queueKey);
+	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
+	const [pins, setPins] = useState<{ id: string; number: number; top: number }[]>([]);
+	useLayoutEffect(() => {
+		const container = containerRef.current;
+		if (!container) return;
+		const quoted = comments.map((comment, index) => ({ comment, number: index + 1 })).filter(({ comment }) => comment.place.kind === "selection");
+		const { Highlight, registry } = highlights();
+		let frame = 0;
+		const place = () => {
+			const found = quoted.flatMap(({ comment, number }) => {
+				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote) : null;
+				return range ? [{ id: comment.id, number, range }] : [];
+			});
+			if (Highlight && registry) {
+				if (found.length > 0) registry.set(HIGHLIGHT_NAME, new Highlight(...found.map(({ range }) => range)));
+				else registry.delete(HIGHLIGHT_NAME);
+			}
+			const box = container.getBoundingClientRect();
+			setPins(found.map(({ id, number, range }) => ({ id, number, top: range.getBoundingClientRect().top - box.top + container.scrollTop })));
+		};
+		const later = () => {
+			window.cancelAnimationFrame(frame);
+			frame = window.requestAnimationFrame(place);
+		};
+		place();
+		// The page renders after its text arrives, and reflows as the pane resizes.
+		const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver(later);
+		mutations?.observe(container, { childList: true, subtree: true, characterData: true });
+		const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
+		resize?.observe(container);
+		return () => {
+			window.cancelAnimationFrame(frame);
+			mutations?.disconnect();
+			resize?.disconnect();
+			highlights().registry?.delete(HIGHLIGHT_NAME);
+		};
+	}, [comments, containerRef]);
+	const container = containerRef.current;
+	if (!container || pins.length === 0) return null;
+	return createPortal(
+		<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
+			{pins.map((pin) => (
+				<Pressable
+					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums"
+					key={pin.id}
+					onClick={() => setReviewOpen(queueKey)}
+					style={{ top: pin.top }}
+					tabIndex={-1}
+				>
+					{pin.number}
+				</Pressable>
+			))}
+		</div>,
+		container,
+	);
+}
+
+/**
+ * The artifact's unsent comments, floating at the bottom of its view: how many
+ * there are, a list to look over (and remove from), and one button that sends
+ * them all to the agent as one message. Hidden while there are none.
+ */
+export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef?: RefObject<HTMLElement | null>; queue: ArtifactCommentQueue }) {
+	const { t } = useTranslation();
+	const placeLabel = useCommentPlaceLabel();
+	const { comments, error, key, remove, sendAll, status } = queue;
+	const open = useArtifactCommentsStore((state) => state.reviewOpenFor === key);
+	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
+	const count = comments.length;
+	useEffect(() => {
+		if (count === 0 && open) setReviewOpen(null);
+	}, [count, open, setReviewOpen]);
+	const sending = status === "sending";
+	if (count === 0 && status !== "sent" && status !== "error") return null;
+	const scrollTo = (comment: PendingArtifactComment) => {
+		const container = containerRef?.current;
+		if (!container || comment.place.kind !== "selection") return;
+		const range = findQuoteRange(container, comment.place.quote);
+		if (!range) return;
+		const box = container.getBoundingClientRect();
+		container.scrollTo({ top: Math.max(0, range.getBoundingClientRect().top - box.top + container.scrollTop - container.clientHeight / 3), behavior: "smooth" });
+	};
+	return (
+		<div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-3" data-artifact-comment-ui="" data-testid="artifact-comments-bar">
+			<Popover open={open && count > 0} onOpenChange={(next) => setReviewOpen(next ? key : null)}>
+				<PopoverAnchor asChild>
+					<div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-overlay py-1 pl-3 pr-1 text-sm shadow-(--shadow-popover)" role="toolbar" aria-label={t("artifactComments.local.barLabel")}>
+						{status === "sent" && count === 0 ? (
+							<span className="flex items-center gap-1.5 py-1 pr-2 text-muted-foreground" role="status">
+								<Check aria-hidden="true" className="size-icon-sm text-success" />
+								{t("artifactComments.local.sent")}
+							</span>
+						) : (
+							<>
+								<span className="min-w-0 truncate" role="status">
+									{status === "error" ? <span className="text-error">{error}</span> : (
+										<>
+											<span className="font-medium text-foreground">{t("artifactComments.local.count", { count })}</span>{" "}
+											<span className="text-muted-foreground">{t("artifactComments.local.onThisFile")}</span>
+										</>
+									)}
+								</span>
+								{count > 0 ? (
+									<Button aria-expanded={open} className="px-2" onClick={() => setReviewOpen(open ? null : key)} size="sm" type="button" variant="quiet">
+										{t("artifactComments.local.review")}
+										<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-180")} />
+									</Button>
+								) : null}
+								<Button className="px-2.5" disabled={sending || count === 0} onClick={() => void sendAll()} size="sm" type="button" variant="primary">
+									{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
+									{status === "error" ? t("artifactComments.local.retry") : t("artifactComments.local.send")}
+								</Button>
+							</>
+						)}
+					</div>
+				</PopoverAnchor>
+				<PopoverContent align="center" className="w-[min(24rem,calc(100vw-2rem))] p-1" side="top" data-artifact-comment-ui="">
+					<ol className="board-scrollbar flex max-h-[min(20rem,50vh)] flex-col overflow-y-auto" aria-label={t("artifactComments.local.listLabel")}>
+						{comments.map((comment, index) => (
+							<li className="group/comment relative flex min-w-0 gap-2.5 rounded-md px-2 py-1.5 hover:bg-interactive-hover" key={comment.id}>
+								<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
+								<Pressable className="min-w-0 flex-1 text-left" onClick={() => scrollTo(comment)}>
+									<span className="block truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</span>
+									<span className="block whitespace-pre-wrap break-words text-xs text-foreground">{comment.feedback}</span>
+								</Pressable>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button aria-label={t("artifactComments.local.remove")} className="shrink-0 opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100" onClick={() => remove(comment.id)} size="icon-xs" type="button" variant="quiet">
+											<X aria-hidden="true" className="size-3" />
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent side="left">{t("artifactComments.local.remove")}</TooltipContent>
+								</Tooltip>
+							</li>
+						))}
+					</ol>
+				</PopoverContent>
+			</Popover>
+		</div>
+	);
+}
+
+/**
+ * The viewer header's Comments button for a file that is not published: its
+ * unsent comments count, and pressing it opens their list. The published
+ * file's own button (ArtifactCommentsButton) shows instead once it is shared.
+ */
+export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) {
+	const { t } = useTranslation();
+	const count = usePendingArtifactComments(queueKey).length;
+	const open = useArtifactCommentsStore((state) => state.reviewOpenFor === queueKey);
+	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
+	const label = count > 0 ? t("artifactComments.local.buttonCount", { count }) : t("artifactComments.local.buttonEmpty");
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label={label}
+					aria-pressed={open}
+					className={cn("relative", open && "bg-(--color-accent-weak) text-foreground")}
+					onClick={() => { if (count > 0) setReviewOpen(open ? null : queueKey); }}
+					size="icon-sm"
+					type="button"
+					variant="quiet"
+				>
+					<MessageSquare aria-hidden="true" className="size-icon-sm" />
+					{count > 0 ? (
+						<span
+							aria-hidden="true"
+							className="pointer-events-none absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-logo-accent px-1 text-center text-[10px] leading-3.5 font-medium text-logo-accent-foreground tabular-nums"
+							data-testid="local-artifact-comments-count"
+						>
+							{count}
+						</span>
+					) : null}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{label}</TooltipContent>
+		</Tooltip>
+	);
+}

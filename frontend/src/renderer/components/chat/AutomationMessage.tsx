@@ -28,6 +28,7 @@ import {
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestDraft,
+	MessageSquare,
 	MousePointer2,
 	RefreshCw,
 	ChevronRight,
@@ -36,7 +37,9 @@ import {
 } from "@/components/app-icons";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { parseArtifactCommentBatch, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationMessage } from "../../../shared/browser-annotations";
+import { useCommentPlaceLabel } from "../artifact-comments/LocalArtifactComments";
 import type { MessageKey } from "../../i18n/messages";
 import { GITHUB_HTML_REHYPE_NO_IMAGES } from "../../lib/github-html";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
@@ -70,6 +73,8 @@ export type AutomationNotice = "orchestratorReplaced" | "contextCarried" | "revi
 
 export type Automation =
 	| { kind: "fileFeedback"; comments: FileFeedback[] }
+	// The user's comments on one artifact, sent together (or one, with Send now).
+	| { kind: "artifactComments"; batch: ArtifactCommentBatch }
 	| { kind: "diffSelection"; path: string; start?: number; end?: number; instruction: string }
 	| { kind: "gitAction"; action: SessionGitActionKind; base?: string; prNumber?: number; files?: string[] }
 	| { kind: "browserFeedback"; annotations: ParsedBrowserAnnotationMessage }
@@ -221,6 +226,8 @@ function fileFeedback(block: string): FileFeedback | null {
 const DIFF_SELECTION = /^The user selected lines in the diff viewer and asked for a change\.\n\nInstruction:\n([^\n]*)\n\nFile: ([^\n]+)\n(?:(?:Comparison scope|Workspace version|File fingerprint): [^\n]*\n)*Selected lines (?:(\d+)-(\d+)|[^\n]*):\n\n/;
 
 function readUserAction(text: string): Automation | null {
+	const batch = parseArtifactCommentBatch(text);
+	if (batch) return { kind: "artifactComments", batch };
 	if (text.startsWith("The user left inline feedback while reviewing a file in AO and asked for a change.\n")) {
 		const comment = fileFeedback(text.slice(text.indexOf("\n\n") + 2).replace(/\n\nApply this feedback in the current workspace\.[^\n]*$/, ""));
 		return comment ? { kind: "fileFeedback", comments: [comment] } : null;
@@ -409,6 +416,7 @@ export function AutomationMessage({ message, queued, fallback, burst }: { messag
 	if (automation.kind === "notice") return <NoticeLine notice={automation.notice} />;
 	if (developerMode && (automation.kind === "reviewComments" || automation.kind === "ciFailing")) return <PullRequestFeedbackLine messages={burst ?? [message]} queued={queued} />;
 	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={(merged && burst?.at(-1)?.createdAt) || message.createdAt} />;
+	if (automation.kind === "artifactComments") return <ArtifactCommentsLine batch={automation.batch} createdAt={message.createdAt} queued={queued} />;
 	return (
 		<YourAction queued={queued} createdAt={message.createdAt}>
 			<UserActionBody action={automation} />
@@ -1048,5 +1056,89 @@ function FailedCheckLine({ check }: { check: FailedCheck }) {
 				<pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-surface p-2 font-mono text-caption leading-relaxed text-muted-foreground">{check.log}</pre>
 			) : null}
 		</li>
+	);
+}
+
+/**
+ * The user's comments on one artifact, as the PR feedback line draws a PR's:
+ * one right-aligned line, "3 comments on landing.html · 10:32", that opens
+ * onto the comments, each with where it was and what it said.
+ */
+function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCommentBatch; createdAt: string; queued?: boolean }) {
+	const { t } = useTranslation();
+	const placeLabel = useCommentPlaceLabel();
+	const [open, setOpen] = useState(false);
+	// The list mounts on first open and stays, so closing can animate.
+	const [opened, setOpened] = useState(false);
+	const bodyId = useId();
+	const headingId = useId();
+	const stateId = useId();
+	const rootRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const root = rootRef.current;
+		const scroller = root?.closest<HTMLElement>(".chat-scroll-viewport");
+		if (!open || !root || !scroller) return;
+		return followReveal(root, scroller);
+	}, [open]);
+	const hoverText = "group-hover/artifact-comments:text-foreground";
+	const toggle = () => {
+		setOpened(true);
+		setOpen((current) => !current);
+	};
+	return (
+		<div ref={rootRef} className="min-w-0" data-testid="artifact-comments-line">
+			<div className="group/artifact-comments relative flex min-h-7 w-full min-w-0 items-center justify-end gap-1.5 text-xs text-muted-foreground">
+				<Pressable
+					aria-expanded={open}
+					aria-controls={bodyId}
+					aria-labelledby={`${headingId} ${stateId}`}
+					onClick={toggle}
+					className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
+				/>
+				<MessageSquare aria-hidden="true" className="size-3.5 shrink-0 text-logo-accent" />
+				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
+					<Trans
+						t={t}
+						i18nKey="artifactComments.local.chatLine"
+						values={{ comments: t("artifactComments.local.count", { count: batch.comments.length }), name: batch.name }}
+						components={{ strong: <span className="font-medium text-foreground" /> }}
+					/>
+				</span>
+				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+				{queued ? (
+					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
+				) : (
+					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={createdAt}>{formatMessageTimestamp(createdAt)}</time>
+				)}
+				<ChevronRight
+					aria-hidden="true"
+					className={cn("size-3 shrink-0 transition-transform duration-150 group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+				/>
+			</div>
+			<div
+				id={bodyId}
+				inert={!open}
+				className={cn(
+					"grid min-w-0 transition-[grid-template-rows,opacity] duration-150 ease-out motion-reduce:transition-none",
+					open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+				)}
+			>
+				<div className="min-h-0 min-w-0 overflow-hidden">
+					{opened ? (
+						<ol className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
+							{batch.comments.map((comment, index) => (
+								<li key={index} className="flex min-w-0 gap-2.5 px-3 py-2 text-xs">
+									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
+									<div className="min-w-0 flex-1">
+										<p className="truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</p>
+										<p className="whitespace-pre-wrap break-words text-foreground">{comment.feedback}</p>
+									</div>
+								</li>
+							))}
+						</ol>
+					) : null}
+				</div>
+			</div>
+		</div>
 	);
 }
