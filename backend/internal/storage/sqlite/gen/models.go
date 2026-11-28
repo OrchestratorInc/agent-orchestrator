@@ -491,6 +491,27 @@ type ManagedHarnessRelease struct {
 	UpdatedAt time.Time
 }
 
+type McpOauthClient struct {
+	ID           string
+	Name         string
+	RedirectUris string
+	CreatedAt    time.Time
+}
+
+type McpOauthGrant struct {
+	ID                  string
+	ClientID            string
+	Scope               string
+	Resource            string
+	AccessTokenHash     string
+	AccessExpiresAt     time.Time
+	RefreshTokenHash    string
+	RefreshExpiresAt    time.Time
+	PreviousRefreshHash string
+	CreatedAt           time.Time
+	LastUsedAt          time.Time
+}
+
 type ModelUsageEvent struct {
 	ID                    int64
 	BindingID             int64
