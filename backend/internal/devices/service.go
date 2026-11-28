@@ -143,7 +143,11 @@ type Service struct {
 	// claims are released (and the device shut down, when asked). Until that
 	// finishes no other session may take them, or the cleanup would hit the
 	// new holder's device.
-	releasing map[string]bool
+	releasing map[string]int
+	// suspending holds the devices (by deviceKey) being put to sleep: shut down
+	// by finishSuspend, not yet off. A lease ended meanwhile parks its device
+	// rather than forgetting it, so a failed shutdown is still powered off later.
+	suspending map[string]bool
 	// watches ends the hub connections opened under a lease when it is
 	// released or replaced, so a viewer cannot keep driving a device another
 	// session now holds.
@@ -231,13 +235,11 @@ func (s *Service) endLeaseLocked(id domain.SessionID) (Lease, bool) {
 			s.log.Warn("revoke device agent command", "session", id, "err", err)
 		}
 	}
-	if s.releasing == nil {
-		s.releasing = map[string]bool{}
-	}
-	s.releasing[deviceKey(l.Device)] = true
-	if l.Suspended {
+	s.holdReleaseLocked(deviceKey(l.Device))
+	if l.Suspended && !s.suspending[deviceKey(l.Device)] {
 		// Shut down already: nothing to park or power off, and whoever boots
-		// it next owns it.
+		// it next owns it. One still being put to sleep is parked below:
+		// finishSuspend forgets it once it is off.
 		s.disownLocked(deviceKey(l.Device))
 	} else {
 		// In the same save as the lease removal: a daemon that stops before
@@ -329,6 +331,26 @@ func (s *Service) forgetOrphansLocked() {
 	}
 }
 
+// holdReleaseLocked keeps opens off the device under key until the matching
+// dropReleaseLocked. Counted: a release and a suspend can hold the same
+// device at once, and the first to finish must not free it for the other.
+// Callers hold s.mu.
+func (s *Service) holdReleaseLocked(key string) {
+	if s.releasing == nil {
+		s.releasing = map[string]int{}
+	}
+	s.releasing[key]++
+}
+
+// dropReleaseLocked gives back one holdReleaseLocked. Callers hold s.mu.
+func (s *Service) dropReleaseLocked(key string) {
+	if s.releasing[key] <= 1 {
+		delete(s.releasing, key)
+		return
+	}
+	s.releasing[key]--
+}
+
 // stopWatchLocked closes the hub connections opened under the session's lease.
 func (s *Service) stopWatchLocked(id domain.SessionID) {
 	if w, ok := s.watches[id]; ok {
@@ -346,7 +368,7 @@ func (s *Service) finishRelease(ctx context.Context, id domain.SessionID, device
 	key := deviceKey(device)
 	defer func() {
 		s.mu.Lock()
-		delete(s.releasing, key)
+		s.dropReleaseLocked(key)
 		s.mu.Unlock()
 	}()
 	s.releaseControl(ctx, device, "")
@@ -512,14 +534,11 @@ func (s *Service) retireParked(ctx context.Context) {
 		}
 		// The records stay saved until the shutdown succeeds, so a daemon that
 		// stops meanwhile retries it; releasing keeps every open off the device.
-		if s.releasing == nil {
-			s.releasing = map[string]bool{}
-		}
-		s.releasing[key] = true
+		s.holdReleaseLocked(key)
 		s.mu.Unlock()
 		err := s.cfg.Provider.Shutdown(ctx, listed)
 		s.mu.Lock()
-		delete(s.releasing, key)
+		s.dropReleaseLocked(key)
 		if err == nil {
 			delete(s.parked, key)
 			s.disownLocked(key)
@@ -561,7 +580,7 @@ func (s *Service) idleLocked(key string) bool {
 		return false
 	}
 	_, reserved := s.reserved[key]
-	return !reserved && !s.booting[key] && !s.releasing[key]
+	return !reserved && !s.booting[key] && s.releasing[key] == 0
 }
 
 // SetAvailable turns device support on or off for every client: the desktop
@@ -974,7 +993,7 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 		s.mu.Unlock()
 		return Lease{}, apierr.Conflict("DEVICE_IN_USE", booted.Name+" was just taken by session "+string(owner)+".", nil)
 	}
-	if s.releasing[key] {
+	if s.releasing[key] > 0 {
 		s.mu.Unlock()
 		return Lease{}, apierr.Conflict("DEVICE_IN_USE", booted.Name+" is being released by another session. Try again in a moment.", nil)
 	}
@@ -990,10 +1009,7 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 	replaced := hadPrevious && deviceKey(previous.Device) != key
 	if replaced {
 		s.stopWatchLocked(id)
-		if s.releasing == nil {
-			s.releasing = map[string]bool{}
-		}
-		s.releasing[deviceKey(previous.Device)] = true
+		s.holdReleaseLocked(deviceKey(previous.Device))
 		if previous.Suspended {
 			// Asleep, so off already: nothing to park.
 			s.disownLocked(deviceKey(previous.Device))
@@ -1100,7 +1116,7 @@ func (s *Service) confirmReopen(id domain.SessionID, existing Lease, device port
 	if !still || !cur.OpenedAt.Equal(existing.OpenedAt) || cur.Device.ID != existing.Device.ID {
 		return Lease{}, apierr.Conflict("DEVICE_LEASE_CHANGED", "This session's device was released while it was starting. Open it again.", nil)
 	}
-	if owner, clash := s.ownerOfLocked(deviceKey(device)); (clash && owner != id) || s.releasing[deviceKey(device)] {
+	if owner, clash := s.ownerOfLocked(deviceKey(device)); (clash && owner != id) || s.releasing[deviceKey(device)] > 0 {
 		return Lease{}, apierr.Conflict("DEVICE_IN_USE", device.Name+" is in use by another session.", nil)
 	}
 	if device.ID != existing.Device.ID {
