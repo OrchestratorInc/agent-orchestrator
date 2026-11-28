@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connect an app to Orchestrator</title>
+<style>
+:root{--bg:#f7f7f8;--card:#fff;--fg:#17181c;--muted:#5d6270;--line:#e2e4e9;--accent:#2f5fd0;--danger:#b42318;--soft:#f1f3f6}
+@media (prefers-color-scheme:dark){:root{--bg:#111214;--card:#1a1b1f;--fg:#e8e9ec;--muted:#9aa0ab;--line:#2c2e34;--accent:#7aa2ff;--danger:#f08a80;--soft:#22242a}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+main{width:min(420px,calc(100vw - 32px));background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
+h1{font-size:17px;margin:0 0 4px}
+p{margin:6px 0;color:var(--muted)}
+.app{color:var(--fg);font-weight:600}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:16px 0;padding:8px 12px}
+legend{font-size:12px;color:var(--muted);padding:0 4px}
+label.opt{display:flex;gap:8px;align-items:flex-start;padding:6px 0;cursor:pointer}
+label.opt span{display:block}
+label.opt small{color:var(--muted)}
+.code{display:block;margin:16px 0 4px;font-weight:600}
+input[type=text]{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--fg);font:15px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em}
+.hint{font-size:12px}
+.error{color:var(--danger);margin:12px 0 0}
+.actions{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
+button{border-radius:8px;padding:7px 14px;font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+</style>
+</head>
+<body>
+<main>
+{{if .Fatal}}
+<h1>Can't connect this app</h1>
+<p class="error">{{.Error}}</p>
+{{else}}
+<h1>Connect <span class="app">{{.App}}</span> to Orchestrator?</h1>
+<p>It will be able to use Orchestrator's tools on this Mac. It returns to <code>{{.ReturnTo}}</code> when you're done.</p>
+<form method="post" action="/oauth/authorize" autocomplete="off">
+<input type="hidden" name="request" value="{{.RequestID}}">
+<fieldset>
+<legend>Access</legend>
+<label class="opt"><input type="radio" name="scope" value="read" {{if not .WantFull}}checked{{end}}><span>Read only<small><br>See projects, sessions, history, reviews and events.</small></span></label>
+<label class="opt"><input type="radio" name="scope" value="full" {{if .WantFull}}checked{{end}}><span>Full<small><br>Also start workers, message, stop, restore and ask orchestrators.</small></span></label>
+</fieldset>
+<label class="code" for="code">Approval code</label>
+<input type="text" id="code" name="code" maxlength="64" spellcheck="false" autofocus>
+<p class="hint">Get one in Orchestrator: Settings → Connected apps → Get approval code, or run <code>ao mcp pair</code>.</p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<div class="actions">
+<button type="submit" name="decision" value="deny">Deny</button>
+<button type="submit" name="decision" value="approve" class="primary">Approve</button>
+</div>
+</form>
+{{end}}
+</main>
+</body>
+</html>
