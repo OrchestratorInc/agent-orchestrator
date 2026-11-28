@@ -1,5 +1,5 @@
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -559,6 +559,10 @@ describe("SessionChatSurface startup check", () => {
 	const listed = (client: QueryClient, target: WorkspaceSession) =>
 		client.setQueryData(["workspaces"], [{ id: target.workspaceId, sessions: [target] }]);
 	const checking = { ...session, statusReadiness: "checking" } satisfies WorkspaceSession;
+	function RemoteSessionView({ read }: { read: () => Promise<unknown> }) {
+		useQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read, refetchOnMount: false });
+		return <SessionChatSurface session={checking} hostId="h_air" />;
+	}
 	const sendDuringCheck = async (target: WorkspaceSession, cached: WorkspaceSession = target, seed?: (client: QueryClient) => void) => {
 		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
@@ -674,7 +678,7 @@ describe("SessionChatSurface startup check", () => {
 				return [{ id: session.workspaceId, sessions: [checking] }];
 			});
 			await client.prefetchQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read });
-			render(<Wrapper client={client}><SessionChatSurface session={checking} hostId="h_air" /></Wrapper>);
+			render(<Wrapper client={client}><RemoteSessionView read={read} /></Wrapper>);
 			await act(async () => {
 				await sideMocks.workspaceSend?.("go on", undefined, "held-1");
 			});
@@ -698,7 +702,7 @@ describe("SessionChatSurface startup check", () => {
 			let readiness: WorkspaceSession["statusReadiness"] = "checking";
 			const read = vi.fn(async () => [{ id: session.workspaceId, sessions: [{ ...session, statusReadiness: readiness }] }]);
 			await client.prefetchQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read });
-			render(<Wrapper client={client}><SessionChatSurface session={checking} hostId="h_air" /></Wrapper>);
+			render(<Wrapper client={client}><RemoteSessionView read={read} /></Wrapper>);
 			await act(async () => {
 				await sideMocks.workspaceSend?.("go on", undefined, "held-1");
 			});
