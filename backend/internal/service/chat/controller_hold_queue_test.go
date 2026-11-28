@@ -363,16 +363,15 @@ func TestUsageLimitHoldsTheQueueBehindABatchWithTheUsersPrompt(t *testing.T) {
 			}
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
 			if !atSend {
-				var lead string
 				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 					for _, turn := range s.Turns {
-						if turn.State == domain.TurnStateRunning {
-							lead = turn.ProviderTurnID
+						if turn.ProviderTurnID == "provider-turn-2" && turn.State == domain.TurnStateRunning {
+							return true
 						}
 					}
-					return lead != "" && len(h.conv.sentTexts()) == 2
+					return false
 				})
-				h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: lead,
+				h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2",
 					TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
 			}
 			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
