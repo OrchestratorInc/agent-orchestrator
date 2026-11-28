@@ -59,9 +59,10 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	}, [pending]);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [confirmReset, setConfirmReset] = useState(false);
-	// The billing period the plan cards show; null until the viewer picks one, so the
-	// cards follow the org's own subscription (or monthly) while it loads and changes.
-	const [chosenInterval, setChosenInterval] = useState<CloudCpBillingInterval | null>(null);
+	// The billing period the viewer picked for the plan cards, and the org it was picked for.
+	// Until they pick one, and in another org, the cards follow that org's own subscription
+	// (or monthly) while it loads and changes.
+	const [chosen, setChosen] = useState<{ orgId: string; interval: CloudCpBillingInterval } | null>(null);
 	// The Upgrade page is the paywall's landing: count each visit once mounted.
 	useEffect(() => {
 		if (status === "authenticated") reportUpgradeViewed("settings");
@@ -113,6 +114,10 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 			if (error instanceof CloudCpError && (error.code === "ALREADY_SUBSCRIBED" || error.code === "CHECKOUT_COMPLETED")) {
 				setPollUntil(Date.now() + POLL_WINDOW_MS);
 				void billing.refetch();
+			} else if (error instanceof CloudCpError && error.code === "UNKNOWN_PLAN") {
+				// The plans changed after this page read them (a plan, or its yearly price, is no
+				// longer sold): read them again so the cards offer only what Checkout accepts.
+				void billing.refetch();
 			}
 		} finally {
 			setPending(null);
@@ -156,8 +161,9 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	// yearly prices, and the page stays monthly as before.
 	const yearlyOffered = offers.some((offer) => offer.yearly);
 	const subscribedInterval: CloudCpBillingInterval = summary.billingInterval === "year" ? "year" : "month";
+	const chosenInterval = chosen?.orgId === orgId ? chosen.interval : null;
 	const interval: CloudCpBillingInterval = yearlyOffered ? (chosenInterval ?? (subscribed ? subscribedInterval : "month")) : "month";
-	const savings = yearlySavingsPercent(offers);
+	const savings = yearlySavings(offers);
 	// Renewal is stated where the control plane reports the interval, for a plan that renews.
 	const renewsAt = subscribed && !endsAt && !onTrial && !lapsed && summary.billingInterval && summary.currentPeriodEnd
 		? formatDay(summary.currentPeriodEnd)
@@ -217,12 +223,16 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					</div>
 				) : null}
 				{yearlyOffered ? (
-					<Tabs value={interval} onValueChange={(value) => setChosenInterval(value === "year" ? "year" : "month")}>
+					<Tabs value={interval} onValueChange={(value) => setChosen({ orgId, interval: value === "year" ? "year" : "month" })}>
 						<TabsList aria-label={t("settings.billing.billingPeriod")}>
 							<TabsTrigger value="month">{t("settings.billing.monthly")}</TabsTrigger>
 							<TabsTrigger value="year">
 								{t("settings.billing.yearly")}
-								{savings > 0 ? <span className="text-xs font-normal text-settings-muted">{t("settings.billing.yearlySavings", { percent: savings })}</span> : null}
+								{savings.percent > 0 ? (
+									<span className="text-xs font-normal text-settings-muted">
+										{t(savings.uniform ? "settings.billing.yearlySavings" : "settings.billing.yearlySavingsUpTo", { percent: savings.percent })}
+									</span>
+								) : null}
 							</TabsTrigger>
 						</TabsList>
 					</Tabs>
@@ -257,7 +267,9 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						const shown = interval === "year" && offer.yearly ? offer.yearly : offer;
 						const shownInterval: CloudCpBillingInterval = shown === offer ? "month" : "year";
 						const onPlan = currentPlan === offer.name;
-						const isCurrent = onPlan && shownInterval === subscribedInterval;
+						// The org's plan at the period it pays. A plan no longer sold yearly has only its
+						// monthly price to show, so a yearly subscription to it is still current there.
+						const isCurrent = onPlan && (shownInterval === subscribedInterval || !offer.yearly);
 						const recommended = !subscribed && offer.name === RECOMMENDED_PLAN;
 						const busy = pending === `checkout:${offer.name}` || (pending === "portal" && portalFor === offer.name);
 						const openPlanPortal = () => {
@@ -667,17 +679,23 @@ function planFeatures(plan: string, limits: CloudCpPlanLimits, t: TFunction): { 
 }
 
 /**
- * How much less a year costs on the yearly prices than twelve months, as a whole
- * percent: the best saving among plans priced both ways in one currency, 0 for none.
+ * How much less a year costs at the yearly prices than twelve months at the monthly ones,
+ * as a whole percent: the best saving among plans priced both ways in one currency (0 for
+ * none, and never below 0), and whether every such plan saves exactly that. When plans
+ * save different amounts the label says "up to", so no plan is shown a saving it lacks.
  */
-function yearlySavingsPercent(offers: CloudCpPlanOffer[]): number {
-	let best = 0;
+function yearlySavings(offers: CloudCpPlanOffer[]): { percent: number; uniform: boolean } {
+	const percents: number[] = [];
 	for (const offer of offers) {
 		const yearly = offer.yearly;
-		if (!yearly?.unitAmount || !offer.unitAmount || yearly.currency !== offer.currency) continue;
-		best = Math.max(best, Math.round((1 - yearly.unitAmount / (offer.unitAmount * 12)) * 100));
+		// Only a monthly price against a yearly one compares as twelve to one. The price
+		// fields are zero or empty when Stripe could not be read.
+		if (offer.interval !== "month" || yearly?.interval !== "year") continue;
+		if (!yearly.unitAmount || !offer.unitAmount || !offer.currency || yearly.currency !== offer.currency) continue;
+		percents.push(Math.round((1 - yearly.unitAmount / (offer.unitAmount * 12)) * 100));
 	}
-	return best;
+	const percent = Math.max(0, ...percents);
+	return { percent, uniform: percents.every((each) => each === percent) };
 }
 
 function offerPrice(offer: Pick<CloudCpPlanOffer, "unitAmount" | "currency" | "interval">, t: TFunction): { amount: string; interval: string } {
