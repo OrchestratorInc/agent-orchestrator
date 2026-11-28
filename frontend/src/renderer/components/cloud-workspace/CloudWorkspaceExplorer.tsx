@@ -18,6 +18,7 @@ import { PanelMessage, RetryButton, type FileAnnotationModel } from "../Workspac
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { ReviewBranchMenu } from "../diffs/ReviewBranchMenu";
 import { CloudFileTree } from "./CloudFileTree";
 import { CloudWorkspaceReviewPane } from "./CloudWorkspaceReviewPane";
 import { repositoryAnnotationModel } from "./repositoryAnnotation";
@@ -148,6 +149,10 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 		<section aria-label={t("files.sessionFiles")} className="flex h-full min-h-0 flex-col bg-background text-foreground">
 			<header className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-surface px-2">
 				<label className="relative mr-1 min-w-0 flex-1"><Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" /><Input aria-label={t("files.explorer.filter")} className="h-8 pl-8 font-mono text-xs" onChange={(event) => setFilter(event.target.value)} placeholder={t("files.explorer.filterPlaceholder")} value={filter} /></label>
+				{/* The tree shows the worktree; its branch picker stays at hand, as in a
+				    local review, so a worktree without changes can still review
+				    another branch or a PR. */}
+				{!showChanges && review.branchMenu ? <ReviewBranchMenu {...review.branchMenu} /> : null}
 				{changedFiles.length > 0 && !viewing ? <div aria-label={t("files.viewMode")} className="flex items-center rounded-md border border-border bg-muted/30 p-0.5" role="tablist">
 					<Button aria-selected={showChanges} data-active={showChanges} role="tab" className="text-2xs" onClick={() => setShowChanges(true)} size="xs" variant="ghost">{t("files.reviewChanges")}</Button>
 					<Button aria-selected={!showChanges} data-active={!showChanges} role="tab" className="text-2xs" onClick={() => setShowChanges(false)} size="xs" variant="ghost">{t("files.allFiles")}</Button>

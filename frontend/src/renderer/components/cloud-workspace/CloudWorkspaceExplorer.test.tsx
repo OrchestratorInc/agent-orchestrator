@@ -681,5 +681,23 @@ describe("CloudWorkspaceExplorer", () => {
 			await userEvent.click(screen.getByRole("checkbox", { name: /src\/pr.ts/ }));
 			expect(window.localStorage.getItem("ao.cloud.files.viewed.session-1.view:pr:42:all")).toContain("src/pr.ts");
 		});
+
+		it("keeps the branch menu reachable from the file tree of a worktree without changes", async () => {
+			// All files was picked while the worktree had changes; once it has none,
+			// the view tabs go, and the branch picker must not go with them.
+			mockViews();
+			getWorkspaceReview.mockResolvedValue({
+				workspaceVersion: "v1", files: [], truncated: false, sections: { unstaged: [], staged: [], untracked: [], committed: [] }, commits: [],
+				summary: { files: 0, additions: 0, deletions: 0 },
+			});
+			getWorkspaceReviewTree.mockResolvedValue({ path: "", truncated: false, entries: [{ name: "README.md", path: "README.md", type: "file", status: "unmodified", size: 5 }] });
+			useUiStore.getState().setCloudReviewUi("session-1", undefined, { showChanges: false });
+			renderExplorer();
+			expect(await screen.findByRole("treeitem", { name: /README\.md/ })).toBeInTheDocument();
+			expect(screen.queryByRole("tab", { name: "Files" })).not.toBeInTheDocument();
+			await userEvent.click(await screen.findByRole("button", { name: "Branch to review: ao/cloud" }));
+			await userEvent.click(await screen.findByRole("menuitemradio", { name: /fix\/crash/ }));
+			expect(await screen.findByText("src/pr.ts")).toBeInTheDocument();
+		});
 	});
 });

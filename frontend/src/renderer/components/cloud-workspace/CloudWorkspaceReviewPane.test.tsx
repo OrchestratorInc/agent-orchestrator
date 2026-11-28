@@ -135,5 +135,15 @@ describe("CloudWorkspaceReviewPane", () => {
 			await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-workspace-review", "https://cloud.test", "org-1", "session-1", "branches"] }));
 			expect(getWorkspaceReviewDiffs).toHaveBeenCalledWith("org-1", "session-1", expect.objectContaining({ scope: "committed", branch: "feat/x", expectedTipSha: "t", paths: ["src/x.ts"] }));
 		});
+
+		it("keeps the checked-out branch's picked commit while another branch is reviewed", async () => {
+			// A view picks none of the checked-out branch's commits; that must not
+			// read as a picked commit gone missing and reset the selection.
+			useUiStore.getState().setCloudReviewSelection("session-1", undefined, { scope: "committed", commitSha: "abcdef123" });
+			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValue({ workspaceVersion: "w", groups: [] });
+			renderPane({ getWorkspaceReviewDiffs } as unknown as CloudCpClient, { review: review({ files: [changed("src/x.ts")] as unknown as FilesReviewSelection["target"]["files"] }) });
+			await waitFor(() => expect(getWorkspaceReviewDiffs).toHaveBeenCalled());
+			expect(useUiStore.getState().inspectorSessions["session-1"]?.cloudReviewSelection?.[""]).toEqual({ scope: "committed", commitSha: "abcdef123" });
+		});
 	});
 });

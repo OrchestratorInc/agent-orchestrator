@@ -143,6 +143,9 @@ export function CloudWorkspaceReviewPane({
 		setReviewUi(sessionId, repository, { pane: { selectionKey, files: next } });
 	}, [repository, selectionKey, sessionId, setReviewUi]);
 	useEffect(() => {
+		// Another branch or a PR picks nothing from the checked-out branch's
+		// commits, so its picked commit is kept for when the review comes back.
+		if (viewing) return;
 		if (!storedSelection) {
 			setStoredSelection(sessionId, repository, first);
 			return;
@@ -151,7 +154,7 @@ export function CloudWorkspaceReviewPane({
 		if (scope === "combined") return;
 		if (scope !== "committed" && data.sections[scope].length > 0) return;
 		setStoredSelection(sessionId, repository, first);
-	}, [data.sections, first, scope, selectedCommit, sessionId, repository, setStoredSelection, storedSelection]);
+	}, [data.sections, first, scope, selectedCommit, sessionId, repository, setStoredSelection, storedSelection, viewing]);
 
 	const requested = files.filter((file) => !deferredByDefault(file) || fileStates[file.path]?.loadedDeferred);
 	const batches = chunk(requested.map((file) => file.path));
