@@ -429,7 +429,8 @@ describe("ArtifactFileView", () => {
 		expect(message).toContain("The user left 2 comments on the artifact \"queued.md\"");
 		expect(message).toContain("Where: selected text \"Cache the session list.\"\nFeedback:\nUse a TTL");
 		expect(message).toContain("Where: selected text \"Ship on Friday.\"\nFeedback:\nSay which Friday");
-		await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("Sent to the agent"));
+		await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("Sent 2 comments to the agent"));
+		expect(within(screen.getByTestId("artifact-comments-bar")).getByRole("button", { name: "View in chat" })).toBeInTheDocument();
 	});
 
 	it("copies text selected in the rendered artifact with the copy shortcut while the composer has focus", async () => {

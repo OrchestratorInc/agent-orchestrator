@@ -28,8 +28,10 @@ import {
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestDraft,
+	Image,
 	MessageSquare,
 	MousePointer2,
+	Video,
 	RefreshCw,
 	ChevronRight,
 	CornerDownRight,
@@ -37,6 +39,7 @@ import {
 } from "@/components/app-icons";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { fileMediaKind } from "../../lib/file-media";
 import { parseArtifactCommentBatch, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationMessage } from "../../../shared/browser-annotations";
 import { useCommentPlaceLabel } from "../artifact-comments/LocalArtifactComments";
@@ -1081,6 +1084,8 @@ function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCom
 		return followReveal(root, scroller);
 	}, [open]);
 	const hoverText = "group-hover/artifact-comments:text-foreground";
+	// One comment names its place on the line, as the list would.
+	const single = batch.comments.length === 1 ? batch.comments[0] : undefined;
 	const toggle = () => {
 		setOpened(true);
 		setOpen((current) => !current);
@@ -1101,9 +1106,15 @@ function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCom
 						t={t}
 						i18nKey="artifactComments.local.chatLine"
 						values={{ comments: t("artifactComments.local.count", { count: batch.comments.length }), name: batch.name }}
-						components={{ strong: <span className="font-medium text-foreground" /> }}
+						components={{ strong: <span className="font-medium text-foreground" />, file: <ArtifactFileName path={batch.path} /> }}
 					/>
 				</span>
+				{single ? (
+					<>
+						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span className={cn("min-w-0 max-w-40 shrink truncate", hoverText)}>{placeLabel(single.place)}</span>
+					</>
+				) : null}
 				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
 				{queued ? (
 					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
@@ -1140,5 +1151,17 @@ function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCom
 				</div>
 			</div>
 		</div>
+	);
+}
+
+/** A sent comments line's file: its kind's icon, then its name. */
+function ArtifactFileName({ children, path }: { children?: ReactNode; path: string }) {
+	const kind = fileMediaKind(path);
+	const Icon = kind === "image" ? Image : kind === "video" ? Video : FileText;
+	return (
+		<span className="inline-flex max-w-full min-w-0 items-baseline gap-1 align-bottom font-medium text-foreground">
+			<Icon aria-hidden="true" className="size-3.5 shrink-0 self-center text-muted-foreground" />
+			<span className="min-w-0 truncate">{children}</span>
+		</span>
 	);
 }

@@ -242,7 +242,7 @@ import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { UsageLimitNotice } from "./UsageLimitNotice";
-import { ArtifactCommentsBand, sendFocusedArtifactComments, useFocusedArtifactComments } from "./ArtifactCommentsBand";
+import { ArtifactCommentsChip, sendFocusedArtifactComments, useFocusedArtifactComments } from "./ArtifactCommentsChip";
 import {
 	activeTurn,
 	activityPlan,
@@ -2590,7 +2590,8 @@ function ChatWorkspaceContent({
 										<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
 									) : <ChatComposer
 										notice={composerNotice}
-										trayBand={chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : artifactComments ? <ArtifactCommentsBand {...artifactComments} /> : undefined}
+										trayBand={chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : undefined}
+										contextChip={artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined}
 										onSelectAnnotation={navigateToAnnotation}
 										focusRef={composerFocusRef}
 										key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${queueEdit ? `${queueEdit.turnId}:${queueEdit.ownerId ?? queueEdit.expectedRevision ?? "legacy"}` : "composer"}`}

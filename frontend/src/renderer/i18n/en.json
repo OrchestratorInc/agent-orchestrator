@@ -6080,7 +6080,6 @@
 	"artifactComments.local.line": "Line {{line}}",
 	"artifactComments.local.wholeFile": "Whole file",
 	"artifactComments.local.barLabel": "Comments to send",
-	"artifactComments.local.sent": "Sent to the agent",
 	"artifactComments.local.onThisFile": "on this file",
 	"artifactComments.local.review": "Review",
 	"artifactComments.local.retry": "Try again",
@@ -6092,7 +6091,13 @@
 	"artifactComments.local.cardTitle": "Comment",
 	"artifactComments.local.withMessage": "sent with your next message",
 	"artifactComments.local.discardAll": "Discard these comments",
-	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> on <strong>{{name}}</strong>",
+	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> on <file>{{name}}</file>",
 	"artifactComments.local.count_one": "{{count}} comment",
-	"artifactComments.local.count_other": "{{count}} comments"
+	"artifactComments.local.count_other": "{{count}} comments",
+	"artifactComments.local.chipLabel": "{{comments}} on {{name}}, sent with your next message",
+	"artifactComments.local.sentCount_one": "Sent {{count}} comment to the agent",
+	"artifactComments.local.sentCount_other": "Sent {{count}} comments to the agent",
+	"artifactComments.local.viewInChat": "View in chat",
+	"artifactComments.local.above": "above",
+	"artifactComments.local.below": "below"
 }

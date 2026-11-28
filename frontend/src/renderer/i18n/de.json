@@ -6100,7 +6100,6 @@
 	"artifactComments.local.line": "Zeile {{line}}",
 	"artifactComments.local.wholeFile": "Ganze Datei",
 	"artifactComments.local.barLabel": "Zu sendende Kommentare",
-	"artifactComments.local.sent": "An den Agenten gesendet",
 	"artifactComments.local.onThisFile": "zu dieser Datei",
 	"artifactComments.local.review": "Ansehen",
 	"artifactComments.local.retry": "Erneut versuchen",
@@ -6112,7 +6111,13 @@
 	"artifactComments.local.cardTitle": "Kommentar",
 	"artifactComments.local.withMessage": "wird mit deiner nächsten Nachricht gesendet",
 	"artifactComments.local.discardAll": "Diese Kommentare verwerfen",
-	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> zu <strong>{{name}}</strong>",
+	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> zu <file>{{name}}</file>",
 	"artifactComments.local.count_one": "{{count}} Kommentar",
-	"artifactComments.local.count_other": "{{count}} Kommentare"
+	"artifactComments.local.count_other": "{{count}} Kommentare",
+	"artifactComments.local.chipLabel": "{{comments}} zu {{name}}, gesendet mit deiner nächsten Nachricht",
+	"artifactComments.local.sentCount_one": "{{count}} Kommentar an den Agenten gesendet",
+	"artifactComments.local.sentCount_other": "{{count}} Kommentare an den Agenten gesendet",
+	"artifactComments.local.viewInChat": "Im Chat ansehen",
+	"artifactComments.local.above": "oben",
+	"artifactComments.local.below": "unten"
 }

@@ -32,7 +32,7 @@ import { ArtifactActionsMenu, openCloudArtifactsFolder } from "./ArtifactActions
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
 import { ShareArtifactButton, useHostShareLinks, useReconciledShareLinks, useShareAvailable } from "./ShareArtifactPopover";
 import { ArtifactCommentsButton, ArtifactCommentsWorkspace, artifactCommentsKind } from "./artifact-comments/ArtifactComments";
-import { LocalArtifactCommentsBar, LocalArtifactCommentsButton } from "./artifact-comments/LocalArtifactComments";
+import { ARTIFACT_VIEW_IN_CHAT_EVENT, LocalArtifactCommentsBar, LocalArtifactCommentsButton } from "./artifact-comments/LocalArtifactComments";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
 import { artifactCommentsKey } from "../stores/artifact-comments-store";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
@@ -913,6 +913,12 @@ export function SessionArtifactsView({
 		};
 	}, [reportEngaged, zoomController]);
 	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
+	// View in chat, from the sent-comments notice, needs the chat beside the viewer.
+	useEffect(() => {
+		if (!fullscreen) return;
+		window.addEventListener(ARTIFACT_VIEW_IN_CHAT_EVENT, exitFullscreen);
+		return () => window.removeEventListener(ARTIFACT_VIEW_IN_CHAT_EVENT, exitFullscreen);
+	}, [exitFullscreen, fullscreen]);
 	// A file left open whose session's list was still loading on return, until the list settles.
 	const untilListed = useRef(Boolean(initial.untilListed));
 	useEffect(() => {

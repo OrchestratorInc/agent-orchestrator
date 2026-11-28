@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { MessageSquareQuote, X } from "@/components/app-icons";
+import { MessageSquare, X } from "@/components/app-icons";
 import { sendArtifactComments } from "../../hooks/useArtifactCommentQueue";
 import {
 	artifactCommentsSessionKey,
@@ -31,23 +31,37 @@ export async function sendFocusedArtifactComments(sessionId: string): Promise<vo
 }
 
 /**
- * Above the chat box: the open artifact's unsent comments, which go along with
- * the next message. Pressing it opens their list in the artifact view; the
- * cross drops them.
+ * In the chat box, first in its attachment row: the open artifact's unsent
+ * comments, which go along with the next message. Pressing it opens their
+ * list in the artifact view; the cross drops them.
  */
-export function ArtifactCommentsBand({ artifact, count }: { artifact: FocusedArtifact; count: number }) {
+export function ArtifactCommentsChip({ artifact, count }: { artifact: FocusedArtifact; count: number }) {
 	const { t } = useTranslation();
 	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
 	const clear = useArtifactCommentsStore((state) => state.clear);
+	const label = t("artifactComments.local.count", { count });
 	return (
-		<div className="flex min-h-10 min-w-0 items-center gap-2 py-1.5 pr-1.5 pl-3 text-sm leading-5" data-testid="artifact-comments-band">
-			<MessageSquareQuote aria-hidden="true" className="size-4 shrink-0 text-logo-accent" />
-			<Pressable className="min-w-0 flex-1 truncate text-left" onClick={() => setReviewOpen(artifact.key)}>
-				<span className="font-medium text-foreground">{t("artifactComments.local.count", { count })}</span>
-				<span className="text-muted-foreground"> · {artifact.name} · {t("artifactComments.local.withMessage")}</span>
+		<div className="relative inline-flex w-fit max-w-64 min-w-0 shrink-0 self-start rounded-md bg-interactive-hover transition-colors has-[>button:first-child:hover]:bg-interactive-active" data-testid="artifact-comments-chip">
+			<Pressable
+				aria-label={t("artifactComments.local.chipLabel", { comments: label, name: artifact.name })}
+				className="inline-flex h-7 w-full min-w-0 select-none items-center gap-1.5 rounded-md pr-7 pl-1.5 text-xs leading-tight text-muted-foreground transition-colors hover:text-foreground"
+				onClick={() => setReviewOpen(artifact.key)}
+				title={t("artifactComments.local.withMessage")}
+			>
+				<MessageSquare aria-hidden="true" className="size-3.5 shrink-0" />
+				<span className="shrink-0 font-medium text-foreground">{label}</span>
+				<span className="min-w-0 truncate">· {artifact.name}</span>
 			</Pressable>
-			<Button aria-label={t("artifactComments.local.discardAll")} onClick={() => clear(artifact.key)} size="icon-xs" title={t("artifactComments.local.discardAll")} type="button" variant="quiet">
-				<X aria-hidden="true" className="size-3.5" />
+			<Button
+				aria-label={t("artifactComments.local.discardAll")}
+				className="absolute top-1/2 right-1 -translate-y-1/2 before:hidden transition-none focus-visible:ring-1 focus-visible:ring-ring"
+				onClick={() => clear(artifact.key)}
+				size="icon-xs"
+				title={t("artifactComments.local.discardAll")}
+				type="button"
+				variant="quiet"
+			>
+				<X aria-hidden="true" className="size-3" />
 			</Button>
 		</div>
 	);

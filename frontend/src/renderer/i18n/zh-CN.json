@@ -6082,7 +6082,6 @@
 	"artifactComments.local.line": "第 {{line}} 行",
 	"artifactComments.local.wholeFile": "整个文件",
 	"artifactComments.local.barLabel": "待发送的评论",
-	"artifactComments.local.sent": "已发送给代理",
 	"artifactComments.local.onThisFile": "（此文件）",
 	"artifactComments.local.review": "查看",
 	"artifactComments.local.retry": "重试",
@@ -6094,7 +6093,13 @@
 	"artifactComments.local.cardTitle": "评论",
 	"artifactComments.local.withMessage": "将随你的下一条消息发送",
 	"artifactComments.local.discardAll": "丢弃这些评论",
-	"artifactComments.local.chatLine": "<strong>{{name}}</strong> 上的 <strong>{{comments}}</strong>",
+	"artifactComments.local.chatLine": "<file>{{name}}</file> 上的 <strong>{{comments}}</strong>",
 	"artifactComments.local.count_one": "{{count}} 条评论",
-	"artifactComments.local.count_other": "{{count}} 条评论"
+	"artifactComments.local.count_other": "{{count}} 条评论",
+	"artifactComments.local.chipLabel": "{{name}} 上的 {{comments}}，将随下一条消息发送",
+	"artifactComments.local.sentCount_one": "已向代理发送 {{count}} 条评论",
+	"artifactComments.local.sentCount_other": "已向代理发送 {{count}} 条评论",
+	"artifactComments.local.viewInChat": "在聊天中查看",
+	"artifactComments.local.above": "上方",
+	"artifactComments.local.below": "下方"
 }

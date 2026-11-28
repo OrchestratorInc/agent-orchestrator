@@ -6080,7 +6080,6 @@
 	"artifactComments.local.line": "{{line}}. satır",
 	"artifactComments.local.wholeFile": "Tüm dosya",
 	"artifactComments.local.barLabel": "Gönderilecek yorumlar",
-	"artifactComments.local.sent": "Ajana gönderildi",
 	"artifactComments.local.onThisFile": "bu dosyada",
 	"artifactComments.local.review": "İncele",
 	"artifactComments.local.retry": "Tekrar dene",
@@ -6092,7 +6091,13 @@
 	"artifactComments.local.cardTitle": "Yorum",
 	"artifactComments.local.withMessage": "bir sonraki mesajınızla gönderilir",
 	"artifactComments.local.discardAll": "Bu yorumları at",
-	"artifactComments.local.chatLine": "<strong>{{name}}</strong> üzerinde <strong>{{comments}}</strong>",
+	"artifactComments.local.chatLine": "<file>{{name}}</file> üzerinde <strong>{{comments}}</strong>",
 	"artifactComments.local.count_one": "{{count}} yorum",
-	"artifactComments.local.count_other": "{{count}} yorum"
+	"artifactComments.local.count_other": "{{count}} yorum",
+	"artifactComments.local.chipLabel": "{{name}} üzerinde {{comments}}, sonraki mesajınla gönderilir",
+	"artifactComments.local.sentCount_one": "Ajana {{count}} yorum gönderildi",
+	"artifactComments.local.sentCount_other": "Ajana {{count}} yorum gönderildi",
+	"artifactComments.local.viewInChat": "Sohbette gör",
+	"artifactComments.local.above": "yukarıda",
+	"artifactComments.local.below": "aşağıda"
 }

@@ -6291,7 +6291,6 @@
 	"artifactComments.local.line": "Ligne {{line}}",
 	"artifactComments.local.wholeFile": "Tout le fichier",
 	"artifactComments.local.barLabel": "Commentaires à envoyer",
-	"artifactComments.local.sent": "Envoyés à l’agent",
 	"artifactComments.local.onThisFile": "sur ce fichier",
 	"artifactComments.local.review": "Revoir",
 	"artifactComments.local.retry": "Réessayer",
@@ -6303,8 +6302,15 @@
 	"artifactComments.local.cardTitle": "Commentaire",
 	"artifactComments.local.withMessage": "envoyés avec votre prochain message",
 	"artifactComments.local.discardAll": "Abandonner ces commentaires",
-	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> sur <strong>{{name}}</strong>",
+	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> sur <file>{{name}}</file>",
 	"artifactComments.local.count_one": "{{count}} commentaire",
 	"artifactComments.local.count_many": "{{count}} commentaires",
-	"artifactComments.local.count_other": "{{count}} commentaires"
+	"artifactComments.local.count_other": "{{count}} commentaires",
+	"artifactComments.local.chipLabel": "{{comments}} sur {{name}}, envoyés avec votre prochain message",
+	"artifactComments.local.sentCount_one": "{{count}} commentaire envoyé à l’agent",
+	"artifactComments.local.sentCount_many": "{{count}} commentaires envoyés à l’agent",
+	"artifactComments.local.sentCount_other": "{{count}} commentaires envoyés à l’agent",
+	"artifactComments.local.viewInChat": "Voir dans le chat",
+	"artifactComments.local.above": "plus haut",
+	"artifactComments.local.below": "plus bas"
 }

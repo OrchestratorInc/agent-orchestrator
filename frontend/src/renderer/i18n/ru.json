@@ -6471,7 +6471,6 @@
 	"artifactComments.local.line": "Строка {{line}}",
 	"artifactComments.local.wholeFile": "Весь файл",
 	"artifactComments.local.barLabel": "Комментарии к отправке",
-	"artifactComments.local.sent": "Отправлено агенту",
 	"artifactComments.local.onThisFile": "к этому файлу",
 	"artifactComments.local.review": "Просмотреть",
 	"artifactComments.local.retry": "Повторить",
@@ -6483,9 +6482,17 @@
 	"artifactComments.local.cardTitle": "Комментарий",
 	"artifactComments.local.withMessage": "уйдут с вашим следующим сообщением",
 	"artifactComments.local.discardAll": "Удалить эти комментарии",
-	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> к <strong>{{name}}</strong>",
+	"artifactComments.local.chatLine": "<strong>{{comments}}</strong> к <file>{{name}}</file>",
 	"artifactComments.local.count_one": "{{count}} комментарий",
 	"artifactComments.local.count_few": "{{count}} комментария",
 	"artifactComments.local.count_many": "{{count}} комментариев",
-	"artifactComments.local.count_other": "{{count}} комментария"
+	"artifactComments.local.count_other": "{{count}} комментария",
+	"artifactComments.local.chipLabel": "{{comments}} к {{name}}, отправятся со следующим сообщением",
+	"artifactComments.local.sentCount_one": "Агенту отправлен {{count}} комментарий",
+	"artifactComments.local.sentCount_few": "Агенту отправлено {{count}} комментария",
+	"artifactComments.local.sentCount_many": "Агенту отправлено {{count}} комментариев",
+	"artifactComments.local.sentCount_other": "Агенту отправлено {{count}} комментария",
+	"artifactComments.local.viewInChat": "Показать в чате",
+	"artifactComments.local.above": "выше",
+	"artifactComments.local.below": "ниже"
 }

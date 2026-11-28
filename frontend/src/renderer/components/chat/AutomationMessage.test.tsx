@@ -730,4 +730,13 @@ describe("artifact comments", () => {
 		expect(screen.getByText("“What happened”")).toBeInTheDocument();
 		expect(screen.getByText("Line 4")).toBeInTheDocument();
 	});
+
+	it("names the place of a single comment on the line", () => {
+		draw(formatArtifactCommentBatch({
+			path: "templates-hero.png",
+			name: "templates-hero.png",
+			comments: [{ place: { kind: "described", where: "Region" }, feedback: "Crop the empty sidebar." }],
+		}), { role: "user", origin: undefined });
+		expect(screen.getByTestId("artifact-comments-line")).toHaveTextContent("1 comment on templates-hero.png·Region");
+	});
 });

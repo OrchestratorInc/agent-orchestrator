@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, LoaderCircle, MessageSquare, X } from "@/components/app-icons";
+import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, MessageSquare, X } from "@/components/app-icons";
 import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { cn } from "../../lib/utils";
@@ -136,6 +136,38 @@ export function LocalArtifactCommentMarks({ containerRef, queueKey }: { containe
 	);
 }
 
+/** Asks the artifact viewer to leave full screen, so the chat beside it shows. */
+export const ARTIFACT_VIEW_IN_CHAT_EVENT = "ao:artifact-view-in-chat";
+
+/**
+ * Brings the chat's newest sent-comments line into view: the artifact viewer
+ * leaves full screen first, then the chat scrolls to the line.
+ */
+export function viewSentCommentsInChat(): void {
+	window.dispatchEvent(new Event(ARTIFACT_VIEW_IN_CHAT_EVENT));
+	window.requestAnimationFrame(() => {
+		const lines = document.querySelectorAll<HTMLElement>(".chat-scroll-viewport [data-testid='artifact-comments-line']");
+		lines[lines.length - 1]?.scrollIntoView({ behavior: "smooth", block: "center" });
+	});
+}
+
+type OffScreen = "above" | "below";
+
+/** For each comment on selected text out of the container's view, which way it is. */
+function offScreenComments(container: HTMLElement | null | undefined, comments: readonly PendingArtifactComment[]): Record<string, OffScreen> {
+	if (!container) return {};
+	const box = container.getBoundingClientRect();
+	const result: Record<string, OffScreen> = {};
+	for (const comment of comments) {
+		if (comment.place.kind !== "selection") continue;
+		const rect = findQuoteRange(container, comment.place.quote)?.getBoundingClientRect();
+		if (!rect) continue;
+		if (rect.bottom < box.top) result[comment.id] = "above";
+		else if (rect.top > box.bottom) result[comment.id] = "below";
+	}
+	return result;
+}
+
 /**
  * The artifact's unsent comments, floating at the bottom of its view: how many
  * there are, a list to look over (and remove from), and one button that sends
@@ -144,13 +176,31 @@ export function LocalArtifactCommentMarks({ containerRef, queueKey }: { containe
 export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef?: RefObject<HTMLElement | null>; queue: ArtifactCommentQueue }) {
 	const { t } = useTranslation();
 	const placeLabel = useCommentPlaceLabel();
-	const { comments, error, key, remove, sendAll, status } = queue;
+	const { comments, error, key, remove, sendAll, sentCount, status } = queue;
 	const open = useArtifactCommentsStore((state) => state.reviewOpenFor === key);
 	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
 	const count = comments.length;
 	useEffect(() => {
 		if (count === 0 && open) setReviewOpen(null);
 	}, [count, open, setReviewOpen]);
+	// Which listed comments are scrolled out of view, worked out as the list opens and as the file scrolls.
+	const [offScreen, setOffScreen] = useState<Record<string, OffScreen>>({});
+	useEffect(() => {
+		const container = containerRef?.current;
+		if (!open || !container) return;
+		let frame = 0;
+		const measure = () => setOffScreen(offScreenComments(container, comments));
+		const later = () => {
+			window.cancelAnimationFrame(frame);
+			frame = window.requestAnimationFrame(measure);
+		};
+		measure();
+		container.addEventListener("scroll", later, { passive: true });
+		return () => {
+			window.cancelAnimationFrame(frame);
+			container.removeEventListener("scroll", later);
+		};
+	}, [comments, containerRef, open]);
 	const sending = status === "sending";
 	if (count === 0 && status !== "sent" && status !== "error") return null;
 	const scrollTo = (comment: PendingArtifactComment) => {
@@ -167,9 +217,13 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 				<PopoverAnchor asChild>
 					<div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-overlay py-1 pl-3 pr-1 text-sm shadow-(--shadow-popover)" role="toolbar" aria-label={t("artifactComments.local.barLabel")}>
 						{status === "sent" && count === 0 ? (
-							<span className="flex items-center gap-1.5 py-1 pr-2 text-muted-foreground" role="status">
-								<Check aria-hidden="true" className="size-icon-sm text-success" />
-								{t("artifactComments.local.sent")}
+							<span className="flex min-w-0 items-center gap-1.5 py-1 pr-2 text-muted-foreground" role="status">
+								<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
+								<span className="truncate">{t("artifactComments.local.sentCount", { count: sentCount })}</span>
+								<span aria-hidden="true" className="text-muted-foreground/50">·</span>
+								<Pressable className="shrink-0 font-medium text-foreground hover:underline" onClick={viewSentCommentsInChat}>
+									{t("artifactComments.local.viewInChat")}
+								</Pressable>
 							</span>
 						) : (
 							<>
@@ -201,7 +255,15 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 							<li className="group/comment relative flex min-w-0 gap-2.5 rounded-md px-2 py-1.5 hover:bg-interactive-hover" key={comment.id}>
 								<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
 								<Pressable className="min-w-0 flex-1 text-left" onClick={() => scrollTo(comment)}>
-									<span className="block truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</span>
+									<span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
+										<span className="min-w-0 flex-1 truncate">{placeLabel(comment.place)}</span>
+										{offScreen[comment.id] ? (
+											<span className="flex shrink-0 items-center gap-0.5 text-passive">
+												{offScreen[comment.id] === "above" ? <ArrowUp aria-hidden="true" className="size-3" /> : <ArrowDown aria-hidden="true" className="size-3" />}
+												{t(offScreen[comment.id] === "above" ? "artifactComments.local.above" : "artifactComments.local.below")}
+											</span>
+										) : null}
+									</span>
 									<span className="block whitespace-pre-wrap break-words text-xs text-foreground">{comment.feedback}</span>
 								</Pressable>
 								<Tooltip>

@@ -6100,7 +6100,6 @@
 	"artifactComments.local.line": "{{line}} 行目",
 	"artifactComments.local.wholeFile": "ファイル全体",
 	"artifactComments.local.barLabel": "送信するコメント",
-	"artifactComments.local.sent": "エージェントに送信しました",
 	"artifactComments.local.onThisFile": "（このファイル）",
 	"artifactComments.local.review": "確認",
 	"artifactComments.local.retry": "再試行",
@@ -6112,7 +6111,13 @@
 	"artifactComments.local.cardTitle": "コメント",
 	"artifactComments.local.withMessage": "次のメッセージと一緒に送信",
 	"artifactComments.local.discardAll": "これらのコメントを破棄",
-	"artifactComments.local.chatLine": "<strong>{{name}}</strong> に <strong>{{comments}}</strong>",
+	"artifactComments.local.chatLine": "<file>{{name}}</file> に <strong>{{comments}}</strong>",
 	"artifactComments.local.count_one": "{{count}} 件のコメント",
-	"artifactComments.local.count_other": "{{count}} 件のコメント"
+	"artifactComments.local.count_other": "{{count}} 件のコメント",
+	"artifactComments.local.chipLabel": "{{name}} の {{comments}}（次のメッセージと一緒に送信）",
+	"artifactComments.local.sentCount_one": "{{count}} 件のコメントをエージェントに送信しました",
+	"artifactComments.local.sentCount_other": "{{count}} 件のコメントをエージェントに送信しました",
+	"artifactComments.local.viewInChat": "チャットで表示",
+	"artifactComments.local.above": "上",
+	"artifactComments.local.below": "下"
 }

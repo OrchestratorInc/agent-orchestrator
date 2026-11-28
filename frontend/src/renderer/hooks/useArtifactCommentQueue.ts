@@ -79,6 +79,8 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 	);
 	const [status, setStatus] = useState<ArtifactCommentQueueStatus>("idle");
 	const [error, setError] = useState("");
+	/** How many comments the last send carried, for the "Sent N comments" notice. */
+	const [sentCount, setSentCount] = useState(0);
 	const sentTimer = useRef<number | null>(null);
 	useEffect(() => () => {
 		if (sentTimer.current !== null) window.clearTimeout(sentTimer.current);
@@ -101,11 +103,13 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 		setError("");
 		try {
 			await sendArtifactComments(key, path, name, list, send);
+			setSentCount(list.length);
 			setStatus("sent");
+			// Long enough to reach View in chat.
 			sentTimer.current = window.setTimeout(() => {
 				sentTimer.current = null;
 				setStatus("idle");
-			}, 2400);
+			}, 5000);
 		} catch (sendError) {
 			setStatus("error");
 			setError(apiErrorMessage(sendError, fallbackError));
@@ -129,7 +133,7 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 	const remove = useCallback((id: string) => useArtifactCommentsStore.getState().remove(key, id), [key]);
 	const clear = useCallback(() => useArtifactCommentsStore.getState().clear(key), [key]);
 
-	return { key, comments, status, error, add, addAt, sendNow, sendAt, sendAll, remove, clear };
+	return { key, comments, status, error, sentCount, add, addAt, sendNow, sendAt, sendAll, remove, clear };
 }
 
 export type ArtifactCommentQueue = ReturnType<typeof useArtifactCommentQueue>;
