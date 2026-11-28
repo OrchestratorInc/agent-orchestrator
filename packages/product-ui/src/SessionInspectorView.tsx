@@ -50,12 +50,13 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 	subagents: "subagents",
 	files: "files",
 	artifacts: "artifacts",
+	canvas: "canvas",
 	task: "background_tasks",
 	pr: "pr",
 };
 
 /** The kinds of panel the inspector can show. */
-export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr";
+export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
 export type InspectorView = InspectorPanel | `pr:${string}`;
 
@@ -200,6 +201,7 @@ export function SessionInspectorShellView({
 	browserPoppedOut,
 	browserView,
 	closeTabLabel,
+	canvasView,
 	deviceView,
 	sideChatView,
 	subagentsView,
@@ -233,6 +235,8 @@ export function SessionInspectorShellView({
 	browserPoppedOut: boolean;
 	browserView?: ReactNode;
 	closeTabLabel?: (label: string) => string;
+	/** The design canvas an agent draws frames on. */
+	canvasView?: ReactNode;
 	deviceView?: ReactNode;
 	sideChatView?: ReactNode;
 	subagentsView?: ReactNode;
@@ -680,11 +684,11 @@ export function SessionInspectorShellView({
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
 					launcherOpen && "flex flex-col overflow-y-auto p-0",
-					!launcherOpen && activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "task" && activeKind !== "device" && activeKind !== "pr" && inspectorScrollableBodyClass,
+					!launcherOpen && activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "device" && activeKind !== "pr" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
 					!launcherOpen && (activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
-					!launcherOpen && (activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "task" || activeKind === "device" || activeKind === "pr") && "p-0 overflow-hidden",
+					!launcherOpen && (activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "canvas" || activeKind === "task" || activeKind === "device" || activeKind === "pr") && "p-0 overflow-hidden",
 					!launcherOpen && activeView === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
@@ -752,6 +756,7 @@ export function SessionInspectorShellView({
 						{activeView === "subagents" ? subagentsView : null}
 						{activeView === "files" ? filesView : null}
 						{activeView === "artifacts" ? artifactsView : null}
+						{activeView === "canvas" ? canvasView : null}
 						{activeView === "task" ? taskView : null}
 						{activeKind === "pr" ? prView : null}
 					</>

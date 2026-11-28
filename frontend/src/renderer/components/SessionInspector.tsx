@@ -6,7 +6,9 @@ import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, List, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, Frame, List, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { SessionCanvasView } from "./SessionCanvasView";
+import { useSessionCanvas } from "../hooks/useSessionCanvas";
 import { DevicePanel } from "./DevicePanel";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { AppLink } from "./AppLink";
@@ -151,6 +153,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	subagents: "inspector_subagents",
 	files: "inspector_files",
 	artifacts: "inspector_artifacts",
+	canvas: "inspector_canvas",
 	task: "inspector_background_tasks",
 	pr: "pr_tab",
 };
@@ -161,11 +164,11 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "artifacts", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title" | "inspector.pullRequest";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
@@ -176,6 +179,7 @@ const VIEW_DEFS: {
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
 	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
+	{ id: "canvas", labelKey: "inspector.canvas", icon: <Frame aria-hidden="true" /> },
 	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
 	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 ];
@@ -286,6 +290,14 @@ export const SessionInspector = memo(function SessionInspector({
 	const artifactsUnseen = useUiStore((state) =>
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
 	);
+	// The design canvas is served by this computer's daemon, so only local sessions have one.
+	const canvasAvailable = session !== undefined && !session.cloud && !hostId;
+	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
+	const canvas = canvasAvailable ? canvasQuery.data : undefined;
+	const canvasFrameCount = canvas?.frames.length ?? 0;
+	const canvasUnseen = useUiStore((state) =>
+		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.canvasUnseen) : false,
+	);
 	// The Background tasks tab: every task this chat ran, and one at a time when opened.
 	const uiKey = session ? sessionUiKey(session.id, hostId) : "";
 	const taskTabs = useUiStore((state) => (uiKey ? state.inspectorSessions[uiKey]?.taskTabs : undefined));
@@ -385,6 +397,25 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
+	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
+	// The agent's first frame opens the canvas beside the chat, as a preview opens
+	// Browser; later drawing while another tab shows badges Canvas instead.
+	const seenCanvasRevision = useRef<{ key: string; revision: number; frames: number } | undefined>(undefined);
+	useEffect(() => {
+		if (!uiKey || !canvas) return;
+		const previous = seenCanvasRevision.current?.key === uiKey ? seenCanvasRevision.current : undefined;
+		seenCanvasRevision.current = { key: uiKey, revision: canvas.revision, frames: canvas.frames.length };
+		// The first reading after a mount or session switch is history, not news.
+		if (!previous || canvas.revision <= previous.revision) return;
+		const watching = isInspectorVisible && requestedView === "canvas";
+		if (watching) return;
+		if (previous.frames === 0 && canvas.frames.length > 0) {
+			useUiStore.getState().setInspectorOpen(uiKey, true);
+			setView("canvas");
+			return;
+		}
+		useUiStore.getState().setCanvasUnseen(uiKey, true);
+	}, [canvas, isInspectorVisible, requestedView, setView, uiKey]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
@@ -428,7 +459,8 @@ export const SessionInspector = memo(function SessionInspector({
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "task" && Boolean(taskTabs?.length))
-		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
+		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending))
+		|| (entry.id === "canvas" && canvasFrameCount > 0))
 		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView) && (reviewsAvailable || entry.id !== "reviews")
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
@@ -438,6 +470,8 @@ export const SessionInspector = memo(function SessionInspector({
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
 			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
+			// Canvas shows once the agent has drawn on it.
+			&& (entry.id !== "canvas" || canvasFrameCount > 0)
 			// Background tasks shows once the chat has run one.
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
 	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
@@ -491,7 +525,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const label = t(entry.labelKey);
 		return {
 			...entry,
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen),
 			closable: modularSidebar && entry.id !== "summary",
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
@@ -614,6 +648,11 @@ export const SessionInspector = memo(function SessionInspector({
 					) : undefined
 				}
 				browserPoppedOut={browserPoppedOut}
+				canvasView={
+					session && canvasAvailable ? (
+						<SessionCanvasView canvas={canvas} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
+					) : undefined
+				}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
 				browserView={
 					session && (!hostId || browserView) ? (

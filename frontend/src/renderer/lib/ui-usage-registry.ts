@@ -54,6 +54,7 @@ export const UI_CONTROLS = [
 	"inspector.tab_device",
 	"inspector.tab_files",
 	"inspector.tab_artifacts",
+	"inspector.tab_canvas",
 	"inspector.tab_side_chat",
 	"inspector.tab_subagents",
 	"inspector.tab_background_tasks",
@@ -108,6 +109,7 @@ export const UI_FEATURES = [
 	"inspector_device",
 	"inspector_files",
 	"inspector_artifacts",
+	"inspector_canvas",
 	"inspector_subagents",
 	"inspector_background_tasks",
 ] as const;
@@ -140,6 +142,7 @@ export const SURFACE_FEATURES: Partial<Record<UiSurface, UiFeature>> = {
 	inspector_device: "inspector_device",
 	inspector_files: "inspector_files",
 	inspector_artifacts: "inspector_artifacts",
+	inspector_canvas: "inspector_canvas",
 	inspector_subagents: "inspector_subagents",
 	inspector_background_tasks: "inspector_background_tasks",
 };
