@@ -87,6 +87,26 @@ describe("worker messages under the daemon's limit", () => {
 		expect(message.endsWith("…\n[Shortened to fit the message limit.]")).toBe(true);
 	});
 
+	it("bounds an absurdly long location, reviewer or URL so the message still fits", () => {
+		const file = `${"d/".repeat(1950)}a.ts`;
+		const inline = formatInlineReviewCommentMessage({ body: "Rename this.", file, line: 3, reviewerId: "r".repeat(5000), url: `${PR_URL}#${"x".repeat(5000)}` });
+		const summary = formatReviewSummaryMessage({ body: walkthrough, reviewerId: "r".repeat(5000), source: "external", url: `${PR_URL}#${"x".repeat(5000)}` });
+
+		expect(utf8Length(inline)).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
+		expect(inline).toContain("Comment:\nRename this.");
+		expect(inline).toMatch(/Location: (d\/)+d?…\n/);
+		expect(utf8Length(summary)).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
+		expect(summary).toContain("Review summary:\n## Walkthrough");
+	});
+
+	it("keeps a batch with long locations and a long PR URL under the limit", () => {
+		const longPR = { number: 3, webUrl: `${PR_URL}?${"q".repeat(6000)}` };
+		const many = Array.from({ length: 12 }, (_, index) => comment({ key: `c${index}`, sentKey: `c${index}`, kind: "inline", file: `${"d/".repeat(1950)}${index}.ts`, url: `${PR_URL}#${"x".repeat(3000)}` }));
+
+		expect(utf8Length(reviewCommentsWorkerMessage(longPR, many))).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
+		expect(utf8Length(reviewCommentsWorkerMessage(longPR, []))).toBeLessThanOrEqual(WORKER_MESSAGE_MAX_BYTES);
+	});
+
 	it("sends a batch that fits unchanged", () => {
 		const message = reviewCommentsWorkerMessage(block, [comment(), comment({ key: "comment:2", author: "maya", body: "Update the docs." })]);
 

@@ -14,6 +14,15 @@ import type { ReviewComment, ReviewPRBlock } from "./review-comments";
  */
 export const WORKER_MESSAGE_MAX_BYTES = 4096;
 
+/**
+ * The most one name, file location or URL may take, so the fixed lines of a
+ * message always leave room for its comment and its shortening note. Real
+ * values are far shorter and pass unchanged.
+ */
+const NAME_MAX_BYTES = 200;
+const LOCATION_MAX_BYTES = 600;
+const URL_MAX_BYTES = 1000;
+
 /** Control characters would garble the agent's terminal; provider text is otherwise sent as written. */
 export function sanitizeWorkerMessagePart(value: string): string {
 	return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
@@ -43,15 +52,15 @@ export function reviewCommentWorkerMessage(comment: ReviewComment, block: Pick<R
 export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" | "webUrl">, comments: readonly ReviewComment[]): string {
 	const header = `Pull request #${block.number} has ${comments.length} open review ${comments.length === 1 ? "comment" : "comments"}. Address the actionable ones, run the relevant tests, commit the fixes, and push the branch.`;
 	const entries = comments.map((comment, index) => {
-		const reviewer = sanitizeWorkerMessagePart(comment.source === "orchestrator" ? `Orchestrator review (${comment.harness || "reviewer"})` : `@${comment.author}`);
-		const location = comment.file ? sanitizeWorkerMessagePart(`${comment.file}${comment.line ? `:${comment.line}` : ""}`) : comment.kind === "summary" ? "review summary" : "general PR comment";
+		const reviewer = boundPart(sanitizeWorkerMessagePart(comment.source === "orchestrator" ? `Orchestrator review (${comment.harness || "reviewer"})` : `@${comment.author}`), NAME_MAX_BYTES);
+		const location = comment.file ? boundPart(sanitizeWorkerMessagePart(`${comment.file}${comment.line ? `:${comment.line}` : ""}`), LOCATION_MAX_BYTES) : comment.kind === "summary" ? "review summary" : "general PR comment";
 		return {
 			head: `${index + 1}. ${reviewer} · ${location}`,
 			body: sanitizeWorkerMessagePart(comment.body.trim() || "No comment body provided."),
-			url: comment.url ? `URL: ${sanitizeWorkerMessagePart(comment.url)}` : "",
+			url: comment.url ? `URL: ${boundPart(sanitizeWorkerMessagePart(comment.url), URL_MAX_BYTES)}` : "",
 		};
 	});
-	const prUrl = sanitizeWorkerMessagePart(block.webUrl.trim());
+	const prUrl = boundPart(sanitizeWorkerMessagePart(block.webUrl.trim()), URL_MAX_BYTES);
 	const render = (shown: typeof entries, bodies: readonly string[]) => {
 		const lines = [header];
 		shown.forEach((entry, index) => {
@@ -74,11 +83,11 @@ export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" 
 }
 
 export function formatInlineReviewCommentMessage(comment: { body?: string; file?: string; line?: number; reviewerId?: string; url?: string }): string {
-	const reviewer = sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer");
+	const reviewer = boundPart(sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer"), NAME_MAX_BYTES);
 	const file = sanitizeWorkerMessagePart(comment.file?.trim() || "");
-	const location = file ? `${file}${comment.line ? `:${comment.line}` : ""}` : "general PR comment";
+	const location = file ? boundPart(`${file}${comment.line ? `:${comment.line}` : ""}`, LOCATION_MAX_BYTES) : "general PR comment";
 	const body = sanitizeWorkerMessagePart(comment.body?.trim() || "No comment body provided.");
-	const url = sanitizeWorkerMessagePart(comment.url?.trim() || "");
+	const url = boundPart(sanitizeWorkerMessagePart(comment.url?.trim() || ""), URL_MAX_BYTES);
 	const build = (text: string) => {
 		const lines = [
 			`A reviewer left an unresolved inline comment on your PR. Address it, commit the fix, and push the branch to GitHub.`,
@@ -99,9 +108,9 @@ export function formatInlineReviewCommentMessage(comment: { body?: string; file?
 }
 
 export function formatReviewSummaryMessage(summary: { body: string; pullRequestUrl?: string; reviewerId: string; source: "agent" | "external"; url?: string | null }): string {
-	const reviewer = sanitizeWorkerMessagePart(summary.reviewerId.trim() || "reviewer");
+	const reviewer = boundPart(sanitizeWorkerMessagePart(summary.reviewerId.trim() || "reviewer"), NAME_MAX_BYTES);
 	const body = sanitizeWorkerMessagePart(summary.body.trim());
-	const url = sanitizeWorkerMessagePart((summary.url || summary.pullRequestUrl || "").trim());
+	const url = boundPart(sanitizeWorkerMessagePart((summary.url || summary.pullRequestUrl || "").trim()), URL_MAX_BYTES);
 	const source = summary.source === "agent" ? "Orchestrator review" : "external PR review";
 	const build = (text: string) => {
 		const lines = [
@@ -142,6 +151,20 @@ function fitText(text: string, maxBytes: number, hasUrl: boolean): string {
 	const note = shortenedNote(hasUrl);
 	const start = cutToBytes(text, maxBytes - utf8Length(note) - utf8Length(ellipsis));
 	return start ? `${start}${ellipsis}${note}` : note;
+}
+
+/** A name, location or URL as written, or its start and "…" when it is longer than maxBytes. */
+function boundPart(text: string, maxBytes: number): string {
+	if (utf8Length(text) <= maxBytes) return text;
+	let bytes = 0;
+	let end = 0;
+	for (const char of text) {
+		const size = utf8Length(char);
+		if (bytes + size > maxBytes - utf8Length("…")) break;
+		bytes += size;
+		end += char.length;
+	}
+	return `${text.slice(0, end)}…`;
 }
 
 /** The longest start of the text within maxBytes, ending between characters, and at a word when one ends in its last fifth. */
