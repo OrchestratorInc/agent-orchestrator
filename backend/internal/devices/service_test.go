@@ -1842,7 +1842,7 @@ func TestRetiringKeepsTheRecordUntilTheShutdownSucceeds(t *testing.T) {
 	waitFor(t, func() bool {
 		svc.mu.Lock()
 		defer svc.mu.Unlock()
-		return svc.releasing["ios:A"]
+		return svc.releasing["ios:A"] > 0
 	})
 	if _, ok := savedParked(dir)["ios:A"]; !ok {
 		t.Fatal("the parked record was dropped before the shutdown finished")

@@ -476,6 +476,59 @@ func TestConcurrentWakesBootTheDeviceOnce(t *testing.T) {
 	}
 }
 
+// A lease released while its device is being put to sleep (the user presses
+// Release as soon as the tab says asleep) does not free the device before the
+// sleep's shutdown ends: another session's open cannot take a device that is
+// about to be powered off under it.
+func TestReleasingADeviceMidSleepKeepsItOffLimitsUntilItIsOff(t *testing.T) {
+	for _, shutdownFails := range []bool{false, true} {
+		name := "shutdown succeeds"
+		if shutdownFails {
+			name = "shutdown fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := iosFleet()
+			svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+			ctx := context.Background()
+			openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+			clock.advance(time.Hour)
+			gate := make(chan struct{})
+			p.mu.Lock()
+			p.shutdownGate = gate
+			if shutdownFails {
+				p.shutdownErr = errors.New("simctl shutdown failed")
+			}
+			p.mu.Unlock()
+			slept := make(chan struct{})
+			go func() { svc.suspendIdle(ctx); close(slept) }()
+			waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+			if err := svc.Close(ctx, "s-1", false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "A"}); apiCode(err) != "DEVICE_IN_USE" {
+				t.Fatalf("open of a device still being put to sleep = %v, want DEVICE_IN_USE", err)
+			}
+			close(gate)
+			<-slept
+			svc.mu.Lock()
+			defer svc.mu.Unlock()
+			key := deviceKey(ports.DeviceInfo{ID: "A", Platform: ports.DevicePlatformIOS})
+			if n := svc.releasing[key]; n != 0 {
+				t.Fatalf("still marked releasing (%d) after the sleep ended", n)
+			}
+			_, parked := svc.parked[key]
+			if shutdownFails {
+				// Still running and nobody's: parked, so retireParked powers it off.
+				if !parked || !svc.owned[key] {
+					t.Fatalf("a device left running after a failed sleep: parked %v, owned %v; want both", parked, svc.owned[key])
+				}
+			} else if parked || svc.owned[key] {
+				t.Fatalf("a device that is off: parked %v, owned %v; want neither", parked, svc.owned[key])
+			}
+		})
+	}
+}
+
 // A device AO booted that its user then shut down and started again (in
 // Xcode, say) is theirs: AO leaves it running rather than putting it to sleep
 // when the session stops using it.
