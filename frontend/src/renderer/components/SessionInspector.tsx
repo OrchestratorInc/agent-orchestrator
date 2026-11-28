@@ -429,10 +429,6 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 		useUiStore.getState().setCanvasUnseen(uiKey, true);
 	}, [canvas, isInspectorVisible, requestedView, setView, uiKey]);
-	// Canvas on screen has been seen, however it got there.
-	useEffect(() => {
-		if (uiKey && canvasUnseen && isInspectorVisible && requestedView === "canvas") useUiStore.getState().setCanvasUnseen(uiKey, false);
-	}, [canvasUnseen, isInspectorVisible, requestedView, uiKey]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
@@ -496,6 +492,11 @@ export const SessionInspector = memo(function SessionInspector({
 		: target !== "pr" && availableViewDefs.some((entry) => entry.id === target);
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
 	const activePR = sidebarPRFor(view);
+	// Canvas on screen has been seen, however it got there. The tab is only
+	// shown once a reading has frames, so a pending or failed load keeps the badge.
+	useEffect(() => {
+		if (uiKey && canvasUnseen && isInspectorVisible && view === "canvas") useUiStore.getState().setCanvasUnseen(uiKey, false);
+	}, [canvasUnseen, isInspectorVisible, uiKey, view]);
 	useTelemetrySurface(INSPECTOR_SURFACES[inspectorViewKind(view)], Boolean(isInspectorVisible));
 	// A failure shown in its tab has been seen: the composer strip stops raising it.
 	const shownFailure = view === "task" && isInspectorVisible && activeTaskTab && !activeTaskTab.ended && activeTaskTab.task.state === "failed"
