@@ -1,6 +1,7 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { forwardRef, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	AtSign,
 	Bell,
 	CalendarClock,
 	CheckCheck,
@@ -17,10 +18,10 @@ import {
 	MessageSquareDot,
 	Server,
 	Users,
-	XCircle,
 	type AppIcon,
 } from "@/components/app-icons";
 import { useCloudGate } from "../../hooks/useCloudGate";
+import { useNotificationPreferences as useMentionPreferences } from "../../hooks/useNotificationPreferences";
 import type { MessageKey } from "../../i18n/messages";
 import {
 	NOTIFICATION_KINDS,
@@ -31,6 +32,7 @@ import {
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
+import { useUiStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
@@ -57,11 +59,6 @@ const KIND_COPY: Record<NotificationKindId, { icon: AppIcon; label: MessageKey; 
 		icon: GitPullRequest,
 		label: "settings.notifications.kind.prOpened",
 		description: "settings.notifications.kind.prOpened.description",
-	},
-	ci_failed: {
-		icon: XCircle,
-		label: "settings.notifications.kind.ciFailed",
-		description: "settings.notifications.kind.ciFailed.description",
 	},
 	review_completed: {
 		icon: CheckCheck,
@@ -104,6 +101,32 @@ const KIND_COPY: Record<NotificationKindId, { icon: AppIcon; label: MessageKey; 
 		description: "settings.notifications.kind.other.description",
 	},
 };
+
+/** A settings row that opens another page: the whole row is the button, with a chevron. */
+const NavigationRow = forwardRef<HTMLButtonElement, {
+	icon?: AppIcon;
+	label: ReactNode;
+	description: ReactNode;
+	disabled?: boolean;
+	onClick: () => void;
+} & Record<`data-${string}`, string>>(function NavigationRow({ icon: Icon, label, description, disabled, onClick, ...data }, ref) {
+	return (
+		<Pressable
+			ref={ref}
+			className="settings-row-bar flex w-full items-center gap-3 text-left transition-colors duration-(--duration-fast) hover:bg-(--color-bg-settings-row-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+			disabled={disabled}
+			onClick={onClick}
+			{...data}
+		>
+			{Icon ? <Icon className="size-icon-lg shrink-0 text-settings-muted" aria-hidden="true" /> : null}
+			<span className="min-w-0 flex-1">
+				<span className="block truncate text-sm leading-5 text-settings-label">{label}</span>
+				<span className="block text-control leading-4 text-settings-muted">{description}</span>
+			</span>
+			<ChevronRight className="size-icon-md shrink-0 text-passive" aria-hidden="true" />
+		</Pressable>
+	);
+});
 
 /**
  * General › Notifications: the master switch, sound, and the way into Manage
@@ -154,26 +177,22 @@ export function NotificationsSettingsSection({ onManage, focusManage }: { onMana
 				<Switch
 					aria-label={t("settings.soundNotifications")}
 					checked={soundEnabled}
-					disabled={soundSaving}
+					// Sounds come with notifications, so the switch rests while they are off.
+					disabled={soundSaving || !enabled}
 					onCheckedChange={(next) => {
 						void setSoundEnabled(next);
 					}}
 				/>
 			</SettingsRow>
 			{enabled ? (
-				<Pressable
+				<NavigationRow
 					ref={manageRef}
-					className="settings-row-bar flex w-full items-center gap-3 text-left transition-colors duration-(--duration-fast) hover:bg-(--color-bg-settings-row-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+					label={t("settings.notifications.manage")}
+					description={t("settings.notifications.manageDescription")}
 					disabled={saving}
 					onClick={onManage}
 					data-manage-notifications=""
-				>
-					<span className="min-w-0 flex-1">
-						<span className="block truncate text-sm leading-5 text-settings-label">{t("settings.notifications.manage")}</span>
-						<span className="block text-control leading-4 text-settings-muted">{t("settings.notifications.manageDescription")}</span>
-					</span>
-					<ChevronRight className="size-icon-md shrink-0 text-passive" aria-hidden="true" />
-				</Pressable>
+				/>
 			) : null}
 		</SettingsSection>
 	);
@@ -194,6 +213,10 @@ export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
 	const setKindMuted = useNotificationPreferencesStore((state) => state.setKindMuted);
 	const setSourceMuted = useNotificationPreferencesStore((state) => state.setSourceMuted);
 	const { cloudEnabled } = useCloudGate();
+	// Mentions and comment replies keep their own switches in AO Cloud, on the
+	// Notifications page; this page points there instead of repeating them.
+	const mentions = useMentionPreferences(cloudEnabled);
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const remoteHosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	const backRef = useRef<HTMLButtonElement>(null);
 	// Opening a page puts focus on its way back, so the keyboard starts here.
@@ -241,6 +264,15 @@ export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
 						</SettingsRow>
 					);
 				})}
+				{mentions.available ? (
+					<NavigationRow
+						icon={AtSign}
+						label={mentions.preferences?.asideReplies !== undefined ? t("settings.notifications.mentionsAndAsides") : t("settings.notifications.mentions")}
+						description={t("settings.notifications.mentionsElsewhere")}
+						onClick={() => openGlobalSettings("notifications")}
+						data-notification-mentions-link=""
+					/>
+				) : null}
 			</SettingsSection>
 			<SettingsSection title={t("settings.notifications.machines")} description={t("settings.notifications.machinesDescription")} grouped>
 				{machines.map((machine) => (

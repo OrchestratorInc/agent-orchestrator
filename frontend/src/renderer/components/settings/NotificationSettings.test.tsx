@@ -6,8 +6,9 @@ import type { Settings } from "../../hooks/useSettings";
 import { aoBridge } from "../../lib/bridge";
 import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
+import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock } = vi.hoisted(() => ({ settingsMock: vi.fn() }));
+const { settingsMock, mentionsMock } = vi.hoisted(() => ({ settingsMock: vi.fn(), mentionsMock: vi.fn() }));
 
 const idle = { update: vi.fn(), saving: false, error: undefined };
 vi.mock("../../hooks/useSettings", () => ({
@@ -15,7 +16,12 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSessionInterface: () => idle,
 	useUpdateVersionRefresh: () => idle,
 	useUpdateSessionRetention: () => idle,
+	useUpdateCommitAttribution: () => idle,
+	useUpdateSkillSharing: () => idle,
 }));
+
+// Settings > Notifications (mentions and comment replies, kept by AO Cloud).
+vi.mock("../../hooks/useNotificationPreferences", () => ({ useNotificationPreferences: () => mentionsMock() }));
 
 vi.mock("../../hooks/useEditorHandoff", () => ({
 	useEditorPreference: () => ({ data: { editors: [] }, isPending: false, isError: false }),
@@ -59,6 +65,7 @@ beforeEach(() => {
 	setUiSettings.mockReset().mockImplementation(async (patch) => ({ ...(await aoBridge.uiSettings.get()), ...patch }));
 	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true, saving: false, saveError: false });
 	publishSavedRemoteHosts([{ hostId: "host-a", label: "Studio Mac", status: "connected" }]);
+	mentionsMock.mockReset().mockReturnValue({ available: false, preferences: undefined });
 });
 
 describe("General › Notifications", () => {
@@ -75,6 +82,9 @@ describe("General › Notifications", () => {
 			notificationFilters: { mutedKinds: [], mutedSources: [] },
 		});
 		expect(screen.queryByRole("button", { name: /Manage notifications/ })).not.toBeInTheDocument();
+		// Sounds come with notifications: the switch keeps its value but rests.
+		expect(screen.getByRole("switch", { name: "Sound notifications" })).toBeDisabled();
+		expect(screen.getByRole("switch", { name: "Sound notifications" })).toBeChecked();
 	});
 
 	it("opens Manage notifications in place of General and comes back to its row", async () => {
@@ -85,9 +95,13 @@ describe("General › Notifications", () => {
 		expect(back).toHaveFocus();
 		expect(screen.getByRole("heading", { name: "Manage notifications" })).toBeInTheDocument();
 		expect(screen.queryByRole("switch", { name: "Sound notifications" })).not.toBeInTheDocument();
-		for (const kind of ["Agent needs you", "Pull request opened", "CI failed", "Review complete", "Pull request merged", "Everything else"]) {
+		for (const kind of ["Agent needs you", "Pull request opened", "Review complete", "Pull request merged", "Automations", "Everything else"]) {
 			expect(screen.getByRole("switch", { name: kind })).toBeChecked();
 		}
+		// Nothing sends a CI failed notification, so there is no switch for one.
+		expect(screen.queryByRole("switch", { name: "CI failed" })).not.toBeInTheDocument();
+		// Without mentions on this control plane, there is nothing to point to.
+		expect(screen.queryByRole("button", { name: /Mentions/ })).not.toBeInTheDocument();
 		for (const machine of ["This computer", "Studio Mac", "Cloud"]) {
 			expect(screen.getByRole("switch", { name: machine })).toBeChecked();
 		}
@@ -130,12 +144,34 @@ describe("General › Notifications", () => {
 		await userEvent.click(screen.getByRole("switch", { name: "Pull request merged" }));
 		expect(screen.getByRole("switch", { name: "Pull request merged" })).not.toBeChecked();
 		expect(screen.getByRole("switch", { name: "Studio Mac" })).toBeDisabled();
-		expect(screen.getByRole("switch", { name: "CI failed" })).toBeDisabled();
+		expect(screen.getByRole("switch", { name: "Ready to merge" })).toBeDisabled();
 
 		await act(async () => reject(new Error("disk full")));
 		expect(screen.getByRole("switch", { name: "Pull request merged" })).toBeChecked();
 		expect(screen.getByRole("switch", { name: "Studio Mac" })).toBeEnabled();
 		expect(screen.getByRole("alert")).toBeInTheDocument();
+	});
+
+	it("points to Settings > Notifications for mentions and comment replies instead of repeating their switches", async () => {
+		mentionsMock.mockReturnValue({ available: true, preferences: { mentions: true, teamMentions: true, asideReplies: true } });
+		useUiStore.setState({ settingsModal: { scope: "global", section: "general" } });
+		renderGeneral();
+		await userEvent.click(screen.getByRole("button", { name: /Manage notifications/ }));
+
+		const link = screen.getByRole("button", { name: /Mentions and comments/ });
+		expect(link).toHaveTextContent("Their own switches are in Settings › Notifications");
+		expect(screen.queryByRole("switch", { name: /mention/i })).not.toBeInTheDocument();
+		await userEvent.click(link);
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "notifications" });
+	});
+
+	it("names only mentions on a control plane without comment replies", async () => {
+		mentionsMock.mockReturnValue({ available: true, preferences: { mentions: true, teamMentions: false } });
+		renderGeneral();
+		await userEvent.click(screen.getByRole("button", { name: /Manage notifications/ }));
+
+		expect(screen.getByRole("button", { name: /^Mentions/ })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Mentions and comments/ })).not.toBeInTheDocument();
 	});
 
 	it("leaves Cloud out of the machines without AO Cloud", async () => {

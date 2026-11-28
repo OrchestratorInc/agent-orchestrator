@@ -49,7 +49,7 @@ describe("Settings › Notifications", () => {
 		expect(me).toBeChecked();
 		expect(team).toBeChecked();
 		expect(screen.getAllByText("Desktop alert and phone")).toHaveLength(2);
-		expect(screen.getByText("Mentions always show in the bell. Turning a switch off only stops the alert.")).toBeInTheDocument();
+		expect(screen.getByText("Mentions show in the bell unless notifications, or Cloud under Manage notifications, are off in Settings › General. Turning a switch off here only stops the alert.")).toBeInTheDocument();
 	});
 
 	it("saves one switch at a time", async () => {
@@ -79,7 +79,7 @@ describe("Settings › Notifications with asides", () => {
 		expect(screen.getAllByRole("switch")).toHaveLength(3);
 		expect(screen.getByText("Mentions and comments")).toBeInTheDocument();
 		expect(screen.getAllByText("Desktop alert and phone")).toHaveLength(3);
-		expect(screen.getByText("These always show in the bell. Turning a switch off only stops the alert.")).toBeInTheDocument();
+		expect(screen.getByText("These show in the bell unless notifications, or Cloud under Manage notifications, are off in Settings › General. Turning a switch off here only stops the alert.")).toBeInTheDocument();
 	});
 
 	it("saves the replies switch on its own", async () => {

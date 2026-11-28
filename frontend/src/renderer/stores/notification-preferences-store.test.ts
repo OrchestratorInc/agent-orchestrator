@@ -38,13 +38,13 @@ describe("notification-preferences-store", () => {
 	it("saves a muted kind and machine alongside the master switch", async () => {
 		useNotificationPreferencesStore.setState({ loaded: true });
 		const store = useNotificationPreferencesStore.getState();
-		await store.setKindMuted("ci_failed", true);
+		await store.setKindMuted("automations", true);
 		await useNotificationPreferencesStore.getState().setSourceMuted("remote:host-a", true);
 		expect(setUiSettings).toHaveBeenLastCalledWith({
 			notificationsEnabled: true,
-			notificationFilters: { mutedKinds: ["ci_failed"], mutedSources: ["remote:host-a"] },
+			notificationFilters: { mutedKinds: ["automations"], mutedSources: ["remote:host-a"] },
 		});
-		await useNotificationPreferencesStore.getState().setKindMuted("ci_failed", false);
+		await useNotificationPreferencesStore.getState().setKindMuted("automations", false);
 		expect(useNotificationPreferencesStore.getState().filters).toEqual({ mutedKinds: [], mutedSources: ["remote:host-a"] });
 	});
 
@@ -74,10 +74,10 @@ describe("notification-preferences-store", () => {
 	});
 
 	it("reads the saved settings before an edit made without a load", async () => {
-		await useNotificationPreferencesStore.getState().setKindMuted("ci_failed", true);
+		await useNotificationPreferencesStore.getState().setKindMuted("automations", true);
 		expect(setUiSettings).toHaveBeenCalledWith({
 			notificationsEnabled: false,
-			notificationFilters: { mutedKinds: ["pr_merged", "ci_failed"], mutedSources: ["cloud"] },
+			notificationFilters: { mutedKinds: ["pr_merged", "automations"], mutedSources: ["cloud"] },
 		});
 	});
 });

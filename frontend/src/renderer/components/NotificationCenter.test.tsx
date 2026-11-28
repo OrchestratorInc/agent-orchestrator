@@ -1364,6 +1364,23 @@ describe("NotificationCenter mention rows", () => {
 		expect(icon?.parentElement).toHaveClass("text-status-needs-you");
 	});
 
+	it("keeps a mention in the bell with Everything else off, and leaves it out with Cloud off", async () => {
+		useNotificationPreferencesStore.setState({ filters: { mutedKinds: ["other"], mutedSources: [] } });
+		const view = renderNotificationCenter();
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toBeInTheDocument();
+		await clickOpen();
+		expect(screen.getByText("Chen Li mentioned you")).toBeInTheDocument();
+		await waitFor(() => expect(cloudMarkReadMock).toHaveBeenCalledWith(["n-mention"]));
+		view.unmount();
+
+		cloudMarkReadMock.mockClear();
+		useNotificationPreferencesStore.setState({ filters: { mutedKinds: [], mutedSources: ["cloud"] } });
+		renderNotificationCenter();
+		await clickOpen();
+		expect(screen.queryByText("Chen Li mentioned you")).not.toBeInTheDocument();
+		expect(cloudMarkReadMock).not.toHaveBeenCalled();
+	});
+
 	it("opens the session at the message, before the session lists have it", async () => {
 		renderNotificationCenter();
 		await clickOpen();

@@ -3,6 +3,7 @@ import {
 	NOTIFICATION_KINDS,
 	allowsEveryNotification,
 	isNotificationAllowed,
+	isSourceAllowed,
 	notificationKind,
 	remoteNotificationSource,
 	type NotificationPreferences,
@@ -25,7 +26,6 @@ describe("notification preferences", () => {
 					"agent_completed",
 					"agent_failed",
 					"pr_opened",
-					"ci_failed",
 					"merge_requested",
 					"merge_request_merged",
 					"merge_request_rejected",
@@ -45,7 +45,6 @@ describe("notification preferences", () => {
 			agent_completed: "agent_completed",
 			agent_failed: "agent_failed",
 			pr_opened: "pr_opened",
-			ci_failed: "ci_failed",
 			merge_requested: "merge_requests",
 			merge_request_merged: "merge_requests",
 			merge_request_rejected: "merge_requests",
@@ -56,8 +55,33 @@ describe("notification preferences", () => {
 	});
 
 	it("files a type nobody named yet under other", () => {
-		expect(notificationKind("aside_reply")).toBe("other");
+		expect(notificationKind("brand_new_type")).toBe("other");
 		expect(NOTIFICATION_KINDS.at(-1)?.id).toBe("other");
+	});
+
+	it("offers no kind that nothing sends", () => {
+		// No daemon or AO Cloud notification has the type ci_failed (a session
+		// status, not a notification), so a "CI failed" switch would gate nothing.
+		expect(NOTIFICATION_KINDS.map((kind) => kind.id)).not.toContain("ci_failed");
+		for (const kind of NOTIFICATION_KINDS) {
+			if (kind.id !== "other") expect(kind.types.length, kind.id).toBeGreaterThan(0);
+		}
+	});
+
+	it("leaves mentions and comment replies to their own switches, under the Notifications switch and the Cloud machine", () => {
+		const everythingElseOff: NotificationPreferences = { enabled: true, filters: { mutedKinds: ["other"], mutedSources: [] } };
+		expect(isNotificationAllowed(everythingElseOff, "mentioned", "cloud")).toBe(true);
+		expect(isNotificationAllowed(everythingElseOff, "aside_reply", "cloud")).toBe(true);
+		expect(isNotificationAllowed(everythingElseOff, "brand_new_type", "cloud")).toBe(false);
+		expect(isNotificationAllowed({ enabled: true, filters: { mutedKinds: [], mutedSources: ["cloud"] } }, "mentioned", "cloud")).toBe(false);
+		expect(isNotificationAllowed({ ...everything, enabled: false }, "aside_reply", "cloud")).toBe(false);
+	});
+
+	it("gates kindless announcements by source alone", () => {
+		expect(isSourceAllowed(everything, "cloud")).toBe(true);
+		expect(isSourceAllowed({ enabled: true, filters: { mutedKinds: ["other"], mutedSources: [] } }, "cloud")).toBe(true);
+		expect(isSourceAllowed({ enabled: true, filters: { mutedKinds: [], mutedSources: ["cloud"] } }, "cloud")).toBe(false);
+		expect(isSourceAllowed({ ...everything, enabled: false }, "cloud")).toBe(false);
 	});
 
 	it("allows everything until something is turned off", () => {
