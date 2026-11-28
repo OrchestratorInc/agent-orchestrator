@@ -1124,6 +1124,7 @@
 	"canvas.commentNumber": "评论 {{number}}",
 	"canvas.resolve": "解决",
 	"canvas.resolveFailed": "无法解决评论",
+	"canvas.sendComments_one": "发送 {{count}} 条评论",
 	"canvas.sendComments_other": "发送 {{count}} 条评论",
 	"canvas.sendCommentsHint": "添加到你发给智能体的消息中",
 	"canvas.sendUnavailable": "打开聊天以发送评论",

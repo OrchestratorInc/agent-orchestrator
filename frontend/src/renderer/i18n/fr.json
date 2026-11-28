@@ -1135,6 +1135,7 @@
 	"canvas.resolveFailed": "Impossible de résoudre le commentaire",
 	"canvas.sendComments_one": "Envoyer {{count}} commentaire",
 	"canvas.sendComments_other": "Envoyer {{count}} commentaires",
+	"canvas.sendComments_many": "Envoyer {{count}} commentaires",
 	"canvas.sendCommentsHint": "Les ajoute à votre message pour l'agent",
 	"canvas.sendUnavailable": "Ouvrez le chat pour envoyer les commentaires",
 	"canvas.keepAsArtifact": "Garder comme artefact",
