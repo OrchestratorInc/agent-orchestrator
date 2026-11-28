@@ -1268,6 +1268,17 @@ describe("prMergeRoute", () => {
 	] as const)("maps %j to %s", (mergeAccess, route) => {
 		expect(prMergeRoute({ mergeAccess })).toBe(route);
 	});
+
+	// A newer control plane may name a permission or route this app does not
+	// know: it keeps Merge, as for an older control plane that says nothing,
+	// and the control plane still refuses a merge GitHub would refuse.
+	it.each([
+		{ permission: "admin", via: "ao" },
+		{ permission: "write", via: "queue" },
+		{ permission: "maintain", via: "elsewhere" },
+	])("keeps Merge for an unknown mergeAccess %j", (mergeAccess) => {
+		expect(prMergeRoute({ mergeAccess } as unknown as Parameters<typeof prMergeRoute>[0])).toBe("ao");
+	});
 });
 
 describe("merge queue", () => {

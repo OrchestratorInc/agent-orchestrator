@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -25,8 +25,7 @@ const session = {
 } as unknown as WorkspaceSession;
 const [summary] = sessionPRDisplaySummaries(session, undefined);
 
-function renderCard(pr: SessionPRSummary, cloudOrgId: string | undefined = "org-1") {
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+function renderCard(pr: SessionPRSummary, cloudOrgId: string | undefined = "org-1", queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
 	return render(
 		<QueryClientProvider client={queryClient}>
 			<PRSummaryCard canOpenReviews={false} cloudOrgId={cloudOrgId} onOpenReviews={() => undefined} pr={pr} projectId="project-1" sessionId="s1" />
@@ -89,6 +88,34 @@ describe.each([
 	// The control plane could not read the person's permission (no token of
 	// theirs) on a repository AO can't write to: a Merge from AO would only be
 	// refused, so the card sends them to GitHub, where their own rights decide.
+	// GitHub refused the merge (the person lost write access since the card
+	// was read): the control plane's reason shows, and the card reads the PR
+	// again, which now says a maintainer has to merge it.
+	it("shows the refusal and reads the PR again when the control plane refuses the merge", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		client.mergePullRequest.mockRejectedValue(new Error("You don't have write access to upstream/repo; a maintainer has to merge it."));
+		renderCard({ ...ready, mergeAccess: { permission: "write", via: "ao" } }, "org-1", queryClient);
+		fireEvent.click(screen.getByRole("button", { name: "Merge PR #7" }));
+		// The classic card confirms first.
+		const confirm = screen.queryByRole("button", { name: "Merge" });
+		if (confirm) fireEvent.click(confirm);
+		await waitFor(() => expect(screen.getByText("You don't have write access to upstream/repo; a maintainer has to merge it.")).toBeTruthy());
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session-scm-summary", "https://cp.test", "org-1", "s1"] });
+	});
+
+	it("ignores mergeAccess on a local PR", () => {
+		renderCard({ ...ready, mergeAccess: { permission: "read", via: "none" } }, undefined);
+		expect(screen.queryByTestId("pr-merge-maintainer")).toBeNull();
+		expect(screen.queryByText("Merge on GitHub")).toBeNull();
+	});
+
+	it("shows no maintainer note on a merged PR", () => {
+		renderCard({ ...ready, state: "merged", mergeAccess: { permission: "read", via: "none" } });
+		expect(screen.queryByTestId("pr-merge-maintainer")).toBeNull();
+		expect(screen.queryByTestId("pr-merge-maintainer-open")).toBeNull();
+	});
+
 	it("sends an unknown permission to GitHub when AO can't merge there", () => {
 		renderCard({ ...ready, mergeAccess: { permission: "unknown", via: "github" } });
 		expect(screen.queryByRole("button", { name: "Merge PR #7" })).toBeNull();
