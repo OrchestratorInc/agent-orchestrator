@@ -29,6 +29,30 @@ describe("Cloud control-plane interface transitions", () => {
 		expect(calls[3][0]).toContain("/orgs/org/sessions/session/chat/prompt-suggestion");
 		expect(JSON.parse(calls[3][1].body as string)).toEqual({ turnId: "t", messages: [{ role: "user", text: "Hi" }] });
 	});
+	it("routes cloud automations to their organization routes, a run now with an Idempotency-Key", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ items: [], page: { hasMore: false }, automation: {}, run: {}, subscribed: true }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.listAutomations("org", { projectId: "p1", limit: 100 });
+		await client.createAutomation("org", { projectId: "p1", displayName: "Debt", prompt: "List debt.", harness: "codex", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "Asia/Kolkata", mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: false, enabled: true });
+		await client.updateAutomation("org", "a1", { enabled: false });
+		await client.runAutomationNow("org", "a1", { idempotencyKey: "run-1" });
+		await client.setAutomationSubscription("org", "a1", false);
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		expect(calls[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/automations?projectId=p1&limit=100");
+		expect(calls[1][1].method).toBe("POST");
+		expect(JSON.parse(calls[1][1].body as string)).toMatchObject({ rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "Asia/Kolkata" });
+		expect(calls[2]).toEqual([expect.stringContaining("/orgs/org/automations/a1"), expect.objectContaining({ method: "PATCH" })]);
+		expect(calls[3][0]).toContain("/orgs/org/automations/a1/runs");
+		expect(calls[3][1].method).toBe("POST");
+		expect(new Headers(calls[3][1].headers).get("Idempotency-Key")).toBe("run-1");
+		expect(calls[4]).toEqual([expect.stringContaining("/orgs/org/automations/a1/subscription"), expect.objectContaining({ method: "DELETE" })]);
+	});
+	it("gives a run now an Idempotency-Key when the caller names none", async () => {
+		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ run: {} }), { status: 202, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.runAutomationNow("org", "a1");
+		expect(new Headers((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers).get("Idempotency-Key")).toBeTruthy();
+	});
 	it("routes an ACP approval decision to the session request", async () => {
 		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 202, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test/api/cloud/v1", getToken: async () => "token", fetchImpl });
@@ -694,6 +718,71 @@ describe("Cloud control-plane share links", () => {
 	it("reports a link already revoked as a 404", async () => {
 		const { client: cp } = client(() => new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404, headers: { "Content-Type": "application/json" } }));
 		await expect(cp.revokeShareLink(ORG, "project", LINK)).rejects.toMatchObject({ status: 404 });
+	});
+});
+
+describe("mentions and the personal inbox", () => {
+	function recording(body: unknown = {}, status = 200) {
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const calls = () => fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		return { client, calls };
+	}
+
+	it("reads and marks the caller's notifications across organizations", async () => {
+		const { client, calls } = recording({ items: [], page: { hasMore: false }, unreadCount: 0, latestSequence: 0, updated: 1 });
+		await client.listMyNotifications({ status: "unread", limit: 20 });
+		await client.changeMyNotificationState({ ids: ["n-1"], read: true });
+		await client.changeMyNotificationState({ orgId: "org", sessionId: "session", read: true });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications?status=unread&limit=20");
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications/state");
+		expect(JSON.parse(calls()[1][1].body as string)).toEqual({ ids: ["n-1"], read: true });
+		expect(JSON.parse(calls()[2][1].body as string)).toEqual({ orgId: "org", sessionId: "session", read: true });
+	});
+
+	it("reads and changes the mention and reply switches", async () => {
+		const before = { mentions: true, teamMentions: true, asideReplies: true };
+		const after = { mentions: true, teamMentions: false, asideReplies: true };
+		const fetchImpl = vi.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify(before), { status: 200, headers: { "Content-Type": "application/json" } }))
+			.mockResolvedValueOnce(new Response(JSON.stringify(after), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const calls = () => fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		await expect(client.getMyNotificationPreferences()).resolves.toEqual(before);
+		await expect(client.setMyNotificationPreferences({ teamMentions: false })).resolves.toEqual(after);
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notification-preferences");
+		expect(calls()[1][1].method).toBe("PUT");
+		expect(JSON.parse(calls()[1][1].body as string)).toEqual({ teamMentions: false });
+	});
+
+	it("does not treat a comment 403 as a stale organization", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ error: "forbidden", code: "prompt_forbidden", message: "No", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.replyToSessionAside("org", "s", "a", { text: "", clientMessageId: "c", sendToAgent: true, throughSequence: 1, seen: [] })).rejects.toMatchObject({ status: 403, code: "prompt_forbidden" });
+		await expect(client.editSessionAsideReply("org", "s", "a", "r", { text: "x" })).rejects.toMatchObject({ status: 403 });
+		await expect(client.deleteSessionAsideReply("org", "s", "a", "r")).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
+
+	it("sends an explicit zero limit for the threads view, and none when left out", async () => {
+		const { client, calls } = recording({ items: [] });
+		await client.listMyCommentThreads({ status: "open", limit: 0 });
+		await client.listMyCommentThreads({ status: "open" });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/me/comment-threads?status=open&limit=0");
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/comment-threads?status=open");
+	});
+
+	it("asks a session's @ menu by name", async () => {
+		const { client, calls } = recording({ people: [], teams: [] });
+		await client.listMentionCandidates("org", "session", { q: "pri", limit: 20 });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/mention-candidates?q=pri&limit=20");
+	});
+
+	it("keeps a validation error's details, so a refused mention says why", async () => {
+		const { client } = recording({ error: "validation_error", code: "validation_error", message: "mentions", requestId: "r", details: { field: "mentions", reason: "outside_session" } }, 422);
+		await expect(client.sendSessionMessage("org", "session", { text: "@Ana hi", mentions: [{ kind: "person", userId: "u-ana" }] }, { idempotencyKey: "k" }))
+			.rejects.toMatchObject({ status: 422, code: "validation_error", details: { field: "mentions", reason: "outside_session" } });
 	});
 });
 
