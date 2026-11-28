@@ -17,11 +17,14 @@ const NODE_NOISE = /^\(node:\d+\)|^\(Use `node --trace-/;
 export function cloudTurnFailureMessage(error: string): string {
 	const text = error.trim();
 	if (!text.startsWith(ACP_PROMPT)) return text;
-	const rest = text.slice(ACP_PROMPT.length).trim();
+	let rest = text.slice(ACP_PROMPT.length).trim();
 	const envelope = rest.startsWith("{") ? leadingJsonObject(rest) : undefined;
 	if (envelope) {
-		const message = acpErrorMessage(envelope);
+		const message = acpErrorMessage(envelope.value);
 		if (message) return message;
+		// It answered with no reason ("Internal error" alone): what follows the
+		// envelope is the adapter's stderr, the only reason there is.
+		rest = rest.slice(envelope.end).replace(/^\s*:/, "");
 	}
 	// The agent gave no reason of its own (it exited): its stderr is the only
 	// one, less the runtime's warnings.
@@ -39,8 +42,8 @@ function acpErrorMessage(envelope: Record<string, unknown>): string {
 	return typeof details === "string" ? details.trim() : "";
 }
 
-/** The JSON object `text` starts with, read up to its closing brace; undefined when it is not one. */
-function leadingJsonObject(text: string): Record<string, unknown> | undefined {
+/** The JSON object `text` starts with and where it ends, read up to its closing brace; undefined when it is not one. */
+function leadingJsonObject(text: string): { value: Record<string, unknown>; end: number } | undefined {
 	let depth = 0;
 	let inString = false;
 	for (let index = 0; index < text.length; index++) {
@@ -55,7 +58,7 @@ function leadingJsonObject(text: string): Record<string, unknown> | undefined {
 		else if (char === "}" && --depth === 0) {
 			try {
 				const value = JSON.parse(text.slice(0, index + 1)) as unknown;
-				return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+				return value && typeof value === "object" && !Array.isArray(value) ? { value: value as Record<string, unknown>, end: index + 1 } : undefined;
 			} catch {
 				return undefined;
 			}

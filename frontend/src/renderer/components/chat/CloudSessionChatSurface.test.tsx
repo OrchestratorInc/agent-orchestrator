@@ -1211,6 +1211,29 @@ describe("CloudSessionChatSurface", () => {
 		expect(crashed).not.toHaveProperty("usageLimit");
 	});
 
+	it("reads a usage limit an agent gave only as the error's details, and drops a reply that only restates any failure", () => {
+		const limit = "You've hit your 5-hour limit · resets 11am (UTC)";
+		const turn = (n: number, error: string, reply?: string): CloudCpClientEvent[] => [
+			{ sessionId: session.id, sequence: n * 10, type: "chat.user_message", payload: { text: `ask ${n}`, turnId: `turn-${n}` }, createdAt: "2026-11-27T08:00:00Z" },
+			{ sessionId: session.id, sequence: n * 10 + 1, type: "chat.turn_started", payload: { turnId: `turn-${n}` }, createdAt: "2026-11-27T08:00:01Z" },
+			...(reply ? [{ sessionId: session.id, sequence: n * 10 + 2, type: "chat.assistant_delta", payload: { turnId: `turn-${n}`, itemId: "a1", text: reply }, createdAt: "2026-11-27T08:00:02Z" }] : []),
+			{ sessionId: session.id, sequence: n * 10 + 3, type: "chat.turn_aborted", payload: { turnId: `turn-${n}`, attempt: 1, error }, createdAt: "2026-11-27T08:00:04Z" },
+		];
+		const snapshot = toSnapshot(session, [
+			...turn(1, `ACP prompt: {"code":-32603,"message":"Internal error","data":{"details":"${limit}"}}: (node:1) Warning: noise`, limit),
+			...turn(2, 'ACP prompt: {"code":-32603,"message":"Internal error: API Error: 400 model \\"x\\" not found"}: ', 'API Error: 400 model "x" not found'),
+			...turn(3, "Codex turn failed: boom", "I tried, then: Codex turn failed: boom"),
+		]);
+		const [limited, failed, kept] = snapshot.turns;
+		expect(limited).toMatchObject({ state: "failed", errorMessage: limit, usageLimit: { autoResume: false } });
+		expect(failed).toMatchObject({ state: "failed", errorMessage: 'API Error: 400 model "x" not found' });
+		expect(failed).not.toHaveProperty("usageLimit");
+		expect(kept).toMatchObject({ state: "failed", errorMessage: "Codex turn failed: boom" });
+		// Each failure is said once, by its outcome; a reply that says more stays.
+		const replies = snapshot.items.filter((item) => item.kind === "message" && item.role === "assistant");
+		expect(replies).toEqual([expect.objectContaining({ turnId: "turn-3", text: "I tried, then: Codex turn failed: boom" })]);
+	});
+
 	it("reads the pull request event an automation message reports, and only from automation", () => {
 		const automation = {
 			kind: "merge_conflict",

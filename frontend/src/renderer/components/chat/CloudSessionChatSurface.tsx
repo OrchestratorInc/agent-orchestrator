@@ -1572,13 +1572,14 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	const hasRunningTurn = orderedTurns.some((turn) => turn.state === "running");
 	const activeTurn = orderedTurns.find((turn) => turn.state === "running");
-	// A cloud Claude worker also sends its quota refusal as the turn's reply. A
-	// local turn has no reply there, only the usage-limit outcome carrying the
-	// sentence, so the echo is dropped and the two read the same.
+	// A cloud Claude worker also sends its quota refusal, or the API error that
+	// failed the turn, as the turn's reply. A local turn has no reply there, only
+	// the outcome carrying the sentence, so the echo is dropped and the two read
+	// the same. A reply that says more than the failure stays.
 	const echoesLimit = (item: ConversationItem) => {
 		if (item.kind !== "message" || item.role !== "assistant" || !item.turnId) return false;
 		const turn = turns.get(item.turnId);
-		return Boolean(turn?.usageLimit && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
+		return Boolean(turn && (turn.usageLimit || turn.state === "failed") && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
 	};
 	return {
 		conversationId: `cloud:${session.id}`, sessionId: session.id, harness: session.provider, mode: "chat",

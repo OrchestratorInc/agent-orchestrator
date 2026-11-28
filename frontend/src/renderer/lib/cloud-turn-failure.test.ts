@@ -11,6 +11,13 @@ describe("a Cloud turn's failure", () => {
 		expect(cloudTurnFailureMessage('ACP prompt: {"code":-32603,"message":"Internal error","data":{"details":"Context too long"}}: ')).toBe("Context too long");
 	});
 
+	it("shows the stderr after an envelope that gives no reason, never the envelope", () => {
+		expect(cloudTurnFailureMessage('ACP prompt: {"code":-32603,"message":"Internal error"}: Error: spawn claude ENOENT\n(node:1) Warning: noise'))
+			.toBe("Error: spawn claude ENOENT");
+		expect(cloudTurnFailureMessage('ACP prompt: {"code":-32603,"message":"Internal error","data":{"details":"  "}}: \n(node:1) Warning: noise')).toBe("");
+		expect(cloudTurnFailureMessage('ACP prompt: {"code":-32603,"message":"Internal error"}: ')).toBe("");
+	});
+
 	it("keeps an exited agent's stderr, less the runtime's warnings", () => {
 		expect(cloudTurnFailureMessage("ACP prompt: peer disconnected: Error: spawn claude ENOENT\n(node:7) Warning: x\n(Use `node --trace-warnings ...` to show where)\n"))
 			.toBe("peer disconnected: Error: spawn claude ENOENT");
