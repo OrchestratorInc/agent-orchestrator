@@ -4,7 +4,6 @@ import type { CloudCpChatEventsResponse, CloudCpClientEvent } from "./cloud-cp";
 import {
 	CLOUD_CHAT_NEWEST,
 	CLOUD_CHAT_READ_BACK_PAGES,
-	cloudChatEventsHoldChat,
 	cloudChatEventsKey,
 	cloudChatHistoryKey,
 	cloudChatHistoryPartial,
@@ -233,6 +232,8 @@ describe("readBackToCloudChat", () => {
 	});
 	const range = (from: number, to: number, make: (sequence: number) => CloudCpClientEvent) =>
 		Array.from({ length: to - from + 1 }, (_, index) => make(from + index));
+	// The chat's own test: whether a message would show (the surface asks toSnapshot).
+	const holdsConversation = (events: CloudCpClientEvent[]) => events.some((item) => item.type === "chat.assistant_delta");
 	function held(events: CloudCpClientEvent[], nextBefore: number, loadingOlder = false) {
 		const queryClient = new QueryClient();
 		queryClient.setQueryData(cloudChatEventsKey(ORG, SESSION), events);
@@ -240,19 +241,17 @@ describe("readBackToCloudChat", () => {
 		return queryClient;
 	}
 
-	it("tells the conversation from session and pull request updates", () => {
-		expect(cloudChatEventsHoldChat(range(1, 3, update))).toBe(false);
-		expect(cloudChatEventsHoldChat([...range(1, 3, update), event(4)])).toBe(true);
-	});
-
-	it("reads older pages until one brings in the conversation", async () => {
+	it("reads older pages until one brings in the conversation, and records the read on the list", async () => {
 		const queryClient = held(range(801, 1000, update), 801);
 		const cloud = client(back(range(601, 800, update), true), back([event(599), ...range(600, 600, update)], true));
-		await readBackToCloudChat(queryClient, cloud, ORG, SESSION);
+		const reading = readBackToCloudChat(queryClient, cloud, ORG, SESSION, { holdsConversation });
+		expect(history(queryClient)?.readBack).toBe("running");
+		await reading;
 		expect(cloud.listChatEvents).toHaveBeenCalledTimes(2);
 		expect(cloud.listChatEvents).toHaveBeenNthCalledWith(1, ORG, SESSION, { before: 801, limit: 200, since: undefined });
 		expect(cloud.listChatEvents).toHaveBeenNthCalledWith(2, ORG, SESSION, { before: 601, limit: 200, since: undefined });
 		expect(queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(ORG, SESSION))?.[0]?.sequence).toBe(599);
+		expect(history(queryClient)).toMatchObject({ readBack: "ended", loadingOlder: false });
 	});
 
 	it("stops at the bound", async () => {
@@ -261,27 +260,68 @@ describe("readBackToCloudChat", () => {
 			const before = (query as { before: number }).before;
 			return back(range(before - 200, before - 1, update), true);
 		});
-		await readBackToCloudChat(queryClient, { listChatEvents }, ORG, SESSION);
+		await readBackToCloudChat(queryClient, { listChatEvents }, ORG, SESSION, { holdsConversation });
 		expect(listChatEvents).toHaveBeenCalledTimes(CLOUD_CHAT_READ_BACK_PAGES);
-		expect(history(queryClient)).toMatchObject({ hasOlder: true, loadingOlder: false });
+		expect(history(queryClient)).toMatchObject({ hasOlder: true, loadingOlder: false, readBack: "ended" });
+	});
+
+	it("reads back once per list: a chat shown again, or in another view, does not read back again", async () => {
+		const queryClient = held(range(5001, 5200, update), 5001);
+		const listChatEvents = vi.fn(async (_org: string, _session: string, query?: object) => {
+			const before = (query as { before: number }).before;
+			return back(range(before - 200, before - 1, update), true);
+		});
+		await Promise.all([
+			readBackToCloudChat(queryClient, { listChatEvents }, ORG, SESSION, { holdsConversation }),
+			readBackToCloudChat(queryClient, { listChatEvents }, ORG, SESSION, { holdsConversation }),
+		]);
+		await readBackToCloudChat(queryClient, { listChatEvents }, ORG, SESSION, { holdsConversation });
+		expect(listChatEvents).toHaveBeenCalledTimes(CLOUD_CHAT_READ_BACK_PAGES);
+	});
+
+	it("leaves a list that started over to read back on its own", async () => {
+		const queryClient = held(range(801, 1000, update), 801);
+		let release!: (page: CloudCpChatEventsResponse) => void;
+		const listChatEvents = vi.fn(() => new Promise<CloudCpChatEventsResponse>((resolve) => { release = resolve; }));
+		const reading = readBackToCloudChat(queryClient, { listChatEvents }, ORG, SESSION, { holdsConversation });
+		await vi.waitFor(() => expect(listChatEvents).toHaveBeenCalledTimes(1));
+		// The poll found more than a page of newer events: the list starts over at its newest page.
+		queryClient.setQueryData(cloudChatEventsKey(ORG, SESSION), range(1801, 2000, update));
+		queryClient.setQueryData<CloudChatHistory>(cloudChatHistoryKey(ORG, SESSION), { hasOlder: true, nextBefore: 1801, recentPending: false, loadingOlder: false, generation: 2 });
+		release(back(range(601, 800, update), true));
+		await reading;
+		expect(listChatEvents).toHaveBeenCalledTimes(1);
+		expect(history(queryClient)).toEqual({ hasOlder: true, nextBefore: 1801, recentPending: false, loadingOlder: false, generation: 2 });
+		// The new list's own read back runs.
+		const next = client(back([event(1700), ...range(1701, 1800, update)], true));
+		await readBackToCloudChat(queryClient, next, ORG, SESSION, { holdsConversation });
+		expect(next.listChatEvents).toHaveBeenCalledExactlyOnceWith(ORG, SESSION, { before: 1801, limit: 200, since: undefined });
+		expect(history(queryClient)?.readBack).toBe("ended");
+	});
+
+	it("ends the read when a page fails, so the chat is not left pending", async () => {
+		const queryClient = held(range(801, 1000, update), 801);
+		const listChatEvents = vi.fn(async () => { throw new Error("offline"); });
+		await expect(readBackToCloudChat(queryClient, { listChatEvents }, ORG, SESSION, { holdsConversation })).rejects.toThrow("offline");
+		expect(history(queryClient)).toMatchObject({ readBack: "ended", loadingOlder: false });
 	});
 
 	it("stops when nothing older remains, and reads nothing once the conversation is held", async () => {
 		const empty = held(range(201, 400, update), 201);
 		const cloud = client(back(range(1, 200, update), false));
-		await readBackToCloudChat(empty, cloud, ORG, SESSION);
+		await readBackToCloudChat(empty, cloud, ORG, SESSION, { holdsConversation });
 		expect(cloud.listChatEvents).toHaveBeenCalledTimes(1);
 		expect(history(empty)?.hasOlder).toBe(false);
 		const chatting = held([event(300), ...range(301, 400, update)], 300);
 		const idle = client();
-		await readBackToCloudChat(chatting, idle, ORG, SESSION);
+		await readBackToCloudChat(chatting, idle, ORG, SESSION, { holdsConversation });
 		expect(idle.listChatEvents).not.toHaveBeenCalled();
 	});
 
 	it("waits for a page already being read instead of counting it", async () => {
 		const queryClient = held(range(801, 1000, update), 801, true);
 		const cloud = client(back([event(700)], false));
-		const reading = readBackToCloudChat(queryClient, cloud, ORG, SESSION, { pages: 1 });
+		const reading = readBackToCloudChat(queryClient, cloud, ORG, SESSION, { pages: 1, holdsConversation });
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(cloud.listChatEvents).not.toHaveBeenCalled();
 		queryClient.setQueryData<CloudChatHistory>(cloudChatHistoryKey(ORG, SESSION), (current) => current && { ...current, loadingOlder: false });

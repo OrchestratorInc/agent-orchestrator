@@ -17,7 +17,7 @@ import { sessionUiKey } from "../../lib/hosts";
 import type { ChatConfigOption, ChatModel, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
-import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, toSnapshot } from "./CloudSessionChatSurface";
+import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot } from "./CloudSessionChatSurface";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -54,7 +54,7 @@ vi.mock("../../hooks/useCloudBilling", () => ({
 	useCloudBilling: () => ({ data: { plan: billing.plan, limits: { maxRunningSandboxes: billing.limit } }, offering: billing.offering }),
 }));
 // The control plane's base URL and attachment limit, for the tests that attach files.
-const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefined as number | undefined, features: [] as string[], agentSwitchHarnesses: [] as string[], meUserId: "user-1" }));
+const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefined as number | undefined, features: [] as string[], agentSwitchHarnesses: [] as string[], meUserId: "user-1", fillTimeline: false }));
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, client: cloudMocks, baseUrl: cloudSetup.baseUrl, userId: "user-1" }),
 }));
@@ -69,12 +69,26 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 		chatHarnesses: ["claude-code", "codex", "cursor"],
 	}),
 }));
-vi.mock("./ChatWorkspace", () => ({
-	ChatWorkspace: (props: unknown) => {
-		cloudMocks.chatProps(props);
-		return <div data-testid="cloud-chat">{(props as { composerNotice?: ReactNode }).composerNotice}</div>;
-	},
-}));
+vi.mock("./ChatWorkspace", async () => {
+	const { useEffect, useRef } = await import("react");
+	return {
+		ChatWorkspace: (props: unknown) => {
+			cloudMocks.chatProps(props);
+			const chat = props as { hasOlder?: boolean; loadingOlder?: boolean; onLoadOlder?: () => void; snapshot: { items: { id: string }[] } };
+			// With fillTimeline, the timeline's fill (Timeline's loadOlderToFill): a
+			// list no row fills yet reads an older page itself, once per oldest row,
+			// in the same commit the chat first offers older history.
+			const filledFor = useRef<string | undefined>(undefined);
+			const oldestRow = chat.snapshot.items[0]?.id ?? "";
+			useEffect(() => {
+				if (!cloudSetup.fillTimeline || !chat.hasOlder || chat.loadingOlder || !chat.onLoadOlder || filledFor.current === oldestRow) return;
+				filledFor.current = oldestRow;
+				chat.onLoadOlder();
+			});
+			return <div data-testid="cloud-chat">{(props as { composerNotice?: ReactNode }).composerNotice}</div>;
+		},
+	};
+});
 // What the composer's agent and model picker is given, for the settings bar drawn from the chat's props.
 const composerPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined }));
 vi.mock("./AgentSwitchPicker", async (original) => ({
@@ -134,6 +148,7 @@ describe("CloudSessionChatSurface", () => {
 		cloudSetup.features = [];
 		cloudSetup.agentSwitchHarnesses = [];
 		cloudSetup.meUserId = "user-1";
+		cloudSetup.fillTimeline = false;
 	});
 
 	describe("switching the session's agent", () => {
@@ -3408,6 +3423,66 @@ AssertionError: expected refusal telemetry to match
 			await waitFor(() => expect(messages().length).toBeGreaterThan(0));
 			await waitFor(() => expect(props().historyPending).toBe(false));
 			expect(readBacks()).toHaveLength(0);
+		});
+
+		it("tells what shows the conversation from updates, comments and an edit whose message is not loaded", () => {
+			const at = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, payload, createdAt: minute(sequence) });
+			const shows = (...events: CloudCpClientEvent[]) => showsConversation(toSnapshot(session, events, "user-1", { partial: true }).items);
+			expect(shows(
+				at(1, "scm.updated", { pullRequestId: "pr-1" }),
+				at(2, "chat.aside_reply", { asideId: "aside-1", text: "looks good" }),
+				at(3, "chat.user_message_edited", { turnId: "turn-0", text: "edited" }),
+			)).toBe(false);
+			expect(shows(at(4, "chat.user_message", { text: "Ask", turnId: "turn-1" }))).toBe(true);
+			// A turn's step whose prompt is on an older page still shows the conversation.
+			expect(shows(at(5, "chat.activity", { turnId: "turn-2", activity: { id: "step-1", kind: "command", status: "completed" } }))).toBe(true);
+		});
+
+		/** Every frame that showed none of the conversation said its history was still being read. */
+		const pendingUntilMessages = (from = 0) => {
+			for (const [call] of cloudMocks.chatProps.mock.calls.slice(from)) {
+				if (messages(call).length === 0) expect(call.historyPending).toBe(true);
+			}
+		};
+
+		it("reads the half hour and then back when the timeline's own fill reads a page first", async () => {
+			// The timeline stays mounted while older history remains, and its fill of a
+			// view no row fills reads a page in the same commit the newest page lands:
+			// the half hour must not be skipped, or the read back never starts.
+			cloudSetup.fillTimeline = true;
+			mount(history(40, 1000));
+			await waitFor(() => expect(messages().length).toBeGreaterThan(0), { timeout: 8_000 });
+			pendingUntilMessages();
+			await waitFor(() => expect(props().historyPending).toBe(false));
+			const reads = cloudMocks.listChatEvents.mock.calls.map(([, , query]) => query as { limit: number; since?: string });
+			expect(reads.findIndex((query) => query.limit === 200)).toBeGreaterThan(-1);
+			expect(reads.findIndex((query) => query.since !== undefined)).toBeGreaterThan(reads.findIndex((query) => query.limit === 200));
+		});
+
+		it("reads back past comments and an edit whose message is older, which show none of the conversation", async () => {
+			// A shared session's people comment on it while it is paused, and a queued
+			// message's edit can land after its message's page: neither is a message.
+			const events = history(40, 1000);
+			events[989] = { sessionId: session.id, sequence: 990, type: "chat.aside_reply", payload: { asideId: "aside-1", text: "looks good" }, createdAt: minute(990) };
+			events[994] = { sessionId: session.id, sequence: 995, type: "chat.user_message_edited", payload: { turnId: "turn-1", text: "Ask 1, edited" }, createdAt: minute(995) };
+			mount(events);
+			await waitFor(() => expect(messages().length).toBeGreaterThan(0), { timeout: 8_000 });
+			pendingUntilMessages();
+			expect(messages().at(-1)?.text).toBe("Ask 39");
+		});
+
+		it("reads back again when the open chat's list starts over on a newest page of only updates", async () => {
+			mount(history(40, 400));
+			await waitFor(() => expect(messages().length).toBeGreaterThan(0), { timeout: 8_000 });
+			await waitFor(() => expect(props().historyPending).toBe(false));
+			// More than a page of pull request updates arrive while the chat is open: the
+			// next poll starts the list over at a newest page that shows none of it.
+			const shown = cloudMocks.chatProps.mock.calls.length;
+			cloudMocks.listChatEvents.mockImplementation(serve(history(40, 1200)));
+			await waitFor(() => expect(props().snapshot.latestSequence).toBe(1200), { timeout: 8_000 });
+			await waitFor(() => expect(messages().length).toBeGreaterThan(0), { timeout: 8_000 });
+			pendingUntilMessages(shown);
+			await waitFor(() => expect(props().historyPending).toBe(false));
 		});
 	});
 

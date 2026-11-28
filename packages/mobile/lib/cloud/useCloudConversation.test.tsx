@@ -170,4 +170,84 @@ describe("a newest page of only pull request updates", () => {
 		await settle();
 		expect(readBacks(client)).toHaveLength(0);
 	});
+
+	/** Each session's events, read back as the control plane does (see serving). */
+	function serveSessions(client: ReturnType<typeof cloud>, bySession: Record<string, CloudClientEvent[]>, hold?: (query: Query) => Promise<void> | undefined) {
+		client.listChatEvents.mockImplementation(async (_org, sessionId, query) => {
+			await hold?.(query);
+			const events = bySession[sessionId] ?? [];
+			let held = events.filter((item) => item.sequence > (query.after ?? 0) && item.sequence < (query.before ?? Number.MAX_SAFE_INTEGER)).slice(-(query.limit ?? 500));
+			if (query.since) held = held.filter((item) => item.createdAt >= query.since!);
+			const first = held[0]?.sequence ?? query.before ?? 0;
+			return page(held, { hasOlder: events.some((item) => item.sequence < first && item.sequence > (query.after ?? 0)), nextBefore: first });
+		});
+	}
+	const waitPoll = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_300)); });
+	const messageCount = () => chat.snapshot?.items.filter((item) => item.kind === "message").length ?? 0;
+
+	it("reads back a session opened in the same view after one that read back to its bound", async () => {
+		// The view moves from a session of only updates (its read back ended at the
+		// bound) to one not read yet: its first render still holds the last list.
+		const client = cloud();
+		serveSessions(client, { s1: chatThen(0, 3000), s2: chatThen(100, 1000) });
+		function Switching({ sessionId }: { sessionId: string }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId, initial: SESSION, active: true });
+			return null;
+		}
+		act(() => { renderer = create(<Switching sessionId="s1" />); });
+		await settleLong();
+		expect(client.listChatEvents.mock.calls.filter(([, session, query]) => session === "s1" && query.limit === 200)).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES);
+		act(() => { renderer!.update(<Switching sessionId="s2" />); });
+		await settleLong();
+		expect(client.listChatEvents.mock.calls.filter(([, session, query]) => session === "s2" && query.limit === 200).length).toBeGreaterThan(0);
+		expect(messageCount()).toBeGreaterThan(0);
+	});
+
+	it("reads back past comments and an edit whose message is older, which show none of the conversation", async () => {
+		const events = chatThen(100, 1000);
+		events[989] = { ...update(990), type: "chat.aside_reply", payload: { asideId: "aside-1", text: "looks good" } };
+		events[994] = { ...update(995), type: "chat.user_message_edited", payload: { turnId: "t1", text: "edited" } };
+		const client = cloud();
+		serveSessions(client, { s1: events });
+		await open(client);
+		await settleLong();
+		expect(readBacks(client).length).toBeGreaterThan(0);
+		expect(messageCount()).toBeGreaterThan(0);
+	});
+
+	it("reads back again when the open chat's list starts over on a newest page of only updates", async () => {
+		const client = cloud();
+		serveSessions(client, { s1: chatThen(100, 400) });
+		await open(client);
+		await settleLong();
+		expect(messageCount()).toBeGreaterThan(0);
+		// More than a page of pull request updates arrive while the chat is open:
+		// the next poll starts the list over at a newest page that shows none of it.
+		serveSessions(client, { s1: chatThen(100, 1200) });
+		await waitPoll();
+		await settleLong();
+		expect(chat.snapshot?.latestSequence).toBe(1200);
+		expect(messageCount()).toBeGreaterThan(0);
+	});
+
+	it("still reads the half hour when the list starts over while an older page is being read", async () => {
+		const client = cloud();
+		let release: (() => void) | undefined;
+		const holding = (query: Query) => query.limit === 200 && !release ? new Promise<void>((resolve) => { release = resolve; }) : undefined;
+		serveSessions(client, { s1: chatThen(450, 450) }, holding);
+		await open(client);
+		await settle();
+		// The reader asks for an older page, which is slow to come back.
+		act(() => { void chat.loadOlder(); });
+		await settle();
+		expect(release).toBeDefined();
+		// Meanwhile more than a page arrives: the next poll starts the list over.
+		serveSessions(client, { s1: chatThen(450, 1500) }, holding);
+		await waitPoll();
+		const startedOver = client.listChatEvents.mock.calls.length;
+		act(() => release!());
+		await settleLong();
+		// The half hour before the new newest page was read once the slow page landed.
+		expect(client.listChatEvents.mock.calls.slice(startedOver).some(([, , query]) => query.since !== undefined)).toBe(true);
+	});
 });

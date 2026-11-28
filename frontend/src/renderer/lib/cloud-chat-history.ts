@@ -51,6 +51,13 @@ export interface CloudChatHistory {
 	loadingOlder: boolean;
 	/** Changes each time the list starts over, so a page read for an earlier list is dropped. */
 	generation: number;
+	/**
+	 * This list's read back to the conversation (readBackToCloudChat): under
+	 * way, or ended. Absent until it starts. Kept with the list, not a view, so
+	 * a chat shown again (or in another view) never reads back twice; a list
+	 * that starts over has none, so its newest page reads back on its own.
+	 */
+	readBack?: "running" | "ended";
 }
 
 export function cloudChatEventsKey(orgId: string, sessionId: string) {
@@ -61,37 +68,46 @@ export function cloudChatHistoryKey(orgId: string, sessionId: string) {
 	return ["cloud-chat-history", orgId, sessionId] as const;
 }
 
-/** The events hold some of the conversation: a message or a turn's progress, not only session and pull request updates. */
-export function cloudChatEventsHoldChat(events: readonly CloudCpClientEvent[]): boolean {
-	return events.some((event) => event.type.startsWith("chat."));
-}
-
 /**
- * Reads older pages while the held events have none of the conversation and
- * older ones remain, at most `pages` of them: a paused session's newest events
- * can all be pull request updates, and a chat showing none of its messages
- * would read as a new one. A page another read already has in flight (the
- * chat filling its view) is waited for, not counted.
+ * Reads older pages while the held events show none of the conversation
+ * (`holdsConversation`: none of it would show) and older ones remain, at most
+ * `pages` of them, once per list: a paused session's newest events can all be
+ * pull request updates (or comments, or an edit whose message is older), and a
+ * chat showing none of its messages would read as a new one. The list's
+ * history records the read (readBack) while it runs and once it ends. A page
+ * another read already has in flight (the chat filling its view) is waited
+ * for, not counted.
  */
 export async function readBackToCloudChat(
 	queryClient: QueryClient,
 	client: ChatEventsClient,
 	orgId: string,
 	sessionId: string,
-	{ pages = CLOUD_CHAT_READ_BACK_PAGES }: { pages?: number } = {},
+	{ holdsConversation, pages = CLOUD_CHAT_READ_BACK_PAGES }: { holdsConversation: (events: CloudCpClientEvent[]) => boolean; pages?: number },
 ): Promise<void> {
 	const eventsKey = cloudChatEventsKey(orgId, sessionId);
 	const historyKey = cloudChatHistoryKey(orgId, sessionId);
-	for (let read = 0; read < pages;) {
-		const history = queryClient.getQueryData<CloudChatHistory>(historyKey);
-		const events = queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey);
-		if (!history?.hasOlder || !events || cloudChatEventsHoldChat(events)) return;
-		if (history.loadingOlder) {
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			continue;
+	const started = queryClient.getQueryData<CloudChatHistory>(historyKey);
+	if (!started || started.readBack) return;
+	const { generation } = started;
+	queryClient.setQueryData<CloudChatHistory>(historyKey, { ...started, readBack: "running" });
+	try {
+		for (let read = 0; read < pages;) {
+			const history = queryClient.getQueryData<CloudChatHistory>(historyKey);
+			const events = queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey);
+			// A list that started over reads back on its own.
+			if (history?.generation !== generation || !history.hasOlder || !events || holdsConversation(events)) return;
+			if (history.loadingOlder) {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				continue;
+			}
+			read++;
+			await loadOlderCloudChatEvents(queryClient, client, orgId, sessionId);
 		}
-		read++;
-		await loadOlderCloudChatEvents(queryClient, client, orgId, sessionId);
+	} finally {
+		// After the last page's own update, so no view shows the list settled before it.
+		queryClient.setQueryData<CloudChatHistory>(historyKey, (current) =>
+			current?.generation === generation ? { ...current, readBack: "ended" } : current);
 	}
 }
 
