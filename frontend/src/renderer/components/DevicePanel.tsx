@@ -101,10 +101,15 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	useEffect(() => {
 		if (leasedPlatform) setView({ kind: "devices", platform: leasedPlatform });
 	}, [leasedPlatform]);
-	const refresh = useCallback(() => {
-		void queryClient.invalidateQueries({ queryKey: devicesQueryKey });
-		void queryClient.invalidateQueries({ queryKey: sessionDeviceQueryKey(sessionId) });
-	}, [queryClient, sessionId]);
+	// Returned, so a mutation settling on it stays pending until the refetch ends.
+	const refresh = useCallback(
+		() =>
+			Promise.all([
+				queryClient.invalidateQueries({ queryKey: devicesQueryKey }),
+				queryClient.invalidateQueries({ queryKey: sessionDeviceQueryKey(sessionId) }),
+			]),
+		[queryClient, sessionId],
+	);
 	// "Check again" spins for the user's own check, not the background poll.
 	const [checking, setChecking] = useState(false);
 	const refetchStatus = status.refetch;
@@ -148,8 +153,13 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 			const { error } = await apiClient.POST("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId } }, body: shutdown ? { shutdown: true } : {} });
 			if (error) throw apiErrorException(error);
 		},
-		// Given back: why its last start failed belongs to that lease, not the next.
-		onSuccess: () => setStartProblem(undefined),
+		// Given back: the lease is gone now, not when the next poll says so (a
+		// cached sleeping lease would be woken again by the tab), and why its
+		// last start failed belongs to it, not the next.
+		onSuccess: () => {
+			queryClient.setQueryData(sessionDeviceQueryKey(sessionId), null);
+			setStartProblem(undefined);
+		},
 		onSettled: refresh,
 	});
 
@@ -165,7 +175,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	if (status.isError) {
 		return (
 			<DeviceIntro
-				action={<RetryButton onClick={refresh} />}
+				action={<RetryButton onClick={() => void refresh()} />}
 				error={t("device.unavailable")}
 			/>
 		);
