@@ -139,6 +139,9 @@ func (c *SessionsController) canvasFrame(w http.ResponseWriter, r *http.Request)
 	}
 	rel, ok := canvas.FramePath(chi.URLParam(r, "frameId"))
 	dir, err := c.Canvas.Dir(sessionID(r))
+	if ok && err == nil {
+		ok, err = c.Canvas.HasFrame(sessionID(r), chi.URLParam(r, "frameId"))
+	}
 	if !ok || err != nil {
 		writeArtifactFileNotFound(w, r)
 		return

@@ -94,12 +94,24 @@ const ARROW_PAN_PX = 64;
 
 type CanvasKeyAction =
 	| { kind: "space" | "fit" | "selection" | "actual" | "exitInteract" | "deselect" | "interact" }
-	| { kind: "zoom"; direction: 1 | -1 }
+	| { kind: "zoom" | "cycle"; direction: 1 | -1 }
+	| { kind: "menu" }
 	| { kind: "pan"; dx: number; dy: number };
 
 const ARROW_PANS: Record<string, [number, number]> = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 
 /** What a key pressed on the canvas does, with Figma's bindings; undefined leaves the key alone. */
+/**
+ * The frame Tab selects next: frames in reading order (top to bottom, then
+ * left to right). Undefined past either end, so focus can leave the canvas.
+ */
+export function cycleFrame<T extends Rect & { id: string }>(frames: readonly T[], selectedId: string | null, direction: 1 | -1): T | undefined {
+	const ordered = [...frames].sort((left, right) => left.y - right.y || left.x - right.x);
+	const index = ordered.findIndex((frame) => frame.id === selectedId);
+	if (index < 0) return direction > 0 ? ordered[0] : ordered[ordered.length - 1];
+	return ordered[index + direction];
+}
+
 export function canvasKeyAction(
 	event: Pick<KeyboardEvent, "altKey" | "code" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
 	interacting: boolean,
@@ -120,6 +132,9 @@ export function canvasKeyAction(
 		return hasSelection ? { kind: "deselect" } : undefined;
 	}
 	if (event.key === "Enter" && hasSelection && !mod) return { kind: "interact" };
+	// Tab walks the selection through the frames, as in Figma.
+	if (event.key === "Tab" && !mod && !event.altKey) return { kind: "cycle", direction: event.shiftKey ? -1 : 1 };
+	if (hasSelection && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey && !mod))) return { kind: "menu" };
 	const pan = ARROW_PANS[event.key];
 	if (pan && !mod && !event.altKey) {
 		const step = event.shiftKey ? ARROW_PAN_PX * 4 : ARROW_PAN_PX;

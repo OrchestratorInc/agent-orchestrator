@@ -320,13 +320,26 @@ export const SessionInspector = memo(function SessionInspector({
 	// The agent's first frame opens the canvas beside the chat, as a preview opens
 	// Browser; later drawing while another tab shows badges Canvas instead.
 	const seenCanvasRevision = useRef<{ key: string; revision: number; frames: number } | undefined>(undefined);
+	const canvasWatchedSince = useRef<{ key: string; at: number } | undefined>(undefined);
+	if (uiKey && canvasWatchedSince.current?.key !== uiKey) canvasWatchedSince.current = { key: uiKey, at: Date.now() };
 	useEffect(() => {
 		if (!uiKey || !canvas) return;
 		const previous = seenCanvasRevision.current?.key === uiKey ? seenCanvasRevision.current : undefined;
 		seenCanvasRevision.current = { key: uiKey, revision: canvas.revision, frames: canvas.frames.length };
-		// The first reading after a mount or session switch is history, not news.
-		if (!previous || canvas.revision <= previous.revision) return;
 		const watching = isInspectorVisible && requestedView === "canvas";
+		if (!previous) {
+			// The first reading after a mount or session switch is history, unless
+			// every frame on it was drawn since then (the agent's first frame landed
+			// while the canvas was loading).
+			const since = canvasWatchedSince.current?.at ?? Date.now();
+			const allNew = canvas.frames.length > 0 && canvas.frames.every((frame) => Date.parse(frame.updatedAt) >= since);
+			if (allNew && !watching) {
+				useUiStore.getState().setInspectorOpen(uiKey, true);
+				setView("canvas");
+			}
+			return;
+		}
+		if (canvas.revision <= previous.revision) return;
 		if (watching) return;
 		if (previous.frames === 0 && canvas.frames.length > 0) {
 			useUiStore.getState().setInspectorOpen(uiKey, true);
@@ -335,6 +348,10 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 		useUiStore.getState().setCanvasUnseen(uiKey, true);
 	}, [canvas, isInspectorVisible, requestedView, setView, uiKey]);
+	// Canvas on screen has been seen, however it got there.
+	useEffect(() => {
+		if (uiKey && canvasUnseen && isInspectorVisible && requestedView === "canvas") useUiStore.getState().setCanvasUnseen(uiKey, false);
+	}, [canvasUnseen, isInspectorVisible, requestedView, uiKey]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
@@ -378,12 +395,14 @@ export const SessionInspector = memo(function SessionInspector({
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
 	const awaitingSubagents = requestedView === "subagents" && subagentsView === undefined;
+	// Likewise the Canvas tab is missing until its first reading arrives.
+	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
 	useEffect(() => {
 		// Until the session loads, its tabs are unknown: keep the requested view.
-		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents) return;
+		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas) return;
 		setInternalView(view);
 		onViewChange?.(view);
-	}, [awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
+	}, [awaitingCanvas, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const tabs = availableViewDefs.map((entry) => {
 		const label = t(entry.labelKey);
 		return {

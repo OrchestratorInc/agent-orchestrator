@@ -13,6 +13,7 @@ import {
 	type Camera,
 	camerasEqual,
 	canvasKeyAction,
+	cycleFrame,
 	fitCamera,
 	MAX_CANVAS_ZOOM,
 	type Point,
@@ -38,6 +39,13 @@ const WRITE_FLASH_MS = 1200;
 type ViewMemory = { camera: Camera; follow: boolean };
 /** Where each session's canvas was left, so switching tabs or sessions comes back to the same view. */
 const viewMemory = new Map<string, ViewMemory>();
+
+function exportFrame(sessionId: string, frameId: string) {
+	return apiClient.POST("/api/v1/sessions/{sessionId}/canvas/export", {
+		params: { path: { sessionId } },
+		body: { ids: [frameId] },
+	});
+}
 
 /** A Shift chord as the platform writes it: ⇧1 on macOS, Shift+1 elsewhere. */
 function shiftKeys(mac: boolean, key: string): string {
@@ -135,8 +143,10 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 
 	const zoomToFit = useCallback((animate = true) => {
 		followRef.current = true;
+		// Remember follow mode even when the view already fits and nothing moves.
+		viewMemory.set(sessionId, { camera: cameraRef.current, follow: true });
 		fitTo(framesRef.current, 1, animate);
-	}, [fitTo]);
+	}, [fitTo, sessionId]);
 	const zoomToFrame = useCallback((frameId: string | null) => {
 		const frame = framesRef.current.find((entry) => entry.id === frameId);
 		if (!frame) {
@@ -272,6 +282,16 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		if (event.target !== event.currentTarget) return;
 		const action = canvasKeyAction(event, Boolean(interactId), Boolean(selectedRef.current));
 		if (!action) return;
+		if (action.kind === "cycle") {
+			const next = cycleFrame(framesRef.current, selectedRef.current, action.direction);
+			// Past the last frame, Tab moves focus on as usual.
+			if (!next) return;
+			event.preventDefault();
+			setSelectedId(next.id);
+			followRef.current = false;
+			fitTo([next], 1, true);
+			return;
+		}
 		event.preventDefault();
 		event.stopPropagation();
 		switch (action.kind) {
@@ -299,6 +319,15 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			case "interact":
 				setInteractId(selectedRef.current);
 				return;
+			case "menu": {
+				// Opens the selected frame's menu, as a right-click on its middle would.
+				const element = viewportRef.current?.querySelector<HTMLElement>(`[data-canvas-frame="${CSS.escape(selectedRef.current ?? "")}"]`);
+				const rect = element?.getBoundingClientRect();
+				if (element && rect) {
+					element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 }));
+				}
+				return;
+			}
 			case "pan": {
 				followRef.current = false;
 				const camera = cameraRef.current;
@@ -310,10 +339,14 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 
 	const keepAsArtifact = useCallback(async (frameId: string) => {
 		const { showGlobalToast } = useUiStore.getState();
-		const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/export", {
-			params: { path: { sessionId } },
-			body: { ids: [frameId] },
-		});
+		let result: Awaited<ReturnType<typeof exportFrame>>;
+		try {
+			result = await exportFrame(sessionId, frameId);
+		} catch (cause) {
+			showGlobalToast(t("canvas.keepFailed"), cause instanceof Error ? cause.message : undefined, "error");
+			return;
+		}
+		const { data, error } = result;
 		if (error || !data) {
 			showGlobalToast(t("canvas.keepFailed"), apiErrorMessage(error), "error");
 			return;

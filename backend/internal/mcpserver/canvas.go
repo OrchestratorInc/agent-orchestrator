@@ -43,6 +43,9 @@ type CanvasFrameInput struct {
 
 const maxCanvasFramesPerCall = 20
 
+// maxCanvasFrameBytes mirrors the daemon's limit on one frame's page.
+const maxCanvasFrameBytes = 2 << 20
+
 func canvasSessionPath() (string, error) {
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if sessionID == "" {
@@ -113,6 +116,9 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) m
 		}
 		if len(missing) > 0 {
 			return mcpToolError(MissingImagesError(missing))
+		}
+		if len(inlined) > maxCanvasFrameBytes {
+			return mcpToolError(fmt.Errorf("frames[%d] is %d bytes with its local images inlined; a frame holds at most %d. Use smaller or compressed images", i, len(inlined), maxCanvasFrameBytes))
 		}
 		args.Frames[i].HTML = &inlined
 	}

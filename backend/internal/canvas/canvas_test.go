@@ -198,3 +198,39 @@ func TestPutRestoresPagesWhenTheManifestWriteFails(t *testing.T) {
 		t.Fatalf("canvas = %+v, %v", doc, err)
 	}
 }
+
+func TestPutRejectsAutoPlacementPastTheBoardEdge(t *testing.T) {
+	store := NewStore(t.TempDir())
+	edge := FrameInput{ID: "edge", Title: ptr("Edge"), X: ptr(MaxCoordinate), Y: ptr(0), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>e</p>")}
+	if _, _, err := store.Put(session, []FrameInput{edge}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Put(session, []FrameInput{newFrame("Next", 100, 100, "<p>n</p>")}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("auto-placed past the edge: %v", err)
+	}
+	// An explicit place on the board still works.
+	if _, _, err := store.Put(session, []FrameInput{{Title: ptr("Next"), X: ptr(0), Y: ptr(400), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>n</p>")}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFramePagesNeedAListedFrame(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{newFrame("A", 100, 100, "<p>a</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := store.Dir(session)
+	// A page a failed delete left behind.
+	if err := os.WriteFile(filepath.Join(dir, "frames", "gone.html"), []byte("<p>gone</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FrameHTML(session, "gone"); !errors.Is(err, ErrFrameNotFound) {
+		t.Fatalf("unlisted page readable: %v", err)
+	}
+	if listed, err := store.HasFrame(session, "gone"); listed || err != nil {
+		t.Fatalf("HasFrame(gone) = %v, %v", listed, err)
+	}
+	if listed, err := store.HasFrame(session, "a"); !listed || err != nil {
+		t.Fatalf("HasFrame(a) = %v, %v", listed, err)
+	}
+}

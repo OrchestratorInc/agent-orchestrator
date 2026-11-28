@@ -135,9 +135,34 @@ func (s *Store) read(id domain.SessionID) (Doc, error) {
 	return doc, nil
 }
 
+// HasFrame reports whether the canvas lists the frame. Only listed frames have
+// a readable page, so a page a failed delete left on disk is never served.
+func (s *Store) HasFrame(id domain.SessionID, frameID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasFrame(id, frameID)
+}
+
+func (s *Store) hasFrame(id domain.SessionID, frameID string) (bool, error) {
+	if !frameIDPattern.MatchString(frameID) {
+		return false, nil
+	}
+	doc, err := s.read(id)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(doc.Frames, func(f Frame) bool { return f.ID == frameID }), nil
+}
+
 // FrameHTML returns a frame's page as the agent wrote it.
 func (s *Store) FrameHTML(id domain.SessionID, frameID string) ([]byte, error) {
-	if !frameIDPattern.MatchString(frameID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	listed, err := s.hasFrame(id, frameID)
+	if err != nil {
+		return nil, err
+	}
+	if !listed {
 		return nil, ErrFrameNotFound
 	}
 	dir, err := s.Dir(id)
@@ -305,6 +330,10 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 	if in.Y != nil {
 		frame.Y = *in.Y
 	}
+	// Auto-placement can land past the edge of a crowded board.
+	if frame.X < -MaxCoordinate || frame.X > MaxCoordinate || frame.Y < -MaxCoordinate || frame.Y > MaxCoordinate {
+		return Frame{}, nil, fmt.Errorf("%w: the board is full to the right; give the frame x and y within ±%d", ErrInvalid, MaxCoordinate)
+	}
 	frame.Revision++
 	frame.UpdatedAt = now
 	if index >= 0 {
@@ -382,6 +411,8 @@ func (s *Store) Delete(id domain.SessionID, frameIDs []string) (Doc, error) {
 	if err := s.write(dir, doc); err != nil {
 		return Doc{}, err
 	}
+	// The manifest no longer lists these frames, so their pages are unreadable
+	// even if a removal fails; a later write with the same id replaces it.
 	for _, frameID := range frameIDs {
 		_ = os.Remove(filepath.Join(dir, "frames", frameID+".html"))
 	}
