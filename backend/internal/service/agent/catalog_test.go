@@ -866,6 +866,63 @@ func TestOpenCodeV2RevalidationKeepsCachedPickerPollingUntilCompletion(t *testin
 	}
 }
 
+func TestOpenCodeV2RefreshPollingRetainsResultWhenCacheWriteFails(t *testing.T) {
+	previousWait := modelCatalogFirstLoadWait
+	modelCatalogFirstLoadWait = 10 * time.Millisecond
+	t.Cleanup(func() { modelCatalogFirstLoadWait = previousWait })
+	for _, seeded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached=%t", seeded), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			cache := &fakeModelCache{}
+			discoverer := successfulModelDiscoverer()
+			svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode-v2", "OpenCode 2", nil)}, cache, discoverer)
+			svc.ctx = ctx
+			if seeded {
+				if _, err := svc.Models(ctx, "opencode-v2", "", true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cache.mu.Lock()
+			cache.putErr = errors.New("database unavailable")
+			cache.mu.Unlock()
+			discoverer.mu.Lock()
+			discoverer.delay = 100 * time.Millisecond
+			discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "model-two"}}
+			discoverer.mu.Unlock()
+			pending, err := svc.RefreshModels(ctx, "opencode-v2", "", false, seeded)
+			if err != nil || pending.RefreshState != "refreshing" {
+				t.Fatalf("refresh = (%#v, %v), want pending", pending, err)
+			}
+			if _, err := svc.coalesceModelLoad(ctx, "opencode-v2", "", modelLoadCached); err != nil {
+				t.Fatal(err)
+			}
+			poll, err := svc.ModelCatalog(ctx, "opencode-v2", "", false)
+			if err != nil || poll.RefreshState != "idle" || len(poll.Models) != 1 || poll.Models[0].ID != "model-two" || !strings.Contains(poll.Warning, "could not update the model cache") {
+				t.Fatalf("completed poll = (%#v, %v), want new models and cache warning", poll, err)
+			}
+			cancelled, stop := context.WithCancel(ctx)
+			stop()
+			if _, err := svc.ModelCatalog(cancelled, "opencode-v2", "", false); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled poll = %v, want context cancellation", err)
+			}
+			cache.mu.Lock()
+			cache.putErr = nil
+			cache.mu.Unlock()
+			discoverer.mu.Lock()
+			discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "model-three"}}
+			discoverer.mu.Unlock()
+			if _, err := svc.Models(ctx, "opencode-v2", "", true); err != nil {
+				t.Fatal(err)
+			}
+			poll, err = svc.ModelCatalog(ctx, "opencode-v2", "", false)
+			if err != nil || poll.RefreshState != "idle" || len(poll.Models) != 1 || poll.Models[0].ID != "model-three" || poll.Warning != "" {
+				t.Fatalf("recovered poll = (%#v, %v), want newest models without cache warning", poll, err)
+			}
+		})
+	}
+}
+
 func TestRefreshTimeoutPersistsFailureInsteadOfLeavingRefreshing(t *testing.T) {
 	previousTimeout := modelCatalogLoadTimeout
 	modelCatalogLoadTimeout = 10 * time.Millisecond

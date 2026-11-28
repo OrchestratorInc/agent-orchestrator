@@ -86,6 +86,8 @@ type Service struct {
 	modelCallMu        sync.Mutex
 	modelCalls         map[string]*modelCatalogCall
 	modelGeneration    map[string]int64
+	modelCacheMu       sync.Mutex
+	unsavedCatalogs    map[string]ports.CachedAgentModelCatalog
 	discoverySlots     chan struct{}
 
 	savedDefaultLaunchEnv func(ctx context.Context, harness domain.AgentHarness) (map[string]string, error)
@@ -1150,6 +1152,9 @@ func applyCustomModelEntryPolicy(catalog, policy ports.AgentModelCatalog) ports.
 
 func appendCacheWarning(current string) string {
 	const next = "Models loaded, but Orchestrator could not update the model cache."
+	if strings.Contains(current, next) {
+		return current
+	}
 	if current == "" {
 		return next
 	}
@@ -1173,6 +1178,21 @@ func (s *Service) cachedCatalog(ctx context.Context, agentID, projectID string) 
 		return decodedCatalog{}, false, nil
 	}
 	record, ok, err := s.cache.GetAgentModelCatalog(ctx, agentID, projectID)
+	if agentID == string(domain.HarnessOpenCodeV2) {
+		if ctx.Err() != nil {
+			return decodedCatalog{}, false, ctx.Err()
+		}
+		key := agentID + "\x00" + projectID
+		s.modelCacheMu.Lock()
+		if unsaved, found := s.unsavedCatalogs[key]; found {
+			if err != nil || !ok || unsaved.Generation >= record.Generation {
+				record, ok, err = unsaved, true, nil
+			} else {
+				delete(s.unsavedCatalogs, key)
+			}
+		}
+		s.modelCacheMu.Unlock()
+	}
 	if err != nil || !ok {
 		return decodedCatalog{}, ok, err
 	}
@@ -1214,7 +1234,7 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 		return fmt.Errorf("encode model catalog for %s: %w", catalog.AgentID, err)
 	}
 	metadata, _ := json.Marshal(catalog.Metadata)
-	return s.cache.UpsertAgentModelCatalog(ctx, ports.CachedAgentModelCatalog{
+	record := ports.CachedAgentModelCatalog{
 		AgentID:          catalog.AgentID,
 		ProjectID:        projectID,
 		BinaryVersion:    catalog.BinaryVersion,
@@ -1229,7 +1249,30 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 		RetryCount:       retryCount,
 		RetryAt:          catalogRetryTime(catalog.RetryAt),
 		Generation:       generation,
-	})
+	}
+	err = s.cache.UpsertAgentModelCatalog(ctx, record)
+	if catalog.AgentID == string(domain.HarnessOpenCodeV2) {
+		// Refresh requests return before migration finishes. Polling must still
+		// receive its result if the final cache write fails, rather than the old
+		// idle catalog or a permanent refreshing state. Keep all retry metadata.
+		key := catalog.AgentID + "\x00" + projectID
+		s.modelCacheMu.Lock()
+		defer s.modelCacheMu.Unlock()
+		if previous, ok := s.unsavedCatalogs[key]; !ok || previous.Generation <= generation {
+			if err == nil {
+				delete(s.unsavedCatalogs, key)
+			} else {
+				catalog.Warning = appendCacheWarning(catalog.Warning)
+				data, _ = json.Marshal(catalog) // This catalog was successfully encoded above.
+				record.CatalogJSON = string(data)
+				if s.unsavedCatalogs == nil {
+					s.unsavedCatalogs = make(map[string]ports.CachedAgentModelCatalog)
+				}
+				s.unsavedCatalogs[key] = record
+			}
+		}
+	}
+	return err
 }
 
 func catalogMetadata(request ports.AgentModelDiscoveryRequest) map[string]string {
