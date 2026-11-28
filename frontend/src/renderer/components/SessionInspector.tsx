@@ -672,7 +672,7 @@ export const SessionInspector = memo(function SessionInspector({
 				browserPoppedOut={browserPoppedOut}
 				canvasView={
 					session && canvasAvailable ? (
-						<SessionCanvasView canvas={canvas} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
+						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
 					) : undefined
 				}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}

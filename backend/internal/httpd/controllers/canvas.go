@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"io/fs"
 	"net/http"
@@ -32,6 +33,8 @@ const (
 	canvasFramePath       = "/api/v1/sessions/{sessionId}/canvas/frames/{frameId}"
 	canvasFrameSourcePath = "/api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source"
 	canvasExportPath      = "/api/v1/sessions/{sessionId}/canvas/export"
+	canvasCommentsPath    = "/api/v1/sessions/{sessionId}/canvas/comments"
+	canvasResolvePath     = "/api/v1/sessions/{sessionId}/canvas/comments/resolve"
 	canvasEventsPath      = "/api/v1/sessions/{sessionId}/canvas/events"
 
 	// maxCanvasExportNames bounds the "Name (n).html" names an export tries.
@@ -45,6 +48,8 @@ func (c *SessionsController) registerCanvasRoutes(r chi.Router) {
 	r.Get("/sessions/{sessionId}/canvas/frames/{frameId}", c.canvasFrame)
 	r.Get("/sessions/{sessionId}/canvas/frames/{frameId}/source", c.canvasFrameSource)
 	r.Post("/sessions/{sessionId}/canvas/export", c.exportCanvasFrames)
+	r.Post("/sessions/{sessionId}/canvas/comments", c.addCanvasComment)
+	r.Post("/sessions/{sessionId}/canvas/comments/resolve", c.resolveCanvasComments)
 }
 
 // canvasSession checks the session exists before its canvas is touched, so a
@@ -68,6 +73,8 @@ func writeCanvasError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_CANVAS", strings.TrimPrefix(err.Error(), canvas.ErrInvalid.Error()+": "), nil))
 	case errors.Is(err, canvas.ErrFrameNotFound):
 		envelope.WriteError(w, r, apierr.NotFound("CANVAS_FRAME_NOT_FOUND", err.Error()))
+	case errors.Is(err, canvas.ErrCommentNotFound):
+		envelope.WriteError(w, r, apierr.NotFound("CANVAS_COMMENT_NOT_FOUND", err.Error()))
 	default:
 		envelope.WriteError(w, r, err)
 	}
@@ -78,7 +85,57 @@ func canvasResponse(doc canvas.Doc) CanvasResponse {
 	for _, f := range doc.Frames {
 		frames = append(frames, CanvasFrame{ID: f.ID, Title: f.Title, X: f.X, Y: f.Y, Width: f.Width, Height: f.Height, Revision: f.Revision, UpdatedAt: f.UpdatedAt})
 	}
-	return CanvasResponse{Revision: doc.Revision, Frames: frames}
+	comments := make([]CanvasComment, 0, len(doc.Comments))
+	for _, c := range doc.Comments {
+		comments = append(comments, canvasComment(c))
+	}
+	return CanvasResponse{Revision: doc.Revision, Frames: frames, Comments: comments}
+}
+
+func canvasComment(c canvas.Comment) CanvasComment {
+	out := CanvasComment{ID: c.ID, FrameID: c.FrameID, X: c.X, Y: c.Y, Text: c.Text, CreatedAt: c.CreatedAt}
+	if c.Element != nil {
+		out.Element = &CanvasElementRef{Selector: c.Element.Selector, Tag: c.Element.Tag, Text: c.Element.Text}
+	}
+	return out
+}
+
+func (c *SessionsController) addCanvasComment(w http.ResponseWriter, r *http.Request) {
+	if _, ok := c.canvasSession(w, r, http.MethodPost, canvasCommentsPath); !ok {
+		return
+	}
+	var in AddCanvasCommentRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	input := canvas.CommentInput{FrameID: in.FrameID, X: in.X, Y: in.Y, Text: in.Text}
+	if in.Element != nil {
+		input.Element = &canvas.ElementRef{Selector: in.Element.Selector, Tag: in.Element.Tag, Text: in.Element.Text}
+	}
+	doc, comment, err := c.Canvas.AddComment(sessionID(r), input)
+	if err != nil {
+		writeCanvasError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, AddCanvasCommentResponse{Canvas: canvasResponse(doc), Comment: canvasComment(comment)})
+}
+
+func (c *SessionsController) resolveCanvasComments(w http.ResponseWriter, r *http.Request) {
+	if _, ok := c.canvasSession(w, r, http.MethodPost, canvasResolvePath); !ok {
+		return
+	}
+	var in ResolveCanvasCommentsRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	doc, err := c.Canvas.ResolveComments(sessionID(r), in.IDs)
+	if err != nil {
+		writeCanvasError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, canvasResponse(doc))
 }
 
 func (c *SessionsController) getCanvas(w http.ResponseWriter, r *http.Request) {
@@ -131,22 +188,63 @@ func (c *SessionsController) deleteCanvasFrames(w http.ResponseWriter, r *http.R
 	envelope.WriteJSON(w, http.StatusOK, canvasResponse(doc))
 }
 
+// canvasPickScript lets the canvas ask a frame's page what is at a point, so
+// the user can pick an element to comment on. The page answers only its
+// parent, with the element's box (in the frame's own pixels), a selector,
+// its tag and its text.
+const canvasPickScript = `<script>(function () {
+  function selector(el) {
+    var parts = [];
+    while (el && el.nodeType === 1 && el !== document.body && el !== document.documentElement && parts.length < 6) {
+      var part = el.tagName.toLowerCase();
+      if (el.id) { parts.unshift(part + "#" + CSS.escape(el.id)); break; }
+      var cls = (el.getAttribute("class") || "").trim().split(/\s+/).filter(Boolean)[0];
+      if (cls) part += "." + CSS.escape(cls);
+      var parent = el.parentElement;
+      if (parent) {
+        var same = Array.prototype.filter.call(parent.children, function (c) { return c.tagName === el.tagName; });
+        if (same.length > 1) part += ":nth-of-type(" + (same.indexOf(el) + 1) + ")";
+      }
+      parts.unshift(part);
+      el = parent;
+    }
+    return parts.join(" > ") || "body";
+  }
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.type !== "ao-canvas:probe" || event.source !== window.parent) return;
+    var el = document.elementFromPoint(data.x, data.y);
+    var out = { type: "ao-canvas:element", id: data.id };
+    if (el && el !== document.documentElement && el !== document.body) {
+      var box = el.getBoundingClientRect();
+      out.rect = { x: box.left, y: box.top, width: box.width, height: box.height };
+      out.selector = selector(el);
+      out.tag = el.tagName.toLowerCase();
+      out.text = (el.innerText || el.getAttribute("aria-label") || el.getAttribute("alt") || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    }
+    window.parent.postMessage(out, "*");
+  });
+})();</script>`
+
 // canvasFrame serves a frame's page in the render sandbox, with the theme
-// bootstrap, the way an HTML artifact is served.
+// bootstrap, the way an HTML artifact is served, plus the pick script.
 func (c *SessionsController) canvasFrame(w http.ResponseWriter, r *http.Request) {
 	if _, ok := c.canvasSession(w, r, http.MethodGet, canvasFramePath); !ok {
 		return
 	}
-	rel, ok := canvas.FramePath(chi.URLParam(r, "frameId"))
-	dir, err := c.Canvas.Dir(sessionID(r))
-	if ok && err == nil {
-		ok, err = c.Canvas.HasFrame(sessionID(r), chi.URLParam(r, "frameId"))
-	}
-	if !ok || err != nil {
+	html, err := c.Canvas.FrameHTML(sessionID(r), chi.URLParam(r, "frameId"))
+	if err != nil {
 		writeArtifactFileNotFound(w, r)
 		return
 	}
-	serveArtifactFile(w, r, renderContentSecurityPolicy, dir, rel)
+	sum := fnv.New64a()
+	_, _ = sum.Write(html)
+	tag := fmt.Sprintf("%s-canvas1-%d-%x", renderpage.Version, len(html), sum.Sum64())
+	if notModified(w, r, renderContentSecurityPolicy, pageTag(r, tag)) {
+		return
+	}
+	page := append(append([]byte{}, html...), canvasPickScript...)
+	serveSandboxedPage(w, r, renderContentSecurityPolicy, page, tag)
 }
 
 func (c *SessionsController) canvasFrameSource(w http.ResponseWriter, r *http.Request) {

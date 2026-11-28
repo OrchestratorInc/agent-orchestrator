@@ -26,8 +26,23 @@ type CanvasFrame struct {
 
 // Canvas mirrors the daemon's canvas.
 type Canvas struct {
-	Revision int           `json:"revision"`
-	Frames   []CanvasFrame `json:"frames"`
+	Revision int             `json:"revision"`
+	Frames   []CanvasFrame   `json:"frames"`
+	Comments []CanvasComment `json:"comments,omitempty"`
+}
+
+// CanvasComment mirrors a comment the user pinned on a frame.
+type CanvasComment struct {
+	ID      string `json:"id"`
+	FrameID string `json:"frameId"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	Element *struct {
+		Selector string `json:"selector"`
+		Tag      string `json:"tag"`
+		Text     string `json:"text,omitempty"`
+	} `json:"element,omitempty"`
+	Text string `json:"text"`
 }
 
 // CanvasFrameInput mirrors one frame of the daemon's put request.
@@ -231,6 +246,31 @@ func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) 
 	}}
 }
 
+func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMessage) map[string]any {
+	base, err := canvasSessionPath()
+	if err != nil {
+		return mcpToolError(err)
+	}
+	var args struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeArgs(raw, &args); err != nil {
+		return mcpToolError(err)
+	}
+	if len(args.IDs) == 0 {
+		return mcpToolError(errors.New("ids must list at least one comment"))
+	}
+	var doc Canvas
+	if err := s.daemon.PostJSON(ctx, base+"/comments/resolve", map[string]any{"ids": args.IDs}, &doc); err != nil {
+		return mcpToolError(err)
+	}
+	text, err := mcpJSON(doc)
+	if err != nil {
+		return mcpToolError(err)
+	}
+	return map[string]any{"content": []any{text}}
+}
+
 func (s *server) callCanvasExport(ctx context.Context, raw json.RawMessage) map[string]any {
 	base, err := canvasSessionPath()
 	if err != nil {
@@ -266,7 +306,9 @@ const canvasGuide = `The design canvas is an infinite board in the Canvas tab be
 	`give it a real size (390x844 for a phone, 1440x900 for a desktop screen, 1280x720 for a slide) and design the page to fill it. ` +
 	`The frame clips what does not fit, so set html and body to the frame's size and give the page its own background. ` +
 	`Lay frames out deliberately: variants of one screen side by side in a row, steps of a flow left to right, separate ideas on separate rows, with gaps of about 80 px. ` +
-	`Coordinates are CSS pixels; x grows right and y grows down. A new frame without x and y goes to the right of the others.`
+	`Coordinates are CSS pixels; x grows right and y grows down. A new frame without x and y goes to the right of the others. ` +
+	`The user can pin comments on frames, each at a point on the page and often on one element (a CSS selector, its tag and text). ` +
+	`canvas_read lists the open ones; when you have dealt with a comment, resolve it with canvas_resolve_comments.`
 
 var canvasFrameItemSchema = map[string]any{
 	"type": "object",
@@ -291,7 +333,7 @@ var canvasTools = []map[string]any{
 	{
 		"name":        "canvas_read",
 		"title":       "Read the canvas",
-		"description": "Lists the frames on the design canvas with their ids, titles, places and sizes. " + canvasGuide,
+		"description": "Lists the frames on the design canvas with their ids, titles, places and sizes, and the comments the user pinned on them. " + canvasGuide,
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 		"annotations": map[string]any{
 			"title": "Read the canvas", "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false,
@@ -344,6 +386,21 @@ var canvasTools = []map[string]any{
 		},
 	},
 	{
+		"name":        "canvas_resolve_comments",
+		"title":       "Resolve canvas comments",
+		"description": "Resolves comments the user pinned on the design canvas, by id, once you have acted on them. Resolved comments disappear from the canvas.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"ids": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"}},
+			},
+			"required": []string{"ids"},
+		},
+		"annotations": map[string]any{
+			"title": "Resolve canvas comments", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false,
+		},
+	},
+	{
 		"name":  "canvas_export",
 		"title": "Keep frames as artifacts",
 		"description": "Keeps frames as session artifacts, one HTML file per frame named after its title, and lists them in the user's Artifacts tab. " +
@@ -372,6 +429,8 @@ func (s *server) callCanvasTool(ctx context.Context, name string, raw json.RawMe
 		return s.callCanvasDeleteFrames(ctx, raw), true
 	case "canvas_screenshot":
 		return s.callCanvasScreenshot(ctx, raw), true
+	case "canvas_resolve_comments":
+		return s.callCanvasResolveComments(ctx, raw), true
 	case "canvas_export":
 		return s.callCanvasExport(ctx, raw), true
 	}

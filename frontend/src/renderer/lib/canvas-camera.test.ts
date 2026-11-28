@@ -29,13 +29,17 @@ describe("cycleFrame", () => {
 });
 
 describe("canvasKeyAction", () => {
-	it("maps Tab, the menu keys and the Figma zoom chords", () => {
+	it("maps Tab, C, the menu keys and the Figma zoom chords", () => {
 		expect(canvasKeyAction(key("Tab"), false, false)).toEqual({ kind: "cycle", direction: 1 });
 		expect(canvasKeyAction(key("Tab", { shiftKey: true }), false, true)).toEqual({ kind: "cycle", direction: -1 });
 		expect(canvasKeyAction(key("F10", { shiftKey: true }), false, true)).toEqual({ kind: "menu" });
 		expect(canvasKeyAction(key("ContextMenu"), false, false)).toBeUndefined();
 		expect(canvasKeyAction(key("!", { code: "Digit1", shiftKey: true }), false, false)).toEqual({ kind: "fit" });
-		expect(canvasKeyAction(key("Escape"), true, true)).toEqual({ kind: "exitInteract" });
+		expect(canvasKeyAction(key("c"), false, false)).toEqual({ kind: "comment" });
+		expect(canvasKeyAction(key("c", { metaKey: true }), false, false)).toBeUndefined();
+		expect(canvasKeyAction(key("Escape"), true, true)).toEqual({ kind: "exitComment" });
+		expect(canvasKeyAction(key("Escape"), false, true)).toEqual({ kind: "deselect" });
+		expect(canvasKeyAction(key("Enter"), false, true)).toBeUndefined();
 	});
 });
 

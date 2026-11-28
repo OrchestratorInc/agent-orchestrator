@@ -3438,6 +3438,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/canvas/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pin a comment on a frame of a session's design canvas */
+        post: operations["addSessionCanvasComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/canvas/comments/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve comments on a session's design canvas, removing them */
+        post: operations["resolveSessionCanvasComments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/canvas/events": {
         parameters: {
             query?: never;
@@ -6101,6 +6135,18 @@ export interface components {
         ActivateConversationBranchResponse: {
             activeBranchId: string;
         };
+        AddCanvasCommentRequest: {
+            element?: components["schemas"]["CanvasElementRef"];
+            frameId: string;
+            /** @description The comment, 1-4000 characters. */
+            text: string;
+            x: number;
+            y: number;
+        };
+        AddCanvasCommentResponse: {
+            canvas: components["schemas"]["CanvasResponse"];
+            comment: components["schemas"]["CanvasComment"];
+        };
         AddPRToStackRequest: {
             prUrl: string;
         };
@@ -6921,6 +6967,24 @@ export interface components {
             ok: boolean;
             sessionId: string;
         };
+        CanvasComment: {
+            /** Format: date-time */
+            createdAt: string;
+            element?: components["schemas"]["CanvasElementRef"];
+            frameId: string;
+            id: string;
+            text: string;
+            /** @description Where on the frame's page, in CSS pixels from its top-left. */
+            x: number;
+            y: number;
+        };
+        CanvasElementRef: {
+            /** @description A CSS selector for the element within the frame's page. */
+            selector: string;
+            tag: string;
+            /** @description The element's visible text, shortened. */
+            text?: string;
+        };
         CanvasFrame: {
             height: number;
             id: string;
@@ -6953,6 +7017,8 @@ export interface components {
             html: string;
         };
         CanvasResponse: {
+            /** @description Open comments the user pinned on frames, oldest first. */
+            comments: components["schemas"]["CanvasComment"][];
             frames: components["schemas"]["CanvasFrame"][];
             /** @description Counts every change to the canvas. */
             revision: number;
@@ -9534,6 +9600,9 @@ export interface components {
             repeatCount: number;
             sessionId: string;
             state?: string;
+        };
+        ResolveCanvasCommentsRequest: {
+            ids: string[];
         };
         ResolveCommentsResponse: {
             ok: boolean;
@@ -23409,6 +23478,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CanvasResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    addSessionCanvasComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddCanvasCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddCanvasCommentResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    resolveSessionCanvasComments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveCanvasCommentsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */

@@ -234,3 +234,41 @@ func TestFramePagesNeedAListedFrame(t *testing.T) {
 		t.Fatalf("HasFrame(a) = %v, %v", listed, err)
 	}
 }
+
+func TestCommentsPinToFramesAndResolve(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{newFrame("Home", 390, 844, "<p>home</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.AddComment(session, CommentInput{FrameID: "nope", Text: "hi"}); !errors.Is(err, ErrFrameNotFound) {
+		t.Fatalf("comment on a missing frame = %v", err)
+	}
+	if _, _, err := store.AddComment(session, CommentInput{FrameID: "home", Text: "  "}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty comment = %v", err)
+	}
+	_, first, err := store.AddComment(session, CommentInput{
+		FrameID: "home", X: 5000, Y: -3, Text: " Bigger button ",
+		Element: &ElementRef{Selector: "main > button", Tag: "BUTTON", Text: "Sign in"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.X != 390 || first.Y != 0 || first.Text != "Bigger button" || first.Element == nil || first.Element.Tag != "button" {
+		t.Fatalf("comment = %+v", first)
+	}
+	doc, err := store.ResolveComments(session, []string{first.ID})
+	if err != nil || len(doc.Comments) != 0 {
+		t.Fatalf("resolve = %+v, %v", doc.Comments, err)
+	}
+	_, second, err := store.AddComment(session, CommentInput{FrameID: "home", Text: "again"})
+	if err != nil || second.ID == first.ID {
+		t.Fatalf("second comment = %+v, %v (first was %s)", second, err, first.ID)
+	}
+	if _, err := store.ResolveComments(session, []string{first.ID}); !errors.Is(err, ErrCommentNotFound) {
+		t.Fatalf("resolving a resolved comment = %v", err)
+	}
+	doc, err = store.Delete(session, []string{"home"})
+	if err != nil || len(doc.Comments) != 0 {
+		t.Fatalf("deleting the frame kept its comments: %+v, %v", doc.Comments, err)
+	}
+}

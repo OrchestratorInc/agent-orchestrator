@@ -5504,8 +5504,48 @@ type CanvasFrame struct {
 
 // CanvasResponse is a session's design canvas.
 type CanvasResponse struct {
-	Revision int           `json:"revision" description:"Counts every change to the canvas."`
-	Frames   []CanvasFrame `json:"frames"`
+	Revision int             `json:"revision" description:"Counts every change to the canvas."`
+	Frames   []CanvasFrame   `json:"frames"`
+	Comments []CanvasComment `json:"comments" description:"Open comments the user pinned on frames, oldest first."`
+}
+
+// CanvasElementRef names the element inside a frame's page a comment is
+// about, as the page reported it when the user picked it.
+type CanvasElementRef struct {
+	Selector string `json:"selector" description:"A CSS selector for the element within the frame's page."`
+	Tag      string `json:"tag"`
+	Text     string `json:"text,omitempty" description:"The element's visible text, shortened."`
+}
+
+// CanvasComment is a note the user pinned on a frame.
+type CanvasComment struct {
+	ID        string            `json:"id"`
+	FrameID   string            `json:"frameId"`
+	X         int               `json:"x" description:"Where on the frame's page, in CSS pixels from its top-left."`
+	Y         int               `json:"y"`
+	Element   *CanvasElementRef `json:"element,omitempty"`
+	Text      string            `json:"text"`
+	CreatedAt time.Time         `json:"createdAt"`
+}
+
+// AddCanvasCommentRequest pins a comment on a frame.
+type AddCanvasCommentRequest struct {
+	FrameID string            `json:"frameId"`
+	X       int               `json:"x"`
+	Y       int               `json:"y"`
+	Element *CanvasElementRef `json:"element,omitempty"`
+	Text    string            `json:"text" description:"The comment, 1-4000 characters."`
+}
+
+// AddCanvasCommentResponse is the canvas after the change and the new comment.
+type AddCanvasCommentResponse struct {
+	Canvas  CanvasResponse `json:"canvas"`
+	Comment CanvasComment  `json:"comment"`
+}
+
+// ResolveCanvasCommentsRequest removes comments that have been dealt with.
+type ResolveCanvasCommentsRequest struct {
+	IDs []string `json:"ids"`
 }
 
 // CanvasFrameInput creates or updates one frame. Omitted fields keep the
