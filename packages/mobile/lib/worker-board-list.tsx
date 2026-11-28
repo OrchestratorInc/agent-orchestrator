@@ -18,6 +18,7 @@ import {
 } from "./agentsView";
 import type { DashboardSession } from "./api";
 import { AppSymbol } from "./AppSymbol";
+import { setSectionFolded, useFoldedSections } from "./boardSectionsStore";
 import type { AppSymbolProps } from "./AppSymbol.types";
 import { ArchivedWorkerRow } from "./archived-worker-row";
 import { useArchivedSessions, type ArchiveSource } from "./archive/useArchivedSessions";
@@ -211,8 +212,9 @@ function WorkerBoard({
 	// long-running project it is most of the sessions.
 	const [archiveOpen, setArchiveOpen] = useState(initialArchiveOpen);
 	// Folded groups, by zone: Pinned is the one live group that folds; Archive
-	// has its own disclosure row below them.
-	const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+	// has its own disclosure row below them. The phone's choice, kept across
+	// launches and shared by every board (see boardSectionsStore).
+	const collapsedSections = useFoldedSections();
 	// Minute-granular, so a memoised row still updates its relative timestamp even
 	// when nothing about the session itself has changed.
 	const nowBucket = Math.floor(Date.now() / 60_000);
@@ -279,7 +281,6 @@ function WorkerBoard({
 		setShownIdentity(identityKey);
 		setSnapshot(snapshotOrder(freshLive, hostedSessionKey));
 		setArchiveOpen(initialArchiveOpen);
-		setCollapsedSections({});
 		setRenamingWorkerId(undefined);
 		setActiveSwipeId(undefined);
 	}
@@ -451,8 +452,8 @@ function WorkerBoard({
 	// Disclosure and plain presses stay silent; haptics mark an outcome (a pin, a
 	// recovery, a restore) or a destructive confirmation.
 	const toggleSection = useCallback((zone: string) => {
-		setCollapsedSections((current) => ({ ...current, [zone]: !current[zone] }));
-	}, []);
+		setSectionFolded(zone, !collapsedSections[zone]);
+	}, [collapsedSections]);
 
 	// The swipeable's callbacks reach JS after the UI thread has already begun
 	// opening the next rail. Close the previous row synchronously so two action
@@ -471,7 +472,7 @@ function WorkerBoard({
 	const updateWorkerPin = useCallback(async (session: DashboardSession, pinned: boolean) => {
 		// A worker pinned into a folded Pinned would vanish from the board, so
 		// pinning opens it. Unpinning leaves the fold alone.
-		if (pinned) setCollapsedSections((current) => (current.pinned ? { ...current, pinned: false } : current));
+		if (pinned) setSectionFolded("pinned", false);
 		try {
 			await setWorkerPinned(session.id, pinned, sessionHostId(session));
 			haptics.success();

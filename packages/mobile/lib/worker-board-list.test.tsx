@@ -7,6 +7,7 @@ const fixtures = vi.hoisted(() => ({
 	platform: "ios",
 	scrollToOffset: vi.fn(),
 	theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
+	storage: new Map<string, string>(),
 }));
 
 vi.mock("expo-router", async () => {
@@ -45,6 +46,10 @@ vi.mock("react-native-reanimated", async () => {
 	return { LayoutAnimationConfig: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children) };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getItem: async (key: string) => fixtures.storage.get(key) ?? null,
+	setItem: async (key: string, value: string) => { fixtures.storage.set(key, value); },
+} }));
 vi.mock("./store", () => ({ useApp: () => ({
 	projects: [], allProjects: [], currentHostId: "mac", connection: "open", hostStates: [],
 	kill: vi.fn(), renameWorker: vi.fn(), setWorkerPinned: vi.fn(), restore: vi.fn(), resumeAgent: vi.fn(),
@@ -66,6 +71,7 @@ vi.mock("./pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: u
 vi.mock("./refreshControlColors", () => ({ refreshControlColors: () => ({}) }));
 
 import { updatesPillTop, WorkerBoardList } from "./worker-board-list";
+import { setSectionFolded } from "./boardSectionsStore";
 
 let renderer: ReactTestRenderer;
 
@@ -103,7 +109,13 @@ beforeEach(() => {
 	fixtures.scrollToOffset.mockClear();
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
-afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
+afterEach(() => {
+	act(() => renderer?.unmount());
+	// The folds are the phone's, kept for the life of the app: each case starts open.
+	setSectionFolded("pinned", false);
+	fixtures.storage.clear();
+	vi.unstubAllGlobals();
+});
 
 describe("updatesPillTop", () => {
 	it("keeps the pill below whichever is lower: the header's bottom or the bar", () => {
@@ -242,6 +254,27 @@ describe("WorkerBoardList's Pinned section", () => {
 		expect(header("Pinned")!.props.open).toBe(false);
 		await act(async () => { await rowFor("older")!.props.onSetPinned(true); });
 		expect(header("Pinned")!.props.open).toBe(true);
+	});
+
+	it("stays folded when the board is rebuilt, as after a relaunch", async () => {
+		act(() => { renderer = create(board([pinA, older])); });
+		act(() => header("Pinned")!.props.onToggle());
+		act(() => renderer.unmount());
+		act(() => { renderer = create(board([pinA, older])); });
+		expect(header("Pinned")!.props.open).toBe(false);
+		expect(shownOrder()).toEqual(["older"]);
+		await act(async () => { await Promise.resolve(); });
+		expect(fixtures.storage.get("ao.boardSections")).toBe(JSON.stringify(["pinned"]));
+	});
+
+	// One choice for the phone, like desktop's sidebar sections: a project's page
+	// folds Pinned the same way the Workers tab does.
+	it("stays folded when the board moves to another set of workers", () => {
+		act(() => { renderer = create(board([pinA, older], { identityKey: "all" })); });
+		act(() => header("Pinned")!.props.onToggle());
+		act(() => { renderer.update(board([pinB, newer], { identityKey: "project-2" })); });
+		expect(header("Pinned")!.props.open).toBe(false);
+		expect(shownOrder()).toEqual(["newer"]);
 	});
 
 	it("stays folded when a worker is unpinned", async () => {

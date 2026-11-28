@@ -31,6 +31,7 @@ import { appFonts } from "../lib/appFonts";
 import { symbolFonts } from "../lib/symbolFonts";
 import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
 import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
+import { loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
 
 // Sheet routes, and how tall each is allowed to be.
@@ -108,12 +109,14 @@ export default function RootLayout() {
 	const fontsSettled = fontsReady || fontError != null;
 	// The stored theme is read under the splash too, for the same reason as the
 	// fonts: the first frame should already be the user's palette, not the default
-	// one swapped out a tick later. The read never rejects (each half falls back
-	// to its default), so it cannot hold the splash forever.
+	// one swapped out a tick later. The board's folded sections come in with it,
+	// so a folded Pinned is not drawn open and then snapped shut. Neither read
+	// rejects (each falls back to its default), so they cannot hold the splash
+	// forever.
 	const [themeSettings, setThemeSettings] = useState<ThemeSettings | null>(null);
 	useEffect(() => {
 		let active = true;
-		void loadThemeSettings().then((settings) => {
+		void Promise.all([loadThemeSettings(), loadBoardSections()]).then(([settings]) => {
 			if (active) setThemeSettings(settings);
 		});
 		return () => {
