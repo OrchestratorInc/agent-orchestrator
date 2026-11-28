@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -163,4 +164,37 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestPutRestoresPagesWhenTheManifestWriteFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a read-only directory the test user cannot write")
+	}
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{{ID: "a", Title: ptr("A"), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>old</p>")}}); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := store.Dir(session)
+	// Pages can still be written under frames/, but the manifest cannot be replaced.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	_, _, err := store.Put(session, []FrameInput{
+		{ID: "a", HTML: ptr("<p>new</p>")},
+		{ID: "b", Title: ptr("B"), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>b</p>")},
+	})
+	if err == nil {
+		t.Fatal("put succeeded with a read-only canvas folder")
+	}
+	if html, err := store.FrameHTML(session, "a"); err != nil || string(html) != "<p>old</p>" {
+		t.Fatalf("frame a = %q, %v; want the page from before the failed put", html, err)
+	}
+	if _, err := store.FrameHTML(session, "b"); !errors.Is(err, ErrFrameNotFound) {
+		t.Fatalf("frame b page left behind: %v", err)
+	}
+	if doc, err := store.Read(session); err != nil || doc.Revision != 1 || len(doc.Frames) != 1 {
+		t.Fatalf("canvas = %+v, %v", doc, err)
+	}
 }

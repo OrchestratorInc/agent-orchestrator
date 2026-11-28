@@ -194,17 +194,46 @@ func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, er
 	if err := os.MkdirAll(filepath.Join(dir, "frames"), 0o700); err != nil {
 		return Doc{}, nil, fmt.Errorf("create canvas: %w", err)
 	}
+	// Pages and the manifest change together: if any write fails, the pages
+	// already replaced go back to what they were, so the canvas still matches
+	// its manifest.
+	var written []pageBackup
+	rollback := func() {
+		for _, page := range slices.Backward(written) {
+			if page.existed {
+				_ = writeFile(page.path, page.data)
+			} else {
+				_ = os.Remove(page.path)
+			}
+		}
+	}
 	for frameID, html := range pages {
-		if err := writeFile(filepath.Join(dir, "frames", frameID+".html"), []byte(html)); err != nil {
+		path := filepath.Join(dir, "frames", frameID+".html")
+		old, readErr := os.ReadFile(path)
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			rollback()
+			return Doc{}, nil, fmt.Errorf("write frame %s: %w", frameID, readErr)
+		}
+		if err := writeFile(path, []byte(html)); err != nil {
+			rollback()
 			return Doc{}, nil, fmt.Errorf("write frame %s: %w", frameID, err)
 		}
+		written = append(written, pageBackup{path: path, data: old, existed: readErr == nil})
 	}
 	doc.Revision++
 	if err := s.write(dir, doc); err != nil {
+		rollback()
 		return Doc{}, nil, err
 	}
 	s.notify(id)
 	return doc, ids, nil
+}
+
+// pageBackup is a frame page as it was before Put replaced it.
+type pageBackup struct {
+	path    string
+	data    []byte
+	existed bool
 }
 
 // apply validates one input and folds it into doc. It returns the frame as it
