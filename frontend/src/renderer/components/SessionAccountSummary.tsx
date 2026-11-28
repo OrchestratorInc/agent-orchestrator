@@ -37,15 +37,19 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	const moving = interfaceTransitionIsActive(accountMove);
 	const settledPhase = accountMove && !moving ? accountMove.phase : undefined;
 
-	// The move whose settled binding has been read again. Kept by id rather than by comparing the move's
-	// time with the read's: the move's time is the daemon's clock, and a remote host's can run ahead.
-	const [readMoveId, setReadMoveId] = useState<string>();
+	// Per session, the move whose settled binding has been read again. Kept by id rather than by
+	// comparing the move's time with the read's: the move's time is the daemon's clock, and a remote
+	// host's can run ahead. Keyed by session because the inspector keeps this hook across a session
+	// switch, so a late reread of the previous session must not mark the current one's move.
+	const [readMoves, setReadMoves] = useState<Readonly<Record<string, string>>>({});
 	// The binding commits at the end of the move; reread it once the move settles.
 	useEffect(() => {
 		if (!settledPhase || !accountMove) return;
 		const moveId = accountMove.id;
+		const sessionId = session.id;
 		// A failed reread still ends the wait, so the chip never stays on the target for good.
-		void Promise.resolve(actions.refreshSession(session.id)).finally(() => setReadMoveId(moveId));
+		void Promise.resolve(actions.refreshSession(sessionId)).finally(() =>
+			setReadMoves((read) => (read[sessionId] === moveId ? read : { ...read, [sessionId]: moveId })));
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [settledPhase, accountMove?.id, session.id]);
 
@@ -54,7 +58,7 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	// left the composer's chip on the old account until something else reread it. A failed move falls
 	// back to the binding.
 	const savedId = provider ? current.data?.[provider] : undefined;
-	const completedMoveUnread = settledPhase === "completed" && readMoveId !== accountMove?.id;
+	const completedMoveUnread = settledPhase === "completed" && readMoves[session.id] !== accountMove?.id;
 	const currentId = (moving || completedMoveUnread) && accountMove?.targetAccountId ? accountMove.targetAccountId : savedId;
 	const providerAccounts = useMemo(() => provider ? (accounts.data ?? []).filter((account) => account.provider === provider) : [], [accounts.data, provider]);
 	const options = useMemo(() => oneRowPerLogin(providerAccounts, currentId), [currentId, providerAccounts]);
