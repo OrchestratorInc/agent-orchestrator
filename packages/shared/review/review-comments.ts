@@ -109,6 +109,22 @@ export function prConversationComments<P extends ReviewPRFacts>(pr: P): NonNulla
 		&& (!comment.isBot || reviewers.has(loginKey(comment.author)))) as NonNullable<P["conversation"]>;
 }
 
+/**
+ * The logins (as loginKey writes them) that started a review thread still
+ * unresolved on the PR: from its threads once they are read, from the
+ * summary's unresolved comment links before then, as the inline rows are.
+ */
+function botsWithUnresolvedThreads(pr: ReviewPRFacts): Set<string> {
+	if (pr.threads) {
+		return new Set(pr.threads
+			.filter((thread) => !thread.resolved && thread.comments[0])
+			.map((thread) => loginKey(thread.comments[0]!.author)));
+	}
+	return new Set((pr.review?.unresolvedBy ?? [])
+		.filter((reviewer) => reviewer.links.length > 0)
+		.map((reviewer) => loginKey(reviewer.reviewerId)));
+}
+
 export type ReviewVerdict = "approved" | "changes_requested" | "commented";
 
 export type ReviewReply = { id: string; author: string; isBot: boolean; body: string; createdAt?: string };
@@ -140,7 +156,10 @@ export type ReviewComment = {
 	url?: string;
 	/** A review summary's verdict. */
 	verdict?: ReviewVerdict;
-	/** An inline thread resolved on the provider. */
+	/**
+	 * An inline thread resolved on the provider, or a review bot's top-level
+	 * comment (its walkthrough) once none of that bot's threads is unresolved.
+	 */
 	resolved: boolean;
 	/** A review a later one from the same reviewer replaced. Listed with resolved ones. */
 	earlier: boolean;
@@ -533,6 +552,9 @@ function buildComments(pr: ReviewPRFacts | undefined, aoRuns: ReviewRunFacts[]):
 		fromLinks(pr.review?.resolvedBy ?? [], true);
 	}
 
+	// GitHub cannot resolve a top-level comment. A review bot's walkthrough there
+	// is about its own review, so it is done when that bot has nothing unresolved.
+	const unresolvedBots = botsWithUnresolvedThreads(pr);
 	for (const comment of prConversationComments(pr)) {
 		drafts.push({
 			key: `comment:${comment.id}`,
@@ -544,7 +566,7 @@ function buildComments(pr: ReviewPRFacts | undefined, aoRuns: ReviewRunFacts[]):
 			body: comment.body.trim(),
 			at: comment.createdAt ?? undefined,
 			url: comment.url,
-			resolved: false,
+			resolved: comment.isBot && !unresolvedBots.has(loginKey(comment.author)),
 			earlier: false,
 			replies: [],
 			delivered: false,
