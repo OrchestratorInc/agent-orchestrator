@@ -6,6 +6,7 @@ import { Cloud, Folder, Plus, Smartphone, StickyNote } from "@/components/app-ic
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useHostConnection } from "../hooks/useHostConnection";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
@@ -22,6 +23,7 @@ import { STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
 import type { ApprovalMode, ChatConfigOption, ChatConfigOptionValue, ChatModel, ConversationSnapshot, TurnSettings } from "../types/conversation";
 import { readChatSettingsTemplate, readChatSkills } from "../lib/chat-settings-template";
+import { mergeChatSkills, useAgentSkillsQuery } from "../hooks/useAgentSkillsQuery";
 import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { ChatWorkspace } from "./chat/ChatWorkspace";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
@@ -29,15 +31,16 @@ import { handOffComposerDraft } from "../lib/chat-context-bus";
 import { sessionUiKey } from "../lib/hosts";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
-import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar } from "./chat/TurnSettingsBar";
+import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar, withUltracode } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
-import { agentAccountLabel, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
+import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
+import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
@@ -59,8 +62,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = oneRowPerLogin(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
+	const providerLetters = accountLetters(providerRows);
 	const accountChoice: AccountChoice | undefined = task.account && accountRows.length > 0 ? {
-		options: accountRows.map((row) => ({ id: row.id, label: agentAccountLabel(row, accountRows, t), disabled: !agentAccountUsable(row) })),
+		options: accountRows.map((row) => agentAccountChoiceOption(row, accountRows, t, providerLetters)),
 		value: task.account.value ?? accountRows.find((row) => row.default)?.id,
 		onPick: task.account.choose,
 		disabled: accountRows.length < 2,
@@ -87,6 +91,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	}, []);
 	// One draft per host, so switching project keeps what was typed.
 	const hostKey = hostId ?? "local";
+	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const draftId = `new-chat:${hostKey}`;
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
 	const draftScope = useMemo(() => newChatDraftScope(hostId), [hostId]);
@@ -168,7 +173,13 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		writeChatAttachments(draftScope, []);
 	}
 	// "/" skills come from this computer's agent; a Cloud task's agent runs in its sandbox without them.
-	const skills = useMemo(() => task.isCloudProject ? [] : readChatSkills(task.agent.value, hostId, projectId), [hostId, projectId, task.agent.value, task.isCloudProject]);
+	// The host reads the agent's skill folders, so a first chat with an agent lists
+	// them too; the list a session of this agent last reported comes first.
+	const scannedSkills = useAgentSkillsQuery(task.agent.value, projectId, hostId, !task.isCloudProject);
+	const skills = useMemo(
+		() => task.isCloudProject ? [] : mergeChatSkills(readChatSkills(task.agent.value, hostId, projectId), scannedSkills),
+		[hostId, projectId, scannedSkills, task.agent.value, task.isCloudProject],
+	);
 	const snapshot = useMemo<ConversationSnapshot>(
 		() => ({ ...startingConversationSnapshot(draftId, task.agent.value || "claude-code"), controller: { state: "ready" } }),
 		[draftId, task.agent.value],
@@ -182,6 +193,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		() => task.isCloudProject ? undefined : readChatSettingsTemplate(harness, hostId),
 		[harness, hostId, task.isCloudProject],
 	);
+	// Claude Code's Ultracode, asked for in the opening message. Only a local chat keeps it
+	// for the messages after, so a Cloud task does not offer it.
+	const [ultracodeOn, setUltracodeOn] = useState(false);
+	const offersUltracode = harness === "claude-code" && !task.isCloudProject;
 	const barFor = (settings: TurnSettings): LaunchSettings => {
 		const providerOptions = template ? draftProviderOptions(template.options, harness, task.chatModels, settings, task.approvalModes) : undefined;
 		return {
@@ -196,6 +211,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			// A Cloud task with no model picked runs the project's or the agent's
 			// default, as the New Task picker words it; it needs no choice.
 			...(task.isCloudProject ? { unsetModelLabel: t("newTask.cloudConfiguredDefault") } : {}),
+			...(offersUltracode ? { ultracode: ultracodeOn } : {}),
 		};
 	};
 	const barSettings = barFor(task.turnSettings);
@@ -353,7 +369,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings });
-			const sessionId = await launch.launch(text, { clientRequestId: clientMessageId, replay, attachments });
+			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
+			const sessionId = await launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments });
 			resolveLaunch(clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target);
 		} catch (error) {
@@ -405,7 +422,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 		setEcho(brief);
 		setLaunched(settings);
 		try {
-			const sessionId = await task.launchFallback(brief.text, clientMessageId, heldAttachments);
+			const sessionId = await task.launchFallback(settings.ultracode ? withUltracode(brief.text) : brief.text, clientMessageId, heldAttachments);
 			fallbackRequest.current = undefined;
 			writeChatComposerText(draftScope, "");
 			writeChatAttachments(draftScope, []);
@@ -451,6 +468,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 					aria-label={task.errorAction.input.label}
 					value={task.errorAction.input.value}
 					onChange={(event) => task.errorAction?.input?.onChange(event.target.value)}
+					data-field="compact"
 					className="min-w-0 max-w-40 rounded border border-current bg-background px-2 py-1 text-foreground"
 				/> : null}
 				<Button size="sm" variant="ghost" disabled={Boolean(task.errorAction.input && !task.errorAction.input.value.trim())} onClick={task.errorAction.onClick}>{task.errorAction.label}</Button>
@@ -497,6 +515,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				key={`${projectId}:${draftRevision}`}
 				snapshot={snapshot}
 				uiSessionId={draftId}
+				assetBaseUrl={remoteBase}
+				assetSessionId={preparedId ?? ""}
+				remoteHostId={hostId}
 				// The pending launch below tracks its own unanswered send.
 				parkUnsentSends={false}
 				// The session is titled after its brief, so the tab already reads that way.
@@ -558,6 +579,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 									if (next) task.switchAgent(next.harness, { model: next.model, effort: next.effort ?? next.shownEffort });
 								},
 								account: accountChoice,
+								...(offersUltracode ? { ultracode: { on: ultracodeOn, onChange: setUltracodeOn } } : {}),
+								...(task.autoCompact ? { autoCompact: task.autoCompact } : {}),
 							}}
 							autoSelectEffortOnOpen
 						/>
