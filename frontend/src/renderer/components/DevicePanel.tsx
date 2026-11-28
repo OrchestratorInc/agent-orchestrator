@@ -127,9 +127,10 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	// Running, by this start or another client's: a wait for room is over, and a
 	// later stop (shut down outside AO) must ask for Start, not start it again.
 	const leaseBooted = lease.data?.device.booted === true;
+	// Also when a refusal lands after the device is already up (a slow open).
 	useEffect(() => {
-		if (leaseBooted) setStartProblem(undefined);
-	}, [leaseBooted]);
+		if (leaseBooted && startProblem) setStartProblem(undefined);
+	}, [leaseBooted, startProblem]);
 	const open = useMutation({
 		mutationFn: async (device: DeviceSummary) => {
 			const { error } = await apiClient.POST("/api/v1/sessions/{sessionId}/device/open", {

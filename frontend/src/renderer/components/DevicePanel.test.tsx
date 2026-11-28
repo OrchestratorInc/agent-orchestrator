@@ -368,6 +368,30 @@ describe("DevicePanel", () => {
 		expect(opens).toHaveLength(1);
 	});
 
+	it("forgets a refusal for room that arrives after the device is already running", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			let refuse: (value: unknown) => void = () => {};
+			mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+			postMock.mockImplementationOnce(() => new Promise((resolve) => (refuse = resolve)));
+			renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+			// Another client starts it while this open is still on its way.
+			mockApi({ lease: iosLease });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+			await act(async () => refuse({ error: { code: "NO_DEVICE_ROOM", message: "No room." } }));
+			// Then it is shut down outside AO: Start, not a start of its own.
+			mockApi({ lease: { ...iosLease, device: { ...iosLease.device, booted: false } } });
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+			expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+			await act(async () => { await vi.advanceTimersByTimeAsync(ROOM_RETRY_MS * 3); });
+			const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+			expect(opens).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("stops waiting for room once the device is being released", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
