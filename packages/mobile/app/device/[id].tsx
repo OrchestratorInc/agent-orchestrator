@@ -333,9 +333,10 @@ function DeviceLive({ config, foreground, lease, leaseError, onReleased, session
 	startRef.current = start;
 	// Running, by this start or another client's: a wait for room is over, and a
 	// later stop (shut down outside AO) must ask for Start, not start it again.
+	// Also when a refusal lands after the device is already up (a slow open).
 	useEffect(() => {
-		if (!off) setStartProblem(undefined);
-	}, [off]);
+		if (!off && startProblem) setStartProblem(undefined);
+	}, [off, startProblem]);
 	// Put to sleep for going unused: started again as soon as it is on screen,
 	// but not while it is being given back (a start then would lease it again).
 	useWakeOnShow(asleep, foreground, starting || releasing, start);
