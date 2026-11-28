@@ -136,8 +136,18 @@ describe("a sent message", () => {
 		expect(source).toContain("useLayoutEffect(() => {\n\t\tif (sentAt === undefined || roomKeyboard?.at === sentAt) return;");
 	});
 
+	// A button send came before the keyboard reported moving, and the open
+	// keyboard taken out of the room rested the message halfway down.
 	it("lays the room out for the keyboard left after the send", () => {
-		expect(source).toContain("keyboard: keyboardMoving.value && !keyboardOpening.value ? 0 : keyboardInset.current");
+		expect(source).toContain("const closing = sentClosesKeyboard || (keyboardMoving.value && !keyboardOpening.value);");
+		expect(source).toContain("keyboard: closing ? 0 : keyboardInset.current");
+	});
+
+	// Started before the keyboard reported closing, the move stopped short of an end the keyboard then moved.
+	it("moves a send that closes the keyboard once it has closed", () => {
+		expect(source).toContain("sendScroll.current.closesKeyboard = closesKeyboardRef.current;\n\t\tsendScroll.current.keyboardWaited = false;");
+		expect(source).toContain("if (send.closesKeyboard && !send.keyboardWaited && keyboardOffset !== undefined && keyboardInset.current > 0) {\n\t\t\t\tsend.keyboardWaited = true;\n\t\t\t\tfollowAfterKeyboard.current = true;");
+		expect(source).toContain("setTimeout(() => { if (send.pending === at) latestFollow.current(); }, KEYBOARD_CLOSE_CAP_MS);");
 	});
 
 	// Its own key tells it from a message another device or agent sends meanwhile.
@@ -287,6 +297,9 @@ describe("jump to latest", () => {
 	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
 		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
+		// Only momentum after the person's drag is theirs: Android's for the list's
+		// own send scroll stopped the follow and offered the jump unasked.
+		expect(source).toContain("onMomentumScrollBegin={() => { if (releasedAt.current) dragging.current = true; }}");
 		expect(source).toContain("followsTail.current = released ? resting : followsAfterRest(releasedAt.current, offset, resting);");
 		expect(source).toContain("if (followsTail.current) requestAnimationFrame(followTail);\n\t};");
 		expect(source).not.toContain("grewWhileDragging");

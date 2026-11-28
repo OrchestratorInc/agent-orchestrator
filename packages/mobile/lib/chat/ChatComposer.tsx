@@ -106,6 +106,10 @@ const DICTATION_INSET = space.md;
  */
 const sendsInFlight = new Map<string, string>();
 const failedSendListeners = new Map<string, Set<(text: string) => void>>();
+/** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
+function deliveryUncertain(cause: unknown): boolean {
+	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
+}
 function sendFailed(draftKey: string, text: string) {
 	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text);
 }
@@ -141,6 +145,8 @@ function Composer({
 	onSend,
 	onAcknowledgeSend,
 	completedRetry,
+	discardedSend,
+	onSendStart,
 	onSteer,
 	onPromoteQueuedTurn,
 	onCancelQueuedTurn,
@@ -194,6 +200,17 @@ function Composer({
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
 	completedRetry?: { id: string; draftText: string };
+	/**
+	 * A send whose delivery was uncertain, discarded from its banner: its text
+	 * comes back to the field (see `deliveryUncertain`).
+	 */
+	discardedSend?: { id: string; text: string };
+	/**
+	 * Told just before a send or steer goes out whether it closes the keyboard
+	 * (the send button does; Return on a hardware keyboard keeps it), so the
+	 * timeline lays the message out for the keyboard's resting state.
+	 */
+	onSendStart?(closesKeyboard: boolean): void;
 	onSteer(text: string): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which hides the action. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
@@ -464,6 +481,16 @@ function Composer({
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch((cause) => setLocalError(userFacingError(cause)));
 	}, [completedRetry, draftKey, onAcknowledgeSend, clearAttachments]);
+	// Discarding an uncertain send from its banner gives its text back to edit,
+	// unless something was typed since.
+	const restoredDiscard = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!discardedSend || restoredDiscard.current === discardedSend.id) return;
+		restoredDiscard.current = discardedSend.id;
+		if (latestText.current || latestQuotes.current.length) return;
+		latestText.current = discardedSend.text;
+		setText(discardedSend.text);
+	}, [discardedSend]);
 
 
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
@@ -484,6 +511,7 @@ function Composer({
 		// straight after, as at a desk.
 		if (from === "keyboard") keyboardSend.begin();
 		else Keyboard.dismiss();
+		onSendStart?.(from !== "keyboard");
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		setSubmitting(true);
@@ -533,8 +561,19 @@ function Composer({
 			forgetComposerAttachments(sentKey, sent);
 			haptics.success();
 		} catch (cause) {
-			// Unless something new was typed meanwhile; a composer opened since gets it instead.
-			if (clearedAtSend && draftKey) {
+			// A send the daemon may have taken stays with its banner, whose Retry
+			// resends it under the same key and whose Discard gives the text back.
+			// Restoring it here as well offered a second way to send it, and one
+			// sent from the field after a Discard could arrive twice.
+			if (clearedAtSend && deliveryUncertain(cause)) {
+				if (draftKey) {
+					const sentDraft = encodeResponseDraft(text, quotes);
+					await afterDraftWrites(draftKey, async () => {
+						if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
+					}).catch(() => {});
+				}
+			} else if (clearedAtSend && draftKey) {
+				// Unless something new was typed meanwhile; a composer opened since gets it instead.
 				// Only this send's entry: a composer opened since may have one in flight.
 				if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
 				sendFailed(draftKey, text);
@@ -548,7 +587,7 @@ function Composer({
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
 			setSubmitting(false);
 		}
-	}, [text, quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice]);
+	}, [text, quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice]);
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
 	const pasteLayout = useImagePaste(stopped || submitting || attachmentsUnavailable ? null : (assets, overflow) => {

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	createReplyPacer,
+	firstShown,
 	graphemeEnd,
+	PACE_FIRST_PLAY_MAX,
 	PACE_MAX_BACKLOG,
 	receiveReplyText,
 	replyVisibleText,
@@ -210,5 +212,22 @@ describe("boundaries", () => {
 		stepReplyPacer(pacer, 0);
 		expect(pacer.shown).toBeGreaterThan(0);
 		expect(pacer.shown).toBeLessThan(text.length);
+	});
+});
+
+describe("a live reply's first read", () => {
+	it("plays a short one from its start", () => {
+		expect(firstShown(prose(PACE_FIRST_PLAY_MAX))).toBe(0);
+	});
+
+	// After tool calls an agent often writes a reply's first ~1,900 characters in
+	// one block: shown whole, most replies popped in rather than streamed.
+	it("plays the last part of a long one, starting on a word", () => {
+		const text = prose(1900);
+		const start = firstShown(text);
+		expect(start).toBeGreaterThan(0);
+		expect(text.length - start).toBeGreaterThanOrEqual(PACE_FIRST_PLAY_MAX);
+		expect(text.length - start).toBeLessThan(PACE_FIRST_PLAY_MAX + 40);
+		expect(text[start - 1]).toMatch(/\s/);
 	});
 });

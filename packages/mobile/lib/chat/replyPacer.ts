@@ -39,8 +39,12 @@ const FINISH_MAX_BACKLOG = 2000;
 /** Live text never trails by more than this; a bigger burst skips ahead to `CATCH_UP_BACKLOG`. */
 export const PACE_MAX_BACKLOG = 1500;
 const CATCH_UP_BACKLOG = 600;
-/** A new reply first seen at most this long plays from its start; longer, it is shown as it is. */
-export const PACE_FIRST_PLAY_MAX = 600;
+/**
+ * A new reply first seen at most this long plays from its start; longer (an
+ * agent often writes a reply's first part in one block after its tools), it
+ * starts this far from its end, as a burst that outruns the reveal does.
+ */
+export const PACE_FIRST_PLAY_MAX = CATCH_UP_BACKLOG;
 /** No frame for this long means nobody watched (the app was away): show the text. */
 const STALL_MS = 1000;
 /** How far a frame's end moves to land on a word boundary. */
@@ -57,6 +61,11 @@ export type ReplyPacer = {
 	lastGrowthAt?: number;
 	lastFrameAt?: number;
 };
+
+/** How much of a live reply seen for the first time is shown at once (see `PACE_FIRST_PLAY_MAX`). */
+export function firstShown(text: string): number {
+	return text.length <= PACE_FIRST_PLAY_MAX ? 0 : wordStart(text, text.length - PACE_FIRST_PLAY_MAX);
+}
 
 export function createReplyPacer(text: string, shown = text.length, streaming = false): ReplyPacer {
 	return { target: text, shown: Math.min(Math.max(0, shown), text.length), streaming, settleMs: SETTLE_MS };

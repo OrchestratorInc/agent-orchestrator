@@ -258,6 +258,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// early copy is drawn for it.
 	const pendingSendsRef = useRef(conversation.pendingSends);
 	pendingSendsRef.current = conversation.pendingSends;
+	// Whether the send under way closes the keyboard, as the composer reports it
+	// just before calling `send` or `steer` (ChatComposer's `onSendStart`).
+	const sendClosesKeyboard = useRef(false);
+	const noteSendStart = useCallback((closes: boolean) => { sendClosesKeyboard.current = closes; }, []);
 	const anchorSend = (kind: "send" | "steer", text?: string): SendAnchor | undefined => {
 		const current = latestSnapshot.current;
 		if (!current) return undefined;
@@ -265,7 +269,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		const waiting = pendingSendsRef.current.find((item) => item.state === "failed");
 		const resends = waiting && (waiting.kind ?? "send") === kind && waiting.draftText === text && !waiting.hasAttachments;
 		const shown = waiting && !resends ? undefined : text;
-		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: resends && waiting ? waiting.id : clientMessageId() };
+		const closesKeyboard = sendClosesKeyboard.current;
+		sendClosesKeyboard.current = false;
+		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: resends && waiting ? waiting.id : clientMessageId(), closesKeyboard };
 		setSendAnchor(anchor);
 		return anchor;
 	};
@@ -1146,6 +1152,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onSend={send}
 					onAcknowledgeSend={conversation.acknowledgeSend}
 					completedRetry={conversation.completedRetry}
+					discardedSend={conversation.discardedSend}
+					onSendStart={noteSendStart}
 					onSteer={steer}
 					onPromoteQueuedTurn={conversation.promoteQueuedTurn}
 					onCancelQueuedTurn={conversation.cancelQueuedTurn}

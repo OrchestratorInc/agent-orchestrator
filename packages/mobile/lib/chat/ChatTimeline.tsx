@@ -93,6 +93,8 @@ const SEND_INTENT_MS = 5000;
 const SEND_SCROLL_MS = 600;
 // Longest a send's move waits for its room to be laid out.
 const ROOM_PLACE_CAP_MS = 300;
+// Longest a send that closes the keyboard waits for it to finish before its move.
+const KEYBOARD_CLOSE_CAP_MS = 600;
 import { useMessageEdit } from "./useMessageEdit";
 import { MessageContextMenu } from "./MessageContextMenu";
 import type {
@@ -397,17 +399,25 @@ function Timeline({
 	}, [anchor, groups]);
 	const anchorFound = sent ? anchor : undefined;
 	// The keyboard the message is laid out above, taken once per send in an
-	// effect (a shared value is not read while rendering): none while it is
-	// closing, as it does when the send button is tapped.
+	// effect (a shared value is not read while rendering): none for a send that
+	// closes it (the send button) or while it is closing. Read from the keyboard
+	// alone, a button send often came before the keyboard reported moving, so
+	// the open keyboard was taken out of the room and the message rested
+	// halfway down rather than near the top.
 	// Sends are told apart by `at`: the screen updates an anchor when its send returns.
 	const sentAt = anchorFound?.at;
+	const sentClosesKeyboard = Boolean(anchorFound?.closesKeyboard);
+	// For the send's move (`broughtUp`), which runs once per send.
+	const closesKeyboardRef = useRef(sentClosesKeyboard);
+	closesKeyboardRef.current = sentClosesKeyboard;
 	// Before paint: a frame with the last turn's room gone and this one's not yet
 	// laid out shrank the content, and iOS pulled the list up to its new end.
 	const [roomKeyboard, setRoomKeyboard] = useState<{ at: number; keyboard: number } | undefined>(undefined);
 	useLayoutEffect(() => {
 		if (sentAt === undefined || roomKeyboard?.at === sentAt) return;
-		setRoomKeyboard({ at: sentAt, keyboard: keyboardMoving.value && !keyboardOpening.value ? 0 : keyboardInset.current });
-	}, [sentAt, keyboardMoving, keyboardOpening, roomKeyboard]);
+		const closing = sentClosesKeyboard || (keyboardMoving.value && !keyboardOpening.value);
+		setRoomKeyboard({ at: sentAt, keyboard: closing ? 0 : keyboardInset.current });
+	}, [sentAt, sentClosesKeyboard, keyboardMoving, keyboardOpening, roomKeyboard]);
 	// Only while the turn is the newest row: room above a later row would be a gap.
 	// The message's row is measured from its first frame (so it is not redrawn
 	// once the room comes); the room follows once the keyboard is known.
@@ -478,7 +488,9 @@ function Timeline({
 	// while it runs wait for it to end (`settle`, or the cap on Android).
 	// `awaiting` and `pending` hold the send's `at`: waiting for its room, then
 	// for the keyboard; `scroll` numbers each move so a late cap ends only its own.
-	const sendScroll = useRef<{ awaiting?: number; pending?: number; until: number; owed: boolean; scroll: number }>({ until: 0, owed: false, scroll: 0 });
+	// `closesKeyboard` is the send's (see `SendAnchor`); `keyboardWaited` is set
+	// once its move has waited for the keyboard to close.
+	const sendScroll = useRef<{ awaiting?: number; pending?: number; until: number; owed: boolean; scroll: number; closesKeyboard?: boolean; keyboardWaited?: boolean }>({ until: 0, owed: false, scroll: 0 });
 	const latestFollowTail = useRef<() => void>(() => {});
 	const endSendScroll = () => {
 		const send = sendScroll.current;
@@ -495,9 +507,22 @@ function Timeline({
 		// The message is in but its room is not laid out yet; the move waits for it (`roomPlaced`).
 		if (send.awaiting !== undefined) return;
 		if (send.pending !== undefined) {
+			// A send that closes the keyboard moves once it has closed. Started
+			// before the keyboard reported moving, the native scroll aimed at an end
+			// that the closing keyboard then moved, and stopped short of it.
+			if (send.closesKeyboard && !send.keyboardWaited && keyboardOffset !== undefined && keyboardInset.current > 0) {
+				send.keyboardWaited = true;
+				followAfterKeyboard.current = true;
+				const at = send.pending;
+				// No keyboard event comes when nothing was open to close.
+				setTimeout(() => { if (send.pending === at) latestFollow.current(); }, KEYBOARD_CLOSE_CAP_MS);
+				return;
+			}
 			send.pending = undefined;
 			if (glides()) {
 				const scroll = ++send.scroll;
+				// A drag let go before the send no longer decides how this scroll ends (see `onMomentumScrollBegin`).
+				releasedAt.current = undefined;
 				send.until = Date.now() + SEND_SCROLL_MS;
 				send.owed = false;
 				scrollToLatest(true, true);
@@ -549,6 +574,8 @@ function Timeline({
 		followsTail.current = true;
 		setShowJump(false);
 		sendScroll.current.awaiting = sentAt;
+		sendScroll.current.closesKeyboard = closesKeyboardRef.current;
+		sendScroll.current.keyboardWaited = false;
 		// A message whose row cannot report (drawn inside a folded run) moves without waiting long.
 		const cap = setTimeout(() => latestRoomPlaced.current(), ROOM_PLACE_CAP_MS);
 		return () => {
@@ -782,7 +809,11 @@ function Timeline({
 							maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
 							onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
-							onMomentumScrollBegin={() => { dragging.current = true; }}
+							// Momentum after the person's own drag is still theirs. Android also
+							// reports momentum for the list's own animated scrolls (a send's
+							// `scrollToEnd`); counted as the person's, one that ended short of the
+							// end stopped the follow and offered the jump though nobody touched it.
+							onMomentumScrollBegin={() => { if (releasedAt.current) dragging.current = true; }}
 							onMomentumScrollEnd={settle}
 							onScroll={(event) => {
 								// Only the person's own scrolling stops the follow (see `followsTail`);

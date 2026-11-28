@@ -109,6 +109,8 @@ export type MobileConversation = {
 	skills: ChatSkill[];
 	pendingSends: PendingSend[];
 	completedRetry?: { id: string; draftText: string };
+	/** The last plain send discarded from its banner, whose text the composer takes back. */
+	discardedSend?: { id: string; text: string };
 	pendingActions: readonly ConversationAction[];
 	actionError?: string;
 	actionErrors: Partial<Record<ConversationAction, string>>;
@@ -188,6 +190,7 @@ export function useMobileConversation(
 	const [skills, setSkills] = useState<ChatSkill[]>([]);
 	const [pendingSends, setPendingSends] = useState<PendingSend[]>([]);
 	const [completedRetry, setCompletedRetry] = useState<{ id: string; draftText: string }>();
+	const [discardedSend, setDiscardedSend] = useState<{ id: string; text: string }>();
 	const [pendingActions, setPendingActions] = useState<ConversationAction[]>([]);
 	const [actionError, setActionError] = useState<string>();
 	const [actionErrors, setActionErrors] = useState<Partial<Record<ConversationAction, string>>>({});
@@ -334,6 +337,7 @@ export function useMobileConversation(
 	useEffect(() => {
 		setPendingSends([]);
 		setCompletedRetry(undefined);
+		setDiscardedSend(undefined);
 		if (!pendingKey) return;
 		let active = true;
 		void readPendingSend(pendingKey).then((saved) => {
@@ -486,7 +490,9 @@ export function useMobileConversation(
 				const message = conversationActionError(cause);
 				if (pending.kind === "steer") setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
 				setPendingSends((old) => upsertPending(old, { ...pending, state: "failed", error: message }));
-				throw new Error(message);
+				// The record stays for the banner's Retry, which resends it under the
+				// same key: the composer leaves it to that (ChatComposer's `deliveryUncertain`).
+				throw Object.assign(new Error(message), { deliveryUncertain: true });
 			}
 		},
 		[cfg, offline, options?.reviewId, sessionId, refresh],
@@ -536,9 +542,12 @@ export function useMobileConversation(
 	);
 
 	const discardSend = useCallback(async (id: string) => {
+		const discarded = pendingSends.find((item) => item.id === id);
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSends((old) => old.filter((item) => item.id !== id));
-	}, [pendingKey]);
+		// Plain text only: one with files or quotes cannot come back whole.
+		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: discarded.draftText });
+	}, [pendingKey, pendingSends]);
 	const acknowledgeSend = useCallback(async (id: string) => {
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
@@ -650,6 +659,7 @@ export function useMobileConversation(
 		skills,
 		pendingSends,
 		completedRetry,
+		discardedSend,
 		pendingActions,
 		actionError,
 		actionErrors,

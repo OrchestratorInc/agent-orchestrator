@@ -98,6 +98,18 @@ describe("chat composer pill", () => {
 		expect(composer).toContain("if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);\n\t\t\t\tsendFailed(draftKey, text);");
 	});
 
+	// The banner's Retry resends it under the same key; the field offering it too
+	// meant a send after Discard could arrive twice. Discard gives the text back.
+	it("leaves a send the daemon may have to its banner", () => {
+		expect(composer).toContain("if (clearedAtSend && deliveryUncertain(cause)) {");
+		expect(composer).toContain("if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);");
+		expect(composer).toContain("latestText.current = discardedSend.text;\n\t\tsetText(discardedSend.text);");
+	});
+
+	it("tells the screen whether a send closes the keyboard", () => {
+		expect(composer).toContain("else Keyboard.dismiss();\n\t\tonSendStart?.(from !== \"keyboard\");");
+	});
+
 	it("uses the latest native text when a pasted draft grows before React renders", () => {
 		expect(composer).toContain("onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}");
 		expect(composer).toContain('latestText.current = "";\n\t\t\tsetText("");');
