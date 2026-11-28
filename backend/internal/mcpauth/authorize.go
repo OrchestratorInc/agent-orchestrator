@@ -14,6 +14,13 @@ import (
 //go:embed approve.html
 var approveHTML string
 
+// aoMascot is Orchestrator's brand mark, a copy of frontend/assets/ao-mascot.svg
+// (generated from assets/brand/ruto.svg). It is inlined so the page needs no
+// image source under its CSP.
+//
+//go:embed ao-mascot.svg
+var aoMascot string
+
 var approveTemplate = template.Must(template.New("approve").Parse(approveHTML))
 
 // pendingAuth is an authorization request waiting on the approval page.
@@ -46,6 +53,7 @@ type approvePage struct {
 	WantFull  bool
 	Error     string
 	Fatal     bool
+	Logo      template.HTML
 }
 
 // Authorize serves the approval page (GET) and the user's answer (POST).
@@ -304,6 +312,7 @@ func (s *Service) render(w http.ResponseWriter, status int, redirectURI string, 
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
+	page.Logo = template.HTML(aoMascot) //nolint:gosec // a trusted, embedded asset with no script or external reference
 	if err := approveTemplate.Execute(w, page); err != nil {
 		s.log.Warn("render mcp approval page", "err", err)
 	}
