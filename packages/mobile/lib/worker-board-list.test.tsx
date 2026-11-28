@@ -204,3 +204,52 @@ describe("WorkerBoardList's updated pill", () => {
 		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe("WorkerBoardList's Pinned section", () => {
+	const pinnedWorker = (id: string, at: string) => ({ ...worker(id, at), isPinned: true, pinnedAt: at }) as DashboardSession;
+	const pinA = pinnedWorker("pin-a", "2026-11-01T05:00:00Z");
+	const pinB = pinnedWorker("pin-b", "2026-11-01T06:00:00Z");
+	const headers = () => renderer.root.findAllByType("ListSectionHeader" as never);
+	const header = (label: string) => headers().find((node) => node.props.label === label);
+	const rowFor = (id: string) => renderer.root.findAllByType("WorkerListRow" as never).find((row) => row.props.session.id === id);
+
+	it("folds and unfolds from its header, the same way however often it is toggled", () => {
+		act(() => { renderer = create(board([pinA, pinB, older, newer])); });
+		const openOrder = shownOrder();
+		expect(openOrder).toEqual(expect.arrayContaining(["pin-a", "pin-b", "older", "newer"]));
+		for (let i = 0; i < 25; i++) {
+			act(() => header("Pinned")!.props.onToggle());
+			expect(header("Pinned")!.props.open).toBe(false);
+			expect(shownOrder()).toEqual(openOrder.filter((id) => !id.startsWith("pin-")));
+			act(() => header("Pinned")!.props.onToggle());
+			expect(header("Pinned")!.props.open).toBe(true);
+			expect(shownOrder()).toEqual(openOrder);
+		}
+	});
+
+	it("leaves the other live sections without a toggle", () => {
+		act(() => { renderer = create(board([pinA, older])); });
+		for (const node of headers()) {
+			if (node.props.label !== "Pinned") expect(node.props.onToggle).toBeUndefined();
+		}
+	});
+
+	// A worker pinned into a folded section would vanish from the board, with
+	// nothing on screen saying where it went.
+	it("opens again when a worker is pinned while it is folded", async () => {
+		act(() => { renderer = create(board([pinA, older])); });
+		act(() => header("Pinned")!.props.onToggle());
+		expect(header("Pinned")!.props.open).toBe(false);
+		await act(async () => { await rowFor("older")!.props.onSetPinned(true); });
+		expect(header("Pinned")!.props.open).toBe(true);
+	});
+
+	it("stays folded when a worker is unpinned", async () => {
+		act(() => { renderer = create(board([pinA, pinB, older])); });
+		act(() => header("Pinned")!.props.onToggle());
+		act(() => { renderer.update(board([pinA, pinB, older])); });
+		expect(header("Pinned")!.props.open).toBe(false);
+		await act(async () => { await rowFor("older")!.props.onSetPinned(false); });
+		expect(header("Pinned")!.props.open).toBe(false);
+	});
+});

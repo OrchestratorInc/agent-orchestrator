@@ -469,6 +469,9 @@ function WorkerBoard({
 	}, []);
 
 	const updateWorkerPin = useCallback(async (session: DashboardSession, pinned: boolean) => {
+		// A worker pinned into a folded Pinned would vanish from the board, so
+		// pinning opens it. Unpinning leaves the fold alone.
+		if (pinned) setCollapsedSections((current) => (current.pinned ? { ...current, pinned: false } : current));
 		try {
 			await setWorkerPinned(session.id, pinned, sessionHostId(session));
 			haptics.success();
