@@ -130,7 +130,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const openPage = useOpenPage();
 	// `config` makes requests and drops on every app switch; `machine` keys what
 	// this screen shows and keeps it across one (see viewMachine.ts).
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, orchestrators, refresh: refreshBoard, setWorkerPinned, kill, hostStates, cloud } = useApp();
+	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, setWorkerPinned, kill, hostStates, cloud } = useApp();
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
 	const conversation = useMobileConversation(config, machine, session.id);
@@ -675,28 +675,18 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// is rebuilt only when one of these changes, not on every event.
 	const menuSnapshot = conversation.snapshot;
 	const isOrchestrator = "projectName" in session;
-	// Every chat in a project with an orchestrator counts the project's workers
-	// in a pill over the composer, which opens its agents as cards to switch
-	// between: the orchestrator, then its workers, opening on this chat's own.
+	// An orchestrator's chat counts its workers in a pill over the composer,
+	// which opens the project's agents as cards to switch between: the
+	// orchestrator (this chat), then its workers. Workers' chats carry none.
 	const [switcherOpen, setSwitcherOpen] = useState(false);
-	const crewLink = isOrchestrator ? undefined : orchestrators.find((link) => link.projectId === session.projectId);
-	const crewOrchestrator = isOrchestrator
-		? { id: session.id, title: sessionName, working: turnActive }
-		: crewLink ? { id: crewLink.id, title: crewLink.projectName || "Orchestrator", working: crewLink.activity === "active" } : undefined;
-	const crew = useMemo(() => crewOrchestrator ? workersOf(sessions, session.projectId, { id: crewOrchestrator.id } as OrchestratorLink).filter((worker) => !isArchived(worker)) : [], [crewOrchestrator?.id, sessions, session.projectId]); // eslint-disable-line react-hooks/exhaustive-deps
-	const agents = useMemo(() => crewOrchestrator && (crew.length || !isOrchestrator) ? switcherAgents(crewOrchestrator, crew, workerTitle, session.id) : [], [crew, crewOrchestrator?.id, crewOrchestrator?.title, crewOrchestrator?.working, isOrchestrator, session.id]); // eslint-disable-line react-hooks/exhaustive-deps
+	const crew = useMemo(() => isOrchestrator ? workersOf(sessions, session.projectId, { id: session.id } as OrchestratorLink).filter((worker) => !isArchived(worker)) : [], [isOrchestrator, sessions, session.projectId, session.id]);
+	const agents = useMemo(() => crew.length ? switcherAgents({ id: session.id, title: sessionName, working: turnActive }, crew, workerTitle) : [], [crew, session.id, sessionName, turnActive]);
 	const crewNeedsYou = agents.filter((agent) => !agent.orchestrator && agent.needsYou).length;
 	const crewWorking = agents.filter((agent) => !agent.orchestrator && !agent.needsYou && agent.working).length;
-	// Home: back to the orchestrator's chat, or onto it when it is not beneath this one.
-	const goHome = useCallback(() => {
-		if (!crewLink) return;
-		router.dismissTo({ pathname: "/session/[id]", params: { id: crewLink.id, projectId: session.projectId, hostId: currentHostId } });
-	}, [crewLink, currentHostId, router, session.projectId]);
-	// Opens another agent under the switcher, which then fades off it (see AgentSwitcher's choose).
+	// Opens a worker under the switcher, which then fades off it (see AgentSwitcher's choose).
 	const selectAgent = useCallback((agent: SwitcherAgent) => {
-		if (agent.orchestrator) { goHome(); return; }
 		router.push({ pathname: "/session/[id]", params: { id: agent.id, projectId: session.projectId, hostId: currentHostId } });
-	}, [currentHostId, goHome, router, session.projectId]);
+	}, [currentHostId, router, session.projectId]);
 	const menuReady = Boolean(menuSnapshot);
 	// The daemon refuses to rename the project orchestrator.
 	const menuCanCompact = Boolean(menuSnapshot && can(menuSnapshot, "compaction")) && !conversationActionUnsupported("compact", conversation.actionCodes.compact);
@@ -1160,7 +1150,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				/>
 			</View>
 		</KeyboardFollower>
-		{agents.length > 1 ? <AgentSwitcher visible={switcherOpen} title={"projectName" in session ? session.projectName : crewLink?.projectName || sessionName} project={{ hostId: currentHostId, id: session.projectId }} agents={agents} config={config} onSelect={selectAgent} onClose={() => setSwitcherOpen(false)} onNew={() => router.push({ pathname: "/spawn", params: { projectId: session.projectId, hostId: currentHostId } })} /> : null}
+		{agents.length > 1 ? <AgentSwitcher visible={switcherOpen} title={"projectName" in session ? session.projectName : sessionName} project={{ hostId: currentHostId, id: session.projectId }} agents={agents} config={config} onSelect={selectAgent} onClose={() => setSwitcherOpen(false)} onNew={() => router.push({ pathname: "/spawn", params: { projectId: session.projectId, hostId: currentHostId } })} /> : null}
 		</View>
 		</KeyboardMotionScope>
 	);

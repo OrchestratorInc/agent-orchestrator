@@ -20,10 +20,11 @@ describe("an orchestrator's chat", () => {
 		expect(screen).toContain("subtitle={headerProject !== undefined && headerHost ? headerHost.name : projectName}");
 	});
 
-	// The orchestrator's card goes back to its chat from a worker's; the toolbar has close and New.
-	it("sends the orchestrator's card to its chat, and offers no Home", () => {
-		expect(screen).not.toContain("onHome=");
-		expect(screen).toContain('router.dismissTo({ pathname: "/session/[id]", params: { id: crewLink.id, projectId: session.projectId, hostId: currentHostId } });');
+	// Only an orchestrator's chat has the pill: a worker's carries none.
+	it("offers the agents pill only in an orchestrator's chat", () => {
+		expect(screen).toContain("const crew = useMemo(() => isOrchestrator ? workersOf(");
+		expect(screen).not.toContain("orchestrators.find(");
 	});
+
 
 });

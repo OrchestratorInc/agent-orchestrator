@@ -96,7 +96,6 @@ vi.mock("../store", () => ({
 		kill: vi.fn(),
 		hostStates: [],
 		cloud: null,
-		orchestrators: [],
 	}),
 }));
 vi.mock("../session/useInterfaceTransition", async () => ({
