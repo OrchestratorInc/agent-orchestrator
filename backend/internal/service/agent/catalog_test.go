@@ -821,6 +821,51 @@ func TestOpenCodeV2RefreshRetryPolicy(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2RevalidationKeepsCachedPickerPollingUntilCompletion(t *testing.T) {
+	previousWait := modelCatalogFirstLoadWait
+	modelCatalogFirstLoadWait = 10 * time.Millisecond
+	t.Cleanup(func() { modelCatalogFirstLoadWait = previousWait })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	discoverer := &blockingSubsequentModelDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		started:             make(chan struct{}),
+		release:             make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(discoverer.release) }) }
+	defer release()
+	cache := &fakeModelCache{}
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode-v2", "OpenCode 2", nil)}, cache, discoverer)
+	svc.ctx = ctx
+	if _, err := svc.Models(ctx, "opencode-v2", "", true); err != nil {
+		t.Fatal(err)
+	}
+	discoverer.mu.Lock()
+	discoverer.catalog.Models = []ports.AgentModelInfo{{ID: "model-two"}}
+	discoverer.mu.Unlock()
+	pending, err := svc.RefreshModels(ctx, "opencode-v2", "", false, true)
+	if err != nil || pending.RefreshState != "refreshing" {
+		t.Fatalf("revalidation = (%#v, %v), want a pending response", pending, err)
+	}
+	record, ok, err := cache.GetAgentModelCatalog(ctx, "opencode-v2", "")
+	if err != nil || !ok || record.RefreshState != "idle" {
+		t.Fatalf("saved catalog = (%#v, %v, %v), want last-known-good idle state retained", record, ok, err)
+	}
+	poll, err := svc.ModelCatalog(ctx, "opencode-v2", "", false)
+	if err != nil || poll.RefreshState != "refreshing" || len(poll.Models) != 1 || poll.Models[0].ID != "model-one" {
+		t.Fatalf("in-flight poll = (%#v, %v), want saved models and continued polling", poll, err)
+	}
+	release()
+	if _, err := svc.coalesceModelLoad(ctx, "opencode-v2", "", modelLoadCached); err != nil {
+		t.Fatal(err)
+	}
+	poll, err = svc.ModelCatalog(ctx, "opencode-v2", "", false)
+	if err != nil || poll.RefreshState != "idle" || len(poll.Models) != 1 || poll.Models[0].ID != "model-two" {
+		t.Fatalf("completed poll = (%#v, %v), want updated models and stopped polling", poll, err)
+	}
+}
+
 func TestRefreshTimeoutPersistsFailureInsteadOfLeavingRefreshing(t *testing.T) {
 	previousTimeout := modelCatalogLoadTimeout
 	modelCatalogLoadTimeout = 10 * time.Millisecond

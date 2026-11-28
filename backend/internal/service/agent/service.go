@@ -63,6 +63,7 @@ const (
 type modelCatalogCall struct {
 	done       chan struct{}
 	refresh    chan struct{} // closed under modelCallMu when an explicit refresh joins
+	polling    bool          // an HTTP refresh returned early; guarded by modelCallMu
 	catalog    ports.AgentModelCatalog
 	err        error
 	generation int64
@@ -397,6 +398,11 @@ func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, cata
 		if !errors.Is(waitCtx.Err(), context.DeadlineExceeded) || ctx.Err() != nil {
 			return ports.AgentModelCatalog{}, err
 		}
+		s.modelCallMu.Lock()
+		if call := s.modelCalls[agentID+"\x00"+projectID]; call != nil {
+			call.polling = true
+		}
+		s.modelCallMu.Unlock()
 		cached, ok, cacheErr := s.cachedCatalog(ctx, agentID, projectID)
 		if cacheErr != nil {
 			return ports.AgentModelCatalog{}, cacheErr
@@ -432,6 +438,12 @@ func (s *Service) modelCatalog(ctx context.Context, agentID, scope string, refre
 		if _, ok := s.agent(agentID); !ok {
 			return ports.AgentModelCatalog{}, apierr.NotFound("AGENT_NOT_FOUND", "Unknown agent adapter")
 		}
+		// Read the in-flight fact before the saved catalog: completion between
+		// these reads must not publish an older idle snapshot and stop polling.
+		s.modelCallMu.Lock()
+		call := s.modelCalls[agentID+"\x00"+projectID]
+		pendingRefresh := call != nil && call.polling
+		s.modelCallMu.Unlock()
 		cached, ok, err := s.cachedCatalog(ctx, agentID, projectID)
 		if err != nil {
 			return ports.AgentModelCatalog{}, err
@@ -443,6 +455,11 @@ func (s *Service) modelCatalog(ctx context.Context, agentID, scope string, refre
 			// re-read it and pick up the rediscovered catalog when inputs changed.
 			inputsChecking := agentID == "claude-code" && s.checkCatalogInputsInBackground(agentID, projectID, cached.BinaryVersion)
 			cached.Catalog = applyCustomModelEntryPolicy(cached.Catalog, s.discoverer.Manual(agentID))
+			if pendingRefresh {
+				cached.Catalog.RefreshState = "refreshing"
+				cached.Catalog.RefreshError = ""
+				cached.Catalog.RetryAt = nil
+			}
 			due := catalogNeedsRevalidation(catalogLastSuccess(cached.Catalog), s.now())
 			needsRecovery := cached.RefreshState == "refreshing"
 			retriesExhausted := modelCatalogRetriesExhausted(cached)
