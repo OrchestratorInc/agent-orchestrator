@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewTarget, WorkspaceFileSummary } from "../../hooks/useSessionWorkspaceFiles";
+import { subscribeChatComposerText } from "../../lib/chat-context-bus";
 import { resetDiffViewOptionsForTests, setDiffViewOption } from "../../lib/diff-view-options";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -167,19 +168,21 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		expect(screen.getByRole("button", { name: "2 open comments" })).toBeInTheDocument();
 	});
 
-	it("sends the thread to the agent once, and says why when it can't", async () => {
-		show();
-		const card = within(await screen.findByTestId("line-additions-13"));
-		await userEvent.click(card.getByRole("button", { name: /^Show comment from sample-reviewer-a/ }));
-		postMock.mockImplementationOnce(async () => ({ error: { message: "Agent is stopped" } }));
-		await userEvent.click(card.getByRole("button", { name: "Send to agent" }));
-		expect(await card.findByRole("status")).toBeInTheDocument();
-		await userEvent.click(card.getByRole("button", { name: "Send to agent" }));
-		expect(await card.findByText("Sent to agent")).toBeInTheDocument();
-		expect(card.queryByRole("button", { name: "Send to agent" })).toBeNull();
-		const sent = posts("/api/v1/sessions/{sessionId}/conversation/messages").at(-1);
-		expect(sent.body.text).toContain("Location: main.go:13");
-		expect(sent.body.text).toContain("@sample-reviewer-a: Trim this first");
+	it("quotes the thread into the chat once, with no Send to agent on the card", async () => {
+		const quoted: string[] = [];
+		const stop = subscribeChatComposerText(session.id, (text) => { quoted.push(text); });
+		try {
+			show();
+			const card = within(await screen.findByTestId("line-additions-13"));
+			await userEvent.click(card.getByRole("button", { name: /^Show comment from sample-reviewer-a/ }));
+			expect(card.queryByRole("button", { name: "Send to agent" })).toBeNull();
+			await userEvent.click(card.getByRole("button", { name: "Add to chat" }));
+			expect(quoted).toHaveLength(1);
+			expect(quoted[0]).toContain("Trim this first");
+			expect(card.getByRole("button", { name: "Added to chat" })).toBeDisabled();
+		} finally {
+			stop();
+		}
 	});
 
 	it("starts each thread folded to one row, opens it, and steps to the thread before", async () => {

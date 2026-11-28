@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Loader2, MoreHorizontal, Reply } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight } from "@/components/app-icons";
+import { Check, ChevronRight, MessageSquarePlus } from "@/components/app-icons";
 import { usePRCommentWrites } from "../../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../../lib/chat-context-bus";
 import { threadLocation, type DiffThread } from "../../lib/diff-threads";
@@ -38,11 +38,11 @@ export function threadSnippet(body: string): string {
 /**
  * A PR review thread under the line it is about. It sits in a band across the
  * diff and starts folded to one row (who, the start of the comment, how many);
- * opened, it is a rounded card with Reply, Resolve and Send to agent on one
+ * opened, it is a rounded card with Reply, Resolve and Add to chat on one
  * row, and arrows to the thread before or after it. A resolved thread folds
  * back to one row. The card can scroll out of the virtualized diff and back, so
  * what must survive that (open or folded, an open reply and its text, what was
- * sent or resolved from here) lives in `state`, not here.
+ * resolved from here) lives in `state`, not here.
  */
 export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious, session, state }: {
 	entry: DiffThread;
@@ -57,29 +57,18 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 }) {
 	const { t } = useTranslation();
 	const { key, pr, thread } = entry;
-	const { canWrite, refresh, postComment, resolveThread, sendComment } = usePRCommentWrites(pr, session, hostId);
+	const { canWrite, refresh, postComment, resolveThread } = usePRCommentWrites(pr, session, hostId);
 	const addToChat = useAddTextToChat(session.id, hostId);
 	const [error, setError] = useState<string | null>(null);
 	const first = thread.comments[0];
 	const author = first?.author ?? "";
 	const location = threadLocation(thread);
 	const resolved = thread.resolved || state.resolvedHere.has(key);
-	const sent = state.sent.has(key);
+	const added = state.added.has(key);
 	const draft = state.replies.get(key);
 	const open = state.expanded.has(key) || draft !== undefined;
 	const fail = (reason: unknown, fallback: string) => setError(reason instanceof Error ? reason.message : fallback);
 
-	const send = useMutation({
-		mutationFn: () => sendComment({
-			author,
-			body: thread.comments.map((comment) => `@${comment.author}: ${comment.body}`).join("\n\n"),
-			url: first?.url,
-			location,
-		}),
-		onMutate: () => setError(null),
-		onSuccess: () => state.markSent(key),
-		onError: (reason) => fail(reason, t("pr.comments.sendFailed")),
-	});
 	const resolve = useMutation({
 		mutationFn: () => resolveThread(first?.url ?? ""),
 		onMutate: () => setError(null),
@@ -160,8 +149,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="end" className="min-w-40">
 								<DropdownMenuItem onSelect={() => state.toggle(key)}>{t("files.threadHide")}</DropdownMenuItem>
-								{(addToChat && !resolved) || first?.url ? <DropdownMenuSeparator /> : null}
-								{addToChat && !resolved ? <DropdownMenuItem onSelect={() => { if (!addToChat(quote())) setError(t("pr.comments.addToChatFailed")); }}>{t("pr.comments.addToChat")}</DropdownMenuItem> : null}
+								{first?.url ? <DropdownMenuSeparator /> : null}
 								{first?.url ? (
 									<>
 										<DropdownMenuItem onSelect={() => void window.open(first.url, "_blank", "noopener,noreferrer")}>{t("pr.comments.openOnProvider")}</DropdownMenuItem>
@@ -215,17 +203,13 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 									{t("pr.comments.resolve")}
 								</Button>
 							) : null}
-							{sent ? (
-								<span className="ml-1 inline-flex h-6 items-center gap-1.5 px-2 font-medium text-success" role="status">
-									<Check aria-hidden="true" className="size-icon-sm" />
-									{t("pr.comments.sentToAgent")}
-								</span>
-							) : (
-								<Button className="ml-1 font-medium" disabled={send.isPending} onClick={() => send.mutate()} size="xs" variant="secondary">
-									{send.isPending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <ArrowUp aria-hidden="true" className="size-icon-sm" />}
-									{t("pr.comments.sendToAgent")}
+							{addToChat ? (
+								// Drafts the comment in the chat, so you can add your own words before the agent sees it.
+								<Button disabled={added} onClick={() => { setError(null); if (addToChat(quote())) state.markAdded(key); else setError(t("pr.comments.addToChatFailed")); }} size="xs" variant="quiet">
+									{added ? <Check aria-hidden="true" className="size-icon-sm" /> : <MessageSquarePlus aria-hidden="true" className="size-icon-sm" />}
+									{added ? t("pr.comments.addedToChat") : t("pr.comments.addToChat")}
 								</Button>
-							)}
+							) : null}
 						</div>
 					)}
 				</article>

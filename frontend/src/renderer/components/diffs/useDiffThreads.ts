@@ -7,7 +7,8 @@ import type { WorkspaceSession } from "../../types/workspace";
 /** What the reader did to threads here, kept while their cards scroll out of view. */
 export type DiffThreadState = {
 	resolvedHere: ReadonlySet<string>;
-	sent: ReadonlySet<string>;
+	/** Threads quoted into the chat from here. */
+	added: ReadonlySet<string>;
 	/** Open replies and their text, by thread. */
 	replies: ReadonlyMap<string, string>;
 	/** Threads opened from their one-line row; the rest stay folded. */
@@ -15,7 +16,7 @@ export type DiffThreadState = {
 	expand: (key: string) => void;
 	toggle: (key: string) => void;
 	markResolved: (key: string) => void;
-	markSent: (key: string) => void;
+	markAdded: (key: string) => void;
 	openReply: (key: string) => void;
 	saveReply: (key: string, text: string) => void;
 	closeReply: (key: string) => void;
@@ -29,7 +30,7 @@ export type DiffThreads = {
 	state: DiffThreadState;
 };
 
-const added = <T,>(set: ReadonlySet<T>, value: T): ReadonlySet<T> => (set.has(value) ? set : new Set(set).add(value));
+const withKey = <T,>(set: ReadonlySet<T>, value: T): ReadonlySet<T> => (set.has(value) ? set : new Set(set).add(value));
 
 /** The session's PR review threads for the diff on screen; none without a session or the PR view. */
 export function useDiffThreads({ enabled, hostId, session, showResolved, target }: {
@@ -43,7 +44,7 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 	const query = useSessionScmSummary(session?.id, on, undefined, false, hostId);
 	const prs = on ? query.data?.prs : undefined;
 	const [resolvedHere, setResolvedHere] = useState<ReadonlySet<string>>(() => new Set());
-	const [sent, setSent] = useState<ReadonlySet<string>>(() => new Set());
+	const [added, setAdded] = useState<ReadonlySet<string>>(() => new Set());
 	const [replies, setReplies] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 	// Resolved from here: kept on their line as a folded row after GitHub confirms.
@@ -51,7 +52,7 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 	const sessionId = session?.id;
 	useEffect(() => {
 		setResolvedHere(new Set());
-		setSent(new Set());
+		setAdded(new Set());
 		setReplies(new Map());
 		setExpanded(new Set());
 		setSettledHere(new Set());
@@ -64,8 +65,8 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 	}, [prs]);
 
 	const markResolved = useCallback((key: string) => {
-		setResolvedHere((current) => added(current, key));
-		setSettledHere((current) => added(current, key));
+		setResolvedHere((current) => withKey(current, key));
+		setSettledHere((current) => withKey(current, key));
 		setExpanded((current) => {
 			if (!current.has(key)) return current;
 			const next = new Set(current);
@@ -73,13 +74,13 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 			return next;
 		});
 	}, []);
-	const expand = useCallback((key: string) => setExpanded((current) => added(current, key)), []);
+	const expand = useCallback((key: string) => setExpanded((current) => withKey(current, key)), []);
 	const toggle = useCallback((key: string) => setExpanded((current) => {
 		const next = new Set(current);
 		if (!next.delete(key)) next.add(key);
 		return next;
 	}), []);
-	const markSent = useCallback((key: string) => setSent((current) => added(current, key)), []);
+	const markAdded = useCallback((key: string) => setAdded((current) => withKey(current, key)), []);
 	const saveReply = useCallback((key: string, text: string) => setReplies((current) => (!current.has(key) || current.get(key) === text ? current : new Map(current).set(key, text))), []);
 	const openReply = useCallback((key: string) => setReplies((current) => (current.has(key) ? current : new Map(current).set(key, ""))), []);
 	const closeReply = useCallback((key: string) => setReplies((current) => {
@@ -89,8 +90,8 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 		return next;
 	}), []);
 	const state = useMemo(
-		() => ({ resolvedHere, sent, replies, expanded, expand, toggle, markResolved, markSent, openReply, saveReply, closeReply }),
-		[closeReply, expand, expanded, markResolved, markSent, openReply, replies, resolvedHere, saveReply, sent, toggle],
+		() => ({ resolvedHere, added, replies, expanded, expand, toggle, markResolved, markAdded, openReply, saveReply, closeReply }),
+		[added, closeReply, expand, expanded, markAdded, markResolved, openReply, replies, resolvedHere, saveReply, toggle],
 	);
 
 	const commit = shownCommit(target, session?.branchState?.head);
