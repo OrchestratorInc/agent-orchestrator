@@ -1,0 +1,166 @@
+package canvas
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+const session = domain.SessionID("s-1")
+
+func ptr[T any](v T) *T { return &v }
+
+func newFrame(title string, w, h int, html string) FrameInput {
+	return FrameInput{Title: ptr(title), Width: ptr(w), Height: ptr(h), HTML: ptr(html)}
+}
+
+func TestReadEmptyCanvas(t *testing.T) {
+	doc, err := NewStore(t.TempDir()).Read(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Revision != 0 || len(doc.Frames) != 0 || doc.Frames == nil {
+		t.Fatalf("empty canvas = %+v", doc)
+	}
+}
+
+func TestPutPlacesNewFramesInARow(t *testing.T) {
+	store := NewStore(t.TempDir())
+	doc, ids, err := store.Put(session, []FrameInput{
+		newFrame("Home screen", 390, 844, "<p>home</p>"),
+		newFrame("Home screen", 390, 844, "<p>alt</p>"),
+		{ID: "settings", Title: ptr("Settings"), X: ptr(0), Y: ptr(1000), Width: ptr(1200), Height: ptr(800), HTML: ptr("<p>s</p>")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"home-screen", "home-screen-2", "settings"}; !equal(ids, want) {
+		t.Fatalf("ids = %v, want %v", ids, want)
+	}
+	got := [][2]int{}
+	for _, f := range doc.Frames {
+		got = append(got, [2]int{f.X, f.Y})
+	}
+	if want := [][2]int{{0, 0}, {390 + FrameGap, 0}, {0, 1000}}; len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("places = %v, want %v", got, want)
+	}
+	if doc.Revision != 1 {
+		t.Fatalf("revision = %d, want 1", doc.Revision)
+	}
+	html, err := store.FrameHTML(session, "home-screen-2")
+	if err != nil || string(html) != "<p>alt</p>" {
+		t.Fatalf("FrameHTML = %q, %v", html, err)
+	}
+}
+
+func TestPutUpdatesOnlyGivenFields(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{newFrame("Card", 300, 200, "<p>v1</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	doc, _, err := store.Put(session, []FrameInput{{ID: "card", X: ptr(40), Y: ptr(-20)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := doc.Frames[0]
+	if f.X != 40 || f.Y != -20 || f.Width != 300 || f.Title != "Card" || f.Revision != 2 {
+		t.Fatalf("frame = %+v", f)
+	}
+	if html, _ := store.FrameHTML(session, "card"); string(html) != "<p>v1</p>" {
+		t.Fatalf("a move rewrote the page: %q", html)
+	}
+}
+
+func TestPutRejectsBadInputAndWritesNothing(t *testing.T) {
+	cases := map[string]FrameInput{
+		"no title":     {Width: ptr(100), Height: ptr(100), HTML: ptr("x")},
+		"no size":      {Title: ptr("a"), HTML: ptr("x")},
+		"no html":      {Title: ptr("a"), Width: ptr(100), Height: ptr(100)},
+		"tiny":         newFrame("a", 4, 100, "x"),
+		"bad id":       {ID: "Bad ID", Title: ptr("a"), Width: ptr(100), Height: ptr(100), HTML: ptr("x")},
+		"empty html":   newFrame("a", 100, 100, "  "),
+		"far away":     {Title: ptr("a"), X: ptr(MaxCoordinate + 1), Width: ptr(100), Height: ptr(100), HTML: ptr("x")},
+		"blank title":  newFrame(" ", 100, 100, "x"),
+		"traversal id": {ID: "../x", Title: ptr("a"), Width: ptr(100), Height: ptr(100), HTML: ptr("x")},
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			store := NewStore(dir)
+			_, _, err := store.Put(session, []FrameInput{newFrame("ok", 100, 100, "x"), in})
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "canvas")); !os.IsNotExist(err) {
+				t.Fatalf("a rejected batch wrote the canvas: %v", err)
+			}
+		})
+	}
+}
+
+func TestDeleteRemovesFramesAndPages(t *testing.T) {
+	dir := t.TempDir()
+	store := NewStore(dir)
+	if _, _, err := store.Put(session, []FrameInput{newFrame("A", 100, 100, "a"), newFrame("B", 100, 100, "b")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Delete(session, []string{"a", "missing"}); !errors.Is(err, ErrFrameNotFound) {
+		t.Fatalf("delete of a missing frame: %v", err)
+	}
+	doc, err := store.Delete(session, []string{"a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Frames) != 1 || doc.Frames[0].ID != "b" {
+		t.Fatalf("frames = %+v", doc.Frames)
+	}
+	if _, err := store.FrameHTML(session, "a"); !errors.Is(err, ErrFrameNotFound) {
+		t.Fatalf("deleted page still readable: %v", err)
+	}
+}
+
+func TestDirRejectsUnsafeSessionIDs(t *testing.T) {
+	store := NewStore(t.TempDir())
+	for _, id := range []domain.SessionID{"", ".", "..", "a/b", `a\b`} {
+		if _, err := store.Dir(id); err == nil {
+			t.Errorf("Dir(%q) accepted an unsafe id", id)
+		}
+	}
+}
+
+func TestSubscribeSignalsChanges(t *testing.T) {
+	store := NewStore(t.TempDir())
+	changes, stop := store.Subscribe(session)
+	defer stop()
+	other, stopOther := store.Subscribe("other")
+	defer stopOther()
+	if _, _, err := store.Put(session, []FrameInput{newFrame("A", 100, 100, "a")}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changes:
+	case <-time.After(time.Second):
+		t.Fatal("no change signal")
+	}
+	select {
+	case <-other:
+		t.Fatal("another session's subscriber was signalled")
+	default:
+	}
+}
+
+func equal(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
