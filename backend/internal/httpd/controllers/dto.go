@@ -5483,3 +5483,77 @@ type PressSessionDeviceButtonRequest struct {
 type CloseSessionDeviceRequest struct {
 	Shutdown bool `json:"shutdown,omitempty" description:"Also power the simulator or emulator off."`
 }
+
+// CanvasFrameIDParam names one frame on a session's design canvas.
+type CanvasFrameIDParam struct {
+	FrameID string `path:"frameId" description:"Frame identifier: lowercase letters, digits and hyphens."`
+}
+
+// CanvasFrame is one artboard on a session's design canvas: a self-contained
+// HTML page at a place and size on an infinite board.
+type CanvasFrame struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	X         int       `json:"x" description:"Left edge on the board, in CSS pixels."`
+	Y         int       `json:"y" description:"Top edge on the board, in CSS pixels."`
+	Width     int       `json:"width"`
+	Height    int       `json:"height"`
+	Revision  int       `json:"revision" description:"Counts the frame's writes; a view reloads the page when it changes."`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// CanvasResponse is a session's design canvas.
+type CanvasResponse struct {
+	Revision int           `json:"revision" description:"Counts every change to the canvas."`
+	Frames   []CanvasFrame `json:"frames"`
+}
+
+// CanvasFrameInput creates or updates one frame. Omitted fields keep the
+// frame's value; a new frame needs title, width, height and html.
+type CanvasFrameInput struct {
+	ID     string  `json:"id,omitempty" description:"The frame to update, or the id for a new frame. Omit to create a frame named after its title."`
+	Title  *string `json:"title,omitempty"`
+	X      *int    `json:"x,omitempty" description:"Left edge on the board. A new frame without x and y goes to the right of the others."`
+	Y      *int    `json:"y,omitempty"`
+	Width  *int    `json:"width,omitempty" description:"Width in CSS pixels, 32-4096."`
+	Height *int    `json:"height,omitempty" description:"Height in CSS pixels, 32-16384."`
+	HTML   *string `json:"html,omitempty" description:"The frame's complete, self-contained HTML page, at most 2 MiB."`
+}
+
+// PutCanvasFramesRequest creates or updates frames in one change.
+type PutCanvasFramesRequest struct {
+	Frames []CanvasFrameInput `json:"frames"`
+}
+
+// PutCanvasFramesResponse is the canvas after the change and the frames it wrote.
+type PutCanvasFramesResponse struct {
+	Canvas CanvasResponse `json:"canvas"`
+	IDs    []string       `json:"ids" description:"The written frames' ids, in request order."`
+}
+
+// DeleteCanvasFramesRequest removes frames from the canvas.
+type DeleteCanvasFramesRequest struct {
+	IDs []string `json:"ids"`
+}
+
+// CanvasFrameSourceResponse is a frame's page as the agent wrote it.
+type CanvasFrameSourceResponse struct {
+	HTML string `json:"html"`
+}
+
+// ExportCanvasFramesRequest keeps frames as session artifacts.
+type ExportCanvasFramesRequest struct {
+	IDs []string `json:"ids"`
+}
+
+// ExportedCanvasFrame is one frame kept as an artifact file.
+type ExportedCanvasFrame struct {
+	FrameID string `json:"frameId"`
+	Path    string `json:"path" description:"The file, relative to the session's artifact directory."`
+	AbsPath string `json:"absPath" description:"The file's absolute path."`
+}
+
+// ExportCanvasFramesResponse lists the artifact files the frames were kept as.
+type ExportCanvasFramesResponse struct {
+	Files []ExportedCanvasFrame `json:"files"`
+}

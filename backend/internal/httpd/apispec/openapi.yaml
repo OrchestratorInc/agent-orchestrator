@@ -9429,6 +9429,324 @@ paths:
       summary: Stop one native background task without waking the session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/canvas:
+    get:
+      operationId: getSessionCanvas
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvasResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Read a session''s design canvas: the frames an agent drew and where
+        they sit'
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/canvas/events:
+    get:
+      operationId: streamSessionCanvasChanges
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Stream changes to a session's design canvas
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/canvas/export:
+    post:
+      operationId: exportSessionCanvasFrames
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportCanvasFramesRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportCanvasFramesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Keep canvas frames as session artifacts, one HTML file per frame
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/canvas/frames:
+    post:
+      operationId: putSessionCanvasFrames
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutCanvasFramesRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PutCanvasFramesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Create or update frames on a session's design canvas in one change
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/canvas/frames/{frameId}:
+    get:
+      operationId: getSessionCanvasFrame
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'Frame identifier: lowercase letters, digits and hyphens.'
+        in: path
+        name: frameId
+        required: true
+        schema:
+          description: 'Frame identifier: lowercase letters, digits and hyphens.'
+          type: string
+      responses:
+        "200":
+          content:
+            text/html:
+              schema:
+                type: string
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Serve a canvas frame's page as a sandboxed HTML document
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source:
+    get:
+      operationId: getSessionCanvasFrameSource
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'Frame identifier: lowercase letters, digits and hyphens.'
+        in: path
+        name: frameId
+        required: true
+        schema:
+          description: 'Frame identifier: lowercase letters, digits and hyphens.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvasFrameSourceResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read a canvas frame's page as the agent wrote it
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/canvas/frames/delete:
+    post:
+      operationId: deleteSessionCanvasFrames
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteCanvasFramesRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvasResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove frames from a session's design canvas
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/chat-view:
     post:
       operationId: setSessionChatView
@@ -20065,6 +20383,95 @@ components:
       - ok
       - sessionId
       type: object
+    CanvasFrame:
+      properties:
+        height:
+          type: integer
+        id:
+          type: string
+        revision:
+          description: Counts the frame's writes; a view reloads the page when it
+            changes.
+          type: integer
+        title:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        width:
+          type: integer
+        x:
+          description: Left edge on the board, in CSS pixels.
+          type: integer
+        "y":
+          description: Top edge on the board, in CSS pixels.
+          type: integer
+      required:
+      - id
+      - title
+      - x
+      - "y"
+      - width
+      - height
+      - revision
+      - updatedAt
+      type: object
+    CanvasFrameInput:
+      properties:
+        height:
+          description: Height in CSS pixels, 32-16384.
+          type:
+          - "null"
+          - integer
+        html:
+          description: The frame's complete, self-contained HTML page, at most 2 MiB.
+          type:
+          - "null"
+          - string
+        id:
+          description: The frame to update, or the id for a new frame. Omit to create
+            a frame named after its title.
+          type: string
+        title:
+          type:
+          - "null"
+          - string
+        width:
+          description: Width in CSS pixels, 32-4096.
+          type:
+          - "null"
+          - integer
+        x:
+          description: Left edge on the board. A new frame without x and y goes to
+            the right of the others.
+          type:
+          - "null"
+          - integer
+        "y":
+          type:
+          - "null"
+          - integer
+      type: object
+    CanvasFrameSourceResponse:
+      properties:
+        html:
+          type: string
+      required:
+      - html
+      type: object
+    CanvasResponse:
+      properties:
+        frames:
+          items:
+            $ref: '#/components/schemas/CanvasFrame'
+          type: array
+        revision:
+          description: Counts every change to the canvas.
+          type: integer
+      required:
+      - revision
+      - frames
+      type: object
     CatalogProvider:
       properties:
         env:
@@ -23533,6 +23940,15 @@ components:
       - ok
       - workerId
       type: object
+    DeleteCanvasFramesRequest:
+      properties:
+        ids:
+          items:
+            type: string
+          type: array
+      required:
+      - ids
+      type: object
     DeleteSessionResponse:
       properties:
         ok:
@@ -24010,6 +24426,39 @@ components:
       - ok
       - sessionId
       - session
+      type: object
+    ExportCanvasFramesRequest:
+      properties:
+        ids:
+          items:
+            type: string
+          type: array
+      required:
+      - ids
+      type: object
+    ExportCanvasFramesResponse:
+      properties:
+        files:
+          items:
+            $ref: '#/components/schemas/ExportedCanvasFrame'
+          type: array
+      required:
+      - files
+      type: object
+    ExportedCanvasFrame:
+      properties:
+        absPath:
+          description: The file's absolute path.
+          type: string
+        frameId:
+          type: string
+        path:
+          description: The file, relative to the session's artifact directory.
+          type: string
+      required:
+      - frameId
+      - path
+      - absPath
       type: object
     ExtendAwakeRequest:
       properties:
@@ -26338,6 +26787,28 @@ components:
       required:
       - createdAt
       - lastSeenAt
+      type: object
+    PutCanvasFramesRequest:
+      properties:
+        frames:
+          items:
+            $ref: '#/components/schemas/CanvasFrameInput'
+          type: array
+      required:
+      - frames
+      type: object
+    PutCanvasFramesResponse:
+      properties:
+        canvas:
+          $ref: '#/components/schemas/CanvasResponse'
+        ids:
+          description: The written frames' ids, in request order.
+          items:
+            type: string
+          type: array
+      required:
+      - canvas
+      - ids
       type: object
     PutGitHubPATRequest:
       properties:

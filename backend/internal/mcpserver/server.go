@@ -17,9 +17,8 @@ import (
 
 // This is the stdio MCP server AO passes to every chat session (ao-mcp, or
 // `ao mcp` without it), so the agent sees html_preview and html_render in its
-// tool list, and the computer use tools when the session has computer use
-// (cua.go). The agent's
-// harness spawns it outside the shell sandbox, so it reaches the loopback
+// tool list, the design canvas tools (canvas.go), and the computer use tools
+// when the session has computer use (cua.go). The agent's harness spawns it outside the shell sandbox, so it reaches the loopback
 // daemon even when the agent's own shell commands cannot. Hand-written, and
 // only what these tools need: newline-delimited JSON-RPC 2.0, one request at
 // a time, nothing on stdout but replies.
@@ -127,7 +126,7 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		tools := append(append([]map[string]any{}, mcpTools...), s.cuaTools(ctx, state)...)
+		tools := append(append(append([]map[string]any{}, mcpTools...), canvasTools...), s.cuaTools(ctx, state)...)
 		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
 		var p struct {
@@ -141,6 +140,10 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 		case "html_render":
 			resp.Result = s.callHTMLRender(ctx, p.Arguments)
 		default:
+			if result, ok := s.callCanvasTool(ctx, p.Name, p.Arguments); ok {
+				resp.Result = result
+				break
+			}
 			if s.cuaTools(ctx, state) != nil && state.cuaNames[p.Name] {
 				resp.Result = s.callCua(ctx, p.Name, p.Arguments)
 				break
