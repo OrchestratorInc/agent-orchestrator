@@ -4599,6 +4599,149 @@ paths:
       summary: Fetch link-preview metadata (Open Graph) for an external URL
       tags:
       - link-preview
+  /api/v1/mcp:
+    post:
+      operationId: mcpMessage
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MCPMessage'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MCPMessage'
+          description: OK
+        "202":
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Answer one MCP JSON-RPC message from an approved local app (needs an
+        MCP OAuth bearer token)
+      tags:
+      - mcp
+  /api/v1/mcp/apps:
+    get:
+      operationId: listMCPApps
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MCPAppsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the apps approved to use the local MCP endpoint
+      tags:
+      - mcp
+  /api/v1/mcp/apps/{id}:
+    delete:
+      operationId: revokeMCPApp
+      parameters:
+      - description: The app's id from GET /api/v1/mcp/apps.
+        in: path
+        name: id
+        required: true
+        schema:
+          description: The app's id from GET /api/v1/mcp/apps.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Revoke an app's MCP access; its next request is refused
+      tags:
+      - mcp
+  /api/v1/mcp/pairing-code:
+    post:
+      operationId: issueMCPPairingCode
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MCPPairingCodeResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Issue a one-time code that approves one app on the MCP approval page
+      tags:
+      - mcp
   /api/v1/mobile/browser-control:
     post:
       operationId: setMobileBrowserRemoteAccess
@@ -23913,6 +24056,69 @@ components:
           type: string
       required:
       - prUrl
+      type: object
+    MCPApp:
+      properties:
+        access:
+          enum:
+          - read
+          - full
+          type: string
+        connectedAt:
+          format: date-time
+          type: string
+        id:
+          description: Grant id; revoke with DELETE /api/v1/mcp/apps/{id}.
+          type: string
+        lastUsedAt:
+          format: date-time
+          type: string
+        name:
+          description: The name the app registered with.
+          type: string
+      required:
+      - id
+      - name
+      - access
+      - connectedAt
+      - lastUsedAt
+      type: object
+    MCPAppsResponse:
+      properties:
+        apps:
+          items:
+            $ref: '#/components/schemas/MCPApp'
+          type: array
+      required:
+      - apps
+      type: object
+    MCPMessage:
+      properties:
+        error: {}
+        id:
+          description: Request id, a string or number; absent on notifications.
+        jsonrpc:
+          enum:
+          - "2.0"
+          type: string
+        method:
+          description: initialize, ping, tools/list or tools/call.
+          type: string
+        params: {}
+        result: {}
+      required:
+      - jsonrpc
+      type: object
+    MCPPairingCodeResponse:
+      properties:
+        code:
+          type: string
+        expiresAt:
+          format: date-time
+          type: string
+      required:
+      - code
+      - expiresAt
       type: object
     MarkAllNotificationsReadRequest:
       properties:

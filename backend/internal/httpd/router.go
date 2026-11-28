@@ -89,7 +89,10 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountBrowserLive(r, deps.BrowserLive)
 	mountAwake(r, &controllers.AwakeController{Svc: deps.Awake})
 	mountMobileDevices(r, &controllers.MobileDevicesController{Registry: deps.DeviceRoster, Presence: deps.DeviceLive, Access: deps.DeviceAccess})
+	mountMCPOAuth(r, deps.MCPAuth)
 	api.Register(r)
+	// The MCP tools replay their requests through this router.
+	api.mcpAPI.Handler = r
 
 	return r
 }

@@ -35,6 +35,12 @@ func corsMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 			// GET, no-cors subresource, or a DNS-rebinding navigation).
 			w.Header().Add("Vary", "Origin")
 			w.Header().Add("Vary", "Sec-Fetch-Site")
+			// The MCP approval page is a page the user's browser opens and
+			// submits to itself; it gets no CORS headers (ADR 0007).
+			if mcpApprovalPageRequest(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
 			if !browserRequestAllowed(r, allowed) {
 				writeOriginForbidden(w, r)
 				return
@@ -140,6 +146,11 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/agents/codex/auth/operations",
 			"/api/v1/agents/claude-code/auth/operations",
 			"/api/v1/agents/provider-keys",
+		}},
+		// Approving and revoking apps on the local MCP endpoint (ADR 0007).
+		{"MCP app management", []string{
+			"/api/v1/mcp/apps",
+			"/api/v1/mcp/pairing-code",
 		}},
 		// Cua Driver operates native apps with the user's OS permissions, and
 		// the settings toggle decides whether agents are told to use it.

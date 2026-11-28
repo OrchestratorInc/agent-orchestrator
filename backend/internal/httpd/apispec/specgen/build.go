@@ -751,6 +751,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMobileDeviceResponse":             "MobileDeviceResponse",
 	"ControllersMobileDevicesResponse":            "MobileDevicesResponse",
 	"ControllersMobileDeviceIDParam":              "MobileDeviceIDParam",
+	"ControllersMCPApp":                           "MCPApp",
+	"ControllersMCPAppsResponse":                  "MCPAppsResponse",
+	"ControllersMCPAppIDParam":                    "MCPAppIDParam",
+	"ControllersMCPMessage":                       "MCPMessage",
+	"ControllersMCPPairingCodeResponse":           "MCPPairingCodeResponse",
 	"ControllersPushPairingIDParam":               "PushPairingIDParam",
 	// devimport report
 	"DevimportReport":   "DevImportProjectsReport",
@@ -910,6 +915,7 @@ func operations() []operation {
 	ops = append(ops, mobileOperations()...)
 	ops = append(ops, awakeOperations()...)
 	ops = append(ops, mobileDeviceOperations()...)
+	ops = append(ops, mcpOperations()...)
 	ops = append(ops, browserOperations()...)
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
@@ -3102,6 +3108,58 @@ func mobileDeviceOperations() []operation {
 				{http.StatusNoContent, nil},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// mcpOperations declares the local MCP endpoint and the management of the
+// apps approved to use it (ADR 0007). Must stay 1:1 with the routes
+// MCPController registers (enforced by the parity test).
+func mcpOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodPost, path: "/api/v1/mcp", id: "mcpMessage", tag: "mcp",
+			summary: "Answer one MCP JSON-RPC message from an approved local app (needs an MCP OAuth bearer token)",
+			reqBody: controllers.MCPMessage{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MCPMessage{}},
+				{http.StatusAccepted, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusUnauthorized, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/mcp/apps", id: "listMCPApps", tag: "mcp",
+			summary: "List the apps approved to use the local MCP endpoint",
+			resps: []respUnit{
+				{http.StatusOK, controllers.MCPAppsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/mcp/apps/{id}", id: "revokeMCPApp", tag: "mcp",
+			summary:    "Revoke an app's MCP access; its next request is refused",
+			pathParams: []any{controllers.MCPAppIDParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/mcp/pairing-code", id: "issueMCPPairingCode", tag: "mcp",
+			summary: "Issue a one-time code that approves one app on the MCP approval page",
+			resps: []respUnit{
+				{http.StatusOK, controllers.MCPPairingCodeResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
 	}

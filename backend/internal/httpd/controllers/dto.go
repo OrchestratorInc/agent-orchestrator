@@ -270,6 +270,44 @@ type CodexAccountSwitchIDParam struct {
 	SwitchID string `path:"switchId" description:"Durable Codex account switch identifier."`
 }
 
+// MCPApp is an app approved to use the local MCP endpoint (ADR 0007).
+type MCPApp struct {
+	ID          string    `json:"id" description:"Grant id; revoke with DELETE /api/v1/mcp/apps/{id}."`
+	Name        string    `json:"name" description:"The name the app registered with."`
+	Access      string    `json:"access" enum:"read,full"`
+	ConnectedAt time.Time `json:"connectedAt"`
+	LastUsedAt  time.Time `json:"lastUsedAt"`
+}
+
+// MCPAppsResponse is the body of GET /api/v1/mcp/apps.
+type MCPAppsResponse struct {
+	Apps []MCPApp `json:"apps"`
+}
+
+// MCPAppIDParam is the {id} path parameter of DELETE /api/v1/mcp/apps/{id}.
+type MCPAppIDParam struct {
+	ID string `path:"id" description:"The app's id from GET /api/v1/mcp/apps."`
+}
+
+// MCPMessage documents the body of POST /api/v1/mcp and its reply: one
+// JSON-RPC 2.0 message of the Model Context Protocol (Streamable HTTP, JSON
+// responses only). The endpoint needs an MCP OAuth bearer token (ADR 0007).
+type MCPMessage struct {
+	JSONRPC string          `json:"jsonrpc" enum:"2.0"`
+	ID      json.RawMessage `json:"id,omitempty" description:"Request id, a string or number; absent on notifications."`
+	Method  string          `json:"method,omitempty" description:"initialize, ping, tools/list or tools/call."`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
+}
+
+// MCPPairingCodeResponse is the body of POST /api/v1/mcp/pairing-code: a
+// one-time code that approves one app on the MCP approval page.
+type MCPPairingCodeResponse struct {
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
 // ListProjectsResponse is the body of GET /api/v1/projects.
 type ListProjectsResponse struct {
 	Projects []projectsvc.Summary `json:"projects"`

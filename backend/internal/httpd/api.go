@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/agenttools"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
@@ -17,6 +18,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpauth"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcprpc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
@@ -132,6 +135,9 @@ type APIDeps struct {
 	DeviceAccess controllers.DeviceAccess
 	// AccessDevices links push registrations to device tokens.
 	AccessDevices *mobilebridge.AccessDevices
+	// MCPAuth is the OAuth server and bearer check for the local MCP endpoint
+	// (ADR 0007). Nil leaves the MCP routes answering 501.
+	MCPAuth *mcpauth.Service
 }
 
 // normalizeAPIDeps closes the Presence/DeviceLive duplication trap structurally.
@@ -205,6 +211,10 @@ type API struct {
 	sessionSearch *controllers.SessionSearchController
 	github        *controllers.GitHubController
 	events        *EventsController
+	mcp           *controllers.MCPController
+	// mcpAPI replays the MCP tools' requests through the root router; the
+	// router hands itself over once it is built.
+	mcpAPI *agenttools.RouterAPI
 }
 
 // NewAPI constructs the API surface from its dependencies. cfg carries the
@@ -217,9 +227,12 @@ func NewAPI(cfg config.Config, deps APIDeps) *API {
 // newAPIWithLogger carries the daemon logger to controllers that emit service
 // errors, so their logs use the same configured handler as the rest of HTTP.
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
+	mcpAPI := &agenttools.RouterAPI{}
 	return &API{
-		cfg:  cfg,
-		deps: deps,
+		cfg:    cfg,
+		deps:   deps,
+		mcpAPI: mcpAPI,
+		mcp:    newMCPController(cfg, deps, mcpAPI, log),
 		agents: &controllers.AgentsController{
 			Catalog:  deps.Agents,
 			Projects: deps.Projects,
@@ -280,6 +293,19 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
 		github:        &controllers.GitHubController{Svc: deps.GitHub},
 		events:        &EventsController{Source: deps.CDC, Live: deps.Events},
+	}
+}
+
+// newMCPController builds the local MCP endpoint (ADR 0007). Its tools need
+// the change log for waiting; without MCPAuth the routes answer 501.
+func newMCPController(cfg config.Config, deps APIDeps, api *agenttools.RouterAPI, log *slog.Logger) *controllers.MCPController {
+	if deps.MCPAuth == nil {
+		return &controllers.MCPController{}
+	}
+	tools := agenttools.New(agenttools.Deps{API: api, Changes: deps.CDC, Live: deps.Events, Version: cfg.Telemetry.AppVersion, Log: loggerOrDefault(log)})
+	return &controllers.MCPController{
+		Auth:   deps.MCPAuth,
+		Server: &mcprpc.Server{Name: "orchestrator", Version: cfg.Telemetry.AppVersion, Instructions: agenttools.Instructions, Tools: tools},
 	}
 }
 
@@ -462,8 +488,12 @@ func (a *API) Register(root chi.Router) {
 			a.prPreview.Register(r)
 			a.sessionSearch.Register(r)
 			a.github.Register(r)
+			a.mcp.Register(r)
 			// Sibling REST controllers plug in here.
 		})
+		// A tool call may wait up to 50 seconds, and every request it replays
+		// keeps its own route's budget.
+		a.mcp.RegisterEndpoint(r)
 		// Long-lived streams intentionally bypass the REST timeout middleware.
 		a.notifications.RegisterStream(r)
 		a.codexAccounts.RegisterStreams(r)
