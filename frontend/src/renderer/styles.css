@@ -8568,3 +8568,13 @@ html[data-new-desktop-ui] .cursor-chat-composer [data-context-meter] > svg {
 	width: 16px;
 	height: 16px;
 }
+
+/* The design canvas fills the rail panel: inside its 1px edge, with bottom
+ * corners at the panel's radius less that edge, so the two run parallel. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas {
+	padding: 0 1px 1px;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas__board {
+	border-radius: 0 0 calc(var(--floating-panel-radius) - 1px) calc(var(--floating-panel-radius) - 1px);
+}
