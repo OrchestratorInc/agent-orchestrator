@@ -26,7 +26,7 @@ type AccessDevice struct {
 	// InstallID links the device to its push registration.
 	InstallID string `json:"installId,omitempty"`
 	// AccountTokenHashes lists the account tokens this device fetched from the
-	// host, newest last. A hash stops matching once its token is rotated.
+	// host: the one that is current, plus at most one newer attempt.
 	AccountTokenHashes []string `json:"accountTokenHashes,omitempty"`
 	// TracksAccountClaims is false for a device paired before claims were
 	// recorded: it may hold an account token the host cannot name.
@@ -34,9 +34,6 @@ type AccessDevice struct {
 	CreatedAt           time.Time `json:"createdAt"`
 	LastSeenAt          time.Time `json:"lastSeenAt"`
 }
-
-// maxAccountClaims bounds the claims kept per device.
-const maxAccountClaims = 4
 
 // Keys of the shared credentials' last-used times.
 const (
@@ -225,23 +222,26 @@ func (r *AccessDevices) LinkInstall(id, installID string) error {
 }
 
 // RecordAccountClaim notes that the device fetched the account token with this
-// hash. It adds to the earlier claims, so a failed token replacement keeps the
-// claim on the token that is still current.
-func (r *AccessDevices) RecordAccountClaim(id, hash string) error {
+// hash. current is the hash of the token that is current now. The device keeps
+// its claim on that token and drops claims on tokens that are not current, so
+// a failed replacement keeps the claim on the live token however often it
+// repeats, and the list never grows past two.
+func (r *AccessDevices) RecordAccountClaim(id, hash, current string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	device, ok := r.devices[id]
 	if !ok {
 		return ErrDeviceNotFound
 	}
-	if slices.Contains(device.AccountTokenHashes, hash) {
+	next := make([]string, 0, 2)
+	if current != "" && current != hash && slices.Contains(device.AccountTokenHashes, current) {
+		next = append(next, current)
+	}
+	next = append(next, hash)
+	if slices.Equal(next, device.AccountTokenHashes) {
 		return nil
 	}
 	previous := device.AccountTokenHashes
-	next := append(slices.Clone(previous), hash)
-	if len(next) > maxAccountClaims {
-		next = next[len(next)-maxAccountClaims:]
-	}
 	device.AccountTokenHashes = next
 	r.devices[id] = device
 	if err := r.persistLocked(); err != nil {

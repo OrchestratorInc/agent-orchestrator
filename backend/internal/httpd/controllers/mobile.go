@@ -1061,11 +1061,11 @@ func (b *BridgeService) IssueAccountTokenForDevice(deviceID, accountID string) (
 
 // recordAccountClaim ties the account token to the device that fetched it. It
 // fails closed: a token the host cannot attribute is not handed out.
-func (b *BridgeService) recordAccountClaim(deviceID, token string) error {
+func (b *BridgeService) recordAccountClaim(deviceID, token, currentHash string) error {
 	if deviceID == "" || b.Devices == nil {
 		return nil
 	}
-	return b.Devices.RecordAccountClaim(deviceID, mobilebridge.HashPassword(token))
+	return b.Devices.RecordAccountClaim(deviceID, mobilebridge.HashPassword(token), currentHash)
 }
 
 func (b *BridgeService) issueAccountToken(password, deviceID, accountID string) (RemoteHostAccountTokenResponse, error) {
@@ -1095,7 +1095,7 @@ func (b *BridgeService) issueAccountToken(password, deviceID, accountID string) 
 	// durable token. A different account intentionally rotates it.
 	if accountID != "" && accountID == state.AccountTokenOwner && state.AccountToken != "" &&
 		mobilebridge.PasswordMatches(state.AccountTokenHash, state.AccountToken) {
-		if err := b.recordAccountClaim(deviceID, state.AccountToken); err != nil {
+		if err := b.recordAccountClaim(deviceID, state.AccountToken, state.AccountTokenHash); err != nil {
 			return RemoteHostAccountTokenResponse{}, err
 		}
 		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
@@ -1111,7 +1111,7 @@ func (b *BridgeService) issueAccountToken(password, deviceID, accountID string) 
 	token := hex.EncodeToString(secret)
 	// Record the claim first: a device that was just removed gets no token, and
 	// a claim on a token that never becomes current is stale and harmless.
-	if err := b.recordAccountClaim(deviceID, token); err != nil {
+	if err := b.recordAccountClaim(deviceID, token, state.AccountTokenHash); err != nil {
 		return RemoteHostAccountTokenResponse{}, err
 	}
 	state.AccountTokenHash = mobilebridge.HashPassword(token)

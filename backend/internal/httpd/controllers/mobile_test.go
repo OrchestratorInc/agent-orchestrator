@@ -1463,3 +1463,41 @@ func TestRevokingADevicePairedBeforeClaimsWereRecordedRotatesTheToken(t *testing
 		t.Fatal("revoking a pre-upgrade device left the account token valid")
 	}
 }
+
+// The claim on the live token must survive any number of failed replacements.
+func TestRepeatedFailedReplacementsKeepTheClaimOnTheCurrentToken(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the process cannot write to")
+	}
+	bridge, lan, path := newRevokeBridge(t)
+	device, _, err := bridge.Devices.Issue("phone", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.IssueAccountTokenForDevice(device.ID, "user-a"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	for _, account := range []string{"user-b", "user-c", "user-d", "user-e", "user-f", "user-g"} {
+		if _, err := bridge.IssueAccountTokenForDevice(device.ID, account); err == nil {
+			t.Fatalf("a replacement that could not be saved reported success for %s", account)
+		}
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bridge.RevokeDevice(device.ID); err != nil {
+		t.Fatal(err)
+	}
+	state, err := mobilebridge.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.AccountToken != "" || lan.accountHash != "" {
+		t.Fatal("repeated failed replacements evicted the claim, so the revoke left the first token valid")
+	}
+}
