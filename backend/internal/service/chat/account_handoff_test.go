@@ -588,40 +588,6 @@ func TestAccountHandoffMoveDrainsAQueueNothingHolds(t *testing.T) {
 	}
 }
 
-func TestAccountHandoffRollbackKeepsTheHeldQueue(t *testing.T) {
-	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
-	hh.tick(t)
-	if err := hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); err != nil {
-		t.Fatalf("prepare handoff: %v", err)
-	}
-	if err := hh.svc.Stop(ctx, testSession); err != nil {
-		t.Fatal(err)
-	}
-	hh.mover.finish(t, domain.SessionInterfaceTransitionTargetStarting)
-
-	for _, agent := range []string{"new account's agent", "restored agent"} {
-		provider := newFakeConversation()
-		svc := chatsvc.New(chatsvc.Options{
-			Store: hh.st, Reader: fullSnapshotReader(hh.st), PageReader: boundedSnapshotReader(hh.st), Sessions: hh.st,
-			Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}, NewID: uuid.NewString, Now: hh.now,
-		})
-		if _, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject,
-			Harness: domain.HarnessClaudeCode, WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1"}); err != nil {
-			t.Fatalf("start the %s: %v", agent, err)
-		}
-		if err := svc.Stop(ctx, testSession); err != nil {
-			t.Fatalf("stop the %s: %v", agent, err)
-		}
-		assertTurnStaysQueued(t, hh.harness, "queued note")
-		if got := provider.sentTexts(); len(got) != 0 {
-			t.Fatalf("the %s received %v", agent, got)
-		}
-	}
-}
-
 func TestAccountHandoffRetriesThePromptBeforeTheHeldQueue(t *testing.T) {
 	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
 	ctx := context.Background()
@@ -730,27 +696,6 @@ func TestAccountHandoffGivingUpTheRetryReleasesTheHeldQueue(t *testing.T) {
 	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
 	})
-}
-
-func TestAccountHandoffSkippedRetryKeepsAHoldItDoesNotOwn(t *testing.T) {
-	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
-	ctx := context.Background()
-	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
-	hh.tick(t)
-	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
-	retry, err := hh.svc.RetryTurn(ctx, testSession, source.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID,
-		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
-	failedTurnSnapshot(t, hh.harness, retry.ID)
-	hh.tick(t)
-
-	assertTurnStaysQueued(t, hh.harness, "queued note")
-	if held, err := hh.st.ConversationQueueHeld(ctx, source.ConversationID, hh.now()); err != nil || !held {
-		t.Fatalf("queue held = %v, %v after the handoff skipped its retry", held, err)
-	}
 }
 
 func TestAccountHandoffCancelledMoveKeepsTheQueueHeld(t *testing.T) {

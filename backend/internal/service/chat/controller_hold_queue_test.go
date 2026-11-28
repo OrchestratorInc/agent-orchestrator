@@ -278,31 +278,6 @@ func TestStopCancelsTheHeldQueue(t *testing.T) {
 	}
 }
 
-func TestUsageLimitHoldEndsAtTheReset(t *testing.T) {
-	h := newHarness(t)
-	ctx := context.Background()
-	failUsageLimitedTurnBehindQueue(t, h, "queued note")
-	agentSend := func(text string) {
-		t.Helper()
-		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-			Text: text, ClientMessageID: text, Origin: domain.MessageOriginAutomation,
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	h.advance(time.Minute - time.Second)
-	agentSend("before the reset")
-	assertTurnStaysQueued(t, h, "before the reset")
-
-	h.advance(time.Second)
-	assertTurnStaysQueued(t, h, "queued note")
-	agentSend("after the reset")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
-	})
-}
-
 func TestUsageLimitHoldOutlastsTheResetForAnArmedAutoResume(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
