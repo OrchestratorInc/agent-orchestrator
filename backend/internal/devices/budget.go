@@ -424,9 +424,11 @@ func (s *Service) beginSuspendLocked(id domain.SessionID, l Lease) Lease {
 	s.leases[id] = l
 	s.holdReleaseLocked(deviceKey(l.Device))
 	if s.suspending == nil {
-		s.suspending = map[string]bool{}
+		s.suspending = map[string]chan struct{}{}
 	}
-	s.suspending[deviceKey(l.Device)] = true
+	if s.suspending[deviceKey(l.Device)] == nil {
+		s.suspending[deviceKey(l.Device)] = make(chan struct{})
+	}
 	s.stopWatchLocked(id)
 	return l
 }
@@ -448,7 +450,10 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 	}
 	s.mu.Lock()
 	s.dropReleaseLocked(key)
-	delete(s.suspending, key)
+	if done := s.suspending[key]; done != nil {
+		close(done)
+		delete(s.suspending, key)
+	}
 	cur, held := s.leases[id]
 	held = held && deviceKey(cur.Device) == key
 	switch {

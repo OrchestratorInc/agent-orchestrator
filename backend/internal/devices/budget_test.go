@@ -529,6 +529,99 @@ func TestReleasingADeviceMidSleepKeepsItOffLimitsUntilItIsOff(t *testing.T) {
 	}
 }
 
+// A wake that arrives while the device is still being put to sleep (the tab
+// shows asleep as soon as the sleep begins) waits for the shutdown, then boots
+// the device: booting it during the shutdown would find it running and do
+// nothing, leaving the lease awake on a device that then goes off.
+func TestAWakeDuringASleepWaitsForTheShutdown(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	gate := make(chan struct{})
+	p.mu.Lock()
+	p.shutdownGate = gate
+	p.coldBoots = nil
+	p.mu.Unlock()
+	slept := make(chan struct{})
+	go func() { svc.suspendIdle(ctx); close(slept) }()
+	waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+	woke := make(chan error, 1)
+	go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{}); woke <- err }()
+	time.Sleep(50 * time.Millisecond)
+	p.mu.Lock()
+	early := len(p.coldBoots)
+	p.mu.Unlock()
+	if early != 0 {
+		t.Fatal("booted the device while its sleep was still shutting it down")
+	}
+	p.setBooted("A", false) // what the shutdown does
+	close(gate)
+	<-slept
+	if err := <-woke; err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := svc.Lease("s-1"); held.Suspended {
+		t.Fatal("still asleep after the wake")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.Equal(p.coldBoots, []string{"A"}) {
+		t.Fatalf("booted from off %v, want A once, after the sleep", p.coldBoots)
+	}
+}
+
+// Two wakes of the same sleeping device (the Device tab and the phone) while
+// room is being made: the first reserves the device under the plan's lock, so
+// the second does not shut down another parked device for the same slot. A
+// parked device being shut down still counts until it is off.
+func TestASecondWakeWhileRoomIsMadeDoesNotEvictAgain(t *testing.T) {
+	p := iosFleet()
+	p.devices = append(p.devices, ports.DeviceInfo{ID: "D", Name: "iPhone D", Platform: ports.DevicePlatformIOS})
+	svc, clock := budgetService(t, p, 2*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	svc.suspendIdle(ctx)
+	p.setBooted("A", false)
+	for _, held := range []struct {
+		id     domain.SessionID
+		device string
+	}{{"s-2", "C"}, {"s-3", "D"}} {
+		openOn(t, svc, p, held.id, OpenRequest{DeviceID: held.device})
+		if err := svc.Close(ctx, held.id, false); err != nil { // parked, still running
+			t.Fatal(err)
+		}
+	}
+	clock.advance(time.Hour)
+	gate := make(chan struct{})
+	p.mu.Lock()
+	p.shutdownGate = gate
+	p.shutdowns = nil
+	p.mu.Unlock()
+	results := make(chan error, 2)
+	go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{}); results <- err }()
+	waitFor(t, func() bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.releasing) > 0 // the first wake's plan claimed a parked device
+	})
+	go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{}); results <- err }()
+	time.Sleep(50 * time.Millisecond)
+	close(gate)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.shutdowns) != 1 {
+		t.Fatalf("shut down %v for one wake, want one parked device", p.shutdowns)
+	}
+}
+
 // A device AO booted that its user then shut down and started again (in
 // Xcode, say) is theirs: AO leaves it running rather than putting it to sleep
 // when the session stops using it.
