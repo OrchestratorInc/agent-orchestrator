@@ -153,6 +153,13 @@ describe("WorkerBoardList's updated pill", () => {
 		expect(pill()).toBeUndefined();
 	});
 
+	// At rest the pill sits on the first section header, which folds when it is
+	// Pinned: a touch margin past the capsule took header taps that missed it.
+	it("takes only the taps that land on the capsule", () => {
+		holdNews();
+		expect(pill()!.props.hitSlop).toBeUndefined();
+	});
+
 	it("scrolls to the top on a page that passes no list ref, as a project's page does", () => {
 		fixtures.platform = "android";
 		holdNews();

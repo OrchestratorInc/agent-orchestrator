@@ -758,8 +758,8 @@ function UpdatesPill({ count, overlayTopInset, headerHeight, restingTop, scrollY
 			accessibilityRole="button"
 			accessibilityLabel={`${label}. Show latest.`}
 			android_ripple={feedback.android_ripple}
-			// The capsule stays compact; its touch area reaches the platform's target.
-			hitSlop={space.sm}
+			// No touch margin past the capsule: at rest it sits on the first section
+			// header, and a margin took taps meant to fold Pinned.
 			onPress={onPress}
 			style={({ pressed }) => [styles.updatesPill, { top }, pressed && feedback.pressed]}
 		>
