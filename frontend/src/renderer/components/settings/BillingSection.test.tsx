@@ -650,6 +650,21 @@ describe("BillingSection yearly billing", () => {
 		expect(within(card("starter")).getByText("$20")).toBeInTheDocument();
 		expect(mocks.openExternal).not.toHaveBeenCalled();
 	});
+
+	// Stripe gives amounts in the currency's smallest unit: hundredths of a dollar, but whole yen.
+	it("prices a zero-decimal currency in whole units, and keeps cents for others", async () => {
+		const yen = { ...plans[0], unitAmount: 3000, currency: "jpy", yearly: { id: "price_1y", unitAmount: 30000, currency: "jpy", interval: "year" } };
+		const cents = { ...plans[1], unitAmount: 1999, yearly: { id: "price_2y", unitAmount: 19990, currency: "usd", interval: "year" } };
+		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: [yen, cents] });
+		renderSection();
+		await findCard("starter");
+		expect(within(card("starter")).getByText("¥3,000")).toBeInTheDocument();
+		expect(within(card("pro")).getByText("$19.99")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: /Yearly/ })).toHaveTextContent("Save 17%");
+		chooseInterval(/Yearly/);
+		expect(within(card("starter")).getByText("¥30,000")).toBeInTheDocument();
+		expect(within(card("pro")).getByText("$199.90")).toBeInTheDocument();
+	});
 });
 
 describe("billing formatting", () => {
