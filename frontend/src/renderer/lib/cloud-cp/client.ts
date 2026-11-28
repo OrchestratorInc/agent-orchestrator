@@ -1019,8 +1019,9 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 
 	// A view of another branch or a pull request may first fetch through the
 	// session's git proxy for longer than the load balancer waits; the control
-	// plane then answers 503 WORKSPACE_VIEW_PREPARING and keeps the fetch
-	// running, so asking again shortly finds it done.
+	// plane then answers WORKSPACE_VIEW_PREPARING (429, a busy answer with
+	// Retry-After, not a server error) and keeps the fetch running, so asking
+	// again shortly finds it done.
 	async function requestView<T>(method: string, path: string, init: SendOptions = {}): Promise<T> {
 		for (let attempt = 0; ; attempt++) {
 			try {

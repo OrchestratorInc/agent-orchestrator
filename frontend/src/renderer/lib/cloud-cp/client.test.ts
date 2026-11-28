@@ -625,7 +625,7 @@ describe("cloud control-plane session lifecycle", () => {
 	// plane answers WORKSPACE_VIEW_PREPARING and keeps fetching, so the view is
 	// asked again after Retry-After.
 	it("asks again for a view the control plane is still preparing", async () => {
-		const preparing = () => new Response(JSON.stringify({ code: "WORKSPACE_VIEW_PREPARING", message: "preparing" }), { status: 503, headers: { "Content-Type": "application/json", "Retry-After": "0" } });
+		const preparing = () => new Response(JSON.stringify({ code: "WORKSPACE_VIEW_PREPARING", message: "preparing" }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "0" } });
 		const history = { view: { kind: "pull_request", name: "#12", tipSha: "a", baseSha: "b", baseRef: "origin/main", rangeMode: "since_base" }, commits: [], commitsTruncated: false, rangeSummary: { files: 0, additions: 0, deletions: 0 } };
 		const fetchMock = vi.fn()
 			.mockResolvedValueOnce(preparing())
@@ -636,7 +636,7 @@ describe("cloud control-plane session lifecycle", () => {
 
 		const stillPreparing = vi.fn(async () => preparing());
 		const giveUp = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: stillPreparing as typeof fetch });
-		await expect(giveUp.getWorkspaceBranches("org", "s")).rejects.toMatchObject({ status: 503, code: "WORKSPACE_VIEW_PREPARING" });
+		await expect(giveUp.getWorkspaceBranches("org", "s")).rejects.toMatchObject({ status: 429, code: "WORKSPACE_VIEW_PREPARING" });
 		expect(stillPreparing).toHaveBeenCalledTimes(4);
 	});
 

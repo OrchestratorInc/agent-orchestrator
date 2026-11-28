@@ -8,10 +8,12 @@ import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
  */
 export function fileAnnotationRange(reference: ChatFileReference, resolution: FileAnnotationResolution): FileAnnotationRange | undefined {
 	if (resolution.state === "changed") return undefined;
+	// Without an end, the range keeps its captured span from its resolved start.
+	const line = resolution.line ?? reference.line;
 	return {
 		...reference,
-		line: resolution.line ?? reference.line,
-		endLine: resolution.endLine ?? reference.endLine,
+		line,
+		endLine: resolution.endLine ?? line + (reference.endLine - reference.line),
 		lines: reference.lines.map((row) => ({
 			...row,
 			oldNo: row.oldNo == null ? null : row.oldNo + (resolution.oldLineOffset ?? 0),

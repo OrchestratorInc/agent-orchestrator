@@ -4,7 +4,9 @@ import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference } from "../.
 import { WorkspaceRequestError } from "./useSessionWorkspaceFiles";
 import { CloudCpError, withWorkspaceRepository, type CloudCpClient } from "../lib/cloud-cp";
 import {
+	cloudFileReferenceQueryKey,
 	cloudFilesReviewDataSource,
+	invalidateCloudFileReferences,
 	cloudWorkspaceReviewRevisionQueryOptions,
 	cloudWorkspaceView,
 	resolveCloudFileReference,
@@ -130,5 +132,39 @@ describe("Cloud workspace review queries", () => {
 		expect(unsupported).toHaveBeenCalledTimes(1);
 		const invalid = resolveCloudFileReference({ resolveFileReference: vi.fn().mockRejectedValue(new CloudCpError("bad", { status: 400, code: "CHAT_FILE_REFERENCE_INVALID" })) } as unknown as CloudCpClient, "org", { current: false });
 		await expect(invalid(reference)).rejects.toThrow("CHAT_FILE_REFERENCE_INVALID");
+	});
+
+	it("resolves at most two of a chat's chips at once, and drops a waiting one whose chip went away", async () => {
+		// Each resolution is a worker request; the control plane admits only a
+		// few per session, shared with the Files review.
+		const reference = { id: "r", order: 1, sessionId: "s", path: "a.ts", side: "new", line: 1, endLine: 1, lines: [], source: { kind: "workspace" }, truncated: false } as unknown as ChatFileReference;
+		const pending: Array<() => void> = [];
+		const resolveFileReference = vi.fn(() => new Promise((resolve) => pending.push(() => resolve({ state: "unchanged" }))));
+		const resolve = resolveCloudFileReference({ resolveFileReference } as unknown as CloudCpClient, "org", { current: false });
+		const gone = new AbortController();
+		const reads = [resolve({ ...reference, id: "1" }), resolve({ ...reference, id: "2" }), resolve({ ...reference, id: "3" }, gone.signal), resolve({ ...reference, id: "4" })];
+		await vi.waitFor(() => expect(resolveFileReference).toHaveBeenCalledTimes(2));
+		gone.abort();
+		await expect(reads[2]).rejects.toThrow();
+		pending.shift()?.();
+		await expect(reads[0]).resolves.toEqual({ state: "unchanged" });
+		// The aborted chip's turn went to the next one waiting.
+		await vi.waitFor(() => expect(resolveFileReference).toHaveBeenCalledTimes(3));
+		expect(resolveFileReference.mock.calls.map((call) => (call as unknown as [string, string, { id: string }])[2].id)).toEqual(["1", "2", "4"]);
+		pending.splice(0).forEach((finish) => finish());
+		await expect(Promise.all([reads[1], reads[3]])).resolves.toHaveLength(2);
+	});
+
+	it("reads chips again after the workspace changes or the session's worker comes back", async () => {
+		const queryClient = new QueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const event = (type: string) => ({ type, sessionId: "s", sequence: 1, payload: {}, createdAt: "2026-11-28T00:00:00Z" });
+		for (const type of ["workspace.changed", "worker.connected", "worker.ready"]) {
+			await invalidateCloudFileReferences(queryClient, "b", "o", "s", event(type));
+		}
+		await invalidateCloudFileReferences(queryClient, "b", "o", "s", event("chat.turn_completed"));
+		expect(invalidate).toHaveBeenCalledTimes(3);
+		// A read still running started before the event: it is replaced, not kept.
+		expect(invalidate).toHaveBeenLastCalledWith({ queryKey: cloudFileReferenceQueryKey("b", "o", "s") });
 	});
 });
