@@ -9,15 +9,17 @@ import type { ReviewComment, ReviewPRBlock } from "./review-comments";
 /**
  * The longest message the daemon's POST /sessions/{id}/send takes, in UTF-8
  * bytes (maxMessageLen in backend/internal/httpd/controllers/sessions.go). A
- * review bot's walkthrough alone is often two or three times this, so a longer
- * comment is cut and the worker is pointed at its URL for the rest.
+ * review bot's walkthrough alone is often two or three times this. Callers
+ * that deliver through /send pass it as `maxBytes`, and a longer comment is
+ * cut with a pointer to its URL; chat and Cloud delivery take no limit and
+ * pass nothing, so their messages are sent whole.
  */
-export const WORKER_MESSAGE_MAX_BYTES = 4096;
+export const SEND_MESSAGE_MAX_BYTES = 4096;
 
 /**
- * The most one name, file location or URL may take, so the fixed lines of a
- * message always leave room for its comment and its shortening note. Real
- * values are far shorter and pass unchanged.
+ * Under a limit, the most one name, file location or URL may take, so the
+ * fixed lines of a message always leave room for its comment and its
+ * shortening note. Real values are far shorter and pass unchanged.
  */
 const NAME_MAX_BYTES = 200;
 const LOCATION_MAX_BYTES = 600;
@@ -28,11 +30,14 @@ export function sanitizeWorkerMessagePart(value: string): string {
 	return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
 }
 
-/** One comment as the worker reads it: who, where, what, and a link back. */
-export function reviewCommentWorkerMessage(comment: ReviewComment, block: Pick<ReviewPRBlock, "number" | "webUrl">): string {
+/** A name, location or URL capped under a limit; as written without one. */
+const capPart = (text: string, cap: number, maxBytes: number | undefined) => maxBytes === undefined ? text : boundPart(text, cap);
+
+/** One comment as the worker reads it: who, where, what, and a link back. Cut to `maxBytes` when given. */
+export function reviewCommentWorkerMessage(comment: ReviewComment, block: Pick<ReviewPRBlock, "number" | "webUrl">, maxBytes?: number): string {
 	const reviewerId = comment.source === "orchestrator" ? comment.harness || "reviewer" : comment.author;
 	if (comment.kind === "inline") {
-		return formatInlineReviewCommentMessage({ body: comment.body, file: comment.file, line: comment.line, reviewerId, url: comment.url });
+		return formatInlineReviewCommentMessage({ body: comment.body, file: comment.file, line: comment.line, reviewerId, url: comment.url }, maxBytes);
 	}
 	return formatReviewSummaryMessage({
 		body: comment.body,
@@ -40,7 +45,7 @@ export function reviewCommentWorkerMessage(comment: ReviewComment, block: Pick<R
 		reviewerId,
 		source: comment.source === "orchestrator" ? "agent" : "external",
 		url: comment.url,
-	});
+	}, maxBytes);
 }
 
 /** A Send all message and the comments it carries, the ones to mark sent once it is delivered. */
@@ -48,24 +53,24 @@ export type ReviewCommentsWorkerMessage = { text: string; included: readonly Rev
 
 /**
  * A PR's open comments in one message, so the worker takes them as one round.
- * Over the limit, the room left beside the fixed lines is shared out: short
- * comments stay whole and the long ones are cut to an equal share. When there
- * are too many comments for even that, the last ones are left out (the message
- * says how many, with the PR link) and are not in `included`, so they stay
- * unsent for the next Send all.
+ * Without `maxBytes` every comment goes whole. Over a limit, the room left
+ * beside the fixed lines is shared out: short comments stay whole and the long
+ * ones are cut to an equal share. When there are too many comments for even
+ * that, the last ones are left out (the message says how many, with the PR
+ * link) and are not in `included`, so they stay unsent for the next Send all.
  */
-export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" | "webUrl">, comments: readonly ReviewComment[]): ReviewCommentsWorkerMessage {
+export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" | "webUrl">, comments: readonly ReviewComment[], maxBytes?: number): ReviewCommentsWorkerMessage {
 	const header = `Pull request #${block.number} has ${comments.length} open review ${comments.length === 1 ? "comment" : "comments"}. Address the actionable ones, run the relevant tests, commit the fixes, and push the branch.`;
 	const entries = comments.map((comment, index) => {
-		const reviewer = boundPart(sanitizeWorkerMessagePart(comment.source === "orchestrator" ? `Orchestrator review (${comment.harness || "reviewer"})` : `@${comment.author}`), NAME_MAX_BYTES);
-		const location = comment.file ? boundPart(sanitizeWorkerMessagePart(`${comment.file}${comment.line ? `:${comment.line}` : ""}`), LOCATION_MAX_BYTES) : comment.kind === "summary" ? "review summary" : "general PR comment";
+		const reviewer = capPart(sanitizeWorkerMessagePart(comment.source === "orchestrator" ? `Orchestrator review (${comment.harness || "reviewer"})` : `@${comment.author}`), NAME_MAX_BYTES, maxBytes);
+		const location = comment.file ? capPart(sanitizeWorkerMessagePart(`${comment.file}${comment.line ? `:${comment.line}` : ""}`), LOCATION_MAX_BYTES, maxBytes) : comment.kind === "summary" ? "review summary" : "general PR comment";
 		return {
 			head: `${index + 1}. ${reviewer} · ${location}`,
 			body: sanitizeWorkerMessagePart(comment.body.trim() || "No comment body provided."),
-			url: comment.url ? `URL: ${boundPart(sanitizeWorkerMessagePart(comment.url), URL_MAX_BYTES)}` : "",
+			url: comment.url ? `URL: ${capPart(sanitizeWorkerMessagePart(comment.url), URL_MAX_BYTES, maxBytes)}` : "",
 		};
 	});
-	const prUrl = boundPart(sanitizeWorkerMessagePart(block.webUrl.trim()), URL_MAX_BYTES);
+	const prUrl = capPart(sanitizeWorkerMessagePart(block.webUrl.trim()), URL_MAX_BYTES, maxBytes);
 	const render = (shown: typeof entries, bodies: readonly string[]) => {
 		const lines = [header];
 		shown.forEach((entry, index) => {
@@ -76,23 +81,25 @@ export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" 
 		if (more > 0) lines.push("", `…and ${more} more open ${more === 1 ? "comment" : "comments"}, left out to fit the message limit. Read ${more === 1 ? "it" : "them"} on the pull request${prUrl ? `: ${prUrl}` : "."}`);
 		return lines.join("\n");
 	};
+	if (maxBytes === undefined) return { text: render(entries, entries.map((entry) => entry.body)), included: comments };
 	// Every comment first; one fewer each time the cut bodies still do not fit.
 	for (let count = entries.length; count >= 0; count--) {
 		const shown = entries.slice(0, count);
-		const room = WORKER_MESSAGE_MAX_BYTES - utf8Length(render(shown, shown.map(() => "")));
+		const room = maxBytes - utf8Length(render(shown, shown.map(() => "")));
 		const shares = shareRoom(shown.map((entry) => utf8Length(entry.body)), room);
 		const message = render(shown, shown.map((entry, index) => fitText(entry.body, shares[index]!, Boolean(entry.url))));
-		if (utf8Length(message) <= WORKER_MESSAGE_MAX_BYTES) return { text: message, included: comments.slice(0, count) };
+		if (utf8Length(message) <= maxBytes) return { text: message, included: comments.slice(0, count) };
 	}
 	return { text: render([], []), included: [] };
 }
 
-export function formatInlineReviewCommentMessage(comment: { body?: string; file?: string; line?: number; reviewerId?: string; url?: string }): string {
-	const reviewer = boundPart(sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer"), NAME_MAX_BYTES);
+/** An inline comment for the worker; its body cut to fit `maxBytes` when given. */
+export function formatInlineReviewCommentMessage(comment: { body?: string; file?: string; line?: number; reviewerId?: string; url?: string }, maxBytes?: number): string {
+	const reviewer = capPart(sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer"), NAME_MAX_BYTES, maxBytes);
 	const file = sanitizeWorkerMessagePart(comment.file?.trim() || "");
-	const location = file ? boundPart(`${file}${comment.line ? `:${comment.line}` : ""}`, LOCATION_MAX_BYTES) : "general PR comment";
+	const location = file ? capPart(`${file}${comment.line ? `:${comment.line}` : ""}`, LOCATION_MAX_BYTES, maxBytes) : "general PR comment";
 	const body = sanitizeWorkerMessagePart(comment.body?.trim() || "No comment body provided.");
-	const url = boundPart(sanitizeWorkerMessagePart(comment.url?.trim() || ""), URL_MAX_BYTES);
+	const url = capPart(sanitizeWorkerMessagePart(comment.url?.trim() || ""), URL_MAX_BYTES, maxBytes);
 	const build = (text: string) => {
 		const lines = [
 			`A reviewer left an unresolved inline comment on your PR. Address it, commit the fix, and push the branch to GitHub.`,
@@ -109,13 +116,15 @@ export function formatInlineReviewCommentMessage(comment: { body?: string; file?
 		lines.push("", "You should not need to re-fetch review data unless you need additional context beyond what Orchestrator has provided here.");
 		return lines.join("\n");
 	};
-	return build(fitText(body, WORKER_MESSAGE_MAX_BYTES - utf8Length(build("")), Boolean(url)));
+	if (maxBytes === undefined) return build(body);
+	return build(fitText(body, maxBytes - utf8Length(build("")), Boolean(url)));
 }
 
-export function formatReviewSummaryMessage(summary: { body: string; pullRequestUrl?: string; reviewerId: string; source: "agent" | "external"; url?: string | null }): string {
-	const reviewer = boundPart(sanitizeWorkerMessagePart(summary.reviewerId.trim() || "reviewer"), NAME_MAX_BYTES);
+/** A review summary for the worker; its body cut to fit `maxBytes` when given. */
+export function formatReviewSummaryMessage(summary: { body: string; pullRequestUrl?: string; reviewerId: string; source: "agent" | "external"; url?: string | null }, maxBytes?: number): string {
+	const reviewer = capPart(sanitizeWorkerMessagePart(summary.reviewerId.trim() || "reviewer"), NAME_MAX_BYTES, maxBytes);
 	const body = sanitizeWorkerMessagePart(summary.body.trim());
-	const url = boundPart(sanitizeWorkerMessagePart((summary.url || summary.pullRequestUrl || "").trim()), URL_MAX_BYTES);
+	const url = capPart(sanitizeWorkerMessagePart((summary.url || summary.pullRequestUrl || "").trim()), URL_MAX_BYTES, maxBytes);
 	const source = summary.source === "agent" ? "Orchestrator review" : "external PR review";
 	const build = (text: string) => {
 		const lines = [
@@ -127,7 +136,8 @@ export function formatReviewSummaryMessage(summary: { body: string; pullRequestU
 		if (url) lines.push("", `Review URL: ${url}`);
 		return lines.join("\n");
 	};
-	return build(fitText(body, WORKER_MESSAGE_MAX_BYTES - utf8Length(build("")), Boolean(url)));
+	if (maxBytes === undefined) return build(body);
+	return build(fitText(body, maxBytes - utf8Length(build("")), Boolean(url)));
 }
 
 /** Bytes as the daemon counts them: the text's UTF-8 length. */
