@@ -85,3 +85,25 @@ func TestReceiveTransferReturnsAChatSessionToChat(t *testing.T) {
 		}
 	}
 }
+
+func TestOrchestratorReceiveWaitsForAnOrchestratorStart(t *testing.T) {
+	st := newFakeStore()
+	rec := domain.SessionRecord{ID: "mer-orchestrator", ProjectID: "mer", Kind: domain.KindOrchestrator}
+	st.sessions[rec.ID] = rec
+	svc := NewWithDeps(Deps{Manager: &receivingCommander{chatMoveCommander: &chatMoveCommander{fakeCommander: &fakeCommander{}}, received: rec}, Store: st})
+	unlock := svc.lockOrchestratorProject("mer")
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := svc.ReceiveTransfer(context.Background(), "mer", domain.SessionTransfer{Kind: domain.KindOrchestrator})
+		done <- err
+	}()
+	select {
+	case <-done:
+		t.Fatal("an orchestrator arrived while an orchestrator start held the project")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

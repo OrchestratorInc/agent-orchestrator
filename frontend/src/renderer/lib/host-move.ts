@@ -98,7 +98,10 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 		({ sessionId, warnings, resumed } = received);
 	} catch (error) {
 		const code = error instanceof Error ? apiErrorCode(error.cause) : undefined;
-		const message = code === "AGENT_AUTH_REQUIRED" ? notSignedIn(agentName ?? "The agent", target.label) : error instanceof Error ? error.message : String(error);
+		const message = code === "AGENT_AUTH_REQUIRED" ? notSignedIn(agentName ?? "The agent", target.label)
+			// An AO that receives only workers finds an orchestrator's transfer incomplete.
+			: code === "TRANSFER_INCOMPLETE" ? `${target.label} runs an AO version that cannot receive this session; update AO there first`
+			: error instanceof Error ? error.message : String(error);
 		// The destination may have started the session before it stopped answering.
 		// Leave the move pending so Retry finishes it instead of running it twice.
 		if (step === "receive" && (error instanceof Unreachable || code === "TRANSFER_UNCONFIRMED")) throw new MoveError(message, step, false, "RECEIVE_UNCONFIRMED", transferId);

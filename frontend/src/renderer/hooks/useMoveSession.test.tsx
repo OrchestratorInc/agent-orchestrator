@@ -48,11 +48,13 @@ it("says an offline destination is not reachable and leaves an unfinished move a
 	expect(useMoveStore.getState().moves["local:web-3"]).toEqual(failed);
 });
 
-const project = (id: string, enabled: boolean, puts: unknown[]) => ({
+/** A project whose intake writes land in log as "<id> on|off"; refuse fails them. */
+const project = (id: string, enabled: boolean, log: string[], refuse = false) => ({
 	GET: async () => ({ data: { status: "ok", project: { id, name: "Web", config: { trackerIntake: { enabled, labels: ["ao"] } } } } }),
-	PUT: async (_path: string, init: { body: unknown }) => {
-		puts.push(init.body);
-		return {};
+	PUT: async (_path: string, init: { body: { displayName: string; config: { trackerIntake: { enabled: boolean; labels: string[] } } } }) => {
+		const intake = init.body.config.trackerIntake;
+		log.push(`${id} ${intake.enabled ? "on" : "off"} ${intake.labels.join(",")} ${init.body.displayName}`);
+		return refuse ? { error: { code: "INVALID_CONFIG", message: "refused" } } : {};
 	},
 });
 
@@ -68,42 +70,62 @@ const web = {
 } as WorkspaceSummary;
 const target = { hostId: "host-b", projectId: "web-b", label: "MacBook B" };
 
-it("moves the orchestrator first and stops at the first session that does not move", async () => {
-	const puts: unknown[] = [];
-	clients.local = project("web", true, puts);
-	clients["host-b"] = project("web-b", false, puts);
+function moveAll(log: string[], failOn?: string) {
 	const showGlobalToast = vi.fn();
 	useUiStore.setState({ showGlobalToast });
-	const moved: string[] = [];
 	vi.mocked(runMove).mockImplementation(async (_key, input, options) => {
-		moved.push(input.source.sessionId);
-		if (input.source.sessionId === "web-1") options?.onFail?.(new MoveError("Claude isn't signed in on MacBook B.", "prepare", true));
+		log.push(`move ${input.source.sessionId}`);
+		if (input.source.sessionId === failOn) options?.onFail?.(new MoveError("Claude isn't signed in on MacBook B.", "prepare", true));
 		else options?.onDone?.({ committed: true } as MoveResult);
 	});
 	const { result } = renderHook(() => useMoveProject(), { wrapper });
+	return { run: result.current, showGlobalToast };
+}
 
-	await result.current(web, target);
+it("moves the orchestrator first, stops at the first session that does not move, and runs intake here again", async () => {
+	const log: string[] = [];
+	clients.local = project("web", true, log);
+	clients["host-b"] = project("web-b", false, log);
+	const { run, showGlobalToast } = moveAll(log, "web-1");
 
-	expect(moved).toEqual(["web-orchestrator", "web-1"]);
+	await run(web, target);
+
+	expect(log).toEqual(["web off ao Web", "move web-orchestrator", "move web-1", "web on ao Web"]);
 	expect(showGlobalToast).toHaveBeenCalledWith("Moved 1 of 3, then stopped", "\"Heron\" did not move: Claude isn't signed in on MacBook B.", expect.objectContaining({ tone: "error" }));
-	expect(puts).toEqual([]);
 });
 
-it("turns issue intake off here and on at the destination once every session moved", async () => {
-	const puts: unknown[] = [];
-	clients.local = project("web", true, puts);
-	clients["host-b"] = project("web-b", false, puts);
-	const showGlobalToast = vi.fn();
-	useUiStore.setState({ showGlobalToast });
-	vi.mocked(runMove).mockImplementation(async (_key, _input, options) => options?.onDone?.({ committed: true } as MoveResult));
-	const { result } = renderHook(() => useMoveProject(), { wrapper });
+it("pauses issue intake here before moving and turns it on at the destination after", async () => {
+	const log: string[] = [];
+	clients.local = project("web", true, log);
+	clients["host-b"] = project("web-b", false, log);
+	const { run, showGlobalToast } = moveAll(log);
 
-	await result.current(web, target);
+	await run(web, target);
 
-	expect(vi.mocked(runMove)).toHaveBeenCalledTimes(3);
-	expect(puts).toEqual([
-		{ displayName: "Web", config: { trackerIntake: { enabled: false, labels: ["ao"] } } },
-		{ displayName: "Web", config: { trackerIntake: { enabled: true, labels: ["ao"] } } },
-	]);
+	expect(log).toEqual(["web off ao Web", "move web-orchestrator", "move web-1", "move web-2", "web-b on ao Web"]);
 	expect(showGlobalToast).toHaveBeenCalledWith("Moved Web to MacBook B", "Issue intake now runs on MacBook B.", "success");
+});
+
+it("runs intake here again when the destination refuses it", async () => {
+	const log: string[] = [];
+	clients.local = project("web", true, log);
+	clients["host-b"] = project("web-b", false, log, true);
+	const { run, showGlobalToast } = moveAll(log);
+
+	await run(web, target);
+
+	expect(log.slice(-2)).toEqual(["web-b on ao Web", "web on ao Web"]);
+	expect(showGlobalToast).toHaveBeenCalledWith("Moved Web to MacBook B", "Issue intake was not moved. Check it in project settings here and on MacBook B.", "error");
+});
+
+it("reports a source computer that went offline as the session that did not move", async () => {
+	const log: string[] = [];
+	clients["host-b"] = project("web-b", false, log);
+	const { run, showGlobalToast } = moveAll(log);
+	const remote = { ...web, hostId: "host-a", sessions: web.sessions.map((session) => ({ ...session, hostId: "host-a" })) } as WorkspaceSummary;
+
+	await run(remote, target);
+
+	expect(log).toEqual([]);
+	expect(showGlobalToast).toHaveBeenCalledWith("Moved 0 of 3, then stopped", expect.stringMatching(/^"Orchestrator" did not move: .+ is not reachable$/), expect.objectContaining({ tone: "error" }));
 });

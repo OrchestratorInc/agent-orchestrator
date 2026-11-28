@@ -386,17 +386,27 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.Kind != domain.KindOrchestrator || tr.Bundle || tr.PreservedRef != "" || tr.HeadSHA != ws.head {
-		t.Fatalf("orchestrator transfer = kind %q bundle %v preserved %q head %q", tr.Kind, tr.Bundle, tr.PreservedRef, tr.HeadSHA)
+	if tr.Kind != domain.KindOrchestrator || tr.Branch != "" || tr.Bundle || tr.PreservedRef != "" || tr.HeadSHA != ws.head {
+		t.Fatalf("orchestrator transfer = kind %q branch %q bundle %v preserved %q head %q", tr.Kind, tr.Branch, tr.Bundle, tr.PreservedRef, tr.HeadSHA)
+	}
+	done := toB
+	done.SessionID = "web-2"
+	if _, err := m.CommitTransfer(ctx, "mer-1", "trorch001", done); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(ws.calls, "ForceDestroy:mer-1") || len(ws.released) > 0 {
+		t.Fatalf("the orchestrator's folder or branch was touched: calls %v, released %v", ws.calls, ws.released)
 	}
 
 	dest, destStore, _, _ := newMoveManager(t)
 	dest.agents = singleAgent{agent: &recordingAgent{}}
+	chat := &recordingLauncher{}
+	dest.chat = chat
 	origin := "https://github.com/o/r"
 	destStore.projects["web"] = domain.ProjectRecord{ID: "web", Path: "/repo/web", RepoOriginURL: origin}
 	destStore.sessions["web-1"] = domain.SessionRecord{ID: "web-1", ProjectID: "web", Kind: domain.KindOrchestrator}
-	arriving := domain.SessionTransfer{TransferID: "trorch002", RepoKey: domain.TransferRepoKey(origin), Branch: "orchestrator/mer-orchestrator",
-		HeadSHA: ws.head, Harness: domain.HarnessCodex, Kind: domain.KindOrchestrator, HandoffNote: "NOTE"}
+	arriving := domain.SessionTransfer{TransferID: "trorch002", RepoKey: domain.TransferRepoKey(origin),
+		HeadSHA: ws.head, Harness: domain.HarnessCodex, Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, HandoffNote: "NOTE"}
 	if _, err := dest.ReceiveTransfer(ctx, "web", arriving, "resume"); !errors.Is(err, ErrTransferOrchestratorExists) {
 		t.Fatalf("second orchestrator err = %v, want ErrTransferOrchestratorExists", err)
 	}
@@ -407,7 +417,11 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Kind != domain.KindOrchestrator || got.Metadata.Branch == arriving.Branch {
-		t.Fatalf("received kind %q on branch %q; want an orchestrator on this computer's own branch", got.Kind, got.Metadata.Branch)
+	if got.Kind != domain.KindOrchestrator {
+		t.Fatalf("received kind %q; want an orchestrator", got.Kind)
+	}
+	// No conversation came, so Chat starts from the handoff note.
+	if !slices.Contains(chat.turns, "NOTE") {
+		t.Fatalf("chat turns = %q; want the handoff note", chat.turns)
 	}
 }
