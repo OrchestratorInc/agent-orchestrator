@@ -2115,3 +2115,72 @@ func TestTaskStatusFoldRecheckKeepsNeedsInputAndFailures(t *testing.T) {
 		})
 	}
 }
+
+// A terminal turn that ended on an error (a usage limit, a failed request)
+// records no reply and leaves the agent at its prompt. Once the session has
+// sat there past the settle time, the task asks for a person instead of
+// reading running forever, and never invites a resend.
+func TestTaskStatusTerminalTurnStoppedWithoutReplyNeedsAPerson(t *testing.T) {
+	session := func(state string, lastActivity time.Duration) string {
+		return `{"session":{"id":"repo-2","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"` + state + `","lastActivityAt":"` + fakeNowRFC3339(lastActivity) + `"}}}`
+	}
+	history := `{"total":1,"offset":0,"turns":[{"userRequest":"Reply OK","agentResponse":"","at":"` + fakeNowRFC3339(-2*time.Minute) + `"}]}`
+	cases := []struct {
+		name         string
+		state        string
+		lastActivity time.Duration
+		want         string
+	}{
+		{"idle past the settle time", "idle", -time.Minute, "needs_input"},
+		{"waiting for input past the settle time", "waiting_input", -time.Minute, "needs_input"},
+		{"idle only just now: the reply may still be on its way", "idle", -5 * time.Second, "running"},
+		{"idle since before the turn: not this turn's stop", "idle", -3 * time.Minute, "running"},
+		{"still working", "active", -time.Minute, "running"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-2", 200, session(tc.state, tc.lastActivity))
+			d.set("GET /api/v1/sessions/repo-2/history", 200, history)
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-2", "--json")
+			res := decodeTaskResult(t, out)
+			if res["status"] != tc.want {
+				t.Fatalf("status = %v, want %s (err %v, out %s)", res["status"], tc.want, err, out)
+			}
+			if tc.want != "needs_input" {
+				return
+			}
+			if ExitCode(err) != 3 {
+				t.Fatalf("exit = %d, want 3", ExitCode(err))
+			}
+			reason, _ := res["reason"].(string)
+			fix, _ := res["fix"].(string)
+			if !strings.Contains(reason, "do not start it again") || !strings.Contains(fix, "ao session get repo-2") {
+				t.Fatalf("reason = %q, fix = %q", reason, fix)
+			}
+		})
+	}
+}
+
+// The same holds for an orchestrator's terminal brief, and `wait` returns as
+// soon as it sees the stop instead of running into its timeout.
+func TestTaskWaitTerminalOrchestratorStoppedWithoutReplyReturnsAtOnce(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle","lastActivityAt":"`+fakeNowRFC3339(-time.Minute)+`"}}}`)
+	d.set("GET /api/v1/sessions/repo-1/history", 200, `{"total":1,"offset":0,"turns":[
+		{"userRequest":"Reply OK","agentResponse":"","at":"`+fakeNowRFC3339(-90*time.Second)+`"}]}`)
+	id := fmt.Sprintf("repo-1:tui-%d", time.Unix(1_800_000_000, 0).Add(-2*time.Minute).UnixMilli())
+
+	deps := fakeClockDeps()
+	start := deps.Now()
+	out, _, err := executeCLI(t, deps, "task", "wait", id, "--json")
+	if ExitCode(err) != 3 {
+		t.Fatalf("exit = %d (%v), want 3; out = %s", ExitCode(err), err, out)
+	}
+	if res := decodeTaskResult(t, out); res["status"] != "needs_input" {
+		t.Fatalf("result = %v", res)
+	}
+	if waited := deps.Now().Sub(start); waited > 10*time.Second {
+		t.Fatalf("wait took %s on the fake clock; it should return on the first read", waited)
+	}
+}

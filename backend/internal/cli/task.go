@@ -72,6 +72,14 @@ var taskPollInterval = time.Second
 // (a rejected login, a missing key) still reports the failure.
 var taskRunningSettle = 5 * time.Second
 
+// taskTerminalNoReplySettle is how long a terminal session must sit at its
+// prompt, after the task's turn, with no reply recorded before the task is
+// reported as stopped without a reply. A turn that ends on an error (a usage
+// limit, a failed request) records no reply, so without this the task would
+// read "running" forever; the wait covers the short lag between the agent
+// going idle and its reply reaching the history.
+var taskTerminalNoReplySettle = 20 * time.Second
+
 // taskResult is the stable --json shape. Every field is always present.
 type taskResult struct {
 	Status     string   `json:"status"`
@@ -738,7 +746,8 @@ type taskSession struct {
 	ProvisionState string    `json:"provisionState"`
 	ProvisionError string    `json:"provisionError"`
 	Activity       struct {
-		State string `json:"state"`
+		State          string    `json:"state"`
+		LastActivityAt time.Time `json:"lastActivityAt"`
 	} `json:"activity"`
 }
 
@@ -972,7 +981,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 				transient:  isTransientReadErr(histErr),
 			}
 		case hist != nil:
-			eval = evaluateTerminalHistory(sess, hist, id)
+			eval = evaluateTerminalHistory(sess, hist, id, c.deps.Now())
 		case terminalTask:
 			// No recorded turns at all: activity cannot confirm this brief.
 			eval = terminalTaskUnconfirmed(sess)
@@ -987,6 +996,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		TaskID:     id.String(),
 		SessionIDs: append([]string{id.session}, eval.spawned...),
 		Reason:     eval.reason,
+		Fix:        eval.fix,
 	}
 	switch eval.failureCode {
 	case "auth_required":
@@ -1101,6 +1111,9 @@ type taskEvaluation struct {
 	// phase says why a task is still starting, so a timeout can name the
 	// likely cause instead of always suggesting sign-in.
 	phase string
+	// fix, when set, is the recovery the evaluation itself knows best; it
+	// takes the place of the default for its status.
+	fix string
 }
 
 // Why a task has not started yet.
@@ -1395,7 +1408,7 @@ func selectTerminalTaskTurn(turns []domain.HandoffTurn, id taskID, since time.Ti
 // turn for a worker task, or the latest turn for a worker an orchestrator task
 // started. A recorded turn with a reply, or one that later turns followed, is
 // done, which a terminal session's activity alone cannot show.
-func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id taskID) taskEvaluation {
+func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id taskID, now time.Time) taskEvaluation {
 	var idx int
 	since, terminalTask := id.terminalSince()
 	switch {
@@ -1439,8 +1452,35 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 		return taskEvaluation{status: taskStatusNeedsInput, reason: "the agent is waiting for your approval (terminal session)"}
 	case sess.Activity.State == "active":
 		return taskEvaluation{status: taskStatusRunning, reason: "the agent is working on it (terminal session)", phase: taskPhaseTerminalActive}
+	case terminalTurnStoppedWithoutReply(sess, turn, now):
+		// The agent is back at its prompt and the turn recorded no reply: it
+		// ended on an error (a usage limit, a failed request). Reporting it
+		// as running would leave the caller waiting forever, and as failed
+		// would invite a resend of a brief the agent may have acted on, so a
+		// person has to look.
+		return taskEvaluation{
+			status: taskStatusNeedsInput,
+			reason: "the agent stopped without replying to the task (terminal session); its turn likely ended on an error such as a usage limit or a failed request. It was submitted, so do not start it again",
+			fix:    fmt.Sprintf("check the session with `ao session get %s` or open it in the Orchestrator app, then resolve the error there", sess.ID),
+		}
 	}
 	return taskEvaluation{status: taskStatusRunning, reason: "the agent took the task and has not replied yet (terminal session)", phase: taskPhaseTerminalActive}
+}
+
+// terminalTurnStoppedWithoutReply reports a terminal session that has sat at
+// its prompt (idle or waiting for input) since after turn began, for at least
+// taskTerminalNoReplySettle, while turn recorded no reply.
+func terminalTurnStoppedWithoutReply(sess taskSession, turn domain.HandoffTurn, now time.Time) bool {
+	switch sess.Activity.State {
+	case "idle", "waiting_input":
+	default:
+		return false
+	}
+	at := sess.Activity.LastActivityAt
+	if at.IsZero() || now.IsZero() || at.Before(turn.At) {
+		return false
+	}
+	return now.Sub(at) >= taskTerminalNoReplySettle
 }
 
 func detailString(detail map[string]any, key string) string {
