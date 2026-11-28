@@ -175,6 +175,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent}/endpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store a custom API base URL and key for one agent */
+        put: operations["setAgentEndpoint"];
+        post?: never;
+        /** Remove the custom API endpoint for one agent */
+        delete: operations["clearAgentEndpoint"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent}/install": {
         parameters: {
             query?: never;
@@ -3267,6 +3285,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/attachments/leases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release or renew files staged for an unsent chat draft */
+        post: operations["updateSessionAttachmentLeases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/auto-inject-ci": {
         parameters: {
             query?: never;
@@ -6041,6 +6076,7 @@ export interface components {
             action: string;
             agentId: string;
             available: boolean;
+            customEndpoint?: components["schemas"]["AgentEndpointStatus"];
             displayCommand?: string;
             documentationUrl: string;
             guidance?: string;
@@ -6070,6 +6106,22 @@ export interface components {
             model?: string;
             permissions?: string;
             terminateOnPrMerge?: null | boolean;
+        };
+        AgentEndpointResponse: {
+            endpoint: components["schemas"]["AgentEndpointStatus"];
+        };
+        AgentEndpointStatus: {
+            /** @enum {string} */
+            authStyle?: "bearer" | "api-key";
+            authStyles: string[];
+            baseUrl?: string;
+            configured: boolean;
+            /** @enum {string} */
+            defaultAuthStyle: "bearer" | "api-key";
+            error?: string;
+            hasApiKey: boolean;
+            model?: string;
+            supportsModel: boolean;
         };
         AgentInfo: {
             /**
@@ -8973,6 +9025,8 @@ export interface components {
             agentRules?: string;
             agentRulesFile?: string;
             attribution?: components["schemas"]["AttributionConfig"];
+            autoInjectCI?: null | boolean;
+            autoInjectReview?: null | boolean;
             autoReview?: boolean;
             canonicalRepoURL?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
@@ -9916,6 +9970,19 @@ export interface components {
             sessionId: string;
             state: string;
         };
+        SetAgentEndpointRequest: {
+            /** @description API key; omit to keep the stored key. */
+            apiKey?: string;
+            /**
+             * @description Credential form; defaults per harness.
+             * @enum {string}
+             */
+            authStyle?: "bearer" | "api-key";
+            /** @description Absolute http(s) provider endpoint URL. */
+            baseUrl: string;
+            /** @description Default model. Omit it to keep the saved model or use the first model the endpoint lists. */
+            model?: string;
+        };
         SetBrowserRemoteAccessRequest: {
             enabled: boolean;
         };
@@ -10277,6 +10344,7 @@ export interface components {
         };
         StageSessionAttachmentsRequest: {
             attachments: components["schemas"]["AttachmentInput"][];
+            draft?: boolean;
         };
         StageSessionAttachmentsResponse: {
             paths: string[];
@@ -10461,6 +10529,7 @@ export interface components {
             installId?: string;
             isSignedIn?: null | boolean;
             lifetimeSessions?: null | number;
+            lifetimeWorkSessions?: null | number;
             optedOut: boolean;
         };
         TerminalShellCheckResponse: {
@@ -10582,6 +10651,13 @@ export interface components {
             config: components["schemas"]["ProjectConfig"];
             displayName: string;
         };
+        UpdateSessionAttachmentLeasesRequest: {
+            release?: string[];
+            renew?: string[];
+        };
+        UpdateSessionAttachmentLeasesResponse: {
+            missing: string[];
+        };
         UpdateSessionInterfaceRequest: {
             /** @enum {string} */
             defaultSessionMode: "chat" | "tui";
@@ -10624,6 +10700,9 @@ export interface components {
         UsageLimitLogin: {
             accountId: string;
             email?: string;
+            loginId?: string;
+            organizationName?: string;
+            organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
             provider: "claude" | "codex";
@@ -11622,6 +11701,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrewarmChatAgentResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setAgentEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAgentEndpointRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEndpointResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    clearAgentEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEndpointResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Implemented */
@@ -22502,6 +22685,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StageSessionAttachmentsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateSessionAttachmentLeases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSessionAttachmentLeasesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateSessionAttachmentLeasesResponse"];
                 };
             };
             /** @description Bad Request */
