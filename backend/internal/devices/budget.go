@@ -186,7 +186,7 @@ func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, r
 	}
 	pressure := s.cfg.MemoryPressure()
 	if pressure == PressureCritical {
-		return roomPlan{}, apierr.Conflict("NO_DEVICE_AVAILABLE", "This machine is critically low on memory, so AO is not starting another device. Close other apps, or release a device, and try again.", map[string]any{"platform": string(device.Platform), "memoryPressure": "critical"})
+		return roomPlan{}, criticalMemoryError(device.Platform)
 	}
 	need, budget := deviceMemory(device.Platform), s.cfg.MemoryBudget
 	if pressure == PressureWarning && used > 0 {
@@ -251,6 +251,29 @@ func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, r
 		return roomPlan{}, s.fullError(device.Platform, budget, running)
 	}
 	return plan, nil
+}
+
+// criticalMemoryError refuses a new device while the machine is critically
+// low on memory.
+func criticalMemoryError(platform ports.DevicePlatform) error {
+	return apierr.Conflict("NO_DEVICE_AVAILABLE", "This machine is critically low on memory, so AO is not starting another device. Close other apps, or release a device, and try again.", map[string]any{"platform": string(platform), "memoryPressure": "critical"})
+}
+
+// checkPressureBeforeBoot refuses to start a stopped device once the machine
+// is critically low on memory. Planning room checks too, but making room can
+// take seconds of shutdowns, and pressure can rise meanwhile; a device that is
+// running already is only reused.
+func (s *Service) checkPressureBeforeBoot(device ports.DeviceInfo) error {
+	if device.Booted {
+		return nil
+	}
+	s.mu.Lock()
+	pressure := s.cfg.MemoryPressure()
+	s.mu.Unlock()
+	if pressure == PressureCritical {
+		return criticalMemoryError(device.Platform)
+	}
+	return nil
 }
 
 // fullError says what fills the budget and who to ask.
