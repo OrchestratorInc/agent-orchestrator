@@ -124,6 +124,13 @@ func (t *toolset) orchestratorAsk(ctx context.Context, raw json.RawMessage) mcpr
 	if err != nil {
 		return failure(err)
 	}
+	started := time.Now()
+	unlock, err := t.lockAsk(ctx, orchestrator.ID, wait)
+	if err != nil {
+		return failure(err)
+	}
+	defer unlock()
+	wait = max(0, wait-time.Since(started))
 	before, err := t.history(ctx, orchestrator.ID, 1, 0)
 	if err != nil {
 		return failure(err)
@@ -150,6 +157,39 @@ func (t *toolset) orchestratorAsk(ctx context.Context, raw json.RawMessage) mcpr
 	out["status"] = "replied"
 	out["reply"] = clip(reply, maxTurnChars*2)
 	return result(out)
+}
+
+// errAskBusy reports an orchestrator still answering another ask.
+var errAskBusy = errors.New("another orchestrator_ask to this orchestrator is still waiting for its reply; try again shortly, or use session_send and wait_for_event")
+
+// lockAsk waits up to wait for the orchestrator's ask slot. Asks are
+// serialized because a reply is matched by turn order: two asks in flight
+// could each read the other's answer.
+func (t *toolset) lockAsk(ctx context.Context, orchestrator string, wait time.Duration) (func(), error) {
+	v, _ := t.asks.LoadOrStore(orchestrator, make(chan struct{}, 1))
+	slot, ok := v.(chan struct{})
+	if !ok {
+		return nil, errors.New("orchestrator ask slot has the wrong type")
+	}
+	unlock := func() { <-slot }
+	select {
+	case slot <- struct{}{}:
+		return unlock, nil
+	default:
+	}
+	if wait <= 0 {
+		return nil, errAskBusy
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case slot <- struct{}{}:
+		return unlock, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, errAskBusy
+	}
 }
 
 // awaitReply waits for the orchestrator to finish a turn newer than the

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -18,6 +19,9 @@ import (
 // toolset holds the dependencies every tool closes over.
 type toolset struct {
 	deps Deps
+	// asks holds one single-slot channel per orchestrator session, so asks
+	// to the same orchestrator run one at a time and each gets its own reply.
+	asks sync.Map
 }
 
 func (t *toolset) get(ctx context.Context, path string, out any) error {

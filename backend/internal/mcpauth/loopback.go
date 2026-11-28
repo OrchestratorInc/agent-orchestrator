@@ -89,5 +89,5 @@ func redirectMatches(registered, requested string) bool {
 		return false
 	}
 	return ur.Scheme == uq.Scheme && ur.Hostname() == uq.Hostname() && isLoopbackName(uq.Hostname()) &&
-		ur.Path == uq.Path && ur.RawQuery == uq.RawQuery && uq.Fragment == ""
+		ur.EscapedPath() == uq.EscapedPath() && ur.RawQuery == uq.RawQuery && uq.Fragment == ""
 }

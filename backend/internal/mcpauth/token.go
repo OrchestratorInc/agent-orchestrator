@@ -1,6 +1,7 @@
 package mcpauth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -96,10 +97,15 @@ func (s *Service) refresh(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, domain.ErrMCPGrantNotFound) {
 		// A rotated-away refresh token coming back means it leaked or the
 		// client is confused; either way the grant is no longer trusted.
-		if id, prevErr := s.store.MCPGrantIDByPreviousRefreshHash(ctx, oldHash); prevErr == nil {
-			if delErr := s.store.DeleteMCPGrant(ctx, id); delErr == nil {
-				s.log.Warn("mcp refresh token reused; grant revoked", "grant", id)
+		id, prevErr := s.store.MCPGrantIDByPreviousRefreshHash(ctx, oldHash)
+		switch {
+		case prevErr == nil:
+			if !s.revokeReusedGrant(ctx, w, id) {
+				return
 			}
+		case !errors.Is(prevErr, domain.ErrMCPGrantNotFound):
+			writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "could not check the refresh token")
+			return
 		}
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the refresh token is invalid or revoked")
 		return
@@ -127,6 +133,11 @@ func (s *Service) refresh(w http.ResponseWriter, r *http.Request) {
 	grant.LastUsedAt = now
 	if err := s.store.RotateMCPGrant(ctx, grant, oldHash); err != nil {
 		if errors.Is(err, domain.ErrMCPGrantNotFound) {
+			// Another request rotated this token first: the same token was
+			// used twice, so treat it as reuse.
+			if !s.revokeReusedGrant(ctx, w, grant.ID) {
+				return
+			}
 			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "the refresh token was already used")
 			return
 		}
@@ -134,6 +145,19 @@ func (s *Service) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeTokens(w, access, refresh, grant.Scope)
+}
+
+// revokeReusedGrant revokes a grant whose refresh token was used twice. It
+// writes an error and returns false when the revocation could not be stored,
+// so the client retries instead of believing the grant is gone.
+func (s *Service) revokeReusedGrant(ctx context.Context, w http.ResponseWriter, id string) bool {
+	if err := s.store.DeleteMCPGrant(ctx, id); err != nil && !errors.Is(err, domain.ErrMCPGrantNotFound) {
+		s.log.Error("revoke reused mcp grant", "grant", id, "err", err)
+		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "could not revoke the reused refresh token; try again")
+		return false
+	}
+	s.log.Warn("mcp refresh token reused; grant revoked", "grant", id)
+	return true
 }
 
 func newTokenPair() (access, refresh string, err error) {

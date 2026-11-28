@@ -885,10 +885,18 @@ describe("whole keyword matches", () => {
 	it("keep code to the rows that name it", () => {
 		const rows = buildSettingsCommands(appI18n.t, { developerMode: true, diagnostics: true, mac: true });
 		// Its title, Mobile's "qr code", the Harness page's "codex", Color theme's
-		// "VS Code" option, and last, loose letters of "Connected devices".
+		// "VS Code" option, Connected apps' "claude code", and last, loose
+		// letters of "Connected devices".
 		const ids = filterCommands(rows, "code").map((item) => item.id);
 		expect([...ids].sort()).toEqual(
-			["setting:color-theme", "setting:connection-password", "setting:harness", "setting:mobile", "setting:mobile-devices"],
+			[
+				"setting:color-theme",
+				"setting:connection-password",
+				"setting:harness",
+				"setting:mcp",
+				"setting:mobile",
+				"setting:mobile-devices",
+			],
 		);
 		expect(ids.at(-1)).toBe("setting:mobile-devices");
 	});

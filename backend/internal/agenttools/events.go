@@ -61,17 +61,18 @@ func (t *toolset) waitEvents(ctx context.Context, cursor int64, f eventFilter, w
 		}
 	})
 	defer unsubscribe()
+	until := time.Now().Add(wait)
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	poll := time.NewTicker(pollInterval)
 	defer poll.Stop()
 	for {
-		found, next, err := t.scanEvents(ctx, cursor, f)
+		found, next, err := t.scanEvents(ctx, cursor, f, until)
 		if err != nil {
 			return nil, cursor, err
 		}
 		cursor = next
-		if len(found) > 0 {
+		if len(found) > 0 || !time.Now().Before(until) {
 			return found, cursor, nil
 		}
 		select {
@@ -86,8 +87,10 @@ func (t *toolset) waitEvents(ctx context.Context, cursor int64, f eventFilter, w
 }
 
 // scanEvents reads the change log after cursor and returns the matches, up to
-// maxEvents, with the cursor past the last row it consumed.
-func (t *toolset) scanEvents(ctx context.Context, cursor int64, f eventFilter) ([]eventView, int64, error) {
+// maxEvents, with the cursor past the last row it consumed. It stops between
+// batches once until passes, so a long backlog cannot outlast the wait; the
+// returned cursor lets the caller continue from there.
+func (t *toolset) scanEvents(ctx context.Context, cursor int64, f eventFilter, until time.Time) ([]eventView, int64, error) {
 	var found []eventView
 	for {
 		batch, err := t.deps.Changes.EventsAfter(ctx, cursor, eventsBatch)
@@ -103,7 +106,7 @@ func (t *toolset) scanEvents(ctx context.Context, cursor int64, f eventFilter) (
 				return found, cursor, nil
 			}
 		}
-		if len(batch) < eventsBatch {
+		if len(batch) < eventsBatch || !time.Now().Before(until) {
 			return found, cursor, nil
 		}
 	}

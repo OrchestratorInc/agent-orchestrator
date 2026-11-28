@@ -26,7 +26,7 @@ Claude Code now lists tools such as `mcp__orchestrator__project_list` and `mcp__
 | **Read only** | `status`, `project_list`, `project_get`, `session_list`, `session_get`, `session_history`, `review_list`, `wait_for_event` |
 | **Full** | Everything above, plus `orchestrator_ensure`, `orchestrator_ask`, `worker_spawn`, `session_send`, `session_interrupt`, `session_kill`, `session_restore` |
 
-Each tool makes the same request the matching `ao` command makes, so it accepts and refuses the same things. Results never include project environment values or other secrets.
+Each tool makes the same request the matching `ao` command makes, so it accepts and refuses the same things. Results never include project environment values or session metadata. Session history is the conversation itself, so it includes anything typed into it, secrets too; approve an app for Read only only if you would let it read your chats.
 
 ## Revoke an app
 

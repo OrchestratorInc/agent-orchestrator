@@ -91,7 +91,7 @@ func (s *Service) authorizeGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	challenge := q.Get("code_challenge")
-	if q.Get("code_challenge_method") != "S256" || len(challenge) < 43 || len(challenge) > 128 {
+	if q.Get("code_challenge_method") != "S256" || !validChallenge(challenge) {
 		fail("invalid_request", "PKCE with code_challenge_method=S256 is required")
 		return
 	}
@@ -116,7 +116,7 @@ func (s *Service) authorizeGet(w http.ResponseWriter, r *http.Request) {
 	s.prunePendingLocked(s.now())
 	if len(s.pending) >= maxPending {
 		s.mu.Unlock()
-		s.renderFatal(w, http.StatusTooManyRequests, "Too many approvals are open. Finish or close them, then try again.")
+		s.renderFatal(w, http.StatusTooManyRequests, "Too many approvals are waiting. Finish one, or wait 10 minutes for unused ones to expire, then try again.")
 		return
 	}
 	s.pending[id] = &pendingAuth{
@@ -159,6 +159,15 @@ func (s *Service) authorizePost(w http.ResponseWriter, r *http.Request) {
 	if !scope.Valid() {
 		scope = domain.MCPScopeRead
 	}
+	// Check for room before spending the pairing code, so a full table does
+	// not burn the user's code.
+	s.pruneCodesLocked(s.now())
+	if len(s.codes) >= maxAuthCodes {
+		delete(s.pending, id)
+		s.mu.Unlock()
+		redirectWithError(w, r, p.redirectURI, p.state, "temporarily_unavailable", "too many sign-ins in progress")
+		return
+	}
 	if !s.pairing.Consume(strings.TrimSpace(r.PostForm.Get("code"))) {
 		p.attempts++
 		if p.attempts >= maxCodeAttempts {
@@ -180,12 +189,6 @@ func (s *Service) authorizePost(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.mu.Unlock()
 		redirectWithError(w, r, p.redirectURI, p.state, "server_error", "could not issue a code")
-		return
-	}
-	s.pruneCodesLocked(s.now())
-	if len(s.codes) >= maxAuthCodes {
-		s.mu.Unlock()
-		redirectWithError(w, r, p.redirectURI, p.state, "temporarily_unavailable", "too many sign-ins in progress")
 		return
 	}
 	s.codes[hashToken(code)] = authCode{

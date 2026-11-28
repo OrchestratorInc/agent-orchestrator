@@ -2,6 +2,7 @@ package mcpauth
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"unicode"
@@ -33,7 +34,8 @@ func (s *Service) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in registerRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRegisterBody)).Decode(&in); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRegisterBody))
+	if err := dec.Decode(&in); err != nil || dec.Decode(&struct{}{}) != io.EOF {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "body must be a JSON client metadata object")
 		return
 	}
@@ -66,7 +68,12 @@ func (s *Service) Register(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not register the client")
 		return
 	}
-	if n, err := s.store.CountUnapprovedMCPClients(ctx); err != nil || n >= maxUnapprovedClients {
+	n, err := s.store.CountUnapprovedMCPClients(ctx)
+	if err != nil {
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "could not register the client")
+		return
+	}
+	if n >= maxUnapprovedClients {
 		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many unapproved clients; approve or wait for old registrations to expire")
 		return
 	}

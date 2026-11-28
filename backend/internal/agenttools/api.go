@@ -18,18 +18,23 @@ type API interface {
 }
 
 // APIError is a daemon error response: its HTTP status and the error
-// envelope's code and message.
+// envelope's code, message and request id.
 type APIError struct {
-	Status  int
-	Code    string
-	Message string
+	Status    int
+	Code      string
+	Message   string
+	RequestID string
 }
 
 func (e *APIError) Error() string {
+	msg := fmt.Sprintf("%s: %s", e.Code, e.Message)
 	if e.Code == "" {
-		return fmt.Sprintf("daemon answered %d: %s", e.Status, e.Message)
+		msg = fmt.Sprintf("daemon answered %d: %s", e.Status, e.Message)
 	}
-	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+	if e.RequestID != "" {
+		msg += " (request " + e.RequestID + ")"
+	}
+	return msg
 }
 
 // RouterAPI replays requests through the daemon's own router, in-process, so
@@ -75,14 +80,15 @@ func (a *RouterAPI) Do(ctx context.Context, method, path string, body, out any) 
 	status := rec.statusCode()
 	if status >= http.StatusBadRequest {
 		var envelope struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
+			Code      string `json:"code"`
+			Message   string `json:"message"`
+			RequestID string `json:"requestId"`
 		}
 		_ = json.Unmarshal(rec.body.Bytes(), &envelope)
 		if envelope.Message == "" {
 			envelope.Message = http.StatusText(status)
 		}
-		return &APIError{Status: status, Code: envelope.Code, Message: envelope.Message}
+		return &APIError{Status: status, Code: envelope.Code, Message: envelope.Message, RequestID: envelope.RequestID}
 	}
 	if rec.overflow {
 		return fmt.Errorf("daemon response for %s is larger than %d bytes", path, maxResponseBytes)

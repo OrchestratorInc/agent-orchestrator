@@ -229,6 +229,13 @@ func TestDaemonErrorsBecomeToolErrors(t *testing.T) {
 	if !res.IsError || text(res) != "SESSION_NOT_FOUND: session not found" {
 		t.Fatalf("result = %+v", res)
 	}
+	d.handle(http.MethodGet, "projects/{id}", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": "BOOM", "message": "broke", "requestId": "req-42"})
+	})
+	err := (&RouterAPI{Handler: d.router}).Do(context.Background(), http.MethodGet, "projects/api", nil, nil)
+	if err == nil || err.Error() != "BOOM: broke (request req-42)" {
+		t.Fatalf("request id not kept: %v", err)
+	}
 	var unready *RouterAPI
 	if err := unready.Do(context.Background(), http.MethodGet, "x", nil, nil); err == nil {
 		t.Fatal("an unwired API must fail")
@@ -400,7 +407,7 @@ func TestWaitForEvent(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 		changes.publish(cdc.Event{Seq: 3, Type: cdc.EventSessionUpdated, ProjectID: "api", SessionID: "api-2"})
 	}()
-	out = decode(t, call(ctx, t, r, "wait_for_event", `{"sessions":["api-2"],"timeout_s":5}`))
+	out = decode(t, call(ctx, t, r, "wait_for_event", `{"after":2,"sessions":["api-2"],"timeout_s":5}`))
 	if len(out["events"].([]any)) != 1 || out["cursor"] != float64(3) {
 		t.Fatalf("live wait = %v", out)
 	}
@@ -491,4 +498,45 @@ func TestStatusReportsCaller(t *testing.T) {
 	if out["app"] != "Claude Code" || out["access"] != "read" || out["version"] != "test" || out["events"] != false {
 		t.Fatalf("status = %v", out)
 	}
+}
+
+func TestScanStopsAtTheDeadline(t *testing.T) {
+	changes := &fakeChanges{}
+	for i := int64(1); i <= 3*eventsBatch; i++ {
+		changes.publish(cdc.Event{Seq: i, Type: cdc.EventSessionUpdated, SessionID: "other"})
+	}
+	ts := &toolset{deps: Deps{Changes: changes}}
+	found, cursor, err := ts.scanEvents(context.Background(), 0, eventFilter{sessions: []string{"wanted"}}, time.Now())
+	if err != nil || len(found) != 0 || cursor != eventsBatch {
+		t.Fatalf("scan past its deadline read on: found=%d cursor=%d err=%v", len(found), cursor, err)
+	}
+	_, cursor, _ = ts.scanEvents(context.Background(), 0, eventFilter{sessions: []string{"wanted"}}, time.Now().Add(time.Minute))
+	if cursor != 3*eventsBatch {
+		t.Fatalf("scan within its deadline stopped early at %d", cursor)
+	}
+}
+
+func TestAsksToOneOrchestratorRunOneAtATime(t *testing.T) {
+	ts := &toolset{}
+	unlock, err := ts.lockAsk(context.Background(), "orch-1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.lockAsk(context.Background(), "orch-1", 0); !errors.Is(err, errAskBusy) {
+		t.Fatalf("second ask without waiting = %v", err)
+	}
+	if _, err := ts.lockAsk(context.Background(), "orch-1", 20*time.Millisecond); !errors.Is(err, errAskBusy) {
+		t.Fatalf("second ask past its wait = %v", err)
+	}
+	other, err := ts.lockAsk(context.Background(), "orch-2", 0)
+	if err != nil {
+		t.Fatalf("another orchestrator was blocked: %v", err)
+	}
+	other()
+	go func() { time.Sleep(20 * time.Millisecond); unlock() }()
+	next, err := ts.lockAsk(context.Background(), "orch-1", time.Second)
+	if err != nil {
+		t.Fatalf("ask did not get the slot once it was free: %v", err)
+	}
+	next()
 }

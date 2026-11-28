@@ -1,6 +1,7 @@
 package mcpauth_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -55,8 +56,19 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWith(t, nil)
+}
+
+// newHarnessWith lets a test wrap the real store, for example to inject
+// failures.
+func newHarnessWith(t *testing.T, wrap func(mcpauth.Store) mcpauth.Store) *harness {
+	t.Helper()
 	clk := &clock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
-	svc := mcpauth.New(sqlitetest.MustOpen(t), mcpauth.Options{Now: clk.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	var store mcpauth.Store = sqlitetest.MustOpen(t)
+	if wrap != nil {
+		store = wrap(store)
+	}
+	svc := mcpauth.New(store, mcpauth.Options{Now: clk.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/api/v1/mcp", svc.ProtectedResourceMetadata)
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", svc.AuthorizationServerMetadata)
@@ -158,6 +170,13 @@ func (h *harness) openApproval(clientID string) string {
 	// approval is refused; same-origin keeps the real Origin.
 	if got := resp.Header.Get("Referrer-Policy"); got != "same-origin" || strings.Contains(body, `name="referrer"`) {
 		h.t.Fatalf("approval page referrer policy = %q", got)
+	}
+	// Enter in the code field submits the form's first button.
+	if a, d := strings.Index(body, `value="approve"`), strings.Index(body, `value="deny"`); a < 0 || d < 0 || a > d {
+		h.t.Fatalf("Approve must come before Deny in the form: approve=%d deny=%d", a, d)
+	}
+	if !strings.Contains(body, ">Orchestrator</span>") {
+		h.t.Fatal("approval page lacks the Orchestrator wordmark")
 	}
 	m := requestIDPattern.FindStringSubmatch(body)
 	if m == nil {
@@ -341,6 +360,7 @@ func TestAuthorizeRefusals(t *testing.T) {
 		"unregistered redirect": authorizeQuery(clientID, map[string]string{"redirect_uri": "http://127.0.0.1:53682/other"}),
 		"foreign redirect":      authorizeQuery(clientID, map[string]string{"redirect_uri": "https://evil.example/cb"}),
 		"missing redirect":      authorizeQuery(clientID, map[string]string{"redirect_uri": ""}),
+		"encoded path":          authorizeQuery(clientID, map[string]string{"redirect_uri": "http://127.0.0.1:61000/call%62ack"}),
 	} {
 		resp, _ := get(q)
 		if resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" {
@@ -354,6 +374,8 @@ func TestAuthorizeRefusals(t *testing.T) {
 	}{
 		"no pkce":         {map[string]string{"code_challenge": ""}, "invalid_request"},
 		"plain pkce":      {map[string]string{"code_challenge_method": "plain"}, "invalid_request"},
+		"long challenge":  {map[string]string{"code_challenge": challengeFor(verifier) + "A"}, "invalid_request"},
+		"bad challenge":   {map[string]string{"code_challenge": challengeFor(verifier)[:42] + "."}, "invalid_request"},
 		"token response":  {map[string]string{"response_type": "token"}, "unsupported_response_type"},
 		"unknown scope":   {map[string]string{"scope": "admin"}, "invalid_scope"},
 		"other resource":  {map[string]string{"resource": "http://127.0.0.1:1/api/v1/mcp"}, "invalid_target"},
@@ -505,6 +527,7 @@ func TestRegisterValidation(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		"not json":        `{`,
+		"trailing json":   `{"redirect_uris":["http://127.0.0.1:1/cb"]}{}`,
 		"no redirects":    `{"client_name":"x","redirect_uris":[]}`,
 		"remote redirect": `{"redirect_uris":["https://evil.example/cb"]}`,
 		"custom scheme":   `{"redirect_uris":["myapp://cb"]}`,
@@ -551,5 +574,86 @@ func TestAuthenticateChecksResource(t *testing.T) {
 	req.Header.Set("Authorization", "Basic abc")
 	if _, err := h.svc.Authenticate(req); !errors.Is(err, mcpauth.ErrNoToken) {
 		t.Fatalf("basic auth = %v", err)
+	}
+}
+
+// faultyStore fails chosen calls on top of the real store.
+type faultyStore struct {
+	mcpauth.Store
+	rotateLost bool // RotateMCPGrant reports another request won the race
+	deleteErr  error
+}
+
+func (f *faultyStore) RotateMCPGrant(ctx context.Context, g domain.MCPGrant, old string) error {
+	if f.rotateLost {
+		return domain.ErrMCPGrantNotFound
+	}
+	return f.Store.RotateMCPGrant(ctx, g, old)
+}
+
+func (f *faultyStore) DeleteMCPGrant(ctx context.Context, id string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	return f.Store.DeleteMCPGrant(ctx, id)
+}
+
+func TestConcurrentRefreshLoserRevokesGrant(t *testing.T) {
+	fs := &faultyStore{}
+	h := newHarnessWith(t, func(s mcpauth.Store) mcpauth.Store { fs.Store = s; return fs })
+	_, access, refresh := h.signIn("full")
+	fs.rotateLost = true
+	resp, tok := h.postForm("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {h.lastClientID}}, "")
+	if resp.StatusCode != http.StatusBadRequest || tok["error"] != "invalid_grant" {
+		t.Fatalf("losing refresh = %d %v", resp.StatusCode, tok)
+	}
+	if status, _, _ := h.callMCP(access); status != http.StatusUnauthorized {
+		t.Fatalf("grant survived a refresh token used twice: %d", status)
+	}
+}
+
+func TestReuseRevocationFailureIsRetryable(t *testing.T) {
+	fs := &faultyStore{}
+	h := newHarnessWith(t, func(s mcpauth.Store) mcpauth.Store { fs.Store = s; return fs })
+	_, _, refresh := h.signIn("full")
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {h.lastClientID}}
+	if resp, tok := h.postForm("/oauth/token", form, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("refresh = %d %v", resp.StatusCode, tok)
+	}
+	fs.deleteErr = errors.New("disk full")
+	resp, tok := h.postForm("/oauth/token", form, "")
+	if resp.StatusCode != http.StatusServiceUnavailable || tok["error"] != "temporarily_unavailable" {
+		t.Fatalf("reuse with failed revocation = %d %v", resp.StatusCode, tok)
+	}
+	// Once storage recovers, the same reuse still revokes the grant.
+	fs.deleteErr = nil
+	if resp, tok := h.postForm("/oauth/token", form, ""); resp.StatusCode != http.StatusBadRequest || tok["error"] != "invalid_grant" {
+		t.Fatalf("reuse after recovery = %d %v", resp.StatusCode, tok)
+	}
+	if apps, err := h.svc.ListApps(t.Context()); err != nil || len(apps) != 0 {
+		t.Fatalf("apps after reuse = %+v, %v", apps, err)
+	}
+}
+
+func TestFullCodeTableKeepsPairingCode(t *testing.T) {
+	h := newHarness(t)
+	clientID := h.register()
+	for i := 0; i < 32; i++ {
+		if resp := h.approve(h.openApproval(clientID), h.pairingCode(), "read"); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("approval %d = %d", i, resp.StatusCode)
+		}
+	}
+	code := h.pairingCode()
+	resp := h.approve(h.openApproval(clientID), code, "read")
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusSeeOther || loc.Query().Get("error") != "temporarily_unavailable" {
+		t.Fatalf("approval with a full code table = %d %s", resp.StatusCode, loc)
+	}
+	// The refused approval did not spend the pairing code.
+	h.clock.Advance(61 * time.Second)
+	resp = h.approve(h.openApproval(clientID), code, "read")
+	loc, _ = url.Parse(resp.Header.Get("Location"))
+	if resp.StatusCode != http.StatusSeeOther || loc.Query().Get("code") == "" {
+		t.Fatalf("pairing code was burned by the refused approval: %d %s", resp.StatusCode, loc)
 	}
 }
