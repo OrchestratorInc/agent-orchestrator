@@ -178,6 +178,8 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/sessions/{sessionId}",
 	"/api/v1/sessions/{sessionId}/activity",
 	"/api/v1/sessions/{sessionId}/canvas",
+	"/api/v1/sessions/{sessionId}/canvas/comments",
+	"/api/v1/sessions/{sessionId}/canvas/comments/resolve",
 	"/api/v1/sessions/{sessionId}/canvas/events",
 	"/api/v1/sessions/{sessionId}/canvas/export",
 	"/api/v1/sessions/{sessionId}/canvas/frames",

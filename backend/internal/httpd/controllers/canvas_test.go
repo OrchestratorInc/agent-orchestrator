@@ -179,3 +179,44 @@ func TestCanvasEventsReportAChange(t *testing.T) {
 	}
 	await("canvas_changed")
 }
+
+func TestCanvasCommentRoutesPinAndResolve(t *testing.T) {
+	srv, _, _ := canvasServer(t)
+	if status, body := canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/frames",
+		`{"frames":[{"title":"Home","width":390,"height":844,"html":"<main>home</main>"}]}`); status != http.StatusOK {
+		t.Fatalf("put = %d %s", status, body)
+	}
+	status, body := canvasCall(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/canvas/frames/home", "")
+	if status != http.StatusOK || !strings.Contains(body, "<main>home</main>") || !strings.Contains(body, "ao-canvas:probe") {
+		t.Fatalf("frame page lacks the pick script = %d %s", status, body)
+	}
+	status, body = canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/comments",
+		`{"frameId":"home","x":10,"y":20,"element":{"selector":"main","tag":"main","text":"home"},"text":"Tighter"}`)
+	var added struct {
+		Comment struct {
+			ID string `json:"id"`
+		} `json:"comment"`
+		Canvas struct {
+			Comments []struct {
+				Text    string `json:"text"`
+				Element struct {
+					Selector string `json:"selector"`
+				} `json:"element"`
+			} `json:"comments"`
+		} `json:"canvas"`
+	}
+	if err := json.Unmarshal([]byte(body), &added); status != http.StatusOK || err != nil || added.Comment.ID == "" ||
+		len(added.Canvas.Comments) != 1 || added.Canvas.Comments[0].Element.Selector != "main" {
+		t.Fatalf("add comment = %d %s", status, body)
+	}
+	if status, body := canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/comments", `{"frameId":"nope","text":"x"}`); status != http.StatusNotFound {
+		t.Fatalf("comment on a missing frame = %d %s", status, body)
+	}
+	status, body = canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/comments/resolve", `{"ids":["`+added.Comment.ID+`"]}`)
+	if status != http.StatusOK || !strings.Contains(body, `"comments":[]`) {
+		t.Fatalf("resolve = %d %s", status, body)
+	}
+	if status, body := canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/comments/resolve", `{"ids":["`+added.Comment.ID+`"]}`); status != http.StatusNotFound {
+		t.Fatalf("resolve again = %d %s", status, body)
+	}
+}

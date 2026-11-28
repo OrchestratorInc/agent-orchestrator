@@ -93,14 +93,13 @@ export function camerasEqual(left: Camera, right: Camera): boolean {
 const ARROW_PAN_PX = 64;
 
 type CanvasKeyAction =
-	| { kind: "space" | "fit" | "selection" | "actual" | "exitInteract" | "deselect" | "interact" }
+	| { kind: "space" | "fit" | "selection" | "actual" | "comment" | "exitComment" | "deselect" }
 	| { kind: "zoom" | "cycle"; direction: 1 | -1 }
 	| { kind: "menu" }
 	| { kind: "pan"; dx: number; dy: number };
 
 const ARROW_PANS: Record<string, [number, number]> = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
 
-/** What a key pressed on the canvas does, with Figma's bindings; undefined leaves the key alone. */
 /**
  * The frame Tab selects next: frames in reading order (top to bottom, then
  * left to right). Undefined past either end, so focus can leave the canvas.
@@ -112,9 +111,10 @@ export function cycleFrame<T extends Rect & { id: string }>(frames: readonly T[]
 	return ordered[index + direction];
 }
 
+/** What a key pressed on the canvas does, with Figma's bindings; undefined leaves the key alone. */
 export function canvasKeyAction(
 	event: Pick<KeyboardEvent, "altKey" | "code" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
-	interacting: boolean,
+	commenting: boolean,
 	hasSelection: boolean,
 ): CanvasKeyAction | undefined {
 	const mod = event.metaKey || event.ctrlKey;
@@ -128,10 +128,11 @@ export function canvasKeyAction(
 	if (event.key === "-" || event.key === "_") return { kind: "zoom", direction: -1 };
 	if (mod && event.key === "0") return { kind: "actual" };
 	if (event.key === "Escape") {
-		if (interacting) return { kind: "exitInteract" };
+		if (commenting) return { kind: "exitComment" };
 		return hasSelection ? { kind: "deselect" } : undefined;
 	}
-	if (event.key === "Enter" && hasSelection && !mod) return { kind: "interact" };
+	// C drops comments, as in Figma.
+	if (event.key.toLowerCase() === "c" && !mod && !event.altKey && !event.shiftKey) return { kind: "comment" };
 	// Tab walks the selection through the frames, as in Figma.
 	if (event.key === "Tab" && !mod && !event.altKey) return { kind: "cycle", direction: event.shiftKey ? -1 : 1 };
 	if (hasSelection && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey && !mod))) return { kind: "menu" };

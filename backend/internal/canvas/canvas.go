@@ -46,6 +46,9 @@ var ErrInvalid = errors.New("invalid canvas input")
 // ErrFrameNotFound reports a frame id the canvas does not hold.
 var ErrFrameNotFound = errors.New("canvas frame not found")
 
+// ErrCommentNotFound reports a comment id the canvas does not hold.
+var ErrCommentNotFound = errors.New("canvas comment not found")
+
 var frameIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 // Frame is one artboard on the canvas. Revision counts the frame's writes, so
@@ -63,9 +66,46 @@ type Frame struct {
 
 // Doc is a session's canvas. Revision counts every change to it.
 type Doc struct {
-	Revision int     `json:"revision"`
-	Frames   []Frame `json:"frames"`
+	Revision int       `json:"revision"`
+	Frames   []Frame   `json:"frames"`
+	Comments []Comment `json:"comments"`
 }
+
+// ElementRef names the element inside a frame's page a comment is about, as
+// the page reported it when the user picked it.
+type ElementRef struct {
+	Selector string `json:"selector"`
+	Tag      string `json:"tag"`
+	Text     string `json:"text,omitempty"`
+}
+
+// Comment is a note the user pinned on a frame: at a point of its page (CSS
+// pixels from the frame's top-left), and on an element there when they
+// picked one. Comments stay until resolved.
+type Comment struct {
+	ID        string      `json:"id"`
+	FrameID   string      `json:"frameId"`
+	X         int         `json:"x"`
+	Y         int         `json:"y"`
+	Element   *ElementRef `json:"element,omitempty"`
+	Text      string      `json:"text"`
+	CreatedAt time.Time   `json:"createdAt"`
+}
+
+// CommentInput creates a comment.
+type CommentInput struct {
+	FrameID string
+	X, Y    int
+	Element *ElementRef
+	Text    string
+}
+
+// Limits on comments.
+const (
+	MaxComments         = 500
+	MaxCommentRunes     = 4000
+	maxElementFieldRune = 300
+)
 
 // FrameInput creates or updates a frame. A nil field keeps the frame's value;
 // a new frame needs Title, Width, Height and HTML, and without X and Y it is
@@ -120,7 +160,7 @@ func (s *Store) read(id domain.SessionID) (Doc, error) {
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "canvas.json"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return Doc{Frames: []Frame{}}, nil
+		return Doc{Frames: []Frame{}, Comments: []Comment{}}, nil
 	}
 	if err != nil {
 		return Doc{}, fmt.Errorf("read canvas: %w", err)
@@ -131,6 +171,9 @@ func (s *Store) read(id domain.SessionID) (Doc, error) {
 	}
 	if doc.Frames == nil {
 		doc.Frames = []Frame{}
+	}
+	if doc.Comments == nil {
+		doc.Comments = []Comment{}
 	}
 	return doc, nil
 }
@@ -407,6 +450,8 @@ func (s *Store) Delete(id domain.SessionID, frameIDs []string) (Doc, error) {
 		}
 	}
 	doc.Frames = slices.DeleteFunc(doc.Frames, func(f Frame) bool { return slices.Contains(frameIDs, f.ID) })
+	// A deleted frame takes its comments with it.
+	doc.Comments = slices.DeleteFunc(doc.Comments, func(c Comment) bool { return slices.Contains(frameIDs, c.FrameID) })
 	doc.Revision++
 	if err := s.write(dir, doc); err != nil {
 		return Doc{}, err
@@ -418,6 +463,93 @@ func (s *Store) Delete(id domain.SessionID, frameIDs []string) (Doc, error) {
 	}
 	s.notify(id)
 	return doc, nil
+}
+
+// AddComment pins a comment on a frame and returns the canvas and the comment.
+func (s *Store) AddComment(id domain.SessionID, in CommentInput) (Doc, Comment, error) {
+	text := strings.TrimSpace(in.Text)
+	if text == "" || utf8.RuneCountInString(text) > MaxCommentRunes {
+		return Doc{}, Comment{}, fmt.Errorf("%w: a comment needs 1-%d characters of text", ErrInvalid, MaxCommentRunes)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := s.Dir(id)
+	if err != nil {
+		return Doc{}, Comment{}, err
+	}
+	doc, err := s.read(id)
+	if err != nil {
+		return Doc{}, Comment{}, err
+	}
+	index := slices.IndexFunc(doc.Frames, func(f Frame) bool { return f.ID == in.FrameID })
+	if index < 0 {
+		return Doc{}, Comment{}, fmt.Errorf("%w: %q", ErrFrameNotFound, in.FrameID)
+	}
+	if len(doc.Comments) >= MaxComments {
+		return Doc{}, Comment{}, fmt.Errorf("%w: a canvas holds at most %d comments; resolve some first", ErrInvalid, MaxComments)
+	}
+	frame := doc.Frames[index]
+	comment := Comment{
+		// The revision only grows, so an id is never handed out twice.
+		ID:        fmt.Sprintf("c%d", doc.Revision+1),
+		FrameID:   frame.ID,
+		X:         min(max(in.X, 0), frame.Width),
+		Y:         min(max(in.Y, 0), frame.Height),
+		Text:      text,
+		CreatedAt: s.now().UTC(),
+	}
+	if in.Element != nil && strings.TrimSpace(in.Element.Selector) != "" {
+		comment.Element = &ElementRef{
+			Selector: clip(in.Element.Selector, maxElementFieldRune),
+			Tag:      clip(strings.ToLower(in.Element.Tag), 40),
+			Text:     clip(in.Element.Text, maxElementFieldRune),
+		}
+	}
+	doc.Comments = append(doc.Comments, comment)
+	doc.Revision++
+	if err := s.write(dir, doc); err != nil {
+		return Doc{}, Comment{}, err
+	}
+	s.notify(id)
+	return doc, comment, nil
+}
+
+// ResolveComments removes comments by id. An id the canvas does not hold
+// fails the call and nothing is removed.
+func (s *Store) ResolveComments(id domain.SessionID, commentIDs []string) (Doc, error) {
+	if len(commentIDs) == 0 {
+		return Doc{}, fmt.Errorf("%w: ids must list at least one comment", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := s.Dir(id)
+	if err != nil {
+		return Doc{}, err
+	}
+	doc, err := s.read(id)
+	if err != nil {
+		return Doc{}, err
+	}
+	for _, commentID := range commentIDs {
+		if !slices.ContainsFunc(doc.Comments, func(c Comment) bool { return c.ID == commentID }) {
+			return Doc{}, fmt.Errorf("%w: comment %q", ErrCommentNotFound, commentID)
+		}
+	}
+	doc.Comments = slices.DeleteFunc(doc.Comments, func(c Comment) bool { return slices.Contains(commentIDs, c.ID) })
+	doc.Revision++
+	if err := s.write(dir, doc); err != nil {
+		return Doc{}, err
+	}
+	s.notify(id)
+	return doc, nil
+}
+
+func clip(value string, runes int) string {
+	value = strings.TrimSpace(value)
+	if utf8.RuneCountInString(value) <= runes {
+		return value
+	}
+	return string([]rune(value)[:runes]) + "…"
 }
 
 func (s *Store) write(dir string, doc Doc) error {

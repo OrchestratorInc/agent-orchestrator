@@ -7,6 +7,8 @@ import { computeSseRetryDelayMs } from "../lib/sse-backoff";
 
 export type SessionCanvas = components["schemas"]["CanvasResponse"];
 export type CanvasFrame = components["schemas"]["CanvasFrame"];
+export type CanvasComment = components["schemas"]["CanvasComment"];
+export type CanvasElementRef = components["schemas"]["CanvasElementRef"];
 
 const EVENTSOURCE_CLOSED = 2;
 
@@ -15,12 +17,36 @@ export const sessionCanvasQueryKey = (sessionId: string) => ["session-canvas", s
 async function fetchCanvas(sessionId: string, signal?: AbortSignal): Promise<SessionCanvas> {
 	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/canvas", { params: { path: { sessionId } }, signal });
 	if (error || !data) throw apiErrorException(error, "canvas unavailable");
-	// A reply that is not a canvas (an older daemon, a proxy) reads as an empty
-	// one, so the inspector never trips over a missing frame list.
+	return normalizeCanvas(data);
+}
+
+/**
+ * A reply that is not a canvas (an older daemon, a proxy) reads as an empty
+ * one, so the inspector never trips over a missing frame or comment list.
+ */
+export function normalizeCanvas(data: Partial<SessionCanvas>): SessionCanvas {
 	return {
 		revision: typeof data.revision === "number" ? data.revision : 0,
 		frames: Array.isArray(data.frames) ? data.frames : [],
+		comments: Array.isArray(data.comments) ? data.comments : [],
 	};
+}
+
+/** Pins a comment on a frame; resolves to the canvas after the change. */
+export async function addCanvasComment(
+	sessionId: string,
+	body: components["schemas"]["AddCanvasCommentRequest"],
+): Promise<SessionCanvas> {
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments", { params: { path: { sessionId } }, body });
+	if (error || !data) throw apiErrorException(error, "couldn't add the comment");
+	return normalizeCanvas(data.canvas);
+}
+
+/** Resolves comments, removing them; resolves to the canvas after the change. */
+export async function resolveCanvasComments(sessionId: string, ids: string[]): Promise<SessionCanvas> {
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments/resolve", { params: { path: { sessionId } }, body: { ids } });
+	if (error || !data) throw apiErrorException(error, "couldn't resolve the comment");
+	return normalizeCanvas(data);
 }
 
 /** Where a frame's page is served, versioned so a rewrite reloads it. */

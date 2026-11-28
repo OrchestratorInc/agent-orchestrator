@@ -9434,6 +9434,108 @@ paths:
         they sit'
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/canvas/comments:
+    post:
+      operationId: addSessionCanvasComment
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddCanvasCommentRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddCanvasCommentResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pin a comment on a frame of a session's design canvas
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/canvas/comments/resolve:
+    post:
+      operationId: resolveSessionCanvasComments
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveCanvasCommentsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvasResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Resolve comments on a session's design canvas, removing them
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/canvas/events:
     get:
       operationId: streamSessionCanvasChanges
@@ -18115,6 +18217,35 @@ components:
       required:
       - activeBranchId
       type: object
+    AddCanvasCommentRequest:
+      properties:
+        element:
+          $ref: '#/components/schemas/CanvasElementRef'
+        frameId:
+          type: string
+        text:
+          description: The comment, 1-4000 characters.
+          type: string
+        x:
+          type: integer
+        "y":
+          type: integer
+      required:
+      - frameId
+      - x
+      - "y"
+      - text
+      type: object
+    AddCanvasCommentResponse:
+      properties:
+        canvas:
+          $ref: '#/components/schemas/CanvasResponse'
+        comment:
+          $ref: '#/components/schemas/CanvasComment'
+      required:
+      - canvas
+      - comment
+      type: object
     AddPRToStackRequest:
       properties:
         prUrl:
@@ -20195,6 +20326,46 @@ components:
       - ok
       - sessionId
       type: object
+    CanvasComment:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        element:
+          $ref: '#/components/schemas/CanvasElementRef'
+        frameId:
+          type: string
+        id:
+          type: string
+        text:
+          type: string
+        x:
+          description: Where on the frame's page, in CSS pixels from its top-left.
+          type: integer
+        "y":
+          type: integer
+      required:
+      - id
+      - frameId
+      - x
+      - "y"
+      - text
+      - createdAt
+      type: object
+    CanvasElementRef:
+      properties:
+        selector:
+          description: A CSS selector for the element within the frame's page.
+          type: string
+        tag:
+          type: string
+        text:
+          description: The element's visible text, shortened.
+          type: string
+      required:
+      - selector
+      - tag
+      type: object
     CanvasFrame:
       properties:
         height:
@@ -20273,6 +20444,11 @@ components:
       type: object
     CanvasResponse:
       properties:
+        comments:
+          description: Open comments the user pinned on frames, oldest first.
+          items:
+            $ref: '#/components/schemas/CanvasComment'
+          type: array
         frames:
           items:
             $ref: '#/components/schemas/CanvasFrame'
@@ -20283,6 +20459,7 @@ components:
       required:
       - revision
       - frames
+      - comments
       type: object
     CatalogProvider:
       properties:
@@ -26905,6 +27082,15 @@ components:
       - projectId
       - createdAt
       - repeatCount
+      type: object
+    ResolveCanvasCommentsRequest:
+      properties:
+        ids:
+          items:
+            type: string
+          type: array
+      required:
+      - ids
       type: object
     ResolveCommentsResponse:
       properties:
