@@ -3082,6 +3082,21 @@ func (s *Store) CancelQueuedTurns(
 	return nil
 }
 
+// DropQueuedTurns cancels the queue a Stop finds with nothing running.
+func (s *Store) DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.DropQueuedConversationTurns(ctx, gen.DropQueuedConversationTurnsParams{
+		CompletedAt:    sql.NullTime{Time: now, Valid: true},
+		ConversationID: conversationID,
+		RequestedAt:    cutoff,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("drop queued turns for %s: %w", conversationID, err)
+	}
+	return rows, nil
+}
+
 // CancelAllQueuedTurns closes the whole durable queue after an interface
 // handoff has synchronously fenced intake and promotion. Unlike an ordinary Stop
 // action, there is no post-request message to preserve with a timestamp cutoff.

@@ -239,6 +239,42 @@ func TestUsageLimitHoldQueuesAgentSendsOnAnIdleChat(t *testing.T) {
 	})
 }
 
+func TestStopCancelsTheHeldQueue(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "finish this task", ClientMessageID: "c-limited", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failedTurnSnapshot(t, h, turn.ID)
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "agent note", ClientMessageID: "c-agent", Origin: domain.MessageOriginAutomation,
+	})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("agent note = %+v, %v, want queued", queued, err)
+	}
+
+	if err := h.svc.InterruptTurn(ctx, testSession, queued.ID); err != nil {
+		t.Fatalf("Stop on the held queue = %v", err)
+	}
+	if note, err := h.st.TurnByID(ctx, queued.ID); err != nil || note.State != domain.TurnStateCancelled {
+		t.Fatalf("agent note after Stop = %q, %v, want cancelled", note.State, err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want only the limited prompt", got)
+	}
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, turn.ID, true); err != nil {
+		t.Fatalf("auto-resume after Stop = %v, want the limited prompt still resumable", err)
+	}
+	if err := h.svc.Interrupt(ctx, testSession); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
+		t.Fatalf("second Stop = %v, want ErrNoActiveTurn", err)
+	}
+}
+
 func TestUsageLimitHoldEndsAtTheReset(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

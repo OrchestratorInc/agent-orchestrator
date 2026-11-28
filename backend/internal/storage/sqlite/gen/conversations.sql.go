@@ -697,6 +697,26 @@ func (q *Queries) DetachSessionConversation(ctx context.Context, arg DetachSessi
 	return err
 }
 
+const dropQueuedConversationTurns = `-- name: DropQueuedConversationTurns :execrows
+UPDATE conversation_turns
+SET state = 'cancelled', completed_at = ?
+WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ? AND promotion_started_at IS NULL
+`
+
+type DropQueuedConversationTurnsParams struct {
+	CompletedAt    sql.NullTime
+	ConversationID string
+	RequestedAt    time.Time
+}
+
+func (q *Queries) DropQueuedConversationTurns(ctx context.Context, arg DropQueuedConversationTurnsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, dropQueuedConversationTurns, arg.CompletedAt, arg.ConversationID, arg.RequestedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const failOrphanedConversationActivities = `-- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
 SET status = 'failed', revision = revision + 1, updated_at = ?1
