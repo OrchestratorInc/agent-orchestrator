@@ -329,10 +329,12 @@ export const SessionInspector = memo(function SessionInspector({
 		const watching = isInspectorVisible && requestedView === "canvas";
 		if (!previous) {
 			// The first reading after a mount or session switch is history, unless
-			// every frame on it was drawn since then (the agent's first frame landed
-			// while the canvas was loading).
+			// every frame on it was created since then (the agent's first frame
+			// landed while the canvas was loading). Revision 1 is a frame's
+			// creation; an older frame rewritten meanwhile has a later revision.
 			const since = canvasWatchedSince.current?.at ?? Date.now();
-			const allNew = canvas.frames.length > 0 && canvas.frames.every((frame) => Date.parse(frame.updatedAt) >= since);
+			const allNew = canvas.frames.length > 0
+				&& canvas.frames.every((frame) => frame.revision === 1 && Date.parse(frame.updatedAt) >= since);
 			if (allNew && !watching) {
 				useUiStore.getState().setInspectorOpen(uiKey, true);
 				setView("canvas");
