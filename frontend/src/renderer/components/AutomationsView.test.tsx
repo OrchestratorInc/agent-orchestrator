@@ -1088,6 +1088,8 @@ describe("AutomationsView", () => {
 			{ ...base, id: "blocked", displayName: "Blocked triage", enabled: true, activeRun },
 			{ ...base, id: "paused", displayName: "Paused triage", enabled: false, activeRun },
 			{ ...base, id: "running", displayName: "Running triage", enabled: true, latestRun: activeRun, activeRun },
+			// The latest run was read as pending just before it started, so it is also the active one.
+			{ ...base, id: "started", displayName: "Started triage", enabled: true, activeRun: { ...base.latestRun, status: "running", sessionId: "worker-8" } },
 		];
 		const user = userEvent.setup();
 		renderView();
@@ -1096,6 +1098,8 @@ describe("AutomationsView", () => {
 		expect(within(screen.getByRole("complementary", { name: "Paused triage" })).queryByText(/Waiting for/)).not.toBeInTheDocument();
 		await openDetails(user, "Running triage");
 		expect(within(screen.getByRole("complementary", { name: "Running triage" })).queryByText(/Waiting for/)).not.toBeInTheDocument();
+		await openDetails(user, "Started triage");
+		expect(within(screen.getByRole("complementary", { name: "Started triage" })).queryByText(/Waiting for/)).not.toBeInTheDocument();
 		await openDetails(user, "Blocked triage");
 		const details = screen.getByRole("complementary", { name: "Blocked triage" });
 		expect(within(details).getByText(`Waiting for the ${scheduledFor} run to finish`)).toBeInTheDocument();

@@ -712,7 +712,8 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 	const locale = i18n.resolvedLanguage;
 	const scheduleLabel = useScheduleLabel();
 	// Runs of one automation never overlap, so a due occurrence waits for the active one.
-	const blockingRun = item.enabled && item.latestRun?.status === "pending" ? item.activeRun : undefined;
+	// The two are read apart, so a run that started between the reads can be both: it waits for nothing.
+	const blockingRun = item.enabled && item.latestRun?.status === "pending" && item.activeRun?.id !== item.latestRun.id ? item.activeRun : undefined;
 	const blockingSessionId = blockingRun?.sessionId;
 	const closeRef = useRef<HTMLButtonElement>(null);
 	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
