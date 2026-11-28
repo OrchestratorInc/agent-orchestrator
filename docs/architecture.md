@@ -342,6 +342,9 @@ backend/internal/
 │   └── sqlite/          # DB, migrations, queries, stores
 ├── cdc/                 # Change-log poller and broadcaster
 ├── httpd/               # HTTP API, controllers, terminal mux
+├── mcprpc/              # MCP JSON-RPC core for the daemon's local MCP endpoint
+├── mcpauth/             # Loopback OAuth server and bearer check for /api/v1/mcp (ADR 0007)
+├── agenttools/          # MCP tools; each replays the ao CLI's request through the router
 ├── terminal/            # Terminal session protocol
 ├── adapters/            # Concrete adapter implementations
 │   ├── agent/           # 23+ agent harnesses
