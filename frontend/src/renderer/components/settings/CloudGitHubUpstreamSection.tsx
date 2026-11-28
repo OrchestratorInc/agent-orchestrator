@@ -5,6 +5,7 @@ import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { aoBridge } from "../../lib/bridge";
 import { CloudCpError } from "../../lib/cloud-cp";
+import { cloudGitHubUserQueryKey } from "../../lib/cloud-github-user";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -12,8 +13,6 @@ import { SettingsSection } from "./SettingsSection";
 /** How long Connect waits for the browser to finish before giving up. */
 const CONNECT_TIMEOUT_MS = 5 * 60_000;
 const CONNECT_POLL_MS = 2500;
-
-export const cloudGitHubUserQueryKey = (baseUrl: string) => ["cloud-github-user", baseUrl] as const;
 
 /**
  * Connecting GitHub for pull requests on upstream repositories: a session's

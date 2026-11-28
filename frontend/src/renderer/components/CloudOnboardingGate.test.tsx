@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudChatEventsKey, cloudChatHistoryKey } from "../lib/cloud-chat-history";
+import { cloudGitHubUserQueryKey } from "../lib/cloud-github-user";
 import { CloudOnboardingGate } from "./CloudOnboardingGate";
 
 const state = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated" | "loading" }));
@@ -33,5 +34,16 @@ describe("CloudOnboardingGate", () => {
 		expect(queryClient.getQueryData(cloudChatEventsKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(cloudChatHistoryKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(stepsKey)).toBeUndefined();
+	});
+
+	it("drops the account's GitHub connection on sign-out", () => {
+		const queryClient = new QueryClient();
+		const github = cloudGitHubUserQueryKey("https://cloud.test");
+		queryClient.setQueryData(github, { connected: true, login: "octocat", installations: [], upstream: { connected: true, login: "octocat" } });
+		const view = render(<QueryClientProvider client={queryClient}><CloudOnboardingGate /></QueryClientProvider>);
+		expect(queryClient.getQueryData(github)).toBeDefined();
+		state.status = "unauthenticated";
+		view.rerender(<QueryClientProvider client={queryClient}><CloudOnboardingGate /></QueryClientProvider>);
+		expect(queryClient.getQueryData(github)).toBeUndefined();
 	});
 });
