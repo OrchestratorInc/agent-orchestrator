@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -228,6 +229,11 @@ type Controller struct {
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharing func(context.Context) bool
 	started      time.Time
+
+	// rateLimits is the last quota reading of this controller's own provider
+	// process. Snapshots serve it instead of the stored row, which an earlier
+	// process, possibly signed in to another account, may have written.
+	rateLimits atomic.Pointer[domain.ConversationRateLimits]
 
 	conv                   ports.ChatConversation
 	backgroundMu           sync.Mutex
@@ -518,9 +524,34 @@ func (c *Controller) restoreLiveTurnOwnership(turns []domain.ConversationTurn) s
 // been imported. Keeping construction and consumption separate prevents a resume
 // notification from racing ahead of the older turns it follows.
 func (c *Controller) start() {
+	if c.harness != domain.HarnessCodex {
+		c.adoptStoredRateLimits()
+	}
 	go c.project(deltaFlushInterval)
 	if c.harness != domain.HarnessCodex {
 		go c.readRateLimits()
+	}
+}
+
+// adoptStoredRateLimits keeps the stored quota reading only when this
+// controller reattached to the provider process that took it. A new process
+// may be signed in to another account, so its predecessor's reading is cleared
+// rather than left for a later reattachment to adopt.
+func (c *Controller) adoptStoredRateLimits() {
+	stored := c.conversation.RateLimits
+	if stored == nil {
+		return
+	}
+	if conversationReconnectedLive(c.conv) && !stored.RecordedAt.IsZero() {
+		reading := *stored
+		c.rateLimits.Store(&reading)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), rateLimitReadTimeout)
+	defer cancel()
+	cleared := domain.ConversationRateLimits{PrimaryUsedPercent: -1, SecondaryUsedPercent: -1}
+	if err := c.store.RecordRateLimits(ctx, c.conversation.ID, cleared); err != nil {
+		c.log.Debug("failed to clear stored chat rate limits", "session", c.sessionID, "error", err)
 	}
 }
 
@@ -1631,15 +1662,48 @@ func (c *Controller) readRateLimits() {
 	// Racing a pushed update is benign: both come from the same provider, and these
 	// are percentages of a multi-day window that barely move between two reads
 	// seconds apart.
-	if err := c.store.RecordRateLimits(ctx, c.conversation.ID, domain.ConversationRateLimits{
+	c.observeRateLimits(ctx, limits)
+}
+
+// observeRateLimits takes a reading from this controller's own provider
+// process, merges it into the last one, and stores the result so a daemon
+// that reattaches to the same process can serve it.
+func (c *Controller) observeRateLimits(ctx context.Context, limits ports.ChatRateLimits) {
+	reading := conversationRateLimits(limits)
+	reading.RecordedAt = c.now()
+	if previous := c.rateLimits.Load(); previous != nil {
+		reading = previous.Merged(reading)
+	}
+	if reading.WorstUsedPercent() < 0 {
+		return
+	}
+	c.rateLimits.Store(&reading)
+	if err := c.store.RecordRateLimits(ctx, c.conversation.ID, reading); err != nil {
+		c.log.Debug("failed to record chat rate limits", "session", c.sessionID, "error", err)
+	}
+}
+
+func conversationRateLimits(limits ports.ChatRateLimits) domain.ConversationRateLimits {
+	return domain.ConversationRateLimits{
 		PrimaryUsedPercent:       limits.PrimaryUsedPercent,
 		SecondaryUsedPercent:     limits.SecondaryUsedPercent,
 		PrimaryResetsInSeconds:   limits.PrimaryResetsInSeconds,
 		SecondaryResetsInSeconds: limits.SecondaryResetsInSeconds,
 		PlanLabel:                limits.PlanLabel,
-	}); err != nil {
-		c.log.Debug("failed to record chat rate limits", "session", c.sessionID, "error", err)
 	}
+}
+
+// liveRateLimits is this running controller's own last reading as of now, or nil.
+func (c *Controller) liveRateLimits() *domain.ConversationRateLimits {
+	stored := c.rateLimits.Load()
+	if stored == nil || c.State() == ports.ChatControllerStopped {
+		return nil
+	}
+	reading := stored.At(c.now())
+	if reading.WorstUsedPercent() < 0 {
+		return nil
+	}
+	return &reading
 }
 
 // ProviderConversationID is the handle to persist for resume.
@@ -4065,13 +4129,8 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}
 			return nil
 		}
-		return c.store.RecordRateLimits(ctx, c.conversation.ID, domain.ConversationRateLimits{
-			PrimaryUsedPercent:       event.RateLimits.PrimaryUsedPercent,
-			SecondaryUsedPercent:     event.RateLimits.SecondaryUsedPercent,
-			PrimaryResetsInSeconds:   event.RateLimits.PrimaryResetsInSeconds,
-			SecondaryResetsInSeconds: event.RateLimits.SecondaryResetsInSeconds,
-			PlanLabel:                event.RateLimits.PlanLabel,
-		})
+		// Recorded after commit, from live events only: see afterProject.
+		return nil
 
 	case ports.ChatEventControllerState:
 		if event.ControllerState == ports.ChatControllerStopped {
@@ -4116,6 +4175,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, primaryTurn bool) {
 	now := c.now()
 	switch event.Kind {
+	case ports.ChatEventRateLimits:
+		// Only live events reach here. History replayed on resume does not, so an
+		// earlier process's reading never becomes this one's.
+		if event.RateLimits != nil && c.harness != domain.HarnessCodex {
+			c.observeRateLimits(ctx, *event.RateLimits)
+		}
 	case ports.ChatEventTurnStarted:
 		if primaryTurn {
 			c.reportActivity(ctx, domain.ActivityActive, "chat.turn.started", now)

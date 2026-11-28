@@ -676,8 +676,13 @@ func formatUsageLine(usage, limits any) string {
 		}
 	}
 	if obj, ok := limits.(map[string]any); ok {
-		if raw, ok := obj["primaryUsedPercent"]; ok {
-			parts = append(parts, fmt.Sprintf("rate limit: %s%% used (primary)", formatPercent(raw)))
+		for _, slot := range []string{"primary", "secondary"} {
+			raw, ok := obj[slot+"UsedPercent"]
+			// Negative is the daemon's "not reported" signal for a window.
+			if percent, isNumber := asInt64(raw); !ok || (isNumber && percent < 0) {
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("rate limit: %s%% used (%s)", formatPercent(raw), slot))
 		}
 	}
 	if len(parts) == 0 {

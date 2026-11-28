@@ -1468,21 +1468,48 @@ func claudeRateLimits(meta map[string]any) *ports.ChatRateLimits {
 		return nil
 	}
 	limits := &ports.ChatRateLimits{PrimaryUsedPercent: -1, SecondaryUsedPercent: -1}
-	if utilization, ok := number(value["utilization"]); ok {
-		// The Claude SDK reports utilization as 0..1.
-		limits.PrimaryUsedPercent = utilization * 100
+	utilization, reported := number(value["utilization"])
+	// Below its warning threshold Claude sends no top-level level, only one per
+	// window. Only the two account-wide windows are read: any other is a
+	// per-model bucket, which may not apply to this conversation.
+	if windows := nestedMap(value, "unifiedWindows"); !reported && windows != nil {
+		limits.PrimaryUsedPercent, limits.PrimaryResetsInSeconds = claudeWindow(nestedMap(windows, "five_hour"))
+		limits.SecondaryUsedPercent, limits.SecondaryResetsInSeconds = claudeWindow(nestedMap(windows, "seven_day"))
+		limits.PlanLabel = "five hour"
+		return limits
 	}
-	if resetsAt, ok := number(value["resetsAt"]); ok {
-		remaining := int64(resetsAt) - time.Now().Unix()
-		if remaining < 0 {
-			remaining = 0
-		}
-		limits.PrimaryResetsInSeconds = remaining
+	if reported {
+		limits.PrimaryUsedPercent = claudePercent(utilization)
 	}
+	limits.PrimaryResetsInSeconds = claudeResetsIn(value["resetsAt"])
 	if kind, ok := value["rateLimitType"].(string); ok {
 		limits.PlanLabel = strings.ReplaceAll(kind, "_", " ")
 	}
 	return limits
+}
+
+// claudeWindow reads one unifiedWindows entry; -1 means it was not reported.
+func claudeWindow(window map[string]any) (usedPercent float64, resetsInSeconds int64) {
+	utilization, ok := number(window["utilization"])
+	if !ok {
+		return -1, 0
+	}
+	return claudePercent(utilization), claudeResetsIn(window["resetsAt"])
+}
+
+// claudePercent turns the SDK's 0..1 utilization into a percentage, rounded to
+// two places so 0.29 reads as 29 rather than 28.999999999999996.
+func claudePercent(utilization float64) float64 {
+	return math.Round(utilization*10000) / 100
+}
+
+// claudeResetsIn turns an absolute Unix reset instant into seconds from now.
+func claudeResetsIn(resetsAt any) int64 {
+	seconds, ok := number(resetsAt)
+	if !ok {
+		return 0
+	}
+	return max(int64(seconds)-time.Now().Unix(), 0)
 }
 
 const claudeUsageLimitMaxWait = 31 * 24 * time.Hour

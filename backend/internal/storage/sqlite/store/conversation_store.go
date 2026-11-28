@@ -2225,6 +2225,7 @@ func (s *Store) RecordRateLimits(
 		RateLimitPrimaryResetsIn:   nullablePositive(limits.PrimaryResetsInSeconds),
 		RateLimitSecondaryResetsIn: nullablePositive(limits.SecondaryResetsInSeconds),
 		RateLimitPlan:              nullableString(limits.PlanLabel),
+		RateLimitRecordedAt:        sql.NullTime{Time: limits.RecordedAt, Valid: !limits.RecordedAt.IsZero()},
 		ID:                         conversationID,
 	}); err != nil {
 		return fmt.Errorf("record rate limits for %s: %w", conversationID, err)
@@ -5004,6 +5005,7 @@ func rateLimitsFromRow(row gen.Conversation) *domain.ConversationRateLimits {
 		PrimaryResetsInSeconds:   row.RateLimitPrimaryResetsIn.Int64,
 		SecondaryResetsInSeconds: row.RateLimitSecondaryResetsIn.Int64,
 		PlanLabel:                row.RateLimitPlan.String,
+		RecordedAt:               row.RateLimitRecordedAt.Time,
 	}
 	if row.RateLimitPrimaryPercent.Valid {
 		limits.PrimaryUsedPercent = row.RateLimitPrimaryPercent.Float64

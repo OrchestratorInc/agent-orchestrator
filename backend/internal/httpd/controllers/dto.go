@@ -4268,7 +4268,8 @@ type ConversationSnapshotResponse struct {
 	// Usage is how full this conversation is. Omitted until the provider reports,
 	// so a client can tell "not known yet" from a conversation using nothing.
 	Usage *ConversationUsagePayload `json:"usage,omitempty"`
-	// RateLimits is where the account stands. Omitted until the provider reports.
+	// RateLimits is where the account stands, as last reported by the running
+	// agent process. Omitted while no running process has reported one.
 	RateLimits *ConversationRateLimitsPayload `json:"rateLimits,omitempty"`
 	// CompactedAt is when history was last summarized to reclaim context, or absent
 	// if never. On the snapshot rather than derived from the timeline so a client can

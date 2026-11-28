@@ -16,10 +16,11 @@ export const QUOTA_WARN = 82;
 export type QuotaWindow = { percent: number; resetsIn?: number; kind: "session" | "weekly" | "unknown" };
 
 /**
- * Which window the primary slot holds. Claude reports whichever window it is
- * nearest (five hour, seven day, ...) in the primary slot and names it in
- * planLabel; Codex fills both slots, the five-hour window first and the weekly
- * one second, and uses planLabel for its plan. Anything else is left unnamed.
+ * Which window the primary slot holds. Claude usually fills both slots, the
+ * five-hour window first and the weekly one second, with planLabel "five hour".
+ * Close to a limit it may instead report only that window in the primary slot,
+ * named in planLabel (five hour, seven day, ...). Codex fills both slots in the
+ * same order and uses planLabel for its plan. Anything else is left unnamed.
  */
 function primaryKind(limits: ConversationRateLimits): QuotaWindow["kind"] {
 	const named = (limits.planLabel ?? "").toLowerCase();

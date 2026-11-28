@@ -2410,8 +2410,10 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 	}
 	var caps ports.ChatCapabilities
 	var dispatching []string
+	rows.Conversation.RateLimits = nil
 	if controller, err := s.Controller(id); err == nil {
 		dispatching = controller.DispatchingTurnIDs()
+		rows.Conversation.RateLimits = controller.liveRateLimits()
 		if live := controller.State(); (record.HibernatedAt == nil && !waking) || live != ports.ChatControllerStopped {
 			state = live
 			caps = controller.Capabilities()
@@ -2477,9 +2479,11 @@ func (s *Service) snapshotForReviewRows(review domain.Review, rows ConversationR
 	state := ports.ChatControllerStopped
 	var caps ports.ChatCapabilities
 	var dispatching []string
+	rows.Conversation.RateLimits = nil
 	if controller, err := s.ControllerForOwner(domain.ReviewConversationOwner(review.ID)); err == nil {
 		state, caps = controller.State(), controller.Capabilities()
 		dispatching = controller.DispatchingTurnIDs()
+		rows.Conversation.RateLimits = controller.liveRateLimits()
 	}
 	return Snapshot{Conversation: rows.Conversation, ActiveBranch: rows.ActiveBranch, EditFloorSequence: rows.EditFloorSequence, NativeForkAvailableAfterSequence: rows.NativeForkAvailableAfterSequence, SessionID: review.SessionID, Harness: domain.AgentHarness(review.Harness), Mode: domain.SessionModeChat, Controller: state, Turns: withDispatchingTurnRunning(rows.Turns, dispatching...), Messages: rows.Messages, Activities: rows.Activities, BranchPoints: rows.BranchPoints, BranchedFromEarlierMessage: rows.BranchedFromEarlierMessage, OldestSequence: rows.OldestSequence, HasMoreBefore: rows.HasMoreBefore, BatchedDeliveries: rows.BatchedDeliveries, Capabilities: caps, Usage: rows.Conversation.Usage, RateLimits: rows.Conversation.RateLimits}
 }
@@ -2531,8 +2535,10 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 	}
 	var caps ports.ChatCapabilities
 	var dispatching []string
+	rows.Conversation.RateLimits = nil
 	if controller, err := s.Controller(id); err == nil {
 		dispatching = controller.DispatchingTurnIDs()
+		rows.Conversation.RateLimits = controller.liveRateLimits()
 		if live := controller.State(); (record.HibernatedAt == nil && !waking) || live != ports.ChatControllerStopped {
 			state = live
 			caps = controller.Capabilities()
