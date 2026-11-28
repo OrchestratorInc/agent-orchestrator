@@ -1381,3 +1381,85 @@ func TestFailedRotationLeavesTheDeviceSoARetryCompletes(t *testing.T) {
 		t.Fatalf("the retry left the account token %q valid", issued.Token[:8])
 	}
 }
+
+// A replacement that fails to save must leave the claim on the token that is
+// still current, or a later revoke would skip it.
+func TestFailedReplacementKeepsTheClaimOnTheCurrentToken(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the process cannot write to")
+	}
+	bridge, lan, path := newRevokeBridge(t)
+	device, _, err := bridge.Devices.Issue("phone", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.IssueAccountTokenForDevice(device.ID, "user-a"); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := bridge.IssueAccountTokenForDevice(device.ID, "user-b"); err == nil {
+		t.Fatal("a replacement that could not be saved reported success")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bridge.RevokeDevice(device.ID); err != nil {
+		t.Fatal(err)
+	}
+	state, err := mobilebridge.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.AccountToken != "" || lan.accountHash != "" {
+		t.Fatal("the failed replacement lost the claim, so the revoke left the first token valid")
+	}
+}
+
+// A phone paired before claims were recorded may hold the token. The host
+// cannot tell, so revoking it rotates the token.
+func TestRevokingADevicePairedBeforeClaimsWereRecordedRotatesTheToken(t *testing.T) {
+	bridge, lan, path := newRevokeBridge(t)
+	devicesPath := filepath.Join(filepath.Dir(filepath.Dir(path)), "devices.json")
+	device, _, err := bridge.Devices.Issue("old phone", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(devicesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file map[string]any
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range file["devices"].([]any) {
+		delete(d.(map[string]any), "tracksAccountClaims")
+	}
+	raw, _ = json.Marshal(file)
+	if err := os.WriteFile(devicesPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if bridge.Devices, err = mobilebridge.LoadAccessDevices(devicesPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.IssueAccountToken("secret12", "user-a"); err != nil {
+		t.Fatal(err)
+	}
+	if lan.accountHash == "" {
+		t.Fatal("account token was not armed")
+	}
+	if _, found, err := bridge.RevokeDevice(device.ID); err != nil || !found {
+		t.Fatalf("revoke = found %v, err %v", found, err)
+	}
+	state, err := mobilebridge.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.AccountToken != "" || lan.accountHash != "" {
+		t.Fatal("revoking a pre-upgrade device left the account token valid")
+	}
+}

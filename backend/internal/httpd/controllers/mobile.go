@@ -1258,8 +1258,18 @@ func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, e
 	// own credential is gone, so the token goes first. If that fails, the device
 	// stays on record and a retry of the same revoke finds the claim again.
 	for _, d := range b.Devices.List() {
-		if d.ID == id && d.AccountTokenHash != "" {
-			if err := b.unlinkAccountLocked(d.AccountTokenHash); err != nil {
+		if d.ID != id {
+			continue
+		}
+		if !d.TracksAccountClaims {
+			// Paired before claims were recorded: the host cannot tell whether
+			// this phone fetched the token, so rotate it to be safe.
+			if err := b.unlinkAccountLocked(""); err != nil {
+				return "", true, err
+			}
+		}
+		for _, hash := range d.AccountTokenHashes {
+			if err := b.unlinkAccountLocked(hash); err != nil {
 				return "", true, err
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,12 +25,18 @@ type AccessDevice struct {
 	TokenHash string `json:"tokenHash"`
 	// InstallID links the device to its push registration.
 	InstallID string `json:"installId,omitempty"`
-	// AccountTokenHash is the hash of the account token this device fetched
-	// from the host. It stops matching once that token is rotated.
-	AccountTokenHash string    `json:"accountTokenHash,omitempty"`
-	CreatedAt        time.Time `json:"createdAt"`
-	LastSeenAt       time.Time `json:"lastSeenAt"`
+	// AccountTokenHashes lists the account tokens this device fetched from the
+	// host, newest last. A hash stops matching once its token is rotated.
+	AccountTokenHashes []string `json:"accountTokenHashes,omitempty"`
+	// TracksAccountClaims is false for a device paired before claims were
+	// recorded: it may hold an account token the host cannot name.
+	TracksAccountClaims bool      `json:"tracksAccountClaims,omitempty"`
+	CreatedAt           time.Time `json:"createdAt"`
+	LastSeenAt          time.Time `json:"lastSeenAt"`
 }
+
+// maxAccountClaims bounds the claims kept per device.
+const maxAccountClaims = 4
 
 // Keys of the shared credentials' last-used times.
 const (
@@ -129,6 +136,8 @@ func (r *AccessDevices) Issue(name, platform string, now time.Time) (AccessDevic
 		TokenHash:  HashPassword(token),
 		CreatedAt:  now.UTC(),
 		LastSeenAt: now.UTC(),
+
+		TracksAccountClaims: true,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -215,7 +224,9 @@ func (r *AccessDevices) LinkInstall(id, installID string) error {
 	return nil
 }
 
-// RecordAccountClaim notes that the device fetched the account token with this hash.
+// RecordAccountClaim notes that the device fetched the account token with this
+// hash. It adds to the earlier claims, so a failed token replacement keeps the
+// claim on the token that is still current.
 func (r *AccessDevices) RecordAccountClaim(id, hash string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -223,14 +234,18 @@ func (r *AccessDevices) RecordAccountClaim(id, hash string) error {
 	if !ok {
 		return ErrDeviceNotFound
 	}
-	if device.AccountTokenHash == hash {
+	if slices.Contains(device.AccountTokenHashes, hash) {
 		return nil
 	}
-	previous := device.AccountTokenHash
-	device.AccountTokenHash = hash
+	previous := device.AccountTokenHashes
+	next := append(slices.Clone(previous), hash)
+	if len(next) > maxAccountClaims {
+		next = next[len(next)-maxAccountClaims:]
+	}
+	device.AccountTokenHashes = next
 	r.devices[id] = device
 	if err := r.persistLocked(); err != nil {
-		device.AccountTokenHash = previous
+		device.AccountTokenHashes = previous
 		r.devices[id] = device
 		return err
 	}
