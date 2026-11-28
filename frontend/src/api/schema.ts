@@ -10078,6 +10078,7 @@ export interface components {
             harness: string;
             headSha: string;
             issueId?: string;
+            kind?: string;
             mode?: string;
             model?: string;
             native?: components["schemas"]["SessionTransferNative"];

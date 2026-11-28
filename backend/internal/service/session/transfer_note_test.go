@@ -22,6 +22,14 @@ func TestTransferResumeNoteNamesTheOrchestrator(t *testing.T) {
 	}
 }
 
+func TestTransferResumeNoteForAnOrchestrator(t *testing.T) {
+	transfer := domain.SessionTransfer{Source: domain.SessionTransferSource{Label: "MacBook A"}, Branch: "orchestrator/web-orchestrator", Kind: domain.KindOrchestrator}
+	note := transferResumeNote(transfer, "")
+	if !strings.Contains(note, "This orchestrator just moved to another computer from MacBook A") || strings.Contains(note, "orchestrator/web-orchestrator") {
+		t.Fatalf("orchestrator note:\n%s", note)
+	}
+}
+
 // receivingCommander receives a moved session the way the session manager
 // does and records interface switches.
 type receivingCommander struct {

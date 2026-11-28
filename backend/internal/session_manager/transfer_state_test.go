@@ -373,3 +373,41 @@ func TestCommitTransferRemovesWhatMovedAway(t *testing.T) {
 		}
 	}
 }
+
+// An orchestrator moves without its branch: it starts on the destination's own
+// orchestrator branch, and only when that project has no live orchestrator.
+func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
+	m, store, ws, _ := newMoveManager(t)
+	ws.head = strings.Repeat("b", 40)
+	rec := store.sessions["mer-1"]
+	rec.Kind = domain.KindOrchestrator
+	store.sessions["mer-1"] = rec
+	tr, err := m.PrepareTransfer(ctx, "mer-1", "trorch001", toB, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Kind != domain.KindOrchestrator || tr.Bundle || tr.PreservedRef != "" || tr.HeadSHA != ws.head {
+		t.Fatalf("orchestrator transfer = kind %q bundle %v preserved %q head %q", tr.Kind, tr.Bundle, tr.PreservedRef, tr.HeadSHA)
+	}
+
+	dest, destStore, _, _ := newMoveManager(t)
+	dest.agents = singleAgent{agent: &recordingAgent{}}
+	origin := "https://github.com/o/r"
+	destStore.projects["web"] = domain.ProjectRecord{ID: "web", Path: "/repo/web", RepoOriginURL: origin}
+	destStore.sessions["web-1"] = domain.SessionRecord{ID: "web-1", ProjectID: "web", Kind: domain.KindOrchestrator}
+	arriving := domain.SessionTransfer{TransferID: "trorch002", RepoKey: domain.TransferRepoKey(origin), Branch: "orchestrator/mer-orchestrator",
+		HeadSHA: ws.head, Harness: domain.HarnessCodex, Kind: domain.KindOrchestrator, HandoffNote: "NOTE"}
+	if _, err := dest.ReceiveTransfer(ctx, "web", arriving, "resume"); !errors.Is(err, ErrTransferOrchestratorExists) {
+		t.Fatalf("second orchestrator err = %v, want ErrTransferOrchestratorExists", err)
+	}
+	old := destStore.sessions["web-1"]
+	old.IsTerminated = true
+	destStore.sessions["web-1"] = old
+	got, err := dest.ReceiveTransfer(ctx, "web", arriving, "resume")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != domain.KindOrchestrator || got.Metadata.Branch == arriving.Branch {
+		t.Fatalf("received kind %q on branch %q; want an orchestrator on this computer's own branch", got.Kind, got.Metadata.Branch)
+	}
+}

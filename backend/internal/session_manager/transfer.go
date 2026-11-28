@@ -27,6 +27,8 @@ var (
 	ErrTransferAgentBusy = errors.New("the agent is in the middle of a turn; move the session when it finishes")
 	// ErrTransferRepoMismatch refuses a project of a different repository.
 	ErrTransferRepoMismatch = errors.New("session: the project here is a different repository")
+	// ErrTransferOrchestratorExists refuses a second orchestrator for a project.
+	ErrTransferOrchestratorExists = errors.New("session: this project already has an orchestrator here")
 	// ErrTransferPreservedMismatch refuses uncommitted work captured on another head.
 	ErrTransferPreservedMismatch = errors.New("session: the moved uncommitted work does not belong to the moved head")
 	// ErrTransferArchive reports a missing or damaged conversation archive.
@@ -215,6 +217,12 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		if rec, err = m.getRecord(ctx, id); err != nil {
 			return err
 		}
+		// An orchestrator starts on the destination's own orchestrator branch;
+		// work in its folder stays here, saved in git when the move commits.
+		if rec.Kind == domain.KindOrchestrator {
+			head, err = git.RevParse(ctx, project.Path, "refs/heads/"+rec.Metadata.Branch)
+			return err
+		}
 		ws := workspaceInfo(rec)
 		localRef, err := m.workspace.StashUncommitted(ctx, ws)
 		if err != nil {
@@ -256,6 +264,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		Native:          native,
 		Mode:            rec.Mode,
 		Harness:         rec.Harness,
+		Kind:            rec.Kind,
 		Model:           rec.Metadata.Model,
 		Effort:          rec.Metadata.Effort,
 		Permissions:     rec.Metadata.Permissions,
@@ -331,8 +340,8 @@ func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error 
 	switch {
 	case rec.IsTerminated:
 		return fmt.Errorf("%w: it has ended", ErrTransferUnsupported)
-	case rec.Kind != domain.KindWorker:
-		return fmt.Errorf("%w: only workers can move", ErrTransferUnsupported)
+	case rec.Kind != domain.KindWorker && rec.Kind != domain.KindOrchestrator:
+		return fmt.Errorf("%w: only workers and orchestrators can move", ErrTransferUnsupported)
 	case rec.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo:
 		return fmt.Errorf("%w: only single-repository projects can move", ErrTransferUnsupported)
 	case rec.Metadata.Branch == "" || rec.Metadata.WorkspacePath == "":
@@ -564,24 +573,34 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if !ok {
 		return domain.SessionRecord{}, fmt.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
 	}
-	if err := git.FetchTransfer(ctx, project.Path, t.Branch, t.HeadSHA, bundle, t.PreservedRef); err != nil {
-		return domain.SessionRecord{}, err
-	}
-	if err := git.AlignTransferBranch(ctx, project.Path, t.Branch, t.HeadSHA); err != nil {
-		return domain.SessionRecord{}, err
-	}
-	if t.PreservedRef != "" {
-		parent, err := git.RevParse(ctx, project.Path, t.PreservedRef+"^")
-		if err != nil || parent != t.HeadSHA {
-			return domain.SessionRecord{}, ErrTransferPreservedMismatch
+	kind, branch := domain.KindWorker, t.Branch
+	if t.Kind == domain.KindOrchestrator {
+		if _, live, err := m.activeOrchestratorSessionID(ctx, projectID); err != nil {
+			return domain.SessionRecord{}, err
+		} else if live {
+			return domain.SessionRecord{}, ErrTransferOrchestratorExists
+		}
+		kind, branch = domain.KindOrchestrator, ""
+	} else {
+		if err := git.FetchTransfer(ctx, project.Path, t.Branch, t.HeadSHA, bundle, t.PreservedRef); err != nil {
+			return domain.SessionRecord{}, err
+		}
+		if err := git.AlignTransferBranch(ctx, project.Path, t.Branch, t.HeadSHA); err != nil {
+			return domain.SessionRecord{}, err
+		}
+		if t.PreservedRef != "" {
+			parent, err := git.RevParse(ctx, project.Path, t.PreservedRef+"^")
+			if err != nil || parent != t.HeadSHA {
+				return domain.SessionRecord{}, ErrTransferPreservedMismatch
+			}
 		}
 	}
 	rec, _, _, err = m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: projectID,
 		IssueID:   t.IssueID,
-		Kind:      domain.KindWorker,
+		Kind:      kind,
 		Harness:   t.Harness,
-		Branch:    t.Branch,
+		Branch:    branch,
 		// Spawn resumes a moved conversation in the terminal; without one the
 		// agent starts from the handoff note in the mode it had.
 		RequestedMode:     t.Mode,
