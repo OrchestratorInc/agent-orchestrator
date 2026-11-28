@@ -989,6 +989,228 @@ func TestPressureTurningCriticalWhileMakingRoomStopsTheStart(t *testing.T) {
 	}
 }
 
+// An eviction that fails leaves the open refused (it waits for room), not a
+// second device booted over the budget.
+func TestAFailedEvictionRefusesTheBoot(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	p.mu.Lock()
+	p.shutdownErr = errors.New("simctl shutdown failed")
+	p.coldBoots = nil
+	p.mu.Unlock()
+	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != codeNoRoom {
+		t.Fatalf("open after a failed eviction = %v, want %s", err, codeNoRoom)
+	}
+	p.mu.Lock()
+	booted := slices.Contains(p.coldBoots, "C")
+	p.mu.Unlock()
+	if booted {
+		t.Fatal("booted C over the budget after the eviction failed")
+	}
+	if held, _ := svc.Lease("s-1"); held.Suspended {
+		t.Fatal("the device that did not shut down reads as asleep")
+	}
+}
+
+// A device restarted outside AO after an eviction chose it is not shut down:
+// the eviction compares its boot with AO's own right before the shutdown.
+func TestAnEvictionLeavesADeviceRestartedOutsideAO(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	p.mu.Lock()
+	p.shutdowns = nil
+	p.listHook = func() {
+		svc.mu.Lock()
+		sleeping := len(svc.suspending) > 0
+		svc.mu.Unlock()
+		if sleeping {
+			p.rebootOutside("A") // between the plan and the shutdown
+		}
+	}
+	p.mu.Unlock()
+	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != codeNoRoom {
+		t.Fatalf("open = %v, want %s (nothing was freed)", err, codeNoRoom)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if slices.Contains(p.shutdowns, "A") {
+		t.Fatal("shut down a device restarted outside AO")
+	}
+	if held, _ := svc.Lease("s-1"); held.Suspended {
+		t.Fatal("the lease reads asleep on a device that runs")
+	}
+}
+
+// A device is put to sleep only when its agent command can wake it again: if
+// the command cannot be rebound or marked asleep, the device stays awake.
+func TestADeviceStaysAwakeWhenItsCommandCannotWakeIt(t *testing.T) {
+	for _, broken := range []string{"rebind", "marker"} {
+		t.Run(broken, func(t *testing.T) {
+			p := iosFleet()
+			svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+			ctx := context.Background()
+			openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+			clock.advance(time.Hour)
+			p.mu.Lock()
+			p.shutdowns = nil
+			if broken == "rebind" {
+				p.controlErr = errors.New("write the lease command")
+			} else {
+				p.asleepErr = func(string, bool) error { return errors.New("write the marker") }
+			}
+			p.mu.Unlock()
+			svc.suspendIdle(ctx)
+			if held, _ := svc.Lease("s-1"); held.Suspended {
+				t.Fatal("asleep although the agent's command could not wake it")
+			}
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if len(p.shutdowns) != 0 {
+				t.Fatalf("shut down %v", p.shutdowns)
+			}
+		})
+	}
+}
+
+// A wake whose lease is closed (with a shutdown) while it boots does not leave
+// the device it started running for nobody.
+func TestAWakeThatLostItsLeaseShutsTheDeviceDown(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	svc.suspendIdle(ctx)
+	p.setBooted("A", false)
+	p.mu.Lock()
+	p.shutdowns = nil
+	p.gateDevice, p.bootGate, p.bootEntered = "A", make(chan struct{}), make(chan string, 1)
+	p.mu.Unlock()
+	woke := make(chan error, 1)
+	go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{}); woke <- err }()
+	<-p.bootEntered
+	if err := svc.Close(ctx, "s-1", true); err != nil {
+		t.Fatal(err)
+	}
+	close(p.bootGate)
+	if err := <-woke; err == nil {
+		t.Fatal("a wake whose lease was closed reported success")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.Contains(p.shutdowns, "A") {
+		t.Fatal("left the device the wake started running with no lease")
+	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.owned[deviceKey(ports.DeviceInfo{ID: "A", Platform: ports.DevicePlatformIOS})] {
+		t.Fatal("still owns a device it shut down")
+	}
+}
+
+// Switching a session to another device when the budget needs the old one's
+// memory: the old one is off before the new one boots, never both at once.
+func TestSwitchingDevicesFreesTheOldOneBeforeTheNewBoots(t *testing.T) {
+	p := iosFleet()
+	svc, _ := budgetService(t, p, iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	p.mu.Lock()
+	p.events = nil
+	p.mu.Unlock()
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "C"}); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	events := slices.Clone(p.events)
+	p.mu.Unlock()
+	off, on := slices.Index(events, "shutdown:A"), slices.Index(events, "boot:C")
+	if off < 0 || on < 0 || off > on {
+		t.Fatalf("events %v, want A shut down before C boots", events)
+	}
+	if held, _ := svc.Lease("s-1"); held.Device.ID != "C" || held.Suspended {
+		t.Fatalf("lease %+v, want C awake", held)
+	}
+}
+
+// A wake whose agent marker could not be cleared reports it, and the next open
+// clears it: the agent's command is not left reading the device as asleep.
+func TestAMarkerThatDidNotClearIsClearedOnTheNextOpen(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	svc.suspendIdle(ctx)
+	p.setBooted("A", false)
+	failures := 1
+	p.mu.Lock()
+	p.asleepErr = func(_ string, asleep bool) error {
+		if !asleep && failures > 0 {
+			failures--
+			return errors.New("remove the marker")
+		}
+		return nil
+	}
+	p.mu.Unlock()
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); apiCode(err) != "DEVICE_CONTROL_FAILED" {
+		t.Fatalf("wake with a stuck marker = %v, want DEVICE_CONTROL_FAILED", err)
+	}
+	p.mu.Lock()
+	stuck := p.asleep["s-1"]
+	p.mu.Unlock()
+	if !stuck {
+		t.Fatal("the marker was cleared although the clear failed")
+	}
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
+		t.Fatalf("open after the marker could be cleared = %v", err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.asleep["s-1"] {
+		t.Fatal("the next open did not clear the marker")
+	}
+}
+
+// Device work (a screenshot) arriving while the device is being put to sleep
+// waits for the sleep and wakes the device, rather than using the copy of the
+// lease it read before the sleep began.
+func TestDeviceWorkDuringASleepWakesTheDevice(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	gate := make(chan struct{})
+	p.mu.Lock()
+	p.shutdownGate = gate
+	p.coldBoots = nil
+	p.mu.Unlock()
+	slept := make(chan struct{})
+	go func() { svc.suspendIdle(ctx); close(slept) }()
+	waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+	shot := make(chan error, 1)
+	go func() { _, err := svc.Screenshot(ctx, "s-1"); shot <- err }()
+	time.Sleep(50 * time.Millisecond)
+	p.setBooted("A", false) // what the shutdown does
+	close(gate)
+	<-slept
+	if err := <-shot; err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.Equal(p.coldBoots, []string{"A"}) {
+		t.Fatalf("booted from off %v, want A woken for the screenshot", p.coldBoots)
+	}
+}
+
 // While AO boots a device its live lease says so, so a view can tell a start
 // under way from one still waiting for room.
 func TestALiveLeaseSaysWhenItsDeviceIsStarting(t *testing.T) {

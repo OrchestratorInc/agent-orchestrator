@@ -30,6 +30,12 @@ type fakeProvider struct {
 	bootEntered chan string
 	// boots counts boots, for each one's BootID.
 	boots int
+	// asleepErr, when set, can fail a SetAgentAsleep call.
+	asleepErr func(session string, asleep bool) error
+	// events records boots and shutdowns in order ("boot:A", "shutdown:A").
+	events []string
+	// listHook, when set, runs at the start of each List.
+	listHook func()
 	// gateDevice, when set, limits bootGate and bootEntered to that device.
 	gateDevice string
 	// bootID, when set, renames a booted device (an emulator back under a new
@@ -70,6 +76,11 @@ func (f *fakeProvider) AgentLastUsed(session string) time.Time {
 func (f *fakeProvider) SetAgentAsleep(session string, asleep bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.asleepErr != nil {
+		if err := f.asleepErr(session, asleep); err != nil {
+			return err
+		}
+	}
 	if f.asleep == nil {
 		f.asleep = map[string]bool{}
 	}
@@ -114,6 +125,12 @@ func (f *fakeProvider) EnsureReady(context.Context) error {
 }
 func (f *fakeProvider) List(context.Context) ([]ports.DeviceInfo, error) {
 	f.mu.Lock()
+	hook := f.listHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]ports.DeviceInfo(nil), f.devices...), nil
 }
@@ -143,6 +160,7 @@ func (f *fakeProvider) Boot(ctx context.Context, d ports.DeviceInfo) (ports.Devi
 		return ports.DeviceInfo{}, err
 	}
 	f.booted = append(f.booted, d.ID)
+	f.events = append(f.events, "boot:"+d.ID)
 	if !d.Booted {
 		f.coldBoots = append(f.coldBoots, d.ID)
 	}
@@ -186,6 +204,7 @@ func (f *fakeProvider) Shutdown(_ context.Context, d ports.DeviceInfo) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shutdowns = append(f.shutdowns, d.ID)
+	f.events = append(f.events, "shutdown:"+d.ID)
 	return f.shutdownErr
 }
 func (f *fakeProvider) Install(_ context.Context, _ ports.DeviceInfo, path string) error {
