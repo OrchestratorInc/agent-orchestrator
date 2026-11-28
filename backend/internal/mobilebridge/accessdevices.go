@@ -23,9 +23,12 @@ type AccessDevice struct {
 	Platform  string `json:"platform,omitempty"`
 	TokenHash string `json:"tokenHash"`
 	// InstallID links the device to its push registration.
-	InstallID  string    `json:"installId,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
+	InstallID string `json:"installId,omitempty"`
+	// AccountTokenHash is the hash of the account token this device fetched
+	// from the host. It stops matching once that token is rotated.
+	AccountTokenHash string    `json:"accountTokenHash,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	LastSeenAt       time.Time `json:"lastSeenAt"`
 }
 
 // Keys of the shared credentials' last-used times.
@@ -203,6 +206,25 @@ func (r *AccessDevices) LinkInstall(id, installID string) error {
 	r.devices[id] = device
 	if err := r.persistLocked(); err != nil {
 		device.InstallID = previous
+		r.devices[id] = device
+		return err
+	}
+	return nil
+}
+
+// RecordAccountClaim notes that the device fetched the account token with this hash.
+func (r *AccessDevices) RecordAccountClaim(id, hash string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	device, ok := r.devices[id]
+	if !ok || device.AccountTokenHash == hash {
+		return nil
+	}
+	previous := device.AccountTokenHash
+	device.AccountTokenHash = hash
+	r.devices[id] = device
+	if err := r.persistLocked(); err != nil {
+		device.AccountTokenHash = previous
 		r.devices[id] = device
 		return err
 	}

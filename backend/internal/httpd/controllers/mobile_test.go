@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
@@ -1182,5 +1184,133 @@ func TestStatusReportsAnAccountLinkAOCloudRefuses(t *testing.T) {
 	bridge.NoteAccountListing("hash-a", true)
 	if bridge.Status().AccountLinkRefused {
 		t.Fatal("an accepted publish left the link refused")
+	}
+}
+
+// recordingLAN notes every credential hash the listener is told to drop.
+type recordingLAN struct {
+	fakeLAN
+	disconnected []string
+}
+
+func (r *recordingLAN) DisconnectCredential(hash string) {
+	r.disconnected = append(r.disconnected, hash)
+}
+
+func newRevokeBridge(t *testing.T) (*BridgeService, *recordingLAN, string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mobile", "config.json")
+	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12"}); err != nil {
+		t.Fatal(err)
+	}
+	devices, err := mobilebridge.LoadAccessDevices(filepath.Join(dir, "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lan := &recordingLAN{fakeLAN: fakeLAN{running: true}}
+	return &BridgeService{LAN: lan, ConfigPath: path, HostID: "h_test", Devices: devices}, lan, path
+}
+
+// A revoked phone must lose the shared account token it could have fetched,
+// because AO Cloud hands the same token to every phone signed in to the account.
+func TestRevokingADeviceRotatesTheAccountToken(t *testing.T) {
+	bridge, lan, path := newRevokeBridge(t)
+	phoneA, tokenA, err := bridge.Devices.Issue("phone A", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	phoneB, _, err := bridge.Devices.Issue("phone B", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := bridge.IssueAccountTokenForDevice(phoneB.ID, "user-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldHash := mobilebridge.HashPassword(issued.Token)
+
+	if _, found, err := bridge.RevokeDevice(phoneB.ID); err != nil || !found {
+		t.Fatalf("revoke = found %v, err %v", found, err)
+	}
+
+	state, err := mobilebridge.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.AccountTokenHash != "" || state.AccountToken != "" || state.AccountTokenOwner != "" {
+		t.Fatalf("revoking a device left the account token valid on disk: %+v", state)
+	}
+	if lan.accountHash != "" {
+		t.Fatal("revoking a device left the account token armed on the listener")
+	}
+	if !slices.Contains(lan.disconnected, oldHash) {
+		t.Fatalf("connections opened with the account token stayed open: dropped %v", lan.disconnected)
+	}
+	// The other phone keeps its own credential and can claim a fresh account token.
+	fresh, err := bridge.IssueAccountTokenForDevice(phoneA.ID, "user-a")
+	if err != nil || fresh.Token == issued.Token {
+		t.Fatalf("remaining phone could not claim a new token: %+v, %v", fresh, err)
+	}
+	if got, found := bridge.Devices.Match(tokenA); !found || got.ID != phoneA.ID {
+		t.Fatal("revoking phone B also revoked phone A's own credential")
+	}
+}
+
+// Removing a phone that never fetched the account token must leave it alone.
+func TestRevokingADeviceThatNeverClaimedTheAccountTokenKeepsIt(t *testing.T) {
+	bridge, lan, path := newRevokeBridge(t)
+	phoneA, _, _ := bridge.Devices.Issue("phone A", "android", time.Now())
+	phoneB, _, _ := bridge.Devices.Issue("phone B", "android", time.Now())
+	issued, err := bridge.IssueAccountTokenForDevice(phoneB.ID, "user-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := bridge.RevokeDevice(phoneA.ID); err != nil || !found {
+		t.Fatalf("revoke = found %v, err %v", found, err)
+	}
+	state, err := mobilebridge.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.AccountToken != issued.Token || lan.accountHash == "" {
+		t.Fatal("revoking an unrelated device rotated the account token")
+	}
+	if len(lan.disconnected) != 1 || lan.disconnected[0] != phoneA.TokenHash {
+		t.Fatalf("dropped %v, want only the revoked device's own credential", lan.disconnected)
+	}
+}
+
+// A second phone on the same account gets the same token, so revoking either
+// phone must rotate it.
+func TestRevokingEitherClaimantRotatesTheSharedAccountToken(t *testing.T) {
+	bridge, _, path := newRevokeBridge(t)
+	phoneA, _, _ := bridge.Devices.Issue("phone A", "android", time.Now())
+	phoneB, _, _ := bridge.Devices.Issue("phone B", "android", time.Now())
+	first, _ := bridge.IssueAccountTokenForDevice(phoneA.ID, "user-a")
+	second, err := bridge.IssueAccountTokenForDevice(phoneB.ID, "user-a")
+	if err != nil || second.Token != first.Token {
+		t.Fatalf("same account reuse = %+v, %v", second, err)
+	}
+	if _, _, err := bridge.RevokeDevice(phoneB.ID); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := mobilebridge.Load(path)
+	if state.AccountToken != "" {
+		t.Fatalf("shared token survived a claimant's revoke: %+v", state)
+	}
+}
+
+func TestRevokingADeviceWithoutAnAccountTokenDropsNoSharedConnections(t *testing.T) {
+	bridge, lan, _ := newRevokeBridge(t)
+	device, _, err := bridge.Devices.Issue("phone", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := bridge.RevokeDevice(device.ID); err != nil || !found {
+		t.Fatalf("revoke = found %v, err %v", found, err)
+	}
+	if len(lan.disconnected) != 1 || lan.disconnected[0] != device.TokenHash {
+		t.Fatalf("dropped %v, want only the device's own credential", lan.disconnected)
 	}
 }

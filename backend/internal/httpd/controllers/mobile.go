@@ -67,9 +67,9 @@ func (c *MobileController) IssueAccountToken(w http.ResponseWriter, r *http.Requ
 	var err error
 	// A device token is the proof: the device holds no pairing password.
 	if device, ok := c.Bridge.(interface {
-		IssueAccountTokenForDevice(string) (RemoteHostAccountTokenResponse, error)
+		IssueAccountTokenForDevice(string, string) (RemoteHostAccountTokenResponse, error)
 	}); ok && requestscope.CredentialFrom(r.Context()).Kind == requestscope.CredentialDevice {
-		result, err = device.IssueAccountTokenForDevice(accountID)
+		result, err = device.IssueAccountTokenForDevice(requestscope.CredentialFrom(r.Context()).DeviceID, accountID)
 	} else {
 		result, err = issuer.IssueAccountToken(password, accountID)
 	}
@@ -1047,15 +1047,29 @@ func (b *BridgeService) hostPublicKey() string {
 // account, or replaces it after the caller proves the original pairing
 // password while linking a different account.
 func (b *BridgeService) IssueAccountToken(password, accountID string) (RemoteHostAccountTokenResponse, error) {
-	return b.issueAccountToken(password, false, accountID)
+	return b.issueAccountToken(password, "", accountID)
 }
 
-// IssueAccountTokenForDevice issues the account token to a device holding its own token.
-func (b *BridgeService) IssueAccountTokenForDevice(accountID string) (RemoteHostAccountTokenResponse, error) {
-	return b.issueAccountToken("", true, accountID)
+// IssueAccountTokenForDevice issues the account token to a device holding its own
+// token, and remembers the device so revoking it can rotate the token.
+func (b *BridgeService) IssueAccountTokenForDevice(deviceID, accountID string) (RemoteHostAccountTokenResponse, error) {
+	if deviceID == "" {
+		return RemoteHostAccountTokenResponse{}, errors.New("connection password required")
+	}
+	return b.issueAccountToken("", deviceID, accountID)
 }
 
-func (b *BridgeService) issueAccountToken(password string, device bool, accountID string) (RemoteHostAccountTokenResponse, error) {
+// recordAccountClaim ties the account token to the device that fetched it. It
+// fails closed: a token the host cannot attribute is not handed out.
+func (b *BridgeService) recordAccountClaim(deviceID, token string) error {
+	if deviceID == "" || b.Devices == nil {
+		return nil
+	}
+	return b.Devices.RecordAccountClaim(deviceID, mobilebridge.HashPassword(token))
+}
+
+func (b *BridgeService) issueAccountToken(password, deviceID, accountID string) (RemoteHostAccountTokenResponse, error) {
+	device := deviceID != ""
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
 	state, err := mobilebridge.Load(b.ConfigPath)
@@ -1081,6 +1095,9 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 	// durable token. A different account intentionally rotates it.
 	if accountID != "" && accountID == state.AccountTokenOwner && state.AccountToken != "" &&
 		mobilebridge.PasswordMatches(state.AccountTokenHash, state.AccountToken) {
+		if err := b.recordAccountClaim(deviceID, state.AccountToken); err != nil {
+			return RemoteHostAccountTokenResponse{}, err
+		}
 		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
 	}
 	setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) })
@@ -1099,6 +1116,9 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 		return RemoteHostAccountTokenResponse{}, err
 	}
 	setter.SetAccountTokenHash(state.AccountTokenHash)
+	if err := b.recordAccountClaim(deviceID, token); err != nil {
+		return RemoteHostAccountTokenResponse{}, err
+	}
 	// The connector asks AO Cloud now, so a machine another account took
 	// leaves the old account's tunnel. The device that asked lists the new
 	// token only after this returns; until then the connector reads AO
@@ -1235,26 +1255,42 @@ func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, e
 	if lan, ok := b.LAN.(interface{ DisconnectCredential(string) }); ok {
 		lan.DisconnectCredential(device.TokenHash)
 	}
+	// A device that fetched the shared account token still holds it after its
+	// own credential is gone, so the token goes with it.
+	if device.AccountTokenHash != "" {
+		if err := b.unlinkAccount(device.AccountTokenHash); err != nil {
+			return device.InstallID, true, err
+		}
+	}
 	return device.InstallID, true, nil
 }
 
 // UnlinkAccount revokes the account token, cutting off every account device.
-func (b *BridgeService) UnlinkAccount() error {
+func (b *BridgeService) UnlinkAccount() error { return b.unlinkAccount("") }
+
+// unlinkAccount revokes the account token and closes connections opened with
+// it. A non-empty onlyHash limits that to the token with this hash, so a claim
+// on an already rotated token does nothing.
+func (b *BridgeService) unlinkAccount(onlyHash string) error {
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
 	st, err := mobilebridge.Load(b.ConfigPath)
 	if err != nil {
 		return err
 	}
-	if st.AccountTokenHash == "" {
+	if st.AccountTokenHash == "" || (onlyHash != "" && st.AccountTokenHash != onlyHash) {
 		return nil
 	}
+	revoked := st.AccountTokenHash
 	st.AccountTokenHash, st.AccountToken, st.AccountTokenOwner = "", "", ""
 	if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
 		return err
 	}
 	if setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) }); ok {
 		setter.SetAccountTokenHash("")
+	}
+	if lan, ok := b.LAN.(interface{ DisconnectCredential(string) }); ok {
+		lan.DisconnectCredential(revoked)
 	}
 	b.nudgeTunnel()
 	return nil
