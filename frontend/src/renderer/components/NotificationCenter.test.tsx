@@ -1276,6 +1276,25 @@ describe("NotificationCenter with notification preferences", () => {
 		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 
+	it("shows and acknowledges nothing until the saved preferences have loaded", async () => {
+		useNotificationPreferencesStore.setState({ loaded: false });
+		renderNotificationCenter();
+		await userEvent.click(screen.getByRole("button", { name: /unread notifications/ }));
+		await screen.findByRole("dialog", { name: "Notifications" });
+
+		// Opening the bell early must not mark read a row a saved mute hides.
+		expect(screen.getByText("Loading notifications…")).toBeInTheDocument();
+		expect(screen.queryByRole("list")).not.toBeInTheDocument();
+		expect(markAllMock).not.toHaveBeenCalled();
+		expect(cloudMarkReadMock).not.toHaveBeenCalled();
+		expect(fetchNextPageMock).not.toHaveBeenCalled();
+
+		act(() => useNotificationPreferencesStore.setState({ loaded: true, filters: { mutedKinds: ["ready_to_merge"], mutedSources: [] } }));
+		await waitFor(() => expect(markAllMock).toHaveBeenCalledWith(["ntf_1"]));
+		expect(screen.getByText("Checkout flow needs input")).toBeInTheDocument();
+		expect(cloudMarkReadMock).not.toHaveBeenCalledWith(expect.arrayContaining(["cntf_ready"]));
+	});
+
 	it("raises no OS alert before the saved preferences have loaded", () => {
 		useNotificationPreferencesStore.setState({ loaded: false });
 		render(

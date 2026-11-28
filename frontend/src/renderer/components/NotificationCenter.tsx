@@ -87,7 +87,8 @@ const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
-function useNotificationPreferences(): NotificationPreferences {
+/** This device's notification settings (Settings > General), not the Cloud mention switches. */
+function useDeliveryPreferences(): NotificationPreferences {
 	const enabled = useNotificationPreferencesStore((state) => state.enabled);
 	const filters = useNotificationPreferencesStore((state) => state.filters);
 	return useMemo(() => ({ enabled, filters }), [enabled, filters]);
@@ -253,7 +254,7 @@ export function NotificationRuntime() {
 	const { org: cloudOrg } = useCloudOrg();
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
 	const cloudScope = cloudAll.data ? `${cloudUserId}:${cloudOrg?.id ?? ""}` : undefined;
-	const preferences = useNotificationPreferences();
+	const preferences = useDeliveryPreferences();
 	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
 	// Read by the long-lived streams and effects below, which need the current
 	// value. Nothing alerts until the saved preferences have loaded, so a muted
@@ -445,10 +446,13 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	// CloudNotificationRuntime keeps this list live; the panel only reads it.
 	// Its response also carries the server's total unread count for the badge.
 	const cloudAll = useCloudNotifications("all", { live: false });
-	const preferences = useNotificationPreferences();
+	const preferences = useDeliveryPreferences();
+	const preferencesLoaded = useNotificationPreferencesStore((state) => state.loaded);
+	// Until the saved preferences load, nothing is shown, so nothing a saved
+	// mute hides can be acknowledged (marked read) by opening the panel.
 	const allowed = useCallback(
-		(type: string, source: NotificationSource) => isNotificationAllowed(preferences, type, source),
-		[preferences],
+		(type: string, source: NotificationSource) => preferencesLoaded && isNotificationAllowed(preferences, type, source),
+		[preferences, preferencesLoaded],
 	);
 	const allCloudItems = cloudAll.items ?? EMPTY_CLOUD_NOTIFICATIONS;
 	// Rows the person's preferences ignore never reach the panel, so they are
@@ -862,7 +866,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	const hasEarlier = localHasMore || remoteAll.hosts.some((host) => Boolean(remoteEarlierCursor(host)));
 	// An empty list has nothing to scroll, so local history keeps loading on
 	// its own until an allowed row shows or it ends.
-	const seekLocal = open && preferences.enabled && isEmpty && localHasMore;
+	const seekLocal = open && preferencesLoaded && preferences.enabled && isEmpty && localHasMore;
 	const fetchNextLocalPage = allQuery.fetchNextPage;
 	useEffect(() => {
 		if (!seekLocal || allQuery.isFetchingNextPage || allQuery.isFetchNextPageError) return;
@@ -986,7 +990,9 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 						</Button>
 					</div>
 				) : null}
-				{!preferences.enabled ? (
+				{!preferencesLoaded ? (
+					<NotificationEmpty icon={LoaderCircle} message={t("notify.loading")} />
+				) : !preferences.enabled ? (
 					<NotificationEmpty icon={Bell} message={t("notify.off")} />
 				) : (localLoadFailed || remoteLoadFailed) && isEmpty ? (
 					<NotificationEmpty icon={CircleAlert} message={t("notify.loadFailed")} />
