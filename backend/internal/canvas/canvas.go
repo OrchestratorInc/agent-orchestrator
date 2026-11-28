@@ -87,6 +87,8 @@ type Comment struct {
 	FrameID   string      `json:"frameId"`
 	X         int         `json:"x"`
 	Y         int         `json:"y"`
+	Width     int         `json:"width,omitempty"`
+	Height    int         `json:"height,omitempty"`
 	Element   *ElementRef `json:"element,omitempty"`
 	Text      string      `json:"text"`
 	CreatedAt time.Time   `json:"createdAt"`
@@ -95,9 +97,10 @@ type Comment struct {
 // CommentInput creates a comment.
 type CommentInput struct {
 	FrameID string
-	X, Y    int
-	Element *ElementRef
-	Text    string
+	// X and Y are the spot; a positive Width and Height make it an area.
+	X, Y, Width, Height int
+	Element             *ElementRef
+	Text                string
 }
 
 // Limits on comments.
@@ -497,6 +500,10 @@ func (s *Store) AddComment(id domain.SessionID, in CommentInput) (Doc, Comment, 
 		Y:         min(max(in.Y, 0), frame.Height),
 		Text:      text,
 		CreatedAt: s.now().UTC(),
+	}
+	if in.Width > 0 && in.Height > 0 {
+		comment.Width = min(in.Width, frame.Width-comment.X)
+		comment.Height = min(in.Height, frame.Height-comment.Y)
 	}
 	if in.Element != nil && strings.TrimSpace(in.Element.Selector) != "" {
 		comment.Element = &ElementRef{

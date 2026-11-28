@@ -37,6 +37,8 @@ type CanvasComment struct {
 	FrameID string `json:"frameId"`
 	X       int    `json:"x"`
 	Y       int    `json:"y"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
 	Element *struct {
 		Selector string `json:"selector"`
 		Tag      string `json:"tag"`
@@ -307,7 +309,7 @@ const canvasGuide = `The design canvas is an infinite board in the Canvas tab be
 	`The frame clips what does not fit, so set html and body to the frame's size and give the page its own background. ` +
 	`Lay frames out deliberately: variants of one screen side by side in a row, steps of a flow left to right, separate ideas on separate rows, with gaps of about 80 px. ` +
 	`Coordinates are CSS pixels; x grows right and y grows down. A new frame without x and y goes to the right of the others. ` +
-	`The user can pin comments on frames, each at a point on the page and often on one element (a CSS selector, its tag and text). ` +
+	`The user can pin comments on frames, each at a point on the page (x, y), on an area of it (x, y, width, height) or on one element (a CSS selector, its tag and text). ` +
 	`canvas_read lists the open ones; when you have dealt with a comment, resolve it with canvas_resolve_comments.`
 
 var canvasFrameItemSchema = map[string]any{

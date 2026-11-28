@@ -93,7 +93,7 @@ export function camerasEqual(left: Camera, right: Camera): boolean {
 const ARROW_PAN_PX = 64;
 
 type CanvasKeyAction =
-	| { kind: "space" | "fit" | "selection" | "actual" | "comment" | "exitComment" | "deselect" }
+	| { kind: "space" | "fit" | "selection" | "actual" | "comment" | "exitComment" | "move" | "deselect" }
 	| { kind: "zoom" | "cycle"; direction: 1 | -1 }
 	| { kind: "menu" }
 	| { kind: "pan"; dx: number; dy: number };
@@ -131,8 +131,9 @@ export function canvasKeyAction(
 		if (commenting) return { kind: "exitComment" };
 		return hasSelection ? { kind: "deselect" } : undefined;
 	}
-	// C drops comments, as in Figma.
+	// C picks the annotate tool and V the move tool, as in Figma.
 	if (event.key.toLowerCase() === "c" && !mod && !event.altKey && !event.shiftKey) return { kind: "comment" };
+	if (event.key.toLowerCase() === "v" && !mod && !event.altKey && !event.shiftKey) return { kind: "move" };
 	// Tab walks the selection through the frames, as in Figma.
 	if (event.key === "Tab" && !mod && !event.altKey) return { kind: "cycle", direction: event.shiftKey ? -1 : 1 };
 	if (hasSelection && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey && !mod))) return { kind: "menu" };

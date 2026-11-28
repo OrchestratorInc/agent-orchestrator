@@ -272,3 +272,18 @@ func TestCommentsPinToFramesAndResolve(t *testing.T) {
 		t.Fatalf("deleting the frame kept its comments: %+v, %v", doc.Comments, err)
 	}
 }
+
+func TestAreaCommentsStayInsideTheirFrame(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{newFrame("Home", 390, 844, "<p>home</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	_, area, err := store.AddComment(session, CommentInput{FrameID: "home", X: 300, Y: 800, Width: 200, Height: 100, Text: "Too tight"})
+	if err != nil || area.Width != 90 || area.Height != 44 {
+		t.Fatalf("area comment = %+v, %v", area, err)
+	}
+	_, spot, err := store.AddComment(session, CommentInput{FrameID: "home", X: 10, Y: 10, Width: 50, Text: "spot"})
+	if err != nil || spot.Width != 0 || spot.Height != 0 {
+		t.Fatalf("a comment without both sides is a spot: %+v, %v", spot, err)
+	}
+}
