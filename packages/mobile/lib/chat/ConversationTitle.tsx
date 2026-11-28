@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { agentLabel } from "../../../product-ui/src/agents";
 import { AgentLogo } from "../AgentLogo";
@@ -41,11 +42,17 @@ export function ConversationTitle({
 	subtitle,
 	harness,
 	state,
+	leading,
+	subtitleLeading,
 }: {
 	title: string;
 	subtitle: string;
 	harness?: string | null;
 	state?: string;
+	/** In place of the agent's logo: an orchestrator's chat leads with its project's icon. */
+	leading?: ReactNode;
+	/** Before the subtitle: the machine's glyph when the subtitle names it. */
+	subtitleLeading?: ReactNode;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -63,7 +70,7 @@ export function ConversationTitle({
 			accessibilityLabel={conversationTitleAccessibilityLabel(title, subtitle, harness, state)}
 			style={[styles.header, { maxWidth }]}
 		>
-			<AgentLogo harness={harness} size={22} />
+			{leading ?? <AgentLogo harness={harness} size={22} />}
 			<View style={styles.copy}>
 				{/* Capped: past them the title grew out of the bar into the status bar. */}
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={styles.title}>{title}</Text>
@@ -71,6 +78,7 @@ export function ConversationTitle({
 				    state or project shifted the title up. */}
 				<View style={styles.subtitleRow}>
 					{stateLabel ? <View style={[styles.dot, { backgroundColor: stateColor }]} /> : null}
+					{subtitle ? subtitleLeading : null}
 					{subtitle ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.subtitle}>{subtitle}</Text> : null}
 				</View>
 			</View>
