@@ -4238,6 +4238,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(resume).toHaveBeenCalledOnce();
 	});
 
+	it("shows a failed Cloud checkout's git output as printed under its message", () => {
+		const detail = "configure repository tooling: the session branch could not be checked out: switch to ao/abc: fatal: Unable to create '/workspace/repository/.git/index.lock': File exists.\n\nRepository state:\n/workspace/repository: on main at abc1234\n  lock file .git/index.lock (3m0s old)";
+		render(
+			<ChatWorkspace
+				snapshot={{ ...startingSnapshot("queued"), controller: { state: "stopped" } }}
+				session={{
+					...chatSession,
+					provisionState: "failed",
+					provisionError: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it.",
+					provisionErrorDetail: detail,
+					provisionSteps: startingSteps("running").map((step) =>
+						step.id === "worktree" ? { ...step, status: "running", endedAt: undefined }
+							: step.id === "agent" ? { id: "agent", status: "pending" } : step,
+					),
+				}}
+				onResumeAgent={vi.fn()}
+			/>,
+		);
+		const startup = screen.getByTestId("session-startup");
+		expect(startup).toHaveTextContent("A git lock file was left behind");
+		const output = screen.getByTestId("session-startup-detail");
+		expect(startup).toContainElement(output);
+		expect(output.tagName).toBe("PRE");
+		expect(output.className).toContain("font-mono");
+		// As printed: one line per line git wrote.
+		expect(output.textContent).toBe(detail);
+	});
+
 	it("shows connecting during the controller gap, then restores the composer when ready", async () => {
 		const { rerender } = render(
 			<ChatWorkspace

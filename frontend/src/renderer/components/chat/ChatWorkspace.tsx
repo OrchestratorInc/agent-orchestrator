@@ -223,7 +223,7 @@ import { nearQuotaWindow, QuotaSign, QuotaStatus } from "./QuotaReadout";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
-import { SessionStartup } from "./SessionStartup";
+import { SessionStartup, StartupErrorDetail } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
@@ -1132,6 +1132,7 @@ function ChatWorkspaceContent({
 		? snapshot.turns[0]?.id
 		: undefined;
 	const provisionError = session?.provisionError;
+	const provisionErrorDetail = session?.provisionErrorDetail;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
 	const startup = useMemo(
 		() =>
@@ -1140,6 +1141,7 @@ function ChatWorkspaceContent({
 						failed: startupState === "failed",
 						steps: provisionSteps ?? [],
 						error: provisionError,
+						errorDetail: provisionErrorDetail,
 						agentName: agentLabel(snapshot.harness),
 						branch: sessionBranch,
 						namingBranch,
@@ -1156,6 +1158,7 @@ function ChatWorkspaceContent({
 			onResumeAgent,
 			openingTurnId,
 			provisionError,
+			provisionErrorDetail,
 			provisionSteps,
 			resumeError,
 			resumingAgent,
@@ -2831,7 +2834,7 @@ function RollbackConfirmation({
 	);
 }
 
-function OrchestratorStartupStatus({ error, onRetry, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
+function OrchestratorStartupStatus({ error, errorDetail, onRetry, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
 	const { t } = useTranslation();
 	return (
 		<div data-testid="orchestrator-startup-status" className="px-2 text-xs text-muted-foreground">
@@ -2840,7 +2843,13 @@ function OrchestratorStartupStatus({ error, onRetry, retrying, retryError }: Com
 				<span>{t("chat.startup.failed")}</span>
 				{onRetry ? <Button type="button" variant="link" className="ml-auto text-xs text-foreground" onClick={onRetry} disabled={retrying}>{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}</Button> : null}
 			</div>
-			{error ? <details className="mt-2"><summary className="cursor-pointer">Error details</summary><p className="mt-1 break-words">{error}</p></details> : null}
+			{error ? (
+				<details className="mt-2">
+					<summary className="cursor-pointer">Error details</summary>
+					<p className="mt-1 break-words">{error}</p>
+					{errorDetail ? <StartupErrorDetail detail={errorDetail} className="mt-1" /> : null}
+				</details>
+			) : null}
 			{retryError ? <p role="alert" className="mt-1 text-destructive">{retryError}</p> : null}
 		</div>
 	);

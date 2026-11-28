@@ -6021,7 +6021,7 @@ export interface components {
             message: string;
             /** Format: date-time */
             at: string;
-            /** @description Redacted detail behind the error: operator detail for an organization's own (bring-your-own) compute, and the failed command's output for project_setup_failed. */
+            /** @description Redacted detail behind the error, shown to the session's organization members (never through a project share): operator detail for an organization's own (bring-your-own) compute, and on any compute the session's own workspace output the worker reports for project_setup_failed (the failed command's output), repository_checkout_failed (git's error, including a stash's, then each of the session's repositories' state: branch, an operation left in progress, lock files, commits not on origin, uncommitted changes), agent_start_failed and conversation_restore_failed. */
             detail?: string;
         };
         CreateSessionInput: {

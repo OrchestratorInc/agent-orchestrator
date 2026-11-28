@@ -846,7 +846,7 @@ export function cloudStartupChecklist(
 	events: readonly CloudCpClientEvent[],
 	failure: Extract<CloudStartupProblem, { phase: "failed" }> | undefined,
 	retrying: boolean,
-): Pick<WorkspaceSession, "provisionState" | "provisionSteps" | "provisionError"> | undefined {
+): Pick<WorkspaceSession, "provisionState" | "provisionSteps" | "provisionError" | "provisionErrorDetail"> | undefined {
 	if (!failure) {
 		const steps = cloudSetupStartupSteps(session, events);
 		return steps ? { provisionState: "provisioning", provisionSteps: steps } : undefined;
@@ -862,7 +862,10 @@ export function cloudStartupChecklist(
 			status: index < failedIndex ? "done" : index === failedIndex ? "running" : "pending",
 			...(id === "setup" && setupStartedAt ? { startedAt: setupStartedAt } : {}),
 		})),
-		provisionError: [failure.message, failure.detail && `Output: ${failure.detail}`].filter(Boolean).join(" "),
+		provisionError: failure.message,
+		// Git's output and the repositories' state for a failed checkout, or a
+		// step's output: shown as printed, under the message that names it.
+		...(failure.detail ? { provisionErrorDetail: failure.detail } : {}),
 	};
 }
 
