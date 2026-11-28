@@ -10,7 +10,7 @@ import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
 import { CloudFileContentPane } from "./CloudFileContentPane";
 
-vi.mock("../ReadOnlyFileView", () => ({ ReadOnlyFileView: ({ annotationRange, commitSha, detail, editing, onEditChange, source }: { annotationRange?: { line: number }; commitSha?: string; detail: { content: string }; editing: boolean; onEditChange?: (value: string) => void; source?: { kind: string } }) => editing ? <textarea aria-label="editor" defaultValue={detail.content} onChange={(event) => onEditChange?.(event.target.value)} /> : <pre data-commit={commitSha ?? ""} data-range={annotationRange?.line ?? ""} data-source={source?.kind ?? ""}>{detail.content}</pre> }));
+vi.mock("../ReadOnlyFileView", () => ({ ReadOnlyFileView: ({ annotationRange, chatReferences, commitSha, detail, editing, onEditChange, source }: { annotationRange?: { line: number }; chatReferences?: boolean; commitSha?: string; detail: { content: string }; editing: boolean; onEditChange?: (value: string) => void; source?: { kind: string } }) => editing ? <textarea aria-label="editor" defaultValue={detail.content} onChange={(event) => onEditChange?.(event.target.value)} /> : <pre data-chat={String(chatReferences)} data-commit={commitSha ?? ""} data-range={annotationRange?.line ?? ""} data-source={source?.kind ?? ""}>{detail.content}</pre> }));
 vi.mock("./CloudDiffFile", () => ({ CloudDiffFile: ({ annotationRange, chatReferences, commitSha, source, surface, view }: { annotationRange?: { line: number }; chatReferences?: boolean; commitSha?: string; source?: { kind: string }; surface: string; view?: { branch?: string; prNumber?: number } }) => <div data-chat={String(chatReferences)} data-commit={commitSha ?? ""} data-range={annotationRange?.line ?? ""} data-source={source?.kind ?? ""} data-surface={surface} data-testid="cloud-diff" data-view={view?.branch ?? view?.prNumber ?? ""} /> }));
 vi.mock("../markdown/MarkdownFileView", () => ({ MarkdownFileView: ({ content }: { content: string }) => <article>{content}</article> }));
 
@@ -111,5 +111,37 @@ describe("CloudFileContentPane", () => {
 		// Code added to the chat from the complete file names the commit it was read at.
 		expect(screen.getByText("# Hello")).toHaveAttribute("data-commit", "abc");
 		expect(screen.getByText("# Hello")).toHaveAttribute("data-range", "3");
+	});
+
+	it("never opens another branch's or a commit's file for editing, even when asked to", async () => {
+		// Saving it would write that revision's content over the worktree's file.
+		const updateWorkspaceReviewFile = vi.fn();
+		const code = { ...detail, path: "a.ts" };
+		const view = { branch: "feat/x", expectedTipSha: "a".repeat(40) };
+		const source = { kind: "snapshot" as const, view: { branch: "feat/x" }, commitShas: [], label: "feat/x" };
+		for (const props of [{ view, source }, { commitSha: "abc", scope: "committed" as const }]) {
+			const client = { getWorkspaceReviewFile: vi.fn().mockResolvedValue(code), updateWorkspaceReviewFile } as unknown as CloudCpClient;
+			const { unmount } = renderPane(client, { ...props, path: "a.ts", initialEditing: true, initialMode: "file" });
+			expect(await screen.findByText("# Hello")).toBeInTheDocument();
+			expect(screen.queryByRole("textbox", { name: "editor" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Edit file" })).toBeDisabled();
+			await userEvent.keyboard("{Control>}s{/Control}");
+			unmount();
+		}
+		expect(updateWorkspaceReviewFile).not.toHaveBeenCalled();
+		// The worktree's own file still opens for editing when asked to.
+		const client = { getWorkspaceReviewFile: vi.fn().mockResolvedValue(code), updateWorkspaceReviewFile } as unknown as CloudCpClient;
+		renderPane(client, { path: "a.ts", initialEditing: true, initialMode: "file" });
+		expect(await screen.findByRole("textbox", { name: "editor" })).toBeInTheDocument();
+	});
+
+	it("keeps a sibling repository's file out of the chat in the complete file too", async () => {
+		// Its path is relative to that repository, so a chat reference would name the wrong file.
+		const client = { getWorkspaceReviewFile: vi.fn().mockResolvedValue(detail) } as unknown as CloudCpClient;
+		renderPane(client, { chatReferences: false });
+		expect(await screen.findByTestId("cloud-diff")).toHaveAttribute("data-chat", "false");
+		await userEvent.click(screen.getByRole("tab", { name: "File" }));
+		expect(screen.getByText("# Hello")).toHaveAttribute("data-chat", "false");
 	});
 });
