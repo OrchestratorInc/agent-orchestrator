@@ -65,6 +65,8 @@ describe("cloud funnel event allowlist", () => {
 			duration_ms: 5,
 		});
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "starter", trial: "7 days" })).toEqual({ plan: "starter" });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "pro", interval: "year", trial: false })).toEqual({ plan: "pro", interval: "year", trial: false });
+		expect(await sanitizeRendererProperties("ao.renderer.cloud_checkout_completed", { plan: "pro", interval: "YEAR" })).toEqual({ plan: "pro" });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_signed_in", { method: "workos", email: "a@b.c" })).toEqual({ method: "workos" });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_signed_in", { method: "workos", source: "artifact_publish" })).toEqual({ method: "workos", source: "artifact_publish" });
 		expect(await sanitizeRendererProperties("ao.renderer.cloud_signed_in", { method: "workos", source: "onboarding" })).toEqual({ method: "workos", source: "onboarding" });

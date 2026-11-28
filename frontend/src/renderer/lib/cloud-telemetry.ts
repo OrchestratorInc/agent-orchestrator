@@ -187,20 +187,25 @@ function storage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefi
 	}
 }
 
-function markCheckoutPending(plan: string, now: number): void {
+function markCheckoutPending(plan: string, interval: "month" | "year", now: number): void {
 	try {
-		storage()?.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ plan, at: now }));
+		storage()?.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ plan, interval, at: now }));
 	} catch {
 		// Best effort: without storage the completion is simply not reported.
 	}
 }
 
+/** A billing period as telemetry reports it: month or year, nothing else. */
+function billingInterval(value: unknown): "month" | "year" | undefined {
+	return value === "month" || value === "year" ? value : undefined;
+}
+
 /** Reports checkout completion the first time a pending checkout's org shows an entitled subscription. */
-export function observeBillingSummary(summary: { entitled?: boolean; subscriptionStatus?: string; plan?: string }): void {
-	let pending: { plan?: string; at?: number } | null = null;
+export function observeBillingSummary(summary: { entitled?: boolean; subscriptionStatus?: string; plan?: string; billingInterval?: string }): void {
+	let pending: { plan?: string; interval?: string; at?: number } | null = null;
 	try {
 		const raw = storage()?.getItem(PENDING_CHECKOUT_KEY);
-		pending = raw ? (JSON.parse(raw) as { plan?: string; at?: number }) : null;
+		pending = raw ? (JSON.parse(raw) as { plan?: string; interval?: string; at?: number }) : null;
 	} catch {
 		pending = null;
 	}
@@ -213,8 +218,12 @@ export function observeBillingSummary(summary: { entitled?: boolean; subscriptio
 		// Ignore: a repeat report is bounded by the rate limiter.
 	}
 	const elapsed = typeof pending.at === "number" ? Math.max(0, Date.now() - pending.at) : undefined;
+	// The period the subscription renews at, as the control plane reports it; from one that
+	// does not, the period the Checkout was opened for.
+	const interval = billingInterval(summary.billingInterval) ?? billingInterval(pending.interval);
 	void captureRendererEvent("ao.renderer.cloud_checkout_completed", {
 		plan: summary.plan ?? pending.plan ?? "unknown",
+		...(interval === undefined ? {} : { interval }),
 		// A free trial starts a subscription too; Stripe marks it trialing until it converts or ends.
 		trial: status === "trialing",
 		...(elapsed === undefined ? {} : { duration_ms: elapsed }),
@@ -393,8 +402,8 @@ export function instrumentCloudClient(client: CloudCpClient): CloudCpClient {
 	};
 	instrumented.createBillingCheckout = async (orgId, plan, options) => {
 		const response = await client.createBillingCheckout(orgId, plan, options);
-		markCheckoutPending(plan, Date.now());
 		const interval = options?.interval === "year" ? "year" : "month";
+		markCheckoutPending(plan, interval, Date.now());
 		void captureRendererEvent("ao.renderer.cloud_checkout_started", {
 			plan, interval, trial: trialOffers.get(orgId)?.has(trialOfferKey(plan, interval)) ?? false,
 		});

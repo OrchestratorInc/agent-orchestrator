@@ -274,6 +274,34 @@ describe("cloud funnel telemetry", () => {
 		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_started", properties: { plan: "starter", interval: "month", trial: true } });
 	});
 
+	it("reports the completed checkout's billing period: the control plane's, else the Checkout's", async () => {
+		let summary = { enabled: true, exempt: false, plan: "free", entitled: false } as Record<string, unknown>;
+		const client = instrumentCloudClient(fakeClient({ getBilling: vi.fn(async () => summary) } as unknown as Partial<CloudCpClient>));
+		await client.getBilling("org-1");
+		await client.createBillingCheckout("org-1", "starter", { interval: "year" });
+		summary = { enabled: true, exempt: false, plan: "starter", entitled: true, subscriptionStatus: "active", billingInterval: "year" };
+		await client.getBilling("org-1");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_completed", properties: { plan: "starter", interval: "year", trial: false } });
+
+		// A control plane that does not report the period: the one the Checkout was opened for.
+		summary = { enabled: true, exempt: false, plan: "free", entitled: false };
+		await client.createBillingCheckout("org-1", "pro", { interval: "year" });
+		summary = { enabled: true, exempt: false, plan: "pro", entitled: true, subscriptionStatus: "active" };
+		await client.getBilling("org-1");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_completed", properties: { plan: "pro", interval: "year" } });
+
+		// The period the subscription ended up on wins (changed in Stripe after a monthly Checkout),
+		// and an unknown one is never sent.
+		await client.createBillingCheckout("org-1", "pro");
+		summary = { enabled: true, exempt: false, plan: "pro", entitled: true, subscriptionStatus: "active", billingInterval: "year" };
+		await client.getBilling("org-1");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_completed", properties: { interval: "year" } });
+		await client.createBillingCheckout("org-1", "pro");
+		summary = { enabled: true, exempt: false, plan: "pro", entitled: true, subscriptionStatus: "active", billingInterval: "week" };
+		await client.getBilling("org-1");
+		expect(captured.at(-1)).toMatchObject({ event: "ao.renderer.cloud_checkout_completed", properties: { interval: "month" } });
+	});
+
 	it("tells a free trial apart from a paid checkout", async () => {
 		const plans = [{ name: "starter", id: "price_1", trialDays: 7 }, { name: "pro", id: "price_2" }];
 		let summary = { enabled: true, exempt: false, plan: "free", entitled: false, plans } as Record<string, unknown>;
