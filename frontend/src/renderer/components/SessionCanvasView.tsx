@@ -237,6 +237,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	}, [spaceHeld]);
 
 	const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+		// React bubbles events from portals (a frame's menu) up the component
+		// tree; only presses on the board itself start a pan or a click.
+		if (!event.currentTarget.contains(event.target as Node)) return;
 		if (event.button !== 0 && event.button !== 1) return;
 		if ((event.target as Element).closest?.("[data-canvas-chrome]")) return;
 		const target = frameTarget(event.target);
@@ -270,6 +273,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		if (interactId && current.frameId !== interactId) setInteractId(null);
 	};
 	const onDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+		if (!event.currentTarget.contains(event.target as Node)) return;
 		const target = frameTarget(event.target);
 		if (!target.id) return;
 		setSelectedId(target.id);
