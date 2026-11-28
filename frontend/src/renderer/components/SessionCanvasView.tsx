@@ -365,13 +365,13 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const cursor = panning ? "grabbing" : spaceHeld ? "grab" : undefined;
 
 	return (
-		// The board is a card inset in the inspector, so its rounded corners sit
-		// inside the panel's rounded frame instead of meeting it square.
-		<div className="h-full p-2">
+		// The board fills the inspector; under Interface v2 styles.css fits it
+		// inside the rail panel's edge and corners (.session-canvas).
+		<div className="session-canvas h-full">
 			<div
 				ref={viewportRef}
 				aria-label={t("canvas.aria")}
-				className="relative h-full w-full touch-none select-none overflow-hidden rounded-lg bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+				className="session-canvas__board relative h-full w-full touch-none select-none overflow-hidden bg-muted outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
 				data-no-swipe-nav=""
 				data-telemetry-surface="inspector_canvas"
 				onDoubleClick={onDoubleClick}
