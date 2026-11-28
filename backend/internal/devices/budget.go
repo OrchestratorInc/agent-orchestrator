@@ -154,12 +154,16 @@ func (s *Service) usageLocked(listed []ports.DeviceInfo) (int64, []runningDevice
 
 // roomPlan is what an open shuts down to fit its device in the budget.
 type roomPlan struct {
-	// previous is the deviceKey of the session's own last device, which this
-	// open replaces, when it is shut down rather than parked.
-	previous string
+	// previous is the session's own last device, which this open replaces,
+	// when the budget needs its memory: put to sleep before the new device
+	// boots, so the two never run together, and woken again if the open fails.
+	previous *Lease
 	parked   []parkedDevice
 	// suspend holds other sessions' idle leases, marked suspended already.
 	suspend []Lease
+	// unfreed counts what the plan chose but markRoomLocked could not claim
+	// (used again since, or no wake-capable command): the room is short by it.
+	unfreed int
 }
 
 // planRoomLocked decides whether device fits in the memory budget for session
@@ -201,7 +205,8 @@ func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, r
 	if replacing != nil && !replacing.Suspended {
 		prevKey := deviceKey(replacing.Device)
 		if prevKey != key && counted[prevKey] && s.owned[prevKey] && !s.busyLocked(prevKey) {
-			plan.previous = prevKey
+			previous := *replacing
+			plan.previous = &previous
 			used -= deviceMemory(replacing.Device.Platform)
 		}
 	}
@@ -224,18 +229,20 @@ func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, r
 	if !fits() {
 		now := s.cfg.Now()
 		var idle []Lease
+		// Read once: the agent's activity comes from a file that can change
+		// while the list is sorted.
+		last := map[domain.SessionID]time.Time{}
 		for owner, l := range s.leases {
 			k := deviceKey(l.Device)
 			if owner == id || !counted[k] || l.Suspended || !s.owned[k] || s.viewers[owner] > 0 || s.busyLocked(k) {
 				continue
 			}
-			if now.Sub(s.lastActivityLocked(owner, l)) >= evictIdleAfter {
+			last[owner] = s.lastActivityLocked(owner, l)
+			if now.Sub(last[owner]) >= evictIdleAfter {
 				idle = append(idle, l)
 			}
 		}
-		sort.Slice(idle, func(i, j int) bool {
-			return s.lastActivityLocked(idle[i].SessionID, idle[i]).Before(s.lastActivityLocked(idle[j].SessionID, idle[j]))
-		})
+		sort.Slice(idle, func(i, j int) bool { return last[idle[i].SessionID].Before(last[idle[j].SessionID]) })
 		for _, l := range idle {
 			if fits() {
 				break
@@ -322,52 +329,100 @@ func gigabytes(b int64) string {
 
 // markRoomLocked claims what plan shuts down, so no other open takes or
 // counts it: parked devices are held as releasing, and leases are marked
-// suspended. Callers hold s.mu.
-func (s *Service) markRoomLocked(plan roomPlan) {
+// suspended. A lease used since the plan read it, or one whose agent command
+// cannot be made to wake it, is left awake and counted in plan.unfreed.
+// Callers hold s.mu.
+func (s *Service) markRoomLocked(plan *roomPlan) {
 	for _, p := range plan.parked {
 		s.holdReleaseLocked(deviceKey(p.device))
 	}
-	for i, l := range plan.suspend {
-		plan.suspend[i] = s.beginSuspendLocked(l.SessionID, l)
+	now := s.cfg.Now()
+	claimed := plan.suspend[:0]
+	for _, l := range plan.suspend {
+		if s.viewers[l.SessionID] > 0 || now.Sub(s.lastActivityLocked(l.SessionID, l)) < evictIdleAfter {
+			plan.unfreed++
+			continue
+		}
+		if l, ok := s.beginSuspendLocked(l.SessionID, l); ok {
+			claimed = append(claimed, l)
+		} else {
+			plan.unfreed++
+		}
+	}
+	plan.suspend = claimed
+	if plan.previous != nil {
+		// The session's own device, which this open replaces: no idle check.
+		if l, ok := s.beginSuspendLocked(plan.previous.SessionID, *plan.previous); ok {
+			plan.suspend = append(plan.suspend, l)
+		} else {
+			plan.unfreed++
+		}
+		plan.previous = nil
 	}
 	if len(plan.suspend) > 0 {
 		s.saveLocked()
 	}
 }
 
-// makeRoom shuts down what plan claimed. The session's previous device is
-// shut down by the open itself, once it no longer holds it. A failed
-// shutdown is logged: the open goes on, briefly over the budget.
-func (s *Service) makeRoom(ctx context.Context, plan roomPlan) {
+// makeRoom shuts down what plan claimed, and says whether that freed the
+// room: an open does not boot over the budget. A device that did not shut
+// down stays where it was (parked, or its lease awake) for a later try.
+func (s *Service) makeRoom(ctx context.Context, plan roomPlan, device ports.DeviceInfo) error {
+	short := plan.unfreed
 	for _, p := range plan.parked {
 		key := deviceKey(p.device)
 		listed, found := s.listedDevice(ctx, p.device)
 		var err error
+		rebooted := false
 		if !found || listed.Booted {
-			target := p.device
-			if found {
-				target = listed
+			if rebooted = found && s.restartedOutside(key, listed); !rebooted {
+				target := p.device
+				if found {
+					target = listed
+				}
+				err = s.cfg.Provider.Shutdown(ctx, target)
 			}
-			err = s.cfg.Provider.Shutdown(ctx, target)
 		}
 		s.mu.Lock()
 		s.dropReleaseLocked(key)
-		if err == nil {
+		if rebooted || err == nil {
+			// Off now, or started again outside AO since it was parked (its
+			// user's): either way nothing of AO's is left to power off.
 			delete(s.parked, key)
 			s.disownLocked(key)
 			s.listed = nil
 			s.saveLocked()
 		}
 		s.mu.Unlock()
-		if err != nil {
+		switch {
+		case rebooted:
+			short++
+			s.log.Info("leave a device restarted outside AO running", "device", p.device.ID)
+		case err != nil:
+			short++
 			s.log.Warn("power off a parked device to make room", "device", p.device.ID, "err", err)
-		} else {
+		default:
 			s.log.Info("powered off a parked device to make room", "device", p.device.ID)
 		}
 	}
 	for _, l := range plan.suspend {
-		s.finishSuspend(ctx, l.SessionID, l)
+		if !s.finishSuspend(ctx, l.SessionID, l) {
+			short++
+		}
 	}
+	if short > 0 {
+		return apierr.Conflict(codeNoRoom, "AO could not free enough memory for "+device.Name+" just now: a device it meant to shut down is still running. It starts once there is room.", map[string]any{"platform": string(device.Platform)})
+	}
+	return nil
+}
+
+// restartedOutside reports whether the listed device runs on another boot
+// than the one this service started it on.
+func (s *Service) restartedOutside(key string, listed ports.DeviceInfo) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	own, recorded := s.ownedBoot[key]
+	return recorded && listed.Booted && listed.BootID != "" && listed.BootID != own
 }
 
 // busyLocked reports whether an open, boot or release is under way for the
@@ -383,12 +438,6 @@ func (s *Service) touchLocked(id domain.SessionID) {
 		s.used = map[domain.SessionID]time.Time{}
 	}
 	s.used[id] = s.cfg.Now()
-}
-
-func (s *Service) touch(id domain.SessionID) {
-	s.mu.Lock()
-	s.touchLocked(id)
-	s.mu.Unlock()
 }
 
 // lastActivityLocked is when the session last used its device: the lease
@@ -434,15 +483,23 @@ func (s *Service) Watch(id domain.SessionID) func() {
 }
 
 // beginSuspendLocked marks the lease suspended and holds its device until
-// finishSuspend shuts it down. Callers hold s.mu and save.
-func (s *Service) beginSuspendLocked(id domain.SessionID, l Lease) Lease {
+// finishSuspend shuts it down. It refuses (false) when the agent's command
+// cannot be made to wake the device: shut down then, the agent's next command
+// would run against a device that is off. Callers hold s.mu and save.
+func (s *Service) beginSuspendLocked(id domain.SessionID, l Lease) (Lease, bool) {
 	// Bound again, so the agent's command is one that starts a sleeping
 	// device: a lease from before this daemon may hold an older command.
-	if control, err := s.cfg.Provider.AgentControl(l.Device, string(id)); err == nil {
-		l.AgentControl = control
-	} else {
-		s.log.Warn("rebind the agent's device command", "session", id, "err", err)
+	control, err := s.cfg.Provider.AgentControl(l.Device, string(id))
+	if err != nil {
+		s.log.Warn("keep a device awake: its agent command could not be rebound", "session", id, "err", err)
+		return l, false
 	}
+	// The marker is written here, under the lock with the lease it belongs to,
+	// not later beside the shutdown, when the session may hold another lease.
+	if err := s.setAgentAsleep(id, true); err != nil {
+		return l, false
+	}
+	l.AgentControl = control
 	l.Suspended = true
 	s.leases[id] = l
 	s.holdReleaseLocked(deviceKey(l.Device))
@@ -453,23 +510,25 @@ func (s *Service) beginSuspendLocked(id domain.SessionID, l Lease) Lease {
 		s.suspending[deviceKey(l.Device)] = make(chan struct{})
 	}
 	s.stopWatchLocked(id)
-	return l
+	return l, true
 }
 
 // finishSuspend shuts down a device whose lease beginSuspendLocked marked,
-// and marks the agent's command asleep so its next run starts the device
-// again. A failed shutdown takes the suspension back.
-func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Lease) {
+// and says whether it is off. A failed shutdown takes the suspension back; a
+// device started again outside AO meanwhile is left running, as its user's.
+func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Lease) bool {
 	key := deviceKey(l.Device)
-	s.setAgentAsleep(id, true)
 	listed, found := s.listedDevice(ctx, l.Device)
 	var err error
+	rebooted := false
 	if !found || listed.Booted {
-		target := l.Device
-		if found {
-			target = listed
+		if rebooted = found && s.restartedOutside(key, listed); !rebooted {
+			target := l.Device
+			if found {
+				target = listed
+			}
+			err = s.cfg.Provider.Shutdown(ctx, target)
 		}
-		err = s.cfg.Provider.Shutdown(ctx, target)
 	}
 	s.mu.Lock()
 	s.dropReleaseLocked(key)
@@ -480,9 +539,19 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 	cur, held := s.leases[id]
 	held = held && deviceKey(cur.Device) == key
 	switch {
-	case err != nil && held && cur.Suspended:
+	case (err != nil || rebooted) && held && cur.Suspended:
+		// Still running: awake again. The marker is this lease's, cleared
+		// under the same lock that checked it still holds.
 		cur.Suspended = false
 		s.leases[id] = cur
+		_ = s.setAgentAsleep(id, false)
+		if rebooted {
+			s.disownLocked(key)
+		}
+		s.saveLocked()
+	case rebooted:
+		s.disownLocked(key)
+		delete(s.parked, key)
 		s.saveLocked()
 	case err == nil && !held:
 		// Released while it was being put to sleep, and parked for that
@@ -496,22 +565,28 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 	}
 	s.listed = nil
 	s.mu.Unlock()
-	if err != nil {
-		s.setAgentAsleep(id, false)
+	switch {
+	case rebooted:
+		s.log.Info("leave a device restarted outside AO running", "session", id, "device", l.Device.ID)
+		return false
+	case err != nil:
 		s.log.Warn("put an unused device to sleep", "session", id, "device", l.Device.ID, "err", err)
-		return
+		return false
 	}
 	s.log.Info("put an unused device to sleep", "session", id, "device", l.Device.ID)
+	return true
 }
 
-func (s *Service) setAgentAsleep(id domain.SessionID, asleep bool) {
+func (s *Service) setAgentAsleep(id domain.SessionID, asleep bool) error {
 	agent, ok := s.cfg.Provider.(ports.DeviceAgentActivity)
 	if !ok {
-		return
+		return nil
 	}
 	if err := agent.SetAgentAsleep(string(id), asleep); err != nil {
 		s.log.Warn("mark the agent's device command", "session", id, "asleep", asleep, "err", err)
+		return err
 	}
+	return nil
 }
 
 // suspendIdle shuts down the leased devices nobody used for the idle timeout
@@ -551,6 +626,7 @@ func (s *Service) suspendIdle(ctx context.Context) {
 		s.mu.Unlock()
 		return
 	}
+	listGen := s.bootGen
 	s.mu.Unlock()
 	// Only AO's own boot is put to sleep: a device started again outside AO
 	// since is its user's. Without a list to tell, nothing sleeps this round.
@@ -564,12 +640,15 @@ func (s *Service) suspendIdle(ctx context.Context) {
 		s.mu.Unlock()
 		return
 	}
-	s.forgetRebootedLocked(devices)
+	s.forgetRebootedLocked(devices, listGen)
 	now := s.cfg.Now()
 	var idle []Lease
 	for id, l := range s.leases {
-		if s.idleLeaseLocked(id, l, after, now) {
-			idle = append(idle, s.beginSuspendLocked(id, l))
+		if !s.idleLeaseLocked(id, l, after, now) {
+			continue
+		}
+		if l, ok := s.beginSuspendLocked(id, l); ok {
+			idle = append(idle, l)
 		}
 	}
 	if len(idle) > 0 {

@@ -290,7 +290,12 @@ func (s *Service) noteOwnBootLocked(key string, booted ports.DeviceInfo) {
 // put to sleep or power off any more. A lease on it stays, as on any device
 // AO did not boot. Devices an open or release is busy with are skipped: their
 // boot is AO's own and is recorded when it ends. Callers hold s.mu.
-func (s *Service) forgetRebootedLocked(devices []ports.DeviceInfo) {
+func (s *Service) forgetRebootedLocked(devices []ports.DeviceInfo, listGen uint64) {
+	// A list taken before a boot ended can show the boot before it: AO's own
+	// new boot would read as one outside AO.
+	if s.bootGen != listGen {
+		return
+	}
 	changed := false
 	for _, d := range devices {
 		key := deviceKey(d)
@@ -350,6 +355,28 @@ func (s *Service) dropReleaseLocked(key string) {
 		return
 	}
 	s.releasing[key]--
+}
+
+// stopUnheld shuts down a device a wake started when no lease holds it any
+// more, and forgets it as this service's.
+func (s *Service) stopUnheld(ctx context.Context, device ports.DeviceInfo) {
+	key := deviceKey(device)
+	s.mu.Lock()
+	_, held := s.ownerOfLocked(key)
+	if !held {
+		s.disownLocked(key)
+		delete(s.parked, key)
+		s.saveLocked()
+	}
+	s.mu.Unlock()
+	if held {
+		return
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	if err := s.cfg.Provider.Shutdown(stopCtx, device); err != nil {
+		s.log.Warn("shut down a device whose wake lost its lease", "device", device.ID, "err", err)
+	}
 }
 
 // stopWatchLocked closes the hub connections opened under the session's lease.
@@ -495,6 +522,9 @@ func (s *Service) retireParked(ctx context.Context) {
 	for _, p := range ended {
 		key, platform := deviceKey(p.device), p.device.Platform
 		if _, done := lists[platform]; !done && !failed[platform] {
+			s.mu.Lock()
+			listGen := s.bootGen
+			s.mu.Unlock()
 			devices, err := s.listPlatform(ctx, platform)
 			if err != nil {
 				s.log.Debug("keep parked devices: list failed", "platform", platform, "err", err)
@@ -502,7 +532,7 @@ func (s *Service) retireParked(ctx context.Context) {
 			} else {
 				lists[platform] = devices
 				s.mu.Lock()
-				s.forgetRebootedLocked(devices)
+				s.forgetRebootedLocked(devices, listGen)
 				s.mu.Unlock()
 			}
 		}
@@ -843,16 +873,19 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 		if !current.Booted {
 			// Asleep, or shut down outside AO: starting it again takes memory
 			// like any other boot.
+			s.mu.Lock()
+			listGen := s.bootGen
+			s.mu.Unlock()
 			listed, err := s.cfg.Provider.List(ctx)
 			if err != nil {
 				return Lease{}, apierr.Unavailable("DEVICE_LIST_FAILED", err.Error())
 			}
 			key := deviceKey(current)
 			s.mu.Lock()
-			s.forgetRebootedLocked(listed)
+			s.forgetRebootedLocked(listed, listGen)
 			plan, err := s.planRoomLocked(id, current, nil, listed)
 			if err == nil {
-				s.markRoomLocked(plan)
+				s.markRoomLocked(&plan)
 				// Reserved under the same lock as the plan, as a first open's
 				// device is: counted while room is made, so another open or a
 				// second wake of this device does not plan room for it again.
@@ -877,7 +910,9 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 			// way, which would shut the device down again and leave the session
 			// with nothing. The provider bounds each boot itself.
 			ctx = context.WithoutCancel(ctx)
-			s.makeRoom(ctx, plan)
+			if err := s.makeRoom(ctx, plan, current); err != nil {
+				return Lease{}, err
+			}
 			if err := s.checkPressureBeforeBoot(current); err != nil {
 				return Lease{}, err
 			}
@@ -885,6 +920,11 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 		device, err := s.boot(ctx, current)
 		if err == nil {
 			lease, err := s.confirmReopen(id, existing, device)
+			if lease.SessionID == "" && !current.Booted {
+				// Released (or taken) while this wake booted it: a device this
+				// wake started that no lease holds would run on for nobody.
+				s.stopUnheld(ctx, device)
+			}
 			if err == nil && !current.Booted {
 				// Started again (woken, or off since an outside shutdown): claims
 				// from before the restart are stale, and freeing them here starts
@@ -932,7 +972,7 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 		devices = listed
 		s.mu.Lock()
 		s.forgetStoppedLocked(devices, listGen)
-		s.forgetRebootedLocked(devices)
+		s.forgetRebootedLocked(devices, listGen)
 		if candidate, err := s.pickLocked(devices, platform, req.DeviceID, id); err == nil {
 			_, roomErr = s.planRoomLocked(id, candidate, s.leasePtrLocked(id), devices)
 			if apiErr := (*apierr.Error)(nil); errors.As(roomErr, &apiErr) {
@@ -962,7 +1002,7 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 	// opens racing for the last room or the same device must not both boot one.
 	s.mu.Lock()
 	s.forgetStoppedLocked(devices, listGen)
-	s.forgetRebootedLocked(devices)
+	s.forgetRebootedLocked(devices, listGen)
 	device, err := s.pickLocked(devices, decision.Platform, req.DeviceID, id)
 	var plan roomPlan
 	if err == nil {
@@ -972,7 +1012,7 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 		s.mu.Unlock()
 		return Lease{}, err
 	}
-	s.markRoomLocked(plan)
+	s.markRoomLocked(&plan)
 	key := deviceKey(device)
 	if s.reserved == nil {
 		s.reserved = map[string]domain.SessionID{}
@@ -982,7 +1022,6 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 	// Committed, like a reopen above: the boot finishes and the lease is
 	// written even if the caller goes away meanwhile.
 	ctx = context.WithoutCancel(ctx)
-	s.makeRoom(ctx, plan)
 	wasBooted := device.Booted
 	// Until the lease is written, a failure gives back the reservation and
 	// shuts down a device this open started, unless a lease now holds it.
@@ -1011,6 +1050,9 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 			}
 		}
 	}()
+	if err := s.makeRoom(ctx, plan, device); err != nil {
+		return Lease{}, err
+	}
 	if err := s.checkPressureBeforeBoot(device); err != nil {
 		return Lease{}, err
 	}
@@ -1066,16 +1108,22 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 	s.leases[id] = lease
 	s.touchLocked(id)
 	s.saveLocked()
+	// Under the lock that commits the lease: a sleep that began after the
+	// unlock must keep its marker.
+	markerErr := s.setAgentAsleep(id, false)
 	s.mu.Unlock()
-	s.setAgentAsleep(id, false)
 	if replaced {
-		// Shut down rather than parked when the budget needed its memory.
-		shutdown := plan.previous != "" && plan.previous == deviceKey(previous.Device)
-		_ = s.finishRelease(ctx, id, previous.Device, shutdown)
+		// One the budget needed is asleep already (makeRoom), so off.
+		_ = s.finishRelease(ctx, id, previous.Device, false)
 	}
 	// No other AO session holds this device now, so any other claim on it is
 	// stale: an ended session, or one whose lease a daemon restart dropped.
 	s.releaseControl(ctx, booted, id)
+	if markerErr != nil {
+		// The agent's command would still read the device as asleep; the next
+		// open clears the marker again.
+		return lease, apierr.Unavailable("DEVICE_CONTROL_FAILED", "Opened "+booted.Name+", but the agent's device command could not be updated: "+markerErr.Error())
+	}
 	return lease, nil
 }
 
@@ -1169,13 +1217,16 @@ func (s *Service) confirmReopen(id domain.SessionID, existing Lease, device port
 		updated.AgentControl = control
 		s.stopWatchLocked(id)
 	}
-	if updated.Suspended {
-		updated.Suspended = false
-		s.setAgentAsleep(id, false)
-	}
+	updated.Suspended = false
 	s.leases[id] = updated
 	s.touchLocked(id)
 	s.saveLocked()
+	// Cleared on every confirmed open, not only on a wake: one that failed to
+	// clear before is retried here, and the agent's command keeps reporting
+	// the device asleep until it is.
+	if err := s.setAgentAsleep(id, false); err != nil {
+		return updated, apierr.Unavailable("DEVICE_CONTROL_FAILED", "Started "+device.Name+", but the agent's device command could not be updated: "+err.Error())
+	}
 	return updated, nil
 }
 
@@ -1406,11 +1457,14 @@ func (s *Service) listedDevice(ctx context.Context, device ports.DeviceInfo) (po
 	ready := s.state == SetupReady
 	s.mu.Unlock()
 	if !fresh && ready {
+		s.mu.Lock()
+		listGen := s.bootGen
+		s.mu.Unlock()
 		if listed, err := s.cfg.Provider.List(ctx); err == nil {
 			devices = listed
 			s.mu.Lock()
 			s.listed, s.listedAt = listed, s.cfg.Now()
-			s.forgetRebootedLocked(listed)
+			s.forgetRebootedLocked(listed, listGen)
 			s.mu.Unlock()
 		}
 	}
@@ -1456,12 +1510,22 @@ func errAsleep(l Lease) error {
 // awake returns the session's lease for device work with its device running:
 // one put to sleep for going unused starts again first.
 func (s *Service) awake(ctx context.Context, id domain.SessionID) (Lease, error) {
-	l, err := s.requireLease(id)
-	if err != nil {
-		return Lease{}, err
+	if !s.Available() {
+		return Lease{}, errUnavailable
 	}
-	s.touch(id)
-	if !l.Suspended {
+	// Read and touched under one lock: no sleep begins after the touch, and one
+	// already under way is waited out by Open.
+	s.mu.Lock()
+	l, ok := s.leases[id]
+	if ok {
+		s.touchLocked(id)
+	}
+	sleeping := ok && (l.Suspended || s.suspending[deviceKey(l.Device)] != nil)
+	s.mu.Unlock()
+	if !ok {
+		return Lease{}, apierr.NotFound("NO_DEVICE_LEASE", "This session has no device. Run `ao device open` first.")
+	}
+	if !sleeping {
 		return l, nil
 	}
 	return s.Open(ctx, id, OpenRequest{})

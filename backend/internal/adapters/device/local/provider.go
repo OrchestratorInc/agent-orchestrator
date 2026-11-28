@@ -1395,10 +1395,13 @@ func (p *Provider) RevokeControl(sessionID string) error {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
+	// The command is revoked whatever happens to the marker: a released lease's
+	// command must not wake or drive the device again.
+	var markerErr error
 	if err := os.Remove(filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)); err != nil && !os.IsNotExist(err) {
-		return err
+		markerErr = fmt.Errorf("remove the asleep marker: %w", err)
 	}
-	return writeRevokedWrapper(path)
+	return errors.Join(writeRevokedWrapper(path), markerErr)
 }
 
 // leaseDir holds one session's agent command and its activity files.
