@@ -122,6 +122,11 @@ export type DashboardSession = {
 	 * daemon refuses it every time. Absent (unknown) from daemons before 0.15.
 	 */
 	workspacePublished?: boolean;
+	/**
+	 * An imported chat not opened yet: it has no workspace until its first open,
+	 * and the daemon restores it without one. Absent from daemons before 0.15.
+	 */
+	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
 	/** The daemon's start-up stages while a Chat session provisions. Absent from older daemons. */
@@ -275,6 +280,7 @@ type WireSession = {
 	activity?: unknown;
 	isTerminated?: boolean;
 	workspacePublished?: boolean;
+	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
 	provisionSteps?: SessionProvisionStep[];
@@ -383,6 +389,7 @@ function mapSession(s: WireSession): DashboardSession {
 		previewUrl: s.previewUrl ?? null,
 		isTerminated: !!s.isTerminated,
 		...(typeof s.workspacePublished === "boolean" ? { workspacePublished: s.workspacePublished } : {}),
+		...(s.needsResume === true ? { needsResume: true } : {}),
 		provisionState: s.provisionState,
 		provisionError: s.provisionError,
 		provisionSteps: s.provisionSteps?.length ? s.provisionSteps : undefined,

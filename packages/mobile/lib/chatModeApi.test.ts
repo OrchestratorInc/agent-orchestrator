@@ -442,9 +442,12 @@ describe("mobile Chat API boundaries", () => {
 			{ id: "w-1", projectId: "p-1", isTerminated: true, workspacePublished: false },
 			{ id: "w-2", projectId: "p-1", isTerminated: true, workspacePublished: true },
 			{ id: "w-3", projectId: "p-1", isTerminated: true },
+			{ id: "w-4", projectId: "p-1", isTerminated: true, workspacePublished: false, needsResume: true },
 		] }));
 		const page = await getArchivedSessions(cfg);
-		expect(page.sessions.map((s) => [s.id, s.workspacePublished])).toEqual([["w-1", false], ["w-2", true], ["w-3", undefined]]);
+		expect(page.sessions.map((s) => [s.id, s.workspacePublished, s.needsResume])).toEqual([
+			["w-1", false, undefined], ["w-2", true, undefined], ["w-3", undefined, undefined], ["w-4", false, true],
+		]);
 	});
 
 	it("treats a restore of a session that is already live as done", async () => {

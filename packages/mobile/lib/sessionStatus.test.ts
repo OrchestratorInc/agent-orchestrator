@@ -120,6 +120,11 @@ describe("canRestore", () => {
 		expect(canRestore(session({ isTerminated: true, workspacePublished: false }))).toBe(false);
 	});
 
+	// The daemon restores an unopened import before it checks for a workspace.
+	it("keeps Restore for an imported chat archived before its first open", () => {
+		expect(canRestore(session({ isTerminated: true, workspacePublished: false, needsResume: true }))).toBe(true);
+	});
+
 	it("keeps Restore when the daemon does not say (before 0.15)", () => {
 		expect(canRestore(session({ isTerminated: true }))).toBe(true);
 	});
