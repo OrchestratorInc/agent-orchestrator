@@ -714,6 +714,113 @@ func TestModelCatalogLoadBudgetOnlyExtendsOpenCodeV2(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2RefreshReturnsPendingAndFinishesAfterRequestEnds(t *testing.T) {
+	previousWait := modelCatalogFirstLoadWait
+	modelCatalogFirstLoadWait = 10 * time.Millisecond
+	t.Cleanup(func() { modelCatalogFirstLoadWait = previousWait })
+	for _, cached := range []bool{false, true} {
+		for _, failed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("cached=%t/failed=%t", cached, failed), func(t *testing.T) {
+				serviceCtx, stop := context.WithCancel(context.Background())
+				defer stop()
+				cache := &fakeModelCache{}
+				if cached {
+					record := cachedModelRecord(t, "opencode-v2", "", time.Now().UTC(), true)
+					record.BinaryVersion = "v1"
+					cache.records = map[string]ports.CachedAgentModelCatalog{"opencode-v2\x00": record}
+				}
+				discoverer := successfulModelDiscoverer()
+				discoverer.delay = 80 * time.Millisecond
+				if failed {
+					discoverer.err = errors.New("quit OpenCode 1 and retry")
+				}
+				svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode-v2", "OpenCode 2", nil)}, cache, discoverer)
+				svc.ctx = serviceCtx
+				requestCtx, endRequest := context.WithCancel(context.Background())
+				pending, err := svc.RefreshModels(requestCtx, "opencode-v2", "", true, false)
+				endRequest()
+				if err != nil || pending.RefreshState != "refreshing" || pending.RefreshError != "" {
+					t.Fatalf("refresh = (%#v, %v), want a pending catalog", pending, err)
+				}
+				if cached && len(pending.Models) == 0 {
+					t.Fatal("pending refresh discarded the saved models")
+				}
+				// The internal synchronous API joins the same work and still waits
+				// for completion, even after the original HTTP request has ended.
+				finished, err := svc.Models(serviceCtx, "opencode-v2", "", true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if failed {
+					if finished.RefreshState != "error" || !strings.Contains(finished.RefreshError, "quit OpenCode 1") {
+						t.Fatalf("failed discovery = %#v, want the actionable error", finished)
+					}
+				} else if finished.RefreshState != "idle" || len(finished.Models) != 1 || finished.Models[0].ID != "model-one" {
+					t.Fatalf("completed discovery = %#v", finished)
+				}
+				if got := discoverer.discoverCalls.Load(); got != 1 {
+					t.Fatalf("discoveries = %d, want one surviving shared operation", got)
+				}
+				read, err := svc.ModelCatalog(serviceCtx, "opencode-v2", "", false)
+				if err != nil || read.RefreshState != finished.RefreshState {
+					t.Fatalf("poll = (%#v, %v), want persisted %s state", read, err, finished.RefreshState)
+				}
+			})
+		}
+	}
+}
+
+func TestOpenCodeV2RefreshPreservesCallerCancellation(t *testing.T) {
+	serviceCtx, stop := context.WithCancel(context.Background())
+	defer stop()
+	discoverer := successfulModelDiscoverer()
+	discoverer.delay = time.Second
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode-v2", "OpenCode 2", nil)}, &fakeModelCache{}, discoverer)
+	svc.ctx = serviceCtx
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := svc.RefreshModels(ctx, "opencode-v2", "", false, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled refresh = %v", err)
+	}
+	if discoverer.discoverCalls.Load() != 0 {
+		t.Fatal("already-canceled request started discovery")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	if _, err := svc.RefreshModels(ctx, "opencode-v2", "", false, false); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expired request = %v, want its deadline error", err)
+	}
+}
+
+func TestOpenCodeV2RefreshRetryPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		catalogOnly bool
+		revalidate  bool
+		wantCalls   int32
+	}{
+		{name: "automatic revalidation", revalidate: true},
+		{name: "explicit refresh", wantCalls: 1},
+		{name: "catalog refresh takes precedence", catalogOnly: true, revalidate: true, wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := cachedModelRecord(t, "opencode-v2", "", time.Now().UTC(), true)
+			record.BinaryVersion = "v1"
+			record.RefreshState = "error"
+			record.RetryCount = int64(modelCatalogMaxRetries + 1)
+			cache := &fakeModelCache{records: map[string]ports.CachedAgentModelCatalog{"opencode-v2\x00": record}}
+			discoverer := successfulModelDiscoverer()
+			svc := newService([]agentregistry.HarnessAgent{harnessAgent("opencode-v2", "OpenCode 2", nil)}, cache, discoverer)
+			if _, err := svc.RefreshModels(context.Background(), "opencode-v2", "", tc.catalogOnly, tc.revalidate); err != nil {
+				t.Fatal(err)
+			}
+			if calls := discoverer.discoverCalls.Load(); calls != tc.wantCalls {
+				t.Fatalf("discovery calls = %d, want %d", calls, tc.wantCalls)
+			}
+		})
+	}
+}
+
 func TestRefreshTimeoutPersistsFailureInsteadOfLeavingRefreshing(t *testing.T) {
 	previousTimeout := modelCatalogLoadTimeout
 	modelCatalogLoadTimeout = 10 * time.Millisecond

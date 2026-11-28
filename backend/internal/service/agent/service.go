@@ -361,6 +361,61 @@ func (s *Service) ModelCatalog(ctx context.Context, agentID, projectID string, r
 	return s.gateModels(ctx, agentID, catalog), nil
 }
 
+// RefreshModels serves the HTTP refresh operation. OpenCode 2 may still be
+// migrating its data store after one REST request's deadline, so return a
+// refreshing catalog after the first-load wait and let picker polling observe
+// completion. Models and ModelCatalog retain their synchronous refresh contract
+// for internal callers that need the completed discovery.
+func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, catalogOnly, revalidate bool) (ports.AgentModelCatalog, error) {
+	if agentID != string(domain.HarnessOpenCodeV2) {
+		if catalogOnly {
+			return s.ModelCatalog(ctx, agentID, scope, true)
+		}
+		if revalidate {
+			return s.RevalidateModels(ctx, agentID, scope)
+		}
+		return s.Models(ctx, agentID, scope, true)
+	}
+	if err := ctx.Err(); err != nil {
+		return ports.AgentModelCatalog{}, err
+	}
+	if _, ok := s.agent(agentID); !ok {
+		return ports.AgentModelCatalog{}, apierr.NotFound("AGENT_NOT_FOUND", "Unknown agent adapter")
+	}
+	if s.discoverer == nil {
+		return ports.AgentModelCatalog{}, apierr.Internal("MODEL_DISCOVERY_UNAVAILABLE", "Model discovery is unavailable")
+	}
+	projectID := modelCatalogScope(scope)
+	mode := modelLoadRefresh
+	if revalidate && !catalogOnly {
+		mode = modelLoadRevalidate
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, modelCatalogFirstLoadWait)
+	defer cancel()
+	catalog, err := s.coalesceModelLoad(waitCtx, agentID, projectID, mode)
+	if err != nil {
+		if !errors.Is(waitCtx.Err(), context.DeadlineExceeded) || ctx.Err() != nil {
+			return ports.AgentModelCatalog{}, err
+		}
+		cached, ok, cacheErr := s.cachedCatalog(ctx, agentID, projectID)
+		if cacheErr != nil {
+			return ports.AgentModelCatalog{}, cacheErr
+		}
+		policy := s.discoverer.Manual(agentID)
+		catalog = policy
+		if ok {
+			catalog = applyCustomModelEntryPolicy(cached.Catalog, policy)
+		}
+		catalog.RefreshState = "refreshing"
+		catalog.RefreshError = ""
+		catalog.RetryAt = nil
+	}
+	if !catalogOnly {
+		catalog = s.withModelUsage(ctx, agentID, catalog)
+	}
+	return s.gateModels(ctx, agentID, catalog), nil
+}
+
 func (s *Service) gateModels(ctx context.Context, agentID string, catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
 	if s.modelGate == nil {
 		return catalog
