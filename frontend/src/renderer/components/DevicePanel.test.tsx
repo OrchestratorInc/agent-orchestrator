@@ -392,6 +392,43 @@ describe("DevicePanel", () => {
 		}
 	});
 
+	it("does not wake a device that was just released while its lease is still cached", async () => {
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		postMock.mockResolvedValue({ error: { code: "DEVICE_BOOT_FAILED", message: "The simulator could not boot." } });
+		const view = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+		// The release succeeds; the lease's refetch has not come back yet.
+		postMock.mockResolvedValue({ data: {} });
+		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: status() } : new Promise(() => {})));
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: {} }));
+		view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
+		view.rerender(<DevicePanel isActive sessionId="ao-1" />);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+		const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+		expect(opens).toHaveLength(1);
+	});
+
+	it("does not wake a released device when the tab comes back after the release ended while hidden", async () => {
+		mockApi({ lease: { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } });
+		postMock.mockResolvedValue({ error: { code: "DEVICE_BOOT_FAILED", message: "The simulator could not boot." } });
+		const view = renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+		let finishClose: (value: unknown) => void = () => {};
+		postMock.mockImplementation(() => new Promise((resolve) => (finishClose = resolve)));
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		// Hidden while the release is out: the lease query is off, so nothing refetches it.
+		view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
+		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: status() } : new Promise(() => {})));
+		await act(async () => finishClose({ data: {} }));
+		view.rerender(<DevicePanel isActive sessionId="ao-1" />);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+		const opens = postMock.mock.calls.filter(([path]) => path === "/api/v1/sessions/{sessionId}/device/open");
+		expect(opens).toHaveLength(1);
+	});
+
 	it("stops waiting for room once the device is being released", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
