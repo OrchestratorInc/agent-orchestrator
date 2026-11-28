@@ -177,8 +177,8 @@ const (
 func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID string) error {
 	dir := filepath.Dir(path)
 	for _, part := range append([]string{shim, path, aoCommand, sessionID}, flags...) {
-		if strings.ContainsAny(part, "'\n") {
-			return errors.New("lease wrapper arguments must not contain quotes or newlines")
+		if strings.ContainsRune(part, '\n') {
+			return errors.New("lease wrapper arguments must not contain newlines")
 		}
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -186,26 +186,32 @@ func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID s
 	}
 	quoted := make([]string, len(flags))
 	for i, f := range flags {
-		quoted[i] = "'" + f + "'"
+		quoted[i] = shellQuote(f)
 	}
 	used, asleep := filepath.Join(dir, leaseUsedFile), filepath.Join(dir, leaseAsleepFile)
 	// help and version take no device flags (agent-device rejects them there),
 	// so they pass through unbound.
 	script := "#!/bin/sh\n" +
 		"# Written by AO: agent-device bound to one session's device.\n" +
-		"case \"$1\" in help|--help|-h|version|--version) exec '" + shim + "' \"$@\" ;; esac\n" +
-		": > '" + used + "' 2>/dev/null\n" +
-		"if [ -e '" + asleep + "' ]; then\n" +
+		"case \"$1\" in help|--help|-h|version|--version) exec " + shellQuote(shim) + " \"$@\" ;; esac\n" +
+		": > " + shellQuote(used) + " 2>/dev/null\n" +
+		"if [ -e " + shellQuote(asleep) + " ]; then\n" +
 		"  if [ -n \"$AO_DEVICE_WOKEN\" ]; then\n" +
 		"    echo \"This session's device did not start again. Run \\`ao device open\\` to start it.\" >&2\n" +
 		"    exit 1\n" +
 		"  fi\n" +
 		"  echo \"Starting this session's device again: it was shut down while unused.\" >&2\n" +
-		"  AO_SESSION_ID='" + sessionID + "' '" + aoCommand + "' device open >/dev/null || exit 1\n" +
-		"  AO_DEVICE_WOKEN=1 exec '" + path + "' \"$@\"\n" +
+		"  AO_SESSION_ID=" + shellQuote(sessionID) + " " + shellQuote(aoCommand) + " device open >/dev/null || exit 1\n" +
+		"  AO_DEVICE_WOKEN=1 exec " + shellQuote(path) + " \"$@\"\n" +
 		"fi\n" +
-		"exec '" + shim + "' \"$@\" " + strings.Join(quoted, " ") + "\n"
+		"exec " + shellQuote(shim) + " \"$@\" " + strings.Join(quoted, " ") + "\n"
 	return writeExecutable(path, script)
+}
+
+// shellQuote makes s one word for sh, whatever it holds (an apostrophe in
+// /opt/Pat's build/ao included).
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // writeExecutable replaces a command in one step: the agent may be running the

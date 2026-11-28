@@ -1161,6 +1161,71 @@ func TestBootRecordsTheBootItsHelperWasMadeFor(t *testing.T) {
 	}
 }
 
+// The daemon's own path may hold an apostrophe (/opt/Pat's build/ao): the
+// lease command quotes it as one word instead of refusing it.
+func TestLeaseCommandRunsAnAOPathWithAnApostrophe(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "log")
+	odd := filepath.Join(dir, "Pat's build")
+	if err := os.MkdirAll(odd, 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	ao := filepath.Join(odd, "ao")
+	p := New(Config{DataDir: t.TempDir(), AOCommand: ao})
+	asleep := filepath.Join(p.leaseDir("aa-49"), leaseAsleepFile)
+	if err := os.WriteFile(ao, []byte("#!/bin/sh\necho \"ao $*\" >> \""+logPath+"\"\nrm -f \""+asleep+"\"\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	shim := filepath.Join(dir, "shim")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\necho \"shim $1\" >> \""+logPath+"\"\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p.ShimPath()), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shim, p.ShimPath()); err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-49")
+	if err != nil {
+		t.Fatalf("bind with an apostrophe in the AO path: %v", err)
+	}
+	if err := p.SetAgentAsleep("aa-49", true); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(ctl.Command, "snapshot").CombinedOutput(); err != nil { //nolint:gosec // test runs the wrapper it just wrote
+		t.Fatalf("run: %v %s", err, out)
+	}
+	if raw, _ := os.ReadFile(logPath); string(raw) != "ao device open\nshim snapshot\n" {
+		t.Fatalf("logged %q, want the device opened through that path, then the shim", raw)
+	}
+}
+
+// Revoking a lease's command does not hang on its asleep marker: a marker
+// that cannot be removed still leaves the command revoked.
+func TestRevokingACommandDoesNotDependOnItsMarker(t *testing.T) {
+	p := New(Config{DataDir: t.TempDir(), AOCommand: "/bin/false"})
+	ctl, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-50")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory with something in it cannot be removed as a file.
+	marker := filepath.Join(p.leaseDir("aa-50"), leaseAsleepFile)
+	if err := os.MkdirAll(filepath.Join(marker, "x"), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := p.RevokeControl("aa-50"); err == nil {
+		t.Fatal("a marker that could not be removed went unreported")
+	}
+	raw, err := os.ReadFile(ctl.Command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "has no device lease") {
+		t.Fatalf("the command was left as it was:\n%s", raw)
+	}
+}
+
 // Each run of a lease's command records itself, and a device that was put to
 // sleep is started again (through `ao device open`) before the command runs.
 func TestLeaseCommandRecordsUseAndWakesASleepingDevice(t *testing.T) {
