@@ -15,7 +15,12 @@ export const sessionCanvasQueryKey = (sessionId: string) => ["session-canvas", s
 async function fetchCanvas(sessionId: string, signal?: AbortSignal): Promise<SessionCanvas> {
 	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/canvas", { params: { path: { sessionId } }, signal });
 	if (error || !data) throw apiErrorException(error, "canvas unavailable");
-	return data;
+	// A reply that is not a canvas (an older daemon, a proxy) reads as an empty
+	// one, so the inspector never trips over a missing frame list.
+	return {
+		revision: typeof data.revision === "number" ? data.revision : 0,
+		frames: Array.isArray(data.frames) ? data.frames : [],
+	};
 }
 
 /** Where a frame's page is served, versioned so a rewrite reloads it. */
