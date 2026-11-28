@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
@@ -24,6 +25,22 @@ func NewDaemonClient() Daemon {
 }
 
 type daemonClient struct{ http *http.Client }
+
+const agentTokenEnv = "AO_TOKEN"
+
+func callerSession() string {
+	if os.Getenv(caller.ShellTerminalEnv) != "" {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+}
+
+func agentToken() string {
+	if callerSession() != "" {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv(agentTokenEnv))
+}
 
 type daemonStatusError struct {
 	status int
@@ -72,8 +89,13 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if id := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); id != "" && os.Getenv(caller.ShellTerminalEnv) == "" {
+	if id := callerSession(); id != "" {
 		req.Header.Set(caller.Header, id)
+	} else if token := agentToken(); token != "" {
+		if !strings.HasPrefix(token, access.TokenPrefix) {
+			return fmt.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if side := os.Getenv("AO_SIDE_CONVERSATION_ID"); side != "" {
 		req.Header.Set("X-AO-Side-Conversation", side)

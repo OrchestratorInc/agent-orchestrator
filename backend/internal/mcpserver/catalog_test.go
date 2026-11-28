@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-type daemonCall struct{ method, path, query, body string }
+type daemonCall struct{ method, path, query, body, bearer, caller string }
 
 type fakeDaemon struct {
 	mu     sync.Mutex
@@ -47,7 +47,7 @@ func startFakeDaemon(t *testing.T, routes map[string]func() (int, string)) *fake
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		daemon.mu.Lock()
-		daemon.calls = append(daemon.calls, daemonCall{r.Method, r.URL.Path, r.URL.RawQuery, string(body)})
+		daemon.calls = append(daemon.calls, daemonCall{r.Method, r.URL.Path, r.URL.RawQuery, string(body), r.Header.Get("Authorization"), r.Header.Get("X-AO-Caller-Session")})
 		daemon.mu.Unlock()
 		respond, ok := daemon.routes[r.Method+" "+r.URL.Path]
 		if !ok {
@@ -64,6 +64,8 @@ func startFakeDaemon(t *testing.T, routes map[string]func() (int, string)) *fake
 	cfg := setConfigEnv(t)
 	writeRunFileFor(t, cfg, srv)
 	t.Setenv("AO_SESSION_ID", "ao-1")
+	t.Setenv("AO_TOKEN", "")
+	t.Setenv("AO_SHELL_TERMINAL", "")
 	return daemon
 }
 

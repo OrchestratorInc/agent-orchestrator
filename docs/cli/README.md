@@ -342,6 +342,14 @@ AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requ
 - A token limited to projects cannot run an action that reaches every project, such as machine-wide settings, the default account or automations.
 - Exit codes an agent can branch on: `2` wrong usage, `3` unknown catalog action, `4` refused by the grant or the token, `5` a session waits for an answer, `124` a wait timed out.
 
+An agent outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment:
+
+```json
+{ "mcpServers": { "orchestrator": { "command": "ao", "args": ["mcp"], "env": { "AO_TOKEN": "aoa_..." } } } }
+```
+
+The named tools (`session_spawn`, `session_wait`, `session_read` and the others) and the two generic tools, `actions` and `call`, go through the same catalog and the same grant check as `ao call`. A tool whose route is not in the catalog answers `GRANT_REFUSED` to a token.
+
 Add an action to the catalog (`backend/internal/access/catalog.go`) only with its level and the place its project comes from. `TestRealRouterHoldsEveryActionToItsLevel` runs every action at every level through the real router, and `TestRealRouterGatesTokensAndServesWhoami` fails for an action whose route is not in the API spec.
 
 ## Configuration

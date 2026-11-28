@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 )
@@ -26,6 +25,7 @@ type catalogTool struct {
 	props                              map[string]any
 	required                           []string
 	call                               func(ctx context.Context, s *server, args map[string]any) (any, error)
+	route                              *routeTool
 }
 
 type routeTool struct {
@@ -36,8 +36,6 @@ type routeTool struct {
 	body         func(caller string, args map[string]any) map[string]any
 	pick         func(map[string]any) any
 }
-
-func callerSession() string { return strings.TrimSpace(os.Getenv("AO_SESSION_ID")) }
 
 func (t catalogTool) definition() map[string]any {
 	props := t.props
@@ -150,7 +148,10 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 func (s *server) requireFullAccess(ctx context.Context) error {
 	caller := callerSession()
 	if caller == "" {
-		return errors.New("this tool must run inside an Orchestrator session (AO_SESSION_ID is not set)")
+		if agentToken() != "" {
+			return nil
+		}
+		return errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
 	var conversation struct {
 		Settings struct {
@@ -305,7 +306,7 @@ var (
 )
 
 func routed(name, title, desc string, act bool, props map[string]any, required []string, r routeTool) catalogTool {
-	return catalogTool{name: name, title: title, desc: desc, act: act, props: props, required: required, call: r.call}
+	return catalogTool{name: name, title: title, desc: desc, act: act, props: props, required: required, call: r.call, route: &r}
 }
 
 func ownSession(t catalogTool) catalogTool {
@@ -462,9 +463,9 @@ var catalog = []catalogTool{
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
 			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }})),
-	destructive(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a Chat session runs now. The session stays, and a later message starts it again.", true,
+	destructive(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/conversation/interrupt"}))),
+		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"}))),
 	destructive(otherSession(routed("session_stop", "Stop a session", "Terminates a session. Its worktree and history stay, and session_restore brings it back.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/kill",
@@ -564,4 +565,6 @@ var catalog = []catalogTool{
 	},
 	connectorTools[0],
 	connectorTools[1],
+	actionTools[0],
+	actionTools[1],
 }
