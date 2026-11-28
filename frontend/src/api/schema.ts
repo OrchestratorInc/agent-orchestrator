@@ -6101,8 +6101,11 @@ export interface components {
         AddCanvasCommentRequest: {
             element?: components["schemas"]["CanvasElementRef"];
             frameId: string;
+            height?: number;
             /** @description The comment, 1-4000 characters. */
             text: string;
+            /** @description With height, marks an area from x and y instead of a spot. */
+            width?: number;
             x: number;
             y: number;
         };
@@ -6927,8 +6930,11 @@ export interface components {
             createdAt: string;
             element?: components["schemas"]["CanvasElementRef"];
             frameId: string;
+            height?: number;
             id: string;
             text: string;
+            /** @description With height, the size of the area the comment marks, from x and y; absent for a spot. */
+            width?: number;
             /** @description Where on the frame's page, in CSS pixels from its top-left. */
             x: number;
             y: number;

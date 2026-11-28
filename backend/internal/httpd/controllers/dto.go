@@ -5471,6 +5471,8 @@ type CanvasComment struct {
 	FrameID   string            `json:"frameId"`
 	X         int               `json:"x" description:"Where on the frame's page, in CSS pixels from its top-left."`
 	Y         int               `json:"y"`
+	Width     int               `json:"width,omitempty" description:"With height, the size of the area the comment marks, from x and y; absent for a spot."`
+	Height    int               `json:"height,omitempty"`
 	Element   *CanvasElementRef `json:"element,omitempty"`
 	Text      string            `json:"text"`
 	CreatedAt time.Time         `json:"createdAt"`
@@ -5481,6 +5483,8 @@ type AddCanvasCommentRequest struct {
 	FrameID string            `json:"frameId"`
 	X       int               `json:"x"`
 	Y       int               `json:"y"`
+	Width   int               `json:"width,omitempty" description:"With height, marks an area from x and y instead of a spot."`
+	Height  int               `json:"height,omitempty"`
 	Element *CanvasElementRef `json:"element,omitempty"`
 	Text    string            `json:"text" description:"The comment, 1-4000 characters."`
 }

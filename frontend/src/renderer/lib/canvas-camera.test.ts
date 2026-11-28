@@ -37,6 +37,7 @@ describe("canvasKeyAction", () => {
 		expect(canvasKeyAction(key("!", { code: "Digit1", shiftKey: true }), false, false)).toEqual({ kind: "fit" });
 		expect(canvasKeyAction(key("c"), false, false)).toEqual({ kind: "comment" });
 		expect(canvasKeyAction(key("c", { metaKey: true }), false, false)).toBeUndefined();
+		expect(canvasKeyAction(key("v"), true, false)).toEqual({ kind: "move" });
 		expect(canvasKeyAction(key("Escape"), true, true)).toEqual({ kind: "exitComment" });
 		expect(canvasKeyAction(key("Escape"), false, true)).toEqual({ kind: "deselect" });
 		expect(canvasKeyAction(key("Enter"), false, true)).toBeUndefined();

@@ -93,7 +93,7 @@ func canvasResponse(doc canvas.Doc) CanvasResponse {
 }
 
 func canvasComment(c canvas.Comment) CanvasComment {
-	out := CanvasComment{ID: c.ID, FrameID: c.FrameID, X: c.X, Y: c.Y, Text: c.Text, CreatedAt: c.CreatedAt}
+	out := CanvasComment{ID: c.ID, FrameID: c.FrameID, X: c.X, Y: c.Y, Width: c.Width, Height: c.Height, Text: c.Text, CreatedAt: c.CreatedAt}
 	if c.Element != nil {
 		out.Element = &CanvasElementRef{Selector: c.Element.Selector, Tag: c.Element.Tag, Text: c.Element.Text}
 	}
@@ -109,7 +109,7 @@ func (c *SessionsController) addCanvasComment(w http.ResponseWriter, r *http.Req
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	input := canvas.CommentInput{FrameID: in.FrameID, X: in.X, Y: in.Y, Text: in.Text}
+	input := canvas.CommentInput{FrameID: in.FrameID, X: in.X, Y: in.Y, Width: in.Width, Height: in.Height, Text: in.Text}
 	if in.Element != nil {
 		input.Element = &canvas.ElementRef{Selector: in.Element.Selector, Tag: in.Element.Tag, Text: in.Element.Text}
 	}

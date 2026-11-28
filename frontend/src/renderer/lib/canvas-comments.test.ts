@@ -25,11 +25,13 @@ describe("formatCanvasComments", () => {
 			[
 				{ id: "c3", frameId: "home", text: "Bigger\nplease", element: { selector: "main > button", tag: "button", text: "Sign in" } },
 				{ id: "c5", frameId: "gone", text: "Darker" },
+				{ id: "c6", frameId: "home", x: 10, y: 20, width: 300, height: 120, text: "Too busy" },
 			],
 			[{ id: "home", title: "Home" }],
 		);
 		expect(text).toContain("1. [c3] “Home” › <button> “Sign in” (`main > button`): Bigger please");
 		expect(text).toContain("2. [c5] “gone”: Darker");
+		expect(text).toContain("3. [c6] “Home” › area 300×120 at (10, 20): Too busy");
 		expect(text).toContain("canvas_resolve_comments");
 	});
 

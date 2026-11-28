@@ -1,7 +1,7 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Frame as FrameIcon, MessageSquarePlus, Minus, Plus } from "@/components/app-icons";
+import { Frame as FrameIcon, MessageSquarePlus, Minus, MousePointer2, Plus } from "@/components/app-icons";
 import { Button } from "./ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuShortcut, ContextMenuTrigger } from "./ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -55,7 +55,20 @@ type ViewMemory = { camera: Camera; follow: boolean };
 /** An element picked inside a frame, in that frame's own pixels. */
 type ElementMark = { frameId: string; element: PickedElement };
 /** A comment being written, pinned at a point of a frame. */
-type CommentDraft = { frameId: string; x: number; y: number; element: PickedElement | null };
+type CommentDraft = { frameId: string; x: number; y: number; width?: number; height?: number; element: PickedElement | null };
+/** An area being dragged out on a frame in annotate mode, in that frame's pixels. */
+type Sketch = { frameId: string; x0: number; y0: number; x1: number; y1: number };
+/** A drag shorter than this, in frame pixels, is a click on an element rather than an area. */
+const MIN_AREA_PX = 6;
+
+function sketchRect(sketch: Sketch) {
+	return {
+		x: Math.min(sketch.x0, sketch.x1),
+		y: Math.min(sketch.y0, sketch.y1),
+		width: Math.abs(sketch.x1 - sketch.x0),
+		height: Math.abs(sketch.y1 - sketch.y0),
+	};
+}
 /** Where each session's canvas was left, so switching tabs or sessions comes back to the same view. */
 const viewMemory = new Map<string, ViewMemory>();
 
@@ -136,11 +149,12 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const [modHeld, setModHeld] = useState(false);
 	const [commenting, setCommenting] = useState(false);
 	const [draft, setDraft] = useState<CommentDraft | null>(null);
+	const [sketch, setSketch] = useState<Sketch | null>(null);
 	const [spaceHeld, setSpaceHeld] = useState(false);
 	const [panning, setPanning] = useState(false);
 	const selectedRef = useRef(selectedId);
 	selectedRef.current = selectedId;
-	const drag = useRef<{ pointerId: number; startX: number; startY: number; camera: Camera; moved: boolean; frameId: string | null; title: boolean; mod: boolean } | null>(null);
+	const drag = useRef<{ pointerId: number; startX: number; startY: number; camera: Camera; moved: boolean; frameId: string | null; title: boolean; mod: boolean; area: boolean } | null>(null);
 	const mac = useMemo(isMacPlatform, []);
 	// Cmd+click picks an element on macOS; Ctrl+click elsewhere (Ctrl+click is a right-click on a Mac).
 	const modOf = useCallback((event: { metaKey: boolean; ctrlKey: boolean }) => (mac ? event.metaKey : event.ctrlKey), [mac]);
@@ -362,7 +376,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			void openDraft(mark.frameId, { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }, mark.element);
 			return;
 		}
-		setCommenting((on) => !on);
+		setCommenting(true);
 	}, [openDraft, selectedMark]);
 
 	const postDraft = useCallback(async (text: string): Promise<boolean> => {
@@ -373,6 +387,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 				frameId: current.frameId,
 				x: current.x,
 				y: current.y,
+				...(current.width && current.height ? { width: current.width, height: current.height } : {}),
 				text,
 				...(current.element ? { element: { selector: current.element.selector, tag: current.element.tag, text: current.element.text } } : {}),
 			});
@@ -461,7 +476,10 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const target = frameTarget(event.target);
 		event.preventDefault();
 		viewportRef.current?.focus({ preventScroll: true });
-		drag.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, camera: cameraRef.current, moved: false, frameId: target.id, title: target.title, mod: modOf(event) };
+		// In annotate mode a drag that starts on a page draws an area; anywhere
+		// else, with Space held or the middle button, it pans as usual.
+		const area = commenting && event.button === 0 && !spaceHeld && Boolean(target.id) && !target.title;
+		drag.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, camera: cameraRef.current, moved: false, frameId: target.id, title: target.title, mod: modOf(event), area };
 		event.currentTarget.setPointerCapture(event.pointerId);
 	};
 	const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -473,6 +491,14 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		if (!current || current.pointerId !== event.pointerId) return;
 		const dx = event.clientX - current.startX;
 		const dy = event.clientY - current.startY;
+		if (current.area && current.frameId) {
+			if (!current.moved && Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
+			current.moved = true;
+			const start = framePoint(current.frameId, current.startX, current.startY);
+			const end = framePoint(current.frameId, event.clientX, event.clientY);
+			if (start && end) setSketch({ frameId: current.frameId, x0: start.x, y0: start.y, x1: end.x, y1: end.y });
+			return;
+		}
 		if (!current.moved) {
 			if (Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
 			current.moved = true;
@@ -487,6 +513,18 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		drag.current = null;
 		setPanning(false);
 		if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+		if (current.area && current.moved) {
+			const drawn = sketch;
+			setSketch(null);
+			if (!drawn || event.type === "pointercancel") return;
+			const rect = sketchRect(drawn);
+			if (rect.width >= MIN_AREA_PX && rect.height >= MIN_AREA_PX) {
+				setSelectedId(drawn.frameId);
+				setSelectedMark(null);
+				setDraft({ frameId: drawn.frameId, x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), element: null });
+			}
+			return;
+		}
 		if (current.moved || event.type === "pointercancel" || event.button !== 0) return;
 		const frameId = current.frameId;
 		const point = frameId && !current.title ? framePoint(frameId, event.clientX, event.clientY) : null;
@@ -553,7 +591,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 				if (!event.repeat) startComment();
 				return;
 			case "exitComment":
+			case "move":
 				setDraft(null);
+				setSketch(null);
 				setCommenting(false);
 				return;
 			case "deselect":
@@ -600,6 +640,13 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 
 	const shortcut = (keys: string) => <DropdownMenuShortcut>{keys}</DropdownMenuShortcut>;
 	const cursor = panning ? "grabbing" : spaceHeld ? "grab" : commenting ? "crosshair" : undefined;
+	const sketchFrame = sketch ? frames.find((frame) => frame.id === sketch.frameId) : undefined;
+	const setTool = (annotate: boolean) => {
+		setDraft(null);
+		setSketch(null);
+		setCommenting(annotate);
+		viewportRef.current?.focus({ preventScroll: true });
+	};
 	const frameById = useMemo(() => new Map(frames.map((frame) => [frame.id, frame])), [frames]);
 	const hoverShown = hoverMark && !(selectedMark && sameMark(selectedMark, hoverMark.frameId, hoverMark.element)) ? hoverMark : null;
 	const draftFrame = draft ? frameById.get(draft.frameId) : undefined;
@@ -625,6 +672,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 				onLostPointerCapture={() => {
 					drag.current = null;
 					setPanning(false);
+					setSketch(null);
 				}}
 				onPointerCancel={endDrag}
 				onPointerDown={onPointerDown}
@@ -655,6 +703,10 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					{hoverShown ? <ElementOutline frame={frameById.get(hoverShown.frameId)} mark={hoverShown} /> : null}
 					{selectedMark ? <ElementOutline frame={frameById.get(selectedMark.frameId)} mark={selectedMark} selected /> : null}
 					{draft?.element ? <ElementOutline frame={draftFrame} mark={{ frameId: draft.frameId, element: draft.element }} selected /> : null}
+					{sketch && sketchFrame ? <AreaOutline frame={sketchFrame} rect={sketchRect(sketch)} /> : null}
+					{draft && draftFrame && draft.width && draft.height ? (
+						<AreaOutline frame={draftFrame} rect={{ x: draft.x, y: draft.y, width: draft.width, height: draft.height }} />
+					) : null}
 					{comments.map((comment, index) => {
 						const frame = frameById.get(comment.frameId);
 						if (!frame) return null;
@@ -684,11 +736,36 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					) : null}
 				</div>
 
-				{commenting ? (
-					<div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center" data-canvas-chrome="">
-						<p className="rounded-full border border-(--color-border-overlay) bg-overlay px-3 py-1 text-caption text-muted-foreground shadow-(--shadow-popover)">
-							{t("canvas.commentHint")}
-						</p>
+				{frames.length > 0 ? (
+					// The tools, as in Figma's toolbar: Move pans and selects; Annotate
+					// outlines elements on hover, comments on a click and on a dragged area.
+					<div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
+						<div
+							className="pointer-events-auto flex items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 shadow-(--shadow-popover)"
+							data-canvas-chrome=""
+							onDoubleClick={(event) => event.stopPropagation()}
+							role="toolbar"
+							aria-label={t("canvas.tools")}
+						>
+							<ToolButton active={!commenting} icon={<MousePointer2 />} keys="V" label={t("canvas.toolMove")} onClick={() => setTool(false)} />
+							<ToolButton active={commenting} icon={<MessageSquarePlus />} keys="C" label={t("canvas.toolAnnotate")} onClick={() => setTool(!commenting)} />
+							{comments.length > 0 ? (
+								<>
+									<div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+									<Tooltip>
+										<TooltipTrigger asChild>
+											{/* A disabled button gets no hover, so the span carries the tooltip. */}
+											<span>
+												<Button disabled={!addTextToChat} onClick={sendComments} size="xs" variant="ghost">
+													{t("canvas.sendComments", { count: comments.length })}
+												</Button>
+											</span>
+										</TooltipTrigger>
+										<TooltipContent>{addTextToChat ? t("canvas.sendCommentsHint") : t("canvas.sendUnavailable")}</TooltipContent>
+									</Tooltip>
+								</>
+							) : null}
+						</div>
 					</div>
 				) : null}
 
@@ -706,42 +783,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 						data-canvas-chrome=""
 						onDoubleClick={(event) => event.stopPropagation()}
 					>
-						{comments.length > 0 ? (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									{/* A disabled button gets no hover, so the span carries the tooltip. */}
-									<span>
-										<Button disabled={!addTextToChat} onClick={sendComments} size="xs" variant="ghost">
-											{t("canvas.sendComments", { count: comments.length })}
-										</Button>
-									</span>
-								</TooltipTrigger>
-								<TooltipContent>{addTextToChat ? t("canvas.sendCommentsHint") : t("canvas.sendUnavailable")}</TooltipContent>
-							</Tooltip>
-						) : null}
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									aria-label={t("canvas.commentMode")}
-									aria-pressed={commenting}
-									className={cn(commenting && "bg-(--color-brand-logo) text-(--color-brand-logo-foreground) hover:bg-(--color-brand-logo) hover:text-(--color-brand-logo-foreground)")}
-									onClick={() => {
-										setDraft(null);
-										setCommenting((on) => !on);
-										viewportRef.current?.focus({ preventScroll: true });
-									}}
-									size="icon-xs"
-									variant="ghost"
-								>
-									<MessageSquarePlus />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>
-								{t("canvas.commentMode")}
-								<span className="ml-2 text-muted-foreground">C</span>
-							</TooltipContent>
-						</Tooltip>
-						<div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button aria-label={t("canvas.zoomOut")} onClick={() => zoomStep(-1)} size="icon-xs" variant="ghost">
@@ -779,6 +820,53 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		</div>
 	);
 });
+
+/** A tool in the top toolbar: blue while it is the one in use. */
+function ToolButton({ active, icon, keys, label, onClick }: { active: boolean; icon: ReactNode; keys: string; label: string; onClick: () => void }) {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label={label}
+					aria-pressed={active}
+					className={cn(active && "bg-(--color-brand-logo) text-(--color-brand-logo-foreground) hover:bg-(--color-brand-logo) hover:text-(--color-brand-logo-foreground)")}
+					onClick={onClick}
+					size="icon-xs"
+					variant="ghost"
+				>
+					{icon}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>
+				{label}
+				<span className="ml-2 text-muted-foreground">{keys}</span>
+			</TooltipContent>
+		</Tooltip>
+	);
+}
+
+/** A blue box over an area of a frame: one being drawn, or one a comment marks. */
+function AreaOutline({ frame, rect, faint = false }: { frame: CanvasFrame; rect: { x: number; y: number; width: number; height: number }; faint?: boolean }) {
+	return (
+		<div
+			aria-hidden="true"
+			className="pointer-events-none absolute"
+			style={{
+				left: frame.x + rect.x,
+				top: frame.y + rect.y,
+				width: rect.width,
+				height: rect.height,
+				boxShadow: `0 0 0 calc(${faint ? 1 : 1.5}px / var(--canvas-zoom)) var(--color-brand-logo)`,
+				background: `color-mix(in oklab, var(--color-brand-logo) ${faint ? 6 : 10}%, transparent)`,
+			}}
+		/>
+	);
+}
+
+/** Where a comment's pin points: its spot, or the top-right corner of its area. */
+function pinPoint(comment: { x: number; y: number; width?: number; height?: number }): Point {
+	return comment.width && comment.height ? { x: comment.x + comment.width, y: comment.y } : { x: comment.x, y: comment.y };
+}
 
 /** Whether a mark already outlines this element, so a hover does not re-render. */
 function sameMark(mark: ElementMark | null, frameId: string, element: PickedElement): boolean {
@@ -939,7 +1027,9 @@ const PIN_CLASS =
 function CommentPin({ comment, frame, number, onResolve }: { comment: CanvasComment; frame: CanvasFrame; number: number; onResolve: (id: string) => void }) {
 	const { t } = useTranslation();
 	return (
-		<div className="absolute" data-canvas-chrome="" style={pinStyle(frame, comment.x, comment.y)}>
+		<>
+		{comment.width && comment.height ? <AreaOutline faint frame={frame} rect={{ x: comment.x, y: comment.y, width: comment.width, height: comment.height }} /> : null}
+		<div className="absolute" data-canvas-chrome="" style={pinStyle(frame, pinPoint(comment).x, pinPoint(comment).y)}>
 			<div className="absolute bottom-0 left-0 origin-bottom-left" style={counterScale}>
 				<Popover>
 					<PopoverTrigger asChild>
@@ -964,6 +1054,7 @@ function CommentPin({ comment, frame, number, onResolve }: { comment: CanvasComm
 				</Popover>
 			</div>
 		</div>
+		</>
 	);
 }
 
@@ -979,8 +1070,9 @@ const DRAFT_CARD_MARGIN = 8;
 function draftCardOffset(frame: CanvasFrame, draft: CommentDraft, camera: Camera, viewport: { width: number; height: number } | undefined): Point {
 	const preferred = { x: 32, y: -24 };
 	if (!viewport) return preferred;
-	const pinX = (frame.x + draft.x) * camera.zoom + camera.x;
-	const pinY = (frame.y + draft.y) * camera.zoom + camera.y;
+	const pin = pinPoint(draft);
+	const pinX = (frame.x + pin.x) * camera.zoom + camera.x;
+	const pinY = (frame.y + pin.y) * camera.zoom + camera.y;
 	const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 	const left = clamp(pinX + preferred.x, DRAFT_CARD_MARGIN, viewport.width - DRAFT_CARD_WIDTH - DRAFT_CARD_MARGIN);
 	// A card that had to move over its pin drops below it instead of hiding it.
@@ -1015,7 +1107,7 @@ function CommentDraftCard({
 		if (!posted) setPosting(false);
 	};
 	return (
-		<div className="absolute" data-canvas-chrome="" style={pinStyle(frame, draft.x, draft.y)}>
+		<div className="absolute" data-canvas-chrome="" style={pinStyle(frame, pinPoint(draft).x, pinPoint(draft).y)}>
 			<div className="absolute bottom-0 left-0 origin-bottom-left" style={counterScale}>
 				<div className={PIN_CLASS}>{number}</div>
 			</div>

@@ -18223,9 +18223,14 @@ components:
           $ref: '#/components/schemas/CanvasElementRef'
         frameId:
           type: string
+        height:
+          type: integer
         text:
           description: The comment, 1-4000 characters.
           type: string
+        width:
+          description: With height, marks an area from x and y instead of a spot.
+          type: integer
         x:
           type: integer
         "y":
@@ -20335,10 +20340,16 @@ components:
           $ref: '#/components/schemas/CanvasElementRef'
         frameId:
           type: string
+        height:
+          type: integer
         id:
           type: string
         text:
           type: string
+        width:
+          description: With height, the size of the area the comment marks, from x
+            and y; absent for a spot.
+          type: integer
         x:
           description: Where on the frame's page, in CSS pixels from its top-left.
           type: integer

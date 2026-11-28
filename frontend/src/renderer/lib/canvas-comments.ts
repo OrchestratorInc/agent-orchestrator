@@ -7,6 +7,10 @@ export type PickedElement = { rect: Rect; selector: string; tag: string; text: s
 type CommentLike = {
 	id: string;
 	frameId: string;
+	x?: number;
+	y?: number;
+	width?: number;
+	height?: number;
 	text: string;
 	element?: { selector: string; tag: string; text?: string };
 };
@@ -50,7 +54,11 @@ export function formatCanvasComments(comments: readonly CommentLike[], frames: r
 	const titles = new Map(frames.map((frame) => [frame.id, frame.title]));
 	const lines = comments.map((comment, index) => {
 		const frame = titles.get(comment.frameId) ?? comment.frameId;
-		const where = comment.element ? ` › ${describeElement(comment.element)} (\`${comment.element.selector}\`)` : "";
+		const where = comment.element
+			? ` › ${describeElement(comment.element)} (\`${comment.element.selector}\`)`
+			: comment.width && comment.height
+				? ` › area ${comment.width}×${comment.height} at (${comment.x ?? 0}, ${comment.y ?? 0})`
+				: "";
 		const text = comment.text.replace(/\s*\n\s*/g, " ");
 		return `${index + 1}. [${comment.id}] “${frame}”${where}: ${text}`;
 	});
