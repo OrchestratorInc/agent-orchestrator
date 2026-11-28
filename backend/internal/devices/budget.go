@@ -301,11 +301,8 @@ func gigabytes(b int64) string {
 // counts it: parked devices are held as releasing, and leases are marked
 // suspended. Callers hold s.mu.
 func (s *Service) markRoomLocked(plan roomPlan) {
-	if s.releasing == nil {
-		s.releasing = map[string]bool{}
-	}
 	for _, p := range plan.parked {
-		s.releasing[deviceKey(p.device)] = true
+		s.holdReleaseLocked(deviceKey(p.device))
 	}
 	for i, l := range plan.suspend {
 		plan.suspend[i] = s.beginSuspendLocked(l.SessionID, l)
@@ -331,7 +328,7 @@ func (s *Service) makeRoom(ctx context.Context, plan roomPlan) {
 			err = s.cfg.Provider.Shutdown(ctx, target)
 		}
 		s.mu.Lock()
-		delete(s.releasing, key)
+		s.dropReleaseLocked(key)
 		if err == nil {
 			delete(s.parked, key)
 			s.disownLocked(key)
@@ -354,7 +351,7 @@ func (s *Service) makeRoom(ctx context.Context, plan roomPlan) {
 // device with this deviceKey. Callers hold s.mu.
 func (s *Service) busyLocked(key string) bool {
 	_, reserved := s.reserved[key]
-	return reserved || s.booting[key] || s.releasing[key]
+	return reserved || s.booting[key] || s.releasing[key] > 0
 }
 
 // touchLocked records that the session used its device now. Callers hold s.mu.
@@ -425,10 +422,11 @@ func (s *Service) beginSuspendLocked(id domain.SessionID, l Lease) Lease {
 	}
 	l.Suspended = true
 	s.leases[id] = l
-	if s.releasing == nil {
-		s.releasing = map[string]bool{}
+	s.holdReleaseLocked(deviceKey(l.Device))
+	if s.suspending == nil {
+		s.suspending = map[string]bool{}
 	}
-	s.releasing[deviceKey(l.Device)] = true
+	s.suspending[deviceKey(l.Device)] = true
 	s.stopWatchLocked(id)
 	return l
 }
@@ -449,11 +447,22 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 		err = s.cfg.Provider.Shutdown(ctx, target)
 	}
 	s.mu.Lock()
-	delete(s.releasing, key)
-	if err != nil {
-		if cur, ok := s.leases[id]; ok && cur.Suspended && deviceKey(cur.Device) == key {
-			cur.Suspended = false
-			s.leases[id] = cur
+	s.dropReleaseLocked(key)
+	delete(s.suspending, key)
+	cur, held := s.leases[id]
+	held = held && deviceKey(cur.Device) == key
+	switch {
+	case err != nil && held && cur.Suspended:
+		cur.Suspended = false
+		s.leases[id] = cur
+		s.saveLocked()
+	case err == nil && !held:
+		// Released while it was being put to sleep, and parked for that
+		// (endLeaseLocked): off now, so nothing is left to power off. A failed
+		// shutdown leaves it parked for retireParked.
+		if _, parked := s.parked[key]; parked {
+			delete(s.parked, key)
+			s.disownLocked(key)
 			s.saveLocked()
 		}
 	}
