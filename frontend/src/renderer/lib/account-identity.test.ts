@@ -40,10 +40,10 @@ describe("accountLetters", () => {
 	});
 
 	it("gives a later account with the same letters the next candidate from its email", () => {
-		const letters = accountLetters([claude("a", { email: "ronish.rohan@gmail.com" }), claude("b", { email: "ronish@untrivial.ai" })]);
-		expect(letters).toEqual(new Map([["a", "RO"], ["b", "RU"]]));
+		const letters = accountLetters([claude("a", { email: "sam.lee@example.com" }), claude("b", { email: "sam@example.org" })]);
+		expect(letters).toEqual(new Map([["a", "SA"], ["b", "SE"]]));
 		// Words in the email come before its domain.
-		expect(accountLetters([claude("a", { email: "ronish@untrivial.ai" }), claude("b", { email: "ronish.rohan@gmail.com" })]).get("b")).toBe("RR");
+		expect(accountLetters([claude("a", { email: "sam@example.org" }), claude("b", { email: "sam.lee@example.com" })]).get("b")).toBe("SL");
 	});
 
 	it("numbers accounts once every candidate is taken", () => {
@@ -57,11 +57,11 @@ describe("accountLetters", () => {
 	});
 
 	it("lets the computer's own login pick last, so its sign-in never moves another account's letters", () => {
-		const saved = claude("b", { email: "ronish@untrivial.ai" });
-		const signedIn = accountLetters([{ ...claude("device-claude", { email: "ronish.rohan@gmail.com" }), device: true }, saved]);
+		const saved = claude("b", { email: "sam@example.org" });
+		const signedIn = accountLetters([{ ...claude("device-claude", { email: "sam.lee@example.com" }), device: true }, saved]);
 		const signedOut = accountLetters([{ ...claude("device-claude"), device: true }, saved]);
-		expect(signedIn).toEqual(new Map([["b", "RO"], ["device-claude", "RR"]]));
-		expect(signedOut.get("b")).toBe("RO");
+		expect(signedIn).toEqual(new Map([["b", "SA"], ["device-claude", "SL"]]));
+		expect(signedOut.get("b")).toBe("SA");
 	});
 
 	it("lets accounts of different providers share letters", () => {

@@ -58,7 +58,7 @@ export function AccountColorPicker({ value, onChange, taken, disabled, labelledB
 }
 
 /** The colors the provider's other accounts use, for AccountColorPicker's `taken`: each with the
- * account's letters and label, such as "RO · ronish@untrivial.ai". */
+ * account's letters and label, such as "SA · sam@example.org". */
 export function takenAccountColors<T extends { id: string; provider: string; color?: AccountColor }>(
 	accounts: readonly T[],
 	self: { id?: string; provider: string },

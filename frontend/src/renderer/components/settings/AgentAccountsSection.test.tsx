@@ -514,6 +514,25 @@ it("adds an Anthropic API key from the panel, checked by the daemon first", asyn
 	expect(row).not.toHaveTextContent("secret");
 });
 
+it("clears a taken-color error once another color is picked", async () => {
+	const user = userEvent.setup();
+	postMock.mockImplementation((path: string) => path === "/api/v1/agents/accounts/api-keys"
+		? Promise.resolve({ error: { code: "AGENT_ACCOUNT_COLOR_TAKEN", message: "Another account already uses this color." } })
+		: Promise.resolve({ data: {} }));
+	renderPanelWithMethods();
+	await user.click(await screen.findByRole("button", { name: "Add account" }));
+	await user.click(screen.getByRole("button", { name: "Anthropic API key" }));
+	await user.type(screen.getByLabelText("Name"), "Work");
+	await user.click(screen.getByRole("radio", { name: "Blue" }));
+	await user.type(screen.getByLabelText("API key"), "sk-ant-api03-secret");
+	await user.click(screen.getByRole("button", { name: "Save and verify" }));
+	expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+	await user.click(screen.getByRole("radio", { name: "Green" }));
+	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	expect(screen.getByLabelText("API key")).toHaveValue("sk-ant-api03-secret");
+});
+
 it("signs a subscription in through the CLI in the background and saves the account once it finishes", async () => {
 	const user = userEvent.setup();
 	const { getAgentUILogin } = await import("../../hooks/useAgentAuth");
@@ -675,12 +694,12 @@ it("offers Edit on every account, this computer's login included", async () => {
 
 it("gives two accounts whose emails start alike different letters", async () => {
 	renderForEdit([
-		{ ...device, email: "ronish.rohan@gmail.com", color: "blue" },
-		{ ...saved, email: "ronish@untrivial.ai", color: "violet" },
+		{ ...device, email: "sam.lee@example.com", color: "blue" },
+		{ ...saved, email: "sam@example.org", color: "violet" },
 	]);
 	// The computer's own login picks last, so the saved account keeps its letters as it signs in and out.
-	expect(within(await rowOf("acct-b")).getByRole("img", { name: "ronish@untrivial.ai" })).toHaveTextContent("RO");
-	expect(within(await rowOf("device-claude")).getByRole("img", { name: "ronish.rohan@gmail.com" })).toHaveTextContent("RR");
+	expect(within(await rowOf("acct-b")).getByRole("img", { name: "sam@example.org" })).toHaveTextContent("SA");
+	expect(within(await rowOf("device-claude")).getByRole("img", { name: "sam.lee@example.com" })).toHaveTextContent("SL");
 });
 
 it("shows an account's name before its email, with a badge once there are two accounts", async () => {

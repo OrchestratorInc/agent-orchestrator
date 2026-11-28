@@ -28,8 +28,8 @@ export function accountAbbreviation(account: { name?: string; email?: string; pr
 type LetterAccount = { id: string; name?: string; email?: string; provider: AgentAccount["provider"] | string; device?: boolean };
 
 /** The letters an account could show, best first: its own abbreviation, then the initials of its
- * email's words (ronish.rohan gives RR), the email's first two characters, and the first characters
- * of the email's name and domain (ronish@untrivial.ai gives RU). */
+ * email's words (sam.lee gives SL), the email's first two characters, and the first characters
+ * of the email's name and domain (sam@example.org gives SE). */
 function letterCandidates(account: LetterAccount): string[] {
 	const [local = "", domain = ""] = (account.email ?? "").trim().split("@");
 	const words = local.split(/[._+\-]+/).filter(Boolean);

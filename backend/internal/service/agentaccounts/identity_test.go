@@ -164,8 +164,8 @@ func TestListGivesEveryAccountItsOwnColor(t *testing.T) {
 	svc, store, root := newAPIKeyService(t, &fakeClaude{signedInAs: map[string]string{}})
 	t0 := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
 	store.accounts = []domain.AgentAccount{
-		{ID: "acct-a", Provider: domain.AgentAccountProviderClaude, Home: root + "/claude/acct-a", Email: "ronish.rohan@gmail.com", CreatedAt: t0},
-		{ID: "acct-b", Provider: domain.AgentAccountProviderClaude, Home: root + "/claude/acct-b", Email: "ronish@untrivial.ai", Color: "blue", CreatedAt: t0.Add(time.Minute)},
+		{ID: "acct-a", Provider: domain.AgentAccountProviderClaude, Home: root + "/claude/acct-a", Email: "sam.lee@example.com", CreatedAt: t0},
+		{ID: "acct-b", Provider: domain.AgentAccountProviderClaude, Home: root + "/claude/acct-b", Email: "sam@example.org", Color: "blue", CreatedAt: t0.Add(time.Minute)},
 		{ID: "acct-c", Provider: domain.AgentAccountProviderClaude, Home: root + "/claude/acct-c", Email: "c@example.com", Color: "blue", CreatedAt: t0.Add(2 * time.Minute)},
 	}
 	views, err := svc.List(ctx, false)
