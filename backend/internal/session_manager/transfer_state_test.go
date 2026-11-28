@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentruntime"
 )
 
 // moveStore records moves like the SQLite store.
@@ -326,5 +329,47 @@ func TestReceiveTransferRecordsTheWorktreeBeforeApplyingTheWork(t *testing.T) {
 	}
 	if recorded == "" {
 		t.Fatal("the moved work went into a worktree the session row does not record")
+	}
+}
+
+// A committed move removes this computer's copy of a conversation the
+// destination resumed, and keeps it when the destination started from the
+// note. A folder Kill kept for its uncommitted work is saved in git, then removed.
+func TestCommitTransferRemovesWhatMovedAway(t *testing.T) {
+	for _, resumed := range []bool{false, true} {
+		m, store, ws, _ := newMoveManager(t)
+		configDir, folder := t.TempDir(), t.TempDir()
+		m.agents = singleAgent{agent: transcriptAgent{dir: configDir}}
+		rec := store.sessions["mer-1"]
+		rec.Metadata.WorkspacePath = folder
+		store.sessions["mer-1"] = rec
+		name, err := nativetransfer.ClaudeProjectDirName(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		transcript := filepath.Join(configDir, "projects", name, agentruntime.ClaudeSessionID("mer-1")+".jsonl")
+		side := strings.TrimSuffix(transcript, ".jsonl")
+		if err := os.MkdirAll(filepath.Join(side, "subagents"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.PrepareTransfer(ctx, "mer-1", "trmoved00", toB, false); err != nil {
+			t.Fatal(err)
+		}
+		done := toB
+		done.SessionID, done.Resumed = "web-9", resumed
+		if _, err := m.CommitTransfer(ctx, "mer-1", "trmoved00", done); err != nil {
+			t.Fatal(err)
+		}
+		_, statErr := os.Stat(transcript)
+		_, sideErr := os.Stat(side)
+		if gone := os.IsNotExist(statErr) && os.IsNotExist(sideErr); gone != resumed {
+			t.Fatalf("resumed=%v: transcript gone=%v (%v, %v)", resumed, gone, statErr, sideErr)
+		}
+		if !slices.Contains(ws.calls, "ForceDestroy:mer-1") {
+			t.Fatalf("resumed=%v: the kept folder was not removed: %v", resumed, ws.calls)
+		}
 	}
 }

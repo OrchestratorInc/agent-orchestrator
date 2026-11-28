@@ -28233,6 +28233,8 @@ components:
           type: string
         projectId:
           type: string
+        resumed:
+          type: boolean
         sessionId:
           type: string
       required:

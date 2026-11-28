@@ -62,6 +62,9 @@ type SessionTransferDestination struct {
 	Label     string    `json:"label"`
 	ProjectID ProjectID `json:"projectId"`
 	SessionID SessionID `json:"sessionId"`
+	// Resumed says the destination resumed the moved conversation, so the
+	// source's copy of it can go when the move is committed.
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 // SessionMovedTo marks a session that continues on another machine.

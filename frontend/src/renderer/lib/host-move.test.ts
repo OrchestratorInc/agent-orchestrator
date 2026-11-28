@@ -62,6 +62,46 @@ describe("moveSession", () => {
 		]);
 	});
 
+	it("tells the source the destination resumed the conversation", async () => {
+		const { source, input } = hosts();
+		await moveSession(input);
+		expect(source.bodies["POST /api/v1/sessions/{sessionId}/transfer/commit"]).toMatchObject({ destination: { sessionId: "web-9", resumed: true } });
+	});
+
+	it("checks the destination's agent before the source agent stops", async () => {
+		const withAgent = (installation: string, authentication: string) => {
+			const h = hosts();
+			const client = h.target.client as unknown as { POST: (path: string, options?: unknown) => Promise<unknown> };
+			const post = client.POST;
+			client.POST = async (path, options) =>
+				path === "/api/v1/agents/readiness/ensure"
+					? { data: { agents: [{ id: "claude-code", label: "Claude Code", installation: { state: installation }, authentication: { state: authentication } }] } }
+					: post(path, options);
+			return { ...h, input: { ...h.input, source: { ...h.input.source, agent: "claude-code" } } };
+		};
+		const signedOut = withAgent("installed", "unauthorized");
+		const refused = (await moveSession(signedOut.input).catch((e: unknown) => e)) as MoveError;
+		expect([refused.step, refused.code, refused.message]).toEqual(["prepare", "AGENT_AUTH_REQUIRED", "Claude Code isn't signed in on MacBook B. Sign in there, then move the session."]);
+		expect(signedOut.source.calls).toEqual([]);
+
+		const missing = withAgent("not_installed", "unknown");
+		const absent = (await moveSession(missing.input).catch((e: unknown) => e)) as MoveError;
+		expect(absent.message).toBe("Claude Code is not installed on MacBook B. Install it there, then move the session.");
+		expect(missing.source.calls).toEqual([]);
+
+		// Signed in at the check, refused at receive: the same words, and the source resumes.
+		const late = withAgent("installed", "authorized");
+		const client = late.target.client as unknown as { POST: (path: string, options?: { body?: { transfer?: unknown } }) => Promise<unknown> };
+		const post = client.POST;
+		client.POST = async (path, options) =>
+			path === "/api/v1/sessions/transfer/receive" && options?.body?.transfer
+				? { error: { code: "AGENT_AUTH_REQUIRED", message: "The agent is installed but the project credential was rejected" } }
+				: post(path, options);
+		const refusedLate = (await moveSession(late.input).catch((e: unknown) => e)) as MoveError;
+		expect(refusedLate.message).toBe("Claude Code isn't signed in on MacBook B. Sign in there, then move the session.");
+		expect(late.source.calls).toContain("POST /api/v1/sessions/{sessionId}/transfer/cancel");
+	});
+
 	it("names this computer by hostname on the other daemon, not as This computer", async () => {
 		const { source, input } = hosts();
 		await moveSession({ ...input, source: { ...input.source, hostId: "local", label: "This computer" } });

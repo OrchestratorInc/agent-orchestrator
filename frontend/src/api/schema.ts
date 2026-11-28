@@ -10017,6 +10017,7 @@ export interface components {
             hostId: string;
             label: string;
             projectId: string;
+            resumed?: boolean;
             sessionId: string;
         };
         SessionTransferNative: {

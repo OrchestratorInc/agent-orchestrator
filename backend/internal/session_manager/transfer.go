@@ -348,24 +348,17 @@ func (m *Manager) exportTransferConversation(ctx context.Context, rec domain.Ses
 	if rec.Harness != domain.HarnessClaudeCode {
 		return nil, nil
 	}
-	configDir, err := m.nativeConfigDir(ctx, rec.Harness, m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env))
+	opts, err := m.claudeConversation(ctx, rec, project)
 	if err != nil {
 		m.logger.Warn("transfer: no conversation to move; the destination starts from the handoff note", "sessionID", rec.ID, "error", err)
 		return nil, nil
-	}
-	nativeID := rec.Metadata.AgentSessionID
-	if nativeID == "" {
-		nativeID = rec.Metadata.ProviderConversationID
-	}
-	if nativeID == "" {
-		nativeID = agentruntime.ClaudeSessionID(string(rec.ID))
 	}
 	tmp := archive + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	manifest, exportErr := nativetransfer.ExportClaude(ctx, f, nativetransfer.ClaudeExportOptions{ConfigDir: configDir, NativeID: nativeID, Cwd: rec.Metadata.WorkspacePath})
+	manifest, exportErr := nativetransfer.ExportClaude(ctx, f, opts)
 	if err := f.Close(); exportErr == nil {
 		exportErr = err
 	}
@@ -378,6 +371,65 @@ func (m *Manager) exportTransferConversation(ctx context.Context, rec domain.Ses
 		return nil, err
 	}
 	return &domain.SessionTransferNative{NativeID: manifest.NativeID, SourceCwd: manifest.SourceCwd, CLIVersion: manifest.CLIVersion}, nil
+}
+
+// claudeConversation says where this computer keeps a Claude Code session's conversation.
+func (m *Manager) claudeConversation(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (nativetransfer.ClaudeExportOptions, error) {
+	configDir, err := m.nativeConfigDir(ctx, rec.Harness, m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env))
+	if err != nil {
+		return nativetransfer.ClaudeExportOptions{}, err
+	}
+	nativeID := rec.Metadata.AgentSessionID
+	if nativeID == "" {
+		nativeID = rec.Metadata.ProviderConversationID
+	}
+	if nativeID == "" {
+		nativeID = agentruntime.ClaudeSessionID(string(rec.ID))
+	}
+	return nativetransfer.ClaudeExportOptions{ConfigDir: configDir, NativeID: nativeID, Cwd: rec.Metadata.WorkspacePath}, nil
+}
+
+// removeMovedConversation deletes this computer's copy of a conversation the
+// destination resumed: the transcript and its side folder.
+func (m *Manager) removeMovedConversation(ctx context.Context, rec domain.SessionRecord) {
+	if rec.Harness != domain.HarnessClaudeCode {
+		return
+	}
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err == nil {
+		var opts nativetransfer.ClaudeExportOptions
+		if opts, err = m.claudeConversation(ctx, rec, project); err == nil {
+			var path string
+			if path, _, _, err = nativetransfer.ClaudeTranscript(ctx, opts); err == nil {
+				err = errors.Join(os.RemoveAll(strings.TrimSuffix(path, ".jsonl")), os.Remove(path))
+			}
+		}
+	}
+	if err != nil {
+		m.logger.Warn("transfer: could not remove the moved conversation here", "sessionID", rec.ID, "error", err)
+	}
+}
+
+// archiveMovedWorktree removes a worktree Kill kept for its uncommitted work.
+// That work moved too; here it stays only in git, at the session's preserved ref.
+func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRecord) {
+	ws := workspaceInfo(rec)
+	if ws.Path == "" {
+		return
+	}
+	if _, err := os.Stat(ws.Path); err != nil {
+		return
+	}
+	if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
+		m.logger.Warn("transfer: could not save the moved session's uncommitted work here", "sessionID", rec.ID, "error", err)
+		return
+	}
+	if err := m.workspace.ForceDestroy(ctx, ws); err != nil {
+		m.logger.Warn("transfer: could not remove the moved session's folder", "sessionID", rec.ID, "error", err)
+		return
+	}
+	m.cleanupAgentWorkspace(ctx, rec, ws.Path)
+	m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionRemoved)
 }
 
 // TransferArchivePath is the file session id's prepared transfer carries.
@@ -643,9 +695,10 @@ func transferArrivalNote(id domain.SessionID, t domain.SessionTransfer) string {
 }
 
 // CommitTransfer marks a prepared session as moved and ends it here. Its
-// worktree is kept when it has uncommitted work. A live orchestrator of the
-// project is told, so it does not start the work again. Only a pending move to
-// dest can be committed; committing it twice succeeds.
+// worktree is removed; uncommitted work stays in git at its preserved ref.
+// When dest resumed the conversation, this computer's copy is deleted. A live
+// orchestrator of the project is told, so it does not start the work again.
+// Only a pending move to dest can be committed; committing it twice succeeds.
 func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error) {
 	store, err := m.transferStore()
 	if err != nil {
@@ -673,6 +726,9 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 		return domain.SessionMovedTo{}, ErrTransferNotPending
 	}
 	m.removeSourceTransfer(transferID)
+	if dest.Resumed {
+		m.removeMovedConversation(ctx, rec)
+	}
 	if !rec.IsTerminated {
 		if _, err := m.Kill(ctx, id); err != nil && !errors.Is(err, ErrTerminated) {
 			return moved, fmt.Errorf("commit transfer %s: end session: %w", id, err)
@@ -684,6 +740,7 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			}
 		}
 	}
+	m.archiveMovedWorktree(ctx, rec)
 	// The session can later move back to this computer.
 	m.releaseTransferBranch(ctx, rec)
 	return moved, nil

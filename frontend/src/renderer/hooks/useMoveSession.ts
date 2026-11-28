@@ -48,7 +48,7 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
 	// Clients are made only when a move runs: an offline host's client throws.
 	const sourceLabel = () => sourceHost === LOCAL_HOST ? t("remote.thisComputer") : labelForHost(sourceHost) ?? sourceHost;
-	const source = () => ({ client: clientForSessionHost(session.hostId), hostId: sourceHost, sessionId: session.id, label: sourceLabel() });
+	const source = () => ({ client: clientForSessionHost(session.hostId), hostId: sourceHost, sessionId: session.id, label: sourceLabel(), agent: session.provider });
 	const destination = (target: MoveTarget) => ({
 		client: clientForSessionHost(target.hostId === LOCAL_HOST ? undefined : target.hostId),
 		hostId: target.hostId,
@@ -129,7 +129,7 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 			if (!picked || !result) return;
 			const from = connected(sourceLabel(), source);
 			if (!from) return;
-			const commitError = await commitMove(from, result.destination, result.transferId, result.sessionId);
+			const commitError = await commitMove(from, result.destination, result.transferId, result.sessionId, result.resumed);
 			if (commitError) {
 				useMoveStore.setState((state) => ({ moves: { ...state.moves, [key]: { ...state.moves[key], result: { ...result, commitError } } } }));
 				return;

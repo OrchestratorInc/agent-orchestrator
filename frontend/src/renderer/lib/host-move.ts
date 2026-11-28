@@ -12,7 +12,8 @@ type Destination = { hostId: string; label: string; projectId: string };
 export type MoveStep = "prepare" | "copy" | "receive" | "commit";
 
 export type MoveInput = {
-	source: { client: Client; hostId: string; sessionId: string; label: string };
+	/** agent is the session's agent id, checked on the destination before the source agent stops. */
+	source: { client: Client; hostId: string; sessionId: string; label: string; agent?: string };
 	target: { client: Client; hostId: string; label: string; projectId: string };
 	transferId?: string;
 	/** End a turn in progress instead of refusing to move. */
@@ -65,6 +66,7 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 	input.onStep?.("prepare");
 	await checkDestination(target);
 	const destination = await recordedDestination(target);
+	const agentName = await checkDestinationAgent(target, source.agent);
 	try {
 		const prepared = await reach(source.label, source.client.POST("/api/v1/sessions/{sessionId}/transfer/prepare", {
 			params: { path: { sessionId: source.sessionId } },
@@ -95,8 +97,8 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 		}
 		({ sessionId, warnings, resumed } = received);
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
 		const code = error instanceof Error ? apiErrorCode(error.cause) : undefined;
+		const message = code === "AGENT_AUTH_REQUIRED" ? notSignedIn(agentName ?? "The agent", target.label) : error instanceof Error ? error.message : String(error);
 		// The destination may have started the session before it stopped answering.
 		// Leave the move pending so Retry finishes it instead of running it twice.
 		if (step === "receive" && (error instanceof Unreachable || code === "TRANSFER_UNCONFIRMED")) throw new MoveError(message, step, false, "RECEIVE_UNCONFIRMED", transferId);
@@ -108,8 +110,25 @@ export async function moveSession(input: MoveInput): Promise<MoveResult> {
 		({ sessionId, warnings, resumed } = delivered);
 	}
 	input.onStep?.("commit");
-	const commitError = await commitMove(source, destination, transferId, sessionId);
+	const commitError = await commitMove(source, destination, transferId, sessionId, resumed);
 	return { sessionId, warnings, committed: !commitError, commitError, transferId, destination, resumed };
+}
+
+const notSignedIn = (agent: string, host: string) => `${agent} isn't signed in on ${host}. Sign in there, then move the session.`;
+
+/**
+ * Refuses before the source agent stops when the destination lacks the agent
+ * or its sign-in. The check runs afresh there, so a stale cached refusal
+ * clears too. Returns the agent's name.
+ */
+async function checkDestinationAgent(target: MoveInput["target"], agent: string | undefined): Promise<string | undefined> {
+	if (!agent) return undefined;
+	const res = await target.client.POST("/api/v1/agents/readiness/ensure", { body: { purpose: "launch", agentIds: [agent] } }).catch(() => undefined);
+	const ready = res?.data?.agents?.find((snapshot) => snapshot.id === agent);
+	const name = ready?.label || agent;
+	if (ready?.installation?.state === "not_installed") throw new MoveError(`${name} is not installed on ${target.label}. Install it there, then move the session.`, "prepare", true, "AGENT_NOT_INSTALLED");
+	if (ready?.authentication?.state === "unauthorized") throw new MoveError(notSignedIn(name, target.label), "prepare", true, "AGENT_AUTH_REQUIRED");
+	return name;
 }
 
 /** Refuses a destination whose AO has no receive route, before the source agent stops. */
@@ -203,17 +222,21 @@ async function receiveUnlessNotCopied(...args: Parameters<typeof receive>) {
 	}
 }
 
-/** Marks the source session as moved. Returns the error message, or undefined. */
+/**
+ * Marks the source session as moved. resumed says the destination resumed the
+ * conversation, so the source deletes its copy. Returns the error message, or undefined.
+ */
 export async function commitMove(
 	source: MoveInput["source"],
 	destination: Destination,
 	transferId: string,
 	sessionId: string,
+	resumed: boolean,
 ): Promise<string | undefined> {
 	try {
 		const res = await source.client.POST("/api/v1/sessions/{sessionId}/transfer/commit", {
 			params: { path: { sessionId: source.sessionId } },
-			body: { transferId, destination: { ...destination, sessionId } },
+			body: { transferId, destination: { ...destination, sessionId, resumed } },
 		});
 		return res.error ? apiErrorMessage(res.error, "Could not mark the old session as moved") : undefined;
 	} catch (error) {
