@@ -1115,6 +1115,7 @@
 	"canvas.commentNumber": "コメント {{number}}",
 	"canvas.resolve": "解決",
 	"canvas.resolveFailed": "コメントを解決できませんでした",
+	"canvas.sendComments_one": "{{count}}件のコメントを送信",
 	"canvas.sendComments_other": "{{count}}件のコメントを送信",
 	"canvas.sendCommentsHint": "エージェントへのメッセージに追加します",
 	"canvas.sendUnavailable": "コメントを送信するにはチャットを開いてください",
