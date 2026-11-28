@@ -5,8 +5,17 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { terminateSessionMutationKey } from "../hooks/useTerminateSession";
 import { ProjectScriptsSettings } from "./ProjectScriptsSettings";
 
-const { getMock, putMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn(), postMock: vi.fn() }));
+const { getMock, putMock, postMock, remoteGetMock, remotePutMock, remotePostMock } = vi.hoisted(() => ({
+	getMock: vi.fn(), putMock: vi.fn(), postMock: vi.fn(), remoteGetMock: vi.fn(), remotePutMock: vi.fn(), remotePostMock: vi.fn(),
+}));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: getMock, PUT: putMock, POST: postMock }, apiErrorMessage: () => "request failed" }));
+// A remote host's daemon answers through its own client; the local one must not be used for it.
+vi.mock("../lib/host-clients", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/host-clients")>(),
+	clientForSessionHost: (hostId?: string) => hostId
+		? { GET: remoteGetMock, PUT: remotePutMock, POST: remotePostMock }
+		: { GET: getMock, PUT: putMock, POST: postMock },
+}));
 
 const config = {
 	postCreate: ["echo first", "echo second"],
@@ -18,11 +27,48 @@ beforeEach(() => {
 	getMock.mockReset().mockResolvedValue({ data: { status: "ok", project: { id: "p", name: "Example", kind: "single_repo", config } } });
 	putMock.mockReset().mockResolvedValue({ data: { status: "ok" } });
 	postMock.mockReset().mockResolvedValue({ data: { ok: true, cleaned: ["session-1"], alreadyGone: [], skipped: [{ sessionId: "session-2", reason: "workspace has uncommitted changes" }] } });
+	remoteGetMock.mockReset().mockResolvedValue({ data: { status: "ok", project: { id: "p", name: "Example", kind: "single_repo", config } } });
+	remotePutMock.mockReset().mockResolvedValue({ data: { status: "ok" } });
+	remotePostMock.mockReset().mockResolvedValue({ data: { ok: true, cleaned: ["session-1"], alreadyGone: [], skipped: [] } });
 });
 
-function renderScripts(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
-	return render(<QueryClientProvider client={client}><ProjectScriptsSettings projectId="p" /></QueryClientProvider>);
+function renderScripts(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), hostId?: string) {
+	return render(<QueryClientProvider client={client}><ProjectScriptsSettings projectId="p" hostId={hostId} /></QueryClientProvider>);
 }
+
+it("shows a remote host's scripts read-only and retries cleanup on that host", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	// A stale archive error on the remote host, and one for the same session id locally.
+	for (const variables of [{ id: "session-1", hostId: "box-a" }, { id: "session-1" }]) {
+		const mutation = client.getMutationCache().build(client, {
+			mutationKey: terminateSessionMutationKey,
+			mutationFn: async () => { throw new Error("Workspace cleanup script failed"); },
+		});
+		await expect(mutation.execute(variables)).rejects.toThrow("Workspace cleanup script failed");
+	}
+	renderScripts(client, "box-a");
+
+	expect(await screen.findByLabelText("Step 1")).toHaveValue("echo first");
+	expect(remoteGetMock).toHaveBeenCalled();
+	expect(getMock).not.toHaveBeenCalled();
+	expect(screen.getByText("Setup and cleanup commands can only be changed on the host itself.")).toBeInTheDocument();
+	expect(screen.getByLabelText("Step 1")).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Add step" })).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+	await userEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
+	expect(screen.getByLabelText("Step 1")).toBeDisabled();
+	const retry = screen.getByRole("button", { name: "Retry cleanup" });
+	expect(retry).toBeEnabled();
+	await userEvent.click(retry);
+	await waitFor(() => expect(remotePostMock).toHaveBeenCalledWith("/api/v1/sessions/cleanup", { params: { query: { project: "p" } } }));
+	expect(postMock).not.toHaveBeenCalled();
+	expect(remotePutMock).not.toHaveBeenCalled();
+	await screen.findByText("Cleaned 1; skipped 0.");
+	// Only the remote host's archive error is cleared; the local one with the same id stays.
+	const remaining = client.getMutationCache().findAll({ mutationKey: terminateSessionMutationKey });
+	expect(remaining.map((mutation) => mutation.state.variables)).toEqual([{ id: "session-1" }]);
+});
 
 it("retains drafts across tabs and saves both ordered lists with the latest unrelated settings", async () => {
 	renderScripts();
