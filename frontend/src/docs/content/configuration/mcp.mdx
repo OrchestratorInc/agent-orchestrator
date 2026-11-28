@@ -28,6 +28,8 @@ Claude Code now lists tools such as `mcp__orchestrator__project_list` and `mcp__
 
 Each tool makes the same request the matching `ao` command makes, so it accepts and refuses the same things. Results never include project environment values or session metadata. Session history is the conversation itself, so it includes anything typed into it, secrets too; approve an app for Read only only if you would let it read your chats.
 
+Every session a tool returns carries a `link` such as `ao-app://sessions/api/api-7`. Claude Code shows sessions as links, and clicking one opens that session in the Orchestrator desktop app.
+
 ## Revoke an app
 
 **Settings → Connected apps** lists every approved app with its access and when it last used Orchestrator. **Revoke** ends its access at once; `ao mcp apps` and `ao mcp apps revoke <id>` do the same from a terminal. A revoked app can connect again with a new approval code.

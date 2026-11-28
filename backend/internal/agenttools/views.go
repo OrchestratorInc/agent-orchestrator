@@ -1,6 +1,9 @@
 package agenttools
 
-import "time"
+import (
+	"net/url"
+	"time"
+)
 
 // The DTOs below mirror only the daemon response fields the tools return,
 // like the CLI's hand-mirrored DTOs. Anything not named here (project
@@ -45,6 +48,7 @@ type prDTO struct {
 type sessionView struct {
 	ID            string    `json:"id"`
 	Project       string    `json:"project,omitempty"`
+	Link          string    `json:"link,omitempty"`
 	Kind          string    `json:"kind"`
 	Name          string    `json:"name,omitempty"`
 	Agent         string    `json:"agent,omitempty"`
@@ -60,9 +64,19 @@ type sessionView struct {
 	LastEventAt   time.Time `json:"lastEventAt"`
 }
 
+// sessionLink is the ao-app:// deep link that opens a session in the
+// Orchestrator desktop app (frontend/src/shared/deep-links.ts). It is empty
+// when the project is unknown, since the app needs both ids.
+func sessionLink(project, id string) string {
+	if project == "" || id == "" {
+		return ""
+	}
+	return "ao-app://sessions/" + url.PathEscape(project) + "/" + url.PathEscape(id)
+}
+
 func viewSession(s sessionDTO) sessionView {
 	return sessionView{
-		ID: s.ID, Project: s.ProjectID, Kind: s.Kind, Name: s.DisplayName, Agent: s.Harness, Model: s.Model,
+		ID: s.ID, Project: s.ProjectID, Link: sessionLink(s.ProjectID, s.ID), Kind: s.Kind, Name: s.DisplayName, Agent: s.Harness, Model: s.Model,
 		Mode: s.Mode, Status: s.Status, DisplayStatus: s.DisplayStatus, Activity: s.Activity.State,
 		Terminated: s.IsTerminated, Branch: s.Branch, PRs: s.PRs, CreatedAt: s.CreatedAt, LastEventAt: s.LastEventAt,
 	}

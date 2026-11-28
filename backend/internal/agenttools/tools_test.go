@@ -288,7 +288,7 @@ func TestReadToolsReturnOnlySafeFields(t *testing.T) {
 	projects := decode(t, call(ctx, t, r, "project_list", `{}`))
 	list := projects["projects"].([]any)
 	api := list[0].(map[string]any)
-	if projects["host"] != "local" || api["orchestrator"] != "api-orch" || api["liveWorkers"] != float64(2) {
+	if projects["host"] != "local" || api["orchestrator"] != "api-orch" || api["orchestratorLink"] != "ao-app://sessions/api/api-orch" || api["liveWorkers"] != float64(2) {
 		t.Fatalf("project_list = %v", projects)
 	}
 	if list[1].(map[string]any)["problem"] == nil {
@@ -309,7 +309,8 @@ func TestReadToolsReturnOnlySafeFields(t *testing.T) {
 	}
 	out := decode(t, sessions)
 	first := out["sessions"].([]any)[0].(map[string]any)
-	if out["nextCursor"] != "c2" || first["agent"] != "codex" || first["activity"] != "active" || first["prs"] == nil {
+	if out["nextCursor"] != "c2" || first["agent"] != "codex" || first["activity"] != "active" || first["prs"] == nil ||
+		first["link"] != "ao-app://sessions/api/"+first["id"].(string) {
 		t.Fatalf("session_list = %v", out)
 	}
 	if !strings.Contains(strings.Join(d.requests, " "), "limit=50") {
@@ -539,4 +540,16 @@ func TestAsksToOneOrchestratorRunOneAtATime(t *testing.T) {
 		t.Fatalf("ask did not get the slot once it was free: %v", err)
 	}
 	next()
+}
+
+func TestSessionLinkOpensTheDesktopApp(t *testing.T) {
+	for _, tc := range []struct{ project, id, want string }{
+		{"api", "api-1", "ao-app://sessions/api/api-1"},
+		{"my project", "a/b", "ao-app://sessions/my%20project/a%2Fb"},
+		{"", "api-1", ""},
+	} {
+		if got := sessionLink(tc.project, tc.id); got != tc.want {
+			t.Errorf("sessionLink(%q, %q) = %q, want %q", tc.project, tc.id, got, tc.want)
+		}
+	}
 }

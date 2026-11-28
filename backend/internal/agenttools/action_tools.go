@@ -139,7 +139,7 @@ func (t *toolset) orchestratorAsk(ctx context.Context, raw json.RawMessage) mcpr
 	if err := t.send(ctx, orchestrator.ID, args.Message); err != nil {
 		return failure(err)
 	}
-	out := map[string]any{"host": host, "delivered": true, "orchestrator": orchestrator.ID}
+	out := map[string]any{"host": host, "delivered": true, "orchestrator": orchestrator.ID, "orchestratorLink": sessionLink(args.Project, orchestrator.ID)}
 	if wait == 0 || cursorErr != nil {
 		out["status"] = "sent"
 		return result(out)

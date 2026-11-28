@@ -92,12 +92,13 @@ func (t *toolset) projectList(ctx context.Context, raw json.RawMessage) mcprpc.R
 		Kind         string `json:"kind"`
 		Path         string `json:"path"`
 		Orchestrator string `json:"orchestrator,omitempty"`
+		Link         string `json:"orchestratorLink,omitempty"`
 		LiveWorkers  int    `json:"liveWorkers"`
 		Problem      string `json:"problem,omitempty"`
 	}
 	out := make([]projectView, 0, len(projects.Projects))
 	for _, p := range projects.Projects {
-		view := projectView{ID: p.ID, Name: p.Name, Kind: p.Kind, Path: p.Path, Orchestrator: orchestratorOf[p.ID].ID, LiveWorkers: liveWorkers[p.ID], Problem: p.ResolveError}
+		view := projectView{ID: p.ID, Name: p.Name, Kind: p.Kind, Path: p.Path, Orchestrator: orchestratorOf[p.ID].ID, Link: sessionLink(p.ID, orchestratorOf[p.ID].ID), LiveWorkers: liveWorkers[p.ID], Problem: p.ResolveError}
 		if p.FolderMissing {
 			view.Problem = "the project folder is missing"
 		}

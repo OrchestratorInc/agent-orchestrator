@@ -7,7 +7,9 @@ const Instructions = "Orchestrator runs coding agents in sessions, grouped by pr
 	"Each project has an orchestrator session that plans work and starts workers. " +
 	"Start with project_list. To get work done, either ask the project's orchestrator (orchestrator_ask) " +
 	"or start your own worker (worker_spawn), then follow it with wait_for_event and session_get. " +
-	"IDs are opaque: pass them back exactly as a tool returned them."
+	"IDs are opaque: pass them back exactly as a tool returned them. " +
+	"Every session comes with a link (ao-app://…) that opens it in the Orchestrator desktop app: " +
+	"whenever you show sessions or workers to the user, write each one as a Markdown link, [name or id](link), so they can click through."
 
 func (t *toolset) all() []Tool {
 	read, full := domain.MCPScopeRead, domain.MCPScopeFull
