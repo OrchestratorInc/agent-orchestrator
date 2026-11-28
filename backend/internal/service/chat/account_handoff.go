@@ -166,6 +166,44 @@ func (s *Service) HandoffUsageLimitedTurns(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// MoveUsageLimitedSession starts an account move and reports whether it started.
+func (s *Service) MoveUsageLimitedSession(ctx context.Context, id domain.SessionID) bool {
+	s.mu.RLock()
+	own := s.usageLimitAccounts
+	s.mu.RUnlock()
+	s.handoffMu.Lock()
+	deps := s.handoff
+	s.handoffMu.Unlock()
+	if own == nil || deps.enabled == nil || deps.accounts == nil || deps.mover == nil || !deps.enabled(ctx) {
+		return false
+	}
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return false
+	}
+	model := ""
+	if conversation, err := s.store.ConversationForSession(ctx, id); err == nil {
+		model = conversation.Settings.Model
+	}
+	provider, _ := domain.AgentAccountProviderFor(record.Harness)
+	_, limits, limitsErr := own.SessionLimits(ctx, id, record.Harness, true)
+	if room, _ := limits.HandoffHeadroom(provider, model); limitsErr == nil && room > 0 {
+		s.log.Info("account handoff: usage-limited resume stays; its account has room", "session", id, "room", room)
+		return false
+	}
+	target, err := deps.accounts.HandoffTarget(ctx, id, record.Harness, model)
+	if err != nil || target == "" {
+		s.log.Info("account handoff: usage-limited resume stays", "session", id, "error", err, "limitsError", limitsErr)
+		return false
+	}
+	if _, err := deps.mover.StartAccountTransition(ctx, id, target, domain.SessionInterfaceTransitionDrain); err != nil {
+		s.log.Warn("account handoff: usage-limited resume could not move", "session", id, "target", target, "error", err)
+		return false
+	}
+	s.log.Info("account handoff: usage-limited resume moves", "session", id, "target", target)
+	return true
+}
+
 func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoffStore, deps accountHandoffDeps) ([]*accountHandoff, error) {
 	s.handoffMu.Lock()
 	since := s.handoffSince
@@ -399,7 +437,7 @@ func actionableUsageLimitTurn(ctx context.Context, turns Store, source domain.Co
 	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil || source.UsageLimit == nil {
 		return fmt.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
 	}
-	return validateUsageLimitRetry(ctx, turns, store, source)
+	return validateUsageLimitRetry(ctx, turns, store, source, false)
 }
 
 func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {

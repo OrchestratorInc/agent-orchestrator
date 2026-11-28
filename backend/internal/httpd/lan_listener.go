@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
@@ -26,6 +27,7 @@ import (
 type LANManager struct {
 	handler     http.Handler // shared router, already auth-wrapped
 	tunnel      http.Handler // lanTunnelPath, behind the same auth
+	loopback    http.Handler // loopbackTunnelPath, behind the same auth
 	defaultPort int
 	log         *slog.Logger
 	state       *authState // shared with authMiddleware; SetPasswordHash writes through here
@@ -38,6 +40,8 @@ type LANManager struct {
 	cancel       context.CancelFunc
 	bound        int
 	bindHost     string
+
+	daemonPort atomic.Int64
 }
 
 // NewLANManager wraps handler in the LAN control-block and authMiddleware
@@ -54,6 +58,7 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 		lock:        lock,
 	}
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
+	m.loopback = auth(http.HandlerFunc(m.serveLoopbackTunnel))
 	return m
 }
 
@@ -141,7 +146,10 @@ func IsLANControlBlockedPathForTest(path string) bool { return isLANControlBlock
 // since it is unexported; this gives them a LANManager that owns one, and the
 // daemon rotates the connection password exclusively via SetPasswordHash.
 func NewMobileLAN(handler http.Handler, hostID string, defaultPort int, log *slog.Logger, sink ports.EventSink) *LANManager {
-	return NewLANManager(expectedHostGuard(hostID)(handler), &authState{}, defaultPort, log, sink)
+	guard := expectedHostGuard(hostID)
+	m := NewLANManager(guard(handler), &authState{}, defaultPort, log, sink)
+	m.loopback = guard(m.loopback)
+	return m
 }
 
 // expectedHostGuard prevents a saved address from sending work to a different
@@ -372,6 +380,10 @@ func (m *LANManager) dispatch() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == lanTunnelPath {
 			m.tunnel.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == loopbackTunnelPath {
+			m.loopback.ServeHTTP(w, r)
 			return
 		}
 		m.handler.ServeHTTP(w, r)
