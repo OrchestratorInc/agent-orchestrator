@@ -228,6 +228,15 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("--resume").closest("button")).toBeNull();
 	});
 
+	it("shows an openable file with its Files-tree icon and leaves code names plain", () => {
+		renderWithLinkHandler("Open `backend/service.go:42` but keep `--resume` as code.", vi.fn(), ["backend/service.go"], vi.fn());
+
+		const button = screen.getByRole("button", { name: "Open backend/service.go in Files" });
+		expect(button.querySelector("code")).toHaveClass("text-chat-file-foreground");
+		expect(button.querySelector("svg")).toHaveAttribute("data-file-icon", "go");
+		expect(screen.getByText("--resume")).toHaveClass("text-markdown-code");
+	});
+
 	it("reveals filename matches in clickable inline code using the same offsets as search", () => {
 		const text = "Open `backend/service.go:42` but keep `--resume` as code.";
 		const { container } = renderWithLinkHandler(text, vi.fn(), ["backend/service.go"], vi.fn());
@@ -348,6 +357,26 @@ describe("ChatMarkdown", () => {
 		fireEvent.contextMenu(preview);
 		expect(onLinkOpen).not.toHaveBeenCalled();
 		expect(openExternal).not.toHaveBeenCalled();
+		openExternal.mockRestore();
+	});
+
+	it("opens a remote host-local link only in the Browser when the host shares its localhost", async () => {
+		const onLinkOpen = vi.fn();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		render(<ChatLinkProvider onLinkOpen={onLinkOpen} remoteHost hostLocalLinks sessionLinkHostId="box-a"><ChatMarkdown text="[preview](http://localhost:5173/app)" /></ChatLinkProvider>);
+		const link = screen.getByRole("link", { name: "preview" });
+		fireEvent.click(link);
+		fireEvent.click(link, { metaKey: true });
+		fireEvent(link, new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+		expect(onLinkOpen.mock.calls).toEqual([["http://localhost:5173/app"], ["http://localhost:5173/app"], ["http://localhost:5173/app"]]);
+
+		fireEvent.contextMenu(link);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
+		expect(writeText).toHaveBeenCalledWith("http://localhost:5173/app");
+		expect(screen.queryByRole("menuitem", { name: "Open in external browser" })).not.toBeInTheDocument();
+		expect(openExternal).not.toHaveBeenCalled();
+		writeText.mockRestore();
 		openExternal.mockRestore();
 	});
 

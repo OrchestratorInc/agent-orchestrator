@@ -76,10 +76,20 @@ type Service struct {
 	loginConfirmed func(domain.AgentAccount, time.Time)
 	keyCheck       KeyCheck
 	uiLogin        UILogin
+	customEndpoint func(domain.AgentAccountProvider) bool
 
 	// keyMu serializes changes to an API key account's key with each other and
 	// with removing an account, apart from mu so a key check never holds it.
 	keyMu sync.Mutex
+
+	// identityMu serializes UpdateIdentity's read and write, so two partial
+	// updates never write back a field the other just changed.
+	identityMu sync.Mutex
+
+	// deviceLabels caches the "This computer" accounts' names and colors, read
+	// once: every account lookup needs them, and only saveIdentity changes them.
+	deviceLabelsMu sync.Mutex
+	deviceLabels   map[string]domain.AgentAccountLabel
 }
 
 // reading is the last identity and limits read for one account.
@@ -99,6 +109,9 @@ type reading struct {
 	seq          uint64
 	confirmed    *domain.AgentAccountIdentityCheck
 	confirmedSeq uint64
+	// renewalPending: the check was skipped for a login waiting on its token's
+	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
+	renewalPending bool
 }
 
 // failedOnItsOwn reports a reading whose check failed in a way the next check
@@ -220,7 +233,7 @@ func (s *Service) keepingLimits(ctx context.Context) bool {
 	return log != nil && log.LimitHistoryEnabled(ctx)
 }
 
-func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount, email, plan string, limits domain.AgentAccountLimits) {
+func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount, email, orgID, plan string, limits domain.AgentAccountLimits) {
 	if len(limits.Windows) == 0 || !s.keepingLimits(ctx) {
 		return
 	}
@@ -234,7 +247,7 @@ func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount,
 	readings := make([]domain.AgentLimitReading, 0, len(limits.Windows))
 	for _, w := range limits.Windows {
 		readings = append(readings, domain.AgentLimitReading{
-			AccountID: account.ID, Provider: account.Provider, Email: email, Plan: plan, WindowID: w.ID, Label: w.Label,
+			AccountID: account.ID, Provider: account.Provider, Email: email, OrgID: orgID, Plan: plan, WindowID: w.ID, Label: w.Label,
 			DurationMinutes: w.DurationMinutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, ReadAt: at,
 		})
 	}
@@ -266,7 +279,7 @@ type seenOrg struct{ id, name string }
 // List returns every account, the computer's own first per provider. refresh
 // reads identity and limits again even when the last reading is fresh.
 func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error) {
-	accounts, err := s.accounts(ctx)
+	accounts, err := s.coloredAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -372,15 +385,38 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		r.identityProblem = problemKind(err)
 		// A failed check (a timeout under load) says nothing about the login:
 		// keep what the last good one found, so it does not read as signed out.
+		r.renewalPending = errors.Is(err, ports.ErrAgentAccountRenewalPending)
 		s.mu.Lock()
-		if prev := s.readings[account.ID]; prev != nil && prev.identityErr == "" {
+		prev := s.readings[account.ID]
+		// A failed reading already carries what the last good one found, so
+		// copying the previous reading keeps it across checks that fail in a row.
+		if prev != nil {
 			r.identity, r.limits = prev.identity, prev.limits
 		}
 		s.mu.Unlock()
+		switch {
+		case prev != nil && prev.mismatch:
+			// A failed check, a pending renewal included, says nothing about
+			// whose login the folder holds, so one last found holding another
+			// login stays refused until a check confirms its own.
+			r.identity, r.mismatch = prev.identity, true
+			r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
+		case r.renewalPending:
+			// A login waiting on its token's renewal is signed in, even before
+			// any reading said who it is (#8724).
+			r.identity.SignedIn, r.identity.LoggedIn = true, true
+		}
 	}
 	s.mu.Lock()
 	known := s.lastOrg[account.ID]
 	s.mu.Unlock()
+	// A saved account stays in the organization it was found in: a check that
+	// names none reads as that organization, both for the limits it records and
+	// for the login it confirms, so the two never disagree (#8891).
+	if err == nil && !account.Device() && identity.OrgID == "" && known.id != "" {
+		identity.OrgID, identity.OrgName = known.id, known.name
+		r.identity.OrgID, r.identity.OrgName = known.id, known.name
+	}
 	// A per-token sign-in is never a subscription, so it is checked for the
 	// login and organization it was added with here, before it skips limits.
 	perToken := account.PerToken() && identity.LoggedIn
@@ -420,14 +456,14 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 			s.mu.Unlock()
 		} else {
 			r.limits = &limits
-			email, plan := identity.Email, identity.Plan
+			email, orgID, plan := identity.Email, identity.OrgID, identity.Plan
 			if email == "" {
 				email = account.Email
 			}
 			if plan == "" {
 				plan = account.Plan
 			}
-			s.recordLimits(ctx, account, email, plan, limits)
+			s.recordLimits(ctx, account, email, orgID, plan, limits)
 		}
 	}
 	if err == nil {
@@ -448,6 +484,15 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		}
 		if err != nil {
 			r.confirmed, r.confirmedSeq = prev.confirmed, prev.confirmedSeq
+			// Another read may have recorded a wrong login after this failed
+			// read copied its earlier snapshot. A failed check cannot clear that
+			// refusal, including when the login is waiting for renewal.
+			if prev.mismatch {
+				r.identity, r.limits = prev.identity, prev.limits
+				r.identity.SignedIn, r.identity.LoggedIn = false, false
+				r.mismatch = true
+				r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
+			}
 		}
 	}
 	if r.failedOnItsOwn() {
@@ -490,12 +535,18 @@ func (s *Service) accounts(ctx context.Context) ([]domain.AgentAccount, error) {
 	if err != nil {
 		return nil, err
 	}
+	devices, err := s.deviceAccountLabels(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]domain.AgentAccount, 0, len(saved)+len(domain.AgentAccountProviders))
 	for _, p := range domain.AgentAccountProviders {
 		if s.providers[p] == nil {
 			continue
 		}
-		out = append(out, domain.AgentAccount{ID: domain.DeviceAgentAccountID(p), Provider: p})
+		id := domain.DeviceAgentAccountID(p)
+		device := devices[id]
+		out = append(out, domain.AgentAccount{ID: id, Provider: p, Name: device.Name, Color: device.Color})
 		for _, account := range saved {
 			if account.Provider == p {
 				out = append(out, account)
@@ -595,6 +646,32 @@ func (s *Service) DefaultSignIn(ctx context.Context, harness domain.AgentHarness
 	return identity, true
 }
 
+// AccountHome is the home a session of harness runs its CLI under on
+// accountID, or, when accountID is empty, on the account BindSession would
+// start a new session on: the default, or another signed-in account when the
+// default is known to be unusable. It binds nothing. "" is the computer's own
+// login.
+func (s *Service) AccountHome(ctx context.Context, harness domain.AgentHarness, accountID string) (string, error) {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.providers[p] == nil {
+		return "", nil
+	}
+	var account domain.AgentAccount
+	var err error
+	if id := strings.TrimSpace(accountID); id == "" {
+		account, err = s.newSessionAccount(ctx, p)
+	} else {
+		account, err = s.find(ctx, id)
+	}
+	if err != nil {
+		return "", err
+	}
+	if account.Device() {
+		return "", nil
+	}
+	return account.Home, nil
+}
+
 // DefaultLaunchEnv gives discovery the account a new task would use, without binding a session.
 func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarness) (map[string]string, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
@@ -667,8 +744,9 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 	if err != nil {
 		return domain.AgentAccount{}, err
 	}
-	// A custom Codex model provider does not use the account's sign-in.
-	if p == domain.AgentAccountProviderCodex && codexagent.UsesCustomModelProvider() {
+	// A custom Codex model provider, or a custom endpoint set for the
+	// provider's harness, does not use the account's sign-in.
+	if (p == domain.AgentAccountProviderCodex && codexagent.UsesCustomModelProvider()) || s.usesCustomEndpoint(p) {
 		return account, nil
 	}
 	r := s.cachedReading(account.ID)
@@ -917,7 +995,7 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 		return s.finishSignInAgain(ctx, op, identity, views)
 	}
 	account := domain.AgentAccount{ID: op.id, Provider: op.provider, Home: op.home, Email: identity.Email, Plan: identity.Plan, Kind: kind, Name: op.name, CreatedAt: s.now()}
-	if err := s.store.CreateAgentAccount(ctx, account); err != nil {
+	if err := s.createColored(ctx, &account, ""); err != nil {
 		s.releaseLogin(op) // still pending: a later check can save it
 		return "", nil, err
 	}
@@ -1327,7 +1405,7 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	headroom := make([]float64, len(accounts))
 	var wg sync.WaitGroup
 	for i, account := range accounts {
-		if account.Provider != p || account.ID == current.ID || account.PerToken() || s.beingRemoved(account.ID) {
+		if account.Provider != p || account.ID == current.ID || account.Device() || account.PerToken() || s.beingRemoved(account.ID) {
 			continue
 		}
 		wg.Go(func() {

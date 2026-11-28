@@ -1,3 +1,4 @@
+import type { ComposerMention, TimelineMention } from "../lib/cloud-mentions";
 import type { ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 /**
@@ -133,6 +134,7 @@ export interface ConversationTurn {
 	hasRetryAttempt?: boolean;
 	/** Durable human-prompt fact, independent of the loaded history page. */
 	hasHumanPrompt?: boolean;
+	hasEventPrompt?: boolean;
 	/**
 	 * Where the turn's group sorts when that is not its first loaded item: a
 	 * turn whose prompt is above the loaded part of a history began before
@@ -155,6 +157,12 @@ export interface ConversationTurn {
 	 * reason, rather than as a run that failed.
 	 */
 	notRun?: boolean;
+	/**
+	 * A running Cloud turn no agent has taken yet: the session is still starting,
+	 * or its worker took the turn while it checks out the project, runs Setup and
+	 * starts the agent. It reads as the session getting ready, not as thinking.
+	 */
+	agentPending?: boolean;
 	usageLimit?: ConversationUsageLimit;
 	requestedAt: string;
 	startedAt?: string;
@@ -218,6 +226,8 @@ export interface ConversationContentSummary {
 
 export interface QueuedMessageEditOptions {
 	clientMessageId?: string;
+	/** The people and teams the edited message names, as its chips did. */
+	mentions?: ComposerMention[];
 	attachments?: { mimeType: string; data: string }[];
 	retainedContent?: number[];
 	expectedRevision?: number;
@@ -247,6 +257,34 @@ export interface ConversationMessage {
 	delivery?: DeliveryState;
 	/** Set on a human message another participant in a shared session sent. */
 	authorName?: string;
+	/** The people and teams a human message in a shared Cloud session named, drawn as chips in its text. */
+	mentions?: TimelineMention[];
+	/** The aside a shared Cloud message that names people started: it draws as a dashed box. */
+	asideId?: string;
+	/**
+	 * A shared Cloud message "Also send to agent" sent: the comment thread as it
+	 * was sent, drawn as a "From a comment thread" card instead of its text.
+	 */
+	fromAside?: {
+		asideId: string;
+		quote?: string;
+		anchorExcerpt?: string;
+		/** What the agent was asked to do (the reply sent with the box ticked); shown first. */
+		requestText?: string;
+		/**
+		 * The control plane framed the send (comments apart from the request).
+		 * Without it (an older control plane) the request is the last comment.
+		 */
+		framed?: boolean;
+		/** Only the comments since the thread was last sent (previouslySentAt). */
+		sinceSent?: boolean;
+		previouslySentAt?: string;
+		/** How many comments the message covers, omitted ones included. */
+		commentCount?: number;
+		/** Comments the size limits left out of the middle. */
+		omittedComments?: number;
+		comments: Array<{ authorName: string; text: string }>;
+	};
 	/** Set when origin is a worker or automation, for the attribution line. */
 	senderLabel?: string;
 	senderSessionId?: string;
@@ -580,6 +618,10 @@ export interface SystemEventDetail {
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: the people and teams it named in a shared Cloud session, drawn as chips. */
+	mentions?: TimelineMention[];
+	/** steer: the aside it started in a shared Cloud session, as on a message. */
+	asideId?: string;
 	/** steer: the queued turns whose messages this steer carried into the running turn. */
 	providerInputSourceTurnIds?: string[];
 	/** steer: complete provider-neutral content copied from a promoted queue item. */
@@ -754,8 +796,8 @@ export interface TurnSettings {
 	fastMode?: boolean;
 	/** Ask the provider to plan rather than act, where AO sets that per turn. */
 	planMode?: boolean;
-	/** Where Claude Code compacts on its own. Unset leaves it to Claude Code. */
-	autoCompactWindow?: "200k" | "1m";
+	/** Where Claude Code compacts on its own, or "off" for OpenCode's. Unset leaves it to the agent. */
+	autoCompactWindow?: "200k" | "500k" | "1m" | "off";
 }
 
 /** One model the provider offers for this session. */
