@@ -105,7 +105,9 @@ describe.each([
 	});
 
 	it("ignores mergeAccess on a local PR", () => {
-		renderCard({ ...ready, mergeAccess: { permission: "read", via: "none" } }, undefined);
+		// No Cloud organization: a local session's card ("" since undefined
+		// takes renderCard's default).
+		renderCard({ ...ready, mergeAccess: { permission: "read", via: "none" } }, "");
 		expect(screen.queryByTestId("pr-merge-maintainer")).toBeNull();
 		expect(screen.queryByText("Merge on GitHub")).toBeNull();
 	});
