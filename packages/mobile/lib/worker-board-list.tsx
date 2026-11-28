@@ -55,12 +55,12 @@ type ListSection =
  * Sections that never fold, whatever the user has toggled.
  *
  * Search results are a transient answer — folding the thing you just asked for
- * is a way to lose it. `needs_you` is the reason the app was opened at all,
- * `pinned` is what someone deliberately put at the top, and `recent` is the
- * ordinary list beneath a plain text separator. Archive has its own disclosure
- * control below the live board.
+ * is a way to lose it. `needs_you` is the reason the app was opened at all, and
+ * `recent` is the ordinary list beneath a plain text separator. `pinned` folds,
+ * so a long pinned list can be put away to reach the rest of the board. Archive
+ * has its own disclosure control below the live board.
  */
-const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "pinned", "recent"]);
+const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "recent"]);
 const boardRowKey = (item: BoardRow) => item.key;
 
 /**
@@ -99,8 +99,8 @@ export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 
 const BOARD_ROW_VIEWABILITY = { itemVisiblePercentThreshold: 1, minimumViewTime: 0 } as const;
 
 /**
- * The Workers board's grouped list: Pinned, Needs you, Recent, and a
- * collapsible Archive, with every row action wired.
+ * The Workers board's grouped list: a collapsible Pinned, Needs you, Recent,
+ * and a collapsible Archive, with every row action wired.
  *
  * Extracted so a project's own page shows its workers exactly as the Workers tab
  * does — same grouping, same ordering, same swipe and long-press actions —
@@ -210,8 +210,8 @@ function WorkerBoard({
 	// Collapsed by default, like desktop's archive strip: it is history, and on a
 	// long-running project it is most of the sessions.
 	const [archiveOpen, setArchiveOpen] = useState(initialArchiveOpen);
-	// Any future optional group may be folded away. The current live groups stay
-	// open; Archive has its own disclosure row below them.
+	// Folded groups, by zone: Pinned is the one live group that folds; Archive
+	// has its own disclosure row below them.
 	const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
 	// Minute-granular, so a memoised row still updates its relative timestamp even
 	// when nothing about the session itself has changed.
