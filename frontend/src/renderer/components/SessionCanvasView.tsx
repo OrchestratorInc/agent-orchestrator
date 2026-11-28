@@ -361,93 +361,97 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const cursor = panning ? "grabbing" : spaceHeld ? "grab" : undefined;
 
 	return (
-		<div
-			ref={viewportRef}
-			aria-label={t("canvas.aria")}
-			className="relative h-full w-full touch-none select-none overflow-hidden bg-muted outline-none"
-			data-no-swipe-nav=""
-			data-telemetry-surface="inspector_canvas"
-			onDoubleClick={onDoubleClick}
-			onKeyDown={onKeyDown}
-			onKeyUp={(event) => {
-				if (event.key === " ") setSpaceHeld(false);
-			}}
-			onLostPointerCapture={() => {
-				drag.current = null;
-				setPanning(false);
-			}}
-			onPointerCancel={endDrag}
-			onPointerDown={onPointerDown}
-			onPointerMove={onPointerMove}
-			onPointerUp={endDrag}
-			role="application"
-			style={{ cursor }}
-			tabIndex={0}
-		>
-			<div ref={worldRef} className="absolute left-0 top-0 origin-top-left" style={{ "--canvas-zoom": "1" } as CSSProperties}>
-				{frames.map((frame) => (
-					<CanvasFrameView
-						frame={frame}
-						interacting={interactId === frame.id && !spaceHeld}
-						key={frame.id}
-						onInteract={setInteractId}
-						onKeep={keepAsArtifact}
-						onSelect={setSelectedId}
-						onZoomTo={zoomToFrame}
-						selected={selectedId === frame.id}
-						sessionId={sessionId}
-						themeFragment={themeFragment}
-					/>
-				))}
+		// The board is a card inset in the inspector, so its rounded corners sit
+		// inside the panel's rounded frame instead of meeting it square.
+		<div className="h-full p-2">
+			<div
+				ref={viewportRef}
+				aria-label={t("canvas.aria")}
+				className="relative h-full w-full touch-none select-none overflow-hidden rounded-lg bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+				data-no-swipe-nav=""
+				data-telemetry-surface="inspector_canvas"
+				onDoubleClick={onDoubleClick}
+				onKeyDown={onKeyDown}
+				onKeyUp={(event) => {
+					if (event.key === " ") setSpaceHeld(false);
+				}}
+				onLostPointerCapture={() => {
+					drag.current = null;
+					setPanning(false);
+				}}
+				onPointerCancel={endDrag}
+				onPointerDown={onPointerDown}
+				onPointerMove={onPointerMove}
+				onPointerUp={endDrag}
+				role="application"
+				style={{ cursor }}
+				tabIndex={0}
+			>
+				<div ref={worldRef} className="absolute left-0 top-0 origin-top-left" style={{ "--canvas-zoom": "1" } as CSSProperties}>
+					{frames.map((frame) => (
+						<CanvasFrameView
+							frame={frame}
+							interacting={interactId === frame.id && !spaceHeld}
+							key={frame.id}
+							onInteract={setInteractId}
+							onKeep={keepAsArtifact}
+							onSelect={setSelectedId}
+							onZoomTo={zoomToFrame}
+							selected={selectedId === frame.id}
+							sessionId={sessionId}
+							themeFragment={themeFragment}
+						/>
+					))}
+				</div>
+
+				{canvas && frames.length === 0 ? (
+					<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
+						<FrameIcon className="size-6 text-muted-foreground" aria-hidden="true" />
+						<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
+						<p className="max-w-72 text-xs text-muted-foreground">{t("canvas.empty.body")}</p>
+					</div>
+				) : null}
+
+				{frames.length > 0 ? (
+					<div
+						className="absolute bottom-3 right-3 flex items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 shadow-(--shadow-popover)"
+						data-canvas-chrome=""
+						onDoubleClick={(event) => event.stopPropagation()}
+					>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button aria-label={t("canvas.zoomOut")} onClick={() => zoomStep(-1)} size="icon-xs" variant="ghost">
+									<Minus />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("canvas.zoomOut")}</TooltipContent>
+						</Tooltip>
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button aria-label={t("canvas.zoomMenu")} className="min-w-12 px-1.5 tabular-nums" size="xs" variant="ghost">
+									<span ref={zoomLabelRef}>{`${Math.round(cameraRef.current.zoom * 100)}%`}</span>
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="end" side="top" sideOffset={6}>
+								<DropdownMenuItem onSelect={() => zoomStep(1)}>{t("canvas.zoomIn")}{shortcut("+")}</DropdownMenuItem>
+								<DropdownMenuItem onSelect={() => zoomStep(-1)}>{t("canvas.zoomOut")}{shortcut("−")}</DropdownMenuItem>
+								<DropdownMenuSeparator />
+								<DropdownMenuItem onSelect={() => zoomToFit()}>{t("canvas.zoomToFit")}{shortcut(shiftKeys(mac, "1"))}</DropdownMenuItem>
+								<DropdownMenuItem disabled={!selectedId} onSelect={() => zoomToFrame(selectedRef.current)}>{t("canvas.zoomToSelection")}{shortcut(shiftKeys(mac, "2"))}</DropdownMenuItem>
+								<DropdownMenuItem onSelect={zoomToActualSize}>{t("canvas.zoomTo100")}{shortcut(shiftKeys(mac, "0"))}</DropdownMenuItem>
+							</DropdownMenuContent>
+						</DropdownMenu>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button aria-label={t("canvas.zoomIn")} onClick={() => zoomStep(1)} size="icon-xs" variant="ghost">
+									<Plus />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>{t("canvas.zoomIn")}</TooltipContent>
+						</Tooltip>
+					</div>
+				) : null}
 			</div>
-
-			{canvas && frames.length === 0 ? (
-				<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-					<FrameIcon className="size-6 text-muted-foreground" aria-hidden="true" />
-					<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
-					<p className="max-w-72 text-xs text-muted-foreground">{t("canvas.empty.body")}</p>
-				</div>
-			) : null}
-
-			{frames.length > 0 ? (
-				<div
-					className="absolute bottom-3 right-3 flex items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 shadow-(--shadow-popover)"
-					data-canvas-chrome=""
-					onDoubleClick={(event) => event.stopPropagation()}
-				>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button aria-label={t("canvas.zoomOut")} onClick={() => zoomStep(-1)} size="icon-xs" variant="ghost">
-								<Minus />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>{t("canvas.zoomOut")}</TooltipContent>
-					</Tooltip>
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button aria-label={t("canvas.zoomMenu")} className="min-w-12 px-1.5 tabular-nums" size="xs" variant="ghost">
-								<span ref={zoomLabelRef}>{`${Math.round(cameraRef.current.zoom * 100)}%`}</span>
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end" side="top" sideOffset={6}>
-							<DropdownMenuItem onSelect={() => zoomStep(1)}>{t("canvas.zoomIn")}{shortcut("+")}</DropdownMenuItem>
-							<DropdownMenuItem onSelect={() => zoomStep(-1)}>{t("canvas.zoomOut")}{shortcut("−")}</DropdownMenuItem>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem onSelect={() => zoomToFit()}>{t("canvas.zoomToFit")}{shortcut(shiftKeys(mac, "1"))}</DropdownMenuItem>
-							<DropdownMenuItem disabled={!selectedId} onSelect={() => zoomToFrame(selectedRef.current)}>{t("canvas.zoomToSelection")}{shortcut(shiftKeys(mac, "2"))}</DropdownMenuItem>
-							<DropdownMenuItem onSelect={zoomToActualSize}>{t("canvas.zoomTo100")}{shortcut(shiftKeys(mac, "0"))}</DropdownMenuItem>
-						</DropdownMenuContent>
-					</DropdownMenu>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Button aria-label={t("canvas.zoomIn")} onClick={() => zoomStep(1)} size="icon-xs" variant="ghost">
-								<Plus />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>{t("canvas.zoomIn")}</TooltipContent>
-					</Tooltip>
-				</div>
-			) : null}
 		</div>
 	);
 });
