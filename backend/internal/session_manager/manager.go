@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -625,6 +626,9 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
+	// skillSharing reports the skill sharing setting; nil is off.
+	skillSharingMu sync.Mutex
+	skillSharing   func(context.Context) bool
 	// versionTelemetry receives version-move events; nil drops them.
 	versionTelemetryMu sync.Mutex
 	versionTelemetry   ports.EventSink
@@ -1320,18 +1324,24 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.logger.Warn("spawn: default Chat unavailable; falling back to TUI",
 				"harness", cfg.Harness, "error", ports.ErrChatUnsupported)
 			mode = domain.SessionModeTUI
-		} else if err := m.preflightChat(ctx, cfg.Harness, agentConfig.Permissions, m.chatPreflightEnv(cfg, project.Config.Env)); err != nil {
-			fallbackAllowed := errors.Is(err, ports.ErrChatUnsupported) ||
-				errors.Is(err, ports.ErrChatDriverUnavailable) ||
-				errors.Is(err, ports.ErrChatDriverIncompatible) ||
-				errors.Is(err, ports.ErrChatAuthRequired)
-			if modeExplicitlyRequested || !fallbackAllowed ||
-				errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", agentlaunch.RedactError(err, project.Config.Env))
+		} else {
+			env, err := m.chatPreflightEnv(cfg, project.Config.Env)
+			if err != nil {
+				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 			}
-			m.logger.Warn("spawn: default Chat unavailable; falling back to TUI",
-				"harness", cfg.Harness, "error", agentlaunch.RedactError(err, project.Config.Env))
-			mode = domain.SessionModeTUI
+			if err := m.preflightChat(ctx, cfg.Harness, agentConfig.Permissions, env); err != nil {
+				fallbackAllowed := errors.Is(err, ports.ErrChatUnsupported) ||
+					errors.Is(err, ports.ErrChatDriverUnavailable) ||
+					errors.Is(err, ports.ErrChatDriverIncompatible) ||
+					errors.Is(err, ports.ErrChatAuthRequired)
+				if modeExplicitlyRequested || !fallbackAllowed ||
+					errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", agentlaunch.RedactError(err, project.Config.Env))
+				}
+				m.logger.Warn("spawn: default Chat unavailable; falling back to TUI",
+					"harness", cfg.Harness, "error", agentlaunch.RedactError(err, project.Config.Env))
+				mode = domain.SessionModeTUI
+			}
 		}
 		if mode == domain.SessionModeChat {
 			checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
@@ -5135,6 +5145,10 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		}
 	}
 	m.startupTaskPreparations = nil
+	// Finish draft-attachment reclaims a previous run released or let expire.
+	if err := m.ReclaimChatAttachments(ctx); err != nil {
+		m.logger.Warn("reconcile: staged chat attachments could not be reclaimed", "error", err)
+	}
 	for _, interrupted := range m.startupProvisioningRetries {
 		id := interrupted.ID
 		rec, ok, err := m.store.GetSession(ctx, id)
@@ -5222,7 +5236,25 @@ func (m *Manager) reconcileLivePass(ctx context.Context, recs []domain.SessionRe
 	if workers > len(live) {
 		workers = len(live)
 	}
-	jobs := make(chan domain.SessionRecord)
+	var pendingMu sync.Mutex
+	pending := make(map[domain.SessionID]int, len(live))
+	for i, rec := range live {
+		pending[rec.ID] = i
+	}
+	next := 0
+	take := func() (domain.SessionRecord, bool) {
+		pendingMu.Lock()
+		defer pendingMu.Unlock()
+		i, ok := m.openStartupCheck(pending)
+		for ; !ok && next < len(live); next++ {
+			i, ok = pending[live[next].ID]
+		}
+		if !ok {
+			return domain.SessionRecord{}, false
+		}
+		delete(pending, live[i].ID)
+		return live[i], true
+	}
 	var wg sync.WaitGroup
 	var retryMu sync.Mutex
 	var retryChats []domain.SessionID
@@ -5230,7 +5262,7 @@ func (m *Manager) reconcileLivePass(ctx context.Context, recs []domain.SessionRe
 	for range workers {
 		go func() {
 			defer wg.Done()
-			for rec := range jobs {
+			for rec, ok := take(); ok; rec, ok = take() {
 				m.beginStatusRecovery(rec.ID)
 				err := func() error {
 					defer m.endAgentOperation(rec.ID, agentOperationReconcile)
@@ -5258,14 +5290,27 @@ func (m *Manager) reconcileLivePass(ctx context.Context, recs []domain.SessionRe
 			}
 		}()
 	}
-	for _, rec := range live {
-		jobs <- rec
-	}
-	close(jobs)
 	wg.Wait()
 	if len(retryChats) > 0 && ctx.Err() == nil {
 		go m.retryStartupChatChecks(ctx, retryChats)
 	}
+}
+
+type openChats interface {
+	OpenChats() []domain.SessionID
+}
+
+func (m *Manager) openStartupCheck(pending map[domain.SessionID]int) (int, bool) {
+	chats, ok := m.chat.(openChats)
+	if !ok {
+		return 0, false
+	}
+	for _, id := range chats.OpenChats() {
+		if i, ok := pending[id]; ok {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // RestoreAll relaunches every terminated session that was saved by the last
@@ -6914,9 +6959,17 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		OutputType:         domain.SessionOutputNone,
 		TerminateOnPRMerge: resolveTerminateOnPRMerge(cfg, projectConfig, defaultPolicy),
 		AutoReviewEnabled:  projectConfig.AutoReview,
-		AutoInjectReview:   true,
-		AutoInjectCI:       true,
+		AutoInjectReview:   boolOrDefault(projectConfig.AutoInjectReview, true),
+		AutoInjectCI:       boolOrDefault(projectConfig.AutoInjectCI, true),
 	}
+}
+
+// boolOrDefault reads an optional project setting, falling back when unset.
+func boolOrDefault(value *bool, fallback bool) bool {
+	if value == nil {
+		return fallback
+	}
+	return *value
 }
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
@@ -7232,6 +7285,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if pointer := strings.TrimSpace(m.aoSkillPointer(chat)); pointer != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, pointer)
 	}
+	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
+	}
 	if chat && m.computerUseEnabled(ctx) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir)))
 	}
@@ -7441,9 +7497,15 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		return ""
 	}
 	inThread, keptRender := "", ""
+	// A terminal session has no thread, so a before/after the user asked to see
+	// goes on the comparison page; a chat session shows it in the thread.
+	comparisons := "When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it. "
+	reviewVisuals := "Review visuals nobody asked to see go in the system temp directory, not here."
 	if chat {
 		inThread = "In a chat session, a chart, table, or diagram that answers a question goes in the thread with `html_render`, not into this directory.\n\n"
 		keptRender = " Neither does keeping a render with `ao render --artifact` or `artifact: true` in `html_render`, so run `ao artifact add` on the path it returns."
+		comparisons = "When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it. "
+		reviewVisuals = "Other review visuals go in the thread with `html_render`, or in the system temp directory when nobody asked to see them, not here."
 	}
 	return "## Session Artifacts\n\n" +
 		"Write deliverables that are not part of a pull request to `" + dir + "`, never into the git workspace, even temporarily or under `docs/` or `notes/`.\n\n" +
@@ -7451,10 +7513,12 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"Everything produced along the way is working material and goes in the system temp directory unless the user asked for it: intermediate outputs such as frames or partial renders, drafts, downloaded inputs, caches, build output, logs, and the scripts that generate the deliverable. " +
 		"If a file is neither opened on its own nor needed by a deliverable, it is working material.\n\n" +
 		inThread +
-		"Only files you register appear as this session's artifacts. Run `ao artifact add <path>` once for each deliverable as soon as it exists, and again for a copy; edits, and renames or moves inside the directory, need no further command. " +
+		"Only files you register appear as this session's artifacts. Run `ao artifact add <path>` once per deliverable, when it first exists. Edits, overwrites, and renames or moves inside the directory need no further command and keep its version history and share link; a copy is a new file. " +
 		"Other files stay in the directory, so links between them keep working, but they are not listed. `ao report --artifact` does not register a file." + keptRender + "\n\n" +
 		"Create a deliverable only when the user asks for a durable output or the task needs a reviewable one; summaries, final answers, and validation results stay in chat or Orchestrator report notes. " +
-		"Prefer one consolidated deliverable, and revise it in place instead of adding copies. " +
+		"Prefer one consolidated deliverable.\n\n" +
+		"A later round on the same thread or topic is a revision, not a new deliverable, even when it covers a new detail. Edit or overwrite the existing artifact, and to retitle it for the latest state, rename it with `mv` to an unused name. " +
+		comparisons + reviewVisuals + "\n\n" +
 		"Saving a file here or attaching it to an Orchestrator report does not authorize external publishing. " +
 		"Only the user publishes an artifact, with Share in the Orchestrator desktop; after that, `ao session get " + string(id) + "` lists each artifact with its public link."
 }
@@ -7474,6 +7538,7 @@ func (m *Manager) cleanupSystemPromptDir(id domain.SessionID) {
 	if err := os.RemoveAll(dir); err != nil {
 		m.logger.Warn("system prompt cleanup failed", "session", id, "path", dir, "err", err)
 	}
+	m.removeSkills(id)
 }
 
 func workspaceOrchestratorPrompt(repos []domain.WorkspaceRepoRecord) string {
@@ -7543,18 +7608,22 @@ func spawnEnvForOS(id domain.SessionID, project domain.ProjectID, issue domain.I
 // When the pin cannot be applied the inherited PATH is kept and a warning is
 // logged so the degradation isn't silent.
 func (m *Manager) runtimeEnv(id domain.SessionID, project domain.ProjectID, issue domain.IssueID, projectEnv map[string]string) map[string]string {
-	return m.runtimeEnvForHarness(id, project, issue, projectEnv, "")
+	env, _ := m.runtimeEnvForHarness(id, project, issue, projectEnv, "")
+	return env
 }
 
 // runtimeEnvForHarness is runtimeEnv for a session of harness, which decides
 // the AO-stored provider keys it receives (providerkeys.ForSession). An empty
 // harness receives every key.
-func (m *Manager) runtimeEnvForHarness(id domain.SessionID, project domain.ProjectID, issue domain.IssueID, projectEnv map[string]string, harness domain.AgentHarness) map[string]string {
+func (m *Manager) runtimeEnvForHarness(id domain.SessionID, project domain.ProjectID, issue domain.IssueID, projectEnv map[string]string, harness domain.AgentHarness) (map[string]string, error) {
 	env, err := m.runtimeEnvChecked(id, project, issue, projectEnv, m.accountOverride(id), harness)
+	if env == nil {
+		return nil, err
+	}
 	if err != nil {
 		m.logger.Warn("session agent account env incomplete", "session", id, "error", err)
 	}
-	return env
+	return env, nil
 }
 
 // chatPreflightEnv is the environment a new Chat session will launch with,
@@ -7562,33 +7631,61 @@ func (m *Manager) runtimeEnvForHarness(id domain.SessionID, project domain.Proje
 // runtimeEnvForHarness, so admission and launch agree on which provider keys
 // exist. Subscription-account environment is left to the launch: resolving it
 // now would bind the provider default to a session that does not exist yet.
-func (m *Manager) chatPreflightEnv(cfg ports.SpawnConfig, projectEnv map[string]string) map[string]string {
-	env, _ := m.runtimeEnvChecked("", cfg.ProjectID, cfg.IssueID, projectEnv, cfg.AgentAccountID, cfg.Harness)
-	return env
+func (m *Manager) chatPreflightEnv(cfg ports.SpawnConfig, projectEnv map[string]string) (map[string]string, error) {
+	return m.runtimeEnvChecked("", cfg.ProjectID, cfg.IssueID, projectEnv, cfg.AgentAccountID, cfg.Harness)
 }
 
-// runtimeEnvChecked is runtimeEnv that also reports why the session's account
-// environment could not be resolved, for callers that must not go on under
-// another login (an account move's preflight). A nonempty accountID replaces
-// the session's binding.
+// loadHarnessEndpointEnv resolves the custom endpoint a launch of harness
+// receives with the project's env: the saved endpoint, or the project's own
+// gateway and key when it points the harness at another origin. A project
+// gateway with no key of its own, or an endpoint that cannot be read, stops
+// the launch, so no credential is sent to a gateway it was not meant for. No
+// endpoint at all leaves the usual launch path.
+func (m *Manager) loadHarnessEndpointEnv(harness domain.AgentHarness, projectEnv map[string]string, caseInsensitive bool) (map[string]string, error) {
+	env, err := harnessendpoint.ForDataDir(m.dataDir).ProjectEnv(string(harness), projectEnv, caseInsensitive)
+	if err != nil {
+		return nil, fmt.Errorf("load custom endpoint for %s: %w", harness, err)
+	}
+	return env, nil
+}
+
+// runtimeEnvChecked reports endpoint failures without returning a usable
+// environment. An account lookup failure may return a partial environment.
+// A nonempty accountID replaces the session's binding for this lookup.
 func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectID, issue domain.IssueID, projectEnv map[string]string, accountID string, harness domain.AgentHarness) (map[string]string, error) {
 	caseInsensitive := envKeysCaseInsensitive
+	endpointEnv, err := m.loadHarnessEndpointEnv(harness, projectEnv, caseInsensitive)
+	if err != nil {
+		return nil, err
+	}
+	// The project's own endpoint values apply even when the saved endpoint
+	// does not (none is saved, or the project moved to another origin), as for
+	// reviewers: Codex's AO-prefixed keys are otherwise stripped with other
+	// project env and never restored.
+	if spec, ok := harnessendpoint.Lookup(string(harness)); ok {
+		endpointEnv = spec.WithProjectEnv(endpointEnv, projectEnv, caseInsensitive)
+	}
 	env := spawnEnvForOS(id, project, issue, m.dataDir, projectEnv, caseInsensitive)
-	if m.dataDir != "" {
-		overridden := func(key string) bool {
-			for configured := range projectEnv {
-				if configured == key || caseInsensitive && strings.EqualFold(configured, key) {
-					return true
-				}
-			}
-			return false
+	// projectSets reports whether the project sets key itself, matching
+	// names the way the platform's environment does.
+	projectSets := func(key string) bool {
+		if _, ok := projectEnv[key]; ok || !caseInsensitive {
+			return ok
 		}
+		for configured := range projectEnv {
+			if strings.EqualFold(configured, key) {
+				return true
+			}
+		}
+		return false
+	}
+	if m.dataDir != "" {
 		keys, _, err := providerkeys.ForSession(m.dataDir, string(harness))
 		if err != nil {
 			m.logger.Warn("provider environment unavailable", "error", err)
 		}
 		for key, value := range keys {
-			if !overridden(key) {
+			if !projectSets(key) {
 				setProtectedEnv(env, key, value, caseInsensitive)
 			}
 		}
@@ -7598,7 +7695,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		// exported nothing; a value AO never touched is kept. An unreadable
 		// store withholds the harness's subscription keys rather than none.
 		for key, value := range providerkeys.Withheld(m.dataDir, string(harness)) {
-			if !overridden(key) {
+			if !projectSets(key) {
 				setProtectedEnv(env, key, value, caseInsensitive)
 			}
 		}
@@ -7632,6 +7729,15 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		env[EnvAgentBrowserURL] = m.agentBrowserURL
 	}
 	accountErr := m.applyAgentAccountEnv(id, accountID, env, caseInsensitive)
+	// The custom endpoint replaces any stored or account credential. It is
+	// applied as ProjectEnv resolved it, with the project's endpoint values
+	// already folded in and validated, and never looked up again here: the
+	// URL that was checked is the URL the process gets, and the variables it
+	// clears (competing credentials, provider switches) stay blank even when
+	// the project sets them.
+	for key, value := range endpointEnv {
+		setProtectedEnv(env, key, value, caseInsensitive)
+	}
 	path, err := hookPATHForOS(m.executable, os.Getenv, projectEnv, m.dataDir, caseInsensitive)
 	if err != nil {
 		m.logger.Warn("session PATH not pinned to the daemon binary; `ao hooks` callbacks may resolve to a different ao and activity tracking will stall",
@@ -7728,7 +7834,10 @@ func (m *Manager) launchRuntimeEnv(id domain.SessionID, project domain.ProjectID
 }
 
 func (m *Manager) launchRuntimeEnvForHarness(id domain.SessionID, project domain.ProjectID, issue domain.IssueID, projectEnv map[string]string, harness domain.AgentHarness) (map[string]string, string, error) {
-	env := m.runtimeEnvForHarness(id, project, issue, projectEnv, harness)
+	env, err := m.runtimeEnvForHarness(id, project, issue, projectEnv, harness)
+	if err != nil {
+		return nil, "", err
+	}
 	if m.browserCapabilities == nil {
 		return env, "", nil
 	}
@@ -8123,6 +8232,7 @@ func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id do
 			return fmt.Errorf("pre-launch: %w", err)
 		}
 	}
+	m.syncSkills(ctx, agent, id, workspacePath, env)
 	return nil
 }
 
@@ -8181,7 +8291,13 @@ func (m *Manager) cleanupAgentWorkspace(ctx context.Context, rec domain.SessionR
 	}
 	env := spawnEnv(rec.ID, rec.ProjectID, rec.IssueID, m.dataDir, nil)
 	if project, err := m.loadProject(ctx, rec.ProjectID); err == nil {
-		env = m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+		resolved, envErr := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+		if envErr == nil {
+			env = resolved
+		} else {
+			m.logger.Warn("workspace cleanup: runtime env unavailable; agent cleanup using AO env only",
+				"sessionID", rec.ID, "error", envErr)
+		}
 	} else {
 		m.logger.Warn("workspace cleanup: project env unavailable; agent cleanup using AO env only",
 			"sessionID", rec.ID, "projectID", rec.ProjectID, "error", err)

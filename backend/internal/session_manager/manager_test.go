@@ -49,6 +49,24 @@ func TestSeedRecordPreservesAutomationRunIdentity(t *testing.T) {
 	}
 }
 
+func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
+	now := time.Date(2026, time.November, 25, 9, 0, 0, 0, time.UTC)
+	cfg := ports.SpawnConfig{ProjectID: "app", Kind: domain.KindWorker}
+	rec := seedRecord(cfg, domain.ProjectConfig{}, now)
+	if !rec.AutoInjectCI || !rec.AutoInjectReview {
+		t.Fatalf("unset project defaults: autoInjectCI=%v autoInjectReview=%v, want both on", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+	off, on := false, true
+	rec = seedRecord(cfg, domain.ProjectConfig{AutoInjectCI: &off, AutoInjectReview: &on}, now)
+	if rec.AutoInjectCI || !rec.AutoInjectReview {
+		t.Fatalf("project defaults: autoInjectCI=%v autoInjectReview=%v, want off and on", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+	rec = seedRecord(cfg, domain.ProjectConfig{AutoInjectReview: &off}, now)
+	if !rec.AutoInjectCI || rec.AutoInjectReview {
+		t.Fatalf("project defaults: autoInjectCI=%v autoInjectReview=%v, want on and off", rec.AutoInjectCI, rec.AutoInjectReview)
+	}
+}
+
 type fakeStore struct {
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
@@ -475,6 +493,7 @@ func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, er
 	for _, r := range f.sessions {
 		out = append(out, r)
 	}
+	slices.SortFunc(out, func(a, b domain.SessionRecord) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	return out, nil
 }
 func (f *fakeStore) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
@@ -1264,13 +1283,14 @@ func (a envAugmentingAgent) AugmentRuntimeEnv(env map[string]string, dataDir str
 	env[a.key] = filepath.Join(dataDir, a.value)
 }
 
-func blockedDataDir(t *testing.T) string {
+func dataDirWithBlockedPrompts(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "data")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "prompts")
 	if err := os.WriteFile(path, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path
+	return dir
 }
 
 func requireNoPromptDir(t *testing.T, dataDir string, id domain.SessionID) {
@@ -7086,7 +7106,7 @@ func TestSpawnWorker_WritesSystemPromptFile(t *testing.T) {
 func TestSpawnWorker_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7114,7 +7134,7 @@ func TestSpawnWorker_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7142,7 +7162,7 @@ func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 func TestSpawnWorker_PromptFileFailureBlocksCommandCode(t *testing.T) {
 	st := newFakeStore()
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7476,6 +7496,12 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 		"If a file is neither opened on its own nor needed by a deliverable, it is working material.",
 		"does not authorize external publishing",
 		"`ao session get mer-7` lists each artifact with its public link",
+		// A feedback round revises the artifact it already made.
+		"A later round on the same thread or topic is a revision, not a new deliverable",
+		"to retitle it for the latest state, rename it with `mv` to an unused name",
+		// A terminal session has no thread, so a requested before/after goes on the page.
+		"When the user asks to see or keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
+		"Review visuals nobody asked to see go in the system temp directory, not here.",
 	} {
 		if !strings.Contains(sp, want) {
 			t.Fatalf("system prompt missing artifact boundary %q", want)
@@ -7500,6 +7526,14 @@ func TestSystemPrompt_AppendsArtifactGuidance(t *testing.T) {
 	const keptRender = "`ao render --artifact` or `artifact: true` in `html_render`, so run `ao artifact add` on the path it returns"
 	if !strings.Contains(chatPrompt, keptRender) {
 		t.Fatalf("chat session prompt missing %q", keptRender)
+	}
+	for _, want := range []string{
+		"When the user asks to keep before/after comparisons, keep one HTML page per thread, register it once, and add each round to it.",
+		"Other review visuals go in the thread with `html_render`, or in the system temp directory when nobody asked to see them, not here.",
+	} {
+		if !strings.Contains(chatPrompt, want) {
+			t.Fatalf("chat session prompt missing %q", want)
+		}
 	}
 	if strings.Contains(sp, "ao render --artifact") {
 		t.Fatalf("terminal session prompt names ao render:\n%s", sp)
@@ -7695,7 +7729,7 @@ func TestRestore_FallsBackToInlineWhenPromptFileUnavailable(t *testing.T) {
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x"},
 	}
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
@@ -7727,7 +7761,7 @@ func TestRestore_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "agent-x", Prompt: "do it"},
 	}
 	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
+	dataDir := dataDirWithBlockedPrompts(t)
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{
 		Runtime:   &fakeRuntime{},
