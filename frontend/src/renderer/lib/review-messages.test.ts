@@ -164,6 +164,21 @@ describe("worker messages under the daemon's limit", () => {
 		expect(message).not.toContain("more open");
 	});
 
+	it("never includes a comment without a link as a bare note; it leaves it for the next Send all", () => {
+		const unlinked = Array.from({ length: 7 }, (_, index) => comment({
+			key: `t${index}`, sentKey: `t${index}`, kind: "inline", author: "maya", isBot: false, url: undefined,
+			file: `${"f".repeat(509)}-${index}`, body: `Entry ${index} asks for this exact change. ${walkthrough}`,
+		}));
+		const { text, included } = reviewCommentsWorkerMessage(block, unlinked, SEND_MESSAGE_MAX_BYTES);
+
+		expect(utf8Length(text)).toBeLessThanOrEqual(SEND_MESSAGE_MAX_BYTES);
+		expect(included.length).toBeGreaterThan(0);
+		expect(included.length).toBeLessThan(7);
+		for (const [index] of included.entries()) expect(text).toContain(`Entry ${index} asks for this exact change.`);
+		expect(text).toContain(`…and ${7 - included.length} more open comment`);
+		expect(text).not.toMatch(/· f+-\d\n\[Shortened/);
+	});
+
 	it("leaves the last comments of a very large batch to the PR link, and out of what it includes", () => {
 		const many = Array.from({ length: 80 }, (_, index) => comment({ key: `c${index}`, sentKey: `c${index}`, author: `reviewer-${index}`, body: walkthrough, url: `${PR_URL}#issuecomment-${index}` }));
 		const { text: message, included } = reviewCommentsWorkerMessage(block, many, SEND_MESSAGE_MAX_BYTES);

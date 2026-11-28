@@ -25,6 +25,14 @@ const NAME_MAX_BYTES = 200;
 const LOCATION_MAX_BYTES = 600;
 const URL_MAX_BYTES = 1000;
 
+/**
+ * In a cut Send all batch, the least of its text a comment without a URL must
+ * keep (or all of it, when shorter): with no link to the rest, a heading and
+ * a shortening note alone tell the worker nothing, so such a comment is left
+ * out for the next Send all instead.
+ */
+const UNLINKED_BODY_MIN_BYTES = 64;
+
 /** Control characters would garble the agent's terminal; provider text is otherwise sent as written. */
 export function sanitizeWorkerMessagePart(value: string): string {
 	return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
@@ -82,13 +90,16 @@ export function reviewCommentsWorkerMessage(block: Pick<ReviewPRBlock, "number" 
 		return lines.join("\n");
 	};
 	if (maxBytes === undefined) return { text: render(entries, entries.map((entry) => entry.body)), included: comments };
-	// Every comment first; one fewer each time the cut bodies still do not fit.
+	// Every comment first; one fewer each time the cut bodies do not fit, or
+	// leave a comment with no link too little of its text to act on.
 	for (let count = entries.length; count >= 0; count--) {
 		const shown = entries.slice(0, count);
 		const room = maxBytes - utf8Length(render(shown, shown.map(() => "")));
 		const shares = shareRoom(shown.map((entry) => utf8Length(entry.body)), room);
-		const message = render(shown, shown.map((entry, index) => fitText(entry.body, shares[index]!, Boolean(entry.url))));
-		if (utf8Length(message) <= maxBytes) return { text: message, included: comments.slice(0, count) };
+		const fitted = shown.map((entry, index) => fitBody(entry.body, shares[index]!, Boolean(entry.url)));
+		const readable = shown.every((entry, index) => entry.url || fitted[index]!.keptBytes >= Math.min(utf8Length(entry.body), UNLINKED_BODY_MIN_BYTES));
+		const message = render(shown, fitted.map((body) => body.text));
+		if (readable && utf8Length(message) <= maxBytes) return { text: message, included: comments.slice(0, count) };
 	}
 	return { text: render([], []), included: [] };
 }
@@ -162,10 +173,16 @@ const shortenedNote = (hasUrl: boolean) => hasUrl
  * small for the note; the caller checks the whole message.
  */
 function fitText(text: string, maxBytes: number, hasUrl: boolean): string {
-	if (utf8Length(text) <= maxBytes) return text;
+	return fitBody(text, maxBytes, hasUrl).text;
+}
+
+/** fitText, and how many bytes of the original text it kept. */
+function fitBody(text: string, maxBytes: number, hasUrl: boolean): { text: string; keptBytes: number } {
+	const bytes = utf8Length(text);
+	if (bytes <= maxBytes) return { text, keptBytes: bytes };
 	const note = shortenedNote(hasUrl);
 	const start = cutToBytes(text, maxBytes - utf8Length(note) - utf8Length(ellipsis));
-	return start ? `${start}${ellipsis}${note}` : note;
+	return start ? { text: `${start}${ellipsis}${note}`, keptBytes: utf8Length(start) } : { text: note, keptBytes: 0 };
 }
 
 /** A name, location or URL as written, or its start and "…" when it is longer than maxBytes. */
