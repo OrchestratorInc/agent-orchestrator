@@ -38,6 +38,7 @@ export type GlobalSettingsSection =
 	| "teams"
 	| "billing"
 	| "remoteHosts"
+	| "mcp"
 	| "coder"
 	| "mobile"
 	| "shortcuts"

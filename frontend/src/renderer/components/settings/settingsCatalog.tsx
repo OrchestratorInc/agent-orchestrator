@@ -1,5 +1,5 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bot, CircleHelp, CreditCard, Keyboard, MousePointerClick, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bot, CircleHelp, CreditCard, Keyboard, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -13,6 +13,7 @@ import { ConnectMobileContent } from "./ConnectMobileContent";
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
+import { McpAppsSection } from "./McpAppsSection";
 import { MobileDevicesSection } from "./MobileDevicesSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
@@ -147,6 +148,12 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		icon: Server,
 		label: (t) => t("settings.remoteHosts"),
 		render: (_t, titleHidden) => <RemoteHostsSettings titleHidden={titleHidden} />,
+	},
+	{
+		id: "mcp",
+		icon: Plug,
+		label: (t) => t("settings.mcp"),
+		render: (_t, titleHidden) => <McpAppsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "mobile",
