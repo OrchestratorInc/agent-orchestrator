@@ -285,6 +285,24 @@ describe("TurnChangedFiles", () => {
 		expect(screen.getByText("Preview shortened. Open the Files tab for the full diff.")).toBeInTheDocument();
 	});
 
+	it("words the shortened preview as information, not a warning", () => {
+		render(<TurnChangedFiles diff={diff({ truncated: true })} onReview={() => {}} />);
+		const note = screen.getByText(/^Preview shortened\./);
+		expect(note).toHaveClass("text-muted-foreground");
+		expect(note).not.toHaveClass("text-warning");
+	});
+
+	it("says nothing about a shortened preview when the diff is whole", () => {
+		for (const whole of [diff(), diff({ truncated: false })]) {
+			const { unmount } = render(<TurnChangedFiles diff={whole} onReview={() => {}} />);
+			expect(screen.getByText("2 Files Changed")).toBeInTheDocument();
+			expect(screen.queryByText(/Preview shortened/)).not.toBeInTheDocument();
+			unmount();
+		}
+		render(<TurnChangedFiles diff={diff({ truncated: false })} />);
+		expect(screen.queryByText(/Preview shortened/)).not.toBeInTheDocument();
+	});
+
 	it("expands beyond the preview with Show N more", async () => {
 		const many: TurnDiff = {
 			files: Array.from({ length: 6 }, (_, i) => ({
