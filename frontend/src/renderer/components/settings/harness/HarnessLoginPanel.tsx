@@ -628,11 +628,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 						</>}
 						{account?.named && <>
 							<label htmlFor={titleId + "-name"} className={fieldLabelClass}>{t("settings.agentAccounts.apiKeyName")}</label>
-							<Input id={titleId + "-name"} className={cn(KEY_FIELD_CLASS, "font-sans placeholder:font-sans")} value={accountName} disabled={locked} autoComplete="off" maxLength={80} placeholder={t("settings.agentAccounts.apiKeyNamePlaceholder")} onChange={(event) => setAccountName(event.target.value)} />
+							<Input id={titleId + "-name"} className={cn(KEY_FIELD_CLASS, "font-sans placeholder:font-sans")} value={accountName} disabled={locked} autoComplete="off" maxLength={80} placeholder={t("settings.agentAccounts.apiKeyNamePlaceholder")} onChange={(event) => { setAccountName(event.target.value); setError(""); }} />
 						</>}
-						{account?.named && account.colorMethod === item.id && <>
+						{/* Editing the name or color clears an error such as a name or color another account took meanwhile. */}
+							{account?.named && account.colorMethod === item.id && <>
 							<span id={titleId + "-color"} className={fieldLabelClass}>{t("settings.agentAccounts.colorLabel")}</span>
-							<AccountColorPicker value={accountColor} onChange={setAccountColor} taken={account.takenColors} disabled={locked} labelledBy={titleId + "-color"} />
+							<AccountColorPicker value={accountColor} onChange={(color) => { setAccountColor(color); setError(""); }} taken={account.takenColors} disabled={locked} labelledBy={titleId + "-color"} />
 						</>}
 						<>
 							<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{secretLabel(item.id)}</label>
