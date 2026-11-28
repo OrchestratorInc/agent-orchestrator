@@ -449,7 +449,7 @@ export interface ConversationQueryResult {
 	loadOlder: () => void;
 }
 
-type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number };
+type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number; settledThrough?: number; settledDigest?: string };
 
 async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery): Promise<WireSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
@@ -483,6 +483,9 @@ export async function fetchActivityOutput(sessionId: string, hostId: string | un
  * Rows above this sequence can still change: the newest turn with rows (an undo
  * always takes it back), every open turn, and every unsettled activity. An undone
  * or cancelled turn stays last in turns with no rows, so turns cannot name it.
+ * A tail read from here reports each of those turns. The rows it holds settled
+ * below the first one that can still change are named by digest instead
+ * (`settledConversationRows`), and come back only if one of them changed.
  */
 export function remoteConversationFloor(page: ConversationSnapshot): number {
 	const live = new Set(page.turns.filter((turn) => turn.state === "queued" || turn.state === "running").map((turn) => turn.id));
@@ -497,13 +500,82 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 }
 
 /**
+ * Just below the lowest row of the page that can still change in place: a running
+ * or pending activity, or a streaming message. With none, the newest sequence.
+ */
+export function settledConversationFloor(page: ConversationSnapshot): number {
+	let floor = page.latestSequence;
+	for (const item of page.items) {
+		const unsettled = item.kind === "activity" ? item.status === "running" || item.status === "pending" : Boolean(item.streaming);
+		if (unsettled) floor = Math.min(floor, item.sequence - 1);
+	}
+	return floor;
+}
+
+/** The rows of a page after a tail's floor that it holds settled, named to the daemon so a tail can leave them out. */
+export interface SettledConversationRows {
+	through: number;
+	digest: string;
+}
+
+/**
+ * Fingerprint of the page's rows after `after` up to `through`, as the daemon
+ * computes it for its copies: how many, and the 32-bit FNV-1a hash of
+ * "sequence:revision;" for each in sequence order. Every change to a stored row
+ * raises its revision, so equal digests mean both hold the same rows.
+ */
+export function settledRowsDigest(page: ConversationSnapshot, after: number, through: number): string {
+	let count = 0;
+	let hash = 0x811c9dc5;
+	for (const item of page.items) {
+		if (item.sequence <= after || item.sequence > through) continue;
+		count++;
+		const key = `${item.sequence}:${item.revision};`;
+		for (let index = 0; index < key.length; index++) hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193) >>> 0;
+	}
+	return `${count}-${hash.toString(16)}`;
+}
+
+/**
+ * The settled rows between a tail's floor and the lowest row that can still change.
+ * The floor stays below the newest and every open turn, so the daemon still reports
+ * each of those turns; these rows ride along only as a digest unless one changed.
+ */
+export function settledConversationRows(page: ConversationSnapshot, floor: number): SettledConversationRows | undefined {
+	const through = settledConversationFloor(page);
+	if (through <= floor || !page.items.some((item) => item.sequence > floor && item.sequence <= through)) return undefined;
+	return { through, digest: settledRowsDigest(page, floor, through) };
+}
+
+/** A tail query that names the rows held settled. Older daemons ignore the two fields and send every row. */
+function withSettledRows(query: ConversationPageQuery, settled: SettledConversationRows | undefined): ConversationPageQuery {
+	return settled ? { ...query, settledThrough: settled.through, settledDigest: settled.digest } : query;
+}
+
+/**
+ * Merges a tail read into the live page it was asked against, or answers undefined
+ * when it cannot. A daemon leaves out settled rows only when they match the ones
+ * named, so a tail that left out any others cannot be merged.
+ */
+function mergeConversationTailRead(prior: ConversationSnapshot, wire: WireSnapshot, floor: number, settled: SettledConversationRows | undefined): ConversationSnapshot | undefined {
+	if (wire.afterSequence !== floor) return undefined;
+	if (wire.settledThrough && wire.settledThrough !== settled?.through) return undefined;
+	return mergeRemoteConversationTail(prior, toSnapshot(wire), floor, wire.settledThrough ? settled : undefined);
+}
+
+/**
  * A tail holds every row that can still change, so it replaces the rows above its
  * floor. A turn that starts, settles or is taken back, a branch switch, compaction,
  * a new copy of a list kept across turns, which supersedes the older copy, or a tail
  * that did not reach its floor can change rows below it, so those cases read the
- * whole live page instead.
+ * whole live page instead. So does a tail that leaves out a turn the page holds as
+ * open or newest: it cannot say whether that turn settled or was taken back.
+ *
+ * With `settled`, the daemon left out the rows after the floor up to
+ * `settled.through` because they matched the page's digest of them. They are kept
+ * from the page, which must still hold exactly those rows.
  */
-export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number): ConversationSnapshot | undefined {
+export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number, settled?: SettledConversationRows): ConversationSnapshot | undefined {
 	if (tail.conversationId !== prior.conversationId || tail.activeBranchId !== prior.activeBranchId || tail.hasMoreBefore) return undefined;
 	if (tail.compactedAt !== prior.compactedAt || tail.nativeForkAvailableAfterSequence !== prior.nativeForkAvailableAfterSequence) return undefined;
 	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
@@ -512,9 +584,14 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 		return before?.state === turn.state && Boolean(before.rolledBack) === Boolean(turn.rolledBack);
 	});
 	if (!turnsUnchanged) return undefined;
+	const reported = new Set(tail.turns.map((turn) => turn.id));
+	const newest = prior.items.findLast((item) => item.turnId)?.turnId;
+	if (prior.turns.some((turn) => (turn.state === "queued" || turn.state === "running" || turn.id === newest) && !reported.has(turn.id))) return undefined;
 	const priorIds = new Set(prior.items.map((item) => item.id));
 	if (tail.items.some((item) => item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id))) return undefined;
-	const kept = prior.items.filter((item) => item.sequence <= floor);
+	if (settled && (settled.through <= floor || settledRowsDigest(prior, floor, settled.through) !== settled.digest)) return undefined;
+	const keptThrough = settled?.through ?? floor;
+	const kept = prior.items.filter((item) => item.sequence <= keptThrough);
 	const keptTurnIds = new Set(kept.map((item) => item.turnId));
 	return mergeConversationPages([tail, { ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) }]);
 }
@@ -529,11 +606,13 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		priorControllerState = prior?.controller.state;
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
-			const wire = await fetchConversationWire(sessionId, hostId, { afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT });
-			const tail = toSnapshot(wire);
+			const settled = settledConversationRows(prior, floor);
+			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT }, settled));
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
-			const merged = wire.afterSequence === floor && current?.pages.length ? mergeRemoteConversationTail(current.pages[0], tail, floor) : undefined;
+			// The settled rows are checked against the page as it is now, which another
+			// write may have changed during the read.
+			const merged = current?.pages.length ? mergeConversationTailRead(current.pages[0], wire, floor, settled) : undefined;
 			if (merged && current) {
 				queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
 				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
@@ -543,7 +622,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 				await rereadUncoveredUnsettledActivities(queryClient, key, sessionId, hostId, floor + 1);
 				return;
 			}
-			latest = wire.afterSequence ? await fetchConversationPage(sessionId, hostId) : tail;
+			latest = wire.afterSequence || wire.settledThrough ? await fetchConversationPage(sessionId, hostId) : toSnapshot(wire);
 		} else {
 			latest = await fetchConversationPage(sessionId, hostId);
 		}
@@ -689,11 +768,12 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 	// span pages, or an unsettled row on an older loaded page, can still change
 	// below it, so such a chat reads every page as before.
 	if (loaded.length > 1 && remoteConversationFloor(mergeConversationPages(loaded) ?? prior) < prior.oldestSequence - 1) return false;
+	const settled = settledConversationRows(prior, floor);
 	let wire: WireSnapshot;
 	try {
 		// The live page's size: the rows above its floor fit in it, and a tail that
 		// does not reach the floor is refused below.
-		wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE });
+		wire = await fetchConversationWire(sessionId, undefined, withSettledRows({ afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE }, settled));
 	} catch {
 		return false;
 	}
@@ -703,8 +783,8 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 	// marked stale during the read (it closed and an event arrived) keeps the
 	// mark: writing data would clear it, and its next open would skip the read
 	// that catches it up.
-	if (wire.afterSequence !== floor || current?.pages[0] !== prior || queryClient.getQueryState(key)?.isInvalidated) return false;
-	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
+	if (current?.pages[0] !== prior || queryClient.getQueryState(key)?.isInvalidated) return false;
+	const merged = mergeConversationTailRead(prior, wire, floor, settled);
 	if (!merged) return false;
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
 	return true;

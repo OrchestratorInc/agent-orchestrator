@@ -1,13 +1,16 @@
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -980,6 +983,11 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	settledThrough, err := optionalPositiveInt64(query.Get("settledThrough"))
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "settledThrough must be a positive integer", nil)
+		return
+	}
 	var snapshot chatsvc.Snapshot
 	if paged, ok := c.Svc.(pagedConversationService); ok {
 		snapshot, err = paged.SnapshotPage(r.Context(), session, before, after, limit)
@@ -991,6 +999,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	response := conversationSnapshotResponse(snapshot)
+	leaveOutSettledRows(&response, settledThrough, query.Get("settledDigest"))
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
@@ -1025,6 +1034,60 @@ func capActivityOutput(detail map[string]any, limit int) {
 	}
 	detail["output"] = output[:head] + outputElision + output[tail:]
 	detail["outputBytes"] = len(output)
+}
+
+// leaveOutSettledRows drops from a tail the rows its client already holds
+// settled: those after the floor up to settledThrough, when the client's digest
+// of them matches this page's. A later change to any of them, an output appended
+// to a finished command or a queued prompt edited, raises that row's revision, so
+// the digests differ and the client gets every row after the floor, as before.
+// The turns stay those of the whole tail, so every turn the client holds open or
+// newest is still reported. A floor that was not applied, or a page that did not
+// reach it, keeps every row: the client cannot merge those anyway.
+func leaveOutSettledRows(out *ConversationSnapshotResponse, through int64, digest string) {
+	if through <= out.AfterSequence || out.AfterSequence <= 0 || out.HasMoreBefore || digest == "" {
+		return
+	}
+	if settledRowsDigest(out.Messages, out.Activities, out.AfterSequence, through) != digest {
+		return
+	}
+	messages := out.Messages[:0]
+	for _, message := range out.Messages {
+		if message.Sequence > through {
+			messages = append(messages, message)
+		}
+	}
+	activities := out.Activities[:0]
+	for _, activity := range out.Activities {
+		if activity.Sequence > through {
+			activities = append(activities, activity)
+		}
+	}
+	out.Messages, out.Activities, out.SettledThrough = messages, activities, through
+}
+
+// settledRowsDigest fingerprints the rows after `after` up to `through`, as the
+// renderer does for its copies: their count, and the 32-bit FNV-1a hash of
+// "sequence:revision;" for each, in sequence order, written "count-hash".
+func settledRowsDigest(messages []ConversationMessageResponse, activities []ConversationActivityResponse, after, through int64) string {
+	type row struct{ sequence, revision int64 }
+	rows := make([]row, 0, len(messages)+len(activities))
+	for _, message := range messages {
+		if message.Sequence > after && message.Sequence <= through {
+			rows = append(rows, row{message.Sequence, message.Revision})
+		}
+	}
+	for _, activity := range activities {
+		if activity.Sequence > after && activity.Sequence <= through {
+			rows = append(rows, row{activity.Sequence, activity.Revision})
+		}
+	}
+	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.sequence, b.sequence) })
+	hash := fnv.New32a()
+	for _, entry := range rows {
+		_, _ = fmt.Fprintf(hash, "%d:%d;", entry.sequence, entry.revision)
+	}
+	return fmt.Sprintf("%d-%x", len(rows), hash.Sum32())
 }
 
 func optionalPositiveInt64(raw string) (int64, error) {
