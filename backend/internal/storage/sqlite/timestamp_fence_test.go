@@ -126,7 +126,7 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// chat_attachment_leases_commit_* fire on inserts, or on updates OF text and
 	// delivery_content_json only, so a representation-only timestamp rewrite
 	// never fires them.
-	const reviewed = "6766778fe2835b18aadb7cbb164588fbbac8553bee4536ca153044f277b8e9db"
+	const reviewed = "508a7ecfd10cd4ae8399574803e957130fe2fe751b22154249d79ef2954e019c"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

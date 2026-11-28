@@ -15,8 +15,10 @@
 --     name a file that is gone and a retry would fail on it before its receipt.
 --
 -- Text, and every other content block, keep the original matching exactly.
--- The JSON functions are only reached for a name that appears and for valid
--- JSON, so a message that names no staged file costs one instr per lease.
+-- Image uris are read from the content once, and only when it has one, then
+-- their leases are found by key: a tombstone of an unrelated file is never
+-- compared against the payload. Everything else is matched row by row as
+-- before, reclaimed rows excluded first.
 DROP TRIGGER IF EXISTS chat_attachment_leases_commit_insert;
 DROP TRIGGER IF EXISTS chat_attachment_leases_commit_update;
 DROP TRIGGER IF EXISTS chat_attachment_leases_commit_steer;
@@ -27,48 +29,57 @@ CREATE TRIGGER chat_attachment_leases_commit_insert
 AFTER INSERT ON conversation_messages
 WHEN NEW.role = 'user'
 BEGIN
-    -- Refused: a file reclamation is deleting, named anywhere (as before), or
-    -- one it claimed, named as this session's image even once it is gone.
+    -- Refused: a file reclamation is deleting, named in text or any other
+    -- content (as before), or one it claimed, sent as this session's image
+    -- even once it is gone.
     SELECT RAISE(ABORT, 'chat attachment was discarded')
     WHERE EXISTS (
         SELECT 1 FROM chat_attachment_leases
-        WHERE chat_attachment_leases.reclaiming_at_ms IS NOT NULL
-          AND ((chat_attachment_leases.reclaimed_at_ms IS NULL AND (instr(NEW.text, chat_attachment_leases.name) > 0 OR CASE
-                                                      WHEN instr(NEW.delivery_content_json, chat_attachment_leases.name) = 0 THEN 0
-                                                      WHEN NOT json_valid(NEW.delivery_content_json) THEN 1
-                                                      ELSE EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
-                                                          WHERE instr(block.value, chat_attachment_leases.name) > 0
-                                                            AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END))
-               OR (CASE
-                      WHEN instr(NEW.delivery_content_json, chat_attachment_leases.name) = 0 THEN 0
-                      WHEN NOT json_valid(NEW.delivery_content_json) THEN 0
-                      ELSE (EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
-                          WHERE block.type = 'object'
-                            AND json_extract(block.value, '$.type') = 'image'
-                            AND json_extract(block.value, '$.uri') = '.ao/attachments/' || chat_attachment_leases.name)
-                        AND chat_attachment_leases.session_id IN (
-                            SELECT session_id FROM conversations WHERE id = NEW.conversation_id
-                            UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id)) END))
-    );
-    -- Committed: a live or released file the message names.
+        WHERE reclaiming_at_ms IS NOT NULL AND reclaimed_at_ms IS NULL
+          AND (instr(NEW.text, name) > 0 OR CASE
+                  WHEN instr(NEW.delivery_content_json, name) = 0 THEN 0
+                  WHEN NOT json_valid(NEW.delivery_content_json) THEN 1
+                  ELSE EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
+                      WHERE instr(block.value, name) > 0
+                        AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END))
+       OR EXISTS (
+        SELECT 1 FROM chat_attachment_leases
+        WHERE reclaiming_at_ms IS NOT NULL
+          AND (session_id, name) IN (
+              SELECT owner.session_id, substr(json_extract(block.value, '$.uri'), 17)
+              FROM (SELECT session_id FROM conversations WHERE id = NEW.conversation_id AND session_id IS NOT NULL
+                    UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id AND current_session_id IS NOT NULL) AS owner,
+                   json_each(CASE
+                       WHEN instr(NEW.delivery_content_json, '"uri":".ao/attachments/') = 0 THEN '[]'
+                       WHEN NOT json_valid(NEW.delivery_content_json) THEN '[]'
+                       ELSE NEW.delivery_content_json END) AS block
+              WHERE block.type = 'object'
+                AND json_extract(block.value, '$.type') = 'image'
+                AND substr(json_extract(block.value, '$.uri'), 1, 16) = '.ao/attachments/'));
+    -- Committed: a live or released file the message names in text or other
+    -- content, in any session (as before)...
     DELETE FROM chat_attachment_leases
-    WHERE chat_attachment_leases.reclaiming_at_ms IS NULL
-      AND ((instr(NEW.text, chat_attachment_leases.name) > 0 OR CASE
-               WHEN instr(NEW.delivery_content_json, chat_attachment_leases.name) = 0 THEN 0
-               WHEN NOT json_valid(NEW.delivery_content_json) THEN 1
-               ELSE EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
-                   WHERE instr(block.value, chat_attachment_leases.name) > 0
-                     AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END)
-           OR (CASE
-                  WHEN instr(NEW.delivery_content_json, chat_attachment_leases.name) = 0 THEN 0
-                  WHEN NOT json_valid(NEW.delivery_content_json) THEN 0
-                  ELSE (EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
-                      WHERE block.type = 'object'
-                        AND json_extract(block.value, '$.type') = 'image'
-                        AND json_extract(block.value, '$.uri') = '.ao/attachments/' || chat_attachment_leases.name)
-                    AND chat_attachment_leases.session_id IN (
-                        SELECT session_id FROM conversations WHERE id = NEW.conversation_id
-                        UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id)) END));
+    WHERE reclaiming_at_ms IS NULL
+      AND (instr(NEW.text, name) > 0 OR CASE
+              WHEN instr(NEW.delivery_content_json, name) = 0 THEN 0
+              WHEN NOT json_valid(NEW.delivery_content_json) THEN 1
+              ELSE EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
+                  WHERE instr(block.value, name) > 0
+                    AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END);
+    -- ...or sends as this session's image, found by key.
+    DELETE FROM chat_attachment_leases
+    WHERE reclaiming_at_ms IS NULL
+      AND (session_id, name) IN (
+          SELECT owner.session_id, substr(json_extract(block.value, '$.uri'), 17)
+          FROM (SELECT session_id FROM conversations WHERE id = NEW.conversation_id AND session_id IS NOT NULL
+                UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id AND current_session_id IS NOT NULL) AS owner,
+               json_each(CASE
+                   WHEN instr(NEW.delivery_content_json, '"uri":".ao/attachments/') = 0 THEN '[]'
+                   WHEN NOT json_valid(NEW.delivery_content_json) THEN '[]'
+                   ELSE NEW.delivery_content_json END) AS block
+          WHERE block.type = 'object'
+            AND json_extract(block.value, '$.type') = 'image'
+            AND substr(json_extract(block.value, '$.uri'), 1, 16) = '.ao/attachments/');
 END;
 -- +goose StatementEnd
 
@@ -77,49 +88,59 @@ CREATE TRIGGER chat_attachment_leases_commit_update
 AFTER UPDATE OF text, delivery_content_json ON conversation_messages
 WHEN NEW.role = 'user'
 BEGIN
-    -- Refused: a file reclamation is deleting, named anywhere (as before), or
-    -- one it claimed, named as this session's image even once it is gone.
+    -- Refused: a file reclamation is deleting, named in text or any other
+    -- content (as before), or one it claimed, sent as this session's image
+    -- even once it is gone.
     SELECT RAISE(ABORT, 'chat attachment was discarded')
     WHERE EXISTS (
         SELECT 1 FROM chat_attachment_leases
-        WHERE chat_attachment_leases.reclaiming_at_ms IS NOT NULL
-          AND instr(OLD.text, chat_attachment_leases.name) = 0 AND instr(OLD.delivery_content_json, chat_attachment_leases.name) = 0
-          AND ((chat_attachment_leases.reclaimed_at_ms IS NULL AND (instr(NEW.text, chat_attachment_leases.name) > 0 OR CASE
-                                                      WHEN instr(NEW.delivery_content_json, chat_attachment_leases.name) = 0 THEN 0
-                                                      WHEN NOT json_valid(NEW.delivery_content_json) THEN 1
-                                                      ELSE EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
-                                                          WHERE instr(block.value, chat_attachment_leases.name) > 0
-                                                            AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END))
-               OR (CASE
-                      WHEN instr(NEW.delivery_content_json, chat_attachment_leases.name) = 0 THEN 0
-                      WHEN NOT json_valid(NEW.delivery_content_json) THEN 0
-                      ELSE (EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
-                          WHERE block.type = 'object'
-                            AND json_extract(block.value, '$.type') = 'image'
-                            AND json_extract(block.value, '$.uri') = '.ao/attachments/' || chat_attachment_leases.name)
-                        AND chat_attachment_leases.session_id IN (
-                            SELECT session_id FROM conversations WHERE id = NEW.conversation_id
-                            UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id)) END))
-    );
-    -- Committed: a live or released file the message names.
+        WHERE reclaiming_at_ms IS NOT NULL AND reclaimed_at_ms IS NULL
+          AND instr(OLD.text, name) = 0 AND instr(OLD.delivery_content_json, name) = 0
+          AND (instr(NEW.text, name) > 0 OR CASE
+                  WHEN instr(NEW.delivery_content_json, name) = 0 THEN 0
+                  WHEN NOT json_valid(NEW.delivery_content_json) THEN 1
+                  ELSE EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
+                      WHERE instr(block.value, name) > 0
+                        AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END))
+       OR EXISTS (
+        SELECT 1 FROM chat_attachment_leases
+        WHERE reclaiming_at_ms IS NOT NULL
+          AND instr(OLD.text, name) = 0 AND instr(OLD.delivery_content_json, name) = 0
+          AND (session_id, name) IN (
+              SELECT owner.session_id, substr(json_extract(block.value, '$.uri'), 17)
+              FROM (SELECT session_id FROM conversations WHERE id = NEW.conversation_id AND session_id IS NOT NULL
+                    UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id AND current_session_id IS NOT NULL) AS owner,
+                   json_each(CASE
+                       WHEN instr(NEW.delivery_content_json, '"uri":".ao/attachments/') = 0 THEN '[]'
+                       WHEN NOT json_valid(NEW.delivery_content_json) THEN '[]'
+                       ELSE NEW.delivery_content_json END) AS block
+              WHERE block.type = 'object'
+                AND json_extract(block.value, '$.type') = 'image'
+                AND substr(json_extract(block.value, '$.uri'), 1, 16) = '.ao/attachments/'));
+    -- Committed: a live or released file the message names in text or other
+    -- content, in any session (as before)...
     DELETE FROM chat_attachment_leases
-    WHERE chat_attachment_leases.reclaiming_at_ms IS NULL
-      AND ((instr(NEW.text, chat_attachment_leases.name) > 0 OR CASE
-               WHEN instr(NEW.delivery_content_json, chat_attachment_leases.name) = 0 THEN 0
-               WHEN NOT json_valid(NEW.delivery_content_json) THEN 1
-               ELSE EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
-                   WHERE instr(block.value, chat_attachment_leases.name) > 0
-                     AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END)
-           OR (CASE
-                  WHEN instr(NEW.delivery_content_json, chat_attachment_leases.name) = 0 THEN 0
-                  WHEN NOT json_valid(NEW.delivery_content_json) THEN 0
-                  ELSE (EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
-                      WHERE block.type = 'object'
-                        AND json_extract(block.value, '$.type') = 'image'
-                        AND json_extract(block.value, '$.uri') = '.ao/attachments/' || chat_attachment_leases.name)
-                    AND chat_attachment_leases.session_id IN (
-                        SELECT session_id FROM conversations WHERE id = NEW.conversation_id
-                        UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id)) END));
+    WHERE reclaiming_at_ms IS NULL
+      AND (instr(NEW.text, name) > 0 OR CASE
+              WHEN instr(NEW.delivery_content_json, name) = 0 THEN 0
+              WHEN NOT json_valid(NEW.delivery_content_json) THEN 1
+              ELSE EXISTS (SELECT 1 FROM json_each(NEW.delivery_content_json) AS block
+                  WHERE instr(block.value, name) > 0
+                    AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END);
+    -- ...or sends as this session's image, found by key.
+    DELETE FROM chat_attachment_leases
+    WHERE reclaiming_at_ms IS NULL
+      AND (session_id, name) IN (
+          SELECT owner.session_id, substr(json_extract(block.value, '$.uri'), 17)
+          FROM (SELECT session_id FROM conversations WHERE id = NEW.conversation_id AND session_id IS NOT NULL
+                UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id AND current_session_id IS NOT NULL) AS owner,
+               json_each(CASE
+                   WHEN instr(NEW.delivery_content_json, '"uri":".ao/attachments/') = 0 THEN '[]'
+                   WHEN NOT json_valid(NEW.delivery_content_json) THEN '[]'
+                   ELSE NEW.delivery_content_json END) AS block
+          WHERE block.type = 'object'
+            AND json_extract(block.value, '$.type') = 'image'
+            AND substr(json_extract(block.value, '$.uri'), 1, 16) = '.ao/attachments/');
 END;
 -- +goose StatementEnd
 
@@ -127,58 +148,67 @@ END;
 CREATE TRIGGER chat_attachment_leases_commit_steer
 AFTER INSERT ON conversation_steer_deliveries
 BEGIN
-    -- Refused: a file reclamation is deleting, named anywhere (as before), or
-    -- one it claimed, named as this session's image even once it is gone.
+    -- Refused: a file reclamation is deleting, named in text or any other
+    -- content (as before), or one it claimed, sent as this session's image
+    -- even once it is gone.
     SELECT RAISE(ABORT, 'chat attachment was discarded')
     WHERE EXISTS (
         SELECT 1 FROM chat_attachment_leases
-        WHERE chat_attachment_leases.reclaiming_at_ms IS NOT NULL
-          AND ((chat_attachment_leases.reclaimed_at_ms IS NULL AND (CASE
-                                                      WHEN instr(NEW.request_json, chat_attachment_leases.name) = 0 THEN 0
-                                                      WHEN NOT json_valid(NEW.request_json) THEN 1
-                                                      WHEN json_type(NEW.request_json) IS NOT 'object' THEN 1
-                                                      WHEN instr(json_remove(NEW.request_json, '$.content'), chat_attachment_leases.name) > 0 THEN 1
-                                                      WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN instr(json_extract(NEW.request_json, '$.content'), chat_attachment_leases.name) > 0
-                                                      ELSE EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
-                                                          WHERE instr(block.value, chat_attachment_leases.name) > 0
-                                                            AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END))
-               OR (CASE
-                      WHEN instr(NEW.request_json, chat_attachment_leases.name) = 0 THEN 0
-                      WHEN NOT json_valid(NEW.request_json) THEN 0
-                      WHEN json_type(NEW.request_json) IS NOT 'object' THEN 0
-                      WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN 0
-                      ELSE (EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
-                          WHERE block.type = 'object'
-                            AND json_extract(block.value, '$.type') = 'image'
-                            AND json_extract(block.value, '$.uri') = '.ao/attachments/' || chat_attachment_leases.name)
-                        AND chat_attachment_leases.session_id IN (
-                            SELECT session_id FROM conversations WHERE id = NEW.conversation_id
-                            UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id)) END))
-    );
-    -- Committed: a live or released file the message names.
+        WHERE reclaiming_at_ms IS NOT NULL AND reclaimed_at_ms IS NULL
+          AND (CASE
+                  WHEN instr(NEW.request_json, name) = 0 THEN 0
+                  WHEN NOT json_valid(NEW.request_json) THEN 1
+                  WHEN json_type(NEW.request_json) IS NOT 'object' THEN 1
+                  WHEN instr(json_remove(NEW.request_json, '$.content'), name) > 0 THEN 1
+                  WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN instr(json_extract(NEW.request_json, '$.content'), name) > 0
+                  ELSE EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
+                      WHERE instr(block.value, name) > 0
+                        AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END))
+       OR EXISTS (
+        SELECT 1 FROM chat_attachment_leases
+        WHERE reclaiming_at_ms IS NOT NULL
+          AND (session_id, name) IN (
+              SELECT owner.session_id, substr(json_extract(block.value, '$.uri'), 17)
+              FROM (SELECT session_id FROM conversations WHERE id = NEW.conversation_id AND session_id IS NOT NULL
+                    UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id AND current_session_id IS NOT NULL) AS owner,
+                   json_each(CASE
+                       WHEN instr(NEW.request_json, '"uri":".ao/attachments/') = 0 THEN '[]'
+                       WHEN NOT json_valid(NEW.request_json) THEN '[]'
+                       WHEN json_type(NEW.request_json) IS NOT 'object' THEN '[]'
+                       WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN '[]'
+                       ELSE json_extract(NEW.request_json, '$.content') END) AS block
+              WHERE block.type = 'object'
+                AND json_extract(block.value, '$.type') = 'image'
+                AND substr(json_extract(block.value, '$.uri'), 1, 16) = '.ao/attachments/'));
+    -- Committed: a live or released file the message names in text or other
+    -- content, in any session (as before)...
     DELETE FROM chat_attachment_leases
-    WHERE chat_attachment_leases.reclaiming_at_ms IS NULL
-      AND ((CASE
-               WHEN instr(NEW.request_json, chat_attachment_leases.name) = 0 THEN 0
-               WHEN NOT json_valid(NEW.request_json) THEN 1
-               WHEN json_type(NEW.request_json) IS NOT 'object' THEN 1
-               WHEN instr(json_remove(NEW.request_json, '$.content'), chat_attachment_leases.name) > 0 THEN 1
-               WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN instr(json_extract(NEW.request_json, '$.content'), chat_attachment_leases.name) > 0
-               ELSE EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
-                   WHERE instr(block.value, chat_attachment_leases.name) > 0
-                     AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END)
-           OR (CASE
-                  WHEN instr(NEW.request_json, chat_attachment_leases.name) = 0 THEN 0
-                  WHEN NOT json_valid(NEW.request_json) THEN 0
-                  WHEN json_type(NEW.request_json) IS NOT 'object' THEN 0
-                  WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN 0
-                  ELSE (EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
-                      WHERE block.type = 'object'
-                        AND json_extract(block.value, '$.type') = 'image'
-                        AND json_extract(block.value, '$.uri') = '.ao/attachments/' || chat_attachment_leases.name)
-                    AND chat_attachment_leases.session_id IN (
-                        SELECT session_id FROM conversations WHERE id = NEW.conversation_id
-                        UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id)) END));
+    WHERE reclaiming_at_ms IS NULL
+      AND (CASE
+              WHEN instr(NEW.request_json, name) = 0 THEN 0
+              WHEN NOT json_valid(NEW.request_json) THEN 1
+              WHEN json_type(NEW.request_json) IS NOT 'object' THEN 1
+              WHEN instr(json_remove(NEW.request_json, '$.content'), name) > 0 THEN 1
+              WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN instr(json_extract(NEW.request_json, '$.content'), name) > 0
+              ELSE EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
+                  WHERE instr(block.value, name) > 0
+                    AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END);
+    -- ...or sends as this session's image, found by key.
+    DELETE FROM chat_attachment_leases
+    WHERE reclaiming_at_ms IS NULL
+      AND (session_id, name) IN (
+          SELECT owner.session_id, substr(json_extract(block.value, '$.uri'), 17)
+          FROM (SELECT session_id FROM conversations WHERE id = NEW.conversation_id AND session_id IS NOT NULL
+                UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id AND current_session_id IS NOT NULL) AS owner,
+               json_each(CASE
+                   WHEN instr(NEW.request_json, '"uri":".ao/attachments/') = 0 THEN '[]'
+                   WHEN NOT json_valid(NEW.request_json) THEN '[]'
+                   WHEN json_type(NEW.request_json) IS NOT 'object' THEN '[]'
+                   WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN '[]'
+                   ELSE json_extract(NEW.request_json, '$.content') END) AS block
+          WHERE block.type = 'object'
+            AND json_extract(block.value, '$.type') = 'image'
+            AND substr(json_extract(block.value, '$.uri'), 1, 16) = '.ao/attachments/');
 END;
 -- +goose StatementEnd
 
@@ -186,58 +216,67 @@ END;
 CREATE TRIGGER chat_attachment_leases_commit_edit
 AFTER INSERT ON conversation_edit_deliveries
 BEGIN
-    -- Refused: a file reclamation is deleting, named anywhere (as before), or
-    -- one it claimed, named as this session's image even once it is gone.
+    -- Refused: a file reclamation is deleting, named in text or any other
+    -- content (as before), or one it claimed, sent as this session's image
+    -- even once it is gone.
     SELECT RAISE(ABORT, 'chat attachment was discarded')
     WHERE EXISTS (
         SELECT 1 FROM chat_attachment_leases
-        WHERE chat_attachment_leases.reclaiming_at_ms IS NOT NULL
-          AND ((chat_attachment_leases.reclaimed_at_ms IS NULL AND (CASE
-                                                      WHEN instr(NEW.request_json, chat_attachment_leases.name) = 0 THEN 0
-                                                      WHEN NOT json_valid(NEW.request_json) THEN 1
-                                                      WHEN json_type(NEW.request_json) IS NOT 'object' THEN 1
-                                                      WHEN instr(json_remove(NEW.request_json, '$.content'), chat_attachment_leases.name) > 0 THEN 1
-                                                      WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN instr(json_extract(NEW.request_json, '$.content'), chat_attachment_leases.name) > 0
-                                                      ELSE EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
-                                                          WHERE instr(block.value, chat_attachment_leases.name) > 0
-                                                            AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END))
-               OR (CASE
-                      WHEN instr(NEW.request_json, chat_attachment_leases.name) = 0 THEN 0
-                      WHEN NOT json_valid(NEW.request_json) THEN 0
-                      WHEN json_type(NEW.request_json) IS NOT 'object' THEN 0
-                      WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN 0
-                      ELSE (EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
-                          WHERE block.type = 'object'
-                            AND json_extract(block.value, '$.type') = 'image'
-                            AND json_extract(block.value, '$.uri') = '.ao/attachments/' || chat_attachment_leases.name)
-                        AND chat_attachment_leases.session_id IN (
-                            SELECT session_id FROM conversations WHERE id = NEW.conversation_id
-                            UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id)) END))
-    );
-    -- Committed: a live or released file the message names.
+        WHERE reclaiming_at_ms IS NOT NULL AND reclaimed_at_ms IS NULL
+          AND (CASE
+                  WHEN instr(NEW.request_json, name) = 0 THEN 0
+                  WHEN NOT json_valid(NEW.request_json) THEN 1
+                  WHEN json_type(NEW.request_json) IS NOT 'object' THEN 1
+                  WHEN instr(json_remove(NEW.request_json, '$.content'), name) > 0 THEN 1
+                  WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN instr(json_extract(NEW.request_json, '$.content'), name) > 0
+                  ELSE EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
+                      WHERE instr(block.value, name) > 0
+                        AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END))
+       OR EXISTS (
+        SELECT 1 FROM chat_attachment_leases
+        WHERE reclaiming_at_ms IS NOT NULL
+          AND (session_id, name) IN (
+              SELECT owner.session_id, substr(json_extract(block.value, '$.uri'), 17)
+              FROM (SELECT session_id FROM conversations WHERE id = NEW.conversation_id AND session_id IS NOT NULL
+                    UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id AND current_session_id IS NOT NULL) AS owner,
+                   json_each(CASE
+                       WHEN instr(NEW.request_json, '"uri":".ao/attachments/') = 0 THEN '[]'
+                       WHEN NOT json_valid(NEW.request_json) THEN '[]'
+                       WHEN json_type(NEW.request_json) IS NOT 'object' THEN '[]'
+                       WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN '[]'
+                       ELSE json_extract(NEW.request_json, '$.content') END) AS block
+              WHERE block.type = 'object'
+                AND json_extract(block.value, '$.type') = 'image'
+                AND substr(json_extract(block.value, '$.uri'), 1, 16) = '.ao/attachments/'));
+    -- Committed: a live or released file the message names in text or other
+    -- content, in any session (as before)...
     DELETE FROM chat_attachment_leases
-    WHERE chat_attachment_leases.reclaiming_at_ms IS NULL
-      AND ((CASE
-               WHEN instr(NEW.request_json, chat_attachment_leases.name) = 0 THEN 0
-               WHEN NOT json_valid(NEW.request_json) THEN 1
-               WHEN json_type(NEW.request_json) IS NOT 'object' THEN 1
-               WHEN instr(json_remove(NEW.request_json, '$.content'), chat_attachment_leases.name) > 0 THEN 1
-               WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN instr(json_extract(NEW.request_json, '$.content'), chat_attachment_leases.name) > 0
-               ELSE EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
-                   WHERE instr(block.value, chat_attachment_leases.name) > 0
-                     AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END)
-           OR (CASE
-                  WHEN instr(NEW.request_json, chat_attachment_leases.name) = 0 THEN 0
-                  WHEN NOT json_valid(NEW.request_json) THEN 0
-                  WHEN json_type(NEW.request_json) IS NOT 'object' THEN 0
-                  WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN 0
-                  ELSE (EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
-                      WHERE block.type = 'object'
-                        AND json_extract(block.value, '$.type') = 'image'
-                        AND json_extract(block.value, '$.uri') = '.ao/attachments/' || chat_attachment_leases.name)
-                    AND chat_attachment_leases.session_id IN (
-                        SELECT session_id FROM conversations WHERE id = NEW.conversation_id
-                        UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id)) END));
+    WHERE reclaiming_at_ms IS NULL
+      AND (CASE
+              WHEN instr(NEW.request_json, name) = 0 THEN 0
+              WHEN NOT json_valid(NEW.request_json) THEN 1
+              WHEN json_type(NEW.request_json) IS NOT 'object' THEN 1
+              WHEN instr(json_remove(NEW.request_json, '$.content'), name) > 0 THEN 1
+              WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN instr(json_extract(NEW.request_json, '$.content'), name) > 0
+              ELSE EXISTS (SELECT 1 FROM json_each(NEW.request_json, '$.content') AS block
+                  WHERE instr(block.value, name) > 0
+                    AND (block.type IS NOT 'object' OR json_extract(block.value, '$.type') IS NOT 'image')) END);
+    -- ...or sends as this session's image, found by key.
+    DELETE FROM chat_attachment_leases
+    WHERE reclaiming_at_ms IS NULL
+      AND (session_id, name) IN (
+          SELECT owner.session_id, substr(json_extract(block.value, '$.uri'), 17)
+          FROM (SELECT session_id FROM conversations WHERE id = NEW.conversation_id AND session_id IS NOT NULL
+                UNION SELECT current_session_id FROM conversations WHERE id = NEW.conversation_id AND current_session_id IS NOT NULL) AS owner,
+               json_each(CASE
+                   WHEN instr(NEW.request_json, '"uri":".ao/attachments/') = 0 THEN '[]'
+                   WHEN NOT json_valid(NEW.request_json) THEN '[]'
+                   WHEN json_type(NEW.request_json) IS NOT 'object' THEN '[]'
+                   WHEN json_type(NEW.request_json, '$.content') IS NOT 'array' THEN '[]'
+                   ELSE json_extract(NEW.request_json, '$.content') END) AS block
+          WHERE block.type = 'object'
+            AND json_extract(block.value, '$.type') = 'image'
+            AND substr(json_extract(block.value, '$.uri'), 1, 16) = '.ao/attachments/');
 END;
 -- +goose StatementEnd
 
