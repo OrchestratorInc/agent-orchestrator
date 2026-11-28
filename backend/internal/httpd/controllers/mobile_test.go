@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1312,5 +1313,71 @@ func TestRevokingADeviceWithoutAnAccountTokenDropsNoSharedConnections(t *testing
 	}
 	if len(lan.disconnected) != 1 || lan.disconnected[0] != device.TokenHash {
 		t.Fatalf("dropped %v, want only the device's own credential", lan.disconnected)
+	}
+}
+
+// A device that was removed while its request was in flight must not walk
+// away with a live account token the removal can no longer revoke.
+func TestRemovedDeviceCannotBeIssuedTheAccountToken(t *testing.T) {
+	bridge, lan, path := newRevokeBridge(t)
+	device, _, err := bridge.Devices.Issue("phone", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bridge.RevokeDevice(device.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.IssueAccountTokenForDevice(device.ID, "user-a"); err == nil {
+		t.Fatal("a removed device was issued the account token")
+	}
+	state, err := mobilebridge.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.AccountToken != "" || state.AccountTokenHash != "" || lan.accountHash != "" {
+		t.Fatalf("a token was minted for a removed device: %+v", state)
+	}
+}
+
+// If rotating the account token fails, the device must stay on record so a
+// retry of the same revoke still finds its claim.
+func TestFailedRotationLeavesTheDeviceSoARetryCompletes(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the process cannot write to")
+	}
+	bridge, lan, path := newRevokeBridge(t)
+	device, _, err := bridge.Devices.Issue("phone", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := bridge.IssueAccountTokenForDevice(device.ID, "user-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	if _, _, err := bridge.RevokeDevice(device.ID); err == nil {
+		t.Fatal("revoke reported success while the account token could not be rotated")
+	}
+	if len(bridge.Devices.List()) != 1 {
+		t.Fatal("the device record was dropped before the token was rotated")
+	}
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := bridge.RevokeDevice(device.ID); err != nil || !found {
+		t.Fatalf("retry = found %v, err %v", found, err)
+	}
+	state, err := mobilebridge.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.AccountToken != "" || lan.accountHash != "" {
+		t.Fatalf("the retry left the account token %q valid", issued.Token[:8])
 	}
 }

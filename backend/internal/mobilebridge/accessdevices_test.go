@@ -224,3 +224,26 @@ func TestPairingCodesAreSingleUseAndExpire(t *testing.T) {
 		t.Fatal("Clear left a code")
 	}
 }
+
+func TestRecordAccountClaimRefusesAMissingDevice(t *testing.T) {
+	devices, err := LoadAccessDevices(filepath.Join(t.TempDir(), "mobile", "access-devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, _, err := devices.Issue("phone", "ios", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := devices.RecordAccountClaim(device.ID, "hash-1"); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if err := devices.RecordAccountClaim(device.ID, "hash-1"); err != nil {
+		t.Fatalf("the same claim again must stay a no-op: %v", err)
+	}
+	if _, _, err := devices.Revoke(device.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := devices.RecordAccountClaim(device.ID, "hash-2"); !errors.Is(err, ErrDeviceNotFound) {
+		t.Fatalf("claim for a removed device = %v, want ErrDeviceNotFound", err)
+	}
+}

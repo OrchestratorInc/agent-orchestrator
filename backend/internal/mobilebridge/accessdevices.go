@@ -49,6 +49,9 @@ const touchInterval = 5 * time.Minute
 // ErrTooManyDevices is returned by Issue when the registry is full.
 var ErrTooManyDevices = errors.New("too many paired devices; revoke one first")
 
+// ErrDeviceNotFound is returned when an operation names a device that is not on record.
+var ErrDeviceNotFound = errors.New("device not found")
+
 type accessDevicesFile struct {
 	Devices        []AccessDevice       `json:"devices"`
 	SharedLastUsed map[string]time.Time `json:"sharedLastUsed,omitempty"`
@@ -217,7 +220,10 @@ func (r *AccessDevices) RecordAccountClaim(id, hash string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	device, ok := r.devices[id]
-	if !ok || device.AccountTokenHash == hash {
+	if !ok {
+		return ErrDeviceNotFound
+	}
+	if device.AccountTokenHash == hash {
 		return nil
 	}
 	previous := device.AccountTokenHash

@@ -1109,6 +1109,11 @@ func (b *BridgeService) issueAccountToken(password, deviceID, accountID string) 
 		return RemoteHostAccountTokenResponse{}, err
 	}
 	token := hex.EncodeToString(secret)
+	// Record the claim first: a device that was just removed gets no token, and
+	// a claim on a token that never becomes current is stale and harmless.
+	if err := b.recordAccountClaim(deviceID, token); err != nil {
+		return RemoteHostAccountTokenResponse{}, err
+	}
 	state.AccountTokenHash = mobilebridge.HashPassword(token)
 	state.AccountToken = token
 	state.AccountTokenOwner = accountID
@@ -1116,9 +1121,6 @@ func (b *BridgeService) issueAccountToken(password, deviceID, accountID string) 
 		return RemoteHostAccountTokenResponse{}, err
 	}
 	setter.SetAccountTokenHash(state.AccountTokenHash)
-	if err := b.recordAccountClaim(deviceID, token); err != nil {
-		return RemoteHostAccountTokenResponse{}, err
-	}
 	// The connector asks AO Cloud now, so a machine another account took
 	// leaves the old account's tunnel. The device that asked lists the new
 	// token only after this returns; until then the connector reads AO
@@ -1248,19 +1250,26 @@ func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, e
 	if b.Devices == nil {
 		return "", false, nil
 	}
+	// Hold the lock that token issuance holds, so a claim cannot slip in between
+	// the lookup and the removal.
+	b.transitionMu.Lock()
+	defer b.transitionMu.Unlock()
+	// A device that fetched the shared account token still holds it after its
+	// own credential is gone, so the token goes first. If that fails, the device
+	// stays on record and a retry of the same revoke finds the claim again.
+	for _, d := range b.Devices.List() {
+		if d.ID == id && d.AccountTokenHash != "" {
+			if err := b.unlinkAccountLocked(d.AccountTokenHash); err != nil {
+				return "", true, err
+			}
+		}
+	}
 	device, found, err := b.Devices.Revoke(id)
 	if err != nil || !found {
 		return "", found, err
 	}
 	if lan, ok := b.LAN.(interface{ DisconnectCredential(string) }); ok {
 		lan.DisconnectCredential(device.TokenHash)
-	}
-	// A device that fetched the shared account token still holds it after its
-	// own credential is gone, so the token goes with it.
-	if device.AccountTokenHash != "" {
-		if err := b.unlinkAccount(device.AccountTokenHash); err != nil {
-			return device.InstallID, true, err
-		}
 	}
 	return device.InstallID, true, nil
 }
@@ -1274,6 +1283,11 @@ func (b *BridgeService) UnlinkAccount() error { return b.unlinkAccount("") }
 func (b *BridgeService) unlinkAccount(onlyHash string) error {
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
+	return b.unlinkAccountLocked(onlyHash)
+}
+
+// unlinkAccountLocked is unlinkAccount for a caller that holds transitionMu.
+func (b *BridgeService) unlinkAccountLocked(onlyHash string) error {
 	st, err := mobilebridge.Load(b.ConfigPath)
 	if err != nil {
 		return err
