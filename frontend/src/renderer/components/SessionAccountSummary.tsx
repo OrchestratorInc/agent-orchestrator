@@ -37,9 +37,15 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	const moving = interfaceTransitionIsActive(accountMove);
 	const settledPhase = accountMove && !moving ? accountMove.phase : undefined;
 
+	// The move whose settled binding has been read again. Kept by id rather than by comparing the move's
+	// time with the read's: the move's time is the daemon's clock, and a remote host's can run ahead.
+	const [readMoveId, setReadMoveId] = useState<string>();
 	// The binding commits at the end of the move; reread it once the move settles.
 	useEffect(() => {
-		if (settledPhase) void actions.refreshSession(session.id);
+		if (!settledPhase || !accountMove) return;
+		const moveId = accountMove.id;
+		// A failed reread still ends the wait, so the chip never stays on the target for good.
+		void Promise.resolve(actions.refreshSession(session.id)).finally(() => setReadMoveId(moveId));
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [settledPhase, accountMove?.id, session.id]);
 
@@ -48,7 +54,7 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	// left the composer's chip on the old account until something else reread it. A failed move falls
 	// back to the binding.
 	const savedId = provider ? current.data?.[provider] : undefined;
-	const completedMoveUnread = settledPhase === "completed" && Date.parse(accountMove?.updatedAt ?? "") > current.dataUpdatedAt;
+	const completedMoveUnread = settledPhase === "completed" && readMoveId !== accountMove?.id;
 	const currentId = (moving || completedMoveUnread) && accountMove?.targetAccountId ? accountMove.targetAccountId : savedId;
 	const providerAccounts = useMemo(() => provider ? (accounts.data ?? []).filter((account) => account.provider === provider) : [], [accounts.data, provider]);
 	const options = useMemo(() => oneRowPerLogin(providerAccounts, currentId), [currentId, providerAccounts]);

@@ -174,3 +174,32 @@ it("finds an account by its name when typing on the picker, past the badge lette
 	queryClient.clear();
 	await new Promise((resolve) => setTimeout(resolve, 0));
 });
+
+it("follows the binding once it is read again after a move, whatever the host's clock says", async () => {
+	// The move's time is the daemon's clock; a remote host's can run ahead of this machine's.
+	const ahead = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "acct-a", provider: "claude", email: "a@example.com", signedIn: true },
+			{ id: "acct-b", provider: "claude", email: "b@example.com", signedIn: true },
+		] }
+		// The session was moved to acct-b, then back to acct-a some other way.
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-a" }
+		: path === "/api/v1/sessions/{sessionId}/interface-transition" ? { supported: true, targetMode: "chat", transition: {
+			id: "move-1", sessionId: "s-clock", phase: "completed", sourceAccountId: "acct-a", targetAccountId: "acct-b", updatedAt: ahead,
+		} }
+		: {} }));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { result, unmount } = renderHook(() => useSessionAccountSwitch(session("s-clock")), {
+		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+	});
+
+	await waitFor(() => expect(getMock.mock.calls.filter(([path, options]) =>
+		path === "/api/v1/agents/accounts/sessions/{sessionId}" && sessionIdOf(options) === "s-clock").length).toBeGreaterThanOrEqual(2));
+	await waitFor(() => expect(result.current.choice?.value).toBe("acct-a"));
+
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	unmount();
+	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
