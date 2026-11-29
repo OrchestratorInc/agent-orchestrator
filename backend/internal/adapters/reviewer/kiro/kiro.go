@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
@@ -20,11 +21,14 @@ const reviewerAgentName = "ao-reviewer"
 // Reviewer is Kiro's AO code-review adapter.
 type Reviewer struct {
 	resolveBinary func(context.Context) (string, error)
+	// startsV3 reports whether the binary starts Kiro's V3 engine by default.
+	// Nil means it does not.
+	startsV3 func(ctx context.Context, binary string) bool
 }
 
 // New builds the Kiro reviewer adapter.
 func New() *Reviewer {
-	return &Reviewer{resolveBinary: workeragent.ResolveKiroBinary}
+	return &Reviewer{resolveBinary: workeragent.ResolveKiroBinary, startsV3: workeragent.StartsV3Engine}
 }
 
 // Harness identifies Kiro in the reviewer registry.
@@ -50,15 +54,25 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	argv := []string{binary, "chat"}
+	if r.startsV3 != nil && r.startsV3(ctx, binary) {
+		// The review sandbox is a set of anchored regexes in toolsSettings,
+		// which only Kiro V2 enforces. V3 ignores toolsSettings, rewrites the
+		// file into shell rules whose globs are looser than the regexes, and
+		// stops at "Trust this workspace?" in AO's reviewer directory. So the
+		// reviewer stays on V2 until it has a V3 sandbox of its own.
+		argv = append(argv, "--v2")
+	}
+	argv = append(argv, "--agent", reviewerAgentName)
 	if inv.TaskPromptRoot == "" {
-		return ports.ReviewCommandSpec{Argv: []string{binary, "chat", "--agent", reviewerAgentName}}, nil
+		return ports.ReviewCommandSpec{Argv: argv}, nil
 	}
 	reviewerDir := filepath.Join(inv.TaskPromptRoot, "kiro")
 	if err := writeReviewerAgent(reviewerDir, inv); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
 	return ports.ReviewCommandSpec{
-		Argv:             []string{binary, "chat", "--agent", reviewerAgentName},
+		Argv:             argv,
 		InitialMessage:   inv.Prompt,
 		WorkingDirectory: reviewerDir,
 	}, nil
@@ -107,10 +121,19 @@ Kiro security and reporting rules:
 		return fmt.Errorf("write Kiro reviewer system prompt: %w", err)
 	}
 
+	agentPath := filepath.Join(reviewerDir, ".kiro", "agents", reviewerAgentName+".json")
+	// Current Kiro CLIs refuse an absolute file:// prompt and one that leaves
+	// the directory Kiro runs in, and then refuse the whole agent. The prompt
+	// sits in reviewerDir, two directories above the agent file, so a relative
+	// reference stays inside it.
+	prompt, err := relativePromptReference(agentPath, kiroSystemPath)
+	if err != nil {
+		return err
+	}
 	config := map[string]any{
 		"name":           reviewerAgentName,
 		"description":    "Orchestrator read-only code reviewer",
-		"prompt":         "file://" + filepath.ToSlash(kiroSystemPath),
+		"prompt":         prompt,
 		"mcpServers":     map[string]any{},
 		"includeMcpJson": false,
 		"resources":      []any{},
@@ -129,11 +152,24 @@ Kiro security and reporting rules:
 	if err != nil {
 		return fmt.Errorf("encode Kiro reviewer agent: %w", err)
 	}
-	agentPath := filepath.Join(reviewerDir, ".kiro", "agents", reviewerAgentName+".json")
 	if err := hookutil.AtomicWriteFile(agentPath, append(data, '\n'), 0o600); err != nil {
 		return fmt.Errorf("write Kiro reviewer agent: %w", err)
 	}
 	return nil
+}
+
+// relativePromptReference returns a file:// URI for promptFile relative to
+// the agent file's directory, which is what Kiro resolves it against.
+func relativePromptReference(agentPath, promptFile string) (string, error) {
+	rel, err := filepath.Rel(filepath.Dir(agentPath), promptFile)
+	if err != nil {
+		return "", fmt.Errorf("kiro reviewer prompt path: %w", err)
+	}
+	rel = filepath.ToSlash(rel)
+	if rel != ".." && !strings.HasPrefix(rel, "../") {
+		rel = "./" + rel
+	}
+	return "file://" + rel, nil
 }
 
 func shellAllowedCommands(inv ports.ReviewInvocation) []string {

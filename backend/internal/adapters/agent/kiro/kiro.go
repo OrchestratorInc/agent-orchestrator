@@ -37,7 +37,19 @@ type Plugin struct {
 	agentbase.Base
 	binaryMu       sync.Mutex
 	resolvedBinary string
+	// detectEngine reports the chat engine the binary starts. Nil uses
+	// detectKiroEngine; tests replace it to avoid running a real CLI.
+	detectEngine func(ctx context.Context, binary string) kiroEngineInfo
+
+	engineMu       sync.Mutex
+	engineBinary   string
+	engineInfo     kiroEngineInfo
+	engineProbedAt time.Time
 }
+
+// kiroEngineCacheTTL lets one launch's agent-file write and command build
+// share a probe, while a changed chat.agentEngine applies to the next launch.
+const kiroEngineCacheTTL = 30 * time.Second
 
 // New returns a ready-to-register Kiro adapter.
 func New() *Plugin {
@@ -81,7 +93,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 }
 
 // GetLaunchCommand builds the argv to start a new Kiro session:
-// `kiro-cli chat [--agent ao] --agent ao [trust flags] [-- <prompt>]`.
+// `kiro-cli chat [--v3 [--trust-workspace]] --agent ao [V2 trust flags] [-- <prompt>]`.
 //
 // The prompt is passed as a positional argument after `--` so a leading "-" is
 // not read as a flag for non-worker launches. Worker prompts are sent after
@@ -97,8 +109,10 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 
 	cmd = []string{binary, "chat"}
+	engine := p.engine(ctx, binary)
+	appendEngineFlags(&cmd, engine)
 	cmd = append(cmd, "--agent", kiroAgentName)
-	appendApprovalFlags(&cmd, cfg.Permissions)
+	appendApprovalFlags(&cmd, engine, cfg.Permissions)
 
 	prompt := cfg.Prompt
 	if prompt != "" && cfg.Kind == domain.KindOrchestrator {
@@ -129,7 +143,10 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, cfg ports.Launch
 }
 
 // PromptReadinessHints waits for Kiro's interactive prompt before AO injects
-// the worker's first task.
+// the worker's first task. Kiro V3's startup confirmations hold delivery, so a
+// task is never typed into one: AO launches V3 without --trust-all-tools and
+// with --trust-workspace, but a user setting or an older CLI can still show
+// them.
 func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (ports.PromptReadinessHints, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.PromptReadinessHints{}, err
@@ -140,11 +157,15 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 		PollInterval: 200 * time.Millisecond,
 		Timeout:      8 * time.Second,
 		Lines:        80,
+		BlockingPatterns: []string{
+			"Kiro is running in trust all tools mode",
+			"Trust this workspace?",
+		},
 	}, nil
 }
 
 // GetRestoreCommand rebuilds the argv that continues an existing Kiro session:
-// `kiro-cli chat --no-interactive --resume-id <agentSessionId> [trust flags]`.
+// `kiro-cli chat [--v3 [--trust-workspace]] --agent ao --resume-id <agentSessionId> [V2 trust flags]`.
 // ok is false when the hook-derived native session id has not landed yet, so
 // callers can fall back to fresh launch behavior.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
@@ -161,9 +182,12 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 
-	cmd = make([]string, 0, 8)
-	cmd = append(cmd, binary, "chat", "--agent", kiroAgentName, "--resume-id", agentSessionID)
-	appendApprovalFlags(&cmd, cfg.Permissions)
+	engine := p.engine(ctx, binary)
+	cmd = make([]string, 0, 10)
+	cmd = append(cmd, binary, "chat")
+	appendEngineFlags(&cmd, engine)
+	cmd = append(cmd, "--agent", kiroAgentName, "--resume-id", agentSessionID)
+	appendApprovalFlags(&cmd, engine, cfg.Permissions)
 	return cmd, true, nil
 }
 
@@ -221,16 +245,51 @@ func (p *Plugin) kiroBinary(ctx context.Context) (string, error) {
 // Default emits no flag so Kiro uses its normal interactive approval flow.
 // accept-edits grants the write-capable built-in tools; auto/bypass grant all
 // tools.
-func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
-	switch ports.NormalizePermissionMode(permissions) {
-	case ports.PermissionModeDefault:
-		// No flag: defer to Kiro's normal interactive approval flow.
-	case ports.PermissionModeAcceptEdits:
+// engine reports the chat engine the Kiro binary starts.
+func (p *Plugin) engine(ctx context.Context, binary string) kiroEngineInfo {
+	if p.detectEngine != nil {
+		return p.detectEngine(ctx, binary)
+	}
+	p.engineMu.Lock()
+	defer p.engineMu.Unlock()
+	if p.engineBinary == binary && time.Since(p.engineProbedAt) < kiroEngineCacheTTL {
+		return p.engineInfo
+	}
+	info := defaultKiroEngineDetector(ctx, binary)
+	p.engineBinary, p.engineInfo, p.engineProbedAt = binary, info, time.Now()
+	return info
+}
+
+// defaultKiroEngineDetector is replaced in tests so they never run a real CLI.
+var defaultKiroEngineDetector = detectKiroEngine
+
+// appendEngineFlags pins V3 explicitly so Kiro starts the engine AO wrote the
+// agent file for. V3 also asks "Trust this workspace?" on a folder's first
+// interactive start and, until trusted, loads no workspace agents, so AO's
+// own agent would be missing. AO created the worktree and V2 loads its
+// workspace config without asking, so AO trusts it for this launch only.
+func appendEngineFlags(cmd *[]string, engine kiroEngineInfo) {
+	if engine.Engine != kiroEngineV3 {
+		return
+	}
+	*cmd = append(*cmd, "--v3")
+	if engine.TrustWorkspace {
+		*cmd = append(*cmd, "--trust-workspace")
+	}
+}
+
+// appendApprovalFlags maps AO's approval mode onto launch flags. Neither
+// engine gets --trust-all-tools: Kiro 2.37 opens a "trust all tools mode"
+// confirmation for it on V2 and V3 alike, whose default answer exits. Auto and
+// bypass come from the agent file instead (see setKiroAgentDefaults), and V3
+// takes every mode from its permissions block, since interactive V3 ignores
+// --trust-tools. V2 accept-edits keeps --trust-tools, which shows no warning.
+func appendApprovalFlags(cmd *[]string, engine kiroEngineInfo, permissions ports.PermissionMode) {
+	if engine.Engine == kiroEngineV3 {
+		return
+	}
+	if ports.NormalizePermissionMode(permissions) == ports.PermissionModeAcceptEdits {
 		*cmd = append(*cmd, "--trust-tools=fs_read,fs_write")
-	case ports.PermissionModeAuto:
-		*cmd = append(*cmd, "--trust-all-tools")
-	case ports.PermissionModeBypassPermissions:
-		*cmd = append(*cmd, "--trust-all-tools")
 	}
 }
 

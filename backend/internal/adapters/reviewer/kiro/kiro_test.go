@@ -52,6 +52,7 @@ func TestReviewCommandBuildsReadOnlyInteractiveTUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cfg struct {
+		Prompt         string         `json:"prompt"`
 		MCPServers     map[string]any `json:"mcpServers"`
 		IncludeMCPJSON bool           `json:"includeMcpJson"`
 		Resources      []any          `json:"resources"`
@@ -67,6 +68,14 @@ func TestReviewCommandBuildsReadOnlyInteractiveTUI(t *testing.T) {
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		t.Fatalf("agent config: %v", err)
+	}
+	// Kiro refuses an absolute file:// prompt and then the whole agent; the
+	// reviewer prompt sits two directories above the agent file.
+	if cfg.Prompt != "file://../../system.md" {
+		t.Fatalf("prompt = %q, want file://../../system.md", cfg.Prompt)
+	}
+	if body, err := os.ReadFile(filepath.Join(spec.WorkingDirectory, "system.md")); err != nil || !strings.HasPrefix(string(body), "AO reviewer role") {
+		t.Fatalf("reviewer system prompt = %q, %v", body, err)
 	}
 	if cfg.IncludeMCPJSON || len(cfg.MCPServers) != 0 || len(cfg.Resources) != 0 {
 		t.Fatalf("project-controlled integrations enabled: %s", data)
@@ -104,6 +113,38 @@ func TestReviewCommandPreflightDoesNotCreateConfig(t *testing.T) {
 	}
 	if spec.WorkingDirectory != "" || spec.InitialMessage != "" {
 		t.Fatalf("preflight spec = %+v", spec)
+	}
+}
+
+func TestReviewCommandKeepsReviewerOnV2WhenKiroStartsV3(t *testing.T) {
+	promptRoot := t.TempDir()
+	systemPath := filepath.Join(promptRoot, "system.md")
+	if err := os.WriteFile(systemPath, []byte("AO reviewer role\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := ports.ReviewInvocation{
+		WorkerSessionID: "worker-1", WorkspacePath: "/worktrees/worker-1", Prompt: "review",
+		SystemPromptFile: systemPath, TaskPromptRoot: promptRoot,
+	}
+	for startsV3, want := range map[bool][]string{
+		true:  {"kiro-cli", "chat", "--v2", "--agent", reviewerAgentName},
+		false: {"kiro-cli", "chat", "--agent", reviewerAgentName},
+	} {
+		r := &Reviewer{
+			resolveBinary: func(context.Context) (string, error) { return "kiro-cli", nil },
+			startsV3:      func(context.Context, string) bool { return startsV3 },
+		}
+		spec, err := r.ReviewCommand(context.Background(), inv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(spec.Argv, want) {
+			t.Fatalf("startsV3=%v argv = %#v, want %#v", startsV3, spec.Argv, want)
+		}
+		restored, ok, err := r.ReviewRestoreCommand(context.Background(), inv)
+		if err != nil || !ok || !slices.Equal(restored.Argv, want) {
+			t.Fatalf("startsV3=%v restore argv = %#v, %v, %v", startsV3, restored.Argv, ok, err)
+		}
 	}
 }
 

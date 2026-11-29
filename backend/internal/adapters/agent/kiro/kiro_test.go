@@ -41,10 +41,11 @@ func TestGetLaunchCommandBuildsInteractiveArgv(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Bypass approves through the agent file's allowedTools, not
+	// --trust-all-tools, whose startup confirmation exits by default.
 	want := []string{
 		"kiro-cli", "chat",
 		"--agent", "ao",
-		"--trust-all-tools",
 	}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
@@ -145,10 +146,11 @@ func TestGetLaunchCommandSelectsPreparedCustomAgentForSystemPrompt(t *testing.T)
 		t.Fatal(err)
 	}
 
+	// Bypass approves through the agent file's allowedTools, not
+	// --trust-all-tools, whose startup confirmation exits by default.
 	want := []string{
 		"kiro-cli", "chat",
 		"--agent", "ao",
-		"--trust-all-tools",
 	}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
@@ -197,8 +199,8 @@ func TestGetLaunchCommandDoesNotRewritePreparedAgentConfig(t *testing.T) {
 	if err := json.Unmarshal(data, &topLevel); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(topLevel["prompt"]); got != `"`+kiroPromptURI(promptFile)+`"` {
-		t.Fatalf("agent prompt = %q, want file URI", got)
+	if got, want := string(topLevel["prompt"]), kiroPromptJSON(t, promptFile); got != want {
+		t.Fatalf("agent prompt = %s, want the prompt text %s", got, want)
 	}
 	var model string
 	if err := json.Unmarshal(topLevel["model"], &model); err != nil {
@@ -227,14 +229,16 @@ func TestGetLaunchCommandMapsApprovalModes(t *testing.T) {
 			want:       []string{"--trust-tools=fs_read,fs_write"},
 		},
 		{
-			name:       "auto",
-			permission: ports.PermissionModeAuto,
-			want:       []string{"--trust-all-tools"},
+			// Auto and bypass approve through the agent file's allowedTools:
+			// --trust-all-tools opens a confirmation whose default answer exits.
+			name:        "auto",
+			permission:  ports.PermissionModeAuto,
+			notExpected: []string{"--trust-all-tools", "--trust-tools=fs_read,fs_write"},
 		},
 		{
-			name:       "bypass-permissions",
-			permission: ports.PermissionModeBypassPermissions,
-			want:       []string{"--trust-all-tools"},
+			name:        "bypass-permissions",
+			permission:  ports.PermissionModeBypassPermissions,
+			notExpected: []string{"--trust-all-tools", "--trust-tools=fs_read,fs_write"},
 		},
 		{
 			name:        "empty",
@@ -459,11 +463,13 @@ func TestGetAgentHooksInstallsKiroHooks(t *testing.T) {
 	if err := json.Unmarshal(topLevel["prompt"], &prompt); err != nil {
 		t.Fatalf("decode prompt from %s: %v", data, err)
 	}
-	if prompt != kiroPromptURI(promptFile) {
-		t.Fatalf("prompt = %q, want system prompt file URI", prompt)
+	// Kiro refuses a file:// prompt outside the workspace, so the agent file
+	// carries the prompt text rather than a reference to AO's prompt file.
+	if want := kiroPromptText(t, promptFile); prompt != want {
+		t.Fatalf("prompt = %q, want the system prompt text %q", prompt, want)
 	}
-	if strings.Contains(string(data), "standing AO instructions") {
-		t.Fatalf("agent file leaked prompt body:\n%s", data)
+	if strings.Contains(string(data), "file://") {
+		t.Fatalf("agent file references a prompt file Kiro refuses:\n%s", data)
 	}
 
 	var config kiroHookFile
@@ -521,8 +527,8 @@ func TestGetAgentHooksCreatesNamedKiroAgentFile(t *testing.T) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		t.Fatal(err)
 	}
-	if config.Prompt == nil || *config.Prompt != kiroPromptURI(promptFile) {
-		t.Fatalf("prompt = %#v, want system prompt file URI", config.Prompt)
+	if want := kiroPromptText(t, promptFile); config.Prompt == nil || *config.Prompt != want {
+		t.Fatalf("prompt = %#v, want the system prompt text %q", config.Prompt, want)
 	}
 }
 
@@ -749,7 +755,6 @@ func TestGetRestoreCommandReadsAgentSessionID(t *testing.T) {
 		"kiro-cli", "chat",
 		"--agent", "ao",
 		"--resume-id", "uuid-123",
-		"--trust-all-tools",
 	}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore cmd\nwant: %#v\n got: %#v", want, cmd)
@@ -800,8 +805,8 @@ func TestGetRestoreCommandReappliesSystemPromptAgent(t *testing.T) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		t.Fatal(err)
 	}
-	if string(config["prompt"]) != `"`+kiroPromptURI(promptFile)+`"` {
-		t.Fatalf("agent config = %#v, want restore prompt", config)
+	if got, want := string(config["prompt"]), kiroPromptJSON(t, promptFile); got != want {
+		t.Fatalf("agent prompt = %s, want the restore prompt text %s", got, want)
 	}
 	var model string
 	if err := json.Unmarshal(config["model"], &model); err != nil {
@@ -1002,6 +1007,27 @@ func kiroPromptFile(t *testing.T, body string) string {
 	return path
 }
 
-func kiroPromptURI(path string) string {
-	return "file://" + filepath.ToSlash(path)
+func kiroPromptText(t *testing.T, path string) string {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func kiroPromptJSON(t *testing.T, path string) string {
+	t.Helper()
+	encoded, err := json.Marshal(kiroPromptText(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func TestKiroAgentRejectsUnreadablePromptFile(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.md")
+	if err := setKiroAgentDefaults(map[string]json.RawMessage{}, "", missing, ports.AgentConfig{}, nil); err == nil {
+		t.Fatal("an unreadable system prompt file was accepted")
+	}
 }

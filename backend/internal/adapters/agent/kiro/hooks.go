@@ -98,6 +98,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err != nil {
 		return fmt.Errorf("kiro.GetAgentHooks: %w", err)
 	}
+	engine := p.workspaceEngine(ctx)
 
 	for event, specs := range groupKiroHooksByEvent() {
 		var existing []kiroHookEntry
@@ -118,10 +119,11 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if strings.TrimSpace(cfg.SystemPrompt) != "" && strings.TrimSpace(cfg.SystemPromptFile) == "" {
 		return fmt.Errorf("kiro.GetAgentHooks: %w", errors.New("kiro: system prompt file required to build agent config"))
 	}
-	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", cfg.SystemPromptFile, cfg.Config); err != nil {
+	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", cfg.SystemPromptFile, cfg.Config, &engine); err != nil {
 		return fmt.Errorf("kiro.GetAgentHooks: %w", err)
 	}
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), kiroAgentFileName); err != nil {
+	// Kiro V3 backs a V2-format agent up to ao.json.bak before rewriting it.
+	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), kiroAgentFileName, kiroAgentFileName+".bak*"); err != nil {
 		return fmt.Errorf("kiro.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
@@ -158,7 +160,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		}
 	}
 
-	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", "", ports.AgentConfig{}); err != nil {
+	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", "", ports.AgentConfig{}, nil); err != nil {
 		return fmt.Errorf("kiro.UninstallHooks: %w", err)
 	}
 	return nil
@@ -203,7 +205,9 @@ func kiroAgentPath(workspacePath string) string {
 
 // readKiroHooks loads the agent file into a top-level raw map plus the decoded
 // "hooks" sub-map, preserving keys AO doesn't manage. A missing or empty file
-// yields empty maps.
+// yields empty maps. Hooks may be in Kiro V3's array form, which V3 writes when
+// it upgrades a V2-format file in place; they are read back into the object
+// form AO writes, which both engines run.
 func readKiroHooks(hooksPath string) (topLevel, rawHooks map[string]json.RawMessage, err error) {
 	topLevel = map[string]json.RawMessage{}
 	rawHooks = map[string]json.RawMessage{}
@@ -222,17 +226,75 @@ func readKiroHooks(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 		return nil, nil, fmt.Errorf("parse %s: %w", hooksPath, err)
 	}
 	if hooksRaw, ok := topLevel["hooks"]; ok {
-		if err := json.Unmarshal(hooksRaw, &rawHooks); err != nil {
+		if trimmed := strings.TrimSpace(string(hooksRaw)); strings.HasPrefix(trimmed, "[") {
+			rawHooks, err = kiroHooksFromArray(hooksRaw)
+		} else if trimmed != "null" {
+			err = json.Unmarshal(hooksRaw, &rawHooks)
+		}
+		if err != nil {
 			return nil, nil, fmt.Errorf("parse hooks in %s: %w", hooksPath, err)
 		}
 	}
 	return topLevel, rawHooks, nil
 }
 
+// kiroV3Hook is one entry of Kiro V3's array-form hooks.
+type kiroV3Hook struct {
+	Trigger string `json:"trigger"`
+	Matcher string `json:"matcher"`
+	Action  struct {
+		Type    string `json:"type"`
+		Command string `json:"command"`
+	} `json:"action"`
+}
+
+// kiroV2HookEvents maps V3 trigger names and their accepted aliases onto the
+// camelCase events of the object form.
+var kiroV2HookEvents = map[string]string{
+	"sessionstart": "agentSpawn", "agentspawn": "agentSpawn",
+	"userpromptsubmit": "userPromptSubmit",
+	"pretooluse":       "preToolUse",
+	"posttooluse":      "postToolUse",
+	"stop":             "stop",
+}
+
+// kiroHooksFromArray converts V3 array-form hooks into the object form. Only
+// command hooks on the triggers the object form has carry over; the file is
+// AO's own agent, whose hooks AO installs.
+func kiroHooksFromArray(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var hooks []kiroV3Hook
+	if err := json.Unmarshal(raw, &hooks); err != nil {
+		return nil, err
+	}
+	byEvent := map[string][]kiroHookEntry{}
+	var order []string
+	for _, hook := range hooks {
+		event, ok := kiroV2HookEvents[strings.ToLower(strings.TrimSpace(hook.Trigger))]
+		command := strings.TrimSpace(hook.Action.Command)
+		if !ok || command == "" || (hook.Action.Type != "" && hook.Action.Type != "command") {
+			continue
+		}
+		if _, seen := byEvent[event]; !seen {
+			order = append(order, event)
+		}
+		byEvent[event] = append(byEvent[event], kiroHookEntry{Matcher: hook.Matcher, Command: command})
+	}
+	out := make(map[string]json.RawMessage, len(byEvent))
+	for _, event := range order {
+		data, err := json.Marshal(byEvent[event])
+		if err != nil {
+			return nil, err
+		}
+		out[event] = data
+	}
+	return out, nil
+}
+
 // writeKiroHooks folds rawHooks back into topLevel and writes the file. An
-// empty hooks map drops the "hooks" key entirely.
-func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMessage, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig) error {
-	if err := setKiroAgentDefaults(topLevel, systemPrompt, systemPromptFile, agentConfig); err != nil {
+// empty hooks map drops the "hooks" key entirely. A nil engine leaves the
+// engine-specific keys as they are.
+func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMessage, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, engine *kiroEngineInfo) error {
+	if err := setKiroAgentDefaults(topLevel, systemPrompt, systemPromptFile, agentConfig, engine); err != nil {
 		return err
 	}
 
@@ -260,7 +322,7 @@ func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMess
 	return nil
 }
 
-func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig) error {
+func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, engine *kiroEngineInfo) error {
 	defaults := map[string]any{
 		"name":           kiroAgentName,
 		"description":    kiroAgentDescription,
@@ -276,7 +338,17 @@ func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt, sys
 	if strings.TrimSpace(systemPrompt) != "" {
 		defaults["prompt"] = systemPrompt
 	} else if promptFile := strings.TrimSpace(systemPromptFile); promptFile != "" {
-		defaults["prompt"] = "file://" + filepath.ToSlash(promptFile)
+		// The agent file carries the prompt text. Current Kiro CLIs (2.37.1 at
+		// least) refuse an absolute file:// prompt ("Absolute file:// URIs are
+		// not allowed in agent prompts") and a relative one that leaves the
+		// workspace ("file:// URI escapes containment boundary"), and then
+		// refuse the whole agent. AO's prompt file lives in its data directory,
+		// outside the workspace, so no file:// reference can reach it.
+		body, err := os.ReadFile(promptFile) //nolint:gosec // AO-owned prompt path
+		if err != nil {
+			return fmt.Errorf("read system prompt file: %w", err)
+		}
+		defaults["prompt"] = string(body)
 	}
 	if model := strings.TrimSpace(agentConfig.Model); model != "" {
 		defaults["model"] = model
@@ -284,8 +356,37 @@ func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt, sys
 		delete(topLevel, "model")
 	}
 
+	if engine != nil {
+		// Kiro writes this marker when it upgrades a V2 file. AO owns the file
+		// and writes the format the engine reads, so the marker goes.
+		delete(topLevel, "kiroUpgrade")
+		if engine.Engine == kiroEngineV3 {
+			defaults["permissions"] = map[string]any{"rules": kiroPermissions(agentConfig.Permissions)}
+			// V3 skips a file with allowedTools until it is upgraded unless
+			// permissions are present, and ignores toolsSettings and toolAliases.
+			// allowedTools is AO's own (V2 auto and bypass write ["*"]), so a
+			// value left by a V2 launch must not outlive a switch to V3. AO's
+			// empty defaults for the other two are not written either.
+			delete(defaults, "allowedTools")
+			delete(topLevel, "allowedTools")
+			for _, key := range []string{"toolsSettings", "toolAliases"} {
+				delete(defaults, key)
+				if value, ok := topLevel[key]; ok && isEmptyJSONValue(value) {
+					delete(topLevel, key)
+				}
+			}
+		} else {
+			// V2 refuses an agent file with a permissions block at all.
+			delete(topLevel, "permissions")
+			// Auto and bypass approve every tool through the file rather than
+			// --trust-all-tools, which opens a confirmation whose default exits.
+			defaults["allowedTools"] = kiroV2AllowedTools(agentConfig.Permissions)
+		}
+	}
+
 	for key, value := range defaults {
-		managedKey := key == "name" || key == "prompt" || key == "model"
+		managedKey := key == "name" || key == "prompt" || key == "model" || key == "permissions" ||
+			(key == "allowedTools" && engine != nil && engine.Engine == kiroEngineV2)
 		if !managedKey {
 			if _, ok := topLevel[key]; ok {
 				continue
@@ -298,6 +399,54 @@ func setKiroAgentDefaults(topLevel map[string]json.RawMessage, systemPrompt, sys
 		topLevel[key] = data
 	}
 	return nil
+}
+
+// kiroPermissions maps AO's approval mode onto Kiro V3 permission rules, the
+// counterpart of V2's trust flags. An empty list leaves every decision to
+// Kiro's own rules and prompts. Kiro's built-in asks (for example writes under
+// .git or .kiro/agents) and any deny rule still win over an allow here.
+func kiroPermissions(mode ports.PermissionMode) []map[string]string {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeAcceptEdits:
+		return []map[string]string{
+			{"capability": "fs_read", "effect": "allow"},
+			{"capability": "fs_write", "effect": "allow"},
+		}
+	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+		return []map[string]string{{"capability": "all", "effect": "allow"}}
+	default:
+		return []map[string]string{}
+	}
+}
+
+// kiroV2AllowedTools is the V2 agent file's allowedTools for AO's approval
+// mode: every tool for auto and bypass, none otherwise. V2 accept-edits uses
+// --trust-tools=fs_read,fs_write at launch.
+func kiroV2AllowedTools(mode ports.PermissionMode) []string {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+		return []string{"*"}
+	default:
+		return []string{}
+	}
+}
+
+func isEmptyJSONValue(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "[]", "{}", "null", `""`:
+		return true
+	}
+	return false
+}
+
+// workspaceEngine reports the chat engine the installed Kiro starts. Without
+// a resolvable binary the launch fails anyway; V2 keeps the file as it was.
+func (p *Plugin) workspaceEngine(ctx context.Context) kiroEngineInfo {
+	binary, err := p.kiroBinary(ctx)
+	if err != nil {
+		return kiroEngineInfo{}
+	}
+	return p.engine(ctx, binary)
 }
 
 // groupKiroHooksByEvent groups the managed hook specs by their Kiro event so
