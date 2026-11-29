@@ -1243,6 +1243,10 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 			return RestoreReviewerResult{ReviewerHandleID: review.ReviewerHandleID}, nil
 		}
 	}
+	checkout, err := e.restoreWorkspaceReviewer(ctx, worker, review, previousRuns)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
 	if review.InterfaceMode == domain.ReviewerInterfaceChat && e.launcher.InterfaceMode(review.Harness) != domain.ReviewerInterfaceChat {
 		if err := e.stopReviewChatWork(ctx, review); err != nil {
 			return RestoreReviewerResult{}, err
@@ -1270,7 +1274,7 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 		return RestoreReviewerResult{}, err
 	}
 	defer releaseHarness()
-	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, WorkspacePath: worker.Metadata.WorkspacePath, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
+	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
 		return RestoreReviewerResult{}, fmt.Errorf("restore reviewer: %w", err)
 	}
@@ -1336,6 +1340,14 @@ func (e *Engine) restoreReviewerLocked(
 			return RestoreReviewerResult{ReviewerHandleID: reviewRow.ReviewerHandleID, Restored: false}, nil
 		}
 	}
+	checkoutRuns := previousRuns
+	if hasReview {
+		checkoutRuns = reviewRunsForReview(previousRuns, reviewRow.ID)
+	}
+	checkout, err := e.restoreWorkspaceReviewer(ctx, worker, reviewRow, checkoutRuns)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
 	agentSessionID := ""
 	if hasReview {
 		agentSessionID = reviewRow.AgentSessionID
@@ -1398,7 +1410,7 @@ func (e *Engine) restoreReviewerLocked(
 		ProjectEnv:           projectEnv,
 		Harness:              harness,
 		AgentConfig:          config,
-		WorkspacePath:        worker.Metadata.WorkspacePath,
+		WorkspacePath:        checkout,
 		AgentSessionID:       agentSessionID,
 		RequireNativeHistory: harness == domain.ReviewerCodex && strings.TrimSpace(agentSessionID) != "",
 		PreviousRuns:         previousRuns,

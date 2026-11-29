@@ -2,7 +2,9 @@ package review
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -43,22 +45,22 @@ func (e *Engine) workspaceBatch(ctx context.Context, worker domain.SessionRecord
 	if err != nil {
 		return nil, "", err
 	}
-	owners := map[string]domain.PullRequest{}
-	for _, pr := range prs {
-		owners[pr.URL] = pr
-	}
+	owners := pullRequestsByURL(prs)
 	var selected []PRReviewState
 	var directory string
+	first := owners[due[0].PRURL]
 	for _, state := range due {
 		pr := owners[state.PRURL]
-		path, err := reviewCheckout(ctx, project, worker, repos, trees, pr)
+		// Scope the sweep before touching unrelated worktrees: their absence
+		// must not stop this repository's eligible review.
+		if auto && state.PRURL != due[0].PRURL && !samePRRepository(pr, first) {
+			continue
+		}
+		path, err := reviewCheckout(ctx, project, worker, repos, trees, pr, state.TargetSHA)
 		if err != nil {
 			return nil, "", err
 		}
 		if directory != "" && directory != path {
-			if auto {
-				continue
-			}
 			return nil, "", fmt.Errorf("%w: review spans several workspace repositories; select a pull request with --pr", ErrInvalid)
 		}
 		directory = path
@@ -67,14 +69,115 @@ func (e *Engine) workspaceBatch(ctx context.Context, worker domain.SessionRecord
 	return selected, directory, nil
 }
 
-func reviewCheckout(ctx context.Context, p domain.ProjectRecord, w domain.SessionRecord, repos []domain.WorkspaceRepoRecord, trees []domain.SessionWorktreeRecord, pr domain.PullRequest) (string, error) {
+func pullRequestsByURL(prs []domain.PullRequest) map[string]domain.PullRequest {
+	byURL := make(map[string]domain.PullRequest, len(prs))
+	for _, pr := range prs {
+		byURL[pr.URL] = pr
+	}
+	return byURL
+}
+
+func samePRRepository(a, b domain.PullRequest) bool {
+	return a.Provider == b.Provider && a.Host == b.Host && sameRepositoryName(a.Provider, a.Repo, b.Repo)
+}
+
+func sameRepositoryName(provider, a, b string) bool {
+	return a == b || (provider == "github" && strings.EqualFold(a, b))
+}
+
+// restoreWorkspaceReviewer resolves the checkout for the previous launch, not
+// the worker root and not a PR chosen from today's review queue.
+func (e *Engine) restoreWorkspaceReviewer(ctx context.Context, worker domain.SessionRecord, review domain.Review, runs []domain.ReviewRun) (string, error) {
+	path := worker.Metadata.WorkspacePath
+	if e.projects == nil {
+		return path, nil
+	}
+	project, ok, err := e.projects.GetProject(ctx, string(worker.ProjectID))
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("%w: review project missing", ErrNotFound)
+	}
+	if project.Kind != domain.ProjectKindWorkspace {
+		return path, nil
+	}
+	catalog, ok := e.projects.(workspaceCatalog)
+	if !ok || e.prs == nil {
+		return "", fmt.Errorf("%w: workspace reviewer checkout records unavailable", ErrInvalid)
+	}
+	prs, err := e.prs.ListPRsBySession(ctx, worker.ID)
+	if err != nil {
+		return "", err
+	}
+	run, pr, err := previousWorkspaceLaunch(runs, review.ReviewerLaunchID, pullRequestsByURL(prs))
+	if err != nil {
+		return "", err
+	}
+	repos, err := catalog.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		return "", err
+	}
+	trees, err := catalog.ListSessionWorktrees(ctx, worker.ID)
+	if err != nil {
+		return "", err
+	}
+	// Restore the historical conversation; a newer remote PR head is not the
+	// old review's target and does not have to be available for this restore.
+	return reviewCheckout(ctx, project, worker, repos, trees, pr, run.TargetSHA)
+}
+
+func previousWorkspaceLaunch(runs []domain.ReviewRun, launchID string, tracked map[string]domain.PullRequest) (domain.ReviewRun, domain.PullRequest, error) {
+	priority := func(run domain.ReviewRun) int {
+		switch {
+		case launchID != "" && run.LaunchID == launchID:
+			return 3
+		case run.LaunchID != "":
+			return 2
+		default:
+			return 1
+		}
+	}
+	highest := 0
+	for _, run := range runs {
+		if run.PRURL != "" {
+			highest = max(highest, priority(run))
+		}
+	}
+	var latest domain.ReviewRun
+	var owner domain.PullRequest
+	for _, run := range runs {
+		if run.PRURL == "" || priority(run) != highest {
+			continue
+		}
+		pr, ok := tracked[run.PRURL]
+		if !ok {
+			return domain.ReviewRun{}, domain.PullRequest{}, fmt.Errorf("%w: reviewer pull request not tracked in this workspace", ErrInvalid)
+		}
+		// A second restore produces a new launch ID but no new review run.
+		// In that case historical launches can identify the checkout only
+		// when every candidate belongs to the same repository.
+		if latest.PRURL != "" && !samePRRepository(owner, pr) {
+			return domain.ReviewRun{}, domain.PullRequest{}, fmt.Errorf("%w: workspace reviewer history spans repositories; start a review for the intended pull request", ErrInvalid)
+		}
+		if latest.PRURL == "" || run.CreatedAt.After(latest.CreatedAt) {
+			latest, owner = run, pr
+		}
+	}
+	if latest.PRURL == "" {
+		return domain.ReviewRun{}, domain.PullRequest{}, fmt.Errorf("%w: no workspace reviewer launch history", ErrInvalid)
+	}
+	return latest, owner, nil
+}
+
+func reviewCheckout(ctx context.Context, p domain.ProjectRecord, w domain.SessionRecord, repos []domain.WorkspaceRepoRecord, trees []domain.SessionWorktreeRecord, pr domain.PullRequest, targetSHA string) (string, error) {
 	matches := func(raw string) bool {
 		id, err := domain.ParseRepositoryIdentity(raw)
-		if err != nil || pr.Provider != id.Provider || !strings.EqualFold(pr.Host, id.Host) {
+		if err != nil || pr.Provider != id.Provider || pr.Host != id.Host {
 			return false
 		}
 		name := id.Namespace + "/" + id.Name
-		return name == pr.Repo || (id.Provider == "github" && strings.EqualFold(name, pr.Repo))
+		return sameRepositoryName(id.Provider, name, pr.Repo)
 	}
 	name, rel, origin := "", "", ""
 	if matches(p.RepoOriginURL) || matches(p.Config.CanonicalRepoURL) {
@@ -130,8 +233,26 @@ func reviewCheckout(ctx context.Context, p domain.ProjectRecord, w domain.Sessio
 	out, err := process.CommandContext(ctx, "git", "-C", path, "remote", "get-url", "origin").Output()
 	saved, savedErr := domain.ParseRepositoryIdentity(origin)
 	current, currentErr := domain.ParseRepositoryIdentity(strings.TrimSpace(string(out)))
-	if err != nil || savedErr != nil || currentErr != nil || current != saved {
+	if err != nil || savedErr != nil || currentErr != nil || current.Provider != saved.Provider || current.Host != saved.Host ||
+		!sameRepositoryName(saved.Provider, current.Namespace, saved.Namespace) || !sameRepositoryName(saved.Provider, current.Name, saved.Name) {
 		return "", fmt.Errorf("%w: workspace checkout origin differs from registration", ErrInvalid)
 	}
+	if !validCommitOID(targetSHA) {
+		return "", fmt.Errorf("%w: workspace review has no valid pinned commit for %s", ErrInvalid, pr.URL)
+	}
+	commit := process.CommandContext(ctx, "git", "-C", path, "--no-replace-objects", "cat-file", "-t", targetSHA)
+	commit.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
+	kind, err := commit.Output()
+	if err != nil || strings.TrimSpace(string(kind)) != "commit" {
+		return "", fmt.Errorf("%w: pinned commit %s is unavailable in workspace checkout for %s", ErrInvalid, targetSHA, pr.URL)
+	}
 	return path, nil
+}
+
+func validCommitOID(raw string) bool {
+	if len(raw) != 40 && len(raw) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(raw)
+	return err == nil
 }
