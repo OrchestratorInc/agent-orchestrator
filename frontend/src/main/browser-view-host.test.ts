@@ -737,43 +737,6 @@ describe("browser recording", () => {
 		}
 	});
 
-	it("leaves out the frames of a page holding a secret Orchestrator filled", async () => {
-		let held = false;
-		const holdsFilledSecret = vi.fn((_sessionId: string, _documentKey: string) => held);
-		// Only the recording's check matters here; anything else the host asks is a no-op.
-		const credentialFiller = new Proxy({ holdsFilledSecret } as Record<string, unknown>, {
-			get: (target, key) => target[key as string] ?? (() => undefined),
-		});
-		const { encoded, invoke, record, sendFrame } = setupRecordingHost({ credentialFiller: credentialFiller as never });
-		await invoke("browser:ensure", "sess-1");
-		// The capture passes on only frames that changed: give each its own byte.
-		let frameNumber = 0;
-		const nextFrame = () => {
-			const data = Buffer.from(jpegFrame(), "base64");
-			data[20] = ++frameNumber;
-			sendFrame(data.toString("base64"));
-		};
-		await record("record-start", { fps: 30 });
-		nextFrame();
-		await vi.waitFor(() => expect(encoded).toHaveLength(1));
-
-		held = true;
-		const checks = holdsFilledSecret.mock.calls.length;
-		nextFrame();
-		nextFrame();
-		// Frames reach the recording asynchronously.
-		await vi.waitFor(() => expect(holdsFilledSecret.mock.calls.length).toBe(checks + 2));
-		expect(encoded).toHaveLength(1);
-		expect(await record("record-status")).toMatchObject({ frames: 1, pausedForSecret: true });
-		expect(holdsFilledSecret).toHaveBeenCalledWith("sess-1", expect.stringMatching(/:\d+$/));
-
-		// The secret is gone (submitted, or the code expired): frames go in again.
-		held = false;
-		nextFrame();
-		await vi.waitFor(() => expect(holdsFilledSecret.mock.calls.length).toBe(checks + 3));
-		expect(await record("record-stop")).toMatchObject({ frames: 2, pausedForSecret: true });
-	});
-
 	it("undoes a recording whose capture fails to start", async () => {
 		const sessionWindow = {
 			contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },

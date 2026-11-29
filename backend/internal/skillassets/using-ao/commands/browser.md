@@ -350,10 +350,7 @@ window the user already had open is used instead and gets its own size back.
 If its window does not open, `record start` fails with
 `BROWSER_RECORDING_NO_WINDOW` and records nothing: run it again. Recording needs no
 screen recording permission and no computer use, and keeps going while the
-window is minimized. While the page holds a password or 2FA code Orchestrator
-filled, the recording leaves its frames out (the video holds the last frame
-before), as screenshots are refused; `record stop` says when that happened
-(`pausedForSecret`). Drive
+window is minimized. Drive
 the page with the other commands meanwhile, then `record stop [path]` saves the
 video (default `ao-browser-<time>.webm`), refuses to overwrite an existing
 file, and with `--json` returns the path, size, duration, frame count, width,

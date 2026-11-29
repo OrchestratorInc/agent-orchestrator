@@ -39,8 +39,6 @@ export type BrowserRecordingStatus = {
 	fps?: number;
 	/** The viewport the page is laid out at for this recording, when one was asked for. */
 	viewport?: BrowserViewportSize;
-	/** Frames were left out while the page held a secret Orchestrator filled. */
-	pausedForSecret?: true;
 };
 
 export type BrowserRecordingResult = {
@@ -53,7 +51,6 @@ export type BrowserRecordingResult = {
 	mimeType: "video/webm";
 	stopReason: BrowserRecordingStopReason;
 	viewport?: BrowserViewportSize;
-	pausedForSecret?: true;
 };
 
 export type BrowserRecordingChunk = {
@@ -107,7 +104,6 @@ export class BrowserRecording {
 	private pendingTimer?: ReturnType<typeof setTimeout>;
 	private limitTimer?: ReturnType<typeof setTimeout>;
 	private frames = 0;
-	private pausedForSecret = false;
 	private width = 0;
 	private height = 0;
 	private stopping?: Promise<BrowserRecordingResult>;
@@ -161,15 +157,6 @@ export class BrowserRecording {
 		}, wait);
 	}
 
-	/**
-	 * The page holds a secret Orchestrator filled: its frames stay out of the
-	 * video (it holds the last frame from before), as agent screenshots do.
-	 */
-	leaveOutFrame(): void {
-		if (this.stopping) return;
-		this.pausedForSecret = true;
-	}
-
 	private emit(frame: BrowserLiveFrame, at: number): void {
 		this.lastFrameAt = at;
 		this.frames += 1;
@@ -190,7 +177,6 @@ export class BrowserRecording {
 			height: this.height,
 			fps: this.fps,
 			...(this.viewport ? { viewport: this.viewport } : {}),
-			...(this.pausedForSecret ? { pausedForSecret: true as const } : {}),
 		};
 	}
 
@@ -232,7 +218,6 @@ export class BrowserRecording {
 			mimeType: "video/webm",
 			stopReason: reason,
 			...(this.viewport ? { viewport: this.viewport } : {}),
-			...(this.pausedForSecret ? { pausedForSecret: true as const } : {}),
 		};
 	}
 }

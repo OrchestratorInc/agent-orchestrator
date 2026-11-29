@@ -4801,12 +4801,7 @@ export function createBrowserViewHost(
 			entry.view.webContents.debugger!,
 			(frame) => {
 				if (session.live !== live || live.screencast !== cast || live.tabId !== entry.tabId) return;
-				if (live.recording) {
-					// A recording must not hold what an agent screenshot may not
-					// show: while the page holds a filled secret, its frames stay out.
-					if (options.credentialFiller?.holdsFilledSecret?.(session.sessionId, vaultDocumentKey(entry))) live.recording.leaveOutFrame();
-					else live.recording.frame(frame);
-				}
+				live.recording?.frame(frame);
 				if (!live.sink) return;
 				live.sink.frame(frame);
 				emitLiveState(session);
