@@ -962,13 +962,22 @@ const EditorBridge = forwardRef<
 		}
 
 		const segments = splitComposerLinks(text);
+		if (selectionInNode !== undefined && selectionInNode[0] !== selectionInNode[1]) {
+			const hasEligibleUrl = segments.some(
+				(segment) =>
+					segment.href && !(segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine)),
+			);
+			if (hasEligibleUrl) pendingLinkNodes.current.add(node.getKey());
+			else pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
 		let converted = false;
 		let deferredForSelection = false;
 		const pieces: Array<{ kind: "text"; text: string; start: number; end: number } | { kind: "link"; href: string }> = [];
 		for (const segment of segments) {
 			const invalidLead = segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
 			const selectionTouching =
-				selectionInNode !== undefined && selectionInNode[0] <= segment.end && selectionInNode[1] >= segment.start;
+				caretInNode !== undefined && caretInNode >= segment.start && caretInNode <= segment.end;
 			if (segment.href && !invalidLead && !selectionTouching) {
 				pieces.push({ kind: "link", href: segment.href });
 				converted = true;
@@ -997,13 +1006,6 @@ const EditorBridge = forwardRef<
 			if (caretInNode !== undefined && caretInNode >= piece.start && caretInNode <= piece.end) {
 				caretTarget = { node: textNode, offset: caretInNode - piece.start };
 				if (deferredForSelection) pendingLinkNodes.current.add(textNode.getKey());
-			} else if (
-				deferredForSelection &&
-				selectionInNode !== undefined &&
-				selectionInNode[0] <= piece.end &&
-				selectionInNode[1] >= piece.start
-			) {
-				pendingLinkNodes.current.add(textNode.getKey());
 			}
 			return textNode;
 		});
@@ -1161,11 +1163,13 @@ const EditorBridge = forwardRef<
 						continue;
 					}
 					const inThisNode = $selectionRangeInTextNode(selection, node);
+					if (inThisNode !== undefined && inThisNode[0] !== inThisNode[1]) continue;
+					const caretInThisNode = inThisNode?.[0];
 					const hasDetachedUrl = splitComposerLinks(text).some(
 						(segment) =>
 							segment.href &&
 							!(segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine)) &&
-							(inThisNode === undefined || inThisNode[1] < segment.start || inThisNode[0] > segment.end),
+							(caretInThisNode === undefined || caretInThisNode < segment.start || caretInThisNode > segment.end),
 					);
 					if (hasDetachedUrl) dirtyKeys.push(key);
 				}

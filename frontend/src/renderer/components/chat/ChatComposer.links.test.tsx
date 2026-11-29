@@ -189,7 +189,7 @@ describe("composer inline links", () => {
 		expect(field.querySelector('a[href="https://inside-code.example/"]')).toBeNull();
 	});
 
-	it("keeps a typed URL editable while a non-collapsed range selection intersects it", async () => {
+	it("preserves a non-collapsed range selection in the same text node and re-linkifies once collapsed outside the URL", async () => {
 		const { field } = renderComposer();
 		await typeInLexicalEditor(field, "https://example.com");
 		expect(field.querySelector('a[data-composer-token="link"]')).toBeNull();
@@ -206,6 +206,28 @@ describe("composer inline links", () => {
 		editor.getEditorState().read(() => {
 			const selection = $getSelection();
 			expect($isRangeSelection(selection) && !selection.isCollapsed()).toBe(true);
+		});
+
+		// Range selection on trailing text in the same node is also preserved until collapsed.
+		await act(async () => {
+			editor.update(() => {
+				const node = $getRoot().getFirstDescendant();
+				if ($isTextNode(node)) {
+					node.setTextContent("https://example.com notes");
+					node.select(20, 25);
+				}
+			}, { discrete: true });
+		});
+		expect(field.querySelector('a[data-composer-token="link"]')).toBeNull();
+		editor.getEditorState().read(() => {
+			const selection = $getSelection();
+			expect($isRangeSelection(selection) && selection.getTextContent() === "notes").toBe(true);
+		});
+
+		await placeLexicalCaret(field, 25);
+		await waitFor(() => {
+			const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]');
+			expect(link?.getAttribute("href")).toBe("https://example.com");
 		});
 	});
 });
