@@ -6081,6 +6081,8 @@
 	"artifactComments.local.review": "Review",
 	"artifactComments.local.retry": "Try again",
 	"artifactComments.local.send": "Send to agent",
+	"artifactComments.local.shortcut": "↵ add · ⌘↵ send to agent",
+	"artifactComments.local.add": "Add comment",
 	"artifactComments.local.listLabel": "Comments not sent yet",
 	"artifactComments.local.remove": "Remove comment",
 	"artifactComments.local.buttonCount": "Comments: {{count}} not sent",

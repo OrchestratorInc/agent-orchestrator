@@ -6101,6 +6101,8 @@
 	"artifactComments.local.review": "검토",
 	"artifactComments.local.retry": "다시 시도",
 	"artifactComments.local.send": "에이전트에게 보내기",
+	"artifactComments.local.shortcut": "↵ 추가 · ⌘↵ 에이전트에게 보내기",
+	"artifactComments.local.add": "댓글 추가",
 	"artifactComments.local.listLabel": "아직 보내지 않은 댓글",
 	"artifactComments.local.remove": "댓글 삭제",
 	"artifactComments.local.buttonCount": "댓글: 보내지 않음 {{count}}개",

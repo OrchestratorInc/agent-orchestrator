@@ -6292,6 +6292,8 @@
 	"artifactComments.local.review": "Revisar",
 	"artifactComments.local.retry": "Reintentar",
 	"artifactComments.local.send": "Enviar al agente",
+	"artifactComments.local.shortcut": "↵ añadir · ⌘↵ enviar al agente",
+	"artifactComments.local.add": "Añadir comentario",
 	"artifactComments.local.listLabel": "Comentarios aún sin enviar",
 	"artifactComments.local.remove": "Quitar comentario",
 	"artifactComments.local.buttonCount": "Comentarios: {{count}} sin enviar",
