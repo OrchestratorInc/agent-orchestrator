@@ -158,6 +158,23 @@ func TestEmbeddedSpawnGuidanceListsOpenCodeV2(t *testing.T) {
 	}
 }
 
+// Workers claim each PR they open instead of waiting for branch attribution,
+// which runs on a poll and can miss a PR for a minute or more.
+func TestEmbeddedGuidanceClaimsPRsRightAfterCreation(t *testing.T) {
+	for _, path := range []string{"using-ao/commands/session.md", "using-ao/references.md"} {
+		body, err := files.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(body)), " ")
+		for _, want := range []string{"gh pr create", `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover`, "already shows on"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s missing %q", path, want)
+			}
+		}
+	}
+}
+
 func TestEmbeddedReviewGuidanceUsesReviewClaims(t *testing.T) {
 	for _, tc := range []struct {
 		path string
