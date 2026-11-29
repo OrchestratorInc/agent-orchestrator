@@ -197,7 +197,7 @@ describe("content operations", () => {
 			const token = arm(refFor("Save"));
 			stack(document, [overlay, save, document.body]);
 			expect(release(overlay)).toBe(true);
-			expect(disarm(token)).toEqual({ mismatch: true });
+			expect(disarm(token)).toMatchObject({ mismatch: true });
 		});
 
 		it("lets a release reach an approved target inside an open shadow root", () => {
@@ -212,7 +212,7 @@ describe("content operations", () => {
 			stack(document, [host, document.body]);
 			stack(root, [inside]);
 			expect(release(inside)).toBe(false);
-			expect(disarm(token)).toEqual({ mismatch: false });
+			expect(disarm(token)).toEqual({ mismatch: false, released: true });
 		});
 
 		it("lets a release reach an element inside a shadow root within the approved target", () => {
@@ -226,7 +226,7 @@ describe("content operations", () => {
 			stack(document, [icon, save, document.body]);
 			stack(root, [glyph]);
 			expect(release(glyph)).toBe(false);
-			expect(disarm(token)).toEqual({ mismatch: false });
+			expect(disarm(token)).toEqual({ mismatch: false, released: true });
 		});
 
 		it("holds back a click whose events pointer capture sends to another element", () => {
@@ -238,7 +238,7 @@ describe("content operations", () => {
 			stack(document, [save, document.body]);
 			expect(release(other, "pointerup")).toBe(true);
 			expect(release(other, "click")).toBe(true);
-			expect(disarm(token)).toEqual({ mismatch: true });
+			expect(disarm(token)).toMatchObject({ mismatch: true });
 		});
 
 		it("lets a drag's release through when pointer capture sends it to the dragged element", () => {
@@ -247,7 +247,7 @@ describe("content operations", () => {
 			const token = arm(refFor("Save"));
 			stack(document, [save, document.body]);
 			expect(release(dragged, "pointerup")).toBe(false);
-			expect(disarm(token)).toEqual({ mismatch: false });
+			expect(disarm(token)).toEqual({ mismatch: false, released: true });
 		});
 
 		it("keeps holding back once a press has missed, even if the target is back under the pointer", () => {
@@ -260,7 +260,7 @@ describe("content operations", () => {
 			stack(document, [save]);
 			expect(release(save, "pointerup")).toBe(true);
 			expect(release(save, "click")).toBe(true);
-			expect(disarm(token)).toEqual({ mismatch: true });
+			expect(disarm(token)).toMatchObject({ mismatch: true });
 		});
 
 		it("treats a guard that outlives its time as missed, and holds back what follows", () => {
@@ -270,7 +270,7 @@ describe("content operations", () => {
 				const token = arm(refFor("Save"));
 				vi.advanceTimersByTime(10_000);
 				stack(document, [save]);
-				expect(disarm(token)).toEqual({ mismatch: true });
+				expect(disarm(token)).toMatchObject({ mismatch: true });
 			} finally {
 				vi.useRealTimers();
 			}
@@ -285,9 +285,15 @@ describe("content operations", () => {
 			expect(disarm("another-gesture")).toEqual({ mismatch: true });
 			stack(document, [cover, save]);
 			expect(release(cover)).toBe(true);
-			expect(disarm(token)).toEqual({ mismatch: true });
+			expect(disarm(token)).toMatchObject({ mismatch: true });
 			// Nothing left: a fresh document's answer.
-			expect(disarm(token)).toEqual({ mismatch: false });
+			expect(disarm(token)).toEqual({ mismatch: false, gone: true });
+		});
+
+		it("reports a release that never reached the approved frame", () => {
+			// The release went to another frame (one with no guard), so this one saw nothing.
+			const token = arm(refFor("Save"));
+			expect(disarm(token)).toEqual({ mismatch: false, released: false });
 		});
 
 		it("holds back any release in a document that encloses the approved frame", () => {
@@ -295,7 +301,7 @@ describe("content operations", () => {
 			const token = (handleContentRequest(document, registry, request("arm-release", { outside: true })) as { token: string }).token;
 			stack(document, [save]);
 			expect(release(save)).toBe(true);
-			expect(disarm(token)).toEqual({ mismatch: true });
+			expect(disarm(token)).toMatchObject({ mismatch: true });
 		});
 	});
 });

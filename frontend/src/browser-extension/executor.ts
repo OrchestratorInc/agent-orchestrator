@@ -721,14 +721,15 @@ export class Executor {
 	}
 
 	/**
-	 * The page can replace an approved target in place, and an enclosing page
-	 * can move the selected frame so the point lands outside it, after any
-	 * check. Once the debugger is the gesture's, page-side guards are armed: on
-	 * the approved element in its frame, and in every document enclosing that
-	 * frame. Each holds back a release (and with presses, a press) that misses
-	 * the approved element, and the gesture then fails. The gesture disarms
-	 * its own guards before it gives up the debugger, and sends nothing once
-	 * they could have run out.
+	 * The page can replace an approved target in place, or move frames so the
+	 * point lands in another document, after any check. Once the debugger is
+	 * the gesture's, page-side guards are armed: on the approved element in
+	 * its frame, and in every other frame of the tab Orchestrator can reach.
+	 * Each holds back a release (and with presses, a press) that misses the
+	 * approved element, and the gesture then fails; so does a gesture whose
+	 * release never reached the approved frame (it went to a frame without a
+	 * guard). The gesture disarms its own guards before it gives up the
+	 * debugger, and sends nothing once they could have run out.
 	 */
 	private async guardedRelease<T>(
 		ctx: Context,
@@ -740,30 +741,42 @@ export class Executor {
 		gesture: (binding: InputBinding | undefined) => Promise<T>,
 	): Promise<T> {
 		if (!binding) return gesture(undefined);
-		const selected = ctx.extras.frame;
-		const enclosing = selected && selected.logicalTabId === page.logicalId ? selected.chain.map((link) => link.parentFrameId) : [];
-		const armed: { frameId: number; token: unknown }[] = [];
+		const armed: { frameId: number; token: unknown; approved: boolean }[] = [];
 		let deadline = 0;
 		let mismatch = false;
-		const arm = async (frameId: number, request: Record<string, unknown>) => {
+		// Whether the approved frame saw the release; unknown when its document
+		// is gone (most likely navigated by the release itself).
+		let reached: boolean | undefined;
+		const arm = async (frameId: number, approved: boolean, request: Record<string, unknown>) => {
 			const { token } = (await this.content(page, ctx, { op: "arm-release", presses, ...request }, frameId)) as { token?: unknown };
-			armed.push({ frameId, token });
+			armed.push({ frameId, token, approved });
 		};
 		const disarm = async () => {
-			for (const { frameId, token } of armed.splice(0)) {
-				// A page that is gone was most likely navigated by the release itself.
-				const result = (await this.content(page, ctx, { op: "disarm-release", token }, frameId).catch(() => ({ mismatch: false }))) as { mismatch?: boolean };
+			for (const { frameId, token, approved } of armed.splice(0)) {
+				const result = (await this.content(page, ctx, { op: "disarm-release", token }, frameId).catch(() => ({ gone: true }))) as {
+					mismatch?: boolean;
+					released?: boolean;
+					gone?: boolean;
+				};
 				if (result.mismatch === true) mismatch = true;
+				if (approved) reached = result.gone === true ? undefined : result.released === true;
 			}
 		};
 		const result = await gesture({
 			verify: async () => {
+				// One read of the selected frame, before anything can change it.
+				const approvedFrame = this.frameFor(ctx, page);
 				await binding.verify();
 				// Before arming: the page-side guards last longer than this.
 				deadline = Date.now() + RELEASE_GUARD_WINDOW_MS;
 				try {
-					await arm(this.frameFor(ctx, page), { expectDocument: (approvalBinding as Record<string, unknown>).document, ref });
-					for (const frameId of enclosing) await arm(frameId, { outside: true });
+					await arm(approvedFrame, true, { expectDocument: (approvalBinding as Record<string, unknown>).document, ref });
+					const frames = (await this.deps.chrome.webNavigation.getAllFrames({ tabId: page.tabId })) ?? [];
+					for (const { frameId } of frames) {
+						// A frame Orchestrator cannot reach stays unguarded; a release
+						// that goes there never reaches the approved frame, noticed below.
+						if (frameId !== approvedFrame) await arm(frameId, false, { outside: true }).catch(() => undefined);
+					}
 				} catch (error) {
 					await disarm();
 					throw error;
@@ -772,10 +785,14 @@ export class Executor {
 			intact: () => binding.intact() && Date.now() < deadline,
 			settle: disarm,
 		});
-		if (mismatch) {
+		// A release held back by an open dialog was never sent.
+		const dialogOpened = isRecord(result) && result.dialogOpened === true;
+		if (mismatch || (reached === false && !dialogOpened)) {
 			throw new BridgeError(
 				"BROWSER_TARGET_CHANGED",
-				"The element the user approved changed while the action was being sent, so the page held it back. Take a new snapshot and try again.",
+				mismatch
+					? "The element the user approved changed while the action was being sent, so the page held it back. Take a new snapshot and try again."
+					: "The release went somewhere other than the element the user approved, which Orchestrator could not hold back. Check the page, take a new snapshot, and try again.",
 			);
 		}
 		return result;

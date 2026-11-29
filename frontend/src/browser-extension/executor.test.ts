@@ -637,7 +637,17 @@ describe("Executor", () => {
 			await expect(run("drag", { ref: help, targetRef: buy, approvalBinding: stale })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		}
 		expect(moves()).toBe(before);
-		await run("drag", { ref: help, targetRef: buy, approvalBinding: binding });
+		// Chrome delivers the release to the approved target under the pointer.
+		const target = document.getElementById("buy")!;
+		Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target });
+		fake.onMouse = (params) => {
+			if (params.type === "mouseReleased") target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+		};
+		try {
+			await run("drag", { ref: help, targetRef: buy, approvalBinding: binding });
+		} finally {
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		}
 		expect(moves()).toBeGreaterThan(before);
 	});
 
@@ -729,6 +739,20 @@ describe("Executor", () => {
 
 			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 			expect(dropped).toBe(0);
+		});
+
+		it("refuses an approved drag whose release never reaches the approved frame", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			// An iframe now covers the drop point: Chrome delivers the release
+			// into it, and this document sees nothing.
+			fake.onMouse = () => undefined;
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		});
 
 		it("drops nothing onto the page once an approved drag's guards could have run out", async () => {
@@ -1074,6 +1098,38 @@ describe("Executor", () => {
 			[2, "token-2"],
 			[0, "token-0"],
 			[1, "token-1"],
+		]);
+	});
+
+	it("guards a sibling frame too, and refuses an approved drag that drops in it", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 3, parentFrameId: 0, url: "https://shop.test/ad" },
+		];
+		const guards: { frameId: number; message: Record<string, unknown> }[] = [];
+		fake.frameResponder = (frameId, message) => {
+			if (String(message.op).endsWith("-release")) guards.push({ frameId, message });
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "geometry" && frameId === 1) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping") return { visibility: "visible", documentId: `doc-${frameId}` };
+			if (message.op === "arm-release") return { token: `token-${frameId}` };
+			// A layout change put the sibling frame under the drop point.
+			if (message.op === "disarm-release") return frameId === 3 ? { mismatch: true } : { mismatch: false, released: frameId === 1 };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+
+		await expect(
+			run("drag", { ref: "eSource", targetRef: "eTarget", approvalBinding: { tabId: "t1", document: "doc-1", ref: "eTarget" } }),
+		).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(guards.filter((guard) => guard.message.op === "arm-release").map((guard) => [guard.frameId, guard.message.outside === true])).toEqual([
+			[1, false],
+			[0, true],
+			[3, true],
 		]);
 	});
 
