@@ -108,6 +108,12 @@ type taskResult struct {
 	// untilDoneTimedOut marks a `--until done` wait that ended while the task
 	// was still in progress (not printed).
 	untilDoneTimedOut bool
+	// followUp: the orchestrator turns its workers' reports started after the
+	// task's turn (read by `--until done`; not printed).
+	followUp taskFollowUp
+	// goneWorkers: the orchestrator finished and the only workers not done
+	// can no longer be read (for example deleted sessions); not printed.
+	goneWorkers []string
 }
 
 // taskWorkerReport is one worker of an orchestrator task in `--until done`
@@ -894,11 +900,102 @@ type taskActivity struct {
 
 // taskMessage is the part of a conversation message a task's reply needs.
 type taskMessage struct {
-	ID       string `json:"id"`
-	TurnID   string `json:"turnId"`
-	Sequence int64  `json:"sequence"`
-	Role     string `json:"role"`
-	Text     string `json:"text"`
+	ID              string `json:"id"`
+	TurnID          string `json:"turnId"`
+	Sequence        int64  `json:"sequence"`
+	Role            string `json:"role"`
+	Origin          string `json:"origin"`
+	SenderSessionID string `json:"senderSessionId"`
+	Text            string `json:"text"`
+}
+
+// taskFollowUp describes the orchestrator turns that its workers' reports
+// started after the task's own turn.
+type taskFollowUp struct {
+	// pending names a follow-up turn that is still queued or running.
+	pending string
+	// reply and replySequence are the last reply of a finished follow-up turn.
+	reply         string
+	replySequence int64
+	// failed names a follow-up turn that failed or was interrupted.
+	failed string
+}
+
+// workerReportsHeader starts the message the daemon sends an orchestrator
+// with its workers' reports; each report links its worker as
+// "(ao://sessions/<project>/<worker>)".
+const workerReportsHeader = "Reports since your previous turn:"
+
+// reportsFromWorkers reports whether text is a worker-report message that
+// carries a report from one of workers.
+func reportsFromWorkers(text string, workers []string) bool {
+	if !strings.HasPrefix(strings.TrimSpace(text), workerReportsHeader) {
+		return false
+	}
+	for _, worker := range workers {
+		if strings.Contains(text, "/"+url.PathEscape(worker)+")") {
+			return true
+		}
+	}
+	return false
+}
+
+// workerFollowUps reads the turns after turnID that were started by messages
+// from the task's workers (their reports), up to the next turn a person or
+// anything else started. The orchestrator often gives its final answer there.
+func (conv *taskConversation) workerFollowUps(turnID string, workers []string) taskFollowUp {
+	out := taskFollowUp{replySequence: -1}
+	start := -1
+	for i, turn := range conv.Turns {
+		if turn.ID == turnID {
+			start = i
+		}
+	}
+	if start < 0 {
+		return out
+	}
+	batched := map[string]bool{}
+	for _, b := range conv.BatchedDeliveries {
+		if b.DeliveredWithTurnID != "" {
+			batched[b.TurnID] = true
+		}
+	}
+	accepted := map[string]bool{turnID: true}
+	for _, turn := range conv.Turns[start+1:] {
+		if batched[turn.ID] {
+			// Delivered with another turn's input: that turn answers it.
+			continue
+		}
+		fromWorker, other := turn.RetryOfTurnID != "" && accepted[turn.RetryOfTurnID], false
+		for _, msg := range conv.Messages {
+			if msg.TurnID != turn.ID || msg.Role != "user" {
+				continue
+			}
+			if msg.Origin != "human" && (slices.Contains(workers, msg.SenderSessionID) || reportsFromWorkers(msg.Text, workers)) {
+				fromWorker = true
+			} else {
+				other = true
+			}
+		}
+		if !fromWorker || other {
+			break
+		}
+		accepted[turn.ID] = true
+		switch turn.State {
+		case "queued", "running":
+			if out.pending == "" {
+				out.pending = turn.ID
+			}
+		case "completed", "recovered":
+			if reply, seq := conv.finalReply(turn.ID); reply != "" && seq > out.replySequence {
+				out.reply, out.replySequence = reply, seq
+			}
+			out.failed = "" // a later answer supersedes an earlier failure
+		case "failed", "interrupted":
+			out.failed = turn.ID
+		}
+	}
+	return out
 }
 
 type taskBatchedDelivery struct {
@@ -1187,6 +1284,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 	// An orchestrator task is only as finished as the workers its turn started.
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
 		res = c.foldTaskWorkers(ctx, res, eval.spawned, eval.spawnedNow)
+		if conv != nil && res.Status == taskStatusDone {
+			res.followUp = conv.workerFollowUps(eval.turnID, eval.spawned)
+		}
 	}
 	res.phase = eval.phase
 	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", activity: sess.Activity.State}
@@ -1242,6 +1342,9 @@ type taskWorkerPass struct {
 	stopped []taskStoppedWorker
 	// reports is every worker's reading, in order, for `--until done`.
 	reports []taskWorkerReport
+	// gone holds the unread workers whose read failed for good (such as a
+	// deleted session), with the error; they are also in active.
+	gone []string
 }
 
 // taskStoppedWorker is a waiting worker whose own evaluation named the
@@ -1268,6 +1371,9 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 			// An unread worker may still be working, whichever attempt started
 			// it, so the task cannot be reported done or failed from it.
 			pass.active = append(pass.active, fmt.Sprintf("%s (could not be read: %s)", worker, w.Reason))
+			if !obs.transient {
+				pass.gone = append(pass.gone, fmt.Sprintf("%s (%s)", worker, w.Reason))
+			}
 			continue
 		}
 		switch w.Status {
@@ -1314,6 +1420,11 @@ func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, wo
 		pass = c.readTaskWorkers(ctx, workers, current)
 	}
 	res.workers = pass.reports
+	if turnDone && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.gone) > 0 && len(pass.gone) == len(pass.active) {
+		// Only workers that can no longer be read are left: no later read
+		// will show them finishing.
+		res.goneWorkers = pass.gone
+	}
 	switch {
 	case len(pass.needs) > 0:
 		res.Status = taskStatusNeedsInput

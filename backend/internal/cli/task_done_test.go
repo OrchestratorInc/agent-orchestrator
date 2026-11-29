@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"reflect"
 	"sort"
@@ -67,6 +68,8 @@ func TestTaskWaitUntilDoneExitPaths(t *testing.T) {
 			name:     "needs input",
 			final:    `{"turns":[{"id":"t1","state":"running"}],"activities":[{"turnId":"t1","activityKind":"approval","status":"pending"}]}`,
 			wantExit: 3, wantStatus: "needs_input", wantReason: []string{"waiting for your answer or approval"},
+			// The follow-up keeps waiting for completion, not only for a start.
+			wantFix: "then keep waiting with `ao task wait repo-1 --until done`",
 		},
 		{
 			name:     "timeout while still running",
@@ -176,7 +179,7 @@ func TestTaskWaitUntilDoneInterruptedExitsFour(t *testing.T) {
 
 	c := &commandContext{deps: deps.withDefaults()}
 	res := c.waitTaskDone(ctx, taskResult{TaskID: "repo-1"}, time.Hour)
-	if !res.waitInterrupted || res.Status != taskStatusRunning || !strings.Contains(res.Reason, "do not start it again") ||
+	if !res.waitInterrupted || res.Status != taskStatusRunning || !strings.Contains(res.Reason, "interrupted while the task was still running; it is still in progress, so do not start it again") ||
 		!strings.Contains(res.Fix, "ao task wait repo-1 --until done") {
 		t.Fatalf("result = %+v", res)
 	}
@@ -490,6 +493,250 @@ func TestTaskWaitUntilDoneTimestampedTerminalIdleKeepsWaiting(t *testing.T) {
 		t.Fatalf("exit = %d (%v), want 4\n%s", got, err, out)
 	}
 	if res := decodeTaskDoneResult(t, out); !strings.Contains(res["reason"].(string), "still in progress") {
+		t.Fatalf("result = %v", res)
+	}
+}
+
+// A done turn with no reply text says so in text output, and control
+// characters a terminal could act on are dropped from a reply.
+func TestTaskWaitUntilDoneEmptyAndControlReplies(t *testing.T) {
+	cases := []struct {
+		name     string
+		messages string
+		want     string
+	}{
+		{
+			name:     "no reply text",
+			messages: `[{"id":"m1","turnId":"t1","sequence":1,"role":"user","text":"run the tests"}]`,
+			want:     "task repo-1: done (the agent finished its turn)\n  sessions: repo-1\nreply: (the agent wrote no reply text)\n",
+		},
+		{
+			name:     "C1 controls dropped, unicode kept",
+			messages: `[{"id":"m2","turnId":"t1","sequence":2,"role":"assistant","text":"done \u009b2J ✓ 完了 é שלום 👍🏽"}]`,
+			want:     "task repo-1: done (the agent finished its turn)\n  sessions: repo-1\nreply:\ndone 2J ✓ 完了 é שלום 👍🏽\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "waiting_input"))
+			d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"completed"}],"messages":`+tc.messages+`}`)
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-1", "--until", "done")
+			if err != nil {
+				t.Fatalf("exit = %d: %v", ExitCode(err), err)
+			}
+			if out != tc.want {
+				t.Fatalf("stdout = %q, want %q", out, tc.want)
+			}
+		})
+	}
+}
+
+// An orchestrator task whose only unfinished worker was deleted fails at
+// once instead of waiting out the timeout; a worker the daemon cannot reach
+// for a moment keeps the wait going, and the default wait is unchanged.
+func TestTaskWaitUntilDoneDeletedWorker(t *testing.T) {
+	setup := func(t *testing.T, workerStatus int) (*taskDaemon, Deps) {
+		d := newTaskDaemon(t)
+		deps := fakeClockDeps()
+		d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+		d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+		d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[
+			{"id":"m2","turnId":"t2","sequence":4,"role":"assistant","text":"Started repo-3 and repo-4."}],"activities":[
+			{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}},
+			{"id":"a2","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-4"}}]}`)
+		d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}],"messages":[
+			{"id":"x1","turnId":"w1","sequence":3,"role":"assistant","text":"calc fixed"}]}`)
+		d.set("GET /api/v1/sessions/repo-4", workerStatus, `{"error":{"code":"SESSION_NOT_FOUND","message":"session not found"}}`)
+		return d, deps
+	}
+
+	t.Run("deleted worker fails the task", func(t *testing.T) {
+		_, deps := setup(t, 404)
+		start := deps.Now()
+		out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+		if got := ExitCode(err); got != 1 {
+			t.Fatalf("exit = %d (%v), want 1\n%s", got, err, out)
+		}
+		res := decodeTaskDoneResult(t, out)
+		if res["status"] != "failed" || !strings.Contains(res["reason"].(string), "can no longer be read") ||
+			!strings.Contains(res["reason"].(string), "repo-4") || !strings.Contains(res["fix"].(string), "do not start it again") {
+			t.Fatalf("result = %v", res)
+		}
+		if waited := deps.Now().Sub(start); waited > time.Minute {
+			t.Fatalf("waited %s before failing", waited)
+		}
+		workers := res["workers"].([]any)
+		if len(workers) != 2 || workers[0].(map[string]any)["reply"] != "calc fixed" {
+			t.Fatalf("workers = %v", workers)
+		}
+	})
+
+	t.Run("unreachable worker keeps waiting", func(t *testing.T) {
+		_, deps := setup(t, 503)
+		out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+		if got := ExitCode(err); got != 4 {
+			t.Fatalf("exit = %d (%v), want 4\n%s", got, err, out)
+		}
+	})
+
+	t.Run("default wait is unchanged", func(t *testing.T) {
+		_, deps := setup(t, 404)
+		out, _, err := executeCLI(t, deps, "task", "status", "repo-orchestrator:t2", "--json")
+		if ExitCode(err) != 0 || !strings.Contains(out, `"status": "running"`) {
+			t.Fatalf("exit = %d, stdout = %s", ExitCode(err), out)
+		}
+	})
+}
+
+// An orchestrator often answers in a later turn that its workers' reports
+// start. `--until done` waits for those turns and returns their final reply;
+// a later turn a person started is not part of the task.
+func TestTaskWaitUntilDoneOrchestratorAnswersWorkerReports(t *testing.T) {
+	const head = `{"turns":[{"id":"t2","state":"completed"},%s],"messages":[
+		{"id":"m1","turnId":"t2","sequence":1,"role":"user","origin":"human","text":"fix calc"},
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-3; I will report back when it finishes."},
+		{"id":"m3","turnId":"t3","sequence":5,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [fix calc](ao://sessions/repo/repo-3)\ncalc fixed"}%s],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`
+	running := fmt.Sprintf(head, `{"id":"t3","state":"running"}`, "")
+	answered := fmt.Sprintf(head, `{"id":"t3","state":"completed"},{"id":"t4","state":"running"}`, `,
+		{"id":"m4","turnId":"t3","sequence":6,"role":"assistant","origin":"provider","text":"repo-3 fixed calc.py and committed it."},
+		{"id":"m5","turnId":"t4","sequence":7,"role":"user","origin":"human","text":"now update the docs"}`)
+
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "active"))
+	d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}],"messages":[
+		{"id":"x1","turnId":"w1","sequence":3,"role":"assistant","text":"calc fixed"}]}`)
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		if deps.Now().Sub(start) < time.Minute {
+			return 200, running
+		}
+		return 200, answered
+	})
+
+	// The default status still reads done once the turn and its worker are.
+	out, _, err := executeCLI(t, deps, "task", "status", "repo-orchestrator:t2", "--json")
+	if ExitCode(err) != 0 || !strings.Contains(out, `"status": "done"`) {
+		t.Fatalf("status: exit = %d, stdout = %s", ExitCode(err), out)
+	}
+
+	out, _, err = executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	if res["status"] != "done" || res["reply"] != "repo-3 fixed calc.py and committed it." {
+		t.Fatalf("result = %v", res)
+	}
+	if deps.Now().Sub(start) < time.Minute {
+		t.Fatal("returned before the orchestrator answered its worker's report")
+	}
+
+	// Timing out while it answers says so.
+	d2 := newTaskDaemon(t)
+	d2.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "active"))
+	d2.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+	d2.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	d2.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, running)
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "30s", "--json")
+	if ExitCode(err) != 4 || !strings.Contains(out, "still answering their reports (turn t3)") {
+		t.Fatalf("exit = %d, stdout = %s", ExitCode(err), out)
+	}
+}
+
+// A worker report the daemon batched into another turn's input is answered
+// there; its own queued row does not keep the wait going.
+func TestTaskWaitUntilDoneBatchedWorkerReport(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"queued"}],
+		"batchedDeliveries":[{"turnId":"t3","deliveredWithTurnId":"t2"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"repo-3 fixed calc."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [fix calc](ao://sessions/repo/repo-3)"}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	if res := decodeTaskDoneResult(t, out); res["status"] != "done" || res["reply"] != "repo-3 fixed calc." {
+		t.Fatalf("result = %v", res)
+	}
+}
+
+// A worker's report can reach the orchestrator as a new turn just after the
+// worker finished: a done orchestrator reading is confirmed once more.
+func TestTaskWaitUntilDoneConfirmsOrchestratorDone(t *testing.T) {
+	const conv = `{"turns":[{"id":"t2","state":"completed"}%s],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-3; I will answer when it reports."}%s],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`
+	reports := `,{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [fix calc](ao://sessions/repo/repo-3)"}`
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	reads := 0
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		reads++
+		switch {
+		case reads == 1: // the worker finished; its report is not delivered yet
+			return 200, fmt.Sprintf(conv, "", "")
+		case reads == 2:
+			return 200, fmt.Sprintf(conv, `,{"id":"t3","state":"running"}`, reports)
+		default:
+			return 200, fmt.Sprintf(conv, `,{"id":"t3","state":"completed"}`, reports+`,{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: calc is fixed."}`)
+		}
+	})
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	if res := decodeTaskDoneResult(t, out); res["status"] != "done" || res["reply"] != "FINAL: calc is fixed." {
+		t.Fatalf("result = %v", res)
+	}
+}
+
+// A failed turn answering the workers' reports is named in the reason.
+func TestTaskWaitUntilDoneFailedFollowUpIsNamed(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"failed","errorMessage":"usage limit"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-3."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [fix calc](ao://sessions/repo/repo-3)"}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	if res["status"] != "done" || res["reply"] != "Started repo-3." || !strings.Contains(res["reason"].(string), "its turn t3 answering their reports did not finish") {
+		t.Fatalf("result = %v", res)
+	}
+}
+
+// A retry of a failed report-answer turn carries the orchestrator's answer.
+func TestTaskWaitUntilDoneRetriedFollowUp(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"failed"},{"id":"t4","state":"completed","retryOfTurnId":"t3"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-3."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [fix calc](ao://sessions/repo/repo-3)"},
+		{"id":"m4","turnId":"t4","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: calc is fixed."}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	if res["status"] != "done" || res["reply"] != "FINAL: calc is fixed." || strings.Contains(res["reason"].(string), "did not finish") {
 		t.Fatalf("result = %v", res)
 	}
 }

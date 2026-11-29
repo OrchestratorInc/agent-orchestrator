@@ -68,8 +68,8 @@ keep polling until the task is `done`, `failed` or `needs_input`, or the timeout
 
 | Code | Meaning |
 |---|---|
-| `0` | `done`. The agent's final reply is printed after the status lines (`reply:`), and `--json` sets `reply`. |
-| `1` | `failed`. |
+| `0` | `done`. The agent's final reply is printed after the status lines (`reply:`, or `reply: (the agent wrote no reply text)`), and `--json` sets `reply`. |
+| `1` | `failed`, including an orchestrator task whose only unfinished workers can no longer be read (for example deleted sessions). |
 | `2` | Usage error (an unknown `--until` value, or `--until` on `start` without `--wait`). |
 | `3` | `needs_input`: the agent (or one of its workers) waits on the user. Answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. |
 | `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. The task is still in progress: do not start it again; run `ao task wait <task-id> --until done` again. |
@@ -81,11 +81,20 @@ With `--json` the object has three more fields, always present in this mode:
   Replies longer than 8000 characters keep their start and end around a
   `[... N chars omitted; full entry: <command> ...]` marker that names the
   command printing the full text.
+- For a task sent to a Chat orchestrator, `reply` is its last answer on the
+  task, including turns that its workers' reports started after its own turn;
+  while it is still answering those reports the task reads `running`. A turn
+  a person starts afterwards is a new task and is not included.
 - `replyTruncated`: `true` when `reply` was shortened.
 - `workers`: for a task sent to a Chat orchestrator, each worker it started as
   `{sessionId, status, reason, reply, replyTruncated}` (a worker's reply is
   kept to 2000 characters and set only when that worker is `done`); `[]`
   otherwise.
+
+In this mode every `fix` that says to keep waiting names
+`ao task wait <task-id> --until done`, so following it keeps waiting for
+completion. Control characters are removed from replies; other Unicode is
+printed as written.
 
 A terminal (TUI) session whose agent records no turns cannot show that a task
 is done. If the wait sees it work and then return to its prompt, it ends with
