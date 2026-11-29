@@ -13099,6 +13099,8 @@ export interface components {
             agentResponse: string;
             /** Format: date-time */
             at: string;
+            errorMessage?: string;
+            failed?: boolean;
             harness?: string;
             unfinished?: boolean;
             userRequest: string;

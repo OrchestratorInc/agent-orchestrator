@@ -105,7 +105,7 @@ func TestChatHandoffTurnsKeepUnfinishedTurns(t *testing.T) {
 	want := []domain.HandoffTurn{
 		{UserRequest: "lighter fonts", AgentResponse: "done"},
 		{UserRequest: "copy the colorful fade-in", AgentResponse: "I'll inspect the intro first.", Unfinished: true},
-		{UserRequest: "restart the server", Unfinished: true},
+		{UserRequest: "restart the server", Unfinished: true, Failed: true},
 		{UserRequest: "check the logs", AgentResponse: "logs are clean"},
 		{UserRequest: "push the branch", Unfinished: true},
 	}
