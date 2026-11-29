@@ -434,6 +434,7 @@
 	"cloud.startupError.agentRestarting": "Se está iniciando de nuevo el agente…",
 	"cloud.startupError.retryFailed": "No se pudo reintentar: {{message}}",
 	"cloud.startupError.retryUnavailable": "Esta sesión no se puede reintentar ahora.",
+	"cloud.startupError.retryTimedOut": "AO Cloud no respondió a tiempo. Vuelve a intentarlo.",
 	"cloud.startupError.stillRetrying": "Orchestrator sigue reintentando.",
 	"cloud.startupError.providerWaiting": "Esperando al proveedor del sandbox.",
 	"cloud.startupError.restoreToRetry": "Esta sesión se eliminó. Restáurala para volver a intentarlo.",

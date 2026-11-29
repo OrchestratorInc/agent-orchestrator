@@ -433,6 +433,7 @@
 	"cloud.startupError.agentRestarting": "에이전트를 다시 시작하고 있습니다…",
 	"cloud.startupError.retryFailed": "다시 시도할 수 없습니다: {{message}}",
 	"cloud.startupError.retryUnavailable": "지금은 이 세션을 다시 시도할 수 없습니다.",
+	"cloud.startupError.retryTimedOut": "AO Cloud가 제때 응답하지 않았습니다. 다시 시도하세요.",
 	"cloud.startupError.stillRetrying": "Orchestrator가 계속 다시 시도하고 있습니다.",
 	"cloud.startupError.providerWaiting": "샌드박스 제공자를 기다리는 중입니다.",
 	"cloud.startupError.restoreToRetry": "이 세션은 삭제되었습니다. 다시 시도하려면 세션을 복원하세요.",

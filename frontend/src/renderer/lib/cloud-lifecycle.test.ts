@@ -9,6 +9,8 @@ import {
 	cloudWorkerAnswering,
 	isCloudPausedStage,
 	PROVIDER_UNAVAILABLE_CODE,
+	START_REQUEST_TIMEOUT_CODE,
+	START_REQUEST_TIMEOUT_MS,
 	requestCloudWorkspaceCheckout,
 	restoreCloudSession,
 	resumeCloudSession,
@@ -320,5 +322,37 @@ describe("cloudWorkerAnswering", () => {
 		const local = session("running", "running", true);
 		delete local.cloud;
 		expect(cloudWorkerAnswering(local)).toBe(false);
+	});
+});
+
+// A start request that never settles (a dropped connection, a hung proxy)
+// used to hold every Retry and Resume of the session forever: Retry was
+// disabled, or its click was dropped. Its slot is now freed after a bound and
+// its callers get an error to show.
+describe("a start request that never answers", () => {
+	it("frees the session's start slot, and fails a clicked retry, so Retry can be used again", async () => {
+		vi.useFakeTimers();
+		try {
+			// A resume sent on opening the session that never answers.
+			const hung = { resumeSession: vi.fn(() => new Promise<never>(() => undefined)) };
+			void resumeCloudSession(hung, "org-1", "stuck-1");
+			expect(cloudSessionStartRequestInFlight("org-1", "stuck-1")).toBe(true);
+			await vi.advanceTimersByTimeAsync(START_REQUEST_TIMEOUT_MS);
+			expect(cloudSessionStartRequestInFlight("org-1", "stuck-1")).toBe(false);
+
+			// A clicked retry that never answers ends with an error to show.
+			const stuckRetry = retryCloudSessionStartup({ retrySessionStartup: vi.fn(() => new Promise<never>(() => undefined)) }, "org-1", "stuck-1");
+			const failure = stuckRetry.catch((error: unknown) => error);
+			await vi.advanceTimersByTimeAsync(START_REQUEST_TIMEOUT_MS);
+			expect(await failure).toMatchObject({ code: START_REQUEST_TIMEOUT_CODE });
+			expect(cloudSessionStartRequestInFlight("org-1", "stuck-1")).toBe(false);
+
+			// The next Retry is a real request.
+			const retrySessionStartup = vi.fn().mockResolvedValue({ session: { id: "stuck-1" } });
+			await retryCloudSessionStartup({ retrySessionStartup }, "org-1", "stuck-1");
+			expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "stuck-1");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

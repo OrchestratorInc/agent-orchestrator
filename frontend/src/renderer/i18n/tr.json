@@ -395,6 +395,7 @@
 	"cloud.startupError.agentRestarting": "Aracı yeniden başlatılıyor…",
 	"cloud.startupError.retryFailed": "Yeniden denenemedi: {{message}}",
 	"cloud.startupError.retryUnavailable": "Bu oturum şu anda yeniden başlatılamıyor.",
+	"cloud.startupError.retryTimedOut": "AO Cloud zamanında yanıt vermedi. Yeniden deneyin.",
 	"cloud.startupError.stillRetrying": "Orchestrator hâlâ yeniden deniyor.",
 	"cloud.startupError.providerWaiting": "Korumalı alan sağlayıcısı bekleniyor.",
 	"cloud.startupError.restoreToRetry": "Bu oturum silinmiş. Yeniden denemek için geri yükleyin.",

@@ -9,7 +9,7 @@ import { useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useCloudSessionStartRequestInFlight } from "../hooks/useCloudWorkspaceReady";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { CloudCpError, type CloudCpClient } from "../lib/cloud-cp";
-import { isWorkspaceStartupError, requestCloudWorkspaceCheckout, retryCloudSessionStartup, type CloudStartupProblem } from "../lib/cloud-lifecycle";
+import { isWorkspaceStartupError, requestCloudWorkspaceCheckout, retryCloudSessionStartup, START_REQUEST_TIMEOUT_CODE, type CloudStartupProblem } from "../lib/cloud-lifecycle";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cn } from "../lib/utils";
 import { CoderWorkspaceLinkButton } from "./CoderWorkspaceLinkButton";
@@ -62,9 +62,9 @@ export async function requestWorkspaceRetry(
  * Files panel's Retry say the same.
  */
 export function startupRetryErrorText(t: TFunction, error: unknown): string {
-	return error instanceof CloudCpError && error.code === "startup_retry_unavailable"
-		? t("cloud.startupError.retryUnavailable")
-		: t("cloud.startupError.retryFailed", { message: error instanceof Error ? error.message : String(error) });
+	if (error instanceof CloudCpError && error.code === "startup_retry_unavailable") return t("cloud.startupError.retryUnavailable");
+	if (error instanceof CloudCpError && error.code === START_REQUEST_TIMEOUT_CODE) return t("cloud.startupError.retryTimedOut");
+	return t("cloud.startupError.retryFailed", { message: error instanceof Error ? error.message : String(error) });
 }
 
 /** True once `waiting` has held for {@link RETRY_PICKUP_LIMIT_MS} since this retry. */

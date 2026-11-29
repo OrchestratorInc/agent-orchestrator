@@ -395,6 +395,7 @@
 	"cloud.startupError.agentRestarting": "Starting the agent again…",
 	"cloud.startupError.retryFailed": "Couldn't retry: {{message}}",
 	"cloud.startupError.retryUnavailable": "This session can't be retried right now.",
+	"cloud.startupError.retryTimedOut": "AO Cloud didn't answer in time. Try again.",
 	"cloud.startupError.stillRetrying": "Orchestrator is still retrying.",
 	"cloud.startupError.providerWaiting": "Waiting on the sandbox provider.",
 	"cloud.startupError.restoreToRetry": "This session was deleted. Restore it to retry.",

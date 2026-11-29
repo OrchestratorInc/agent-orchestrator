@@ -434,6 +434,7 @@
 	"cloud.startupError.agentRestarting": "Redémarrage de l'agent…",
 	"cloud.startupError.retryFailed": "Impossible de réessayer : {{message}}",
 	"cloud.startupError.retryUnavailable": "Cette session ne peut pas être relancée pour le moment.",
+	"cloud.startupError.retryTimedOut": "AO Cloud n'a pas répondu à temps. Réessayez.",
 	"cloud.startupError.stillRetrying": "Orchestrator continue de réessayer.",
 	"cloud.startupError.providerWaiting": "En attente du fournisseur du bac à sable.",
 	"cloud.startupError.restoreToRetry": "Cette session a été supprimée. Restaurez-la pour réessayer.",

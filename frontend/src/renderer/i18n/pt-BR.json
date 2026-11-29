@@ -434,6 +434,7 @@
 	"cloud.startupError.agentRestarting": "Iniciando o agente de novo…",
 	"cloud.startupError.retryFailed": "Não foi possível tentar novamente: {{message}}",
 	"cloud.startupError.retryUnavailable": "Não é possível tentar esta sessão novamente agora.",
+	"cloud.startupError.retryTimedOut": "O AO Cloud não respondeu a tempo. Tente novamente.",
 	"cloud.startupError.stillRetrying": "O Orchestrator continua tentando.",
 	"cloud.startupError.providerWaiting": "Aguardando o provedor do sandbox.",
 	"cloud.startupError.restoreToRetry": "Esta sessão foi excluída. Restaure-a para tentar de novo.",

@@ -389,6 +389,7 @@
 	"cloud.startupError.agentRestarting": "Повторный запуск агента…",
 	"cloud.startupError.retryFailed": "Не удалось повторить попытку: {{message}}",
 	"cloud.startupError.retryUnavailable": "Сейчас эту сессию нельзя запустить повторно.",
+	"cloud.startupError.retryTimedOut": "AO Cloud не ответил вовремя. Повторите попытку.",
 	"cloud.startupError.stillRetrying": "Orchestrator ещё выполняет повторную попытку.",
 	"cloud.startupError.providerWaiting": "Ожидание провайдера песочницы.",
 	"cloud.startupError.restoreToRetry": "Эта сессия удалена. Восстановите её, чтобы повторить попытку.",

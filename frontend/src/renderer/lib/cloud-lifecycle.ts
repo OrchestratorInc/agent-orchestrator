@@ -1,5 +1,6 @@
 import type { WorkspaceSession } from "../types/workspace";
 import type { CloudCpClient } from "./cloud-cp";
+import { CloudCpError } from "./cloud-cp/errors";
 import { FREESTYLE_PROVIDER } from "./cloud-offering";
 
 export type CloudLifecycleStage =
@@ -176,6 +177,18 @@ export function cloudWorkerAnswering(session?: WorkspaceSession): boolean {
  */
 export type CloudSessionStartRequest = "resume" | "checkout" | "restore" | "retry";
 
+/**
+ * How long a start request may stay in flight before its callers are told the
+ * control plane did not answer. Every Retry and Resume waits on (or is
+ * disabled by) a request already in flight, so one that never settled (a
+ * dropped connection, a hung proxy) used to hold them forever: the click did
+ * nothing. The request itself may still finish; its slot is freed either way.
+ */
+export const START_REQUEST_TIMEOUT_MS = 45_000;
+
+/** The code of a start request that got no answer within {@link START_REQUEST_TIMEOUT_MS}. */
+export const START_REQUEST_TIMEOUT_CODE = "START_REQUEST_TIMEOUT";
+
 const startRequestsInFlight = new Map<string, Promise<unknown>>();
 const startRequestListeners = new Set<() => void>();
 
@@ -193,10 +206,24 @@ function shareStartRequest<T>(kind: CloudSessionStartRequest, orgId: string, ses
 	} catch (error) {
 		sent = Promise.reject(error);
 	}
-	const request = sent.finally(() => {
-		startRequestsInFlight.delete(key);
+	// The slot is freed when the request settles, or after the bound if it
+	// never does, so a hung resume never disables Retry for good. A request the
+	// person clicked (a retry or a workspace checkout) also fails then, so the
+	// click ends with an error to show; a resume or restore keeps settling as
+	// it always has.
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const free = () => {
+		clearTimeout(timer);
+		if (startRequestsInFlight.get(key) === request) startRequestsInFlight.delete(key);
 		notifyStartRequests();
-	});
+	};
+	const clicked = kind === "retry" || kind === "checkout";
+	const request: Promise<T> = clicked
+		? Promise.race([sent, new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new CloudCpError("The control plane did not answer in time.", { status: 0, code: START_REQUEST_TIMEOUT_CODE })), START_REQUEST_TIMEOUT_MS);
+		})]).finally(free)
+		: sent.finally(free);
+	if (!clicked) timer = setTimeout(free, START_REQUEST_TIMEOUT_MS);
 	startRequestsInFlight.set(key, request);
 	notifyStartRequests();
 	return request;

@@ -433,6 +433,7 @@
 	"cloud.startupError.agentRestarting": "正在重新启动智能体…",
 	"cloud.startupError.retryFailed": "无法重试：{{message}}",
 	"cloud.startupError.retryUnavailable": "此会话现在无法重试。",
+	"cloud.startupError.retryTimedOut": "AO Cloud 未能及时响应。请重试。",
 	"cloud.startupError.stillRetrying": "Orchestrator 仍在重试。",
 	"cloud.startupError.providerWaiting": "正在等待沙盒提供商。",
 	"cloud.startupError.restoreToRetry": "此会话已删除。请恢复会话后重试。",

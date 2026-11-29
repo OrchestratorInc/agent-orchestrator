@@ -433,6 +433,7 @@
 	"cloud.startupError.agentRestarting": "Der Agent wird erneut gestartet…",
 	"cloud.startupError.retryFailed": "Erneuter Versuch fehlgeschlagen: {{message}}",
 	"cloud.startupError.retryUnavailable": "Diese Sitzung kann gerade nicht erneut gestartet werden.",
+	"cloud.startupError.retryTimedOut": "AO Cloud hat nicht rechtzeitig geantwortet. Versuche es erneut.",
 	"cloud.startupError.stillRetrying": "Orchestrator versucht es weiterhin.",
 	"cloud.startupError.providerWaiting": "Warten auf den Sandbox-Anbieter.",
 	"cloud.startupError.restoreToRetry": "Diese Sitzung wurde gelöscht. Stellen Sie sie wieder her, um es erneut zu versuchen.",

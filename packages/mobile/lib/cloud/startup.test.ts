@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { queuedConversationMessages } from "../chat/timelineModel";
 import { startupVisible, stepStatus } from "../session/sessionStartup";
-import { cloudStartupIndex, cloudStartupView } from "./startup";
+import { vi } from "vitest";
+import { cloudStartupIndex, cloudStartupView, retryCloudStartup } from "./startup";
 import type { CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -63,6 +64,30 @@ describe("cloud startup checklist", () => {
 	});
 });
 
+describe("a failed cloud start's step", () => {
+	// Seen in production: a session AO could not create the workspace for
+	// showed "Create the workspace" done and "Connect to the worker" failed,
+	// under "AO couldn't create this session's workspace".
+	it.each(["workspace_create_failed", "workspace_build_failed", "capacity_unavailable", "provider_unavailable", "workspace_not_ready"])(
+		"puts %s on the workspace step", (code) => {
+			const parked = cloudStartupView(session({
+				observedState: "terminated", runtimeState: "terminated",
+				startupError: { code, at: "2026-11-01T00:10:00Z", message: "AO couldn't create this session's workspace (the sandbox provider timed out). Try again shortly." },
+			} as Partial<CloudSession>), turns({ id: "t1", state: "queued" }));
+			expect(statuses(parked)).toEqual(["failed", "pending", "pending"]);
+			expect(parked?.branch).toBeUndefined();
+		},
+	);
+
+	it("puts a worker that never started on the worker step", () => {
+		const parked = cloudStartupView(session({
+			observedState: "terminated", runtimeState: "terminated",
+			startupError: { code: "worker_never_started", at: "2026-11-01T00:10:00Z", message: "The session's worker never started." },
+		} as Partial<CloudSession>), turns({ id: "t1", state: "queued" }));
+		expect(statuses(parked)).toEqual(["done", "failed", "pending"]);
+	});
+});
+
 describe("a starting cloud session's opening brief", () => {
 	// Seen on the Pixel: the brief sat in the timeline as sent and again in the
 	// composer's queue, because only the timeline was told which turn it was.
@@ -80,3 +105,21 @@ describe("a starting cloud session's opening brief", () => {
 	});
 });
 
+
+describe("Retry start", () => {
+	it("re-arms the start, and never does nothing: a missing organization or a session still stopped is an error", async () => {
+		const restarted = session({ observedState: "provisioning" });
+		const retryStartup = vi.fn().mockResolvedValue({ session: restarted });
+		await expect(retryCloudStartup({ retryStartup }, "o", "s1")).resolves.toBe(restarted);
+		expect(retryStartup).toHaveBeenCalledWith("o", "s1");
+
+		await expect(retryCloudStartup({ retryStartup }, undefined, "s1")).rejects.toThrow("organization");
+		expect(retryStartup).toHaveBeenCalledTimes(1);
+
+		const stillParked = session({
+			observedState: "terminated", runtimeState: "terminated",
+			startupError: { code: "workspace_create_failed", at: "2026-11-01T00:10:00Z", message: "AO couldn't create this session's workspace." },
+		} as Partial<CloudSession>);
+		await expect(retryCloudStartup({ retryStartup: vi.fn().mockResolvedValue({ session: stillParked }) }, "o", "s1")).rejects.toThrow("still stopped");
+	});
+});

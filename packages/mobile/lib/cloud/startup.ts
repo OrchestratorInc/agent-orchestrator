@@ -4,6 +4,7 @@ import type { ConversationSnapshot } from "../chat/types";
 import { startupAgentName, type SessionStartupView } from "../session/sessionStartup";
 import { cloudLifecycleStage, cloudStartupProblem } from "./lifecycle";
 import type { CloudSession } from "./types";
+import type { CloudClient } from "./client";
 
 // A starting cloud session shows the setup checklist a local start shows
 // (SessionStartupStatus), with the cloud's own three stages: the desktop's
@@ -29,6 +30,29 @@ const AGENT_STEP_ERRORS = new Set([
 	"agent_start_failed",
 	"conversation_restore_failed",
 ]);
+
+/**
+ * Startup errors about creating the sandbox itself: the provider could not
+ * create or build it, had no room, was not answering, or the sandbox never
+ * became ready. A parked session is observed "terminated" with no worker, so
+ * without this its failure read as the worker failing to connect, under a
+ * message saying the workspace could not be created.
+ */
+const WORKSPACE_STEP_ERRORS = new Set([
+	"workspace_create_failed",
+	"workspace_build_failed",
+	"capacity_unavailable",
+	"provider_unavailable",
+	"workspace_not_ready",
+]);
+
+/** The stage a failed start failed at: the error's own stage, else the furthest one reached. */
+function failedStage(session: CloudSession): number {
+	const code = session.startupError?.code;
+	if (code && AGENT_STEP_ERRORS.has(code)) return 2;
+	if (code && WORKSPACE_STEP_ERRORS.has(code)) return 0;
+	return Math.min(cloudStartupIndex(session), 2);
+}
 
 /**
  * Which stage is under way: 0 the sandbox is being created, 1 the worker inside
@@ -63,7 +87,7 @@ export function cloudStartupView(session: CloudSession, snapshot: Turns | null |
 	const base = { agentName, labels: CLOUD_STARTUP_LABELS, namingBranch: false, openingTurnId: opening?.id };
 
 	if (problem?.phase === "failed") {
-		const failedAt = session.startupError && AGENT_STEP_ERRORS.has(session.startupError.code) ? 2 : Math.min(reached, 2);
+		const failedAt = failedStage(session);
 		return {
 			...base,
 			failed: true,
@@ -113,4 +137,20 @@ export function useCloudStartup(session: CloudSession | null | undefined, snapsh
 			return { ...step, ...mark };
 		}),
 	};
+}
+
+/**
+ * Retries a failed start and returns the session as the control plane left
+ * it. Retry start never does nothing: it fails, for the screen to show, when
+ * the session's organization is not known yet (there is nothing to send it
+ * to), or when the control plane took the retry but the session still reads
+ * as stopped after a failed start.
+ */
+export async function retryCloudStartup(client: Pick<CloudClient, "retryStartup">, orgId: string | undefined, sessionId: string): Promise<CloudSession> {
+	if (!orgId) throw new Error("This session's organization hasn't loaded yet. Try again in a moment.");
+	const { session } = await client.retryStartup(orgId, sessionId);
+	if (cloudStartupProblem(session)?.phase === "failed") {
+		throw new Error("AO Cloud took the retry, but the session is still stopped. Try again shortly.");
+	}
+	return session;
 }

@@ -433,6 +433,7 @@
 	"cloud.startupError.agentRestarting": "エージェントを再度起動しています…",
 	"cloud.startupError.retryFailed": "再試行できませんでした: {{message}}",
 	"cloud.startupError.retryUnavailable": "このセッションは現在再試行できません。",
+	"cloud.startupError.retryTimedOut": "AO Cloud から時間内に応答がありませんでした。もう一度お試しください。",
 	"cloud.startupError.stillRetrying": "Orchestrator は再試行を続けています。",
 	"cloud.startupError.providerWaiting": "サンドボックスプロバイダーを待っています。",
 	"cloud.startupError.restoreToRetry": "このセッションは削除されました。再試行するにはセッションを復元してください。",
