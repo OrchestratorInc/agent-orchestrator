@@ -945,6 +945,33 @@ describe("CloudSessionChatSurface", () => {
 		expect(toSnapshot(session, endedEvents({ reason: "session_ended" }), "user-1").items.some((item) => item.kind === "message" && item.turnId === "turn-run")).toBe(true);
 	});
 
+	// An automation that ended its run's session (its time limit, its next run).
+	it("says an automation ended the session", () => {
+		expect(endedTurn({ reason: "session_ended", endedBy: { kind: "automation", automationId: "auto-1" } })?.sessionEnded).toEqual({ kind: "automation" });
+	});
+
+	// A person's Stop carries no reason. A control plane that names who stopped
+	// it tells the viewer's own Stop from a teammate's; an older one, or a
+	// malformed name, keeps today's plain Stop.
+	it("says who stopped the turn, and keeps a plain Stop without a stopper", () => {
+		expect(endedTurn({ stoppedBy: { kind: "user", userId: "user-1", name: "Me" } })).toMatchObject({ state: "interrupted", stoppedBy: { kind: "you" } });
+		expect(endedTurn({ stoppedBy: { kind: "user", userId: "user-2", name: " Ada Lovelace " } })?.stoppedBy).toEqual({ kind: "user", name: "Ada Lovelace" });
+		expect(endedTurn({ stoppedBy: { kind: "user", userId: "user-2" } })?.stoppedBy).toEqual({ kind: "user" });
+		expect(endedTurn({ stoppedBy: { kind: "user", userId: "user-2" } })?.sessionEnded).toBeUndefined();
+		for (const stoppedBy of [undefined, null, "user", { kind: "user" }, { kind: "robot", userId: "user-2" }, { kind: "user", userId: "" }]) {
+			expect(endedTurn(stoppedBy === undefined ? {} : { stoppedBy })?.stoppedBy).toBeUndefined();
+		}
+		// With a reason, the reason says how the turn ended, not a stopper.
+		expect(endedTurn({ reason: "session_ended", stoppedBy: { kind: "user", userId: "user-1" } })?.stoppedBy).toBeUndefined();
+		// A later end of the same turn drops the stopper.
+		const events = [
+			...endedEvents({ stoppedBy: { kind: "user", userId: "user-1" } }),
+			{ sessionId: session.id, sequence: 4, type: "chat.turn_started", payload: { turnId: "turn-run", attempt: 2 }, createdAt: "2026-11-26T09:04:00Z" },
+			{ sessionId: session.id, sequence: 5, type: "chat.turn_completed", payload: { turnId: "turn-run", attempt: 2 }, createdAt: "2026-11-26T09:05:00Z" },
+		];
+		expect(toSnapshot(session, events, "user-1").turns.find((turn) => turn.id === "turn-run")?.stoppedBy).toBeUndefined();
+	});
+
 	// The payload is the control plane's: a malformed or partial ender reads as
 	// nobody known, or as a person without a name, and never as the viewer
 	// unless their own id says so.

@@ -270,6 +270,7 @@ describe("TurnOutcome", () => {
 		const cases = [
 			[undefined, "The agent was interrupted by you"],
 			[{ kind: "orchestrator" }, "The orchestrator ended this session"],
+			[{ kind: "automation" }, "An automation ended this session"],
 			[{ kind: "you" }, "You ended this session"],
 			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace ended this session"],
 			[{ kind: "user" }, "Someone else ended this session"],
@@ -283,6 +284,28 @@ describe("TurnOutcome", () => {
 		// Only an interrupted turn reads so: a failure keeps its own line.
 		render(<TurnOutcome state="failed" sessionEnded={{ kind: "orchestrator" }} />);
 		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+	});
+
+	it("says who stopped the agent when the control plane names them, and keeps today's line when not", () => {
+		const cases = [
+			[undefined, "The agent was interrupted by you"],
+			[{ kind: "you" }, "You stopped the agent"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace stopped the agent"],
+			[{ kind: "user" }, "Someone else stopped the agent"],
+		] as const;
+		for (const [stoppedBy, label] of cases) {
+			const view = render(<TurnOutcome state="interrupted" stoppedBy={stoppedBy} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			view.unmount();
+		}
+		// The session's end, when it says so, is how the turn ended.
+		let view = render(<TurnOutcome state="interrupted" sessionEnded={{ kind: "automation" }} stoppedBy={{ kind: "you" }} />);
+		expect(screen.getByText("An automation ended this session")).toBeInTheDocument();
+		view.unmount();
+		// Only an interrupted turn reads so.
+		view = render(<TurnOutcome state="failed" stoppedBy={{ kind: "you" }} />);
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		view.unmount();
 	});
 
 	it("draws no action row when a stopped turn has nothing to act on", () => {

@@ -188,6 +188,7 @@ import {
 	type FileChangeFile,
 	type ConversationItem,
 	type SessionEndedBy,
+	type TurnStoppedBy,
 	type TurnArtifactChange,
 	type TurnDiff,
 } from "../../types/conversation";
@@ -687,11 +688,19 @@ const TURN_OUTCOME_COPY = {
 	},
 } as const;
 
+/** What a turn a person stopped says, by who stopped it. */
+export function turnStoppedLabel(stoppedBy: TurnStoppedBy): string {
+	if (stoppedBy.kind === "you") return "You stopped the agent";
+	return stoppedBy.name ? `${stoppedBy.name} stopped the agent` : "Someone else stopped the agent";
+}
+
 /** What an interrupted turn says when its session's end cut it off, by who ended the session. */
 export function sessionEndedLabel(endedBy: SessionEndedBy): string {
 	switch (endedBy.kind) {
 		case "orchestrator":
 			return "The orchestrator ended this session";
+		case "automation":
+			return "An automation ended this session";
 		case "you":
 			return "You ended this session";
 		case "user":
@@ -713,6 +722,7 @@ export function sessionEndedLabel(endedBy: SessionEndedBy): string {
 export function TurnOutcome({
 	state,
 	sessionEnded,
+	stoppedBy,
 	error,
 	failureCode,
 	onConfigure,
@@ -727,6 +737,8 @@ export function TurnOutcome({
 	state: "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
 	/** An interrupted Cloud turn its session's end cut off: who ended the session, in place of "interrupted by you". */
 	sessionEnded?: SessionEndedBy;
+	/** An interrupted Cloud turn a person stopped, when the control plane says who: their Stop, in place of "interrupted by you". */
+	stoppedBy?: TurnStoppedBy;
 	error?: string;
 	failureCode?: ConversationTurn["failureCode"];
 	onConfigure?: () => void;
@@ -788,7 +800,10 @@ export function TurnOutcome({
 	}
 	const endedWithSession = state === "interrupted" && sessionEnded ? sessionEnded : undefined;
 	const copy = endedWithSession ? TURN_OUTCOME_COPY.session_ended : TURN_OUTCOME_COPY[state];
-	const label = endedWithSession ? sessionEndedLabel(endedWithSession) : copy.label;
+	const stoppedByPerson = state === "interrupted" && !endedWithSession ? stoppedBy : undefined;
+	const label = endedWithSession ? sessionEndedLabel(endedWithSession)
+		: stoppedByPerson ? turnStoppedLabel(stoppedByPerson)
+		: copy.label;
 	const Icon = copy.icon;
 	const needsDeepSeekKey = state === "failed" && failureCode === "provider_key_missing" && onConfigure;
 	return (

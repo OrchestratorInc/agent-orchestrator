@@ -1631,10 +1631,10 @@ describe("ChatWorkspace timeline", () => {
 	// the Stop's line.
 	it("says who ended the session for a turn its end cut off", () => {
 		const turnId = "turn-session-ended";
-		const snapshot = (sessionEnded?: ConversationTurn["sessionEnded"]): ConversationSnapshot => ({
+		const snapshot = (sessionEnded?: ConversationTurn["sessionEnded"], stoppedBy?: ConversationTurn["stoppedBy"]): ConversationSnapshot => ({
 			...chatFixtureEmpty,
 			latestSequence: 1,
-			turns: [{ id: turnId, state: "interrupted", requestedAt: "2026-11-26T09:00:00Z", startedAt: "2026-11-26T09:00:01Z", completedAt: "2026-11-26T09:00:30Z", ...(sessionEnded ? { sessionEnded } : {}) }],
+			turns: [{ id: turnId, state: "interrupted", requestedAt: "2026-11-26T09:00:00Z", startedAt: "2026-11-26T09:00:01Z", completedAt: "2026-11-26T09:00:30Z", ...(sessionEnded ? { sessionEnded } : {}), ...(stoppedBy ? { stoppedBy } : {}) }],
 			items: [{
 				kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
 				role: "user", origin: "human", text: "review the PR",
@@ -1643,6 +1643,7 @@ describe("ChatWorkspace timeline", () => {
 		});
 		for (const [sessionEnded, label] of [
 			[{ kind: "orchestrator" }, "The orchestrator ended this session"],
+			[{ kind: "automation" }, "An automation ended this session"],
 			[{ kind: "you" }, "You ended this session"],
 			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace ended this session"],
 			[{ kind: "unknown" }, "Stopped when the session ended"],
@@ -1651,6 +1652,16 @@ describe("ChatWorkspace timeline", () => {
 			const view = render(<ChatWorkspace snapshot={snapshot(sessionEnded)} />);
 			expect(screen.getByText(label)).toBeInTheDocument();
 			if (sessionEnded) expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
+			view.unmount();
+		}
+		// A person's Stop, when the control plane says who stopped it.
+		for (const [stoppedBy, label] of [
+			[{ kind: "you" }, "You stopped the agent"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace stopped the agent"],
+		] as const) {
+			const view = render(<ChatWorkspace snapshot={snapshot(undefined, stoppedBy)} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
 			view.unmount();
 		}
 	});

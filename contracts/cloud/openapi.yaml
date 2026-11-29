@@ -15116,9 +15116,9 @@ components:
                 its orchestrator, or cleaned up), not because anyone stopped
                 it; endedBy says who ended the session when that is known. A
                 client keeps the message, shown interrupted. Absent for a
-                running turn a person stopped and for events
-                written before reasons existed; a client reads a missing or
-                unknown reason as a plain interruption and keeps the message.
+                running turn a person stopped (stoppedBy says who) and for
+                events written before reasons existed; a client reads a missing
+                or unknown reason as a plain interruption and keeps the message.
             endedBy:
               type: object
               additionalProperties: false
@@ -15127,12 +15127,15 @@ components:
                 With reason session_ended, who ended the session. orchestrator:
                 the orchestrator session sessionId killed this worker (ao kill).
                 user: the person userId deleted the session or its project.
-                Absent when nobody is known to have ended it (a system cleanup,
-                or a control plane that does not record enders).
+                automation: the automation automationId ended its run's session
+                (its time limit, or its next run). Absent when nobody is known
+                to have ended it (a system cleanup, or a control plane that
+                does not record enders). A client reads an unknown kind as
+                nobody known.
               properties:
                 kind:
                   type: string
-                  enum: [orchestrator, user]
+                  enum: [automation, orchestrator, user]
                 sessionId:
                   type: string
                   format: uuid
@@ -15141,12 +15144,39 @@ components:
                   type: string
                   format: uuid
                   description: The person, for kind user.
+                automationId:
+                  type: string
+                  format: uuid
+                  description: The automation, for kind automation.
                 name:
                   type: string
                   description: >-
                     For kind user, a snapshot of the person's display name when
                     the session ended, as a prompt's authorName is. Absent when
                     it could not be read.
+            stoppedBy:
+              type: object
+              additionalProperties: false
+              required: [kind, userId]
+              description: >-
+                Without a reason, the person whose Stop (cancelTurn) ended the
+                running turn, so a client tells the viewer's own Stop from a
+                teammate's. Absent when nobody asked for the stop (the agent
+                stopped by itself), and from a control plane that does not
+                record it; a client then shows the turn as interrupted, as
+                before.
+              properties:
+                kind:
+                  type: string
+                  enum: [user]
+                userId:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                  description: >-
+                    A snapshot of the person's display name when the turn
+                    stopped. Absent when it could not be read.
         createdAt:
           type: string
           format: date-time
