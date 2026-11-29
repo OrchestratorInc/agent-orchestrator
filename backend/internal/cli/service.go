@@ -556,6 +556,17 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		// still run.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), launchdServiceGoneWait)
 		defer cancel()
+		if exists && spec.Manager == serviceManagerSystemd && !enabled && !restarted {
+			// Nothing was enabled or restarted by name yet, so the unit's state
+			// is untouched: put the earlier file back and reload, without any
+			// command that acts on whatever unit the manager loads under that
+			// name (after a conflict it is not ours).
+			if err := writeFileAtomic(spec.File, previous); err != nil {
+				return serviceStatus{}, fmt.Errorf("%w; restoring the previous service also failed: %w", cause, err)
+			}
+			_ = c.serviceCmd(rctx, "systemctl", "--user", "daemon-reload")
+			return serviceStatus{}, cause
+		}
 		if exists {
 			if err := c.restorePreviousService(rctx, spec, previous, previousRunning, previousEnabled, restarted); err != nil {
 				return serviceStatus{}, fmt.Errorf("%w; restoring the previous service also failed: %w", cause, err)

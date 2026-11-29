@@ -2075,3 +2075,58 @@ func TestServiceSystemdConflictAfterReloadLeavesForeignUnitEnabled(t *testing.T)
 		}
 	}
 }
+
+// The same conflict on a reinstall puts our earlier file back without
+// disabling or restarting the unit the manager loads from elsewhere.
+func TestServiceSystemdReinstallConflictAfterReloadLeavesForeignUnitAlone(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	out, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(st.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The earlier service was stopped and disabled, so a full restore would
+	// disable the unit by name.
+	calls = nil
+	deps := systemdDeps(t, map[string]string{"systemctl --user is-active": "inactive\n", "systemctl --user is-enabled": "disabled\n"}, nil)
+	inner := deps.CommandOutput
+	shows := 0
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "systemctl" && len(args) > 1 {
+			calls = append(calls, serviceCall{name, args})
+			if args[1] == "show" && slices.Contains(args, "FragmentPath") {
+				shows++
+				if shows == 1 {
+					return []byte(st.File + "\n"), nil // preflight: ours
+				}
+				return []byte("/etc/systemd/user/other.service\n"), nil
+			}
+		}
+		return inner(ctx, name, args...)
+	}
+	_, _, err = executeCLI(t, deps, "service", "install", "--no-wait", "--port", "39123")
+	if err == nil || !strings.Contains(err.Error(), "already exists at /etc/systemd/user/other.service") {
+		t.Fatalf("err = %v, want the conflict reported", err)
+	}
+	for _, verb := range systemctlVerbs(calls) {
+		if verb == "disable" || verb == "enable" || verb == "restart" || verb == "stop" {
+			t.Fatalf("systemctl %s ran on a unit the manager loads from elsewhere (calls %v)", verb, systemctlVerbs(calls))
+		}
+	}
+	if after, err := os.ReadFile(st.File); err != nil || string(after) != string(before) {
+		t.Fatalf("earlier unit file not restored: %v", err)
+	}
+}
