@@ -711,173 +711,169 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const draftFrame = draft ? frameById.get(draft.frameId) : undefined;
 
 	return (
-		// The board fills the inspector; under Interface v2 styles.css fits it
-		// inside the rail panel's edge and corners (.session-canvas).
+		// The pane fills the inspector: the tools in a row on top, the board under
+		// them. Under Interface v2 styles.css fits the pane inside the rail
+		// panel's edge and corners (.session-canvas).
 		<div className="session-canvas h-full">
-			<div
-				ref={viewportRef}
-				aria-label={t("canvas.aria")}
-				className="session-canvas__board relative h-full w-full touch-none select-none overflow-hidden bg-muted outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
-				data-no-swipe-nav=""
-				data-telemetry-surface="inspector_canvas"
-				onDoubleClick={onDoubleClick}
-				onKeyDown={onKeyDown}
-				onKeyUp={(event) => {
-					if (event.key === " ") setSpaceHeld(false);
-				}}
-				onContextMenuCapture={(event) => {
-					contextPoint.current = { clientX: event.clientX, clientY: event.clientY };
-				}}
-				onLostPointerCapture={() => {
-					drag.current = null;
-					setPanning(false);
-					setSketch(null);
-				}}
-				onPointerCancel={endDrag}
-				onPointerDown={onPointerDown}
-				onPointerLeave={() => {
-					pointer.current = null;
-					setHoverMark(null);
-				}}
-				onPointerMove={onPointerMove}
-				onPointerUp={endDrag}
-				role="application"
-				style={{ cursor }}
-				tabIndex={0}
-			>
-				<div ref={worldRef} className="absolute left-0 top-0 origin-top-left" style={{ "--canvas-zoom": "1" } as CSSProperties}>
-					{frames.map((frame) => (
-						<CanvasFrameView
-							frame={frame}
-							key={frame.id}
-							// A frame far from the view unloads its page once a picture of it can stand in.
-							live={!snapshots.has(frame.id) || liveIds === null || liveIds.has(frame.id)}
-							snapshot={snapshots.get(frame.id)}
-							onComment={commentAtMenuPoint}
-							onKeep={keepAsArtifact}
-							onSelect={setSelectedId}
-							onZoomTo={zoomToFrame}
-							selected={selectedId === frame.id}
-							sessionId={sessionId}
-							themeFragment={themeFragment}
-						/>
-					))}
-					{hoverShown ? <ElementOutline frame={frameById.get(hoverShown.frameId)} mark={hoverShown} /> : null}
-					{selectedMark ? <ElementOutline frame={frameById.get(selectedMark.frameId)} mark={selectedMark} selected /> : null}
-					{draft?.element ? <ElementOutline frame={draftFrame} mark={{ frameId: draft.frameId, element: draft.element }} selected /> : null}
-					{sketch && sketchFrame ? <AreaOutline frame={sketchFrame} rect={sketchRect(sketch)} /> : null}
-					{draft && draftFrame && draft.width && draft.height ? (
-						<AreaOutline frame={draftFrame} rect={{ x: draft.x, y: draft.y, width: draft.width, height: draft.height }} />
-					) : null}
-					{comments.map((comment, index) => {
-						const frame = frameById.get(comment.frameId);
-						if (!frame) return null;
-						return (
-							<CommentPin
-								comment={comment}
-								frame={frame}
-								key={comment.id}
-								number={index + 1}
-								onResolve={resolveComment}
-							/>
-						);
-					})}
-					{draft && draftFrame ? (
-						<CommentDraftCard
-							draft={draft}
-							frame={draftFrame}
-							offset={draftCardOffset(draftFrame, draft, cameraRef.current, viewportSize())}
-							key={`${draft.frameId}:${draft.x},${draft.y}`}
-							number={comments.length + 1}
-							onCancel={() => {
-								setDraft(null);
-								viewportRef.current?.focus({ preventScroll: true });
-							}}
-							onPost={postDraft}
-						/>
-					) : null}
-				</div>
-
+			<div className="session-canvas__pane flex h-full flex-col overflow-hidden">
 				{frames.length > 0 ? (
 					// The tools, as in Figma's toolbar: Move pans and selects; Annotate
 					// outlines elements on hover, comments on a click and on a dragged area.
-					<div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center">
+					<div
+						className="flex h-10 shrink-0 items-center gap-px border-b border-border bg-background px-2"
+						data-canvas-chrome=""
+						role="toolbar"
+						aria-label={t("canvas.tools")}
+					>
+						<ToolButton active={!commenting} icon={<MousePointer2 />} keys="V" label={t("canvas.toolMove")} onClick={() => setTool(false)} />
+						<ToolButton active={commenting} icon={<MessageSquarePlus />} keys="C" label={t("canvas.toolAnnotate")} onClick={() => setTool(!commenting)} />
+						{comments.length > 0 ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									{/* A disabled button gets no hover, so the span carries the tooltip. */}
+									<span className="ml-auto">
+										<Button disabled={!addTextToChat} onClick={sendComments} size="xs" variant="ghost">
+											{t("canvas.sendComments", { count: comments.length })}
+										</Button>
+									</span>
+								</TooltipTrigger>
+								<TooltipContent>{addTextToChat ? t("canvas.sendCommentsHint") : t("canvas.sendUnavailable")}</TooltipContent>
+							</Tooltip>
+						) : null}
+					</div>
+				) : null}
+				<div
+					ref={viewportRef}
+					aria-label={t("canvas.aria")}
+					className="session-canvas__board relative min-h-0 w-full flex-1 touch-none select-none overflow-hidden bg-muted outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+					data-no-swipe-nav=""
+					data-telemetry-surface="inspector_canvas"
+					onDoubleClick={onDoubleClick}
+					onKeyDown={onKeyDown}
+					onKeyUp={(event) => {
+						if (event.key === " ") setSpaceHeld(false);
+					}}
+					onContextMenuCapture={(event) => {
+						contextPoint.current = { clientX: event.clientX, clientY: event.clientY };
+					}}
+					onLostPointerCapture={() => {
+						drag.current = null;
+						setPanning(false);
+						setSketch(null);
+					}}
+					onPointerCancel={endDrag}
+					onPointerDown={onPointerDown}
+					onPointerLeave={() => {
+						pointer.current = null;
+						setHoverMark(null);
+					}}
+					onPointerMove={onPointerMove}
+					onPointerUp={endDrag}
+					role="application"
+					style={{ cursor }}
+					tabIndex={0}
+				>
+					<div ref={worldRef} className="absolute left-0 top-0 origin-top-left" style={{ "--canvas-zoom": "1" } as CSSProperties}>
+						{frames.map((frame) => (
+							<CanvasFrameView
+								frame={frame}
+								key={frame.id}
+								// A frame far from the view unloads its page once a picture of it can stand in.
+								live={!snapshots.has(frame.id) || liveIds === null || liveIds.has(frame.id)}
+								snapshot={snapshots.get(frame.id)}
+								onComment={commentAtMenuPoint}
+								onKeep={keepAsArtifact}
+								onSelect={setSelectedId}
+								onZoomTo={zoomToFrame}
+								selected={selectedId === frame.id}
+								sessionId={sessionId}
+								themeFragment={themeFragment}
+							/>
+						))}
+						{hoverShown ? <ElementOutline frame={frameById.get(hoverShown.frameId)} mark={hoverShown} /> : null}
+						{selectedMark ? <ElementOutline frame={frameById.get(selectedMark.frameId)} mark={selectedMark} selected /> : null}
+						{draft?.element ? <ElementOutline frame={draftFrame} mark={{ frameId: draft.frameId, element: draft.element }} selected /> : null}
+						{sketch && sketchFrame ? <AreaOutline frame={sketchFrame} rect={sketchRect(sketch)} /> : null}
+						{draft && draftFrame && draft.width && draft.height ? (
+							<AreaOutline frame={draftFrame} rect={{ x: draft.x, y: draft.y, width: draft.width, height: draft.height }} />
+						) : null}
+						{comments.map((comment, index) => {
+							const frame = frameById.get(comment.frameId);
+							if (!frame) return null;
+							return (
+								<CommentPin
+									comment={comment}
+									frame={frame}
+									key={comment.id}
+									number={index + 1}
+									onResolve={resolveComment}
+								/>
+							);
+						})}
+						{draft && draftFrame ? (
+							<CommentDraftCard
+								draft={draft}
+								frame={draftFrame}
+								offset={draftCardOffset(draftFrame, draft, cameraRef.current, viewportSize())}
+								key={`${draft.frameId}:${draft.x},${draft.y}`}
+								number={comments.length + 1}
+								onCancel={() => {
+									setDraft(null);
+									viewportRef.current?.focus({ preventScroll: true });
+								}}
+								onPost={postDraft}
+							/>
+						) : null}
+					</div>
+
+					{canvas && frames.length === 0 ? (
+						<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
+							<FrameIcon className="size-6 text-muted-foreground" aria-hidden="true" />
+							<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
+							<p className="max-w-72 text-xs text-muted-foreground">{t("canvas.empty.body")}</p>
+						</div>
+					) : null}
+
+					{frames.length > 0 ? (
 						<div
-							className="pointer-events-auto flex items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 shadow-(--shadow-popover)"
+							className="absolute bottom-3 right-3 flex items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 shadow-(--shadow-popover)"
 							data-canvas-chrome=""
 							onDoubleClick={(event) => event.stopPropagation()}
-							role="toolbar"
-							aria-label={t("canvas.tools")}
 						>
-							<ToolButton active={!commenting} icon={<MousePointer2 />} keys="V" label={t("canvas.toolMove")} onClick={() => setTool(false)} />
-							<ToolButton active={commenting} icon={<MessageSquarePlus />} keys="C" label={t("canvas.toolAnnotate")} onClick={() => setTool(!commenting)} />
-							{comments.length > 0 ? (
-								<>
-									<div aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
-									<Tooltip>
-										<TooltipTrigger asChild>
-											{/* A disabled button gets no hover, so the span carries the tooltip. */}
-											<span>
-												<Button disabled={!addTextToChat} onClick={sendComments} size="xs" variant="ghost">
-													{t("canvas.sendComments", { count: comments.length })}
-												</Button>
-											</span>
-										</TooltipTrigger>
-										<TooltipContent>{addTextToChat ? t("canvas.sendCommentsHint") : t("canvas.sendUnavailable")}</TooltipContent>
-									</Tooltip>
-								</>
-							) : null}
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button aria-label={t("canvas.zoomOut")} onClick={() => zoomStep(-1)} size="icon-xs" variant="ghost">
+										<Minus />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent>{t("canvas.zoomOut")}</TooltipContent>
+							</Tooltip>
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button aria-label={t("canvas.zoomMenu")} className="min-w-12 px-1.5 tabular-nums" size="xs" variant="ghost">
+										<span ref={zoomLabelRef}>{`${Math.round(cameraRef.current.zoom * 100)}%`}</span>
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="end" side="top" sideOffset={6}>
+									<DropdownMenuItem onSelect={() => zoomStep(1)}>{t("canvas.zoomIn")}{shortcut("+")}</DropdownMenuItem>
+									<DropdownMenuItem onSelect={() => zoomStep(-1)}>{t("canvas.zoomOut")}{shortcut("−")}</DropdownMenuItem>
+									<DropdownMenuSeparator />
+									<DropdownMenuItem onSelect={() => zoomToFit()}>{t("canvas.zoomToFit")}{shortcut(shiftKeys(mac, "1"))}</DropdownMenuItem>
+									<DropdownMenuItem disabled={!selectedId} onSelect={() => zoomToFrame(selectedRef.current)}>{t("canvas.zoomToSelection")}{shortcut(shiftKeys(mac, "2"))}</DropdownMenuItem>
+									<DropdownMenuItem onSelect={zoomToActualSize}>{t("canvas.zoomTo100")}{shortcut(shiftKeys(mac, "0"))}</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button aria-label={t("canvas.zoomIn")} onClick={() => zoomStep(1)} size="icon-xs" variant="ghost">
+										<Plus />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent>{t("canvas.zoomIn")}</TooltipContent>
+							</Tooltip>
 						</div>
-					</div>
-				) : null}
-
-				{canvas && frames.length === 0 ? (
-					<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-8 text-center">
-						<FrameIcon className="size-6 text-muted-foreground" aria-hidden="true" />
-						<p className="text-heading-sm text-foreground">{t("canvas.empty.title")}</p>
-						<p className="max-w-72 text-xs text-muted-foreground">{t("canvas.empty.body")}</p>
-					</div>
-				) : null}
-
-				{frames.length > 0 ? (
-					<div
-						className="absolute bottom-3 right-3 flex items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 shadow-(--shadow-popover)"
-						data-canvas-chrome=""
-						onDoubleClick={(event) => event.stopPropagation()}
-					>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button aria-label={t("canvas.zoomOut")} onClick={() => zoomStep(-1)} size="icon-xs" variant="ghost">
-									<Minus />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("canvas.zoomOut")}</TooltipContent>
-						</Tooltip>
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button aria-label={t("canvas.zoomMenu")} className="min-w-12 px-1.5 tabular-nums" size="xs" variant="ghost">
-									<span ref={zoomLabelRef}>{`${Math.round(cameraRef.current.zoom * 100)}%`}</span>
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end" side="top" sideOffset={6}>
-								<DropdownMenuItem onSelect={() => zoomStep(1)}>{t("canvas.zoomIn")}{shortcut("+")}</DropdownMenuItem>
-								<DropdownMenuItem onSelect={() => zoomStep(-1)}>{t("canvas.zoomOut")}{shortcut("−")}</DropdownMenuItem>
-								<DropdownMenuSeparator />
-								<DropdownMenuItem onSelect={() => zoomToFit()}>{t("canvas.zoomToFit")}{shortcut(shiftKeys(mac, "1"))}</DropdownMenuItem>
-								<DropdownMenuItem disabled={!selectedId} onSelect={() => zoomToFrame(selectedRef.current)}>{t("canvas.zoomToSelection")}{shortcut(shiftKeys(mac, "2"))}</DropdownMenuItem>
-								<DropdownMenuItem onSelect={zoomToActualSize}>{t("canvas.zoomTo100")}{shortcut(shiftKeys(mac, "0"))}</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button aria-label={t("canvas.zoomIn")} onClick={() => zoomStep(1)} size="icon-xs" variant="ghost">
-									<Plus />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>{t("canvas.zoomIn")}</TooltipContent>
-						</Tooltip>
-					</div>
-				) : null}
+					) : null}
+				</div>
 			</div>
 		</div>
 	);

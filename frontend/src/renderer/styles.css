@@ -9105,6 +9105,6 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	padding: 0 1px 1px;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas__board {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas__pane {
 	border-radius: calc(var(--floating-panel-radius) - 1px);
 }
