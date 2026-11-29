@@ -179,7 +179,6 @@ function segmentTurn(turn: ConversationTurn, last: boolean, startedAt: string | 
 	return view;
 }
 
-/** A steer the person typed: not one another session or a labelled automation sent. */
 /**
  * What a steer's part is keyed by: the send's own key when the steer carries
  * one, so the part keeps its row when the timeline's early copy of a steer just
@@ -189,6 +188,7 @@ function steerKey(item: ConversationItem): string {
 	return item.kind === "activity" && typeof item.detail?.clientMessageId === "string" && item.detail.clientMessageId ? item.detail.clientMessageId : item.id;
 }
 
+/** A steer the person typed: not one another session or a labelled automation sent. */
 function isHumanSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && isSteerItem(item) && !isAutomationSteer(item.detail);
 }
