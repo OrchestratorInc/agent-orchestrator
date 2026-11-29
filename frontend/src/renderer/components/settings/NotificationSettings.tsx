@@ -32,7 +32,6 @@ import {
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
-import { useUiStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
@@ -129,8 +128,9 @@ const NavigationRow = forwardRef<HTMLButtonElement, {
 });
 
 /**
- * General › Notifications: the master switch, sound, and the way into Manage
- * notifications, which only shows while notifications are on.
+ * This computer's notifications, atop Settings › Notifications: the master
+ * switch, sound, and the way into Manage notifications, which only shows
+ * while notifications are on.
  */
 export function NotificationsSettingsSection({ onManage, focusManage }: { onManage: () => void; focusManage: boolean }) {
 	const { t } = useTranslation();
@@ -200,7 +200,8 @@ export function NotificationsSettingsSection({ onManage, focusManage }: { onMana
 
 /**
  * Manage notifications: which kinds and which machines notify. Opens in place
- * of General, as a team opens in place of Teams, with the way back on top.
+ * of Settings › Notifications, as a team opens in place of Teams, with the way
+ * back on top.
  */
 export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
 	const { t } = useTranslation();
@@ -214,9 +215,9 @@ export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
 	const setSourceMuted = useNotificationPreferencesStore((state) => state.setSourceMuted);
 	const { cloudEnabled } = useCloudGate();
 	// Mentions and comment replies keep their own switches in AO Cloud, on the
-	// Notifications page; this page points there instead of repeating them.
+	// Notifications page under this one; this page points back there instead
+	// of repeating them.
 	const mentions = useMentionPreferences(cloudEnabled);
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const remoteHosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	const backRef = useRef<HTMLButtonElement>(null);
 	// Opening a page puts focus on its way back, so the keyboard starts here.
@@ -243,7 +244,7 @@ export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
 					data-manage-notifications-back=""
 				>
 					<ChevronLeft aria-hidden="true" />
-					{t("settings.general")}
+					{t("settings.notifications")}
 				</Button>
 				<h2 className="truncate text-settings-heading font-semibold text-settings-title">{t("settings.notifications.manage")}</h2>
 				{saveError ? <p role="alert" className="text-control text-error">{t("settings.notifications.saveFailed")}</p> : null}
@@ -269,7 +270,7 @@ export function ManageNotificationsPage({ onBack }: { onBack: () => void }) {
 						icon={AtSign}
 						label={mentions.preferences?.asideReplies !== undefined ? t("settings.notifications.mentionsAndAsides") : t("settings.notifications.mentions")}
 						description={t("settings.notifications.mentionsElsewhere")}
-						onClick={() => openGlobalSettings("notifications")}
+						onClick={onBack}
 						data-notification-mentions-link=""
 					/>
 				) : null}

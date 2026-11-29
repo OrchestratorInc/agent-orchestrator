@@ -17,7 +17,6 @@ import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
 import { DataRetentionSection } from "./DataRetentionSection";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
-import { ManageNotificationsPage, NotificationsSettingsSection } from "./NotificationSettings";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -371,8 +370,6 @@ export function GeneralSettingsSection({
 	const setLocale = useLocaleStore((state) => state.setLocale);
 	const localeSaving = useLocaleStore((state) => state.saving);
 	const localeSaveError = useLocaleStore((state) => state.saveError);
-	// Manage notifications opens in place of the page; back returns to its row.
-	const [notificationsPage, setNotificationsPage] = useState<"closed" | "open" | "returned">("closed");
 	const developerMode = useUiStore((state) => state.developerMode);
 	const setDeveloperMode = useUiStore((state) => state.setDeveloperMode);
 	const navigationGestures = useUiStore((state) => state.navigationGestures);
@@ -423,10 +420,6 @@ export function GeneralSettingsSection({
 		{ value: "ru", label: t("settings.language.ru") },
 		{ value: "tr", label: t("settings.language.tr") },
 	] satisfies SettingsOption<AppLocale>[];
-
-	if (notificationsPage === "open") {
-		return <ManageNotificationsPage onBack={() => setNotificationsPage("returned")} />;
-	}
 
 	return (
 		<>
@@ -520,11 +513,6 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 			</SettingsSection>
-
-			<NotificationsSettingsSection
-				onManage={() => setNotificationsPage("open")}
-				focusManage={notificationsPage === "returned"}
-			/>
 
 			<DefaultCloudSandboxSection />
 

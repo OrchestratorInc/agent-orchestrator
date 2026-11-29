@@ -1231,7 +1231,7 @@ describe("NotificationCenter with notification preferences", () => {
 		const bell = screen.getByRole("button", { name: "Notifications" });
 		await userEvent.click(bell);
 		await screen.findByRole("dialog", { name: "Notifications" });
-		expect(screen.getByText("Notifications are off. Turn them on in Settings › General.")).toBeInTheDocument();
+		expect(screen.getByText("Notifications are off. Turn them on in Settings › Notifications.")).toBeInTheDocument();
 		expect(screen.queryByRole("list")).not.toBeInTheDocument();
 		expect(markAllMock).not.toHaveBeenCalled();
 		expect(cloudMarkReadMock).not.toHaveBeenCalled();
@@ -1246,7 +1246,7 @@ describe("NotificationCenter with notification preferences", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 		await screen.findByRole("dialog", { name: "Notifications" });
 
-		expect(screen.getByText("Notifications are off. Turn them on in Settings › General.")).toBeInTheDocument();
+		expect(screen.getByText("Notifications are off. Turn them on in Settings › Notifications.")).toBeInTheDocument();
 		expect(screen.queryByText("Could not load notifications.")).not.toBeInTheDocument();
 	});
 
