@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const state = vi.hoisted(() => ({
 	windows: [] as Array<{
@@ -6,7 +6,7 @@ const state = vi.hoisted(() => ({
 		events: Map<string, (...args: any[]) => void>;
 		contentsEvents: Map<string, (...args: any[]) => void>;
 		popup: null | ((details: { url: string }) => { action: string; overrideBrowserWindowOptions?: Record<string, unknown> });
-		focus: ReturnType<typeof vi.fn>;
+		focus: Mock<() => void>;
 		destroyed: boolean;
 	}>,
 	current: "",
@@ -28,7 +28,7 @@ vi.mock("electron", () => {
 		BrowserWindow: class {
 			record: (typeof state.windows)[number];
 			constructor(options: Record<string, unknown>) {
-				this.record = { options, events: new Map(), contentsEvents: new Map(), popup: null, focus: vi.fn(), destroyed: false };
+				this.record = { options, events: new Map(), contentsEvents: new Map(), popup: null, focus: vi.fn<() => void>(), destroyed: false };
 				state.windows.push(this.record);
 				const record = this.record;
 				this.webContents = {
