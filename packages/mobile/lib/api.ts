@@ -1746,8 +1746,13 @@ export function resumeSessionAgent(cfg: ServerConfig, id: string): Promise<void>
 			// The first open of an imported chat runs Setup inside this request.
 			await setupReq(cfg, `${API}/sessions/${encodeURIComponent(id)}/resume-agent`, { method: "POST" });
 		} catch (error) {
-			// As on desktop: the agent is already running, which is what was asked for.
 			if (!alreadyThere(error, "AGENT_NOT_EXITED")) throw error;
+			// The daemon says the agent has not exited. That is done only if the
+			// session it now reports is not stopped; one it still reports as
+			// exited or errored keeps the refusal, so the user is not left with a
+			// silent no-op and a Resume that does nothing.
+			const current = await getSession(cfg, id).catch(() => null);
+			if (!current || current.status === "exited" || current.status === "errored") throw error;
 		}
 	});
 }

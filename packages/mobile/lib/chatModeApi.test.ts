@@ -489,9 +489,28 @@ describe("mobile Chat API boundaries", () => {
 		await expect(restoreSession(cfg, "w-1")).resolves.toBeUndefined();
 	});
 
-	it("treats a resume of an agent that is already running as done", async () => {
-		vi.mocked(fetch).mockResolvedValue(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409));
+	it("treats a resume of an agent the daemon now reports running as done", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockResolvedValueOnce(response({ session: { id: "w-1", projectId: "p-1", status: "working" } }));
 		await expect(resumeSessionAgent(cfg, "w-1")).resolves.toBeUndefined();
+		expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe("http://ao.test:3011/api/v1/sessions/w-1");
+	});
+
+	// Refused as "not exited" while the daemon still reports it stopped: nothing
+	// was resumed, so the refusal reaches the user instead of a silent no-op.
+	it.each(["exited", "errored"])("keeps the refusal when the daemon still reports the session %s", async (status) => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockResolvedValueOnce(response({ session: { id: "w-1", projectId: "p-1", status } }));
+		await expect(resumeSessionAgent(cfg, "w-1")).rejects.toMatchObject({ status: 409, code: "AGENT_NOT_EXITED" });
+	});
+
+	it("keeps the refusal when the session cannot be read back", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockRejectedValueOnce(new TypeError("Network request failed"));
+		await expect(resumeSessionAgent(cfg, "w-1")).rejects.toMatchObject({ status: 409, code: "AGENT_NOT_EXITED" });
 	});
 
 	it("still reports a restore the daemon refused for another reason", async () => {
