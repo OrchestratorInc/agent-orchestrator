@@ -80,6 +80,7 @@ vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
+vi.mock("../approvals/LocalSessionApprovals", async () => ({ LocalSessionApprovals: await host("LocalSessionApprovals") }));
 vi.mock("../store", () => ({
 	useApp: () => ({
 		config: { host: "dev.local" },

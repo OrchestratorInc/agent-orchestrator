@@ -7,6 +7,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
+import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
 import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
@@ -913,6 +914,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// controller above all) is the handoff itself, not something to act on.
 	const banners = switchCardShown ? null : (
 		<>
+			<LocalSessionApprovals sessionId={session.id} />
 			{interfaceTransitionActive ? (
 				<InlineBanner
 					tone="warning"
