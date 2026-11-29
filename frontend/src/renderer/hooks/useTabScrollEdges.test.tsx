@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useTabScrollEdges } from "./useTabScrollEdges";
 
 // The session tab strip mounts through a portal after its owner rendered, so
@@ -37,5 +37,51 @@ describe("useTabScrollEdges", () => {
 
 		expect(wheel.defaultPrevented).toBe(true);
 		expect(scrolledBy).toBe(40);
+	});
+});
+
+describe("useTabScrollEdges resize", () => {
+	it("calls onResize when the strip's width changes, not for its first size", () => {
+		let notify: (() => void) | undefined;
+		const originalObserver = globalThis.ResizeObserver;
+		const originalFrame = window.requestAnimationFrame;
+		globalThis.ResizeObserver = class {
+			constructor(callback: () => void) {
+				notify = callback;
+			}
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		} as unknown as typeof ResizeObserver;
+		const frames: FrameRequestCallback[] = [];
+		window.requestAnimationFrame = ((callback: FrameRequestCallback) => frames.push(callback)) as typeof window.requestAnimationFrame;
+		const resize = () => {
+			notify?.();
+			for (const frame of frames.splice(0)) frame(0);
+		};
+		try {
+			const onResize = vi.fn();
+			function Strip() {
+				const { scrollRef } = useTabScrollEdges([], { onResize });
+				return <div data-testid="strip" ref={scrollRef} />;
+			}
+			render(<Strip />);
+			const strip = screen.getByTestId("strip");
+			let width = 400;
+			Object.defineProperty(strip, "clientWidth", { configurable: true, get: () => width });
+
+			act(resize);
+			expect(onResize).not.toHaveBeenCalled();
+
+			act(resize);
+			expect(onResize).not.toHaveBeenCalled();
+
+			width = 240;
+			act(resize);
+			expect(onResize).toHaveBeenCalledTimes(1);
+		} finally {
+			globalThis.ResizeObserver = originalObserver;
+			window.requestAnimationFrame = originalFrame;
+		}
 	});
 });

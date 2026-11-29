@@ -3326,7 +3326,9 @@ function ChatHeader({
 	const {
 		scrollRef: tabsOverflowRef,
 		scrollToEnd: scrollTabsToEnd,
-	} = useTabScrollEdges([tabScrollWatch]);
+	} = useTabScrollEdges([tabScrollWatch], {
+		onResize: () => tabsOverflowRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" }),
+	});
 	const previousTabCountRef = useRef(orderedAuxiliaryTabs.length);
 	useEffect(() => {
 		if (orderedAuxiliaryTabs.length > previousTabCountRef.current) scrollTabsToEnd();
