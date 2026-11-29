@@ -243,6 +243,7 @@ func TestGrokSpawnFindsItsLaunch(t *testing.T) {
 	}
 	// A launch whose result names the subagent wins over an older match.
 	conv.tools["call_a"].rawOutput = map[string]any{"text": "Subagent started in background.\nsubagent_id: child-c"}
+	conv.noteAnnouncedLaunch(conv.tools["call_a"])
 	notify(grokSpawned("parent", "child-c", "Run the tests"))
 	if got := conv.announced["child-c"].launch; got != "call_a" {
 		t.Fatalf("child-c launch = %q, want call_a, whose result names it", got)
@@ -353,7 +354,9 @@ func TestGrokLateAnnouncementFilesOnItsLaunchTurn(t *testing.T) {
 	tool.rawOutput = map[string]any{"text": "subagent_id: child-a"}
 	conv.tools["call_a"] = tool
 	conv.noteAnnouncedLaunch(tool)
+	// The next turn starts with a fresh tool list.
 	conv.activeTurn = "turn-2"
+	conv.tools = map[string]*toolState{}
 	encoded, _ := json.Marshal(grokSpawned("parent", "child-a", "Read the docs")["params"])
 	conv.announcedSubagentNotification(encoded)
 	if got := conv.announced["child-a"]; got == nil || got.turn != "turn-1" {

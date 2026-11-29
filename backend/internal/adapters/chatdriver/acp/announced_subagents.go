@@ -97,7 +97,11 @@ type announcedChild struct {
 // by conversation.mu.
 type announcedLaunch struct {
 	id, turn string
-	claimed  bool
+	// tool is the launch's latest snapshot. It is kept here because the
+	// conversation's tools are reset each turn, and a background launch's
+	// child may be announced after its turn ended.
+	tool    *toolState
+	claimed bool
 }
 
 const (
@@ -159,15 +163,18 @@ func (c *conversation) noteAnnouncedLaunch(tool *toolState) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	snapshot := *tool
 	for _, seen := range c.announcedLaunches {
 		if seen.id == tool.id {
+			// Its result, which names the subagent, comes in a later update.
+			seen.tool = &snapshot
 			return
 		}
 	}
 	if len(c.announcedLaunches) >= maxAnnouncedLaunches {
 		c.announcedLaunches = slices.Delete(c.announcedLaunches, 0, 1)
 	}
-	c.announcedLaunches = append(c.announcedLaunches, &announcedLaunch{id: tool.id, turn: c.activeTurn})
+	c.announcedLaunches = append(c.announcedLaunches, &announcedLaunch{id: tool.id, turn: c.activeTurn, tool: &snapshot})
 }
 
 // announcedSubagentNotification handles an announcement. It reports whether
@@ -305,7 +312,7 @@ func (c *conversation) reclaimFinishedChildrenLocked() {
 func (c *conversation) claimAnnouncedLaunchLocked(subagentID, description string) *announcedLaunch {
 	pick := func(fits func(*announcedLaunch, *toolState) bool) *announcedLaunch {
 		for _, launch := range c.announcedLaunches {
-			if !launch.claimed && fits(launch, c.tools[launch.id]) {
+			if !launch.claimed && fits(launch, launch.tool) {
 				launch.claimed = true
 				return launch
 			}
