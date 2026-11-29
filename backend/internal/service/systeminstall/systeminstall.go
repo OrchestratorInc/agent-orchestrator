@@ -399,7 +399,7 @@ type Deps struct {
 	Sessions SessionLister
 	// Reviewers, when set, keeps maintenance away from live reviewers too.
 	Reviewers       ReviewerLister
-	ReviewerRuntime terminal.Runtime
+	ReviewerRuntime terminal.MaintenanceRuntime
 	// DisableUpdateChecks stops update advisories from reaching the network
 	// (AO_HARNESS_UPDATE_CHECKS=off).
 	DisableUpdateChecks bool
@@ -448,7 +448,7 @@ type Service struct {
 	verifier              HarnessVerifier
 	sessions              SessionLister
 	reviewers             ReviewerLister
-	reviewerRuntime       terminal.Runtime
+	reviewerRuntime       terminal.MaintenanceRuntime
 	// goos selects the platform branch in planFor. Real use is always
 	// runtime.GOOS; tests override it to exercise every OS branch from one
 	// machine, the same seam lookPath provides for PATH probing.

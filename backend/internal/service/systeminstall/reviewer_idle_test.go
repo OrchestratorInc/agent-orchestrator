@@ -43,22 +43,42 @@ func (p reviewerChildren) HasSupervisedProcessRecord(_ context.Context, h ports.
 }
 func (p reviewerChildren) IsExactSupervisedProcessAlive(ctx context.Context, h ports.RuntimeHandle, ref ports.SupervisedProcessRef) (bool, error) {
 	if ref.LaunchID != "launch-"+h.ID || string(ref.SessionID) != h.ID {
-		return false, errors.New("wrong generation")
+		return false, nil // Exact launch probes may report a mismatched generation as false.
+	}
+	if h.ID == "mismatched-generation" || h.ID == "manual-relaunch" {
+		return false, nil
 	}
 	if h.ID == "finished-retained-terminal" {
 		return p.IsChildAlive(ctx, ports.RuntimeHandle{ID: "exited-reviewer"})
 	}
 	return p.IsChildAlive(ctx, h)
 }
+func (p reviewerChildren) ProbeFencedRuntime(ctx context.Context, ref ports.FencedRuntimeRef) ports.FencedProbeResult {
+	switch ref.Handle.ID {
+	case "manual-relaunch":
+		return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonIdentityMissing}
+	case "mismatched-generation":
+		return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonGenerationMismatch}
+	}
+	alive, err := p.IsExactSupervisedProcessAlive(ctx, ref.Handle, ports.SupervisedProcessRef{SessionID: ref.SessionID, LaunchID: ref.Generation})
+	if err != nil {
+		return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonProbeFailed}
+	}
+	if alive {
+		return ports.FencedProbeResult{Liveness: ports.FencedAlive, Reason: ports.FencedReasonExactMatch}
+	}
+	return ports.FencedProbeResult{Liveness: ports.FencedDead, Reason: ports.FencedReasonExactAbsent}
+}
+
 func TestIdleUpdateRetainedReviewerHandles(t *testing.T) {
 	svc, coordinator, ran := windowsIdleService(t, false)
 	children := reviewerChildren{}
 	var handles []domain.ReviewerHandle
 	*coordinator.sessions = nil
-	for _, id := range []string{"finished-live", "finished-retained-terminal", "finished-stale", "finished-unknown"} {
+	for _, id := range []string{"finished-live", "finished-retained-terminal", "finished-stale", "finished-unknown", "mismatched-generation", "manual-relaunch"} {
 		*coordinator.sessions = append(*coordinator.sessions, domain.SessionRecord{ID: domain.SessionID(id), IsTerminated: true, Activity: domain.Activity{State: domain.ActivityExited}})
 		handles = append(handles, domain.ReviewerHandle{SessionID: domain.SessionID(id), Harness: domain.ReviewerHarness(TargetAuggie), HandleID: id, LaunchID: "launch-" + id})
-		if id == "finished-unknown" {
+		if id == "finished-unknown" || id == "manual-relaunch" {
 			continue
 		}
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReviewerIdleFixtureProcess$")
@@ -104,9 +124,9 @@ func TestIdleUpdateRetainedReviewerHandles(t *testing.T) {
 		}
 	}()
 	job = waitForJob(t, svc, TargetAuggie, func(j Job) bool { return len(j.WaitingOn) > 0 })
-	want := []domain.SessionWait{{SessionID: "chat-handle", Reason: domain.SessionWaitReviewer}, {SessionID: "finished-live", Reason: domain.SessionWaitReviewer}, {SessionID: "finished-unknown", Reason: domain.SessionWaitReviewer}, {SessionID: "recoverable-chat", Reason: domain.SessionWaitReviewer}}
+	want := []domain.SessionWait{{SessionID: "chat-handle", Reason: domain.SessionWaitReviewer}, {SessionID: "finished-live", Reason: domain.SessionWaitReviewer}, {SessionID: "finished-unknown", Reason: domain.SessionWaitReviewer}, {SessionID: "manual-relaunch", Reason: domain.SessionWaitReviewer}, {SessionID: "mismatched-generation", Reason: domain.SessionWaitReviewer}, {SessionID: "recoverable-chat", Reason: domain.SessionWaitReviewer}}
 	t.Logf("waitingOn=%v", job.WaitingOn)
 	if !slices.Equal(job.WaitingOn, want) {
-		t.Fatalf("want %v", want)
+		t.Fatalf("waitingOn=%v, want %v", job.WaitingOn, want)
 	}
 }

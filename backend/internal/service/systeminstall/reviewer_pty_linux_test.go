@@ -27,18 +27,24 @@ func processExists(pid int) (bool, error) {
 func (r reviewerPTY) IsChildAlive(context.Context, ports.RuntimeHandle) (bool, error) {
 	return processExists(r.shellPID)
 }
-func (r reviewerPTY) HasSupervisedProcessRecord(context.Context, ports.RuntimeHandle) (bool, error) {
-	return true, nil
-}
-func (r reviewerPTY) IsExactSupervisedProcessAlive(_ context.Context, h ports.RuntimeHandle, ref ports.SupervisedProcessRef) (bool, error) {
-	if h.ID != "fixture-pty" || string(ref.SessionID) != h.ID || ref.LaunchID != "fixture-launch" {
-		return false, fmt.Errorf("unexpected launch %+v", ref)
+func (r reviewerPTY) ProbeFencedRuntime(_ context.Context, ref ports.FencedRuntimeRef) ports.FencedProbeResult {
+	if ref.Handle.ID != "fixture-pty" || string(ref.SessionID) != ref.Handle.ID || ref.Generation != "fixture-launch" {
+		return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonIdentityMissing}
 	}
-	return processExists(r.reviewerPID)
+	alive, err := processExists(r.reviewerPID)
+	if err != nil {
+		return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonProbeFailed}
+	}
+	if alive {
+		return ports.FencedProbeResult{Liveness: ports.FencedAlive, Reason: ports.FencedReasonExactMatch}
+	}
+	return ports.FencedProbeResult{Liveness: ports.FencedDead, Reason: ports.FencedReasonExactAbsent}
 }
-func TestIdleUpdateExitedReviewerInLivePTY(t *testing.T) {
-	// The PTY shell reaps its reviewer command, reports its PID, then waits
-	// for input. The launcher can still reach this shell after the review ends.
+
+func TestIdleUpdateAcceptsFencedExitWithLiveShellFixture(t *testing.T) {
+	// A test-owned PTY shell reaps its reviewer child then stays open.
+	// The PID-based fixture supplies liveness evidence; this exercises the
+	// maintenance gate, not the production tmux or ConPTY probe.
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", `sh -c 'exit 0' & reviewer=$!; wait "$reviewer" || exit 1; echo "$reviewer"; read done`)
 	tty, err := pty.Start(cmd)
 	if err != nil {
@@ -55,11 +61,11 @@ func TestIdleUpdateExitedReviewerInLivePTY(t *testing.T) {
 	}
 	shell, err := processExists(runtime.shellPID)
 	if err != nil || !shell {
-		t.Fatal("PTY shell must be live", err)
+		t.Fatalf("fixture shell PID %d: alive=%t, err=%v", runtime.shellPID, shell, err)
 	}
 	reviewer, err := processExists(runtime.reviewerPID)
 	if err != nil || reviewer {
-		t.Fatal("reviewer must be reaped", err)
+		t.Fatalf("fixture reviewer PID %d: alive=%t, err=%v; want reaped", runtime.reviewerPID, reviewer, err)
 	}
 	svc, coord, _ := windowsIdleService(t, false)
 	*coord.sessions = []domain.SessionRecord{{ID: "finished", IsTerminated: true, Activity: domain.Activity{State: domain.ActivityExited}}}
@@ -69,6 +75,6 @@ func TestIdleUpdateExitedReviewerInLivePTY(t *testing.T) {
 	ready := svc.idleUpdateReady(t.Context(), coord, domain.AgentHarness(TargetAuggie), &job)
 	t.Logf("ptyShellAlive=%t reviewerAlive=%t ready=%t waitingOn=%v", shell, reviewer, ready, job.WaitingOn)
 	if !ready || len(job.WaitingOn) != 0 {
-		t.Fail()
+		t.Fatalf("ready=%t waitingOn=%v; want ready with no blockers", ready, job.WaitingOn)
 	}
 }

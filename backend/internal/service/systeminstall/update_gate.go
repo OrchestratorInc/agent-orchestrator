@@ -170,8 +170,7 @@ func (s *Service) harnessInUse(ctx context.Context, target Target) (sessions, re
 			slots <- struct{}{}
 			probes.Go(func() {
 				defer func() { <-slots }()
-				alive, err := terminal.Alive(ctx, s.reviewerRuntime, h.HandleID, h.LaunchID)
-				blocking[i] = err != nil || alive
+				blocking[i] = terminal.BlocksMaintenance(ctx, s.reviewerRuntime, h.HandleID, h.LaunchID)
 			})
 		}
 		probes.Wait()
