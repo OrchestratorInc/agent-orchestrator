@@ -18,8 +18,8 @@ import (
 
 // This is the stdio MCP server AO passes to every chat session (ao-mcp, or
 // `ao mcp` without it), so the agent sees html_preview and html_render in its
-// tool list, the design canvas tools (canvas.go), and the computer use tools
-// when the session has computer use (cua.go). The agent's harness spawns it outside the shell sandbox, so it
+// tool list, and the computer use tools when the session has computer use
+// (cua.go). The agent's harness spawns it outside the shell sandbox, so it
 // reaches the loopback daemon even when the agent's own shell commands cannot.
 // The protocol (framing, version negotiation, lifecycle, errors) is the
 // official MCP Go SDK's; this package only defines the tools.
@@ -27,11 +27,6 @@ import (
 const (
 	// maxMCPHTMLChars caps a tool's html argument.
 	maxMCPHTMLChars = 512_000
-
-	// maxMCPMessageBytes bounds one inbound JSON-RPC message. The SDK's 16 MiB
-	// default is too small for a full canvas_put_frames batch: 20 frames of up
-	// to MaxRenderFileBytes each, which JSON escaping can roughly double.
-	maxMCPMessageBytes = 2*maxCanvasFramesPerCall*MaxRenderFileBytes + 1<<20
 )
 
 // Version is the ao-mcp build's version, set at link time.
@@ -56,7 +51,7 @@ type server struct {
 // Serve answers MCP messages from in on out until in ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
 	s := newServer(daemon, version)
-	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}, MaxLineLength: maxMCPMessageBytes}
+	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}}
 	return s.mcp.Run(ctx, transport)
 }
 
@@ -68,12 +63,9 @@ func newServer(daemon Daemon, version string) *server {
 	})
 	s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
-	for _, tool := range canvasTools {
-		s.mcp.AddTool(tool.Tool, tool.handler(s))
-	}
 	// Computer use tools come from the daemon, so they are listed lazily: each
-	// tools/list, or call of a tool that is not built in, tries again until
-	// the daemon can list them. Calls of the built-in tools never wait on it.
+	// tools/list, or call of a tool that is not one of the HTML tools, tries
+	// again until the daemon can list them. HTML calls never wait on it.
 	s.mcp.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if needsCuaTools(method, req) {
@@ -86,7 +78,7 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
-// a tools/list, or a tools/call of any tool but the built-in ones.
+// a tools/list, or a tools/call of any tool but the HTML ones.
 func needsCuaTools(method string, req mcp.Request) bool {
 	switch method {
 	case "tools/list":
@@ -96,21 +88,7 @@ func needsCuaTools(method string, req mcp.Request) bool {
 		if !ok || call.Params == nil {
 			return true
 		}
-		return !isBuiltinTool(call.Params.Name)
-	}
-	return false
-}
-
-// isBuiltinTool reports whether name is one of the tools ao-mcp defines
-// itself rather than discovers from the daemon.
-func isBuiltinTool(name string) bool {
-	if name == htmlPreviewTool.Name || name == htmlRenderTool.Name {
-		return true
-	}
-	for _, tool := range canvasTools {
-		if tool.Name == name {
-			return true
-		}
+		return call.Params.Name != htmlPreviewTool.Name && call.Params.Name != htmlRenderTool.Name
 	}
 	return false
 }

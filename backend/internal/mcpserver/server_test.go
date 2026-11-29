@@ -134,18 +134,11 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 }
 
 func TestMCPListsBothTools(t *testing.T) {
-	listed := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
-	names := []string{}
-	for _, tool := range listed {
-		names = append(names, tool.Name)
+	tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
+	if len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
+		t.Fatalf("tools = %+v", tools)
 	}
-	// The SDK lists tools sorted by name.
-	if want := []string{"canvas_delete_frames", "canvas_export", "canvas_put_frames", "canvas_read", "canvas_resolve_comments",
-		"canvas_screenshot", "html_preview", "html_render"}; !slices.Equal(names, want) {
-		t.Fatalf("tools = %v, want %v", names, want)
-	}
-	tools := listed[len(listed)-2:]
-	for _, tool := range tools[:2] {
+	for _, tool := range tools {
 		// html_render can write an artifact file, so only html_preview is read-only.
 		preview := tool.Name == "html_preview"
 		want := map[string]any{"readOnlyHint": preview, "destructiveHint": false, "openWorldHint": true,
