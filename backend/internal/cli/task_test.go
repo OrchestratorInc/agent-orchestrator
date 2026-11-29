@@ -2461,3 +2461,19 @@ func TestTaskStatusSeveralWorkersAskingAreAllNamedInTheFix(t *testing.T) {
 		t.Fatalf("fix = %q, want both sessions named before the wait", fix)
 	}
 }
+
+// A brief whose kept start contains the marker text itself still matches its
+// shortened record: the recorder's own cut is not the first marker.
+func TestShortenedRecordAgreesWithMarkerTextInTheBrief(t *testing.T) {
+	brief := "Plan:" + recorderTruncationMarker + strings.Repeat("x", maxHookInteractionLen) + "the end"
+	record := capHookText(brief, maxHookInteractionLen)
+	if strings.Count(record, recorderTruncationMarker) < 2 {
+		t.Fatalf("record should keep the brief's marker text and add its own; got %d", strings.Count(record, recorderTruncationMarker))
+	}
+	if !shortenedRecordAgrees(record, brief) {
+		t.Fatal("the brief's own shortened record does not agree with it")
+	}
+	if shortenedRecordAgrees(record, brief+" and more") {
+		t.Fatal("a different brief agrees with the record")
+	}
+}
