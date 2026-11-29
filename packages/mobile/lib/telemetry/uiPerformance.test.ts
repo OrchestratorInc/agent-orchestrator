@@ -73,12 +73,13 @@ describe("perfProperties", () => {
 
 	it("counts JS long tasks, those past 100 ms and 500 ms apart", () => {
 		const perf = emptyPerf();
-		for (const ms of [60, 120.4, 640, Number.NaN, -5]) recordLongTask(perf, ms);
+		for (const ms of [60, 120.4, 640, Number.NaN, -5, 99.6, 499.6]) recordLongTask(perf, ms);
+		// 99.6 and 499.6 ms fall short of 100 and 500 ms, though they round to them.
 		expect(perfProperties(perf)).toMatchObject({
-			js_long_task_count: 3,
-			js_long_task_ge100_count: 2,
+			js_long_task_count: 5,
+			js_long_task_ge100_count: 3,
 			js_long_task_ge500_count: 1,
-			js_long_task_total_ms: 820,
+			js_long_task_total_ms: 1420,
 			js_long_task_max_ms: 640,
 		});
 		const only = emptyPerf();
@@ -159,15 +160,21 @@ describe("mergePerf and restorePerf", () => {
 		expect(restorePerf({ sessionOpens: "x" })).toEqual(emptyPerf());
 	});
 
-	// A window saved by the build before the long-task counts keeps what it counted.
-	it("restores a window saved without long-task counts", () => {
+	// A window saved by the build before the long-task counts keeps what it
+	// counted, but goes out as version 1: its long tasks were never counted, and
+	// counting only the rest of it would pass part of the window off as all of it.
+	it("restores a window saved without long-task counts as not counting them", () => {
 		const perf = emptyPerf();
 		recordRequest(perf, 250, "lan", true);
 		recordStall(perf, 300);
 		const { jsLongTasks: _omitted, ...older } = JSON.parse(JSON.stringify(perf));
 		const restored = restorePerf(older);
-		expect(perfProperties(restored)).toEqual(perfProperties(perf));
 		recordLongTask(restored, 90);
-		expect(perfProperties(restored)).toMatchObject({ js_long_task_count: 1, request_count: 1, stall_count: 1 });
+		const props = perfProperties(restored);
+		expect(props).toMatchObject({ measurement_schema_version: 1, request_count: 1, stall_count: 1 });
+		expect(Object.keys(props).filter((name) => name.startsWith("js_long_task"))).toEqual([]);
+		const merged = mergePerf(emptyPerf(), restored);
+		expect(perfProperties(merged).measurement_schema_version).toBe(1);
+		expect(perfProperties(mergePerf(emptyPerf(), emptyPerf())).measurement_schema_version).toBe(2);
 	});
 });

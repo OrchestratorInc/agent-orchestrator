@@ -1177,8 +1177,8 @@ screenshot. There is no session replay.
 | `surface_<surface>_opens` | Times it came on screen, including returning to it |
 
 Properties on `mobile.usage.ui_performance` (`measurement_schema_version` is
-`2`, `1` before the `js_long_task_*` counts, so their absence from a version 1
-event says nothing; a count that stayed at 0, or a percentile with nothing
+`2`, or `1` from a build before the `js_long_task_*` counts and for a window
+such a build started, so their absence from a version 1 event says nothing; a count that stayed at 0, or a percentile with nothing
 measured, is left out):
 
 - Session opens: `session_open_count`, counted in

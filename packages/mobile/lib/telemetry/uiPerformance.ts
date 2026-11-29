@@ -7,8 +7,10 @@
 // phone. No route, session, host or address is recorded.
 
 export const PERF_EVENT = "mobile.usage.ui_performance";
-// 2 added the js_long_task_* counts: before it, their absence says nothing.
+// 2 added the js_long_task_* counts: before it, their absence says nothing. A
+// window the long-task counts did not cover throughout is still sent as 1.
 export const PERF_MEASUREMENT_SCHEMA_VERSION = 2;
+const PERF_SCHEMA_WITHOUT_LONG_TASKS = 1;
 
 /** How the phone reached the machine that answered (lib/endpoints.ts). */
 export const TRANSPORTS = ["lan", "tailscale", "tunnel", "relay", "unknown"] as const;
@@ -42,8 +44,12 @@ export type PerfWindow = {
 	/** Openings not timed: left, switched away from or backgrounded before the content showed, or too slow. */
 	sessionOpensDropped: number;
 	stalls: { count: number; long: number; totalMs: number; maxMs: number };
-	/** JS tasks of 50 ms or more, as React Native's long-task observer reports them. */
-	jsLongTasks: { count: number; over100: number; over500: number; totalMs: number; maxMs: number };
+	/**
+	 * JS tasks of 50 ms or more, as React Native's long-task observer reports
+	 * them; null for a window started by a build that did not count them, which
+	 * stays uncounted rather than reporting part of the window as all of it.
+	 */
+	jsLongTasks: LongTasks | null;
 	/**
 	 * Answered requests are the samples; `errors` counts those answered with an
 	 * error status, and `unanswered` the requests that got no answer at all.
@@ -56,7 +62,9 @@ function emptySamples(edges?: readonly number[]): Samples {
 	return edges ? { values: [], next: 0, buckets: new Array(edges.length + 1).fill(0) } : { values: [], next: 0 };
 }
 
-function emptyLongTasks(): PerfWindow["jsLongTasks"] {
+type LongTasks = { count: number; over100: number; over500: number; totalMs: number; maxMs: number };
+
+function emptyLongTasks(): LongTasks {
 	return { count: 0, over100: 0, over500: 0, totalMs: 0, maxMs: 0 };
 }
 
@@ -130,12 +138,13 @@ export function recordStall(perf: PerfWindow, lateMs: number): void {
  * more. `over100` uses the stall threshold, so the two can be compared.
  */
 export function recordLongTask(perf: PerfWindow, durationMs: number): void {
-	if (!Number.isFinite(durationMs) || durationMs <= 0) return;
-	const ms = Math.round(durationMs);
 	const tasks = perf.jsLongTasks;
+	if (!tasks || !Number.isFinite(durationMs) || durationMs <= 0) return;
+	const ms = Math.round(durationMs);
 	tasks.count += 1;
-	if (ms >= STALL_MS) tasks.over100 += 1;
-	if (ms >= LONG_STALL_MS) tasks.over500 += 1;
+	// The unrounded duration, so a 99.6 ms task is not counted as 100 ms or more.
+	if (durationMs >= STALL_MS) tasks.over100 += 1;
+	if (durationMs >= LONG_STALL_MS) tasks.over500 += 1;
 	tasks.totalMs += ms;
 	tasks.maxMs = Math.max(tasks.maxMs, ms);
 }
@@ -170,7 +179,7 @@ export function recordResumeStale(perf: PerfWindow): void {
 }
 
 export function hasPerf(perf: PerfWindow): boolean {
-	return count(perf.sessionOpens) > 0 || perf.sessionOpensDropped > 0 || perf.stalls.count > 0 || perf.jsLongTasks.count > 0 || count(perf.requests) > 0
+	return count(perf.sessionOpens) > 0 || perf.sessionOpensDropped > 0 || perf.stalls.count > 0 || (perf.jsLongTasks?.count ?? 0) > 0 || count(perf.requests) > 0
 		|| perf.requests.unanswered > 0 || perf.resumes.count > 0;
 }
 
@@ -184,6 +193,18 @@ function mergeSamples(a: Samples, b: Samples): Samples {
 		out.buckets = Array.from({ length }, (_, i) => (a.buckets?.[i] ?? 0) + (b.buckets?.[i] ?? 0));
 	}
 	return out;
+}
+
+// Counted for the merged window only if both parts were counted.
+function mergeLongTasks(a: LongTasks | null, b: LongTasks | null): LongTasks | null {
+	if (!a || !b) return null;
+	return {
+		count: a.count + b.count,
+		over100: a.over100 + b.over100,
+		over500: a.over500 + b.over500,
+		totalMs: a.totalMs + b.totalMs,
+		maxMs: Math.max(a.maxMs, b.maxMs),
+	};
 }
 
 export function mergePerf(a: PerfWindow, b: PerfWindow): PerfWindow {
@@ -201,13 +222,7 @@ export function mergePerf(a: PerfWindow, b: PerfWindow): PerfWindow {
 			totalMs: a.stalls.totalMs + b.stalls.totalMs,
 			maxMs: Math.max(a.stalls.maxMs, b.stalls.maxMs),
 		},
-		jsLongTasks: {
-			count: a.jsLongTasks.count + b.jsLongTasks.count,
-			over100: a.jsLongTasks.over100 + b.jsLongTasks.over100,
-			over500: a.jsLongTasks.over500 + b.jsLongTasks.over500,
-			totalMs: a.jsLongTasks.totalMs + b.jsLongTasks.totalMs,
-			maxMs: Math.max(a.jsLongTasks.maxMs, b.jsLongTasks.maxMs),
-		},
+		jsLongTasks: mergeLongTasks(a.jsLongTasks, b.jsLongTasks),
 		requests: {
 			...mergeSamples(a.requests, b.requests),
 			errors: a.requests.errors + b.requests.errors,
@@ -224,14 +239,15 @@ function isSamples(value: unknown, edges?: readonly number[]): value is Samples 
 		&& (!edges || (Array.isArray(s.buckets) && s.buckets.length === edges.length + 1 && s.buckets.every((v) => Number.isFinite(v))));
 }
 
-function restoreLongTasks(value: unknown): PerfWindow["jsLongTasks"] {
-	const t = value as PerfWindow["jsLongTasks"] | null;
-	return t && typeof t === "object" && [t.count, t.over100, t.over500, t.totalMs, t.maxMs].every(Number.isFinite) ? t : emptyLongTasks();
+function restoreLongTasks(value: unknown): LongTasks | null {
+	const t = value as LongTasks | null;
+	return t && typeof t === "object" && [t.count, t.over100, t.over500, t.totalMs, t.maxMs].every(Number.isFinite) ? t : null;
 }
 
 /**
  * A saved window's perf part, trusted only in the shape this file writes; empty
- * otherwise. A window saved before the long-task counts existed keeps the rest.
+ * otherwise. A window saved before the long-task counts existed keeps the rest,
+ * and is marked as not counting long tasks.
  */
 export function restorePerf(value: unknown): PerfWindow {
 	const p = value as PerfWindow | null;
@@ -250,7 +266,8 @@ export function restorePerf(value: unknown): PerfWindow {
 
 /** The event's own properties. Zeros and unmeasured percentiles are left out. */
 export function perfProperties(perf: PerfWindow): Record<string, number> {
-	const props: Record<string, number> = { measurement_schema_version: PERF_MEASUREMENT_SCHEMA_VERSION };
+	const longTasks = perf.jsLongTasks;
+	const props: Record<string, number> = { measurement_schema_version: longTasks ? PERF_MEASUREMENT_SCHEMA_VERSION : PERF_SCHEMA_WITHOUT_LONG_TASKS };
 	const set = (key: string, value: number | undefined) => {
 		if (value !== undefined && value > 0) props[key] = value;
 	};
@@ -262,11 +279,13 @@ export function perfProperties(perf: PerfWindow): Record<string, number> {
 	set("stall_long_count", perf.stalls.long);
 	set("stall_total_ms", perf.stalls.totalMs);
 	set("stall_max_ms", perf.stalls.maxMs);
-	set("js_long_task_count", perf.jsLongTasks.count);
-	set("js_long_task_ge100_count", perf.jsLongTasks.over100);
-	set("js_long_task_ge500_count", perf.jsLongTasks.over500);
-	set("js_long_task_total_ms", perf.jsLongTasks.totalMs);
-	set("js_long_task_max_ms", perf.jsLongTasks.maxMs);
+	if (longTasks) {
+		set("js_long_task_count", longTasks.count);
+		set("js_long_task_ge100_count", longTasks.over100);
+		set("js_long_task_ge500_count", longTasks.over500);
+		set("js_long_task_total_ms", longTasks.totalMs);
+		set("js_long_task_max_ms", longTasks.maxMs);
+	}
 	set("request_count", count(perf.requests));
 	set("request_error_count", perf.requests.errors);
 	set("request_unanswered_count", perf.requests.unanswered);
