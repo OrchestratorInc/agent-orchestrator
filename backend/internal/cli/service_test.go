@@ -2130,3 +2130,55 @@ func TestServiceSystemdReinstallConflictAfterReloadLeavesForeignUnitAlone(t *tes
 		t.Fatalf("earlier unit file not restored: %v", err)
 	}
 }
+
+// A failed reload while putting the earlier file back is reported along with
+// the failure that caused the rollback.
+func TestServiceSystemdReinstallRestoreReportsFailedReload(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	out, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	deps := systemdDeps(t, map[string]string{"systemctl --user is-active": "inactive\n", "systemctl --user is-enabled": "disabled\n"}, nil)
+	inner := deps.CommandOutput
+	shows, reloads := 0, 0
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "systemctl" && len(args) > 1 {
+			calls = append(calls, serviceCall{name, args})
+			switch {
+			case args[1] == "show" && slices.Contains(args, "FragmentPath"):
+				shows++
+				if shows == 1 {
+					return []byte(st.File + "\n"), nil // preflight: ours
+				}
+				return []byte("query boom"), errors.New("exit status 1")
+			case args[1] == "daemon-reload":
+				reloads++
+				if reloads > 1 {
+					return []byte("reload boom"), errors.New("exit status 1")
+				}
+			}
+		}
+		return inner(ctx, name, args...)
+	}
+	_, _, err = executeCLI(t, deps, "service", "install", "--no-wait", "--port", "39123")
+	if err == nil || !strings.Contains(err.Error(), "query boom") || !strings.Contains(err.Error(), "reload boom") {
+		t.Fatalf("err = %v, want both the query failure and the restore reload failure", err)
+	}
+	for _, verb := range systemctlVerbs(calls) {
+		if verb == "disable" || verb == "enable" || verb == "restart" || verb == "stop" {
+			t.Fatalf("systemctl %s ran during a name-free restore (calls %v)", verb, systemctlVerbs(calls))
+		}
+	}
+}

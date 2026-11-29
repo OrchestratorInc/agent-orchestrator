@@ -564,7 +564,9 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 			if err := writeFileAtomic(spec.File, previous); err != nil {
 				return serviceStatus{}, fmt.Errorf("%w; restoring the previous service also failed: %w", cause, err)
 			}
-			_ = c.serviceCmd(rctx, "systemctl", "--user", "daemon-reload")
+			if err := c.serviceCmd(rctx, "systemctl", "--user", "daemon-reload"); err != nil {
+				return serviceStatus{}, fmt.Errorf("%w; restoring the previous service also failed: %w", cause, err)
+			}
 			return serviceStatus{}, cause
 		}
 		if exists {
