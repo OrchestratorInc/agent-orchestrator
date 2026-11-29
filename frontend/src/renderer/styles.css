@@ -6649,6 +6649,12 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	color: inherit;
 }
 
+/* Text an unsent artifact comment is on, until the comment goes to the agent. */
+[data-artifact-selection-scope] ::highlight(artifact-comment-pending) {
+	background-color: color-mix(in oklch, var(--color-brand-logo) 18%, transparent);
+	color: inherit;
+}
+
 /* pdf.js text layer over a PDF page canvas: invisible text sized to the page's glyphs, so it can be selected. */
 .pdf-text-layer {
 	position: absolute;
@@ -7739,6 +7745,22 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 	box-shadow: none;
 }
 
+/* Top-bar tabs: no separators, so tabs sit one gap apart; inactive tabs keep
+ * full-strength text, and the selected one keeps its fill and adds a faint
+ * edge. */
+html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame] {
+	--floating-tab-separator: transparent;
+	margin-inline-end: var(--floating-tab-gap);
+}
+
+html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]:not([data-active]) {
+	color: var(--color-foreground);
+}
+
+html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
+	border-color: color-mix(in oklch, var(--color-foreground) 3%, transparent);
+}
+
 /* The selected tab is where you already are, so hovering it changes nothing. */
 html[data-new-desktop-ui] .session-inspector__tab-button[aria-selected="true"]:hover,
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
@@ -8559,4 +8581,12 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"]::before {
 	left: var(--split-panel-gap);
+}
+
+/* The context ring drew at 20px (17.5px of ink) beside 14px icons, so it
+ * looked heavy and crowded the model logo. At 16px its ink is 14px, the same as
+ * the row's icons, and it sits centred in its 28px slot. */
+html[data-new-desktop-ui] .cursor-chat-composer [data-context-meter] > svg {
+	width: 16px;
+	height: 16px;
 }
