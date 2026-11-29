@@ -1188,7 +1188,7 @@ describe("ChatWorkspace timeline", () => {
 				// The suggestion is still handed down: the composer must not draw it.
 				view.rerender(<ChatWorkspace snapshot={snapshot} promptSuggestion={before} localEchos={localEchos} />);
 				drawn.push(drawnComposerPlaceholder(field));
-				expect(field).toHaveAttribute("aria-placeholder", QUEUED);
+				expect(field).toHaveAccessibleDescription(QUEUED);
 			};
 			// Sending, then accepted with the snapshot a read behind.
 			frame(settled, [echo]);
@@ -1209,10 +1209,10 @@ describe("ChatWorkspace timeline", () => {
 			const settled = { ...chatFixtureSettled, sessionId: "queue-hint-fast-finish" };
 			const accepted = { clientMessageId: "fast-send", text: "Ship it", createdAt: "2026-09-09T00:00:00Z", turnId: "turn-fast" };
 			const view = render(<ChatWorkspace snapshot={settled} localEchos={[accepted]} />);
-			expect(composerField()).toHaveAttribute("aria-placeholder", QUEUED);
+			expect(composerField()).toHaveAccessibleDescription(QUEUED);
 			// The echo is still held (its acknowledgement runs after this render).
 			view.rerender(<ChatWorkspace snapshot={withSentTurn(settled, "completed", accepted.clientMessageId, accepted.turnId)} localEchos={[accepted]} />);
-			expect(composerField()).toHaveAttribute("aria-placeholder", "Message the agent");
+			expect(composerField()).toHaveAccessibleDescription("Message the agent");
 			// The hint fades from the queue words to the idle ones, as at any turn's end.
 			await waitFor(() => expect(drawnComposerPlaceholder(composerField())).toBe("Message the agent"));
 		});
@@ -1225,7 +1225,7 @@ describe("ChatWorkspace timeline", () => {
 			view.rerender(<ChatWorkspace snapshot={settled} localEchos={[{ ...echo, delivery: "uncertain" as const }]} />);
 			expect(drawnComposerPlaceholder(composerField())).toBe("Message the agent");
 			view.rerender(<ChatWorkspace snapshot={settled} localEchos={[{ ...echo, opening: true }]} />);
-			expect(composerField()).toHaveAttribute("aria-placeholder", "Message the agent");
+			expect(composerField()).toHaveAccessibleDescription("Message the agent");
 		});
 
 		it("holds the queue hint while a surface without echoes reports an accepted send it has not read back", () => {
@@ -1534,6 +1534,12 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByTestId("session-tab-action")).toContainElement(
 			screen.getByRole("button", { name: "Session tab action" }),
 		);
+		const tablist = screen.getByRole("tablist", { name: "Chat tabs" });
+		expect(tablist.querySelector("button")).toBeNull();
+		const owned = tablist.getAttribute("aria-owns")!.split(" ").map((id) => document.getElementById(id));
+		expect(owned).toEqual(Array.from(terminalRegion.querySelectorAll('[role="tab"]')));
+		expect(owned).not.toContain(screen.getByRole("button", { name: "Session tab action" }));
+		expect(screen.getByRole("heading", { level: 1, name: "Reviewer chat" })).toHaveClass("sr-only");
 		const actionRegion = screen.getByTestId("session-action-region");
 		expect(actionRegion).toContainElement(screen.getByRole("button", { name: "Workspace action" }));
 		expect(actionRegion).not.toContainElement(screen.getByRole("button", { name: "Session tab action" }));
@@ -3771,12 +3777,12 @@ describe("ChatWorkspace timeline", () => {
 		const { rerender } = render(view({ authenticationState: "required", reauthRequiredAt: "2026-08-03T00:00:00Z" }));
 		expect(screen.getByRole("button", { name: "Log in again" })).toBeInTheDocument();
 		expect(Boolean(screen.queryByRole("button", { name: "Resume agent" }))).toBe(keepsResume);
-		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-placeholder", keepsResume ? "The controller is not connected" : "Log in to continue");
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription(keepsResume ? "The controller is not connected" : "Log in to continue");
 
 		rerender(view({ authenticationState: "authenticated" }));
 		expect(screen.queryByRole("button", { name: "Log in again" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Resume agent" })).toBeInTheDocument();
-		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-placeholder", "The controller is not connected");
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription("The controller is not connected");
 	});
 
 	it("opens an archived chat as an ordinary one, without restoring it", async () => {
@@ -3800,7 +3806,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("button", { name: "Open shell" })).not.toBeInTheDocument();
 		const composer = screen.getByRole("combobox", { name: "Message the agent" });
 		expect(composer).toHaveAttribute("contenteditable", "true");
-		expect(composer).toHaveAttribute("aria-placeholder", "Send a message to restore this session");
+		expect(composer).toHaveAccessibleDescription("Send a message to restore this session");
 
 		// Typing is not sending: nothing restores yet.
 		await typeInLexicalEditor(composer, "pick this back up");
@@ -3850,19 +3856,19 @@ describe("ChatWorkspace timeline", () => {
 
 		// While the send's restore runs the composer says so and shimmers, and typing goes on.
 		rerender(view(true));
-		expect(composer).toHaveAttribute("aria-placeholder", "Restoring session");
+		expect(composer).toHaveAccessibleDescription("Restoring session");
 		expect(document.querySelector(".cursor-chat-composer")).toHaveAttribute("data-starting");
 		expect(composer).toHaveAttribute("contenteditable", "true");
 		// The session turns live before its agent is back: still one restore.
 		rerender(view(true, false));
-		expect(composer).toHaveAttribute("aria-placeholder", "Restoring session");
+		expect(composer).toHaveAccessibleDescription("Restoring session");
 		// No agent banner flashes above the chat meanwhile.
 		expect(screen.queryByText("Waking agent…")).not.toBeInTheDocument();
 		expect(screen.queryByText("Resuming…")).not.toBeInTheDocument();
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		// The restore ends once the agent is back.
 		rerender(view(false, false, "ready"));
-		expect(composer).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(composer).toHaveAccessibleDescription("Message the agent");
 		expect(document.querySelector(".cursor-chat-composer")).not.toHaveAttribute("data-starting");
 		expect(send).toHaveBeenCalledOnce();
 	});
@@ -3880,7 +3886,7 @@ describe("ChatWorkspace timeline", () => {
 		const { rerender } = render(view("archived-first", true, false));
 		// Another, live session whose agent is resuming: an ordinary resume, not a restore.
 		rerender(view("live-next", false, true));
-		expect(screen.getByRole("combobox", { name: "Message the agent" })).not.toHaveAttribute("aria-placeholder", "Restoring session");
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).not.toHaveAccessibleDescription("Restoring session");
 	});
 
 	it("gives the draft back with the reason when the archived chat cannot be restored", async () => {
@@ -5420,10 +5426,7 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} />);
 		expect(screen.queryByRole("log")).not.toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toHaveClass("font-normal");
-		expect(screen.getByLabelText("Message the agent")).toHaveAttribute(
-			"aria-placeholder",
-			"Ask anything, / for skills, @ for context",
-		);
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
 		expect(
 			screen
 				.getByTestId("chat-conversation-panel")
@@ -8078,6 +8081,22 @@ describe("ChatWorkspace shell tabs", () => {
 		}
 	});
 
+	it.each([{ hideHeader: true }, { primarySessionSurface: false }])("does not add a level-one heading on a secondary chat %j", (props) => {
+		render(<ChatWorkspace snapshot={idleSnapshot()} {...props} />);
+		expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+	});
+
+	it.each([{ hideHeader: true }, { primarySessionSurface: false }])("welcomes an empty secondary chat below level one %j", (props) => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading="Ask the reviewer" {...props} />);
+		expect(screen.getByRole("heading", { level: 2, name: "Ask the reviewer" })).toBeInTheDocument();
+		expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+	});
+
+	it("welcomes an empty primary chat at level one", () => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading="What should we build?" />);
+		expect(screen.getByRole("heading", { level: 1, name: "What should we build?" })).toBeInTheDocument();
+	});
+
 	it("leaves tab shortcuts to the owning strip when the chat header is hidden", () => {
 		const view = render(<ChatWorkspace hideHeader snapshot={idleSnapshot()} />);
 		expect(previousTabListeners.size).toBe(0);
@@ -8201,7 +8220,7 @@ describe("durable queued edits", () => {
 		expect(notice.previousElementSibling).toHaveAttribute("data-testid", "queued-composer-dock");
 		expect(notice.nextElementSibling?.tagName).toBe("FORM");
 		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("contenteditable", "false");
-		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-placeholder", "");
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription("");
 	});
 
 	it("restores the queue target across remount and keeps the independent composer after accepted save", async () => {

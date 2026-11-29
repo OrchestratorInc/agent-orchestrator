@@ -1157,6 +1157,8 @@ export const Sidebar = memo(function Sidebar({
 		// Pinned sidebars start below shell chrome.
 		<SessionRowMutationsContext.Provider value={sessionRowMutations}>
 		<SidebarRoot
+			role="complementary"
+			aria-label={t("common.sidebar")}
 			collapsible={collapsible}
 			resizeScopeRef={resizeScopeRef}
 			data-telemetry-surface="sidebar"
@@ -3934,7 +3936,7 @@ function SidebarTopNavRow({
 	/** Says what the trailing number counts, for assistive tech. */
 	trailingLabel?: string;
 	/** "unread": a count of things the person hasn't read, in the working blue. */
-	trailingTone?: "unread";
+	trailingTone?: "unread" | "shortcut";
 }) {
 	return (
 		<SidebarMenuButton
@@ -3961,7 +3963,7 @@ function SidebarTopNavRow({
 				<span
 					className={cn(
 						"sidebar-expanded-chrome relative z-[1] ml-auto shrink-0 font-sans text-caption group-data-[collapsible=icon]:hidden",
-						trailingTone === "unread" ? "font-medium text-status-working" : "text-passive",
+						trailingTone === "unread" ? "font-medium text-status-working" : trailingTone === "shortcut" ? "text-muted-foreground" : "text-passive",
 					)}
 					data-trailing-tone={trailingTone}
 				>
@@ -4016,6 +4018,7 @@ function SidebarSearchButton({ onOpen }: { onOpen: () => void }) {
 				}}
 				tooltip={isCollapsed ? t("shell.search") : undefined}
 				trailing={commandPaletteShortcutLabel}
+				trailingTone="shortcut"
 			/>
 		</SidebarMenuItem>
 	);
