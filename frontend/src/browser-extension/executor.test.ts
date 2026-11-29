@@ -795,8 +795,11 @@ describe("Executor", () => {
 		fake.holdCommit = true;
 		vi.useFakeTimers();
 		try {
-			const opening = run("open", { url: "https://shop.test/down" });
-			const assertion = expect(opening).rejects.toMatchObject({ code: "NAVIGATION_FAILED" });
+			const opening = run("open", { url: "https://shop.test/down?token=sekret#frag-sekret" });
+			const assertion = expect(opening).rejects.toMatchObject({
+				code: "NAVIGATION_FAILED",
+				message: expect.not.stringContaining("sekret"),
+			});
 			await vi.advanceTimersByTimeAsync(31_000);
 			await assertion;
 		} finally {

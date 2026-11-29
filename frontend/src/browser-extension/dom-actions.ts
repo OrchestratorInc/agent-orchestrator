@@ -35,16 +35,34 @@ const partlyVisible = (rect: DOMRect, view: Window): boolean =>
 
 type HitResult = { kind: "reached" } | { kind: "covered"; by: Element } | { kind: "unknown" };
 
-/** The element a trusted click at (x, y) would actually land on, when the DOM can say. */
+type HitRoot = Document | ShadowRoot;
+
+const isShadowRoot = (node: Node): node is ShadowRoot => "host" in node && (node as ShadowRoot).host instanceof Element;
+
+/**
+ * The element a trusted click at (x, y) would actually land on, when the DOM can say.
+ * Document-level hit testing retargets anything inside an open shadow root to its
+ * host, so test each enclosing host from its own parent root first (an overlay
+ * outside the shadow tree still rejects), then the target within its own root.
+ */
 function hitTarget(view: Window, element: Element, x: number, y: number): HitResult {
-	const fromPoint = view.document.elementFromPoint;
-	if (typeof fromPoint !== "function") return { kind: "unknown" };
-	const hit = fromPoint.call(view.document, x, y);
-	// null means the point is outside the painted viewport; the rect-based
-	// visibility check already reports that, so stay silent here.
-	if (hit === null) return { kind: "unknown" };
-	if (hit === element || element.contains(hit)) return { kind: "reached" };
-	return { kind: "covered", by: hit };
+	const chain: Array<{ root: HitRoot; expected: Element }> = [];
+	let expected: Element = element;
+	for (let root = element.getRootNode(); isShadowRoot(root); root = root.host.getRootNode()) {
+		chain.unshift({ root, expected });
+		expected = root.host;
+	}
+	chain.unshift({ root: view.document, expected });
+	for (const { root, expected: want } of chain) {
+		const fromPoint = root.elementFromPoint;
+		if (typeof fromPoint !== "function") return { kind: "unknown" };
+		const hit = fromPoint.call(root, x, y);
+		// null means the point is outside the painted viewport; the rect-based
+		// visibility check already reports that, so stay silent here.
+		if (hit === null) return { kind: "unknown" };
+		if (hit !== want && !want.contains(hit)) return { kind: "covered", by: hit };
+	}
+	return { kind: "reached" };
 }
 
 /**

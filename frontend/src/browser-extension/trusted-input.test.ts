@@ -53,7 +53,7 @@ function fakeDebugger() {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("TrustedInput debugger availability", () => {
-	it("names the remedy when another extension holds the Chrome debugger", async () => {
+	it("names the chrome-extension:// URL restriction and keeps Chrome's error text", async () => {
 		const fake = fakeDebugger();
 		fake.chrome.debugger.attach = async () => {
 			throw new Error("Cannot access a chrome-extension:// URL of different extension");
@@ -61,7 +61,7 @@ describe("TrustedInput debugger availability", () => {
 		const input = new TrustedInput(fake.chrome);
 		await expect(input.click(1, { x: 10, y: 20 }, {})).rejects.toMatchObject({
 			code: "BROWSER_DEBUGGER_UNAVAILABLE",
-			message: expect.stringContaining("disable other extensions"),
+			message: expect.stringContaining("URL restriction (Cannot access a chrome-extension:// URL of different extension)"),
 		});
 	});
 

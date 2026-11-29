@@ -188,4 +188,54 @@ describe("geometry", () => {
 			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
 		}
 	});
+
+	describe("shadow-root targets", () => {
+		function shadowButton() {
+			const host = document.createElement("div");
+			document.body.appendChild(host);
+			const root = host.attachShadow({ mode: "open" });
+			root.innerHTML = '<button id="inner">Shadow go</button>';
+			const inner = root.getElementById("inner")!;
+			vi.spyOn(inner, "getBoundingClientRect").mockReturnValue(visible());
+			const shadowRefs = (handleContentRequest(document, registry, request("snapshot", { interactive: true })) as { refs: typeof refs }).refs;
+			const ref = Object.entries(shadowRefs).find(([, info]) => info.name === "Shadow go")![0];
+			return { host, root, inner, ref };
+		}
+		const setFromPoint = (node: Document | ShadowRoot, fn: () => Element | null) => {
+			(node as { elementFromPoint?: unknown }).elementFromPoint = fn;
+		};
+
+		it("accepts a button whose document hit is its retargeted shadow host", () => {
+			const { host, root, inner, ref } = shadowButton();
+			setFromPoint(document, () => host);
+			setFromPoint(root, () => inner);
+			const result = handleContentRequest(document, registry, request("geometry", { ref, verify: true })) as { coveredBy?: string };
+			expect(result.coveredBy).toBeUndefined();
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		});
+
+		it("still rejects an overlay outside the shadow tree", () => {
+			const { root, inner, ref } = shadowButton();
+			const overlay = document.createElement("div");
+			overlay.id = "cookie-wall";
+			document.body.appendChild(overlay);
+			setFromPoint(document, () => overlay);
+			setFromPoint(root, () => inner);
+			const result = handleContentRequest(document, registry, request("geometry", { ref, verify: true })) as { coveredBy?: string };
+			expect(result.coveredBy).toContain("#cookie-wall");
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		});
+
+		it("rejects an overlay inside the shadow tree", () => {
+			const { host, root, ref } = shadowButton();
+			const cover = document.createElement("div");
+			cover.id = "inner-cover";
+			root.appendChild(cover);
+			setFromPoint(document, () => host);
+			setFromPoint(root, () => cover);
+			const result = handleContentRequest(document, registry, request("geometry", { ref, verify: true })) as { coveredBy?: string };
+			expect(result.coveredBy).toContain("#inner-cover");
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		});
+	});
 });

@@ -416,7 +416,7 @@ export class Executor {
 			const current = await this.deps.chrome.tabs.get(page.tabId).catch(() => undefined);
 			throw new BridgeError(
 				"NAVIGATION_FAILED",
-				`The tab never started navigating to ${url}${current?.url ? `; it is still on ${current.url}` : ""}`,
+				`The tab never started navigating to ${sanitizeBrowserURL(url)}${current?.url ? `; it is still on ${sanitizeBrowserURL(current.url)}` : ""}`,
 			);
 		}
 		const after = await this.refreshed(page);
