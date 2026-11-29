@@ -524,20 +524,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 
-	now := e.clock()
-	reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, domain.ActivityActive, now)
-	if err != nil {
-		return TriggerResult{}, err
-	}
-
-	var created []domain.ReviewRun
-	type staleSupersede struct {
-		prURL     string
-		targetSHA string
-	}
-	var pendingSupersedes []staleSupersede
-	var restarted []domain.ReviewRun
-	batchID := ""
+	var due []PRReviewState
 	for _, reviewState := range reviews {
 		// A PR that is already up to date has nothing due — unless the caller asked
 		// for a different reviewer than the one that produced that verdict. Picking
@@ -566,7 +553,37 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		case !eligible && !secondOpinionWanted(reviewState, hasHarnessOverride, secondOpinionOverride, harness):
 			continue
 		}
-		if hasConfigOverride {
+		due = append(due, reviewState)
+	}
+	due, checkout, err := e.workspaceBatch(ctx, worker, prs, due, source == domain.ReviewTriggerAuto)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+	// Existing panes and conversations do not record their checkout.
+	// Start a fresh surface for each workspace batch.
+	replaceSurface := hasConfigOverride || (checkout != "" && hasReview)
+	if checkout != "" {
+		if hadRunningReviewer {
+			return TriggerResult{}, fmt.Errorf("%w: workspace reviewer still running", ErrReviewAlreadyRunning)
+		}
+		worker.Metadata.WorkspacePath = checkout
+	}
+	now := e.clock()
+	reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, domain.ActivityActive, now)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+
+	var created []domain.ReviewRun
+	type staleSupersede struct {
+		prURL     string
+		targetSHA string
+	}
+	var pendingSupersedes []staleSupersede
+	var restarted []domain.ReviewRun
+	batchID := ""
+	for _, reviewState := range due {
+		if replaceSurface {
 			pendingSupersedes = append(pendingSupersedes, staleSupersede{prURL: reviewState.PRURL, targetSHA: reviewState.TargetSHA})
 			if reviewState.LatestRun != nil && reviewRunInFlight(reviewState.LatestRun.Status) && (reviewState.LatestRun.Harness == harness || reviewState.LatestRun.Harness == "") {
 				restarted = append(restarted, *reviewState.LatestRun)
@@ -673,7 +690,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				previousReview.ControllerGeneration = ""
 				previousReview.ReviewerActivityState = domain.ActivityExited
 			}
-			if previousReview.IsArchived || modeChanging || (hasConfigOverride && selectedMode == domain.ReviewerInterfaceChat) {
+			if previousReview.IsArchived || modeChanging || (replaceSurface && selectedMode == domain.ReviewerInterfaceChat) {
 				if ok, rollbackErr := e.store.RestoreReviewLaunchState(rollbackCtx, previousReview, rollbackNow); rollbackErr != nil {
 					cause = errors.Join(cause, fmt.Errorf("restore previous reviewer surface: %w", rollbackErr))
 				} else if !ok {
@@ -696,11 +713,11 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	queue := reviewQueue(queueRuns)
 	launchRun := queueRuns[0]
 	launchAgentSessionID := reviewRow.AgentSessionID
-	if hasConfigOverride || selectedMode == domain.ReviewerInterfaceChat {
+	if replaceSurface || selectedMode == domain.ReviewerInterfaceChat {
 		launchAgentSessionID = ""
 	}
 	persistedAgentSessionID := launchAgentSessionID
-	if !hasConfigOverride && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
+	if !replaceSurface && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
 		alive, err := e.launcher.Alive(ctx, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
 		if err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
@@ -726,7 +743,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		// A review owns one Chat controller. Stop it while its durable fence
 		// still belongs to it before a config replacement claims a new epoch.
-		if hasConfigOverride && !modeChanging && selectedMode == domain.ReviewerInterfaceChat {
+		if replaceSurface && !modeChanging && selectedMode == domain.ReviewerInterfaceChat {
 			if err := e.stopReviewChatWork(ctx, reviewRow); err != nil {
 				return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 			}
@@ -761,7 +778,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
-		if selectedMode == domain.ReviewerInterfaceChat && !hasConfigOverride {
+		if selectedMode == domain.ReviewerInterfaceChat && !replaceSurface {
 			launchSpec.ProviderConversationID = reviewRow.ProviderConversationID
 		}
 		launch, err := e.launcher.Spawn(ctx, launchSpec)
@@ -797,7 +814,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 		}
 	}
-	if hasConfigOverride && persistedAgentSessionID == "" && reviewRow.ID != "" {
+	if replaceSurface && persistedAgentSessionID == "" && reviewRow.ID != "" {
 		if _, err := e.store.UpdateReviewAgentSessionID(ctx, reviewRow.ID, ""); err != nil {
 			if previousReview.IsArchived || modeChanging {
 				return TriggerResult{}, rollbackReplacement(err)
@@ -818,7 +835,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 	}
-	if hasConfigOverride && previousHandleID != "" && previousHandleID != handleID {
+	if replaceSurface && previousHandleID != "" && previousHandleID != handleID {
 		if err := e.launcher.Destroy(ctx, previousHandleID); err != nil {
 			if modeChanging {
 				return TriggerResult{}, rollbackReplacement(fmt.Errorf("destroy previous reviewer: %w", err))
