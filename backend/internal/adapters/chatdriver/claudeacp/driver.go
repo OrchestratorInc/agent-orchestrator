@@ -101,9 +101,11 @@ func reviewerLaunchEnv(ctx context.Context, plugin claudePlugin, cfg acpdriver.L
 	}
 	// Keep AO's saved credential out of launches that select another provider
 	// or a gateway, including one declared only in the workspace's settings.
+	// A first-party credential declared in workspace settings also wins;
+	// let Claude read it there without copying settings into the child env.
 	options := (agentcreds.ResolveOptions{WorkingDir: cfg.WorkspacePath, CommandEnv: cfg.Env}).WithClaudeSettings(ctx)
 	provider, known := agentcreds.ResolveProvider("", options)
-	if !known || provider != agentcreds.ProviderFirstParty || options.DisableStoredCredentials {
+	if !known || provider != agentcreds.ProviderFirstParty || options.DisableStoredCredentials || options.HasWorkspaceClaudeCredential() {
 		return cfg.Env
 	}
 	return credentials.RuntimeCredentialEnv(cfg.DataDir, cfg.Env)

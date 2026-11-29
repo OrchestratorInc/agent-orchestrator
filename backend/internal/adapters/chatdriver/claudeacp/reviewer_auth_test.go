@@ -150,3 +150,57 @@ func TestReviewerLaunchEnvDoesNotForwardAOLoginToOtherContexts(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewerLaunchEnvPreservesWorkspaceSettingsCredentials(t *testing.T) {
+	isolateReviewerAuthTest(t)
+	dataDir := t.TempDir()
+	if err := claudecode.SaveLocalOAuthToken(dataDir, []byte(reviewerAuthFixture)); err != nil {
+		t.Fatal(err)
+	}
+	plugin := reviewerFixtureClaudePlugin{Plugin: claudecode.New()}
+	for _, tc := range []struct{ file, key string }{
+		{"settings.json", "ANTHROPIC_API_KEY"},
+		{"settings.local.json", "ANTHROPIC_AUTH_TOKEN"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			workdir := t.TempDir()
+			dir := filepath.Join(workdir, ".claude")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			payload := fmt.Sprintf(`{"env":{"%s":"synthetic-workspace-credential"}}`, tc.key)
+			if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{"AO_REVIEW_WORKER_SESSION_ID": "worker-fixture"}
+			got := reviewerLaunchEnv(t.Context(), plugin, acpdriver.LaunchConfig{
+				DataDir: dataDir, WorkspacePath: workdir, Env: env, ReadOnly: true,
+			})
+			if _, ok := got["CLAUDE_CODE_OAUTH_TOKEN"]; ok {
+				t.Fatal("saved AO setup token overrides the workspace's Claude credential")
+			}
+			if !maps.Equal(got, env) || len(env) != 1 {
+				t.Fatal("workspace settings must not be copied into the process environment")
+			}
+		})
+	}
+}
+
+func TestReviewerLaunchEnvKeepsAOLoginAheadOfAmbientCredentials(t *testing.T) {
+	isolateReviewerAuthTest(t)
+	t.Setenv("ANTHROPIC_API_KEY", "synthetic-ambient-credential")
+	if err := os.WriteFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"), []byte(`{"env":{"ANTHROPIC_AUTH_TOKEN":"synthetic-global-settings-token"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	if err := claudecode.SaveLocalOAuthToken(dataDir, []byte(reviewerAuthFixture)); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"AO_REVIEW_WORKER_SESSION_ID": "worker-fixture"}
+	got := reviewerLaunchEnv(t.Context(), reviewerFixtureClaudePlugin{Plugin: claudecode.New()}, acpdriver.LaunchConfig{
+		DataDir: dataDir, WorkspacePath: t.TempDir(), Env: env, ReadOnly: true,
+	})
+	if got["CLAUDE_CODE_OAUTH_TOKEN"] != reviewerAuthFixture {
+		t.Fatal("AO-selected login did not retain precedence over ambient credentials")
+	}
+}
