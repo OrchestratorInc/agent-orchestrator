@@ -9,6 +9,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -85,5 +86,106 @@ func TestRewriteUpdatesRunsBeforeTheUpdateIsRead(t *testing.T) {
 	}
 	if details[conv.providerItemID("report")]["providerToolName"] != "SubagentHandback" {
 		t.Fatalf("report detail = %v", details[conv.providerItemID("report")])
+	}
+}
+
+func rewriteTestConversation(rewrite UpdateRewriter) *conversation {
+	return &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "s", activeTurn: "turn-1", events: make(chan ports.ChatEvent, 32),
+		messages: map[string]string{}, thoughts: map[string]string{},
+		nestedMessages: map[string]nestedMessageState{}, tools: map[string]*toolState{},
+		rewriteUpdate: rewrite,
+	}
+}
+
+func drainEvents(conv *conversation) []ports.ChatEvent {
+	var out []ports.ChatEvent
+	for len(conv.events) > 0 {
+		out = append(out, <-conv.events)
+	}
+	return out
+}
+
+func TestRewrittenUpdatesGiveEachEventItsOwnID(t *testing.T) {
+	conv := rewriteTestConversation(func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
+		report := acpsdk.StartToolCall("report", "SubagentHandback", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))
+		return []acpsdk.SessionUpdate{update, report}
+	})
+	err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+		SessionId: "s", Meta: map[string]any{persistenthost.ACPEventIDMetaKey: "ev1"},
+		Update: acpsdk.StartToolCall("child", "Read", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, e := range drainEvents(conv) {
+		if e.ProviderEventID == "" {
+			continue
+		}
+		if seen[e.ProviderEventID] {
+			t.Fatalf("event id %q given twice", e.ProviderEventID)
+		}
+		seen[e.ProviderEventID] = true
+	}
+	if !seen["ev1:0"] || !seen["ev1:1"] {
+		t.Fatalf("event ids = %v; want ev1:0 and ev1:1, one per update", seen)
+	}
+}
+
+func childMeta(parent string) map[string]any {
+	if parent == "" {
+		return nil
+	}
+	return map[string]any{"claudeCode": map[string]any{"parentToolUseId": parent}}
+}
+
+func TestChildReasoningFilesUnderItsLaunchApartFromTheParents(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	think := func(parent string) ports.ChatEvent {
+		t.Helper()
+		update := acpsdk.UpdateAgentThoughtText("Thinking.")
+		update.AgentThoughtChunk.Meta = childMeta(parent)
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		return drainEvents(conv)[0]
+	}
+	parent, child := think(""), think("launch")
+	var detail map[string]any
+	_ = json.Unmarshal(child.Detail, &detail)
+	if child.Kind != ports.ChatEventActivityStarted || detail["parentProviderItemId"] != conv.providerItemID("launch") {
+		t.Fatalf("child reasoning = %+v %v; want its own row under its launch", child, detail)
+	}
+	if parent.ProviderItemID != conv.providerItemID("thought-turn-1") || len(parent.Detail) != 0 {
+		t.Fatalf("parent reasoning = %+v; want the turn's fallback id and no parent", parent)
+	}
+}
+
+func TestChildMessagesWithoutIDsStayApart(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	say := func(parent, text string) string {
+		t.Helper()
+		update := acpsdk.UpdateAgentMessageText(text)
+		update.AgentMessageChunk.Meta = childMeta(parent)
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		events := drainEvents(conv)
+		return events[len(events)-1].ProviderItemID
+	}
+	a1, b, a2, parent := say("launch-a", "A "), say("launch-b", "B"), say("launch-a", "again"), say("", "Done.")
+	if a1 != a2 {
+		t.Fatalf("one child's chunks = %q, %q; want one message", a1, a2)
+	}
+	if a1 == b || a1 == parent || b == parent {
+		t.Fatalf("ids = %q %q %q; want each child's message and the parent's apart", a1, b, parent)
+	}
+	if parent != conv.providerItemID("assistant-turn-1") {
+		t.Fatalf("parent message id = %q; want the turn's fallback", parent)
+	}
+	if conv.nestedMessages[a1].text != "A again" {
+		t.Fatalf("child A's text = %+v", conv.nestedMessages[a1])
 	}
 }

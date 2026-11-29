@@ -616,11 +616,13 @@ func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNot
 		return c.sessionUpdate(params)
 	}
 	// The binding's rewrite runs first, in wire order: it can tag, drop, or add
-	// updates (see Config.RewriteUpdates).
+	// updates (see Config.RewriteUpdates). The updates share the notification's
+	// event id, so they share one index: each event gets its own suffix.
 	var err error
+	eventIndex := new(int)
 	for _, update := range c.rewriteUpdate(params.Update) {
 		params.Update = update
-		if updateErr := c.sessionUpdate(params); updateErr != nil {
+		if updateErr := c.sessionUpdateFrom(params, eventIndex); updateErr != nil {
 			err = updateErr
 		}
 	}
@@ -628,11 +630,17 @@ func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNot
 }
 
 func (c *conversation) sessionUpdate(params acpsdk.SessionNotification) error {
+	return c.sessionUpdateFrom(params, nil)
+}
+
+// sessionUpdateFrom is sessionUpdate numbering events from eventIndex, nil for
+// a notification of its own.
+func (c *conversation) sessionUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) error {
 	// Keep replay normalization off the SDK's bounded notification queue.
-	if c.captureReplayUpdate(params) {
+	if c.captureReplayUpdateFrom(params, eventIndex) {
 		return nil
 	}
-	return c.processUpdate(params)
+	return c.processUpdateFrom(params, eventIndex)
 }
 
 // handleNotification runs updates and host receipts in wire order, before the
@@ -732,6 +740,13 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 // processUpdate runs the full ACP -> AO normalization for one update: live
 // notifications and replayed updates during the post-load drain.
 func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
+	return c.processUpdateFrom(params, nil)
+}
+
+// processUpdateFrom is processUpdate numbering its events' ids from
+// eventIndex, which it advances, so the updates one notification was rewritten
+// into give each event a distinct id. Nil numbers from 0.
+func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) error {
 	if c.prepareHistoryUpdate(params.Update) {
 		return nil
 	}
@@ -781,11 +796,13 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		defer c.armProviderCycle(cycle, update)
 	}
 	sourceID := stableACPEventID(params.Meta)
-	sourceIndex := 0
+	if eventIndex == nil {
+		eventIndex = new(int)
+	}
 	emit := func(event ports.ChatEvent) {
 		if sourceID != "" {
-			event.ProviderEventID = fmt.Sprintf("%s:%d", sourceID, sourceIndex)
-			sourceIndex++
+			event.ProviderEventID = fmt.Sprintf("%s:%d", sourceID, *eventIndex)
+			*eventIndex++
 		}
 		c.emit(event)
 	}
@@ -823,13 +840,14 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			}
 			break
 		}
-		parentID := c.providerItemID(parentToolUseID(update.AgentMessageChunk.Meta))
+		parent := parentToolUseID(update.AgentMessageChunk.Meta)
+		parentID := c.providerItemID(parent)
 		if parentID != "" || cycle != nil {
 			// A steer goes to the parent turn, so a subagent's reply stays one
 			// message. A cycle takes no steers.
 			segment = 0
 		}
-		id := c.providerItemID(segmentedMessageID(update.AgentMessageChunk.MessageId, "assistant", itemTurn, segment))
+		id := c.providerItemID(segmentedMessageID(update.AgentMessageChunk.MessageId, childScoped("assistant", parent), itemTurn, segment))
 		if delta := contentText(update.AgentMessageChunk.Content); delta != "" {
 			if parentID != "" {
 				existed, late := c.appendItemText(cycle, itemNested, id, parentID, delta)
@@ -859,14 +877,24 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		if cycle != nil {
 			segment = 0
 		}
-		id := c.providerItemID(segmentedMessageID(update.AgentThoughtChunk.MessageId, "thought", itemTurn, segment))
+		parent := parentToolUseID(update.AgentThoughtChunk.Meta)
+		if parent != "" {
+			// A child's reasoning is its own, apart from the parent's steers.
+			segment = 0
+		}
+		id := c.providerItemID(segmentedMessageID(update.AgentThoughtChunk.MessageId, childScoped("thought", parent), itemTurn, segment))
 		if delta := contentText(update.AgentThoughtChunk.Content); delta != "" {
 			existed, late := c.appendItemText(cycle, itemThought, id, "", delta)
 			defer c.emitSettledCycle(late)
 			if !existed {
-				emit(ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
+				started := ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
 					ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
-					ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"})
+					ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"}
+				if parent != "" {
+					// A child's reasoning files under its launch.
+					started.Detail, _ = json.Marshal(map[string]any{"parentProviderItemId": c.providerItemID(parent)})
+				}
+				emit(started)
 			}
 			emit(ports.ChatEvent{Kind: ports.ChatEventReasoningDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
 		}
@@ -961,6 +989,16 @@ func contentText(content acpsdk.ContentBlock) string {
 		return ""
 	}
 	return content.Text.Text
+}
+
+// childScoped is a fallback item prefix for a child's message or reasoning,
+// named by the launch it files under, so each child's text is its own and not
+// the parent's or another child's in the same turn. A parent's is unchanged.
+func childScoped(prefix, parent string) string {
+	if parent == "" {
+		return prefix
+	}
+	return prefix + "-" + lengthPrefixedTuple("child", parent)
 }
 
 // segmentedMessageID names a streamed message. An agent that sends no message
