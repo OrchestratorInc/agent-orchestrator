@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 type asyncChatSpawn struct {
@@ -612,7 +613,15 @@ func (m *Manager) setProvisionStateCause(
 	message string,
 	cause error,
 ) (domain.SessionRecord, error) {
-	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, m.clock()); err != nil {
+	// A failed start keeps the error ID of its cause next to the message: the
+	// API answered long ago, so the row is the only way the ID reaches anyone.
+	errorID := ""
+	if state == domain.SessionProvisionFailed {
+		if found, ok := errid.Of(cause); ok {
+			errorID = found.String()
+		}
+	}
+	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, errorID, m.clock()); err != nil {
 		return domain.SessionRecord{}, err
 	}
 	rec, err := m.getRecord(ctx, id)

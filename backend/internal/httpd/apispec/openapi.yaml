@@ -21888,6 +21888,9 @@ components:
           type: string
         provisionError:
           type: string
+        provisionErrorId:
+          pattern: ^[1-9][0-9]{9}$
+          type: string
         provisionState:
           enum:
           - provisioning

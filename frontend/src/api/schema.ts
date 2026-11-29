@@ -7574,6 +7574,7 @@ export interface components {
             previewUrl?: string;
             projectId?: string;
             provisionError?: string;
+            provisionErrorId?: string;
             /** @enum {string} */
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
