@@ -6083,7 +6083,7 @@
 	"artifactComments.local.review": "查看",
 	"artifactComments.local.retry": "重试",
 	"artifactComments.local.send": "发送给代理",
-	"artifactComments.local.shortcut": "↵ 添加 · ⌘↵ 发送给代理",
+	"artifactComments.local.shortcut": "↵ 添加 · {{mod}}↵ 发送给代理",
 	"artifactComments.local.add": "添加评论",
 	"artifactComments.local.listLabel": "尚未发送的评论",
 	"artifactComments.local.remove": "删除评论",

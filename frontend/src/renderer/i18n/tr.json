@@ -6081,7 +6081,7 @@
 	"artifactComments.local.review": "İncele",
 	"artifactComments.local.retry": "Tekrar dene",
 	"artifactComments.local.send": "Ajana gönder",
-	"artifactComments.local.shortcut": "↵ ekle · ⌘↵ ajana gönder",
+	"artifactComments.local.shortcut": "↵ ekle · {{mod}}↵ ajana gönder",
 	"artifactComments.local.add": "Yorum ekle",
 	"artifactComments.local.listLabel": "Henüz gönderilmemiş yorumlar",
 	"artifactComments.local.remove": "Yorumu kaldır",

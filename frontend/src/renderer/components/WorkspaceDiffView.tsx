@@ -29,6 +29,7 @@ import type { DiffRun } from "../lib/diff-highlight";
 import { Button } from "./ui/button";
 import { ImageDiffView } from "./ImageDiffView";
 import "./chat/code-theme.css";
+import { primaryModifierPrefix } from "../lib/platform";
 
 type WorkspaceFileStatus = WorkspaceFileSummary["status"];
 
@@ -840,7 +841,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				) : null}
 				<div className="mt-1 flex items-center justify-end gap-1">
 					{/* Truncates rather than squeezing the buttons in a narrow split column. */}
-					<span className="mr-auto min-w-0 truncate text-caption text-passive">{add ? t("artifactComments.local.shortcut") : writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
+					<span className="mr-auto min-w-0 truncate text-caption text-passive">{add ? t("artifactComments.local.shortcut", { mod: primaryModifierPrefix() }) : writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
 					{/* Where comments wait to be sent together, Esc cancels: no Cancel button. */}
 					{add ? null : (
 					<Button

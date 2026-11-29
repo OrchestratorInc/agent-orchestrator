@@ -13,6 +13,7 @@ import { useArtifactCommentsStore, type PendingArtifactComment } from "../../sto
 import { Button } from "../ui/button";
 import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
 import { LocalCommentCard, useDismissShown } from "./LocalArtifactComments";
+import { primaryModifierPrefix } from "../../lib/platform";
 
 /**
  * The artifact view's comment list, for its image or video: present, the
@@ -169,7 +170,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 								value={text}
 							/>
 							<div className="mt-1 flex items-center justify-end gap-1">
-								<span className="mr-auto min-w-0 truncate text-caption text-passive">{t("artifactComments.local.shortcut")}</span>
+								<span className="mr-auto min-w-0 truncate text-caption text-passive">{t("artifactComments.local.shortcut", { mod: primaryModifierPrefix() })}</span>
 								<Button className="px-2" disabled={!text.trim() || sending} size="sm" type="submit" variant="quiet">{t("artifactComments.local.send")}</Button>
 								<Button className="px-2" disabled={!text.trim()} onClick={add} size="sm" type="button" variant="primary">{t("artifactComments.local.add")}</Button>
 							</div>

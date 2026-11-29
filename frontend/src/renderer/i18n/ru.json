@@ -6472,7 +6472,7 @@
 	"artifactComments.local.review": "Просмотреть",
 	"artifactComments.local.retry": "Повторить",
 	"artifactComments.local.send": "Отправить агенту",
-	"artifactComments.local.shortcut": "↵ добавить · ⌘↵ отправить агенту",
+	"artifactComments.local.shortcut": "↵ добавить · {{mod}}↵ отправить агенту",
 	"artifactComments.local.add": "Добавить комментарий",
 	"artifactComments.local.listLabel": "Неотправленные комментарии",
 	"artifactComments.local.remove": "Удалить комментарий",

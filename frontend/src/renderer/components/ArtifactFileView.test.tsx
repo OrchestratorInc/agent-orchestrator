@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { TooltipProvider } from "./ui/tooltip";
+import { isMacPlatform } from "../lib/platform";
 
 const { postMock, putMock, remotePostMock } = vi.hoisted(() => ({ postMock: vi.fn(), putMock: vi.fn(), remotePostMock: vi.fn() }));
 
@@ -417,7 +418,7 @@ describe("ArtifactFileView", () => {
 		const textbox = await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" });
 		expect(screen.getByRole("button", { name: "Add comment" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-		expect(screen.getByText("↵ add · ⌘↵ send to agent")).toBeInTheDocument();
+		expect(screen.getByText(`↵ add · ${isMacPlatform() ? "⌘" : "Ctrl+"}↵ send to agent`)).toBeInTheDocument();
 		await userEvent.type(textbox, "Use a TTL");
 		fireEvent.keyDown(textbox, { key: "Enter", metaKey: true });
 

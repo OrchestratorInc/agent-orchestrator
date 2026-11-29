@@ -6101,7 +6101,7 @@
 	"artifactComments.local.review": "Ansehen",
 	"artifactComments.local.retry": "Erneut versuchen",
 	"artifactComments.local.send": "An Agenten senden",
-	"artifactComments.local.shortcut": "↵ hinzufügen · ⌘↵ an Agenten senden",
+	"artifactComments.local.shortcut": "↵ hinzufügen · {{mod}}↵ an Agenten senden",
 	"artifactComments.local.add": "Kommentar hinzufügen",
 	"artifactComments.local.listLabel": "Noch nicht gesendete Kommentare",
 	"artifactComments.local.remove": "Kommentar entfernen",

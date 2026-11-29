@@ -6292,7 +6292,7 @@
 	"artifactComments.local.review": "Revisar",
 	"artifactComments.local.retry": "Tentar de novo",
 	"artifactComments.local.send": "Enviar ao agente",
-	"artifactComments.local.shortcut": "↵ adicionar · ⌘↵ enviar ao agente",
+	"artifactComments.local.shortcut": "↵ adicionar · {{mod}}↵ enviar ao agente",
 	"artifactComments.local.add": "Adicionar comentário",
 	"artifactComments.local.listLabel": "Comentários ainda não enviados",
 	"artifactComments.local.remove": "Remover comentário",
