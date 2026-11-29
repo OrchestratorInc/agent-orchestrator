@@ -233,10 +233,15 @@ class FakeChrome {
 				onRemoved: self.events.windowsRemoved,
 			},
 			scripting: {
-				executeScript: async ({ target }) => {
+				executeScript: async (injection) => {
+					const { target } = injection;
 					const url = self.tabs.get(target.tabId)?.url ?? "";
 					if (url.startsWith("chrome://")) throw new Error("Cannot access a chrome:// URL");
 					self.injected.add(target.tabId);
+					// Mouse capture cleanup: one tracked pointer that releases cleanly.
+					const capture = "args" in injection ? injection.args[0] : undefined;
+					if (capture === "observed") return [{ result: 1 }];
+					if (capture === "release") return [{ result: true }];
 					return [];
 				},
 			},
@@ -678,6 +683,8 @@ describe("Executor", () => {
 		expect(mouse.filter((params) => params.type === "mouseMoved" && params.buttons === 1)).toHaveLength(3);
 		// Nothing is released over the page: no drop reaches the new document.
 		expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
+		// The held button is released outside the viewport instead.
+		expect(mouse.some((params) => params.type === "mouseReleased" && params.x === -1 && params.y === -1)).toBe(true);
 	});
 
 	it("describes a drag's drop target for the approval gate", async () => {
