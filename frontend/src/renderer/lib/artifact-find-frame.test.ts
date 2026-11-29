@@ -64,8 +64,11 @@ describe("local artifact sandbox find bridge", () => {
 		h.doc.body.dispatchEvent(key()); expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-open", params: {} }, "*");
 		h.sent.mockClear(); h.doc.querySelector("input")!.dispatchEvent(key()); expect(h.sent).not.toHaveBeenCalled();
 		await h.message("ao/find", { generation: 1, query: "hello", active: 0, reveal: false });
-		h.doc.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-		expect(h.sent).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/find-close", params: {} }, "*");
+		// Escape is left to the page: main forwards it to the host, so the frame posts nothing.
+		h.sent.mockClear();
+		const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		h.doc.body.dispatchEvent(escape);
+		expect(escape.defaultPrevented).toBe(false); expect(h.sent).not.toHaveBeenCalled();
 		await h.message("ao/find", { generation: 2, query: "", active: 0 }); expect(h.highlights.size).toBe(0);
 	});
 	it("notifies the host after dynamically rendered text changes", async () => {
@@ -75,10 +78,11 @@ describe("local artifact sandbox find bridge", () => {
 		await vi.advanceTimersByTimeAsync(200);
 		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-changed", params: { generation: 1 } }, "*");
 	});
-	it("forwards Escape even before a query is entered", async () => {
-		const h = frameHarness(); await h.configure();
-		h.doc.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-		expect(h.sent).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/find-close", params: {} }, "*");
+	it("leaves Escape to the page even before a query is entered", async () => {
+		const h = frameHarness(); await h.configure(); h.sent.mockClear();
+		const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		h.doc.body.dispatchEvent(escape);
+		expect(escape.defaultPrevented).toBe(false); expect(h.sent).not.toHaveBeenCalled();
 	});
 	it("stops shortcuts, highlights and queued changes when a reader is deactivated", async () => {
 		vi.useFakeTimers();

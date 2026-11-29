@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { FindBar } from "./FindBar";
 import { useAppShortcut, isSettingsPageOpen } from "../hooks/useAppShortcut";
 import { artifactFindOwner, claimArtifactFind, nativeArtifactFindFocused, registerArtifactFindRoot } from "../lib/artifact-find-focus";
+import { useArtifactFrameEscape } from "../lib/artifact-escape";
 import { createArtifactFindEngine, foldExceptions, readArtifactFindResult, type ArtifactFindAdapter, type ArtifactFindMessage, type ArtifactFindResult } from "../lib/artifact-find";
 import { currentShortcutBindings, useKeybindingsStore } from "../stores/keybindings-store";
 import { isEmptyFindQuery } from "../lib/chat-find";
@@ -90,6 +91,10 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 		window.addEventListener("keydown", escape, true);
 		return () => window.removeEventListener("keydown", escape, true);
 	}, [enabled, open, close, ownsEscape]);
+	// Escape pressed in a framed page never reaches this window. While Find is
+	// open, main forwards it and it is dispatched on the focused frame, so the
+	// listener above closes Find before an enclosing full screen or preview.
+	useArtifactFrameEscape(enabled && open, () => root.current, close);
 	useEffect(() => {
 		if (!enabled) return;
 		const suspend = (event: Event) => {
@@ -113,7 +118,6 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 			if (!frame || event.data?.jsonrpc !== "2.0") return;
 			if (event.data.method === "ao/find-open" && document.activeElement === frame && artifactFindOwner() === element) { claimArtifactFind(element); show(); }
 			if (event.data.method === "ao/find-changed" && event.data.params?.generation === generation.current && current.current.open) contentChanged();
-			if (event.data.method === "ao/find-close" && current.current.open) close();
 		};
 		// Load does not bubble, so this capture listener also sees every image and media load; only a frame's load matters.
 		const loaded = (event: Event) => { if (!(event.target instanceof HTMLIFrameElement)) return; cancel(); configure(); invalidate(); };

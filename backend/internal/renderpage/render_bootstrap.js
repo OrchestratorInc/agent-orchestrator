@@ -89,7 +89,8 @@
         binding.ctrl === event.ctrlKey && binding.meta === event.metaKey && binding.shift === event.shiftKey && binding.alt === event.altKey;
     });
     if (matches) { event.preventDefault(); event.stopImmediatePropagation(); findPost("ao/find-open", {}); }
-    if (event.key === "Escape" && findOpen) { event.preventDefault(); event.stopImmediatePropagation(); findPost("ao/find-close", {}); }
+    // Escape is not forwarded: main reports it to the host, which dispatches it
+    // on this frame so the topmost layer (a menu, then Find, then full screen) takes it.
   }, true);
   var theme = document.getElementById("ao-theme");
   // Created now, so it precedes the page's own styles and they win over it.

@@ -1039,6 +1039,75 @@ describe("SessionArtifactsView", () => {
 		}
 	});
 
+	describe("Escape from inside the page with Find open", () => {
+		let escape: (() => void) | undefined;
+		beforeEach(() => {
+			vi.spyOn(aoBridge.artifactEscape, "onEscape").mockImplementation((listener) => {
+				escape = listener;
+				return () => { if (escape === listener) escape = undefined; };
+			});
+			// jsdom lays nothing out; Find only takes a visible reader.
+			vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+		});
+		afterEach(() => {
+			delete (document as { activeElement?: Element | null }).activeElement;
+			escape = undefined;
+			vi.restoreAllMocks();
+		});
+		async function openFind(container: HTMLElement) {
+			const page = container.querySelector("iframe")!;
+			fireEvent.pointerDown(page);
+			fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+			expect(await screen.findByRole("searchbox", { name: "Find in artifact" })).toBeInTheDocument();
+			// Back in the page: its cross-origin frame is this document's activeElement, and its keys reach only main.
+			Object.defineProperty(document, "activeElement", { configurable: true, get: () => page });
+			return page;
+		}
+		it("closes Find first, then full screen", async () => {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+			await openFind(screen.getByRole("dialog", { name: "report.html" }));
+
+			act(() => escape?.());
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+
+			act(() => escape?.());
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		});
+		it("closes only a menu opened over the page, then Find, then full screen", async () => {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+			const overlay = screen.getByRole("dialog", { name: "report.html" });
+			const page = await openFind(overlay);
+			delete (document as { activeElement?: Element | null }).activeElement;
+			await userEvent.click(within(overlay).getByRole("button", { name: /^report\.html/ }));
+			expect(await screen.findByRole("menu")).toBeInTheDocument();
+			Object.defineProperty(document, "activeElement", { configurable: true, get: () => page });
+
+			act(() => escape?.());
+			await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+			expect(screen.getByRole("searchbox", { name: "Find in artifact" })).toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+
+			act(() => escape?.());
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+		});
+		it("closes Find in the inline viewer, where Find alone arms main's forwarding", async () => {
+			const setArmed = vi.spyOn(aoBridge.artifactEscape, "setArmed");
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+			expect(setArmed).not.toHaveBeenCalled();
+			await openFind(document.body);
+			expect(setArmed).toHaveBeenLastCalledWith(true);
+
+			act(() => escape?.());
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(setArmed).toHaveBeenLastCalledWith(false);
+		});
+	});
+
 	it("keeps full screen when Escape closes a menu open over the artifact", async () => {
 		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));

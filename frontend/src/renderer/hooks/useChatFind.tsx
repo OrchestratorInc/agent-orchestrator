@@ -136,9 +136,11 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 	const canHandle = useCallback(() => {
 		const element = root.current;
 		if (!element || !element.getClientRects().length || isSettingsPageOpen()) return false;
-		if (isFindModalOpen() || artifactOwnsFind() || nativeArtifactFindFocused()) return false;
+		if (isFindModalOpen() || artifactOwnsFind()) return false;
 		const focused = document.activeElement;
 		const focusedTerminal = focused instanceof Element && focused.closest(TERMINAL_SURFACE) !== null;
+		// Editors keep their own Find; a focused terminal is handled below (its terminal-safe chord opens chat Find).
+		if (!focusedTerminal && nativeArtifactFindFocused()) return false;
 		if (!focusedTerminal && focused instanceof Element && focused.closest(OTHER_SURFACE)) return false;
 		const focusedChat = focused instanceof Element ? focused.closest("[data-chat-find-scope], [data-chat-find-surface]") : null;
 		if (focusedChat) return focusedChat === element || focusedChat === element.closest("[data-chat-find-scope]");
