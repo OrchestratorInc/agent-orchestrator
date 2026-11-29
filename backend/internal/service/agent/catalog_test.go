@@ -18,6 +18,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -645,11 +646,12 @@ type fixedBinaryAgent struct {
 func (a fixedBinaryAgent) ResolveBinary(context.Context) (string, error) { return a.binary, nil }
 
 // TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd exercises the reported path
-// through every real layer: the service's discovery budget, modelcatalog's
-// OpenCode 2 data-home preparation, the legacy-store copy, and `opencode
-// models`. The legacy database stays locked for longer than the CLI discovery
-// timeout, so the catalog only succeeds when the migration is allowed to
-// outlive that timeout.
+// through the service's discovery budget, the OpenCode 2 data-home preparation
+// and the legacy-store copy. OpenCode 2 lists runnable models through ACP, whose
+// lister prepares the data home before asking OpenCode; the fake lister does the
+// same and only answers from the migrated store. The legacy database stays
+// locked for longer than the CLI discovery timeout, so the catalog only succeeds
+// when the migration is allowed to outlive that timeout.
 func TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake opencode CLI is a POSIX shell script")
@@ -686,11 +688,26 @@ func TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd(t *testing.T) {
 	modelCatalogLoadTimeout = 20 * time.Millisecond
 	t.Cleanup(func() { modelCatalogLoadTimeout = previousTimeout })
 
+	discoverer := modelcatalog.Discoverer{ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
+		"opencode-v2": func(ctx context.Context, _ ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			dataHome, err := opencodev2.DataHome(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := os.Stat(filepath.Join(dataHome, "opencode", "auth.json")); err != nil {
+				return nil, fmt.Errorf("migrated data store: %w", err)
+			}
+			return []ports.ChatConfigOption{{
+				ID: "model", Type: ports.ChatConfigOptionSelect,
+				Choices: []ports.ChatConfigOptionChoice{{Value: "anthropic/claude-opus-5-5"}},
+			}}, nil
+		},
+	}}
 	svc := newService([]agentregistry.HarnessAgent{{
 		Harness:  domain.HarnessOpenCodeV2,
 		Manifest: adapters.Manifest{ID: "opencode-v2", Name: "OpenCode 2"},
 		Agent:    fixedBinaryAgent{binary: binary},
-	}}, &fakeModelCache{}, modelcatalog.Discoverer{})
+	}}, &fakeModelCache{}, discoverer)
 
 	// Release the legacy database after the CLI timeout but well inside the
 	// migration budget.
