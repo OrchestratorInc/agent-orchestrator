@@ -1189,9 +1189,9 @@ describe("remember project permissions", () => {
 				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
 			],
 		};
-		render(<TurnSettingsBar models={[]} settings={{ approvalMode }}
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode }}
 			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
-		await user.click(screen.getByRole("button", { name: "Permission mode" }));
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
 		expect(remember).toHaveBeenCalledWith(approvalMode);
 	});
@@ -1207,10 +1207,10 @@ describe("remember project permissions", () => {
 				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
 			],
 		};
-		render(<TurnSettingsBar models={[]} settings={{ approvalMode: "auto" }}
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "auto" }}
 			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={vi.fn()}
 			rememberedPermissionMode="auto" />);
-		await user.click(screen.getByRole("button", { name: "Permission mode" }));
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
 		expect(screen.getByRole("switch", { name: "Remember for this project" })).toBeChecked();
 	});
 
@@ -1227,7 +1227,26 @@ describe("remember project permissions", () => {
 				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
 			],
 		};
-		render(<TurnSettingsBar models={[]} settings={{ approvalMode: "accept-edits" }}
+		render(<TurnSettingsBar harness="agy" models={[]} settings={{ approvalMode: "accept-edits" }}
+			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));
+		expect(remember).toHaveBeenCalledWith("accept-edits");
+	});
+
+	it("saves the provider's accept-edits choice for non-agy harnesses", async () => {
+		const user = userEvent.setup();
+		const remember = vi.fn();
+		const modeOption: ChatConfigOption = {
+			id: "mode", name: "Permission mode", category: "mode", type: "select",
+			currentValue: "accept",
+			choices: [
+				{ value: "ask", name: "Ask", permissionMode: "default" },
+				{ value: "accept", name: "Accept edits", permissionMode: "accept-edits" },
+				{ value: "auto-approve", name: "Auto-approve", permissionMode: "auto" },
+			],
+		};
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{ approvalMode: "auto" }}
 			configOptions={[modeOption]} onChangeConfigOption={vi.fn()} onRememberPermissions={remember} />);
 		await user.click(screen.getByRole("button", { name: "Permission mode" }));
 		await user.click(screen.getByRole("menuitem", { name: /Remember for this project/ }));

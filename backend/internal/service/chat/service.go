@@ -3032,7 +3032,7 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	options = permissionConfigOptions(record.Harness, options)
-	settings, _ := settingsFromConfigOptions(previous, options)
+	settings, _ := settingsFromConfigOptions(record.Harness, previous, options)
 	if configID == "mode" {
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
 			settings.ApprovalMode = mode
@@ -3095,7 +3095,7 @@ func restoreOpenCodeMode(ctx context.Context, conv ports.ChatConversation, mode 
 // accept-edits mode from downgrading auto and bypass.
 func explicitModeApproval(options []ports.ChatConfigOption, selected string) (domain.PermissionMode, bool) {
 	for _, option := range options {
-		if option.ID != "mode" {
+		if option.ID != "mode" || option.Current.Select != selected {
 			continue
 		}
 		for _, choice := range option.Choices {
@@ -3108,6 +3108,7 @@ func explicitModeApproval(options []ports.ChatConfigOption, selected string) (do
 }
 
 func settingsFromConfigOptions(
+	harness domain.AgentHarness,
 	settings domain.ConversationSettings,
 	options []ports.ChatConfigOption,
 ) (domain.ConversationSettings, bool) {
@@ -3119,7 +3120,7 @@ func settingsFromConfigOptions(
 				// agy acp reports accept-edits for AO's auto and bypass tiers too,
 				// so a passive echo must not downgrade them. An explicit mode
 				// selection is applied by explicitModeApproval.
-				if choice.Value == "accept-edits" &&
+				if harness == domain.HarnessAgy && choice.Value == "accept-edits" &&
 					(settings.ApprovalMode == domain.PermissionModeAuto || settings.ApprovalMode == domain.PermissionModeBypassPermissions) {
 					continue
 				}

@@ -317,7 +317,7 @@ export function TurnSettingsBar({
 	// bypass-permissions (a many-to-one echo: both map to the same accept-edits choice),
 	// remember the effective AO tier rather than the catalog label. An explicit accept-edits
 	// selection — where settings.approvalMode is accept-edits — saves accept-edits as before.
-	const rememberMode = catalogMode === "accept-edits" && modeOption &&
+	const rememberMode = harness === "agy" && catalogMode === "accept-edits" && modeOption &&
 		(settings.approvalMode === "auto" || settings.approvalMode === "bypass-permissions")
 		? settings.approvalMode
 		: catalogMode;
