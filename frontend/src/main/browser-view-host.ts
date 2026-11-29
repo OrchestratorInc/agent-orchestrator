@@ -2103,13 +2103,15 @@ export function createBrowserViewHost(
         if (session.primingTabId === entry.tabId) session.primingTabId = undefined;
       }
       entry.painted = true;
-      // The person may have brought it forward, or closed it, meanwhile.
-      if (session.tabs.get(entry.tabId) !== entry || isTabOnScreen(session, entry)) return;
-      // Back above the shell, where every tab's view lives, before parking.
-      if (underShell) {
+      const open = session.tabs.get(entry.tabId) === entry;
+      // Back above the shell, where every tab's view lives, also when the
+      // person brought it forward meanwhile.
+      if (underShell && open) {
         options.mainWindow.contentView.addChildView(entry.view);
         options.onNativeViewAdded?.();
       }
+      // The person may have brought it forward, or closed it, meanwhile.
+      if (!open || isTabOnScreen(session, entry)) return;
     }
     entry.view.setBounds(parked);
     startKeepalive(entry);
@@ -2224,6 +2226,9 @@ export function createBrowserViewHost(
     // agent was on before the link, not the one it's actually looking at now.
     syncNativeOnActivate = false,
     preview = false,
+    // The agent's own `tab new`: the tab is the agent's from creation, before
+    // its page can open popups.
+    forAgent = false,
   ): Promise<BrowserEntry> => {
     assertTabsNotReplacing(session);
     return withBrowserOperation(session, async () => {
@@ -2238,10 +2243,8 @@ export function createBrowserViewHost(
       const entry = createTab(session, activate, syncNativeOnActivate);
       // A tab the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's from the start, before its page can open popups.
-      if (preview) {
-        session.previewTabId = entry.tabId;
-        session.agentTargetTabId = entry.tabId;
-      }
+      if (preview) session.previewTabId = entry.tabId;
+      if (preview || forAgent) session.agentTargetTabId = entry.tabId;
       registerBrowserSignalWatcher(session);
       await entry.ready;
       if (normalizedURL) {
@@ -2917,8 +2920,11 @@ export function createBrowserViewHost(
           session,
           url === "about:blank" ? undefined : url,
           !forAgent || !session.tabs.has(session.activeTabId),
+          "opened",
+          false,
+          false,
+          forAgent,
         );
-        if (forAgent) session.agentTargetTabId = entry.tabId;
         return target(entry);
       },
       // agent-browser activates the target it selects, which follows the
@@ -5570,6 +5576,13 @@ export function createBrowserViewHost(
             );
           }
           case "network-start":
+            // A viewer tab shows the agent browser's page; it is not a page
+            // agent-browser drives, so its capture would not be the agent's.
+            if (entry.agentTab !== undefined)
+              throw browserError(
+                "BROWSER_TARGET_MISMATCH",
+                `Browser automation could not target Orchestrator tab ${entry.tabId}`,
+              );
             return startNetworkCapture(
               session,
               entry,

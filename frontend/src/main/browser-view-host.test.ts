@@ -4498,18 +4498,59 @@ describe("agent browser runtime", () => {
 	});
 
 	it("parks a priming agent tab at once when the person picks another tab", async () => {
-		const { emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentTabPrimeMs: 40 });
+		const { emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentTabPrimeMs: 1_000 });
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		// The panel draws the agent's first page, so only the new tab primes.
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		let primed = false;
+		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" }).finally(() => { primed = true; });
+		// Behind the person's t2, at its bounds, for the prime.
+		await vi.waitFor(() => expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 }), { interval: 1, timeout: 900 });
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+
+		// Parked by the selection itself, while the prime is still running.
+		expect(primed).toBe(false);
+		expect(views[2].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
+		await opening;
+	});
+
+	it("puts a priming agent tab back above the app when the person brings it forward", async () => {
+		const { childViews, emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentTabPrimeMs: 1_000 });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		// A blank tab in front: the new agent tab primes under the app's shell.
+		await invoke("browser:openTab", { viewId });
+
+		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		await vi.waitFor(() => expect(childViews[0]).toBe(views[2]), { interval: 1, timeout: 900 });
+		await invoke("browser:selectTab", { viewId, tabId: "t3" });
+		await opening;
+
+		expect(childViews.at(-1)).toBe(views[2]);
+	});
+
+	it("makes the agent's new tab its own before the page loads", async () => {
+		let release: (() => void) | undefined;
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		const { host, invoke } = setupTabHost(undefined, false, async (_index, url) => {
+			if (url.startsWith("https://second.example.test")) await held;
+		});
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
 		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
 
 		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
-		// Behind the person's t2, at its bounds, for the prime.
-		await vi.waitFor(() => expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 }));
-		await invoke("browser:selectTab", { viewId, tabId: "t1" });
-
-		expect(views[2].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
+		// While the page is still loading (a popup it opens now must be the agent's).
+		await vi.waitFor(async () => {
+			expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t3", panelTabId: "t2" });
+		}, { interval: 1 });
+		release!();
 		await opening;
 	});
 
@@ -4523,6 +4564,16 @@ describe("agent browser runtime", () => {
 		const result = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string; retargeted?: boolean } };
 		expect(result.target.tabId).toBe("t1");
 		expect(result.target.retargeted).toBeUndefined();
+	});
+
+	it("refuses to capture the network of a viewer tab", async () => {
+		const host = setupTabHost();
+		const { viewId } = (await host.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.invoke("browser:openTab", { viewId, url: `${AGENT_VIEWER}?embed=1&sq=70&ss=1` });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await host.invoke("browser:selectTab", { viewId, tabId: "a1" });
+
+		await expect(host.host.execute("sess-1", "network-start")).rejects.toMatchObject({ code: "BROWSER_TARGET_MISMATCH" });
 	});
 
 	it("never makes a viewer tab the agent's own, so the person's next selection frees the agent", async () => {
