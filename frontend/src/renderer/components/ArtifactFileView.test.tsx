@@ -77,6 +77,11 @@ function scrollContainer(): HTMLElement {
 	return element;
 }
 
+/** Turns on comment mode for a file, as the viewer header's Comments button does: only then does selected text open a comment. */
+function commentMode(sessionId: string, path: string, hostId?: string) {
+	act(() => useArtifactCommentsStore.getState().setPicking(artifactCommentsKey(sessionId, path, hostId)));
+}
+
 describe("ArtifactFileView", () => {
 	beforeEach(() => {
 		vi.stubGlobal("fetch", fetchMock);
@@ -88,6 +93,7 @@ describe("ArtifactFileView", () => {
 		putMock.mockReset();
 		remotePostMock.mockReset();
 		vi.unstubAllGlobals();
+		useArtifactCommentsStore.setState({ pickingFor: null });
 	});
 
 	const RAW_URL = "http://ao-preview-artifact.abc123.localhost:3001/notes.txt?raw=true";
@@ -381,6 +387,7 @@ describe("ArtifactFileView", () => {
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
 		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" />);
+		commentMode("sess-1", "plan.md");
 
 		const paragraph = await screen.findByText("Cache the session list.");
 		const range = document.createRange();
@@ -401,12 +408,36 @@ describe("ArtifactFileView", () => {
 		expect(message).toContain("File: plan.md");
 	});
 
+	it("opens no comment on selected text of an unpublished file until comment mode is on", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+
+		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" />);
+
+		const paragraph = await screen.findByText("Cache the session list.");
+		const select = () => {
+			const range = document.createRange();
+			range.selectNodeContents(paragraph);
+			window.getSelection()?.removeAllRanges();
+			window.getSelection()?.addRange(range);
+			fireEvent.pointerUp(paragraph);
+		};
+		select();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByRole("textbox", { name: "Feedback for plan.md · selected text" })).not.toBeInTheDocument();
+
+		commentMode("sess-1", "plan.md");
+		select();
+		expect(await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" })).toBeInTheDocument();
+	});
+
 	it("sends a comment to the agent straight from its box with Cmd/Ctrl+Enter, with no Cancel button", async () => {
 		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
 		postMock.mockResolvedValue({ data: { status: "ok" } });
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
 		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" />);
+		commentMode("sess-1", "plan.md");
 
 		const paragraph = await screen.findByText("Cache the session list.");
 		const range = document.createRange();
@@ -457,6 +488,7 @@ describe("ArtifactFileView", () => {
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
 		renderWithQuery(<ArtifactFileView artifactName="queued.md" path="queued.md" rawUrl={RAW_URL} sessionId="sess-queue" />);
+		commentMode("sess-queue", "queued.md");
 
 		for (const [text, comment] of [["Cache the session list.", "Use a TTL"], ["Ship on Friday.", "Say which Friday"]] as const) {
 			const paragraph = await screen.findByText(text);
@@ -536,6 +568,7 @@ describe("ArtifactFileView", () => {
 		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
 
 		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" />);
+		commentMode("sess-1", "plan.md");
 
 		const paragraph = await screen.findByText("Cache the session list.");
 		const range = document.createRange();
@@ -572,6 +605,7 @@ describe("ArtifactFileView", () => {
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
 		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" />);
+		commentMode("sess-1", "plan.md");
 
 		const paragraph = await screen.findByText("Cache the session list.");
 		const range = document.createRange();
@@ -663,6 +697,7 @@ describe("ArtifactFileView", () => {
 		});
 
 		renderWithQuery(<ArtifactFileView artifactName="report.pdf" path="report.pdf" rawUrl={rawUrl} sessionId="sess-1" />);
+		commentMode("sess-1", "report.pdf");
 
 		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(2));
 		expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/sessions/sess-1/preview/files/report.pdf?source=artifact&raw=true&v=%22r1%22");
@@ -712,6 +747,7 @@ describe("ArtifactFileView", () => {
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
 		renderWithQuery(<ArtifactFileView artifactName="usage.csv" path="usage.csv" rawUrl={RAW_URL} sessionId="sess-1" />);
+		commentMode("sess-1", "usage.csv");
 
 		const cell = await screen.findByRole("cell", { name: "alpha" });
 		const range = document.createRange();

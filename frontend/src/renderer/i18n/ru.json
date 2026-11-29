@@ -6477,7 +6477,6 @@
 	"artifactComments.local.listLabel": "Неотправленные комментарии",
 	"artifactComments.local.remove": "Удалить комментарий",
 	"artifactComments.local.buttonCount": "Комментарии: не отправлено {{count}}",
-	"artifactComments.local.buttonEmpty": "Выделите текст или строку либо проведите по изображению или видео, чтобы прокомментировать",
 	"artifactComments.local.cardTitle": "Комментарий",
 	"artifactComments.local.withMessage": "уйдут с вашим следующим сообщением",
 	"artifactComments.local.discardAll": "Удалить эти комментарии",

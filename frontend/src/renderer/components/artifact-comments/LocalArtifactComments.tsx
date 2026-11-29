@@ -545,33 +545,25 @@ export function LocalArtifactCommentsBar({ containerRef, name, queue }: { contai
 
 /**
  * The viewer header's Comments button for a file that is not published, with
- * its unsent comments' count. On a page (markdown, HTML, text) it turns
- * comment mode on and off, where a click picks the part to comment on; on an
- * image or video, which take comments anyway, it opens their list. The
+ * its unsent comments' count. It turns comment mode on and off: only then
+ * does selecting or clicking part of the file (a block or selected text of a
+ * page, a point or box of an image or video) open a comment on it. The
  * published file's own button (ArtifactCommentsButton) shows once it is shared.
  */
-export function LocalArtifactCommentsButton({ pickable = true, queueKey }: { pickable?: boolean; queueKey: string }) {
+export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) {
 	const { t } = useTranslation();
 	const count = usePendingArtifactComments(queueKey).length;
-	const reviewing = useArtifactCommentsStore((state) => state.reviewOpenFor === queueKey);
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === queueKey);
-	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
 	const setPicking = useArtifactCommentsStore((state) => state.setPicking);
-	const pressed = pickable ? picking : reviewing;
-	const label = pickable
-		? t(picking ? "artifactComments.local.pickOff" : "artifactComments.local.pickOn")
-		: count > 0 ? t("artifactComments.local.buttonCount", { count }) : t("artifactComments.local.buttonEmpty");
+	const label = t(picking ? "artifactComments.local.pickOff" : "artifactComments.local.pickOn");
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button
 					aria-label={count > 0 ? `${label} · ${t("artifactComments.local.buttonCount", { count })}` : label}
-					aria-pressed={pressed}
-					className={cn("relative", pressed && "bg-(--color-accent-weak) text-foreground")}
-					onClick={() => {
-						if (pickable) setPicking(picking ? null : queueKey);
-						else if (count > 0) setReviewOpen(reviewing ? null : queueKey);
-					}}
+					aria-pressed={picking}
+					className={cn("relative", picking && "bg-(--color-accent-weak) text-foreground")}
+					onClick={() => setPicking(picking ? null : queueKey)}
 					size="icon-sm"
 					type="button"
 					variant="quiet"

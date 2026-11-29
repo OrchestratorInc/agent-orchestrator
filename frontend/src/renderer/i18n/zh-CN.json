@@ -6088,7 +6088,6 @@
 	"artifactComments.local.listLabel": "尚未发送的评论",
 	"artifactComments.local.remove": "删除评论",
 	"artifactComments.local.buttonCount": "评论：{{count}} 条未发送",
-	"artifactComments.local.buttonEmpty": "选择文本或一行，或在图片、视频上拖动以添加评论",
 	"artifactComments.local.cardTitle": "评论",
 	"artifactComments.local.withMessage": "将随你的下一条消息发送",
 	"artifactComments.local.discardAll": "丢弃这些评论",

@@ -1135,7 +1135,7 @@ export function SessionArtifactsView({
 							/>
 						) : commentsKind && !archived && !editingFile && previewVersion === null && !showingHtmlSource ? (
 							// Not published: comments wait here, for this session's agent, until sent.
-							<LocalArtifactCommentsButton pickable={commentsKind !== "image" && commentsKind !== "video"} queueKey={artifactCommentsKey(session.id, selected.path, hostId)} />
+							<LocalArtifactCommentsButton queueKey={artifactCommentsKey(session.id, selected.path, hostId)} />
 						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>

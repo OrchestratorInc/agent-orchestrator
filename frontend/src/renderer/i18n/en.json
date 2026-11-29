@@ -6086,7 +6086,6 @@
 	"artifactComments.local.listLabel": "Comments not sent yet",
 	"artifactComments.local.remove": "Remove comment",
 	"artifactComments.local.buttonCount": "Comments: {{count}} not sent",
-	"artifactComments.local.buttonEmpty": "Select text or a line, or drag on an image or video, to comment",
 	"artifactComments.local.cardTitle": "Comment",
 	"artifactComments.local.withMessage": "sent with your next message",
 	"artifactComments.local.discardAll": "Discard these comments",

@@ -44,10 +44,11 @@ function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null
 
 /**
  * An image or video artifact that is not published, taking comments the way a
- * published one does: a click is a point, a drag a box (on a video, at its
- * current moment). The comment box opens beside it with Add comment and Send
- * now; added comments show as numbered pins (on a video, badges on its seek
- * bar), and their pin opens the file's list.
+ * published one does, in comment mode (the header's Comments button): a
+ * click is a point, a drag a box (on a video, at its current moment). The
+ * comment box opens beside it with Add comment and Send to agent; added
+ * comments show as numbered pins (on a video, badges on its seek bar), and a
+ * pin opens its comment, in or out of comment mode. Esc leaves comment mode.
  */
 export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError, positionKey, queue, src, title }: {
 	active?: boolean;
@@ -65,6 +66,17 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
 	const [selection, setSelection] = useState<CommentsSelectionRect | null>(null);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
+	const picking = useArtifactCommentsStore((state) => state.pickingFor === key);
+	// Esc leaves comment mode once no new comment's box is open (its box closes on Esc first).
+	useEffect(() => {
+		if (!picking || picked) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			useArtifactCommentsStore.getState().setPicking(null);
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [picked, picking]);
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
 	// The comment whose popover is open, from its pin or the file's list; a new comment's box comes first.
 	const shownIndex = !picked && shownId ? comments.findIndex((comment) => comment.id === shownId && comment.place.kind === "media") : -1;
@@ -110,10 +122,11 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 				crossOrigin={crossOrigin}
 				kind={kind}
 				onError={onError}
-				onPick={(anchor) => {
+				// Only in comment mode does a click or drag open a new comment.
+				onPick={picking ? (anchor) => {
 					setPicked(anchor);
 					setText("");
-				}}
+				} : undefined}
 				// A comment's own pin or badge opens its popover.
 				onSelect={(anchorKey) => {
 					const comment = comments.find((item) => item.place.kind === "media" && artifactCommentAnchorKey(item.place.anchor) === anchorKey);

@@ -6106,7 +6106,6 @@
 	"artifactComments.local.listLabel": "Noch nicht gesendete Kommentare",
 	"artifactComments.local.remove": "Kommentar entfernen",
 	"artifactComments.local.buttonCount": "Kommentare: {{count}} nicht gesendet",
-	"artifactComments.local.buttonEmpty": "Text oder eine Zeile auswählen oder auf einem Bild oder Video ziehen, um zu kommentieren",
 	"artifactComments.local.cardTitle": "Kommentar",
 	"artifactComments.local.withMessage": "wird mit deiner nächsten Nachricht gesendet",
 	"artifactComments.local.discardAll": "Diese Kommentare verwerfen",
