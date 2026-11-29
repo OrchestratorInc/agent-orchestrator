@@ -8574,6 +8574,20 @@ components:
       additionalProperties: true
       description: Canonical nested role settings. Legacy workerAgent and orchestratorAgent are normalized on reads and removed on the next settings write. Nested agents take precedence.
       properties:
+        sandboxDocker:
+          type: boolean
+          description: >-
+            Whether this project's agents may use Docker in the cloud sandbox,
+            where its sandbox provider can run it. A project without the
+            setting (from before it existed) keeps Docker; a project created
+            since is written with it off. Only a caller with canEditSandbox may
+            change it.
+        agentsCanUseSudo:
+          type: boolean
+          description: >-
+            Whether this project's agents and their shells may gain privileges
+            (sudo) in the cloud sandbox; off unless set. Only a caller with
+            canEditSandbox may change it.
         sessionPrefix:
           type: string
           maxLength: 40
@@ -9005,6 +9019,20 @@ components:
       type: object
       additionalProperties: false
       properties:
+        sandboxDocker:
+          type: boolean
+          description: >-
+            Whether this project's agents may use Docker in the cloud sandbox,
+            where its sandbox provider can run it. A project without the
+            setting (from before it existed) keeps Docker; a project created
+            since is written with it off. Only a caller with canEditSandbox may
+            change it.
+        agentsCanUseSudo:
+          type: boolean
+          description: >-
+            Whether this project's agents and their shells may gain privileges
+            (sudo) in the cloud sandbox; off unless set. Only a caller with
+            canEditSandbox may change it.
         sessionPrefix:
           type: string
           maxLength: 40

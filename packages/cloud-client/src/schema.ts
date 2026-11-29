@@ -4348,6 +4348,10 @@ export interface components {
         };
         /** @description Canonical nested role settings. Legacy workerAgent and orchestratorAgent are normalized on reads and removed on the next settings write. Nested agents take precedence. */
         ProjectConfig: {
+            /** @description Whether this project's agents may use Docker in the cloud sandbox, where its sandbox provider can run it. A project without the setting (from before it existed) keeps Docker; a project created since is written with it off. Only a caller with canEditSandbox may change it. */
+            sandboxDocker?: boolean;
+            /** @description Whether this project's agents and their shells may gain privileges (sudo) in the cloud sandbox; off unless set. Only a caller with canEditSandbox may change it. */
+            agentsCanUseSudo?: boolean;
             /** @description Prefix for new session branches. Empty uses ao; existing sessions are unchanged. */
             sessionPrefix?: string;
             worker?: components["schemas"]["ProjectRoleConfig"];
@@ -4532,6 +4536,10 @@ export interface components {
         /** @description Names new Coder workspaces <prefix>-<short session id> (at most 32 characters). Lowercase letters, digits and single hyphens, starting with a letter and not ending with a hyphen. Empty keeps the default ao-<id>; existing sessions keep their workspace. */
         CoderWorkspaceNamePrefix: string;
         ProjectSettingsConfigPatch: {
+            /** @description Whether this project's agents may use Docker in the cloud sandbox, where its sandbox provider can run it. A project without the setting (from before it existed) keeps Docker; a project created since is written with it off. Only a caller with canEditSandbox may change it. */
+            sandboxDocker?: boolean;
+            /** @description Whether this project's agents and their shells may gain privileges (sudo) in the cloud sandbox; off unless set. Only a caller with canEditSandbox may change it. */
+            agentsCanUseSudo?: boolean;
             /** @description Prefix for new session branches. Empty uses ao; existing sessions are unchanged. */
             sessionPrefix?: string;
             /** @description Null removes the worker override and uses the session agent selection. */
