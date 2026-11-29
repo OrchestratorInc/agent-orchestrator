@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // maxDisplayNameLen caps the sidebar label set by `--name`. Mirrored by the
@@ -76,7 +78,9 @@ type spawnedSession struct {
 	DisplayName    string `json:"displayName"`
 	ProvisionState string `json:"provisionState,omitempty"`
 	ProvisionError string `json:"provisionError,omitempty"`
-	IsTerminated   bool   `json:"isTerminated,omitempty"`
+	// ProvisionErrorID is the error ID of a start that failed in the background.
+	ProvisionErrorID string `json:"provisionErrorId,omitempty"`
+	IsTerminated     bool   `json:"isTerminated,omitempty"`
 }
 
 type spawnResult struct {
@@ -322,6 +326,10 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 		reason := strings.TrimSpace(sess.ProvisionError)
 		if reason == "" {
 			reason = "unknown error"
+		}
+		// The same form an error body's ID takes: [error 1-418-0001-21].
+		if id, ok := errid.Parse(sess.ProvisionErrorID); ok {
+			reason += " [error " + id.Display() + "]"
 		}
 		return sess, fmt.Errorf("session %s failed to start: %s (fix the cause, then retry with `ao session resume-agent %s`, or archive it with `ao session kill %s`)", sess.ID, reason, sess.ID, sess.ID)
 	}
