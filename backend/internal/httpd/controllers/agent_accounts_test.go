@@ -3,14 +3,17 @@ package controllers_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 )
 
@@ -83,6 +86,142 @@ func TestAgentAccountsListCarriesTheProblemKind(t *testing.T) {
 	} {
 		if got := out.Accounts[i]; got["problem"] != want.problem || got["problemKind"] != want.kind {
 			t.Errorf("%s: problem %v kind %v, want %v %v", got["id"], got["problem"], got["problemKind"], want.problem, want.kind)
+		}
+	}
+}
+
+type apiKeyAgentAccounts struct {
+	listOnlyAgentAccounts
+	added, replaced []string
+	err             error
+}
+
+func (s *apiKeyAgentAccounts) AddAPIKeyAccount(_ context.Context, p domain.AgentAccountProvider, name, key, color string) (agentaccounts.AccountView, error) {
+	s.added = append(s.added, string(p)+"|"+name+"|"+key+"|"+color)
+	return agentaccounts.AccountView{}, s.err
+}
+
+func (s *apiKeyAgentAccounts) ReplaceAPIKey(_ context.Context, id, key string) (agentaccounts.AccountView, error) {
+	s.replaced = append(s.replaced, id+"|"+key)
+	return agentaccounts.AccountView{}, s.err
+}
+
+// Adding or replacing a key answers with the account list, which names the
+// account's kind and key hint but never the key; a refused or unchecked key is
+// a client or availability error, not a server failure.
+func TestAgentAccountsAPIKeyRoutes(t *testing.T) {
+	const key = "sk-ant-api03-secret-0123456789abcdef"
+	account := domain.AgentAccount{ID: "acct-key", Provider: domain.AgentAccountProviderClaude, Home: "/ao/claude/acct-key",
+		Kind: domain.AgentAccountKindAPIKey, Name: "Work", KeyHint: "cdef"}
+	svc := &apiKeyAgentAccounts{listOnlyAgentAccounts: listOnlyAgentAccounts{views: []agentaccounts.AccountView{{Account: account, LoggedIn: true}}}}
+	r := chi.NewRouter()
+	(&controllers.AgentAccountsController{Svc: svc}).Register(r)
+	send := func(method, path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return rec
+	}
+
+	rec := send(http.MethodPost, "/agents/accounts/api-keys", `{"provider":"claude","name":"Work","apiKey":"`+key+`"}`)
+	if rec.Code != http.StatusOK || len(svc.added) != 1 || svc.added[0] != "claude|Work|"+key+"|" {
+		t.Fatalf("add: status %d, calls %v, body %s", rec.Code, svc.added, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("the response carries the key: %s", rec.Body)
+	}
+	var out struct {
+		Accounts []map[string]any `json:"accounts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Accounts) != 1 || out.Accounts[0]["kind"] != "api_key" || out.Accounts[0]["name"] != "Work" || out.Accounts[0]["keyHint"] != "cdef" {
+		t.Fatalf("accounts = %v", out.Accounts)
+	}
+
+	if rec := send(http.MethodPut, "/agents/accounts/acct-key/api-key", `{"apiKey":"`+key+`"}`); rec.Code != http.StatusOK || len(svc.replaced) != 1 || svc.replaced[0] != "acct-key|"+key {
+		t.Fatalf("replace: status %d, calls %v", rec.Code, svc.replaced)
+	}
+	if rec := send(http.MethodPost, "/agents/accounts/api-keys", `{"provider":"claude","apiKey":"  "}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty key: status %d", rec.Code)
+	}
+	svc.err = ports.ErrAgentAccountKeyRejected
+	if rec := send(http.MethodPost, "/agents/accounts/api-keys", `{"provider":"claude","apiKey":"bad"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "AGENT_ACCOUNT_KEY_REJECTED") {
+		t.Fatalf("rejected key: status %d body %s", rec.Code, rec.Body)
+	}
+	svc.err = fmt.Errorf("%w: dial tcp: timeout", ports.ErrAgentAccountKeyUnchecked)
+	if rec := send(http.MethodPut, "/agents/accounts/acct-key/api-key", `{"apiKey":"`+key+`"}`); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "AGENT_ACCOUNT_KEY_UNCHECKED") {
+		t.Fatalf("unchecked key: status %d body %s", rec.Code, rec.Body)
+	}
+}
+
+type identityAgentAccounts struct {
+	controllers.AgentAccountService
+	id          string
+	name, color *string
+	err         error
+}
+
+func (s *identityAgentAccounts) UpdateIdentity(_ context.Context, id string, name, color *string) (agentaccounts.AccountView, error) {
+	s.id, s.name, s.color = id, name, color
+	if s.err != nil {
+		return agentaccounts.AccountView{}, s.err
+	}
+	account := domain.AgentAccount{ID: id, Provider: domain.AgentAccountProviderClaude, Home: "/ao/claude/" + id, Email: "a@example.com", Name: "Work"}
+	if color != nil {
+		account.Color = *color
+	}
+	return agentaccounts.AccountView{Account: account, SignedIn: true}, nil
+}
+
+// PATCH answers with the one updated account, color included; a bad color or
+// body is a 400 and an unknown account a 404, all in the standard envelope.
+func TestAgentAccountsUpdateIdentity(t *testing.T) {
+	svc := &identityAgentAccounts{}
+	r := chi.NewRouter()
+	(&controllers.AgentAccountsController{Svc: svc}).Register(r)
+	send := func(path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, path, strings.NewReader(body)))
+		return rec
+	}
+
+	rec := send("/agents/accounts/acct-a", `{"name":"Work","color":"teal"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["id"] != "acct-a" || out["color"] != "teal" || out["name"] != "Work" {
+		t.Fatalf("response = %v", out)
+	}
+	if svc.id != "acct-a" || svc.name == nil || *svc.name != "Work" || svc.color == nil || *svc.color != "teal" {
+		t.Fatalf("service got %q %v %v", svc.id, svc.name, svc.color)
+	}
+
+	if rec := send("/agents/accounts/acct-a", `{"color":""}`); rec.Code != http.StatusOK || svc.name != nil || svc.color == nil || *svc.color != "" {
+		t.Fatalf("clear color: status %d name %v color %v", rec.Code, svc.name, svc.color)
+	}
+
+	svc.err = ports.ErrAgentAccountColorInvalid
+	rec = send("/agents/accounts/acct-a", `{"color":"mauve"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "AGENT_ACCOUNT_COLOR_INVALID") || !strings.Contains(rec.Body.String(), `"validation"`) {
+		t.Fatalf("invalid color: status %d body %s", rec.Code, rec.Body)
+	}
+	svc.err = ports.ErrAgentAccountColorTaken
+	if rec := send("/agents/accounts/acct-a", `{"color":"red"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "AGENT_ACCOUNT_COLOR_TAKEN") {
+		t.Fatalf("taken color: status %d body %s", rec.Code, rec.Body)
+	}
+	svc.err = ports.ErrAgentAccountUnknown
+	if rec := send("/agents/accounts/nope", `{"name":"x"}`); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "AGENT_ACCOUNT_NOT_FOUND") {
+		t.Fatalf("unknown id: status %d body %s", rec.Code, rec.Body)
+	}
+	svc.err = nil
+	for _, body := range []string{`{`, `{"name":5}`, `{"colour":"red"}`, ``} {
+		if rec := send("/agents/accounts/acct-a", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "INVALID_JSON") {
+			t.Fatalf("body %q: status %d body %s", body, rec.Code, rec.Body)
 		}
 	}
 }

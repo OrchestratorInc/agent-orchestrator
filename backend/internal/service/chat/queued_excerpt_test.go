@@ -40,7 +40,7 @@ func TestCapturedExcerptSurvivesQueueAndSourceDeletion(t *testing.T) {
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateCompleted})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["explain"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["explain"] == domain.TurnStateRunning && len(h.conv.sentMessages()) == 2
 	})
 	sent := h.conv.sentMessages()
 	if len(sent) != 2 || !strings.Contains(sent[1].Text, ref.Text) || !strings.Contains(sent[1].Text, ref.Snapshot.RawText) {
@@ -155,18 +155,14 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 			if stale.State != domain.TurnStateQueued {
 				t.Fatalf("excerpt state = %s, want queued", stale.State)
 			}
-			next := send("next valid")
-			last := send("last valid")
+			send("next valid")
+			send("last valid")
 			changed.changed.Store(true)
 			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
 				ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateCompleted})
 			snapshot = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 				states := turnStateByText(t, s)
-				turn, _ := turnByID(s, next.ID)
-				// A queued turn is marked running before the provider receives it.
-				// Wait for the provider binding before completing that turn.
-				return states["stale excerpt"] == domain.TurnStateFailed &&
-					turn.State == domain.TurnStateRunning && turn.ProviderTurnID == "provider-turn-3"
+				return states["stale excerpt"] == domain.TurnStateFailed && states["next valid"] == domain.TurnStateRunning
 			})
 			// Typed messages take one turn each, so the last one waits its turn.
 			if state := turnStateByText(t, snapshot)["last valid"]; state != domain.TurnStateQueued {
@@ -181,9 +177,10 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 				ProviderTurnID: "provider-turn-3", TurnState: domain.TurnStateCompleted})
 			snapshot = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 				states := turnStateByText(t, s)
-				turn, _ := turnByID(s, last.ID)
-				return states["next valid"] == domain.TurnStateCompleted &&
-					turn.State == domain.TurnStateRunning && turn.ProviderTurnID == "provider-turn-4"
+				// The turn is marked running before its provider send returns, so
+				// wait for the send too rather than racing it.
+				return states["next valid"] == domain.TurnStateCompleted && states["last valid"] == domain.TurnStateRunning &&
+					len(h.conv.sentTexts()) == 4
 			})
 			if turnStateByText(t, snapshot)["stale excerpt"] != domain.TurnStateFailed {
 				t.Fatal("later drains retried the stale turn")
