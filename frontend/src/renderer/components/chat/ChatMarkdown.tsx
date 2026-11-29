@@ -532,13 +532,16 @@ function linksImage(node: HastElement | undefined): boolean {
 	return node?.children.some((child) => child.type === "element" && child.tagName === "img") ?? false;
 }
 
+/** Shared inline link styling for chat prose and the composer. */
+export const MARKDOWN_LINK_CLASS = "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75";
+
 /**
  * A web link's site icon before its text, behind a shimmering globe until it
  * arrives and a still one when none does. Asked for as soon as the link
  * renders (its site root only, once per site). A fixed 14px slot, so the text
  * never moves when the icon arrives or fails.
  */
-function InlineLinkFavicon({ href }: { href: string }) {
+export function InlineLinkFavicon({ href }: { href: string }) {
 	const cachedState = useCachedLinkFavicons(href);
 	const favicons = cachedState === "failed" ? undefined : cachedState;
 	const cached = Boolean(favicons);
@@ -630,7 +633,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			}}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={chip ? PULL_REQUEST_CHIP_CLASS : className ?? "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"}
+			className={chip ? PULL_REQUEST_CHIP_CLASS : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : (
 				<>
