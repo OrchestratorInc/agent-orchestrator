@@ -28,6 +28,7 @@ export async function saveEnvironmentMachine(
 	// Opened before it adopted an id: saving under the empty one would rename
 	// nothing and store a second machine.
 	const host = await currentHost(opened);
+	if (!host) throw new MachineSaveError(MACHINE_CHANGED, "host");
 	const before = host.endpoints[draft.endpointIndex];
 	const appearanceChanged = machineAppearance(host).symbol !== draft.appearance.symbol;
 	let after: Host["endpoints"][number] | undefined;
@@ -67,6 +68,9 @@ export async function saveEnvironmentMachine(
 	return { routeChanged };
 }
 
+/** A machine read without an id that is no longer saved, under any id. */
+const MACHINE_CHANGED = "This machine changed since its page opened. Go back and open it again.";
+
 /** Forgetting a machine failed and its saved connection is still there. */
 export class ForgetMachineError extends Error {
 	readonly code: string = "FORGET_MACHINE_ERROR";
@@ -92,10 +96,17 @@ export type ForgottenMachine = {
  */
 export async function forgetEnvironmentMachine(opened: Host, knownDefaultId: string | null): Promise<ForgottenMachine> {
 	let selectedId = knownDefaultId;
-	let host = opened;
+	// Opened before it adopted an id: removing the empty one forgets nothing,
+	// or forgets another machine saved without an id since.
+	let host: Host;
 	try {
-		// Opened before it adopted an id: removing the empty one forgets nothing.
-		host = await currentHost(opened);
+		const current = await currentHost(opened);
+		if (!current) throw new ForgetMachineError(MACHINE_CHANGED);
+		host = current;
+	} catch (error) {
+		throw error instanceof ForgetMachineError ? error : new ForgetMachineError("The saved machines couldn't be read. Try again.");
+	}
+	try {
 		selectedId = (await activeHostMetadata())?.id ?? null;
 		if (selectedId === host.id) await forgetServer(host);
 		else await forgetPairedHost(host);
@@ -111,8 +122,8 @@ export async function forgetEnvironmentMachine(opened: Host, knownDefaultId: str
 	// Still saved is never "forgotten", whether or not a step reported failing.
 	// Followed again: it can adopt an id after it was looked up above, and the
 	// removal then took the empty id while it stayed saved under the new one.
-	const savedId = followHostId(host.id, remaining);
-	if (remaining.some((candidate) => candidate.id === savedId)) {
+	const savedId = followHostId(host, remaining);
+	if (savedId !== null && remaining.some((candidate) => candidate.id === savedId)) {
 		throw new ForgetMachineError("This machine's saved connection couldn't be removed. Try again.");
 	}
 	const wasDefault = selectedId === host.id;

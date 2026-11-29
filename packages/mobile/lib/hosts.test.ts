@@ -368,23 +368,61 @@ describe("adopting an identity", () => {
 			id: "", name: "192.168.1.42", platform: "",
 			endpoints: [lan("192.168.1.42")], token: "legacy-pw", lastConnected: 1,
 		});
-		expect(followHostId("", await loadHosts())).toBe("");
+		const [held] = await loadHosts();
+		expect(followHostId(held, await loadHosts())).toBe("");
+		// Opened by its address, before any read: the machine without an id.
+		expect(followHostId({ id: "" }, await loadHosts())).toBe("");
 
 		await adoptHostIdentity("", "h_learned");
 
-		expect(followHostId("", await loadHosts())).toBe("h_learned");
-		expect(followHostId("h_other", await loadHosts())).toBe("h_other");
+		expect(followHostId(held, await loadHosts())).toBe("h_learned");
+		expect(followHostId({ id: "h_other" }, await loadHosts())).toBe("h_other");
 	});
 
-	// Connect manually saves another id-less machine when its probe fails: that
-	// one is the empty id now, not the machine that adopted one before.
-	it("stops following once another machine has no id", async () => {
+	// Connect manually saves another machine without an id when its identity
+	// probe fails. A read of the first must never land on it, before or after
+	// either adopts an id.
+	it("never follows a machine to another one saved without an id", async () => {
 		const { saveHost, adoptHostIdentity, loadHosts, followHostId } = await mod();
-		await saveHost({ id: "", name: "old", platform: "", endpoints: [lan("192.168.1.42")], token: "pw", lastConnected: 1 });
-		await adoptHostIdentity("", "h_learned");
-		await saveHost({ id: "", name: "new", platform: "", endpoints: [lan("192.168.1.50")], token: "pw2", lastConnected: 2 });
+		await saveHost({ id: "", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "pw", lastConnected: 1 });
+		const [heldA] = await loadHosts();
+		await adoptHostIdentity("", "h_a");
+		await saveHost({ id: "", name: "B", platform: "", endpoints: [lan("192.168.1.50")], token: "pw2", lastConnected: 2 });
+		const heldB = (await loadHosts()).find((host) => host.name === "B")!;
 
-		expect(followHostId("", await loadHosts())).toBe("");
+		expect(followHostId(heldA, await loadHosts())).toBe("h_a");
+		expect(followHostId(heldB, await loadHosts())).toBe("");
+
+		await adoptHostIdentity("", "h_b");
+
+		expect(followHostId(heldA, await loadHosts())).toBe("h_a");
+		expect(followHostId(heldB, await loadHosts())).toBe("h_b");
+	});
+
+	// Saving another machine without an id replaces the first: a read of the
+	// first names no machine any more, rather than the one that replaced it.
+	it("follows a machine replaced by another without an id to nothing", async () => {
+		const { saveHost, loadHosts, followHostId, currentHost } = await mod();
+		await saveHost({ id: "", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "pw", lastConnected: 1 });
+		const [heldA] = await loadHosts();
+		await saveHost({ id: "", name: "B", platform: "", endpoints: [lan("192.168.1.50")], token: "pw2", lastConnected: 2 });
+
+		expect(followHostId(heldA, await loadHosts())).toBeNull();
+		expect(await currentHost(heldA)).toBeNull();
+	});
+
+	// The reported phone: a machine an older build saved without an id, and
+	// without a key. It gets one on the first read, and keeps it.
+	it("gives a machine an older build saved without an id a key that stays", async () => {
+		plain.set("ao.hosts", JSON.stringify([{ id: "", name: "10.2.161.134", platform: "", endpoints: [lan("10.2.161.134")], lastConnected: 1 }]));
+		const { loadHosts, adoptHostIdentity, currentHost } = await mod();
+		const [first] = await loadHosts();
+		expect(first.unidentifiedKey).toEqual(expect.any(String));
+		expect((await loadHosts())[0].unidentifiedKey).toBe(first.unidentifiedKey);
+
+		await adoptHostIdentity("", "h_learned");
+
+		expect(await currentHost(first)).toMatchObject({ id: "h_learned", name: "10.2.161.134", unidentifiedKey: first.unidentifiedKey });
 	});
 
 	it("leaves an already-identified machine alone", async () => {

@@ -11,8 +11,8 @@ const savedAsTyped = vi.hoisted(() => async (host: Host, config: { host: string;
 const fixtures = vi.hoisted(() => ({
 	activeHostMetadata: vi.fn<() => Promise<{ id: string } | null>>(async () => null),
 	loadHosts: vi.fn<() => Promise<Host[]>>(async () => []),
-	currentHost: vi.fn(async (host: Host) => host),
-	followHostId: vi.fn((id: string, _stored: readonly { id: string }[]) => id),
+	currentHost: vi.fn(async (host: Host): Promise<Host | null> => host),
+	followHostId: vi.fn((held: { id: string }, _stored: readonly { id: string }[]): string | null => held.id),
 	forgetServer: vi.fn(async () => {}),
 	forgetPairedHost: vi.fn(async () => {}),
 	persist: vi.fn(savedAsTyped),
@@ -55,7 +55,7 @@ beforeEach(() => {
 	for (const mock of Object.values(fixtures)) mock.mockReset();
 	fixtures.persist.mockImplementation(savedAsTyped);
 	fixtures.currentHost.mockImplementation(async (host: Host) => host);
-	fixtures.followHostId.mockImplementation((id: string) => id);
+	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
 });
 
 describe("forgetting a machine", () => {
@@ -107,8 +107,17 @@ describe("forgetting a machine", () => {
 	it("says so when the machine adopted an id while it was being forgotten", async () => {
 		fixtures.activeHostMetadata.mockResolvedValue({ id: "b" });
 		fixtures.loadHosts.mockResolvedValue([a, b]);
-		fixtures.followHostId.mockImplementation((id: string) => id === "" ? "a" : id);
+		fixtures.followHostId.mockImplementation((held: { id: string }) => held.id === "" ? "a" : held.id);
 		await expect(forgetEnvironmentMachine({ ...a, id: "" }, "b")).rejects.toEqual(new ForgetMachineError("This machine's saved connection couldn't be removed. Try again."));
+	});
+
+	// Read without an id, and since replaced by another machine saved without
+	// one: removing the empty id now would forget that other machine.
+	it("forgets nothing when the machine it read is no longer saved", async () => {
+		fixtures.currentHost.mockResolvedValue(null);
+		await expect(forgetEnvironmentMachine({ ...a, id: "" }, null)).rejects.toEqual(new ForgetMachineError("This machine changed since its page opened. Go back and open it again."));
+		expect(fixtures.forgetServer).not.toHaveBeenCalled();
+		expect(fixtures.forgetPairedHost).not.toHaveBeenCalled();
 	});
 
 	// Nothing threw, but the machine is still saved: never say it was forgotten.
@@ -143,6 +152,13 @@ describe("saving a machine", () => {
 		await saveEnvironmentMachine({ ...a, id: "" }, draft({}, "cloud"), "ios");
 		expect(fixtures.persist).toHaveBeenCalledWith(a, expect.anything(), "A", 0, expect.anything());
 		expect(fixtures.updateHostAppearance).toHaveBeenCalledWith("a", { symbol: "cloud" });
+	});
+
+	it("saves nothing when the machine it read is no longer saved", async () => {
+		fixtures.currentHost.mockResolvedValue(null);
+		await expect(saveEnvironmentMachine({ ...a, id: "" }, draft({}, "cloud"), "ios")).rejects.toEqual(new MachineSaveError("This machine changed since its page opened. Go back and open it again.", "host"));
+		expect(fixtures.persist).not.toHaveBeenCalled();
+		expect(fixtures.updateHostAppearance).not.toHaveBeenCalled();
 	});
 
 	it("stores a new icon and says whether the route changed", async () => {

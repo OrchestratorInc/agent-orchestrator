@@ -1,5 +1,5 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { backOr } from "../../../../lib/backNavigation";
 import { forgetEnvironmentMachine } from "../../../../lib/environmentActions";
@@ -41,6 +41,9 @@ export default function MachineDetailScreen() {
 	// The machines as the app knows them, keyed by id only, so a fleet poll
 	// doesn't read storage again but a machine adopting an id does.
 	const machineIds = hostStates.map((item) => item.hostId).join("\n");
+	// The machine as last read. Read without an id, its unidentified key tells
+	// it from another machine saved without one since.
+	const heldRef = useRef<Host | null>(null);
 
 	// Read again on every return, so a save from the editor shows at once, and
 	// whenever the machines change. A machine with no id adopts one on its first
@@ -49,9 +52,11 @@ export default function MachineDetailScreen() {
 	const reload = useCallback(async () => {
 		try {
 			const [saved, selected] = await Promise.all([loadHosts(), activeHost()]);
-			const current = id === null ? null : followHostId(id, saved);
+			const current = id === null ? null : followHostId(heldRef.current ?? { id }, saved);
 			if (current !== null && current !== id) router.setParams({ id: machineRouteId(current) });
-			setHost(saved.find((candidate) => candidate.id === current) ?? null);
+			const found = saved.find((candidate) => candidate.id === current) ?? null;
+			if (found) heldRef.current = found;
+			setHost(found);
 			setDefaultHostId(selected?.id ?? null);
 		} catch {
 			setHost((current) => current ?? null);

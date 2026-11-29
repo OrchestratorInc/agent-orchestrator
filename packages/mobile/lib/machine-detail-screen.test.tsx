@@ -20,7 +20,7 @@ const fixtures = vi.hoisted(() => ({
 	push: vi.fn(),
 	back: vi.fn(),
 	setParams: vi.fn(),
-	followHostId: vi.fn((id: string, _stored: readonly { id: string }[]) => id),
+	followHostId: vi.fn((held: { id: string }, _stored: readonly { id: string }[]): string | null => held.id),
 	setSheetOptions: vi.fn(),
 	setPageOptions: vi.fn(),
 	focused: { current: true },
@@ -127,7 +127,7 @@ beforeEach(() => {
 	fixtures.phoneOffline = false;
 	fixtures.routeId = "a";
 	fixtures.followHostId.mockReset();
-	fixtures.followHostId.mockImplementation((id: string) => id);
+	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
 	fixtures.platform.Version = 34;
 	fixtures.loadHosts.mockResolvedValue([a, b]);
 	fixtures.activeHost.mockResolvedValue(b);
@@ -327,7 +327,7 @@ describe("a machine's page on iOS", () => {
 
 		fixtures.loadHosts.mockResolvedValue([a, b]);
 		fixtures.activeHost.mockResolvedValue(a);
-		fixtures.followHostId.mockImplementation((id: string) => id === "" ? "a" : id);
+		fixtures.followHostId.mockImplementation((held: { id: string }) => held.id === "" ? "a" : held.id);
 		fixtures.hostStates = [{ hostId: "a", connection: "open", loading: false, config: onTailscale }];
 		await act(async () => renderer!.update(<MachineDetailScreen />));
 

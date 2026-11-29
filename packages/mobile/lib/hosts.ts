@@ -33,6 +33,10 @@ export type Host = {
 	 * equals it, the name follows renames made on the account; a rename on the
 	 * phone makes them differ and keeps the phone's name. */
 	accountLabel?: string;
+	/** Phone-local, for a machine saved without an id. It stays when the machine
+	 * adopts one (adoptHostIdentity), so a page or action that read the machine
+	 * before can tell it from another machine saved without an id since. */
+	unidentifiedKey?: string;
 };
 
 /** activeHost() uses explicit selection or the most recent machine. */
@@ -98,9 +102,17 @@ function mutateStored(change: (hosts: StoredHost[]) => StoredHost[] | Promise<St
 	return write;
 }
 
+const newUnidentifiedKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 /** Every paired machine, most recently connected first. */
 export async function loadHosts(): Promise<Host[]> {
-	const stored = sortHosts(await readStored());
+	let stored = sortHosts(await readStored());
+	// A machine an older build saved without an id has no key yet: give it one
+	// that stays, so every read describes it the same way.
+	if (stored.some((h) => h.id === "" && !h.unidentifiedKey)) {
+		await mutateStored((current) => current.map((h) => h.id === "" && !h.unidentifiedKey ? { ...h, unidentifiedKey: newUnidentifiedKey() } : h));
+		stored = sortHosts(await readStored());
+	}
 	// Taken with the list it describes, before the keystore reads below can
 	// let another save land.
 	const revisions = new Map(stored.map((h) => [h.id, hostEndpointRevision(h.id)]));
@@ -126,7 +138,8 @@ export async function findHost(id: string): Promise<Host | null> {
 /** Adds or replaces a machine. Re-pairing the same machine updates it in place
  * rather than adding a second entry for it. */
 export async function saveHost(host: Host): Promise<void> {
-	const { token, fallbackToken, ...rest } = host;
+	const { token, fallbackToken, ...saved } = host;
+	const rest = saved.id === "" && !saved.unidentifiedKey ? { ...saved, unidentifiedKey: newUnidentifiedKey() } : saved;
 	// Its endpoints are replaced too: a refresh that read the list before must not save over them.
 	await mutateStored(
 		(stored) => [rest, ...stored.filter((h) => h.id !== host.id)],
@@ -330,29 +343,29 @@ export async function migrateLegacyConfig(): Promise<void> {
 	});
 }
 
-/** The id the machine with no id adopted while the app ran, if it did. */
-let adoptedFromNoId: string | null = null;
-
 /**
- * The id a machine held as `id` has now, among the `stored` machines.
+ * The id a machine read as `held` has now among the `stored` machines, or null
+ * when it is no longer saved.
  *
- * A page or action can hold a machine that had no id when it was read; the
- * machine adopts one on its first connect (adoptHostIdentity). Acting on the
- * empty id after that forgets or renames nothing, so the empty id follows the
- * adopted one, unless a machine with no id is stored again (Connect manually
- * saves one when its identity probe fails): the empty id names that one now.
+ * A page or action can hold a machine read while it had no id; it adopts one
+ * on its first connect (adoptHostIdentity). Acting on the empty id after that
+ * forgets or renames nothing, and once another machine is saved without an id
+ * (Connect manually does that when its identity probe fails), the empty id
+ * names that machine instead. The machine's unidentified key tells them apart.
  */
-export function followHostId(id: string, stored: readonly { id: string }[]): string {
-	if (id !== "" || adoptedFromNoId === null || stored.some((host) => host.id === "")) return id;
-	return adoptedFromNoId;
+export function followHostId(held: Pick<Host, "id" | "unidentifiedKey">, stored: readonly Pick<Host, "id" | "unidentifiedKey">[]): string | null {
+	if (held.id !== "") return held.id;
+	// Not read yet (a page opened by its address): the machine without an id.
+	if (!held.unidentifiedKey) return stored.some((host) => host.id === "") ? "" : null;
+	return stored.find((host) => host.unidentifiedKey === held.unidentifiedKey)?.id ?? null;
 }
 
-/** The machine as saved now, for one read before it adopted an id. */
-export async function currentHost(host: Host): Promise<Host> {
+/** The machine as saved now, for one read before it adopted an id; null when it is no longer saved. */
+export async function currentHost(host: Host): Promise<Host | null> {
 	if (host.id !== "") return host;
 	const stored = await loadHosts();
-	const id = followHostId(host.id, stored);
-	return id === host.id ? host : stored.find((candidate) => candidate.id === id) ?? host;
+	const id = followHostId(host, stored);
+	return id === null ? null : stored.find((candidate) => candidate.id === id) ?? null;
 }
 
 /**
@@ -380,7 +393,6 @@ export async function adoptHostIdentity(oldId: string, hostId: string): Promise<
 		return stored.map((h) => (h.id === "" ? { ...h, id: hostId } : h));
 	});
 	if (!adopted) return;
-	adoptedFromNoId = hostId;
 	if (token) {
 		await SecureStore.setItemAsync(tokenKey(hostId), token);
 		await SecureStore.deleteItemAsync(tokenKey(""));
