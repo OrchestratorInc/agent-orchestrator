@@ -25,7 +25,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
 	const artifact = parseSharedArtifactLink(path, ARTIFACT_VIEWER_ORIGINS);
 	if (artifact) return `/shared-artifact?url=${encodeURIComponent(artifact)}`;
 	if (isAuthCallback(path)) {
-		if (ACCOUNT_CALLBACK.test(path)) void completeSignInFromCallback(path).catch(() => {});
+		if (ACCOUNT_CALLBACK.test(path)) void completeSignInFromCallback(path, { coldStart: initial }).catch(() => {});
 		return initial ? "/" : null;
 	}
 	// Every link the app opens passes here first, on a cold start too, before the

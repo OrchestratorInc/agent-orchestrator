@@ -414,10 +414,11 @@ async function failSignIn(error: unknown): Promise<void> {
 /**
  * Finish a sign-in from its callback, wherever the callback came from (the
  * auth session, a deep link into the running app, or one that cold-started
- * it). A callback no attempt of this phone's knows does nothing, unless a
- * sign-in is under way: then that sign-in cannot finish, and it says so.
+ * it). A callback no attempt of this phone's knows does nothing, unless it
+ * arrives while a sign-in is under way: then that sign-in cannot finish, and
+ * it says so.
  */
-export async function completeSignInFromCallback(url: string): Promise<Account | null> {
+export async function completeSignInFromCallback(url: string, { coldStart = false }: { coldStart?: boolean } = {}): Promise<Account | null> {
 	let callback: URL;
 	try { callback = new URL(url); } catch { return null; }
 	if (callback.protocol !== "ao-app:" || callback.hostname !== "callback") return null;
@@ -428,7 +429,9 @@ export async function completeSignInFromCallback(url: string): Promise<Account |
 		return found;
 	});
 	if (!match) {
-		if (state.kind === "signing-in" || waiter) await failSignIn(new Error("This sign-in couldn't be verified. Try again."));
+		// The URL a cold start reads can be an old callback the activity kept
+		// (plugins/withAndroidKeepNewIntent): that is no sign-in failing.
+		if (!coldStart && (state.kind === "signing-in" || waiter)) await failSignIn(new Error("This sign-in couldn't be verified. Try again."));
 		return null;
 	}
 	if (state.kind !== "signing-in") setState({ kind: "signing-in", ...(shownPerson(state) ? { account: shownPerson(state)! } : {}) });

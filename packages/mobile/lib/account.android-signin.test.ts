@@ -227,3 +227,15 @@ it("reopens as waiting for the browser after a restart with a sign-in still open
 	const { account } = await load();
 	await expect(account.loadAccountState()).resolves.toEqual({ kind: "signing-in", waitingForBrowser: true });
 });
+
+// Android keeps the newest intent as the activity's (plugins/withAndroidKeepNewIntent),
+// so a later cold start can read an old callback again: it changes nothing.
+it("ignores an old callback a cold start reads again while a newer sign-in waits", async () => {
+	const { account, redirectSystemPath } = await load();
+	void account.signInToAccount();
+	await flush();
+	expect(redirectSystemPath({ path: callback("long-gone"), initial: true })).toBe("/");
+	await flush();
+	expect(account.getAccountState().kind).toBe("signing-in");
+	expect(exchanges).toHaveLength(0);
+});
