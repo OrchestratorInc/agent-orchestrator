@@ -660,7 +660,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 			return LaunchResult{}, err
 		}
 	} else if cmd.InitialMessage != "" {
-		if err := l.deliverInitialMessage(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID), strings.TrimSpace(spec.PRURL), cmd.InitialMessage, taskRunIDs(spec)); err != nil {
+		if err := l.deliverInitialMessage(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID), taskKey(spec), cmd.InitialMessage, taskRunIDs(spec)); err != nil {
 			return LaunchResult{}, err
 		}
 	}
@@ -807,6 +807,17 @@ type pendingTask struct {
 	message string
 	// runIDs are the runs this task serves, failed if it is never typed.
 	runIDs []string
+}
+
+// taskKey is the PR a launch or Notify task may be superseded by. A task
+// that covers several PRs (one task file lists the whole queue) gets no key,
+// so a newer head on one of them queues behind it instead of replacing it and
+// dropping the other PRs' work.
+func taskKey(spec LaunchSpec) string {
+	if len(spec.ReviewQueue) > 1 {
+		return ""
+	}
+	return strings.TrimSpace(spec.PRURL)
 }
 
 // taskRunIDs lists the runs a launch or Notify task serves.
@@ -1240,7 +1251,7 @@ func (l *agentLauncher) Notify(ctx context.Context, handleID string, spec Launch
 	// A reviewer still starting would run the task before its configuration
 	// loads; the pending delivery types it, behind any earlier run's task,
 	// once the reviewer is ready.
-	if l.pending.enqueue(handleID, strings.TrimSpace(spec.PRURL), msg, taskRunIDs(spec)) {
+	if l.pending.enqueue(handleID, taskKey(spec), msg, taskRunIDs(spec)) {
 		return nil
 	}
 	if err := l.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, msg); err != nil {

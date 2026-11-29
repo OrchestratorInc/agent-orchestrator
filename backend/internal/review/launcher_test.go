@@ -1458,6 +1458,47 @@ func TestLauncherNotifyQueuesOtherPRBehindPendingTask(t *testing.T) {
 	}
 }
 
+// A pending task covering several PRs is never replaced by a newer head on
+// one of them: that would drop the other PRs' work. The newer task queues
+// behind it instead.
+func TestLauncherNotifyKeepsMultiPRTaskOnSamePRHead(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "batch task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	batch := launchSpec()
+	batch.ReviewQueue = []ports.ReviewTask{
+		{RunID: "run-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1"},
+		{RunID: "run-b", PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha-b"},
+	}
+	launch, err := l.Spawn(ctx, batch)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	newerHead := launchSpec()
+	newerHead.RunID = "run-2"
+	newerHead.TargetSHA = "sha2"
+	if err := l.Notify(context.Background(), launch.HandleID, newerHead); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	sent := rt.messages()
+	if len(sent) != 2 || sent[0] != "batch task ref" || !strings.Contains(sent[1], "run-2") {
+		t.Fatalf("sent = %q, want the two-PR task, then PR 1's newer head", sent)
+	}
+}
+
 // A send failing midway through the queue reports only the runs whose tasks
 // were not typed, so the runs the reviewer already received keep going.
 func TestPendingDeliveryReportsOnlyUnsentRuns(t *testing.T) {
