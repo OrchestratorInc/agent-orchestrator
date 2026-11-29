@@ -1,5 +1,5 @@
 #requires -Version 7.4
-# Run the browser until Ctrl+C. The named volume keeps its tabs and profile across runs.
+# Ctrl+C stops the container. Starting the same instance again preserves its browser sign-in.
 [CmdletBinding()]
 param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')]
@@ -21,52 +21,59 @@ $endpoint = if ($env:DOCKER_HOST -and -not $env:DOCKER_CONTEXT) {
 } else {
     docker context inspect --format '{{(index .Endpoints "docker").Host}}'
 }
-if ($endpoint -notmatch '^npipe:/+\./pipe/[^/]+$') { throw 'Select a local Windows Docker named-pipe endpoint.' }
+if ($endpoint -notmatch '^npipe:/+\./pipe/([^/\\]+)$') { throw 'Select a local Windows Docker named-pipe endpoint.' }
+$pipeName = $Matches[1]
 if ((docker version --format '{{.Server.Os}}/{{.Server.Arch}}') -ne 'windows/amd64') {
     throw 'Select a Windows/amd64 Docker engine. This image uses Windows Server 2022.'
 }
 
-$dist = Join-Path $PSScriptRoot 'dist'
-New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$build = @{ OutputPath = (Join-Path $dist 'rbhost.exe'); GoCommand = $GoCommand }
-if ($SourceArchive) { $build.SourceArchive = $SourceArchive }
-& (Join-Path $PSScriptRoot 'Build-Rbhost.ps1') @build
-# The stdlib-only bridge is independent of the caller's Go module and workspace.
-$previousModuleMode = $env:GO111MODULE
+# Serialize launches for this engine and instance, including launches from other desktop sessions.
+$instance = ($pipeName + '/' + $Name).ToLowerInvariant()
+$mutexKey = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($instance)))
+$mutex = [Threading.Mutex]::new($false, "Global\ao-rbpoc-$mutexKey")
+$locked = $false
 try {
-    $env:GO111MODULE = 'off'
-    & $GoCommand build -trimpath -o (Join-Path $dist 'rbbridge.exe') (Join-Path $PSScriptRoot 'bridge/main.go')
-} finally {
-    $env:GO111MODULE = $previousModuleMode
-}
-& (Join-Path $PSScriptRoot 'Prepare-Chrome.ps1') -ChromeArchive $ChromeArchive
-Push-Location -LiteralPath $dist
-try {
-    # Reuse AO's verified binaries and third-party notices.
-    node (Join-Path $PSScriptRoot '../../../frontend/scripts/prepare-agent-browser.mjs')
-} finally {
-    Pop-Location
-}
-$image = docker build --quiet --tag rbpoc:windows $PSScriptRoot
-if ($image -isnot [string] -or $image -cnotmatch '^sha256:[0-9a-f]{64}$') {
-    throw 'Docker did not return the built image ID.'
-}
+    try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (-not $locked) { throw "A launcher for '$Name' is already active." }
 
-# Use NAT for browser egress. The host relay reaches rbhost through docker exec.
-$volume = & (Join-Path $PSScriptRoot 'Initialize-ProfileVolume.ps1') -Name $Name -Image $image
-$runArgs = @('create', '--name', $Name, '--user', 'ContainerUser', '--network', 'nat', '--restart', 'on-failure:3',
-    '--label', 'ao.experiment=remote-browser-poc', '--env', 'RB_TOKEN',
-    '--mount', "type=volume,src=$volume,dst=C:\Users\ContainerUser\AppData\Local\rbpoc")
-foreach ($key in @('RB_LANG', 'RB_TZ', 'RB_SCHEME', 'RB_CHROME_LOG')) {
-    if ([Environment]::GetEnvironmentVariable($key)) { $runArgs += @('--env', $key) }
-}
-$containerId = docker @runArgs $image
-if ($containerId -notmatch '^[0-9a-f]{64}$') { throw 'Docker did not return a container ID.' }
-try {
+    $nameFilter = 'name=^/' + [regex]::Escape($Name) + '$'
+    $containerId = docker container ls --all --quiet --no-trunc --filter $nameFilter
+    if (-not $containerId) {
+        $containerId = & (Join-Path $PSScriptRoot 'New-BrowserContainer.ps1') -Name $Name -GoCommand $GoCommand `
+            -SourceArchive $SourceArchive -ChromeArchive $ChromeArchive
+    } else {
+        if ($containerId -isnot [string] -or $containerId -cnotmatch '^[0-9a-f]{64}$') {
+            throw "Docker returned an unexpected result for '$Name'."
+        }
+        $ownership = '{{index .Config.Labels "ao.experiment"}}|{{index .Config.Labels "ao.browser.instance"}}'
+        if ((docker container inspect --format $ownership $containerId) -cne "remote-browser-poc|$Name") {
+            throw "Container '$Name' belongs to another instance. Choose a different -Name."
+        }
+        $state = docker container inspect --format '{{.State.Status}}' $containerId
+        if ($state -cnotin @('exited', 'created')) {
+            throw "Container '$Name' is $state. Stop it before relaunching."
+        }
+
+        # Keep the token in memory. Never pass its value as a Docker argument or include it in errors.
+        $settings = @{}
+        foreach ($entry in (docker container inspect --format '{{json .Config.Env}}' $containerId | ConvertFrom-Json)) {
+            $key, $value = $entry -split '=', 2
+            $settings[$key] = $value
+        }
+        foreach ($key in @('RB_TOKEN', 'RB_LANG', 'RB_TZ', 'RB_SCHEME', 'RB_CHROME_LOG')) {
+            if ([string]$settings[$key] -cne [string][Environment]::GetEnvironmentVariable($key)) {
+                throw "$key has changed. Restore its original value or remove the stopped container to apply new settings."
+            }
+        }
+    }
+
     docker start $containerId | Out-Null
-    node (Join-Path $PSScriptRoot 'relay.cjs') $containerId $Port
+    try {
+        node (Join-Path $PSScriptRoot 'relay.cjs') $containerId $Port
+    } finally {
+        docker stop --time 15 $containerId | Out-Null
+    }
 } finally {
-    # Address the container this invocation created, even if its name has changed.
-    docker stop --time 15 $containerId | Out-Null
-    docker rm $containerId | Out-Null
+    if ($locked) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
 }

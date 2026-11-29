@@ -19,7 +19,7 @@ export RB_TOKEN="$(cat /tmp/rbpoc-token)"
 
 ## Windows containers
 
-Use a local Windows x64 Docker Engine compatible with the Windows Server 2022 container image, PowerShell 7.4 or later, Go 1.27.1 or later, Git, tar and Node.js. In PowerShell, set a browser token, then start the launcher:
+Use a local Windows x64 Docker Engine compatible with the Windows Server 2022 container image, PowerShell 7.4 or later, Go 1.27.1 or later, Git, tar and Node.js. In PowerShell, generate a browser token once and keep it in your secret store for future starts. Start the launcher with that token in the environment.
 
 ```powershell
 $env:RB_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
@@ -28,9 +28,18 @@ $env:RB_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenera
 
 The launcher downloads Chrome for Testing on the Windows host, caches the archive in `windows/dist`, and verifies its pinned SHA-256 before extracting it for Docker. To reuse an existing copy across checkouts, pass `-ChromeArchive <path-to-chrome-win64.zip>`. Once the base image is available locally, the Docker build uses only staged files.
 
-Supply the same token to AO and to any shell running `./windows/browser.ps1 get title`. Keep the launcher running while using the browser. It listens on Windows loopback. For each viewer or agent connection, the launcher uses the local Docker engine to run a fixed relay program inside the browser container. The browser service listens on container loopback, and the container uses its NAT network for outbound browsing. Ctrl+C stops the launcher and its container. Start it again with the same `-Name` to reuse the profile volume. `-Port` selects the loopback port.
+Supply the same token to AO and to any shell running `./windows/browser.ps1 get title`. Keep the launcher running while using the browser. It listens on Windows loopback. For each viewer or agent connection, the launcher uses the local Docker engine to run a fixed relay program inside the browser container. The browser service listens on container loopback, and the container uses its NAT network for outbound browsing. Ctrl+C stops the launcher and container. Start the launcher again with the same `-Name` (default `rbpoc`) and browser token to resume the same container with its signed-in profile. A normal start skips the image build. `-Port` selects the host loopback port and can change between runs.
 
 The Windows launcher creates a local Docker volume named `<Name>-profile` and labels it for that instance. On first use, a temporary offline container creates a private directory in the empty volume and grants `ContainerUser` access. The browser always runs as `ContainerUser`. If an older or unrelated volume already uses the name, choose a different `-Name` to keep the existing data.
+
+To upgrade the browser image, stop the launcher with Ctrl+C and update your checkout. Remove the stopped container by name, then run the launcher again. For the default name, run the following commands.
+
+```powershell
+docker rm rbpoc
+./windows/up.ps1
+```
+
+This keeps the named profile volume and builds a new container. Expect to sign in to sites again after replacement. Use the same procedure to rotate `RB_TOKEN` or change `RB_LANG`, `RB_TZ`, `RB_SCHEME` or `RB_CHROME_LOG`. Update the token in AO when rotating it.
 
 ## Connect AO
 
