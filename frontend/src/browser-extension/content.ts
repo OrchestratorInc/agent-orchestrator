@@ -102,33 +102,36 @@ function armPressGuard(document: Document, expectFocus: string): void {
 	pressGuard = guard;
 }
 
-// A trusted drag drops wherever the pointer is when the button is released,
-// and page script can replace the approved drop target in place after any
-// check. The guard checks each release as it is dispatched. It looks at what
-// is under the release point, not at the event target, which pointer capture
-// can pin to the dragged element. A release with the approved target not
-// there is cancelled, along with the click that would follow it. The guard
-// covers every release until it is disarmed, so a page event cannot end it
-// early, and it ends on its own after a short time.
-let dropGuard: { stop: () => void; mismatch: boolean } | undefined;
-const DROP_GUARD_TTL_MS = 5000;
+// A trusted release (a drag's drop, a click's up) lands on whatever is under
+// the pointer then, and page script can replace the approved target in place
+// after any check. The guard checks each release, and for a click each press,
+// as it is dispatched. It looks at what is under the pointer, not at the event
+// target, which pointer capture can pin to another element. An event with the
+// approved target not there is cancelled, along with the clicks that would
+// follow it. The guard covers every such event until it is disarmed, so a
+// page event cannot end it early, and it ends on its own after a short time.
+let releaseGuard: { stop: () => void; mismatch: boolean } | undefined;
+const RELEASE_GUARD_TTL_MS = 5000;
 const RELEASE_EVENTS = ["pointerup", "mouseup", "drop"];
-const AFTER_RELEASE_EVENTS = ["click", "auxclick"];
-function armDropGuard(document: Document, target: Element): void {
-	dropGuard?.stop();
+const PRESS_EVENTS = ["pointerdown", "mousedown"];
+const AFTER_RELEASE_EVENTS = ["click", "auxclick", "dblclick"];
+function armReleaseGuard(document: Document, target: Element, presses: boolean): void {
+	releaseGuard?.stop();
 	const view = document.defaultView;
 	if (!view) return;
+	const checked = presses ? [...RELEASE_EVENTS, ...PRESS_EVENTS] : RELEASE_EVENTS;
+	const types = [...checked, ...AFTER_RELEASE_EVENTS];
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const guard = {
 		mismatch: false,
 		stop: () => {
 			if (timer) clearTimeout(timer);
 			timer = undefined;
-			for (const type of [...RELEASE_EVENTS, ...AFTER_RELEASE_EVENTS]) view.removeEventListener(type, check, true);
+			for (const type of types) view.removeEventListener(type, check, true);
 		},
 	};
 	function check(event: Event) {
-		if (RELEASE_EVENTS.includes(event.type)) {
+		if (checked.includes(event.type)) {
 			const { clientX, clientY } = event as MouseEvent;
 			const under = document.elementsFromPoint?.(clientX, clientY) ?? [];
 			if (under.some((element) => target.contains(element))) return;
@@ -139,9 +142,9 @@ function armDropGuard(document: Document, target: Element): void {
 		event.preventDefault();
 		event.stopImmediatePropagation();
 	}
-	for (const type of [...RELEASE_EVENTS, ...AFTER_RELEASE_EVENTS]) view.addEventListener(type, check, true);
-	timer = setTimeout(guard.stop, DROP_GUARD_TTL_MS);
-	dropGuard = guard;
+	for (const type of types) view.addEventListener(type, check, true);
+	timer = setTimeout(guard.stop, RELEASE_GUARD_TTL_MS);
+	releaseGuard = guard;
 }
 
 export function handleContentRequest(document: Document, registry: RefRegistry, request: ContentRequest): unknown | Promise<unknown> {
@@ -195,7 +198,7 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			}
 			armPressGuard(document, String(request.expectFocus ?? ""));
 			return { armed: true };
-		case "arm-drop": {
+		case "arm-release": {
 			if (request.expectDocument !== documentId(document)) {
 				throw new BridgeError(
 					"BROWSER_TARGET_CHANGED",
@@ -206,15 +209,15 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			try {
 				target = element();
 			} catch {
-				throw new BridgeError("BROWSER_TARGET_CHANGED", "The drop target the user approved is no longer on the page. Take a new snapshot and try again.");
+				throw new BridgeError("BROWSER_TARGET_CHANGED", "The element the user approved is no longer on the page. Take a new snapshot and try again.");
 			}
-			armDropGuard(document, target);
+			armReleaseGuard(document, target, request.presses === true);
 			return { armed: true };
 		}
-		case "disarm-drop": {
-			const mismatch = dropGuard?.mismatch ?? false;
-			dropGuard?.stop();
-			dropGuard = undefined;
+		case "disarm-release": {
+			const mismatch = releaseGuard?.mismatch ?? false;
+			releaseGuard?.stop();
+			releaseGuard = undefined;
 			return { mismatch };
 		}
 		case "disarm-press": {

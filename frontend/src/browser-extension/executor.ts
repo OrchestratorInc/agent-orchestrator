@@ -717,6 +717,45 @@ export class Executor {
 		};
 	}
 
+	/**
+	 * The page can replace an approved target in place after any check. Once
+	 * the debugger is the gesture's, a page-side guard is armed on the approved
+	 * element: it holds back a release (and with presses, a press) that lands
+	 * anywhere else, and the gesture then fails.
+	 */
+	private async guardedRelease<T>(
+		ctx: Context,
+		page: ActiveTab,
+		approvalBinding: unknown,
+		ref: string,
+		presses: boolean,
+		binding: InputBinding | undefined,
+		gesture: (binding: InputBinding | undefined) => Promise<T>,
+	): Promise<T> {
+		if (!binding) return gesture(undefined);
+		let result: T;
+		let mismatch = false;
+		try {
+			result = await gesture({
+				...binding,
+				verify: async () => {
+					await binding.verify();
+					await this.content(page, ctx, { op: "arm-release", expectDocument: (approvalBinding as Record<string, unknown>).document, ref, presses });
+				},
+			});
+		} finally {
+			// A page that is gone was most likely navigated by the release itself.
+			mismatch = ((await this.content(page, ctx, { op: "disarm-release" }).catch(() => ({ mismatch: false }))) as { mismatch?: boolean }).mismatch === true;
+		}
+		if (mismatch) {
+			throw new BridgeError(
+				"BROWSER_TARGET_CHANGED",
+				"The element the user approved changed while the action was being sent, so the page held it back. Take a new snapshot and try again.",
+			);
+		}
+		return result;
+	}
+
 	private async elementAction(ctx: Context, action: string, ref: string, args: Record<string, unknown>): Promise<unknown> {
 		return this.withPage(ctx, async (page) => {
 			// A typed line break is an Enter in the field, so an approved type is
@@ -810,16 +849,7 @@ export class Executor {
 
 	private async drag(ctx: Context, ref: string, targetRef: string, human: boolean, approvalBinding?: unknown): Promise<unknown> {
 		return this.withPage(ctx, async (page) => {
-			const bound = approvalBinding === undefined ? undefined : this.inputBinding(ctx, page, approvalBinding, targetRef);
-			// The page can replace the drop target in place after any check: a
-			// page-side guard holds back a release that lands anywhere else.
-			const binding = bound && {
-				...bound,
-				verify: async () => {
-					await bound.verify();
-					await this.content(page, ctx, { op: "arm-drop", expectDocument: (approvalBinding as Record<string, unknown>).document, ref: targetRef });
-				},
-			};
+			const binding = approvalBinding === undefined ? undefined : this.inputBinding(ctx, page, approvalBinding, targetRef);
 			// An approved drag must drop onto the target the user approved.
 			await this.assertApprovalBinding(ctx, page, approvalBinding, targetRef);
 			if (!(await this.useTrustedInput(ctx, page))) {
@@ -827,22 +857,9 @@ export class Executor {
 			}
 			const from = await this.point(ctx, page, ref);
 			const to = await this.point(ctx, page, targetRef);
-			let input;
-			let mismatch = false;
-			try {
-				input = await this.deps.trusted.drag(page.tabId, from, to, human, ctx.signal, binding);
-			} finally {
-				// A page that is gone was most likely navigated by the drop itself.
-				if (binding) {
-					mismatch = ((await this.content(page, ctx, { op: "disarm-drop" }).catch(() => ({ mismatch: false }))) as { mismatch?: boolean }).mismatch === true;
-				}
-			}
-			if (mismatch) {
-				throw new BridgeError(
-					"BROWSER_TARGET_CHANGED",
-					"The drop target changed while the drag was being sent, so the page held the drop back. Take a new snapshot and try again.",
-				);
-			}
+			const input = await this.guardedRelease(ctx, page, approvalBinding, targetRef, false, binding, (guarded) =>
+				this.deps.trusted.drag(page.tabId, from, to, human, ctx.signal, guarded),
+			);
 			return { dragged: true, ...input, ...this.result(await this.refreshed(page)) };
 		});
 	}
