@@ -178,6 +178,9 @@ export function FirstRunOnboarding() {
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
 	const [open, setOpen] = useState(false);
+	// The page the flow shows now, reported by the flow itself (storage only
+	// resumes a run and can fail to write).
+	const [liveStep, setLiveStep] = useState<Step | null>(null);
 	const setOnboardingOpen = useUiStore((state) => state.setFirstRunOnboardingOpen);
 	useEffect(() => {
 		setOnboardingOpen(open);
@@ -252,16 +255,17 @@ export function FirstRunOnboarding() {
 	// the person through it. Only on the first page, so a person who has
 	// started the flow is never interrupted, and never during a replay.
 	useEffect(() => {
-		if (!open || runKind.current === "replay" || projectCount === 0 || readStoredStep() !== "welcome") return;
+		if (!open || runKind.current === "replay" || projectCount === 0 || liveStep !== "welcome") return;
 		supersedeOnboardingRun();
 		setOpen(false);
 		markSeen();
-	}, [open, projectCount]);
+	}, [open, projectCount, liveStep]);
 
 	if (!open) return null;
 	return (
 		<OnboardingFlow
 			runKind={runKind.current}
+			onStepChange={setLiveStep}
 			onFinish={({ skipped = false } = {}) => {
 				completeOnboardingRun(skipped ? "skipped_setup" : "finished");
 				setOpen(false);
@@ -280,7 +284,7 @@ export function FirstRunOnboarding() {
 	);
 }
 
-function OnboardingFlow({ runKind, onFinish }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void }) {
+function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void; onStepChange?: (step: Step) => void }) {
 	const { t } = useTranslation();
 	// Settings open over the app (a harness's installers, from Your tools).
 	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global");
@@ -289,6 +293,9 @@ function OnboardingFlow({ runKind, onFinish }: { runKind: OnboardingRunKind; onF
 		storeStep(next);
 		setStepState(next);
 	};
+	useEffect(() => {
+		onStepChange?.(step);
+	}, [onStepChange, step]);
 	const index = STEPS.indexOf(step);
 	// Started, or resumed on a later launch, before any page reports its view.
 	const openedOn = useRef(step);
