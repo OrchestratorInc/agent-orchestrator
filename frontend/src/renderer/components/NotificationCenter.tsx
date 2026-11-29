@@ -265,13 +265,14 @@ export function NotificationRuntime() {
 		const { preferences: current, loaded } = preferencesRef.current;
 		return loaded && isNotificationAllowed(current, type, source);
 	}, []);
-	// The same count as the bell's.
-	const unreadCount = bellUnreadCount(
+	// The same count as the bell's: nothing until the saved preferences load, so
+	// a count they would hide never reaches the launcher badge.
+	const unreadCount = preferencesLoaded ? bellUnreadCount(
 		preferences,
 		unreadQuery.data,
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: cloudItems },
-	);
+	) : 0;
 	const params = useParams({ strict: false }) as { hostId?: string; sessionId?: string };
 	const routeRef = useRef(params);
 	routeRef.current = params;
@@ -513,12 +514,13 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 			hostId: host.hostId, label: host.label, notification,
 		}))),
 	].sort((a, b) => b.notification.createdAt.localeCompare(a.notification.createdAt)), [notifications, remoteItems]);
-	const unreadCount = bellUnreadCount(
+	// No count until the saved preferences load, as the runtime's badge.
+	const unreadCount = preferencesLoaded ? bellUnreadCount(
 		preferences,
 		unreadQuery.data,
 		remoteUnread,
 		{ unreadCount: cloudAll.unreadCount, items: allCloudItems },
-	);
+	) : 0;
 	const confirmedClearSnapshot = isNotificationsCacheFromClear(queryClient);
 	const { openSession } = useNotificationTargetNavigation();
 	const navigateToSession = useNavigateToSession();

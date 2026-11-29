@@ -107,6 +107,20 @@ describe("NotificationRuntime badge sync", () => {
 		// on the sessions board.
 		await waitFor(() => expect(setBadge).toHaveBeenCalledWith(notifications.length));
 	});
+
+	it("keeps the launcher badge at zero until the saved preferences load", async () => {
+		setBadge.mockClear();
+		useNotificationPreferencesStore.setState({ loaded: false });
+
+		renderRuntimeOnly();
+
+		// The defaults would count everything; a saved "off" must never flash a count.
+		await waitFor(() => expect(setBadge).toHaveBeenCalledWith(0));
+		expect(setBadge).not.toHaveBeenCalledWith(notifications.length);
+		act(() => useNotificationPreferencesStore.setState({ loaded: true, filters: { mutedKinds: ["ready_to_merge"], mutedSources: [] } }));
+		await waitFor(() => expect(setBadge).toHaveBeenLastCalledWith(1));
+		expect(setBadge).not.toHaveBeenCalledWith(notifications.length);
+	});
 });
 
 function cloudNotification(id: string, overrides: Partial<CloudCpNotification> = {}): CloudCpNotification {

@@ -1279,7 +1279,8 @@ describe("NotificationCenter with notification preferences", () => {
 	it("shows and acknowledges nothing until the saved preferences have loaded", async () => {
 		useNotificationPreferencesStore.setState({ loaded: false });
 		renderNotificationCenter();
-		await userEvent.click(screen.getByRole("button", { name: /unread notifications/ }));
+		// No count shows before the preferences load either.
+		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 		await screen.findByRole("dialog", { name: "Notifications" });
 
 		// Opening the bell early must not mark read a row a saved mute hides.
@@ -1293,6 +1294,18 @@ describe("NotificationCenter with notification preferences", () => {
 		await waitFor(() => expect(markAllMock).toHaveBeenCalledWith(["ntf_1"]));
 		expect(screen.getByText("Checkout flow needs input")).toBeInTheDocument();
 		expect(cloudMarkReadMock).not.toHaveBeenCalledWith(expect.arrayContaining(["cntf_ready"]));
+	});
+
+	it("shows no unread count on the bell until the saved preferences have loaded", () => {
+		// Until the load, the store holds the defaults (everything on), which would
+		// count rows a saved "off" or mute hides.
+		useNotificationPreferencesStore.setState({ loaded: false });
+		renderNotificationCenter();
+
+		expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /unread notifications/ })).not.toBeInTheDocument();
+		act(() => useNotificationPreferencesStore.setState({ loaded: true }));
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toBeInTheDocument();
 	});
 
 	it("raises no OS alert before the saved preferences have loaded", () => {
