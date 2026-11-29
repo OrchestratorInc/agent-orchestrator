@@ -1630,7 +1630,7 @@ func (s *Store) AppendImportedUserMessage(
 		TurnID:              sql.NullString{String: turn.ID, Valid: true},
 		Sequence:            sequence,
 		Role:                domain.MessageRoleUser,
-		Origin:              domain.MessageOriginHuman,
+		Origin:              importedUserOrigin(msg.Origin),
 		Text:                msg.Text,
 		ProviderItemID:      msg.ProviderItemID,
 		ClientMessageID:     msg.ClientMessageID,
@@ -1641,6 +1641,15 @@ func (s *Store) AppendImportedUserMessage(
 		return fmt.Errorf("insert imported user message for turn %s: %w", providerTurnID, err)
 	}
 	return nil
+}
+
+// importedUserOrigin is who an imported prompt is from: AO's automation when
+// the caller recognised it as such, else the person.
+func importedUserOrigin(origin domain.MessageOrigin) domain.MessageOrigin {
+	if origin == domain.MessageOriginAutomation {
+		return origin
+	}
+	return domain.MessageOriginHuman
 }
 
 // MarkTurnDispatching removes a turn from automatic queue replay before any
