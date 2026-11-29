@@ -642,7 +642,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 			supervisorArgv = append(supervisorArgv, "--activity-review", reviewID)
 		}
 		supervisorArgv = append(supervisorArgv, "--launch", spec.LaunchID, "--")
-		argv = append(supervisorArgv, argv...)
+		argv = agentlaunch.WrapCommand(supervisorArgv, argv)
 	}
 	handle, err := l.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     domain.SessionID(handleID),
