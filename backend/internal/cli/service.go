@@ -89,10 +89,14 @@ type serviceStatus struct {
 	// that turns it on.
 	// SelfHostedService is the service file scripts/setup-self-hosted.sh
 	// installed on this machine, when there is one.
-	SelfHostedService string        `json:"selfHostedService,omitempty"`
-	Linger            *bool         `json:"linger,omitempty"`
-	LingerFix         string        `json:"lingerFix,omitempty"`
-	Daemon            *daemonStatus `json:"daemon,omitempty"`
+	SelfHostedService string `json:"selfHostedService,omitempty"`
+	// ConflictingUnit is set (systemd only) when the user manager loads a
+	// unit of this name from another file; Loaded and Enabled then describe
+	// no unit, since that one is not ours.
+	ConflictingUnit string        `json:"conflictingUnit,omitempty"`
+	Linger          *bool         `json:"linger,omitempty"`
+	LingerFix       string        `json:"lingerFix,omitempty"`
+	Daemon          *daemonStatus `json:"daemon,omitempty"`
 }
 
 func newServiceCommand(ctx *commandContext) *cobra.Command {
@@ -194,6 +198,9 @@ func writeServiceStatus(w io.Writer, st serviceStatus, asJSON bool, action strin
 	fmt.Fprintf(&b, "  file: %s\n  installed: %t\n  loaded: %t\n", st.File, st.Installed, st.Loaded)
 	if st.Enabled != nil {
 		fmt.Fprintf(&b, "  enabled: %t\n", *st.Enabled)
+	}
+	if st.ConflictingUnit != "" {
+		fmt.Fprintf(&b, "  conflict: the systemd user manager loads %s.service from %s, not from this file; its state is not shown here\n", st.Name, st.ConflictingUnit)
 	}
 	if st.SelfHostedService != "" {
 		fmt.Fprintf(&b, "  self-hosted host service: %s\n", st.SelfHostedService)
@@ -595,10 +602,18 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		// a rollback always removes the link. The reload above covers
 		// --no-reload.
 		enabled = true
-		// Outside the default unit directory (XDG_CONFIG_HOME set elsewhere)
-		// the user manager may not search the file's folder: enable it by
-		// path so systemd links it in, then reload so restart finds it.
-		byPath := !systemdUnitInDefaultDir(spec.File)
+		// Ask the manager whether it found our file after the reload. If not
+		// (its unit search path differs from this shell's XDG_CONFIG_HOME),
+		// enable it by path so systemd links it in, then reload so restart
+		// finds it. A unit loaded from elsewhere is not ours to enable.
+		frag, err := c.systemdUnitFragment(ctx, spec)
+		if err != nil {
+			return rollback(err)
+		}
+		if frag != "" && canonicalPath(frag) != canonicalPath(spec.File) {
+			return rollback(fmt.Errorf("a systemd user unit named %s.service already exists at %s (the user manager does not load %s)", spec.Name, frag, spec.File))
+		}
+		byPath := frag == ""
 		unit := spec.Name + ".service"
 		if byPath {
 			unit = spec.File
@@ -633,12 +648,17 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		return serviceStatus{}, fmt.Errorf("service installed, but %w", err)
 	}
 	// Ready must mean supervised: the attached serve is still running after
-	// the readiness wait.
-	if _, err := os.Stat(serveAttachMarker(canonicalPath(cfg.RunFilePath), servePID)); err != nil || c.servicePID(ctx, spec) != servePID {
-		return serviceStatus{}, fmt.Errorf("service installed, but its ao serve (pid %d) exited after starting; check it with `ao service status`", servePID)
+	// the readiness wait, and still after the final daemon observation, so
+	// both the reported daemon state and supervision are the latest.
+	supervised := func() error {
+		if _, err := os.Stat(serveAttachMarker(canonicalPath(cfg.RunFilePath), servePID)); err != nil || c.servicePID(ctx, spec) != servePID {
+			return fmt.Errorf("service installed, but its ao serve (pid %d) exited after starting; check it with `ao service status`", servePID)
+		}
+		return nil
 	}
-	// The daemon is observed last, after the blocking manager query above,
-	// so the state reported is the latest one.
+	if err := supervised(); err != nil {
+		return serviceStatus{}, err
+	}
 	ds, err := c.inspectDaemon(ctx)
 	if err != nil {
 		return serviceStatus{}, err
@@ -646,6 +666,9 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 	st.Daemon = &ds
 	if ds.State != stateReady || checkDaemonDataDir(ds, cfg.DataDir) != nil {
 		return st, fmt.Errorf("service installed, but the daemon is %s now; check it with `ao service status`", ds.State)
+	}
+	if err := supervised(); err != nil {
+		return serviceStatus{}, err
 	}
 	return st, nil
 }
@@ -673,16 +696,6 @@ func lockServiceChanges(ctx context.Context) (func(), error) {
 		return nil, err
 	}
 	return func() { _ = lock.Release() }, nil
-}
-
-// systemdUnitInDefaultDir reports whether file is in ~/.config/systemd/user,
-// which every systemd user manager searches.
-func systemdUnitInDefaultDir(file string) bool {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false
-	}
-	return sameDir(filepath.Dir(file), filepath.Join(home, ".config", "systemd", "user"))
 }
 
 // systemdUnitFragment returns the file the systemd user manager loads for
@@ -1133,7 +1146,18 @@ func (c *commandContext) serviceStatus(ctx context.Context) (serviceStatus, erro
 		return serviceStatus{}, err
 	}
 	st := serviceStatus{Manager: spec.Manager, Name: spec.Name, File: spec.File, Installed: exists && owned}
-	if st.Installed {
+	if st.Installed && spec.Manager == serviceManagerSystemd {
+		// The state is queried by name: first make sure that name is our
+		// file, or the flags would describe another unit.
+		frag, err := c.systemdUnitFragment(ctx, spec)
+		if err != nil {
+			return serviceStatus{}, fmt.Errorf("cannot tell which unit %s.service is: %w", spec.Name, err)
+		}
+		if frag != "" && canonicalPath(frag) != canonicalPath(spec.File) {
+			st.ConflictingUnit = frag
+		}
+	}
+	if st.Installed && st.ConflictingUnit == "" {
 		// A failed manager query is an error, not a confirmed "not loaded".
 		running, enabled, err := c.serviceState(ctx, spec)
 		if err != nil {

@@ -105,6 +105,16 @@ func serviceTestDeps(calls *[]serviceCall, fail map[string]bool) Deps {
 			if fail[name+" "+args[0]] || (len(args) > 1 && fail[name+" "+args[0]+" "+args[1]]) {
 				return []byte("refused"), errors.New("exit status 1")
 			}
+			// The systemd user manager loads a unit from its own default
+			// folder (~/.config/systemd/user) when the file is there.
+			if name == "systemctl" && len(args) > 1 && args[1] == "show" && slices.Contains(args, "FragmentPath") {
+				home, _ := os.UserHomeDir()
+				unit := filepath.Join(home, ".config", "systemd", "user", args[len(args)-1])
+				if _, err := os.Stat(unit); err == nil {
+					return []byte(unit + "\n"), nil
+				}
+				return nil, nil
+			}
 			// launchd knows a label while our plist for it is installed and
 			// it has not been booted out since.
 			if name == "launchctl" {
@@ -1903,5 +1913,129 @@ func TestServiceSystemdReinstallRollbackStopsReplacementWhenOldWasInactive(t *te
 	i := strings.LastIndex(joined, "restart")
 	if i < 0 || !strings.Contains(joined[i:], "stop") {
 		t.Fatalf("systemctl verbs %q: the rollback must stop the replacement after the failed restart", joined)
+	}
+}
+
+// The enable step follows the manager's view, not this shell's: a unit in
+// ~/.config/systemd/user that a manager with another XDG_CONFIG_HOME does not
+// load is enabled by its path, then reloaded before restart.
+func TestServiceSystemdEnablesByPathWhenManagerDoesNotLoadTheFile(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	deps := serviceTestDeps(&calls, nil)
+	deps.CommandOutput = answerFragmentPath(deps.CommandOutput, "")
+	out, _, err := executeCLI(t, deps, "service", "install", "--no-wait", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range calls {
+		if c.name == "systemctl" && c.args[1] != "show" && c.args[1] != "is-active" {
+			got = append(got, strings.Join(c.args[1:], " "))
+		}
+	}
+	want := []string{"daemon-reload", "enable --no-reload " + st.File, "daemon-reload", "restart " + st.Name + ".service"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("systemctl calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Status does not report another file's unit state as ours.
+func TestServiceSystemdStatusReportsConflictingUnit(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	if _, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait"); err != nil {
+		t.Fatal(err)
+	}
+	const elsewhere = "/etc/systemd/user/other.service"
+	calls = nil
+	deps := systemdDeps(t, map[string]string{"systemctl --user show": elsewhere + "\n"}, nil)
+	out, _, err := executeCLI(t, deps, "service", "status", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.ConflictingUnit != elsewhere || st.Loaded || st.Enabled != nil {
+		t.Fatalf("status = %+v, want the conflict reported and no state from the other unit", st)
+	}
+	text, _, err := executeCLI(t, deps, "service", "status")
+	if err != nil || !strings.Contains(text, "conflict: the systemd user manager loads") {
+		t.Fatalf("text status = %q (err %v)", text, err)
+	}
+}
+
+// Install checks supervision again after its final daemon observation: a
+// serve that exits during that probe is not reported as supervising.
+func TestServiceInstallFailsWhenAttachedServeExitsDuringFinalProbe(t *testing.T) {
+	cfg := setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = old })
+	srv := fakeServeDaemon(t, 4242)
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: 4242, Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	marker := serveAttachMarker(cfg.runFile, 777)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var calls []serviceCall
+	deps := serviceTestDeps(&calls, nil)
+	loaded := false
+	lastWasAttachedPrint := false
+	transitions := 0
+	deps.ProcessAlive = func(pid int) bool {
+		if lastWasAttachedPrint {
+			lastWasAttachedPrint = false
+			transitions++
+			// 1: the attach wait handing over to the readiness wait.
+			// 2: the supervision check handing over to the final probe:
+			// the serve exits while the daemon is being probed.
+			if transitions == 2 {
+				_ = os.Remove(marker)
+			}
+		}
+		return pid == 4242
+	}
+	deps.CommandOutput = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "print":
+			if !loaded {
+				return nil, errors.New("exit status 113")
+			}
+			if _, statErr := os.Stat(marker); os.IsNotExist(statErr) {
+				return []byte("\tstate = not running\n"), nil
+			}
+			lastWasAttachedPrint = true
+			return []byte("\tpid = 777\n"), nil
+		case "bootstrap":
+			loaded = true
+		}
+		return nil, nil
+	}
+	_, _, err := executeCLI(t, deps, "service", "install")
+	if err == nil || !strings.Contains(err.Error(), "exited after starting") {
+		t.Fatalf("err = %v, want install to fail when its serve exits during the final probe", err)
+	}
+	if transitions < 2 {
+		t.Fatalf("only %d print→probe transitions; the test did not reach the final probe", transitions)
 	}
 }

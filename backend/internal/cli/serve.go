@@ -475,12 +475,17 @@ func (c *commandContext) waitForReplacement(ctx context.Context, cfg config.Conf
 		last = st
 		stillBooting := false
 		if st.State == stateNotReady && st.workingDirectory != "" && checkDaemonDataDir(st, cfg.DataDir) == nil {
+			if booting == nil || booting.PID != st.PID {
+				// Each replacement gets its own allowance.
+				readyDeadline = c.deps.Now().Add(serveReplacementReadyWait)
+			}
 			b := st
 			booting = &b
 			stillBooting = true
-			if readyDeadline.IsZero() {
-				readyDeadline = c.deps.Now().Add(serveReplacementReadyWait)
-			}
+		} else if st.State == stateUnhealthy && booting != nil && st.PID == booting.PID {
+			// The replacement seen booting is alive but missed a health
+			// check: it is still not ready, so its allowance stays in force.
+			stillBooting = true
 		}
 		deadline := appearDeadline
 		if stillBooting && readyDeadline.After(deadline) {
@@ -506,7 +511,9 @@ func (c *commandContext) waitForReplacement(ctx context.Context, cfg config.Conf
 
 // watchDaemon follows the daemon serving this data dir until none is left.
 func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid int, owner string) error {
-	var unhealthySince time.Time
+	// Each interval belongs to the PID it was started for.
+	var unhealthySince, notReadySince time.Time
+	var unhealthyPID, notReadyPID int
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -519,14 +526,17 @@ func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid
 		if st.State != stateUnhealthy {
 			unhealthySince = time.Time{}
 		}
+		if st.State != stateNotReady {
+			notReadySince = time.Time{}
+		}
 		switch st.State {
 		case stateUnhealthy:
 			// Alive but not answering: allow for a busy moment, but a daemon
 			// that stays that way cannot serve, so say so rather than look
 			// supervised. Serve does not kill it: it may be the app's.
 			now := c.deps.Now()
-			if unhealthySince.IsZero() {
-				unhealthySince = now
+			if unhealthySince.IsZero() || unhealthyPID != st.PID {
+				unhealthySince, unhealthyPID = now, st.PID
 			}
 			if now.Sub(unhealthySince) >= serveUnhealthyLimit {
 				return fmt.Errorf("the daemon (pid %d) has not answered its health check for %s (%s); stop it with `ao stop` so a healthy one can start", st.PID, serveUnhealthyLimit, st.Error)
@@ -543,6 +553,15 @@ func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid
 			// so its owner decides what its disappearance means.
 			if st.PID != pid && st.workingDirectory != "" && checkDaemonDataDir(st, cfg.DataDir) == nil {
 				pid, owner = st.PID, st.owner
+			}
+			// A daemon that answers but never becomes ready cannot serve:
+			// bound it like a replacement, so the service manager can act.
+			now := c.deps.Now()
+			if notReadySince.IsZero() || notReadyPID != st.PID {
+				notReadySince, notReadyPID = now, st.PID
+			}
+			if now.Sub(notReadySince) >= serveReplacementReadyWait {
+				return fmt.Errorf("the daemon (pid %d) did not become ready within %s; exiting so the service manager restarts serve", st.PID, serveReplacementReadyWait)
 			}
 		case stateStale:
 			// The run file outlived its daemon: it did not shut down cleanly.
