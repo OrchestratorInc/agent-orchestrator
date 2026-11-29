@@ -65,14 +65,67 @@ func TestClaudeRateLimitsReadsEveryUnifiedWindow(t *testing.T) {
 	}
 }
 
-// A top-level utilization (older SDKs) is still read as before.
-func TestClaudeRateLimitsPrefersTopLevelUtilization(t *testing.T) {
+// A payload without unifiedWindows (older SDKs) is still read as before.
+func TestClaudeRateLimitsReadsTopLevelWithoutUnifiedWindows(t *testing.T) {
 	limits := claudeRateLimits(map[string]any{"_claude/rateLimit": map[string]any{
-		"utilization": 0.8, "rateLimitType": "five_hour",
+		"utilization": 0.8, "rateLimitType": "seven_day",
+	}})
+	if limits == nil || limits.PrimaryUsedPercent != 80 || limits.PlanLabel != "seven day" || limits.SecondaryUsedPercent != -1 {
+		t.Fatalf("rate limits = %#v, want primary 80 named seven day", limits)
+	}
+}
+
+// Near a limit Claude adds a top-level utilization for the one window
+// rateLimitType names, which need not be the tightest. Both windows are still
+// read, so a nearly spent weekly limit is not hidden behind the five-hour one.
+func TestClaudeRateLimitsReadsBothWindowsInTheWarningState(t *testing.T) {
+	limits := claudeRateLimits(map[string]any{"_claude/rateLimit": map[string]any{
+		"status": "allowed_warning", "utilization": 0.8, "rateLimitType": "five_hour",
+		"unifiedWindows": map[string]any{
+			"five_hour": map[string]any{"utilization": 0.8},
+			"seven_day": map[string]any{"utilization": 0.95},
+		},
+	}})
+	if limits == nil || limits.PrimaryUsedPercent != 80 || limits.SecondaryUsedPercent != 95 || limits.PlanLabel != "five hour" {
+		t.Fatalf("rate limits = %#v, want 80 and 95 named five hour", limits)
+	}
+}
+
+// The top-level level fills in the window it names when unifiedWindows omits it.
+func TestClaudeRateLimitsFillsTheNamedWindowFromTheTopLevel(t *testing.T) {
+	week := float64(time.Now().Add(72 * time.Hour).Unix())
+	limits := claudeRateLimits(map[string]any{"_claude/rateLimit": map[string]any{
+		"utilization": 0.9, "rateLimitType": "seven_day", "resetsAt": week,
 		"unifiedWindows": map[string]any{"five_hour": map[string]any{"utilization": 0.1}},
 	}})
-	if limits == nil || limits.PrimaryUsedPercent != 80 || limits.PlanLabel != "five hour" || limits.SecondaryUsedPercent != -1 {
-		t.Fatalf("rate limits = %#v, want primary 80 named five hour", limits)
+	if limits == nil || limits.PrimaryUsedPercent != 10 || limits.SecondaryUsedPercent != 90 ||
+		limits.SecondaryResetsInSeconds < 71*3600 || limits.PlanLabel != "five hour" {
+		t.Fatalf("rate limits = %#v, want 10 and 90 resetting in about 72h", limits)
+	}
+}
+
+// A window whose stated reset has already passed is not reported: a zero
+// countdown would read as "reset unknown" and keep its level indefinitely.
+func TestClaudeRateLimitsDropsAWindowWhoseResetHasPassed(t *testing.T) {
+	past := float64(time.Now().Add(-time.Minute).Unix())
+	for name, tc := range map[string]struct {
+		payload       map[string]any
+		wantSecondary float64
+	}{
+		"unified windows": {map[string]any{"unifiedWindows": map[string]any{
+			"five_hour": map[string]any{"utilization": 0.95, "resetsAt": past},
+			"seven_day": map[string]any{"utilization": 0.2},
+		}}, 20},
+		"top level only": {map[string]any{"utilization": 0.95, "resetsAt": past, "rateLimitType": "five_hour"}, -1},
+		"filled from the top level": {map[string]any{
+			"utilization": 0.95, "resetsAt": past, "rateLimitType": "five_hour",
+			"unifiedWindows": map[string]any{"seven_day": map[string]any{"utilization": 0.2}},
+		}, 20},
+	} {
+		limits := claudeRateLimits(map[string]any{"_claude/rateLimit": tc.payload})
+		if limits == nil || limits.PrimaryUsedPercent != -1 || limits.SecondaryUsedPercent != tc.wantSecondary {
+			t.Errorf("%s: rate limits = %#v, want primary unreported and secondary %v", name, limits, tc.wantSecondary)
+		}
 	}
 }
 

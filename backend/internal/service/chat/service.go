@@ -1465,6 +1465,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		cfg.ExpectedControllerOwner.ProviderConversationID = controller.ProviderConversationID()
 		cfg.ExpectedControllerOwner.ControllerGeneration = controller.Generation()
 	}
+	controller.adoptStoredRateLimits()
 	s.mu.Lock()
 	if !liveReconnect {
 		controller.started = startedAt

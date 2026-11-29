@@ -524,9 +524,6 @@ func (c *Controller) restoreLiveTurnOwnership(turns []domain.ConversationTurn) s
 // been imported. Keeping construction and consumption separate prevents a resume
 // notification from racing ahead of the older turns it follows.
 func (c *Controller) start() {
-	if c.harness != domain.HarnessCodex {
-		c.adoptStoredRateLimits()
-	}
 	go c.project(deltaFlushInterval)
 	if c.harness != domain.HarnessCodex {
 		go c.readRateLimits()
@@ -536,16 +533,26 @@ func (c *Controller) start() {
 // adoptStoredRateLimits keeps the stored quota reading only when this
 // controller reattached to the provider process that took it. A new process
 // may be signed in to another account, so its predecessor's reading is cleared
-// rather than left for a later reattachment to adopt.
+// rather than left for a later reattachment to adopt. The clear does not depend
+// on the conversation this controller was built with: a branch replacement
+// carries its source's older copy.
+//
+// Call it before start, so the clear cannot erase this process's own reading,
+// and without the service lock held, because it writes to the store.
 func (c *Controller) adoptStoredRateLimits() {
-	stored := c.conversation.RateLimits
-	if stored == nil {
+	if c.harness == domain.HarnessCodex {
 		return
 	}
-	if conversationReconnectedLive(c.conv) && !stored.RecordedAt.IsZero() {
-		reading := *stored
-		c.rateLimits.Store(&reading)
-		return
+	if conversationReconnectedLive(c.conv) {
+		stored := c.conversation.RateLimits
+		if stored == nil {
+			return
+		}
+		if !stored.RecordedAt.IsZero() {
+			reading := *stored
+			c.rateLimits.Store(&reading)
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), rateLimitReadTimeout)
 	defer cancel()

@@ -1468,48 +1468,50 @@ func claudeRateLimits(meta map[string]any) *ports.ChatRateLimits {
 		return nil
 	}
 	limits := &ports.ChatRateLimits{PrimaryUsedPercent: -1, SecondaryUsedPercent: -1}
-	utilization, reported := number(value["utilization"])
-	// Below its warning threshold Claude sends no top-level level, only one per
-	// window. Only the two account-wide windows are read: any other is a
-	// per-model bucket, which may not apply to this conversation.
-	if windows := nestedMap(value, "unifiedWindows"); !reported && windows != nil {
-		limits.PrimaryUsedPercent, limits.PrimaryResetsInSeconds = claudeWindow(nestedMap(windows, "five_hour"))
-		limits.SecondaryUsedPercent, limits.SecondaryResetsInSeconds = claudeWindow(nestedMap(windows, "seven_day"))
-		limits.PlanLabel = "five hour"
+	kind, _ := value["rateLimitType"].(string)
+	windows := nestedMap(value, "unifiedWindows")
+	if windows == nil {
+		limits.PrimaryUsedPercent, limits.PrimaryResetsInSeconds = claudeWindow(value)
+		limits.PlanLabel = strings.ReplaceAll(kind, "_", " ")
 		return limits
 	}
-	if reported {
-		limits.PrimaryUsedPercent = claudePercent(utilization)
+	// Only the two account-wide windows are read: any other is a per-model
+	// bucket, which may not apply to this conversation. Near a limit Claude also
+	// sends a top-level level for the window rateLimitType names, which need not
+	// be the tightest, so it only fills in for a window missing here.
+	account := func(name string) map[string]any {
+		window := nestedMap(windows, name)
+		if _, ok := number(window["utilization"]); !ok && kind == name {
+			return value
+		}
+		return window
 	}
-	limits.PrimaryResetsInSeconds = claudeResetsIn(value["resetsAt"])
-	if kind, ok := value["rateLimitType"].(string); ok {
-		limits.PlanLabel = strings.ReplaceAll(kind, "_", " ")
-	}
+	limits.PrimaryUsedPercent, limits.PrimaryResetsInSeconds = claudeWindow(account("five_hour"))
+	limits.SecondaryUsedPercent, limits.SecondaryResetsInSeconds = claudeWindow(account("seven_day"))
+	limits.PlanLabel = "five hour"
 	return limits
 }
 
-// claudeWindow reads one unifiedWindows entry; -1 means it was not reported.
+// claudeWindow reads one window's level and reset; -1 means it was not
+// reported, or that its reset has already passed.
 func claudeWindow(window map[string]any) (usedPercent float64, resetsInSeconds int64) {
 	utilization, ok := number(window["utilization"])
 	if !ok {
 		return -1, 0
 	}
-	return claudePercent(utilization), claudeResetsIn(window["resetsAt"])
+	if resetsAt, ok := number(window["resetsAt"]); ok && resetsAt > 0 {
+		resetsInSeconds = int64(resetsAt) - time.Now().Unix()
+		if resetsInSeconds <= 0 {
+			return -1, 0
+		}
+	}
+	return claudePercent(utilization), resetsInSeconds
 }
 
 // claudePercent turns the SDK's 0..1 utilization into a percentage, rounded to
 // two places so 0.29 reads as 29 rather than 28.999999999999996.
 func claudePercent(utilization float64) float64 {
 	return math.Round(utilization*10000) / 100
-}
-
-// claudeResetsIn turns an absolute Unix reset instant into seconds from now.
-func claudeResetsIn(resetsAt any) int64 {
-	seconds, ok := number(resetsAt)
-	if !ok {
-		return 0
-	}
-	return max(int64(seconds)-time.Now().Unix(), 0)
 }
 
 const claudeUsageLimitMaxWait = 31 * 24 * time.Hour

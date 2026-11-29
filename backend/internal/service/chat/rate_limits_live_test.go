@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 func weeklyRateLimits(percent float64) *ports.ChatRateLimits {
@@ -382,5 +383,110 @@ func TestLiveReconnectDoesNotAdoptAReplacedProcessesReading(t *testing.T) {
 	}
 	if full, page := servedRateLimits(t, after, testSession); full != nil || page != nil {
 		t.Fatalf("reattached controller adopted the replaced process's reading: %#v / %#v", full, page)
+	}
+}
+
+// An edit puts a new provider process on the conversation. The reading the
+// source process stored after it started must not outlive it, or a later
+// reattachment to the new process would adopt it.
+func TestBranchReplacementClearsTheSourceProcessesStoredReading(t *testing.T) {
+	h, source, _ := newEditHarnessWithOptions(t, false,
+		func(st *store.Store) chatsvc.Store { return st },
+		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader },
+		nil, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	completeTurn(t, h, "A", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	second := completeTurn(t, h, "B", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	source.emit(ports.ChatEvent{Kind: ports.ChatEventRateLimits, RateLimits: weeklyRateLimits(85)})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return s.Conversation.RateLimits != nil })
+
+	if _, err := h.svc.EditMessage(ctx, testSession, second, ports.ChatUserMessage{
+		Text: "B edited", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("EditMessage: %v", err)
+	}
+	rows, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows.Conversation.RateLimits; got != nil && got.WorstUsedPercent() >= 0 {
+		t.Fatalf("replacement kept the source process's stored reading: %#v", got)
+	}
+}
+
+type gatedRateLimitStore struct {
+	*store.Store
+	armed            atomic.Bool
+	writing, release chan struct{}
+}
+
+func (s *gatedRateLimitStore) RecordRateLimits(ctx context.Context, id string, limits domain.ConversationRateLimits) error {
+	if s.armed.CompareAndSwap(true, false) {
+		close(s.writing)
+		<-s.release
+	}
+	return s.Store.RecordRateLimits(ctx, id, limits)
+}
+
+// The service lock guards every session's controller lookup, so a slow quota
+// write while one chat starts must not hold it.
+func TestStartingAChatDoesNotHoldTheServiceLockWhileClearingQuota(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	setSeededHarness(t, st)
+	gated := &gatedRateLimitStore{Store: st, writing: make(chan struct{}), release: make(chan struct{})}
+	first := newFakeConversation()
+	var sequence atomic.Int64
+	svc := chatsvc.New(chatsvc.Options{
+		Store: gated, Sessions: st, Reader: fullSnapshotReader(st), PageReader: boundedSnapshotReader(st),
+		Drivers: fakeRegistry{driver: &sequenceDriver{conversations: []ports.ChatConversation{first, newFakeConversation()}}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   func() string { return fmt.Sprintf("quota-lock-%d", sequence.Add(1)) },
+	})
+	t.Cleanup(func() { svc.StopAll(ctx) })
+	cfg := chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(),
+	}
+	if _, err := svc.Start(ctx, cfg); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	first.emit(ports.ChatEvent{Kind: ports.ChatEventRateLimits, RateLimits: weeklyRateLimits(85)})
+	awaitServedRateLimits(t, svc, testSession, "first process", usedPercent(85))
+	if err := svc.Stop(ctx, testSession); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	gated.armed.Store(true)
+	cfg.ProviderConversationID = "thread-1"
+	started := make(chan error, 1)
+	go func() {
+		_, err := svc.Start(ctx, cfg)
+		started <- err
+	}()
+	select {
+	case <-gated.writing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restart never cleared the stored quota")
+	}
+	looked := make(chan struct{})
+	go func() {
+		_, _ = svc.Controller("another-session")
+		close(looked)
+	}()
+	var blocked bool
+	select {
+	case <-looked:
+	case <-time.After(2 * time.Second):
+		blocked = true
+	}
+	close(gated.release)
+	if err := <-started; err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	if blocked {
+		t.Fatal("looking up another session's controller waited for the quota write")
 	}
 }
