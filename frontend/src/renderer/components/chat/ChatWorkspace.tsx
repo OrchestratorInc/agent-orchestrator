@@ -8131,6 +8131,9 @@ function turnsBeside(groups: readonly TimelineGroup[], byTurn: ReadonlyMap<strin
 		.sort((a, b) => a.startedAt - b.startedAt);
 	let outer: (typeof runs)[number] | undefined;
 	for (const run of runs) {
+		// A subagent's own turn (Codex) shows on its subagent, not in the timeline, so
+		// it neither cuts the parent it ran beside nor starts a run of its own.
+		if (run.group.items.some(isChildTurnStep)) continue;
 		const prompted = run.group.items.some((item) => item.kind === "message" && item.role === "user");
 		if (outer && !prompted && run.startedAt > outer.startedAt && run.startedAt < outer.endedAt) {
 			beside.set(outer.group, [...(beside.get(outer.group) ?? []), run.group]);

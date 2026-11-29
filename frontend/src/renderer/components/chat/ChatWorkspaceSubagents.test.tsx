@@ -401,6 +401,43 @@ describe("ChatWorkspace subagents", () => {
 			items: [text("prompt", 1, "user", "Fix the build with a subagent"), spawn, text("started", 3, "assistant", "Started one agent."), ...items],
 		});
 
+		it("keeps a running parent in one part while its child's turn runs beside it", () => {
+			// A child's turn starts inside its parent's with no prompt of its own, so it
+			// would read as a turn running beside the parent and cut it there.
+			const beside = (parentState: "running" | "completed", childState: "running" | "completed"): ConversationSnapshot => ({
+				...chatFixtureEmpty,
+				harness: "codex",
+				controller: { state: "ready" },
+				latestSequence: 6,
+				turns: [
+					{
+						id: turnId, state: parentState, requestedAt: at(0), startedAt: at(0),
+						...(parentState === "completed" ? { completedAt: at(9) } : {}),
+					},
+					{
+						id: childTurn, state: childState, requestedAt: at(3), startedAt: at(3),
+						...(childState === "completed" ? { completedAt: at(8) } : {}),
+					},
+				],
+				items: [
+					text("prompt", 1, "user", "Fix the build with a subagent"),
+					spawn,
+					text("started", 3, "assistant", "Started one agent."),
+					ownTurn(child("c1", 4, "call-spawn", "go build ./..."), childState === "running" ? "running" : "completed"),
+					{ ...text("later", 5, "assistant", "Still checking the docs."), createdAt: at(6) },
+					...(childState === "completed" ? [ownTurn(handback("hb", 6, "call-spawn", "Build fixed."))] : []),
+				],
+			});
+			const { rerender } = render(<ChatWorkspace snapshot={beside("running", "running")} />);
+			// Still running: nothing of the parent folds into Worked for.
+			expect(screen.queryAllByText(/Worked for/)).toHaveLength(0);
+			expect(screen.getByText("Still checking the docs.")).toBeInTheDocument();
+
+			rerender(<ChatWorkspace snapshot={beside("completed", "completed")} />);
+			// Settled: one Worked for for the whole turn, not one more per child.
+			expect(screen.queryAllByText(/Worked for/)).toHaveLength(1);
+		});
+
 		it("counts the files the child changed on the turn that launched it", async () => {
 			// Codex tracks each thread's diff on its own turn, and that turn is left out of
 			// the timeline, so its edits are counted where the launch is.
