@@ -33,7 +33,7 @@ import {
 	useGitHubAuthRequirement,
 	useSystemRequirementsGate,
 } from "../../hooks/useSystemRequirementsGate";
-import { useCloudProjectsQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import type { AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
@@ -172,10 +172,11 @@ function storeStep(step: Step | null) {
 export function FirstRunOnboarding() {
 	const { daemonStatus } = useShell();
 	const workspaceQuery = useWorkspaceQuery();
-	// The workspace query reports only the local list as loaded. Cloud projects
-	// count as projects too, so wait for them while they load; a signed-out
+	// The workspace query reports only the local list as loaded. Cloud projects,
+	// own and shared, count as projects too, so wait for them while they load; a signed-out
 	// (disabled) or failed cloud query does not hold onboarding back.
 	const cloudProjects = useCloudProjectsQuery();
+	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
@@ -189,7 +190,8 @@ export function FirstRunOnboarding() {
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
 		workspaceQuery.isSuccess &&
-		!cloudProjects.isLoading;
+		!cloudProjects.isLoading &&
+		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
 		let mounted = true;
