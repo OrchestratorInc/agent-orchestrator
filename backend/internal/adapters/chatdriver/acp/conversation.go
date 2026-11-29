@@ -109,6 +109,12 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// storedSubagents reads the subagents the agent records only in its own
+	// store, for storedLaunch; stored follows them, once a turn launches one.
+	// See stored_subagents.go.
+	storedSubagents *StoredSubagents
+	storedLaunch    LaunchConfig
+	stored          *storedFollower
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.

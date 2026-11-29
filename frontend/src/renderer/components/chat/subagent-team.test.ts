@@ -255,6 +255,28 @@ describe("readSubagent", () => {
 		expect(readSubagent(launch("a", { status: "cancelled" }), [], true).state).toBe("stopped");
 	});
 
+	// Hermes's driver files a delegated child's work itself: its launch completes at once
+	// with the dispatch, and says it is background in the detail.
+	function hermesLaunch(id: string): ConversationActivity {
+		const base = launch(id, {
+			output: JSON.stringify([{ text: '{"status": "dispatched", "subagent_ids": ["sa-0-a"]}', type: "text" }]),
+		});
+		return { ...base, activityKind: "mcp_tool", detail: { ...base.detail, providerToolName: "Task", nestedAgent: undefined, background: true } };
+	}
+
+	it("keeps a dispatched child working until it reports, and done after", () => {
+		expect(readSubagent(hermesLaunch("a"), [], true).state).toBe("working");
+		const agent = readSubagent(hermesLaunch("a"), [step("a1", "tool-a"), handback("h", "tool-a", "Only README.md.")], false);
+		expect(agent.state).toBe("done");
+		expect(agent.report).toBe("Only README.md.");
+	});
+
+	it("never presents the dispatch as a report", () => {
+		const agent = readSubagent(hermesLaunch("a"), [step("a1", "tool-a")], false);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
 	it("takes only its own hand-back when a child started a child of its own", () => {
 		const outer = launch("outer");
 		const inner = { ...launch("inner"), detail: { ...launch("inner").detail, parentProviderItemId: "tool-outer" } };
