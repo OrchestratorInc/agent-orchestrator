@@ -437,6 +437,17 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		}
 		setCommenting(true);
 	}, [openDraft, selectedMark]);
+	// The selection's Comment button: on an element, a comment pinned to it; on
+	// a whole frame, a comment over all of it, so the agent knows which frame.
+	const commentOnSelection = useCallback(() => {
+		if (selectedMark) {
+			startComment();
+			return;
+		}
+		const frame = framesRef.current.find((item) => item.id === selectedRef.current);
+		if (!frame) return;
+		setDraft({ frameId: frame.id, x: 0, y: 0, width: frame.width, height: frame.height, element: null });
+	}, [selectedMark, startComment]);
 
 	const postDraft = useCallback(async (text: string): Promise<boolean> => {
 		const current = draft;
@@ -786,12 +797,16 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								onSelect={setSelectedId}
 								onZoomTo={zoomToFrame}
 								selected={selectedId === frame.id}
+								titleRoom={selectedId === frame.id && !selectedMark && !draft}
 								sessionId={sessionId}
 								themeFragment={themeFragment}
 							/>
 						))}
 						{hoverShown ? <ElementOutline frame={frameById.get(hoverShown.frameId)} mark={hoverShown} /> : null}
-						{selectedMark ? <ElementOutline frame={frameById.get(selectedMark.frameId)} mark={selectedMark} selected /> : null}
+						{selectedMark ? (
+						<ElementOutline frame={frameById.get(selectedMark.frameId)} mark={selectedMark} onComment={draft ? undefined : commentOnSelection} selected />
+					) : null}
+					{!draft && !selectedMark && selectedId ? <FrameSelectionBar frame={frameById.get(selectedId)} onComment={commentOnSelection} /> : null}
 						{draft?.element ? <ElementOutline frame={draftFrame} mark={{ frameId: draft.frameId, element: draft.element }} selected /> : null}
 						{sketch && sketchFrame ? <AreaOutline frame={sketchFrame} rect={sketchRect(sketch)} /> : null}
 						{draft && draftFrame && draft.width && draft.height ? (
@@ -954,10 +969,13 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	onZoomTo,
 	onComment,
 	onKeep,
+	titleRoom,
 }: {
 	sessionId: string;
 	frame: CanvasFrame;
 	selected: boolean;
+	/** The frame's Comment chip shares the title's line, so the title stops short of it. */
+	titleRoom: boolean;
 	live: boolean;
 	snapshot: CanvasSnapshot | undefined;
 	themeFragment: string;
@@ -998,7 +1016,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 						)}
 						data-canvas-overlay=""
 						data-canvas-title=""
-						style={{ ...counterScale, maxWidth: "calc(var(--frame-w) * var(--canvas-zoom))" }}
+						style={{ ...counterScale, maxWidth: titleRoom ? "calc(var(--frame-w) * var(--canvas-zoom) - 104px)" : "calc(var(--frame-w) * var(--canvas-zoom))" }}
 					>
 						{frame.title}
 					</div>
@@ -1057,8 +1075,47 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	);
 });
 
+/** The selection's Comment action, a chip like its size and tag labels. */
+function CommentChip({ onComment }: { onComment: () => void }) {
+	const { t } = useTranslation();
+	return (
+		<button
+			className="pointer-events-auto flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground) outline-none hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring"
+			data-canvas-chrome=""
+			onClick={onComment}
+			onDoubleClick={(event) => event.stopPropagation()}
+			type="button"
+		>
+			<MessageSquarePlus aria-hidden="true" className="size-3" />
+			{t("canvas.addComment")}
+		</button>
+	);
+}
+
+/** A selected frame's Comment chip, on its title's line at the right. */
+function FrameSelectionBar({ frame, onComment }: { frame: CanvasFrame | undefined; onComment: () => void }) {
+	if (!frame) return null;
+	return (
+		<div className="absolute" data-canvas-overlay="" style={{ left: frame.x + frame.width, top: frame.y }}>
+			<div className="absolute bottom-0 right-0 origin-bottom-right pb-1" style={counterScale}>
+				<CommentChip onComment={onComment} />
+			</div>
+		</div>
+	);
+}
+
 /** The blue box around an element picked inside a frame, drawn on the board. */
-function ElementOutline({ frame, mark, selected = false }: { frame: CanvasFrame | undefined; mark: ElementMark; selected?: boolean }) {
+function ElementOutline({
+	frame,
+	mark,
+	selected = false,
+	onComment,
+}: {
+	frame: CanvasFrame | undefined;
+	mark: ElementMark;
+	selected?: boolean;
+	onComment?: () => void;
+}) {
 	if (!frame) return null;
 	// The page may report a box that runs past its frame; the frame clips it.
 	const left = Math.max(0, mark.element.rect.x);
@@ -1068,7 +1125,6 @@ function ElementOutline({ frame, mark, selected = false }: { frame: CanvasFrame 
 	if (right <= left || bottom <= top) return null;
 	return (
 		<div
-			aria-hidden="true"
 			className="pointer-events-none absolute"
 			data-canvas-overlay=""
 			style={{
@@ -1081,10 +1137,11 @@ function ElementOutline({ frame, mark, selected = false }: { frame: CanvasFrame 
 			}}
 		>
 			{selected ? (
-				<div className="absolute bottom-full left-0 origin-bottom-left pb-1" style={counterScale}>
-					<span className="block whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground)">
+				<div className="absolute bottom-full left-0 flex origin-bottom-left items-center gap-1 pb-1" style={counterScale}>
+					<span aria-hidden="true" className="block whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground)">
 						{mark.element.tag}
 					</span>
+					{onComment ? <CommentChip onComment={onComment} /> : null}
 				</div>
 			) : null}
 		</div>
