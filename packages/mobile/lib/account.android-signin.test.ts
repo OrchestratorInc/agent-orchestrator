@@ -1,0 +1,195 @@
+import { beforeEach, expect, it, vi } from "vitest";
+
+// Signing in on Android happens in a Custom Tab, outside the app: to read an
+// email code the person leaves for their mail app and comes back however they
+// like. The sign-in must survive that, survive a Custom Tab left open from an
+// earlier try, and survive Android reclaiming the app before the browser
+// returns to it.
+
+const secure = vi.hoisted(() => new Map<string, string>());
+const platform = vi.hoisted(() => ({ OS: "android" }));
+const browser = vi.hoisted(() => ({ openAuthSessionAsync: vi.fn(), openBrowserAsync: vi.fn(), dismissBrowser: vi.fn() }));
+
+vi.mock("react-native", () => ({ Platform: platform, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
+vi.mock("expo-crypto", () => {
+	let n = 0;
+	return {
+		// A fresh value per call, as the real one: each attempt has its own state and verifier.
+		getRandomBytes: () => new Uint8Array(32).fill(++n % 255),
+		digestStringAsync: async (_algorithm: string, input: string) => `digest-${input.slice(0, 6)}=`,
+		CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+		CryptoEncoding: { BASE64: "base64" },
+	};
+});
+vi.mock("expo-web-browser", () => browser);
+vi.mock("expo-secure-store", () => ({
+	getItemAsync: vi.fn(async (key: string) => secure.get(key) ?? null),
+	setItemAsync: vi.fn(async (key: string, value: string) => void secure.set(key, value)),
+	deleteItemAsync: vi.fn(async (key: string) => void secure.delete(key)),
+}));
+vi.mock("./telemetry/uiUsageRegistry", () => ({ reportOpenedBy: vi.fn(), sessionTargetInPath: () => undefined }));
+
+const PERSON = { id: "user_1", email: "person@example.com", name: "Ada Lovelace" };
+const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+/** WorkOS: every code exchanges for the person; records what was sent. */
+const exchanges: { code: string; code_verifier: string }[] = [];
+function workos() {
+	return vi.fn(async (_url: string, init: RequestInit) => {
+		const body = JSON.parse(init.body as string) as { code: string; code_verifier: string };
+		exchanges.push({ code: body.code, code_verifier: body.code_verifier });
+		return { ok: true, json: async () => ({ user: { id: "user_1", email: "person@example.com", first_name: "Ada", last_name: "Lovelace" }, access_token: "access", refresh_token: `refresh-${body.code}` }) };
+	});
+}
+
+/** The authorize URLs the app opened, newest last, whichever browser API it used. */
+function opened(): URL[] {
+	return [...browser.openBrowserAsync.mock.calls, ...browser.openAuthSessionAsync.mock.calls].map(([url]) => new URL(url as string));
+}
+const callback = (state: string, code = "c1") => `ao-app://callback?code=${code}&state=${state}`;
+
+async function load() {
+	const account = await import("./account");
+	const { redirectSystemPath } = await import("./auth-callback-intent");
+	return { account, redirectSystemPath };
+}
+
+function track<T>(promise: Promise<T>) {
+	const outcome: { state: "pending" | "resolved" | "rejected"; value?: T; error?: unknown } = { state: "pending" };
+	void promise.then((value) => Object.assign(outcome, { state: "resolved", value }), (error) => Object.assign(outcome, { state: "rejected", error }));
+	return outcome;
+}
+
+beforeEach(() => {
+	vi.resetModules();
+	secure.clear();
+	exchanges.length = 0;
+	platform.OS = "android";
+	vi.stubGlobal("fetch", workos());
+	// What expo-web-browser's Android polyfill reports when the person comes back
+	// to the app some other way than the sign-in redirect (the launcher, Recents).
+	browser.openAuthSessionAsync.mockReset().mockResolvedValue({ type: "dismiss" });
+	browser.openBrowserAsync.mockReset().mockResolvedValue({ type: "opened" });
+	browser.dismissBrowser.mockReset();
+});
+
+it("keeps the sign-in going when the person comes back through the launcher, and finishes it from the callback", async () => {
+	const { account, redirectSystemPath } = await load();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	expect(signingIn.state).toBe("pending");
+	expect(account.getAccountState().kind).toBe("signing-in");
+	const state = opened().at(-1)!.searchParams.get("state")!;
+
+	expect(redirectSystemPath({ path: callback(state), initial: false })).toBeNull();
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: PERSON });
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+	expect(exchanges).toHaveLength(1);
+});
+
+it("finishes from the callback of an earlier try whose Custom Tab was left open", async () => {
+	const { account, redirectSystemPath } = await load();
+	const first = track(account.signInToAccount());
+	await flush();
+	const firstState = opened().at(-1)!.searchParams.get("state")!;
+	// The person tries again; Chrome brings back the first try's tab, whose
+	// page returns with the first try's state.
+	browser.openAuthSessionAsync.mockResolvedValueOnce({ type: "success", url: callback(firstState) });
+	const second = track(account.signInToAccount());
+	await flush();
+	redirectSystemPath({ path: callback(firstState), initial: false });
+	await flush();
+	expect(second).toMatchObject({ state: "resolved", value: PERSON });
+	expect(first.state).not.toBe("rejected");
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+	expect(exchanges).toHaveLength(1);
+});
+
+it("finishes the sign-in when the callback cold-starts the app", async () => {
+	{
+		const { account } = await load();
+		void account.signInToAccount();
+		await flush();
+	}
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	// Android reclaimed the app while the browser was open: a new runtime.
+	vi.resetModules();
+	const { account, redirectSystemPath } = await load();
+	expect(redirectSystemPath({ path: callback(state), initial: true })).toBe("/");
+	await flush();
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+	expect(JSON.parse(secure.get("ao.account.session") ?? "{}")).toMatchObject({ id: "user_1", refreshToken: "refresh-c1" });
+	expect(exchanges).toHaveLength(1);
+});
+
+it("ignores the same callback arriving twice", async () => {
+	const { account, redirectSystemPath } = await load();
+	void account.signInToAccount();
+	await flush();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	expect(exchanges).toHaveLength(1);
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+});
+
+// A callback no try of this phone's knows (expired, or from a sign-in long
+// gone) cannot be finished: it says so, with the way to try again.
+it("says a sign-in that can't be finished failed, and tries afresh", async () => {
+	const { account, redirectSystemPath } = await load();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	redirectSystemPath({ path: callback("not-ours"), initial: false });
+	await flush();
+	expect(signingIn.state).toBe("rejected");
+	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed", message: expect.stringMatching(/try again/i) });
+	expect(exchanges).toHaveLength(0);
+
+	const retry = track(account.signInToAccount());
+	await flush();
+	expect(account.getAccountState().kind).toBe("signing-in");
+	redirectSystemPath({ path: callback(opened().at(-1)!.searchParams.get("state")!, "c2"), initial: false });
+	await flush();
+	expect(retry).toMatchObject({ state: "resolved", value: PERSON });
+});
+
+it("lets the person cancel a sign-in left in the browser", async () => {
+	const { account, redirectSystemPath } = await load();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	await account.cancelSignIn();
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: null });
+	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
+	// The browser finishing afterwards changes nothing.
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	expect(exchanges).toHaveLength(0);
+	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
+});
+
+// iOS's auth session hands the callback straight back and never leaves the app.
+it("signs in on iOS through the auth session, as before", async () => {
+	platform.OS = "ios";
+	browser.openAuthSessionAsync.mockImplementation(async (url: string, redirect: string) => ({ type: "success", url: `${redirect}?code=c1&state=${new URL(url).searchParams.get("state")}` }));
+	const { account } = await load();
+	await expect(account.signInToAccount()).resolves.toEqual(PERSON);
+	expect(browser.openBrowserAsync).not.toHaveBeenCalled();
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+});
+
+it("leaves nothing pending when the iOS auth session is cancelled", async () => {
+	platform.OS = "ios";
+	browser.openAuthSessionAsync.mockResolvedValue({ type: "cancel" });
+	const { account, redirectSystemPath } = await load();
+	await expect(account.signInToAccount()).resolves.toBeNull();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	expect(exchanges).toHaveLength(0);
+	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
+});
