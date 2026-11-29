@@ -148,7 +148,10 @@ export function readSubagent(
 	);
 	const steps = allSteps.filter((step) => step !== handback);
 	const result = launchResultText(launch);
-	const background = ASYNC_RESULT.test(result);
+	// A background launch settles as soon as the child starts. A driver that files
+	// the child's work itself says so in the detail (Grok); Claude says it in the
+	// result note.
+	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
 	const base = {
@@ -164,6 +167,13 @@ export function readSubagent(
 		return { ...base, state: "failed", error: firstParagraph(result), endedAt: lastStepAt };
 	}
 	if (launch.status === "cancelled") return { ...base, state: "stopped", endedAt: lastStepAt };
+	if (handback?.status === "failed") {
+		const report = stringOf(launchInput(handback).message);
+		return { ...base, state: "failed", error: report && firstParagraph(report), report, endedAt: timeOf(handback.createdAt) };
+	}
+	if (handback?.status === "cancelled") {
+		return { ...base, state: "stopped", report: stringOf(launchInput(handback).message), endedAt: timeOf(handback.createdAt) };
+	}
 	if (handback && handback.status === "completed") {
 		return {
 			...base,

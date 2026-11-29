@@ -1,0 +1,441 @@
+package acp
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// Subagents an agent announces over ACP, filed in the shape AO's chat already
+// reads for Claude's.
+//
+// Grok's `grok agent stdio` (as of 1.0.92) announces each child on the
+// parent's session, on its own notification method (_x.ai/session_notification):
+//
+//   - `subagent_spawned` names the child's session (child_session_id), its run
+//     (attempt_id), the subagent id and its description, but not the tool call
+//     that launched it;
+//   - `subagent_finished` says how that run ended (status) and what the child
+//     reported (output).
+//
+// The child's own work streams as ordinary session/update frames under the
+// child's session id. A background launch, Grok's default, completes as soon as
+// the child starts, and the parent's prompt returns before the child works.
+//
+// This file files the child's tool calls and messages under its launch, as
+// steps with detail.parentProviderItemId, and each run's end as a
+// SubagentHandback step carrying the report. Everything files on the turn the
+// child was announced in, whether or not that turn has ended, so a background
+// child's work lands with the turn that launched it. The launch is matched to
+// the announcement by claimAnnouncedLaunchLocked.
+
+// AnnouncedSubagents is a binding's knowledge of subagents its agent announces
+// over ACP. Launch is required.
+type AnnouncedSubagents struct {
+	// Launch reports whether a tool call starts a subagent, and how it shows.
+	Launch func(AnnouncedCall) (AnnouncedLaunch, bool)
+	// Notifications are the agent's notification methods that carry the
+	// announcements.
+	Notifications []string
+}
+
+// AnnouncedCall is what a binding reads of a tool call to tell a launch.
+type AnnouncedCall struct {
+	Title     string
+	RawInput  any
+	RawOutput any
+	// Meta is the tool call's _meta, merged across its updates.
+	Meta map[string]any
+}
+
+// AnnouncedLaunch is how a launch shows: the tool name the renderer lists as a
+// launch, a short title, the task, and the agent type (empty for the default).
+// Foreground is set for a launch that completes only when its child does; any
+// other completes when the child starts and is marked background.
+type AnnouncedLaunch struct {
+	ToolName, Title, Prompt, AgentType string
+	Foreground                         bool
+}
+
+// announcedChild is one announced child session, guarded by conversation.mu.
+type announcedChild struct {
+	// launch is the launching tool call's id on the conversation's session.
+	launch string
+	// turn is the turn the child was announced in, where its work files; empty
+	// for one announced outside a turn (a history replay), whose work is
+	// dropped.
+	turn string
+	// run names the child's current run: the agent's attempt id, else the
+	// child's session.
+	run string
+	// tools are the child's open tool calls.
+	tools map[string]*toolState
+	// message names the child's current message for an agent that sends no
+	// message ids, and messages counts them; said is its text so far.
+	message  string
+	messages int
+	said     string
+}
+
+// announcedLaunch is one launch seen on the conversation's session, guarded
+// by conversation.mu.
+type announcedLaunch struct {
+	id, turn string
+	claimed  bool
+}
+
+const (
+	announcedSpawned  = "subagent_spawned"
+	announcedFinished = "subagent_finished"
+	// maxAnnouncedChildren and maxAnnouncedLaunches cap what one conversation
+	// keeps.
+	maxAnnouncedChildren = 256
+	maxAnnouncedLaunches = 256
+
+	// announcedHandbackTool and announcedResponseSummary are the names the chat
+	// reads as a child's report and as what it said.
+	announcedHandbackTool    = "SubagentHandback"
+	announcedResponseSummary = "Subagent response"
+)
+
+func (c *conversation) announcedSubagentMethod(method string) bool {
+	return c.announcedSubagents != nil && slices.Contains(c.announcedSubagents.Notifications, method)
+}
+
+func announcedCallView(tool *toolState) AnnouncedCall {
+	return AnnouncedCall{Title: tool.title, RawInput: tool.rawInput, RawOutput: tool.rawOutput, Meta: tool.meta}
+}
+
+func (c *conversation) announcedLaunchOf(tool *toolState) (AnnouncedLaunch, bool) {
+	if c.announcedSubagents == nil {
+		return AnnouncedLaunch{}, false
+	}
+	return c.announcedSubagents.Launch(announcedCallView(tool))
+}
+
+// decorateAnnouncedLaunch marks a launch in its activity detail: the
+// renderer's launch name, the child's task as input, its type, and background
+// for a launch that completes when the child starts.
+func (c *conversation) decorateAnnouncedLaunch(tool *toolState, detail map[string]any) {
+	launch, ok := c.announcedLaunchOf(tool)
+	if !ok {
+		return
+	}
+	detail["providerToolName"] = launch.ToolName
+	if !launch.Foreground {
+		detail["background"] = true
+	}
+	input := map[string]any{"prompt": launch.Prompt}
+	if launch.Title != "" {
+		input["description"] = launch.Title
+	}
+	detail["input"] = cappedPayload(input)
+	if launch.AgentType != "" {
+		detail["subagentType"] = launch.AgentType
+	}
+}
+
+// noteAnnouncedLaunch keeps a launch, in the order the agent made them, for
+// the announcement that will follow it.
+func (c *conversation) noteAnnouncedLaunch(tool *toolState) {
+	if _, ok := c.announcedLaunchOf(tool); !ok {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, seen := range c.announcedLaunches {
+		if seen.id == tool.id {
+			return
+		}
+	}
+	if len(c.announcedLaunches) >= maxAnnouncedLaunches {
+		c.announcedLaunches = slices.Delete(c.announcedLaunches, 0, 1)
+	}
+	c.announcedLaunches = append(c.announcedLaunches, &announcedLaunch{id: tool.id, turn: c.activeTurn})
+}
+
+// announcedSubagentNotification handles an announcement. It reports whether
+// the frame was one; one for a session this conversation does not hold is
+// dropped.
+func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
+	var notification struct {
+		SessionID string `json:"sessionId"`
+		Update    struct {
+			Type        string `json:"sessionUpdate"`
+			Child       string `json:"child_session_id"`
+			Attempt     string `json:"attempt_id"`
+			SubagentID  string `json:"subagent_id"`
+			Description string `json:"description"`
+			Status      string `json:"status"`
+			Output      string `json:"output"`
+		} `json:"update"`
+	}
+	if json.Unmarshal(raw, &notification) != nil {
+		return false
+	}
+	update := notification.Update
+	if update.Type != announcedSpawned && update.Type != announcedFinished {
+		return false
+	}
+	if update.Child == "" {
+		return true
+	}
+	c.mu.Lock()
+	parentChild := c.announced[notification.SessionID]
+	if notification.SessionID != c.sessionID && parentChild == nil {
+		c.mu.Unlock()
+		return true
+	}
+	if update.Type == announcedSpawned {
+		c.registerAnnouncedChildLocked(update.Child, parentChild, update.SubagentID, update.Description, update.Attempt)
+		c.mu.Unlock()
+		return true
+	}
+	child := c.announced[update.Child]
+	if child == nil || update.Status == "" {
+		c.mu.Unlock()
+		return true
+	}
+	status := announcedEndStatus(update.Status)
+	report := strings.TrimSpace(update.Output)
+	if report == "" {
+		report = strings.TrimSpace(child.said)
+	}
+	if status != domain.ActivityStatusCompleted && report == "" {
+		report = "The subagent " + update.Status + "."
+	}
+	event := c.announcedHandback(child.turn, child.launch, update.Child, child.run, status, report)
+	child.tools, child.message, child.said = nil, "", ""
+	turn := child.turn
+	c.mu.Unlock()
+	if turn != "" {
+		c.emit(event)
+	}
+	return true
+}
+
+// registerAnnouncedChildLocked follows a child by the launch that started it.
+// The caller holds mu.
+func (c *conversation) registerAnnouncedChildLocked(childID string, parentChild *announcedChild, subagentID, description, attempt string) {
+	var launch, turn string
+	if parentChild != nil {
+		// A grandchild files under the launch of the child that started it, where
+		// the chat shows a nested child anyway.
+		launch, turn = parentChild.launch, parentChild.turn
+	} else {
+		launch, turn = c.claimAnnouncedLaunchLocked(subagentID, description), c.activeTurn
+	}
+	if launch == "" {
+		return
+	}
+	run := cmp.Or(attempt, childID)
+	if child := c.announced[childID]; child != nil {
+		// Resumed: its next run reports under its new launch.
+		child.launch, child.turn, child.run = launch, turn, run
+		child.tools, child.message, child.said = nil, "", ""
+		return
+	}
+	if len(c.announced) >= maxAnnouncedChildren {
+		return
+	}
+	if c.announced == nil {
+		c.announced = map[string]*announcedChild{}
+	}
+	c.announced[childID] = &announcedChild{launch: launch, turn: turn, run: run}
+}
+
+// claimAnnouncedLaunchLocked picks the launch an announcement belongs to and
+// returns its tool call id, or "" when none fits: the launch whose result names
+// the subagent (a background launch has said so by then), else the turn's
+// oldest unclaimed launch with the child's description, else its oldest
+// unclaimed launch. The caller holds mu.
+func (c *conversation) claimAnnouncedLaunchLocked(subagentID, description string) string {
+	pick := func(fits func(*announcedLaunch, *toolState) bool) string {
+		for _, launch := range c.announcedLaunches {
+			if !launch.claimed && fits(launch, c.tools[launch.id]) {
+				launch.claimed = true
+				return launch.id
+			}
+		}
+		return ""
+	}
+	if subagentID != "" {
+		if id := pick(func(_ *announcedLaunch, tool *toolState) bool {
+			return tool != nil && launchResultNames(tool, subagentID)
+		}); id != "" {
+			return id
+		}
+	}
+	thisTurn := func(launch *announcedLaunch) bool { return launch.turn != "" && launch.turn == c.activeTurn }
+	if description = strings.TrimSpace(description); description != "" {
+		if id := pick(func(launch *announcedLaunch, tool *toolState) bool {
+			if !thisTurn(launch) || tool == nil {
+				return false
+			}
+			shown, _ := c.announcedLaunchOf(tool)
+			return shown.Title == description
+		}); id != "" {
+			return id
+		}
+	}
+	return pick(func(launch *announcedLaunch, _ *toolState) bool { return thisTurn(launch) })
+}
+
+// launchResultNames reports whether a launch's result names the subagent.
+func launchResultNames(tool *toolState, subagentID string) bool {
+	for _, part := range []any{tool.rawOutput, tool.content} {
+		if part == nil {
+			continue
+		}
+		if encoded, err := json.Marshal(part); err == nil && strings.Contains(string(encoded), subagentID) {
+			return true
+		}
+	}
+	return false
+}
+
+// announcedEndStatus maps how a run ended onto its hand-back. A finish always
+// ends the run, so a way it does not know is a failure.
+func announcedEndStatus(status string) domain.ActivityStatus {
+	switch status {
+	case "completed":
+		return domain.ActivityStatusCompleted
+	case "cancelled", "canceled", "killed", "interrupted":
+		return domain.ActivityStatusCancelled
+	}
+	return domain.ActivityStatusFailed
+}
+
+// routeAnnouncedChild files a frame from an announced child's session under
+// its launch, and reports whether it was one. Only the child's tool calls and
+// messages show; its prompt, reasoning and the rest stay out of the parent's
+// timeline.
+func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bool {
+	session := string(params.SessionId)
+	c.mu.Lock()
+	child := c.announced[session]
+	if child == nil {
+		c.mu.Unlock()
+		return false
+	}
+	launch := c.providerItemID(child.launch)
+	var event *ports.ChatEvent
+	update := params.Update
+	switch {
+	case update.ToolCall != nil, update.ToolCallUpdate != nil:
+		// A tool call ends what the child was saying; its next text is a new
+		// message.
+		child.message = ""
+		var tool *toolState
+		if update.ToolCall != nil {
+			tool = newToolStateFromCall(update.ToolCall)
+		} else {
+			id := string(update.ToolCallUpdate.ToolCallId)
+			tool = child.tools[id]
+			if tool == nil {
+				tool = &toolState{id: id}
+			}
+			applyToolUpdate(tool, update.ToolCallUpdate)
+		}
+		terminal := toolTerminal(tool.status)
+		if terminal {
+			delete(child.tools, tool.id)
+		} else {
+			if child.tools == nil {
+				child.tools = map[string]*toolState{}
+			}
+			child.tools[tool.id] = tool
+		}
+		snapshot := *tool
+		toolEvent := c.toolEvent(child.turn, &snapshot, terminal)
+		toolEvent.ProviderItemID = c.providerItemID("subagent-tool:" + lengthPrefixedTuple(session, tool.id))
+		toolEvent.Detail = withParentItem(toolEvent.Detail, launch)
+		event = &toolEvent
+	case update.AgentMessageChunk != nil:
+		chunk := update.AgentMessageChunk
+		id := ""
+		if chunk.MessageId != nil {
+			id = *chunk.MessageId
+		}
+		if id == "" {
+			// No id from the agent: the message runs until the child's next tool
+			// call.
+			id = child.message
+			if id == "" {
+				child.messages++
+				id = fmt.Sprintf("message-%d", child.messages)
+			}
+		}
+		if id != child.message {
+			child.said = ""
+		}
+		child.message = id
+		child.said += contentText(chunk.Content)
+		if strings.TrimSpace(child.said) != "" {
+			detail, _ := json.Marshal(map[string]any{"parentProviderItemId": launch, "nestedAgent": true})
+			event = &ports.ChatEvent{
+				Kind: ports.ChatEventActivityCompleted, ProviderTurnID: child.turn,
+				ProviderItemID: c.providerItemID("subagent-message:" + lengthPrefixedTuple(session, child.run, id)),
+				ActivityKind:   domain.ActivityKindMCPTool, ActivityStatus: domain.ActivityStatusCompleted,
+				Summary: announcedResponseSummary, Detail: detail, Text: strings.TrimSpace(child.said),
+			}
+		}
+	}
+	turn := child.turn
+	c.mu.Unlock()
+	if event != nil && turn != "" {
+		c.emit(*event)
+	}
+	return true
+}
+
+// announcedHandback is a child's report on one run, to the launch that started
+// it. Each run reports under its own item. The caller holds mu.
+func (c *conversation) announcedHandback(turn, launch, child, run string, status domain.ActivityStatus, report string) ports.ChatEvent {
+	detail := map[string]any{
+		"parentProviderItemId": c.providerItemID(launch),
+		"providerToolName":     announcedHandbackTool,
+	}
+	if report != "" {
+		detail["input"] = map[string]any{"message": report}
+	}
+	encoded, _ := json.Marshal(detail)
+	return ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turn,
+		ProviderItemID: c.providerItemID("subagent-handback:" + lengthPrefixedTuple(child, run)),
+		ActivityKind:   domain.ActivityKindMCPTool, ActivityStatus: status,
+		Summary: announcedHandbackTool, Detail: encoded,
+	}
+}
+
+// withParentItem files a step's detail under the launch whose item id is
+// parent.
+func withParentItem(raw json.RawMessage, parent string) json.RawMessage {
+	detail := map[string]any{}
+	if len(raw) > 0 && json.Unmarshal(raw, &detail) != nil {
+		return raw
+	}
+	detail["parentProviderItemId"] = parent
+	encoded, err := json.Marshal(detail)
+	if err != nil {
+		return raw
+	}
+	return encoded
+}
+
+func newToolStateFromCall(call *acpsdk.SessionUpdateToolCall) *toolState {
+	return &toolState{
+		id: string(call.ToolCallId), title: call.Title,
+		kind: call.Kind, status: call.Status,
+		locations: call.Locations, content: call.Content,
+		rawInput: call.RawInput, rawOutput: call.RawOutput,
+		meta: cloneMeta(call.Meta),
+	}
+}

@@ -255,6 +255,41 @@ describe("readSubagent", () => {
 		expect(readSubagent(launch("a", { status: "cancelled" }), [], true).state).toBe("stopped");
 	});
 
+	// Grok's driver files the child's work itself: its background launch completes at
+	// once, with a plain note, and says it is background in the detail.
+	function grokLaunch(id: string): ConversationActivity {
+		const base = launch(id, {
+			output: JSON.stringify([{ text: "Subagent started in background.\nsubagent_id: s1", type: "text" }]),
+		});
+		return {
+			...base,
+			activityKind: "mcp_tool",
+			detail: { ...base.detail, providerToolName: "Task", nestedAgent: undefined, background: true },
+		};
+	}
+
+	it("keeps a background launch working until its child reports, and done after", () => {
+		expect(readSubagent(grokLaunch("a"), [], true).state).toBe("working");
+		const agent = readSubagent(grokLaunch("a"), [step("a1", "tool-a"), handback("h", "tool-a", "Only README.md.")], false);
+		expect(agent.state).toBe("done");
+		expect(agent.report).toBe("Only README.md.");
+	});
+
+	it("says unknown, not done, when a background launch's child never reported", () => {
+		const agent = readSubagent(grokLaunch("a"), [step("a1", "tool-a")], false);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
+	it("reads a failed or cancelled hand-back as failed or stopped", () => {
+		const failed = { ...handback("h", "tool-a", "The subagent failed.\n\nDetails."), status: "failed" as const };
+		const agent = readSubagent(grokLaunch("a"), [failed], false);
+		expect(agent.state).toBe("failed");
+		expect(agent.error).toBe("The subagent failed.");
+		const cancelled = { ...handback("h", "tool-a", "The subagent cancelled."), status: "cancelled" as const };
+		expect(readSubagent(grokLaunch("a"), [cancelled], false).state).toBe("stopped");
+	});
+
 	it("takes only its own hand-back when a child started a child of its own", () => {
 		const outer = launch("outer");
 		const inner = { ...launch("inner"), detail: { ...launch("inner").detail, parentProviderItemId: "tool-outer" } };

@@ -109,6 +109,13 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// announcedSubagents files subagents the agent announces over ACP;
+	// announced holds the children it announced, by session, and
+	// announcedLaunches the launches seen, oldest first. Guarded by mu. See
+	// announced_subagents.go.
+	announcedSubagents *AnnouncedSubagents
+	announced          map[string]*announcedChild
+	announcedLaunches  []*announcedLaunch
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
