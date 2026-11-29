@@ -118,6 +118,31 @@ describe.each([
 		expect(screen.queryByTestId("pr-merge-maintainer-open")).toBeNull();
 	});
 
+	// The control plane sends via "github" both when AO's GitHub App isn't
+	// installed and when the session's owner hasn't connected GitHub, and
+	// doesn't say which, so the tooltip names both.
+	it("explains Merge on GitHub in words true whether the App is missing or the owner hasn't connected GitHub", () => {
+		renderCard({ ...ready, mergeAccess: { permission: "write", via: "github" } });
+		const title = screen.getByRole("link", { name: "Merge PR #7 on GitHub" }).getAttribute("title");
+		expect(title).toBe("AO can't merge on upstream/repo (its GitHub App isn't installed there, or the session's owner hasn't connected GitHub), so merge this PR on GitHub.");
+	});
+
+	it("says a ready PR only a maintainer can merge is ready for a maintainer, not ready to merge", () => {
+		renderCard({ ...ready, mergeAccess: { permission: "read", via: "none" } });
+		expect(screen.queryByText("Ready to merge")).toBeNull();
+		expect(screen.getByText("Ready for a maintainer")).toBeTruthy();
+		expect(screen.getByTestId("pr-merge-maintainer").textContent).toBe("Waiting for a maintainer to merge");
+	});
+
+	it("keeps Ready to merge when the person can merge, in AO or on GitHub", () => {
+		const { unmount } = renderCard({ ...ready, mergeAccess: { permission: "write", via: "ao" } });
+		expect(screen.getByText("Ready to merge")).toBeTruthy();
+		unmount();
+		renderCard({ ...ready, mergeAccess: { permission: "write", via: "github" } });
+		expect(screen.getByText("Ready to merge")).toBeTruthy();
+		expect(screen.queryByText("Ready for a maintainer")).toBeNull();
+	});
+
 	it("sends an unknown permission to GitHub when AO can't merge there", () => {
 		renderCard({ ...ready, mergeAccess: { permission: "unknown", via: "github" } });
 		expect(screen.queryByRole("button", { name: "Merge PR #7" })).toBeNull();

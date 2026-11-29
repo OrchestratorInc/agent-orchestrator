@@ -1281,6 +1281,25 @@ describe("prMergeRoute", () => {
 	});
 });
 
+describe("a ready PR only a maintainer can merge", () => {
+	it("is ready for a maintainer, not ready to merge, on the card", () => {
+		const presentation = prCardPresentation(summary({ mergeAccess: { permission: "read", via: "none" } }));
+		expect(presentation.primary.label).toBe("Ready for a maintainer");
+		expect(presentation.primary.tone).toBe("neutral");
+	});
+
+	it("stays ready to merge for anyone who can merge it, here or on GitHub", () => {
+		expect(prCardPresentation(summary({ mergeAccess: { permission: "write", via: "ao" } })).primary.label).toBe("Ready to merge");
+		expect(prCardPresentation(summary({ mergeAccess: { permission: "write", via: "github" } })).primary.label).toBe("Ready to merge");
+		expect(prCardPresentation(summary()).primary.label).toBe("Ready to merge");
+	});
+
+	it("still names what blocks it first", () => {
+		const presentation = prCardPresentation(summary({ mergeAccess: { permission: "read", via: "none" }, ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [] } }));
+		expect(presentation.primary.label).toBe("Checks failing");
+	});
+});
+
 describe("merge queue", () => {
 	const blocked = { state: "blocked" as const, reasons: ["blocked_by_provider"], prUrl: "", conflictFiles: [] };
 

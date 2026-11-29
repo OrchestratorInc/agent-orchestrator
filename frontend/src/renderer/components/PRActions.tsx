@@ -88,10 +88,11 @@ export function CloudPRGitStepButton({ git, messages }: {
 
 /**
  * What a Cloud PR card shows in place of Merge when AO can't merge it as the
- * person: "Merge on GitHub" when they have write access but AO can't write to
- * the repository as them (its GitHub App isn't installed there), or "Waiting
- * for a maintainer to merge" when they don't have write access. Either way
- * the PR opens on GitHub; its next status read shows the merge.
+ * person: "Merge on GitHub" when AO can't write to the repository as them
+ * (its GitHub App isn't installed there, or the session's owner hasn't
+ * connected GitHub; the control plane doesn't say which), or "Waiting for a
+ * maintainer to merge" when they don't have write access. Either way the PR
+ * opens on GitHub; its next status read shows the merge.
  */
 export function PRMergeOutsideAO({ pr, route }: { pr: SessionPRSummary; route: Exclude<PRMergeRoute, "ao"> }) {
 	const { t } = useTranslation();
@@ -102,7 +103,7 @@ export function PRMergeOutsideAO({ pr, route }: { pr: SessionPRSummary; route: E
 				<ProductExternalLink
 					ariaLabel={t("pr.merge.onGitHubFor", { number: pr.number })}
 					href={prBrowserUrl(pr)}
-					title={t("pr.merge.appNotInstalled", { repository })}
+					title={t("pr.merge.githubOnly", { repository })}
 				>
 					<GitMerge aria-hidden="true" className="size-icon-sm" />
 					{t("pr.merge.onGitHub")}
