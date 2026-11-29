@@ -1,12 +1,20 @@
 package session
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
@@ -126,5 +134,118 @@ func TestErrorIDSurvivesRedactionAndMapping(t *testing.T) {
 	}
 	if got := mapped.Error(); got != "spawn s1: runtime: agent rejected key [REDACTED]" {
 		t.Fatalf("mapped text = %q", got)
+	}
+}
+
+// A spawn that fails with an ID at the bottom carries it to every place the
+// service hands the failure to: the returned error (which the request logger
+// gives to Sentry, where errid.Of becomes the error_id tag), the HTTP error
+// body, and the spawn_failed payload. The second case redacts the error first.
+func TestSpawnFailureCarriesTheErrorIDEverywhere(t *testing.T) {
+	id := mappingTestID(t)
+	const secret = "sk-very-secret"
+	place := errid.New(id, "git worktree add failed for token "+secret)
+	for name, bottom := range map[string]error{
+		"plain":    place,
+		"redacted": agentlaunch.RedactError(place, map[string]string{"API_KEY": secret}),
+	} {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+		fc := &fakeCommander{spawnErr: fmt.Errorf("spawn mer-1: %w: %w", sessionmanager.ErrWorkspaceCreate, bottom)}
+		ts := &fakeTelemetrySink{}
+		svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: ts, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
+
+		_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex})
+		var apiErr *apierr.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != "WORKSPACE_CREATE_FAILED" {
+			t.Fatalf("%s: err = %v, want WORKSPACE_CREATE_FAILED", name, err)
+		}
+		if got, ok := errid.Of(err); !ok || got != id {
+			t.Fatalf("%s: Of(spawn error) = %q, %v; want %q", name, got, ok, id)
+		}
+
+		rec := httptest.NewRecorder()
+		envelope.WriteError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil), err)
+		var body envelope.APIError
+		if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		if body.ErrorID != "1418000121" || body.Code != "WORKSPACE_CREATE_FAILED" {
+			t.Fatalf("%s: HTTP body = %s, want errorId 1418000121", name, rec.Body.String())
+		}
+		if name == "redacted" && strings.Contains(rec.Body.String(), secret) {
+			t.Fatalf("the secret reached the HTTP body: %s", rec.Body.String())
+		}
+
+		if len(ts.events) != 1 || ts.events[0].Name != "ao.sessions.spawn_failed" {
+			t.Fatalf("%s: telemetry events = %+v, want one spawn_failed", name, ts.events)
+		}
+		payload := ts.events[0].Payload
+		if payload["error_id"] != "1418000121" || payload["error_code"] != "WORKSPACE_CREATE_FAILED" {
+			t.Fatalf("%s: spawn_failed payload = %v, want error_id 1418000121", name, payload)
+		}
+	}
+}
+
+// With no ID the body and the payload are exactly what they were before.
+func TestSpawnFailureWithoutAnIDAddsNothing(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	fc := &fakeCommander{spawnErr: fmt.Errorf("spawn mer-1: %w: boom", sessionmanager.ErrWorkspaceCreate)}
+	ts := &fakeTelemetrySink{}
+	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: ts, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
+
+	_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex})
+	rec := httptest.NewRecorder()
+	envelope.WriteError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil), err)
+	if strings.Contains(rec.Body.String(), "errorId") {
+		t.Fatalf("an errorId appeared: %s", rec.Body.String())
+	}
+	if len(ts.events) != 1 {
+		t.Fatalf("telemetry events = %d, want 1", len(ts.events))
+	}
+	if _, has := ts.events[0].Payload["error_id"]; has {
+		t.Fatalf("an error_id appeared in the payload: %v", ts.events[0].Payload)
+	}
+}
+
+func TestRelaunchFailureCarriesTheErrorID(t *testing.T) {
+	id := mappingTestID(t)
+	rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
+	st := newFakeStore()
+	st.sessions[rec.ID] = rec
+	mapped := apierr.Conflict("AGENT_RESUME_FAILED", "Agent resume failed", nil)
+
+	originalCapture := captureRelaunchError
+	var sentryTags map[string]string
+	captureRelaunchError = func(_ context.Context, _ error, tags map[string]string, _ string) { sentryTags = tags }
+	t.Cleanup(func() { captureRelaunchError = originalCapture })
+
+	for name, tc := range map[string]struct {
+		err    error
+		wantID any
+	}{
+		"with an id": {&sessionmanager.RelaunchError{Step: "runtime", Err: errid.New(id, "launch failed")}, "1418000121"},
+		"without":    {&sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("launch failed")}, nil},
+	} {
+		sink := &fakeTelemetrySink{}
+		svc := NewWithDeps(Deps{Store: st, Telemetry: sink})
+		sentryTags = nil
+		svc.emitRelaunchFailed(context.Background(), "resume_agent", rec.ID, tc.err, mapped)
+		if len(sink.events) != 1 || sink.events[0].Name != "ao.session.relaunch_failed" {
+			t.Fatalf("%s: events = %+v", name, sink.events)
+		}
+		payload := sink.events[0].Payload
+		if payload["error_id"] != tc.wantID {
+			t.Errorf("%s: payload error_id = %#v, want %#v", name, payload["error_id"], tc.wantID)
+		}
+		// The root cause's Go type is reported as before, with or without an ID.
+		if payload["cause_type"] != "*errors.errorString" || payload["step"] != "runtime" {
+			t.Errorf("%s: payload = %v", name, payload)
+		}
+		wantTag, _ := tc.wantID.(string)
+		if sentryTags["error_id"] != wantTag {
+			t.Errorf("%s: Sentry tag error_id = %q, want %q", name, sentryTags["error_id"], wantTag)
+		}
 	}
 }

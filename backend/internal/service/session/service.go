@@ -26,6 +26,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const maxDisplayNameLen = 100
@@ -938,6 +939,9 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	if errorCode != "" {
 		payload["error_code"] = errorCode
 	}
+	if id, ok := errid.Of(err); ok {
+		payload["error_id"] = id.String()
+	}
 	if f.facts.createdBy.Valid() {
 		payload["created_by"] = string(f.facts.createdBy)
 	}
@@ -996,6 +1000,9 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 		"cause_type":  fmt.Sprintf("%T", cause),
 		"error_code":  "AGENT_RESUME_FAILED",
 		"fingerprint": fingerprint,
+	}
+	if errorID, ok := errid.Of(err); ok {
+		payload["error_id"] = errorID.String()
 	}
 	var projectID *domain.ProjectID
 	if rec, ok, getErr := s.store.GetSession(ctx, id); getErr == nil && ok {
