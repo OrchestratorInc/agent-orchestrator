@@ -109,13 +109,19 @@ sha256_of() {
 # foreground command ends, so a killed install would otherwise keep downloading
 # (and hold the lock) until curl finished. The trap stops the child instead.
 child=""
-fetch() { # url output
-	curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1" &
+run_child() {
+	"$@" &
 	child=$!
-	fetch_rc=0
-	wait "$child" || fetch_rc=$?
+	child_rc=0
+	wait "$child" || child_rc=$?
 	child=""
-	return "$fetch_rc"
+	return "$child_rc"
+}
+fetch() { # url output
+	run_child curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
+}
+exists() { # url: a HEAD request, nothing downloaded
+	run_child curl -fsIL --retry 2 --connect-timeout 20 -o /dev/null "$1"
 }
 stop_child() { [ -z "$child" ] || kill "$child" 2>/dev/null || true; }
 
@@ -166,16 +172,15 @@ api_digest() {
 	'
 }
 
-# Prints the tag of the newest nightly that carries $asset.
+# Sets $tag to the newest nightly that carries $asset. Runs in this shell, not in
+# $(...), so its errors and the interrupt trap behave like the rest.
 newest_nightly() {
 	fetch "$API_URL/releases?per_page=30" "$stage/releases.json" || die "could not list releases from $API_URL"
 	tags="$(tr ',{}[]' '\n\n\n\n\n' < "$stage/releases.json" | sed -n 's/.*"tag_name": *"\([^"]*-nightly\.[^"]*\)".*/\1/p')"
 	for tag in $tags; do
-		if curl -fsIL --retry 2 --connect-timeout 20 -o /dev/null "$REPO_URL/download/$tag/$asset"; then
-			printf '%s\n' "$tag"; return 0
-		fi
+		exists "$REPO_URL/download/$tag/$asset" && return 0
 	done
-	return 1
+	die "no nightly release has $asset yet"
 }
 
 if [ -n "$bundle" ]; then
@@ -188,7 +193,7 @@ else
 		stable) base="$REPO_URL/latest/download"; label="latest release" ;;
 		nightly)
 			say "Looking up the newest nightly"
-			tag="$(newest_nightly)" || die "no nightly release has $asset yet"
+			newest_nightly
 			base="$REPO_URL/download/$tag"; label="nightly $tag" ;;
 		version) tag="v$version"; base="$REPO_URL/download/$tag"; label="release $tag" ;;
 	esac
@@ -224,15 +229,43 @@ tar -tzf "$archive" > "$stage/list" || die "$asset is not a valid .tar.gz"
 if grep -Ev '^resources(/|$)' "$stage/list" | grep -q . || grep -Eq '(^|/)\.\.(/|$)' "$stage/list"; then
 	die "$asset contains paths outside resources/; refusing to unpack it"
 fi
+# Links may only point inside resources/ (a link out, then a file through it, could
+# write anywhere). A link at resources/a/b points at a target relative to resources/a.
+tar -tvzf "$archive" | awk '
+	/^l/ {
+		name = ""; target = ""
+		for (i = 1; i < NF; i++) if ($i == "->") { name = $(i - 1); target = $(i + 1) }
+		if (target == "" || substr(target, 1, 1) == "/") { bad = 1; exit }
+		depth = split(name, parts, "/") - 1
+		n = split(target, steps, "/")
+		for (j = 1; j <= n; j++) {
+			if (steps[j] == "..") depth--
+			else if (steps[j] != "." && steps[j] != "") depth++
+			if (depth < 1) { bad = 1; exit }
+		}
+	}
+	END { exit bad }
+' || die "$asset contains a link that points outside resources/; refusing to unpack it"
 mkdir "$stage/unpacked"
 tar -xzf "$archive" -C "$stage/unpacked"
 resources="$stage/unpacked/resources"
 for required in daemon/ao daemon/ao-chat-host daemon/ao-mcp acp-runtime/node/bin/node tmux/bin/tmux; do
 	[ -f "$resources/$required" ] || die "the package is incomplete: resources/$required is missing"
 done
-new_version="$("$resources/daemon/ao" version 2>/dev/null | awk 'NR == 1 {print $1}')" \
-	|| die "the downloaded ao does not run on this machine ($target)"
+# Run each bundled program once: an install that cannot start them would only fail
+# later, at the first session.
+runs_here() { # file args...
+	if ! ran="$("$@" 2>&1)"; then
+		hint=""
+		[ "$os" = linux ] && hint=" It needs a glibc-based Linux as new as Ubuntu 22.04 or Debian 12; musl (Alpine) is not supported."
+		die "the downloaded ${1#"$resources"/} does not run on this machine ($target): $(printf '%s' "$ran" | head -n 1).$hint"
+	fi
+}
+runs_here "$resources/daemon/ao" version
+new_version="$(printf '%s' "$ran" | awk 'NR == 1 {print $1}')"
 [ -n "$new_version" ] || die "the downloaded ao did not report a version"
+runs_here "$resources/acp-runtime/node/bin/node" --version
+runs_here "$resources/tmux/bin/tmux" -V
 
 # --- install --------------------------------------------------------------
 # Same layout as scripts/setup-self-hosted.sh, so either can upgrade the other.
@@ -273,7 +306,15 @@ previous=""
 release="$HOST_ROOT/releases/$(date +%Y%m%d%H%M%S)-$$"
 mkdir "$release"
 mv "$resources" "$release/resources"
-ln -sfn "$release" "$HOST_ROOT/current"
+# Switch `current` with one rename, so nothing starting ao sees it missing. mv must
+# replace the link itself, not move into the folder it names: -T (GNU), -h (BSD).
+next_link="$HOST_ROOT/.current.$$"
+ln -sfn "$release" "$next_link"
+mv -Tf "$next_link" "$HOST_ROOT/current" 2>/dev/null || mv -hf "$next_link" "$HOST_ROOT/current" 2>/dev/null || {
+	rm -f "$next_link"
+	ln -sfn "$release" "$HOST_ROOT/current"
+}
+[ "$(readlink "$HOST_ROOT/current")" = "$release" ] || die "could not switch $HOST_ROOT/current to $release"
 say "Installed ao $new_version in $release"
 
 # Keep the new release, the one it replaced, the one a running daemon uses, and
@@ -346,9 +387,17 @@ fi
 
 # --- next steps -------------------------------------------------------------
 ao_cmd=ao
+# Compare folders by their resolved path, so `~/.local/bin/` or a linked HOME match.
+real_dir() { (cd -P "$1" 2>/dev/null && pwd -P); }
+bin_real="$(real_dir "$BIN_DIR")"
 on_path=false
-case ":$PATH:" in *":$BIN_DIR:"*) on_path=true ;; esac
+old_ifs="$IFS"; IFS=:
+for entry in $PATH; do
+	[ -n "$entry" ] && [ "$(real_dir "$entry")" = "$bin_real" ] && on_path=true && break
+done
+IFS="$old_ifs"
 found="$(command -v ao 2>/dev/null || true)"
+[ -z "$found" ] || [ "$(real_dir "$(dirname "$found")")/ao" != "$bin_real/ao" ] || found="$BIN_DIR/ao"
 if [ "$link" != "$BIN_DIR/ao" ]; then
 	ao_cmd="$link"
 elif ! "$on_path"; then

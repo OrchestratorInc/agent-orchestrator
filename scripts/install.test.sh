@@ -166,7 +166,7 @@ pass "ao script quotes its path"
 # leaves no lock or staging, and changes nothing. A shell defers its trap until a
 # foreground command ends, so this hangs if the download is not interruptible.
 mkdir -p "$root/hang"
-printf '#!/bin/sh\nexec sleep 120\n' > "$root/hang/curl"
+printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 120\n' "$root/hang.pid" > "$root/hang/curl"
 chmod +x "$root/hang/curl"
 before="$(readlink "$HOME/.ao/host/current")"
 PATH="$root/hang:$PATH" sh "$installer" >"$root/hang.out" 2>&1 &
@@ -180,7 +180,38 @@ took=$((SECONDS - start))
 [[ ! -L "$HOME/.ao/host/.cli-install.lock" ]] || fail "a killed install left its lock"
 [[ -z "$(find "$HOME/.ao/host" -maxdepth 1 -name '.install.*')" ]] || fail "a killed install left its staging folder"
 [[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "a killed install changed current"
-pgrep -f "sleep 120" >/dev/null && { pkill -f "sleep 120"; fail "a killed install left its download running"; }
+if kill -0 "$(cat "$root/hang.pid")" 2>/dev/null; then kill "$(cat "$root/hang.pid")"; fail "a killed install left its download running"; fi
 pass "killed mid-download: stops in ${took}s, nothing left behind"
+
+# 11. A link pointing out of resources/ is refused before anything is unpacked.
+mkdir -p "$root/linky/resources/a"
+ln -s ../../.. "$root/linky/resources/a/out"
+tar -czf "$root/linky.tar.gz" -C "$root/linky" resources
+if sh "$installer" --bundle "$root/linky.tar.gz" >"$root/linky.out" 2>&1; then fail "accepted a link out of resources/"; fi
+grep -q "link that points outside resources/" "$root/linky.out" || { cat "$root/linky.out"; fail "escaping-link message"; }
+pass "link out of resources/ refused"
+
+# 12. A bundled program that cannot run here (old glibc, musl) stops the install with
+# its own error, before anything changes.
+before="$(readlink "$HOME/.ao/host/current")"
+mkdir -p "$root/broken"
+tar -xzf "$bundle" -C "$root/broken"
+printf '#!/bin/sh\necho "node: /lib/libc.so.6: version GLIBC_2.99 not found" >&2\nexit 1\n' > "$root/broken/resources/acp-runtime/node/bin/node"
+tar -czf "$root/broken.tar.gz" -C "$root/broken" resources
+if sh "$installer" --bundle "$root/broken.tar.gz" >"$root/broken.out" 2>&1; then fail "installed a package whose node cannot run"; fi
+if ! grep -q "acp-runtime/node/bin/node does not run on this machine" "$root/broken.out" || ! grep -q "GLIBC_2.99" "$root/broken.out"; then cat "$root/broken.out"; fail "unrunnable-node message"; fi
+[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "a refused package changed current"
+printf 'not a program\n' > "$root/broken/resources/daemon/ao"
+tar -czf "$root/broken.tar.gz" -C "$root/broken" resources
+if sh "$installer" --bundle "$root/broken.tar.gz" >"$root/broken.out" 2>&1; then fail "installed a package whose ao cannot run"; fi
+grep -q "daemon/ao does not run on this machine" "$root/broken.out" || { cat "$root/broken.out"; fail "unrunnable-ao message"; }
+pass "bundled programs that cannot run here are refused with their error"
+
+# 13. The bin dir on PATH with a trailing slash still counts as on PATH.
+rm -f "$HOME/.local/bin/ao"   # section 6 left a foreign one there
+out="$(PATH="$HOME/.local/bin/:/usr/bin:/bin:/usr/sbin:/sbin" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "install with a trailing-slash PATH entry"
+[[ "$out" != *"is not on your PATH"* && "$out" != *"another ao comes first"* ]] || { printf '%s\n' "$out"; fail "trailing-slash PATH entry not recognised"; }
+[[ "$out" == *$'\n    ao setup\n'* ]] || fail "next step should be plain ao setup when on PATH"
+pass "PATH entries compared by resolved folder"
 
 printf 'install.sh: all checks passed\n'
