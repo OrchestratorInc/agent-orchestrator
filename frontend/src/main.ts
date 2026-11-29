@@ -71,6 +71,7 @@ import { discoverMacTerminalApps } from "./main/mac-terminal-apps";
 import { registerCliLinkIpc } from "./main/cli-link-ipc";
 import { registerCliShadowIpc } from "./main/cli-shadow-ipc";
 import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
+import { createLoginShellRunner } from "./main/login-shell-runner";
 import { cliShadowEnabled } from "./shared/cli-shadow";
 import { registerDictationIpc } from "./main/dictation";
 import { launchCommand } from "./main/launch-command";
@@ -98,7 +99,7 @@ import type { GitHubIssueArtifact } from "./shared/github-issue-artifact";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { chmod, copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -131,6 +132,7 @@ import {
 	SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL,
 	SET_TERMINAL_FOCUSED_CHANNEL,
 	SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL,
+	SET_ARTIFACT_ESCAPE_ARMED_CHANNEL,
 	APP_MENU_ACTION_CHANNEL,
 	APP_MENU_COMMAND_IDS,
 	SET_APP_MENU_AVAILABILITY_CHANNEL,
@@ -288,6 +290,8 @@ import { coercePrivacyGuideRequest, CUA_DRIVER_APP_PATH, isPrivacyGuideTarget, P
 import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants } from "./main/app-privacy";
 import { watchSettingsWindow } from "./main/settings-window-watch";
 import {
+	alreadyLooking,
+	createTaggedToasts,
 	dockBounceType,
 	shouldReplaceBounce,
 	shouldSignalAttention,
@@ -302,6 +306,7 @@ import { sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
 import { createLocalHostIdentity } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
+import { createLoopbackTunnels } from "./main/loopback-tunnel";
 import { captureMainError, reportDaemonFailure, ExpectedIpcError, installIpcErrorCapture, setMainErrorSink } from "./main/main-error-capture";
 
 // Every ipcMain.handle registered from here on reports unexpected throws.
@@ -656,6 +661,8 @@ let terminalFocused = false;
 let terminalFontSizeFocused = false;
 // An artifact viewer that can zoom is under the pointer or holds focus.
 let artifactZoomEngaged = false;
+// A full-screen artifact viewer or artifact preview is open.
+let artifactEscapeArmed = false;
 let chatDraftRisks: ChatDraftBoundaryKind[] = [];
 let chatDraftDialog: ChatDraftDialogCopy | undefined;
 let chatDraftQuitConfirmed = false;
@@ -1153,9 +1160,18 @@ const userBrowser = createUserBrowser({
 });
 
 async function clearElectronBrowserProfileData(partition: string): Promise<void> {
-	const browserSession = session.fromPartition(partition);
-	// clearCache leaves V8's code cache, which is most of what a cleared partition still holds.
-	await Promise.all([browserSession.clearStorageData(), browserSession.clearCache(), browserSession.clearCodeCaches({})]);
+	const hostPrefix = `${partition.replace(/^persist:/, "")}-host-`.toLowerCase();
+	const hostPartitions = (await readdir(path.join(app.getPath("userData"), "Partitions")).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return [];
+		throw error;
+	}))
+		.filter((name) => name.toLowerCase().startsWith(hostPrefix))
+		.map((name) => `persist:${name}`);
+	await Promise.all([partition, ...hostPartitions].map((name) => {
+		const browserSession = session.fromPartition(name);
+		// clearCache leaves V8's code cache, which is most of what a cleared partition still holds.
+		return Promise.all([browserSession.clearStorageData(), browserSession.clearCache(), browserSession.clearCodeCaches({})]);
+	}));
 }
 
 async function disposeAllBrowserViewHosts(): Promise<void> {
@@ -1449,6 +1465,7 @@ async function createWindowInternal(): Promise<void> {
 		() => terminalFontSizeFocused,
 		() => artifactZoomEngaged,
 		(id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
+		() => artifactEscapeArmed,
 	);
 
 	browserViewHost = createBrowserViewHost({
@@ -1486,6 +1503,7 @@ async function createWindowInternal(): Promise<void> {
 				platform: process.platform,
 				languages: acceptLanguages(app.getLocale(), app.getPreferredSystemLanguages()),
 			}),
+		routeBrowserPartition: (partition, hostId) => routeLoopback(session.fromPartition(partition), hostId),
 		clipboard: { writeImage: writeClipboardImage },
 		onNativeViewAdded: () => windowComposition?.restackShell(),
 	});
@@ -1566,12 +1584,18 @@ async function createWindowInternal(): Promise<void> {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
+		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("did-start-loading", () => {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
 		trayLifecycle.clear();
+	});
+	// Main frame only: did-start-loading also fires when an artifact's iframe
+	// loads, which would disarm Escape while its viewer or preview is open.
+	shellWebContents.on("did-navigate", () => {
+		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("render-process-gone", () => {
 		trayLifecycle.clear();
@@ -1814,43 +1838,9 @@ function telemetryOverrides(): Record<string, string> {
 	};
 }
 
-// Run the user's login shell to dump its env. stdin is ignored so an rc that
-// reads input hits EOF instead of hanging; stderr is ignored to drop banner
-// noise. Never rejects: resolves null on spawn error, non-zero exit, or timeout
-// (SIGKILLed), so the caller degrades to the static PATH floor.
-const loginShellRunner = (timeoutMs: number): ShellRunner => (shellPath, args) =>
-	new Promise((resolve) => {
-		let settled = false;
-		const finish = (value: string | null) => {
-			if (settled) return;
-			settled = true;
-			resolve(value);
-		};
-		let child: ReturnType<typeof spawn>;
-		try {
-			child = spawn(shellPath, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-		} catch {
-			finish(null);
-			return;
-		}
-		const timer = setTimeout(() => {
-			child.kill("SIGKILL");
-			finish(null);
-		}, timeoutMs);
-		let stdout = "";
-		// stdout may be typed Readable | null under this stdio config; guard it.
-		child.stdout?.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString("utf8");
-		});
-		child.once("error", () => {
-			clearTimeout(timer);
-			finish(null);
-		});
-		child.once("exit", (code) => {
-			clearTimeout(timer);
-			finish(code === 0 ? stdout : null);
-		});
-	});
+// The login-shell env probe; see main/login-shell-runner.ts for why it runs
+// in its own process group.
+const loginShellRunner = (timeoutMs: number): ShellRunner => createLoginShellRunner(timeoutMs);
 
 const runLoginShell = loginShellRunner(SHELL_ENV_TIMEOUT_MS);
 
@@ -3761,6 +3751,11 @@ ipcMain.on(SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL, (event, engaged: unknown) => {
 	artifactZoomEngaged = engaged;
 });
 
+ipcMain.on(SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, (event, armed: unknown) => {
+	if (event.sender !== getShellWebContents() || typeof armed !== "boolean") return;
+	artifactEscapeArmed = armed;
+});
+
 ipcMain.on(SET_CHAT_DRAFT_RISK_CHANNEL, (event, risks: unknown, dialogCopy: unknown) => {
 	if (event.sender !== getShellWebContents()) return;
 	const parsed = parseChatDraftBoundaryKinds(risks);
@@ -4040,6 +4035,7 @@ const remoteRegistry = new RemoteRegistry((entry) => {
 	const devUrl = typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === "undefined" ? undefined : MAIN_WINDOW_VITE_DEV_SERVER_URL;
 	return startRemoteProxy(entry, devUrl ? new URL(devUrl).origin : RENDERER_ORIGIN);
 });
+const routeLoopback = createLoopbackTunnels((hostId, port, host) => remoteRegistry.openLoopbackTunnel(hostId, port, host));
 setPasswordCipher(() => protectedStorageAvailable() ? {
 	encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
 	decrypt: (sealed) => safeStorage.decryptString(Buffer.from(sealed, "base64")),
@@ -4449,13 +4445,18 @@ function cancelDockBounce(): void {
 	app.dock?.cancelBounce(id);
 }
 
+// One OS toast per tag (a cloud session's mention): a newer one replaces it.
+const taggedToasts = createTaggedToasts<ElectronNotification>();
+
 ipcMain.handle(
 	"notifications:show",
-	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean }) => {
+	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) => {
 		if (!notification.id || !mainWindow) return;
 		// "Already looking" = the window has focus, or the renderer reports the
 		// prompt itself is on screen (`watched`). Visual signals are skipped then.
-		const looking = mainWindow.isFocused() || notification.watched === true;
+		// A cloud mention or aside reply about a session not on screen alerts
+		// even while the window has focus (`alertWhenFocused`).
+		const looking = alreadyLooking(mainWindow.isFocused(), notification);
 		// On Linux the sound ignores that guess: Wayland gives apps no reliable
 		// visibility, so a window parked on another workspace still reports
 		// focused/visible and would otherwise stay silent. macOS and Windows
@@ -4484,12 +4485,15 @@ ipcMain.handle(
 				icon: process.platform === "darwin" ? undefined : windowIconPath(),
 			});
 			toast.on("click", () => {
+				taggedToasts.forget(notification.tag, toast);
 				if (!mainWindow) return;
 				if (mainWindow.isMinimized()) mainWindow.restore();
 				mainWindow.show();
 				mainWindow.focus();
 				getShellWebContents()?.send("notifications:click", notification.id);
 			});
+			toast.on("close", () => taggedToasts.forget(notification.tag, toast));
+			taggedToasts.show(notification.tag, toast);
 			toast.show();
 		}
 

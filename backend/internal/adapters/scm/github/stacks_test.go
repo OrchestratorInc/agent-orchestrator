@@ -86,11 +86,35 @@ func TestFindOpenPullRequest_NeedsExactlyOne(t *testing.T) {
 				}
 				_ = json.NewEncoder(w).Encode(tc.pulls)
 			})
+			f.on(http.MethodGet, "/repos/octocat/hello", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"owner": map[string]any{"login": "octocat"}})
+			})
 			got, ok, err := newProviderForTest(t, f).FindOpenPullRequest(ctx(), stackRepo, "feature")
 			if err != nil || ok != tc.want || (ok && got.Number != 5) {
 				t.Fatalf("got=%#v ok=%v err=%v", got, ok, err)
 			}
 		})
+	}
+}
+
+// A transferred repository answers under its old name, but GitHub's head
+// filter only matches its current owner, so the parent lookup asks again under
+// that owner.
+func TestFindOpenPullRequest_FollowsATransferredRepositorysOwner(t *testing.T) {
+	f := newFakeGH(t)
+	f.on(http.MethodGet, "/repos/octocat/hello/pulls", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("head") != "neworg:feature" {
+			_ = json.NewEncoder(w).Encode([]any{})
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{"number": 5, "html_url": "https://github.com/neworg/hello/pull/5"}})
+	})
+	f.on(http.MethodGet, "/repos/octocat/hello", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"owner": map[string]any{"login": "neworg"}})
+	})
+	got, ok, err := newProviderForTest(t, f).FindOpenPullRequest(ctx(), stackRepo, "feature")
+	if err != nil || !ok || got.Number != 5 || got.URL != "https://github.com/neworg/hello/pull/5" {
+		t.Fatalf("got=%#v ok=%v err=%v", got, ok, err)
 	}
 }
 
