@@ -1646,6 +1646,10 @@ function ChatWorkspaceContent({
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
+	// A comment batch whose steer did not come back accepted keeps its message id: the daemon
+	// reserves an id before it reaches the provider and replays only its known result, so the
+	// same batch sent again under that id is never delivered twice.
+	const commentSteerIds = useRef(new Map<string, string>());
 	const steer = useCallback(
 		async (
 			text: string,
@@ -1661,11 +1665,17 @@ function ChatWorkspaceContent({
 				let refused: ChatSteerOutcome | undefined;
 				try {
 					await sendFocusedArtifactComments(commentsSessionId, async (message) => {
-						const outcome = await stableSteer(message, undefined, crypto.randomUUID());
+						const batchKey = `${commentsSessionId}\n${message}`;
+						const messageId = commentSteerIds.current.get(batchKey) ?? crypto.randomUUID();
+						commentSteerIds.current.set(batchKey, messageId);
+						const outcome = await stableSteer(message, undefined, messageId);
 						if (outcome?.status === "not-accepted") {
+							// Refused outright: never delivered, so a later send may take a new id.
+							commentSteerIds.current.delete(batchKey);
 							refused = outcome;
 							throw new Error(outcome.reason);
 						}
+						commentSteerIds.current.delete(batchKey);
 					});
 				} catch (error) {
 					if (!refused) throw error;

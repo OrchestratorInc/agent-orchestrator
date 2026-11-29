@@ -85,12 +85,20 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const setPicking = useArtifactCommentsStore((state) => state.setPicking);
 	const [theme] = useState(() => commentBridgeTheme());
-	// Where a picked element is in the frame, by its comment box's key.
-	const [picked, setPicked] = useState<{ key: string; box: FrameBox } | null>(null);
+	// Where each picked element is in the frame, by its comment box's key: every open box keeps its place.
+	const [pickedBoxes, setPickedBoxes] = useState<Record<string, FrameBox>>({});
+	// The latest pick's key, whose box follows its element as the page scrolls.
+	const lastPickRef = useRef<string | null>(null);
 	const [shownBox, setShownBox] = useState<FrameBox | null>(null);
 	const target = annotation.targets.findLast((open) => open.quote != null && open.path === path);
 	const targetKey = target ? fileAnnotationKey(target) : null;
-	const pickedBox = picked && picked.key === targetKey ? picked.box : null;
+	const pickedBox = targetKey ? pickedBoxes[targetKey] ?? null : null;
+	// A box that closed lets its place go.
+	const openKeys = annotation.targets.filter((open) => open.quote != null && open.path === path).map(fileAnnotationKey).join("\n");
+	useEffect(() => {
+		const open = new Set(openKeys ? openKeys.split("\n") : []);
+		setPickedBoxes((boxes) => (Object.keys(boxes).every((boxKey) => open.has(boxKey)) ? boxes : Object.fromEntries(Object.entries(boxes).filter(([boxKey]) => open.has(boxKey)))));
+	}, [openKeys]);
 
 	const marks = useMemo(
 		() => comments.flatMap((comment, index) => (comment.place.kind === "selection" ? [{ id: comment.id, n: index + 1, quote: comment.place.quote }] : [])),
@@ -134,12 +142,22 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 			if (method === "ao/commentPick") {
 				const text = typeof params.text === "string" ? params.text.trim() : "";
 				if (!text || !isBox(params.rect) || useArtifactCommentsStore.getState().pickingFor !== key) return;
-				// A new pick replaces a box left empty.
-				for (const open of model.targets) if (open.quote != null && open.path === path && !model.draftFor(open).trim()) model.cancel(open);
 				const next = { path, side: "file" as const, surface: "focused" as const, quote: text };
-				setPicked({ key: fileAnnotationKey(next), box: params.rect });
+				const nextKey = fileAnnotationKey(next);
+				// A new pick replaces another box left empty.
+				for (const open of model.targets) if (open.quote != null && open.path === path && fileAnnotationKey(open) !== nextKey && !model.draftFor(open).trim()) model.cancel(open);
+				lastPickRef.current = nextKey;
+				const box = params.rect;
+				setPickedBoxes((boxes) => ({ ...boxes, [nextKey]: box }));
 				setShown(null);
-				model.begin(next);
+				// Picking the same element again keeps its open box, and what it holds (begin would close it).
+				if (!model.targets.some((open) => fileAnnotationKey(open) === nextKey)) model.begin(next);
+			} else if (method === "ao/commentPickRect") {
+				const pickKey = lastPickRef.current;
+				if (pickKey && isBox(params.rect)) {
+					const box = params.rect;
+					setPickedBoxes((boxes) => (pickKey in boxes ? { ...boxes, [pickKey]: box } : boxes));
+				}
 			} else if (method === "ao/commentMark") {
 				if (typeof params.id === "string") setShown({ key, id: params.id });
 			} else if (method === "ao/commentRect") {
@@ -180,7 +198,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 			{shown && shownBox
 				? createPortal(
 					<div
-						className="fixed w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+						className="fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
 						data-artifact-comment-ui=""
 						ref={cardRef}
 						style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}

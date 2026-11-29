@@ -408,6 +408,38 @@ describe("ArtifactFileView", () => {
 		expect(message).toContain("File: plan.md");
 	});
 
+	it("opens a whole-file comment from Review over the bar, as it has no place on the page", async () => {
+		fetchMock.mockResolvedValue(new Response("content", { status: 200 }));
+		try {
+			renderWithQuery(<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-whole" />);
+			await userEvent.type(await screen.findByRole("textbox", { name: /Feedback for notes\.txt/ }), "Tighten it");
+			await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+			const bar = await screen.findByTestId("artifact-comments-bar");
+			await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
+			await userEvent.click(await screen.findByText("Tighten it"));
+			const card = await screen.findByTestId("local-comment-card");
+			expect(bar).toContainElement(card);
+			expect(card).toHaveTextContent("Tighten it");
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
+	it("keeps a comment sent straight from its box on the file's list when the send fails", async () => {
+		fetchMock.mockResolvedValue(new Response("content", { status: 200 }));
+		postMock.mockResolvedValue({ error: { code: "unavailable", message: "Agent is away" } });
+		try {
+			renderWithQuery(<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-fail" />);
+			const textbox = await screen.findByRole("textbox", { name: /Feedback for notes\.txt/ });
+			await userEvent.type(textbox, "Tighten it");
+			await userEvent.click(screen.getByRole("button", { name: "Send to agent" }));
+			await waitFor(() => expect(postMock).toHaveBeenCalled());
+			await waitFor(() => expect(useArtifactCommentsStore.getState().pending[artifactCommentsKey("sess-fail", "notes.txt")]?.comments.map((comment) => comment.feedback)).toEqual(["Tighten it"]));
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
 	it("keeps no comments bar while another view of the file takes its comments", async () => {
 		fetchMock.mockResolvedValue(new Response("<p>Revenue</p>", { status: 200 }));
 		const key = artifactCommentsKey("sess-1", "report.html");

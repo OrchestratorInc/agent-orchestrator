@@ -264,7 +264,7 @@
   // reported (ao/commentRect) until the host lets it go. Escape is reported
   // (ao/commentEscape) while the host has comments on, as the page has focus.
   var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
-  var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, commentStyle = null;
+  var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
   function commentUi(node) {
     return node && node.closest && node.closest("[data-ao-comment-ui]");
   }
@@ -302,10 +302,21 @@
   function boxOf(r) {
     return { x: r.left, y: r.top, w: r.width, h: r.height };
   }
+  // The outline and pins sit inside the root, which a zoom transforms: a
+  // viewport rectangle (already scaled and scrolled) in the root's own,
+  // unscaled space, where they are placed.
+  function inRoot(r) {
+    var root = document.documentElement.getBoundingClientRect();
+    return { left: (r.left - root.left) / zoom, top: (r.top - root.top) / zoom, width: r.width / zoom, height: r.height / zoom };
+  }
+  function inRootless(r) {
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  }
   function showPickBox(el) {
     hovered = el;
     if (!el) { pickBox.style.display = "none"; return; }
-    var r = el.getBoundingClientRect();
+    // Fixed, the box is placed in the viewport, or in the transformed root while zoomed.
+    var r = zoom === 1 ? inRootless(el.getBoundingClientRect()) : inRoot(el.getBoundingClientRect());
     pickBox.style.display = "block";
     pickBox.style.left = r.left + "px";
     pickBox.style.top = r.top + "px";
@@ -353,14 +364,15 @@
       if (!range) return;
       ranges.push(range);
       if (mark.id === revealId) revealed = range;
-      var r = range.getBoundingClientRect();
+      var r = inRoot(range.getBoundingClientRect());
+      var right = inRoot({ left: document.documentElement.clientWidth - 28, top: 0, width: 0, height: 0 }).left;
       var pin = document.createElement("button");
       pin.type = "button";
       pin.setAttribute("data-ao-comment-ui", "");
       pin.textContent = String(mark.n);
       pin.style.cssText = "position:absolute;width:20px;height:20px;border-radius:10px 10px 10px 3px;border:0;padding:0;" +
         "font:600 10px/20px system-ui,sans-serif;text-align:center;cursor:pointer;color:#fff;background:" + accent +
-        ";left:" + (document.documentElement.clientWidth - 28 + window.scrollX) + "px;top:" + (r.top + window.scrollY) + "px";
+        ";left:" + right + "px;top:" + r.top + "px";
       pin.addEventListener("click", function (e) {
         e.preventDefault();
         e.stopPropagation();
@@ -380,6 +392,7 @@
     if (!commentOn && !commentStyle) return;
     ensureCommentUi();
     picking = commentOn && c.picking === true;
+    if (!commentOn) picked = null;
     if (typeof c.accent === "string") accent = c.accent;
     if (typeof c.tint === "string") tint = c.tint;
     marks = commentOn && Array.isArray(c.marks) ? c.marks.filter(function (m) {
@@ -411,6 +424,7 @@
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
+    picked = el;
     var text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim() || (el.getAttribute("alt") || el.getAttribute("aria-label") || "").trim();
     notify("ao/commentPick", { text: text.slice(0, 600), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
   }, true);
@@ -419,7 +433,10 @@
   }, true);
   document.addEventListener("scroll", function () {
     if (picking && hovered) showPickBox(hovered);
-    if (revealId) scheduleMarks();
+    // Any scroller may move the commented text, the page's or one inside it.
+    if (revealId || marks.length) scheduleMarks();
+    // The new comment's box follows the element it was opened on.
+    if (picked && picked.isConnected) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
   }, { passive: true, capture: true });
   window.addEventListener("resize", scheduleMarks);
   if (window.MutationObserver) {

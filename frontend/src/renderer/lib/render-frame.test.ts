@@ -255,6 +255,32 @@ describe("render page bootstrap", () => {
 		}), "*");
 	});
 
+	it("in comment mode, keeps the picked element's box current and redraws pins as anything scrolls", () => {
+		const page = bootPage();
+		const heading = page.page.createElement("h2");
+		heading.textContent = "What happened";
+		page.page.body.append(heading);
+		let top = 20;
+		heading.getBoundingClientRect = () => new DOMRect(10, top, 200, 24);
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		page.emitDocument("click", { isTrusted: true, target: heading, composedPath: () => [heading, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		top = -80;
+		page.emitDocument("scroll", {});
+		expect(page.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+			method: "ao/commentPickRect",
+			params: { rect: { x: 10, y: -80, w: 200, h: 24 } },
+		}), "*");
+
+		// With pins and nothing revealed, a scroll (of the page or a box inside it) still redraws them.
+		const view = page.page.defaultView as unknown as { Range: typeof Range };
+		view.Range.prototype.getBoundingClientRect = () => new DOMRect(10, top, 200, 24);
+		page.context({ comments: { on: true, picking: false, marks: [{ id: "c1", n: 1, quote: "What happened" }] } });
+		page.frames.length = 0;
+		page.emitDocument("scroll", {});
+		expect(page.frames.length).toBeGreaterThan(0);
+		delete (view.Range.prototype as Partial<Range>).getBoundingClientRect;
+	});
+
 	afterEach(() => document.body.replaceChildren());
 
 	it("reads the initial context before page styles and removes its fragment", () => {

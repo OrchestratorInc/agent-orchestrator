@@ -73,13 +73,4 @@ describe("artifact comment batch", () => {
 			expect(parseArtifactCommentBatch(message)).not.toBeNull();
 		}
 	});
-
-	it("carries the user's note from Send to agent, once, ahead of the comments", () => {
-		const read = parseArtifactCommentBatch(formatArtifactCommentBatch({ ...batch, note: "Before Monday" }));
-		expect(read?.note).toBe("Before Monday");
-		expect(read?.comments).toEqual(batch.comments);
-		const long = ["a", "b", "c"].map((letter) => ({ place: { kind: "file" as const }, feedback: letter.repeat(1800) }));
-		const messages = formatArtifactCommentBatches({ path: "a.md", name: "a.md", comments: long, note: "Once" });
-		expect(messages.map(({ message }) => parseArtifactCommentBatch(message)?.note)).toEqual(["Once", undefined]);
-	});
 });

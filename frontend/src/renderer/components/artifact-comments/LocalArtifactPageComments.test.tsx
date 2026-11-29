@@ -1,10 +1,11 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { useRef } from "react";
+import userEvent from "@testing-library/user-event";
+import { useMemo, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { artifactCommentsKey, useArtifactCommentsStore, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { TooltipProvider } from "../ui/tooltip";
-import type { FileAnnotationModel } from "../WorkspaceDiffView";
+import { fileAnnotationKey, type ActiveFileAnnotationTarget, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { LocalArtifactPageComments } from "./LocalArtifactPageComments";
 
 const key = artifactCommentsKey("sess-page", "page.html");
@@ -78,5 +79,55 @@ describe("LocalArtifactPageComments", () => {
 		expect(useArtifactCommentsStore.getState().shown).toBeNull();
 		fromPage("ao/commentEscape", {});
 		expect(useArtifactCommentsStore.getState().pickingFor).toBeNull();
+	});
+
+	it("keeps each open comment's box where its element is, and a picked element's written box when it is picked again", async () => {
+		const begin = vi.fn();
+		const drafts: Record<string, string> = {};
+		function Stateful() {
+			const ref = useRef<HTMLDivElement>(null);
+			const [targets, setTargets] = useState<ActiveFileAnnotationTarget[]>([]);
+			const annotation = useMemo(() => ({
+				targets,
+				begin: (target: ActiveFileAnnotationTarget) => {
+					begin(target);
+					setTargets((current) => [...current, target]);
+				},
+				cancel: (target?: ActiveFileAnnotationTarget) => setTargets((current) => (target ? current.filter((open) => fileAnnotationKey(open) !== fileAnnotationKey(target)) : [])),
+				draftFor: (target: ActiveFileAnnotationTarget) => drafts[fileAnnotationKey(target)] ?? "",
+				setDraft: (target: ActiveFileAnnotationTarget, draft: string) => { drafts[fileAnnotationKey(target)] = draft; },
+				statusFor: () => "idle",
+				submit: vi.fn(),
+				add: vi.fn(),
+			}) as unknown as FileAnnotationModel, [targets]);
+			return (
+				<TooltipProvider>
+					<div ref={ref}><iframe title="page" /></div>
+					<LocalArtifactPageComments annotation={annotation} path="page.html" queue={queueWith([])} wrapperRef={ref} />
+				</TooltipProvider>
+			);
+		}
+		render(<Stateful />);
+		act(() => useArtifactCommentsStore.getState().setPicking(key));
+		const heading = { path: "page.html", side: "file" as const, surface: "focused" as const, quote: "What happened" };
+		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
+		expect(begin).toHaveBeenCalledTimes(1);
+		drafts[fileAnnotationKey(heading)] = "Rename it";
+		// The same element again: its written box stays open, not toggled shut.
+		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
+		expect(begin).toHaveBeenCalledTimes(1);
+
+		// Another element: its box opens; closing it brings back the first box, still where its element is.
+		fromPage("ao/commentPick", { text: "Root cause", tag: "h2", rect: { x: 10, y: 300, w: 200, h: 24 } });
+		expect(begin).toHaveBeenCalledTimes(2);
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(screen.getAllByRole("textbox")).toHaveLength(1));
+
+		// As the page scrolls, the box follows its element.
+		fromPage("ao/commentPick", { text: "Next steps", tag: "h2", rect: { x: 10, y: 400, w: 200, h: 24 } });
+		const box = () => screen.getAllByRole("textbox").at(-1)!.closest("[data-artifact-comment-ui]") as HTMLElement;
+		const before = box().style.top;
+		fromPage("ao/commentPickRect", { rect: { x: 10, y: 100, w: 200, h: 24 } });
+		await waitFor(() => expect(box().style.top).not.toBe(before));
 	});
 });

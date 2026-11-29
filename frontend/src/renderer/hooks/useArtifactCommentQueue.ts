@@ -140,11 +140,16 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 		useArtifactCommentsStore.getState().add(key, name, { place, feedback: feedback.trim() });
 		setStatus((current) => (current === "error" ? current : "idle"));
 	}, [key, name]);
-	/** Sends one comment on `place` straight away, leaving the others where they are. */
+	/**
+	 * Sends one comment on `place` straight away, leaving the others where they
+	 * are. It is saved on the file's list first, so a failed send keeps it there
+	 * to send again; an accepted one drops it.
+	 */
 	const sendAt = useCallback((place: ArtifactCommentPlace, feedback: string) => {
 		if (!feedback.trim()) return Promise.resolve(false);
-		return run([{ id: crypto.randomUUID(), createdAt: new Date().toISOString(), place, feedback: feedback.trim() }]);
-	}, [run]);
+		const id = useArtifactCommentsStore.getState().add(key, name, { place, feedback: feedback.trim() });
+		return sendOne(id);
+	}, [key, name, sendOne]);
 	const add = useCallback((target: FileAnnotationTarget, feedback: string) => addAt(artifactCommentPlace(target), feedback), [addAt]);
 	const sendNow = useCallback((target: FileAnnotationTarget, feedback: string) => sendAt(artifactCommentPlace(target), feedback), [sendAt]);
 	const sendAll = useCallback(() => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key)), [key, run]);

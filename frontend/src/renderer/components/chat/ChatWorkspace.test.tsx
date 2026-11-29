@@ -736,6 +736,35 @@ describe("ChatWorkspace timeline", () => {
 				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
 			}
 		});
+
+		it("sends a comment batch whose steer was uncertain again under the same message id, so it is not delivered twice", async () => {
+			const snapshot = running(chatFixtureLongHistory(8));
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send: vi.fn() });
+			const onSteer = vi.fn().mockRejectedValueOnce(new Error("The steer may have reached the agent.")).mockResolvedValue({ status: "accepted" });
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onSteer={onSteer} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Only the unit ones");
+				await userEvent.keyboard("{Control>}{Enter}{/Control}");
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+				// The comments are back on the list, to send again.
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]?.comments).toHaveLength(1));
+				// The draft's own recovery set aside, the message is sent again with the comments.
+				await userEvent.click(screen.getByRole("button", { name: "Abandon recovery" }));
+				const box = screen.getByRole("combobox", { name: "Message the agent" });
+				if (!box.textContent?.includes("Only the unit ones")) await typeInLexicalEditor(box, "Only the unit ones");
+				box.focus();
+				await userEvent.keyboard("{Control>}{Enter}{/Control}");
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(3));
+				expect(parseArtifactCommentBatch(onSteer.mock.calls[1]![0])).not.toBeNull();
+				expect(onSteer.mock.calls[1]![2]).toBe(onSteer.mock.calls[0]![2]);
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]).toBeUndefined());
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
+		});
 	});
 
 	it("releases on a small nudge up from the end and re-latches when the reader scrolls back down", () => {

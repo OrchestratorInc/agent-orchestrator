@@ -196,7 +196,7 @@ function ShownCommentPopover({ comment, number, queue, range }: { comment: Pendi
 	}, [range]);
 	return createPortal(
 		<div
-			className="fixed w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+			className="fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
 			data-artifact-comment-ui=""
 			ref={cardRef}
 			style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
@@ -334,6 +334,12 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const count = comments.length;
+	// A comment on the whole file or a line has no place on the page to open beside: its popover opens over the bar.
+	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
+	const unanchoredIndex = shownId ? comments.findIndex((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line")) : -1;
+	const unanchored = unanchoredIndex >= 0 ? comments[unanchoredIndex]! : null;
+	const unanchoredRef = useRef<HTMLDivElement>(null);
+	useDismissShown(unanchoredRef, Boolean(unanchored));
 	// The viewer's zoom controls float at the bottom centre too; the bar sits above them while the file can zoom.
 	const { available: zoomable } = useArtifactZoomState(useArtifactZoomController());
 	useEffect(() => {
@@ -375,6 +381,23 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 	};
 	return (
 		<div className={cn("pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3", zoomable ? "bottom-14" : "bottom-4")} data-artifact-comment-ui="" data-testid="artifact-comments-bar">
+			{unanchored ? (
+				<div
+					className="pointer-events-auto absolute bottom-full left-1/2 mb-2 flex max-h-[50vh] w-80 max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+					ref={unanchoredRef}
+				>
+					<LocalCommentCard
+						comment={unanchored}
+						number={unanchoredIndex + 1}
+						onClose={() => setShown(null)}
+						onRemove={() => {
+							remove(unanchored.id);
+							setShown(null);
+						}}
+						onSend={() => queue.sendOne(unanchored.id)}
+					/>
+				</div>
+			) : null}
 			<Popover open={open && count > 0} onOpenChange={(next) => setReviewOpen(next ? key : null)}>
 				<PopoverAnchor asChild>
 					<div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-overlay py-1 pl-3 pr-1 text-sm shadow-(--shadow-popover)" role="toolbar" aria-label={t("artifactComments.local.barLabel")}>

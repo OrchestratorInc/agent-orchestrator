@@ -95,7 +95,8 @@ type ArtifactCommentsState = {
 	/** The comment whose popover is open, beside where it is. Not saved. */
 	shown: { key: string; id: string } | null;
 	setShown: (shown: { key: string; id: string } | null) => void;
-	add: (key: string, name: string, comment: Omit<PendingArtifactComment, "id" | "createdAt">) => void;
+	/** Saves a comment on the file's list; returns its id. */
+	add: (key: string, name: string, comment: Omit<PendingArtifactComment, "id" | "createdAt">) => string;
 	remove: (key: string, id: string) => void;
 	/** Marks comments as on their way: out of view and out of any other send, still saved. */
 	markSending: (key: string, ids: readonly string[]) => void;
@@ -140,12 +141,16 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => (
 	setPicking: (key) => set({ pickingFor: key }),
 	shown: null,
 	setShown: (shown) => set({ shown }),
-	add: (key, name, comment) => set((state) => ({
-		pending: withComments(state.pending, key, name, [
-			...(state.pending[key]?.comments ?? []),
-			{ ...comment, id: crypto.randomUUID(), createdAt: new Date().toISOString() },
-		]),
-	})),
+	add: (key, name, comment) => {
+		const id = crypto.randomUUID();
+		set((state) => ({
+			pending: withComments(state.pending, key, name, [
+				...(state.pending[key]?.comments ?? []),
+				{ ...comment, id, createdAt: new Date().toISOString() },
+			]),
+		}));
+		return id;
+	},
 	remove: (key, id) => set((state) => {
 		const artifact = state.pending[key];
 		if (!artifact) return {};
