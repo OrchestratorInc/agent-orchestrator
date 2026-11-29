@@ -323,16 +323,25 @@ func briefHash(canonical string) string {
 // with the same start and end. A request that only contains the brief, or extends it,
 // does not match.
 func turnCarriesBrief(request string, length int, hash string) bool {
+	_, ok := recordedBrief(request, length, hash)
+	return ok
+}
+
+// recordedBrief returns the part of a recorded request that carries the
+// brief, and whether it does (see turnCarriesBrief).
+func recordedBrief(request string, length int, hash string) (string, bool) {
 	request = canonicalBrief(request)
 	if matchesBriefFingerprint(request, length, hash) {
-		return true
+		return request, true
 	}
 	// The one header Orchestrator puts in front of a message from another
 	// session (`[from <session>] `, as `ao send` writes it) is not the brief.
 	if m := senderHeader.FindStringIndex(request); m != nil {
-		return matchesBriefFingerprint(request[m[1]:], length, hash)
+		if rest := request[m[1]:]; matchesBriefFingerprint(rest, length, hash) {
+			return rest, true
+		}
 	}
-	return false
+	return "", false
 }
 
 // senderHeader is the `[from <session-id>]` prefix `ao send` writes.
@@ -1415,24 +1424,51 @@ func terminalTaskUnconfirmed(sess taskSession) taskEvaluation {
 // send, and, when the id carries the brief's fingerprint, carrying that brief.
 // Other work recorded after the send is never taken for the task. -1 when no
 // such turn is recorded yet.
+//
+// A complete record is matched by a hash of its whole text. A record the
+// recorder shortened keeps only the brief's two ends, so a different brief
+// of the same length with the same ends would match too: when the shortened
+// records that match differ from each other, the brief's own turn cannot be
+// told apart and none is chosen (the task stays unconfirmed). The same brief
+// recorded twice is not ambiguous; its first turn is the task's.
 func selectTerminalTaskTurn(turns []domain.HandoffTurn, id taskID, since time.Time) int {
 	length, hash, fingerprinted := id.terminalBriefFingerprint()
+	found, first := -1, ""
 	for i, turn := range turns {
 		if turn.At.Before(since) {
 			continue
 		}
-		if !fingerprinted || turnCarriesBrief(turn.UserRequest, length, hash) {
+		if !fingerprinted {
 			return i
 		}
+		text, ok := recordedBrief(turn.UserRequest, length, hash)
+		if !ok {
+			continue
+		}
+		if len(text) == length {
+			// A complete record: its whole text matched the brief.
+			if found < 0 {
+				return i
+			}
+			continue
+		}
+		switch {
+		case found < 0:
+			found, first = i, text
+		case text != first:
+			return -1
+		}
 	}
-	return -1
+	return found
 }
 
 // evaluateTerminalHistory judges a terminal task by the session's recorded
 // turns: the first turn from the send time for an orchestrator task, the first
 // turn for a worker task, or the latest turn for a worker an orchestrator task
-// started. A recorded turn with a reply, or one that later turns followed, is
-// done, which a terminal session's activity alone cannot show.
+// started. A recorded turn with a reply is done, which a terminal session's
+// activity alone cannot show. A turn that recorded no reply needs a person
+// once the agent has sat at its prompt past the settle time, or once later
+// turns followed it: the later work is not proof the task was done.
 func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id taskID, now time.Time) taskEvaluation {
 	var idx int
 	since, terminalTask := id.terminalSince()

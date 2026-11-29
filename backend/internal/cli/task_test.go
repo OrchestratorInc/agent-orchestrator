@@ -2292,3 +2292,50 @@ func TestTaskStatusWorkerStoppedWithoutReplyKeepsItsRecovery(t *testing.T) {
 		t.Fatalf("approval fix = %q", fix)
 	}
 }
+
+// selectTerminalTaskTurn picks the brief's own turn. Complete records are told
+// apart by their whole text even when two briefs of the same length share a
+// long preamble. Shortened records that match but differ from each other
+// cannot be told apart, so none is chosen; the same brief recorded twice is
+// not ambiguous.
+func TestSelectTerminalTaskTurnPrefersTheBriefsOwnTurn(t *testing.T) {
+	since := time.Unix(1_800_000_000, 0)
+	idFor := func(brief string) taskID {
+		c := canonicalBrief(brief)
+		return taskID{session: "repo-1", turn: fmt.Sprintf("%s%d-%d-%s", terminalTaskTurnPrefix, since.UnixMilli(), len(c), briefHash(c))}
+	}
+	turns := func(requests ...string) []domain.HandoffTurn {
+		out := make([]domain.HandoffTurn, len(requests))
+		for i, r := range requests {
+			out[i] = domain.HandoffTurn{UserRequest: r, At: since.Add(time.Duration(i+1) * time.Second)}
+		}
+		return out
+	}
+
+	preamble := strings.Repeat("p", 1500)
+	ours, other := preamble+" approve", preamble+" reject!"
+	if got := selectTerminalTaskTurn(turns(other, ours), idFor(ours), since); got != 1 {
+		t.Fatalf("complete records: turn = %d, want 1 (the brief's own)", got)
+	}
+
+	// Same length, same first and last KiB, different middle: once the
+	// recorder shortens both, only their middles (now cut) differ.
+	// The recorder keeps about 8 KiB of each end, more than the fingerprint
+	// hashes, so the copies differ inside what it keeps.
+	edge := strings.Repeat("e", 2000)
+	longOurs := edge + strings.Repeat("x", 20000) + edge
+	longOther := edge + strings.Repeat("x", 3000) + strings.Repeat("y", 14000) + strings.Repeat("x", 3000) + edge
+	cut := func(s string) string { return capHookText(s, maxHookInteractionLen) }
+	if len(longOther) != len(longOurs) || cut(longOurs) == cut(longOther) {
+		t.Fatalf("fixture: len %d vs %d, copies equal %v", len(longOther), len(longOurs), cut(longOurs) == cut(longOther))
+	}
+	if !turnCarriesBrief(cut(longOther), len(longOurs), briefHash(longOurs)) {
+		t.Fatal("fixture: the other brief's shortened copy should match the fingerprint")
+	}
+	if got := selectTerminalTaskTurn(turns(cut(longOther), cut(longOurs)), idFor(longOurs), since); got != -1 {
+		t.Fatalf("ambiguous shortened records: turn = %d, want -1 (unconfirmed)", got)
+	}
+	if got := selectTerminalTaskTurn(turns("other work", cut(longOurs), cut(longOurs)), idFor(longOurs), since); got != 1 {
+		t.Fatalf("the same brief recorded twice: turn = %d, want 1", got)
+	}
+}
