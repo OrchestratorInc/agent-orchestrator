@@ -4001,7 +4001,9 @@ describe("agent browser runtime", () => {
 		for (let i = 1; i < 20; i += 1) {
 			await host.execute("sess-1", "tab-new");
 		}
-		expect(mainContentView.addChildView).toHaveBeenCalledTimes(20);
+		const listed = (await host.execute("sess-1", "tabs")) as { tabs: unknown[] };
+		expect(listed.tabs).toHaveLength(20);
+		expect(mainContentView.addChildView).toHaveBeenCalled();
 	});
 
 	it("escapes page-supplied trust boundary markers in browser logs", async () => {
@@ -4064,7 +4066,7 @@ describe("agent browser runtime", () => {
 	});
 
 	it("keeps stable logical tab IDs, separate targets, and the agent's tab behind the person's", async () => {
-		const { emit, host, invoke, views } = setupTabHost();
+		const { addChildView, childViews, emit, host, invoke, views } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });
 		await host.execute("sess-1", "snapshot");
 		const created = (await host.execute("sess-1", "tab-new", {
@@ -4088,9 +4090,11 @@ describe("agent browser runtime", () => {
 		]);
 		expect(views).toHaveLength(2);
 		// With no panel on screen to hide behind, the agent's never-shown tab was
-		// shown once as a 1px sliver at the window's edge, then parked visible
-		// outside the window so it keeps drawing.
-		expect(views[1].setBounds).toHaveBeenCalledWith({ x: 799, y: 0, width: 1280, height: 720 });
+		// shown once under the app's own window layer (the bottom of the stack),
+		// then parked visible outside the window so it keeps drawing.
+		expect(views[1].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1280, height: 720 });
+		expect(addChildView).toHaveBeenCalledWith(views[1], 0);
+		expect(childViews.at(-1)).toBe(views[1]);
 		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
 		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1280, height: 720 });
 		const ensured = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
@@ -4424,9 +4428,121 @@ describe("agent browser runtime", () => {
 		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t3", panelTabId: "t3" });
 	});
 
-	it("emulates focus for the agent's tab while it works in the background", async () => {
-		const { debuggerCommands, host, invoke, views } = setupTabHost();
+	it("keeps the agent's tab drawing when the person switches away mid-command", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		// The panel draws the agent's page.
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+
+		// The person opens their own tab: no agent command runs in between.
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		// Visible, outside the window (at its own size), with the keepalive.
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(views[0].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
+		expect(debuggerCommands).toContainEqual({ method: "Page.startScreencast", params: expect.objectContaining({ maxWidth: 32 }) });
+	});
+
+	it("keeps the agent's tab drawing when the person closes the panel", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+
+		emit("browser:setBounds", { viewId, revision: 3, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(debuggerCommands).toContainEqual({ method: "Page.startScreencast", params: expect.objectContaining({ maxWidth: 32 }) });
+	});
+
+	it("hands the agent tab's screencast to the phone live stream, which a later keepalive stop cannot end", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+		await host.execute("sess-1", "get", { property: "url" });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+		await host.startLiveStream("sess-1", 7, { frame: vi.fn(), state: vi.fn(), error: vi.fn() });
+
+		// The phone selects the agent's tab: the live stream moves there.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		await vi.waitFor(() => {
+			const starts = debuggerCommands.filter(({ method, params }) => method === "Page.startScreencast" && params?.maxWidth !== 32);
+			expect(starts.length).toBeGreaterThanOrEqual(2);
+		});
+		const liveStart = debuggerCommands.findLastIndex(({ method, params }) => method === "Page.startScreencast" && params?.maxWidth !== 32);
+		// The agent moves to a new tab, which used to stop t1's keepalive.
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		expect(debuggerCommands.slice(liveStart).some(({ method }) => method === "Page.stopScreencast")).toBe(false);
+	});
+
+	it("primes a new agent tab under the app, not behind a blank tab whose view is hidden", async () => {
+		const { addChildView, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		// The person's + opens a blank tab: AO draws its own empty page instead.
+		await invoke("browser:openTab", { viewId });
+
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+
+		expect(addChildView).toHaveBeenCalledWith(views[2], 0);
+		expect(views[2].setBounds).not.toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+	});
+
+	it("parks a priming agent tab at once when the person picks another tab", async () => {
+		const { emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentTabPrimeMs: 40 });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		const opening = host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		// Behind the person's t2, at its bounds, for the prime.
+		await vi.waitFor(() => expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 }));
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+
+		expect(views[2].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
+		await opening;
+	});
+
+	it("does not report retargeted after the agent closes its own tab", async () => {
+		const { host } = setupTabHost();
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+
+		await host.execute("sess-1", "tab-close");
+
+		const result = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string; retargeted?: boolean } };
+		expect(result.target.tabId).toBe("t1");
+		expect(result.target.retargeted).toBeUndefined();
+	});
+
+	it("never makes a viewer tab the agent's own, so the person's next selection frees the agent", async () => {
+		const host = setupTabHost();
+		const { viewId } = (await host.invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.invoke("browser:openTab", { viewId, url: `${AGENT_VIEWER}?embed=1&sq=70&ss=1` });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await host.invoke("browser:selectTab", { viewId, tabId: "a1" });
+		await expect(host.host.execute("sess-1", "get", { property: "url" })).rejects.toMatchObject({ code: "BROWSER_TARGET_MISMATCH" });
+
+		await host.invoke("browser:selectTab", { viewId, tabId: "t1" });
+
+		const result = (await host.host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string } };
+		expect(result.target.tabId).toBe("t1");
+	});
+
+	it("emulates focus for the agent's tab while it works in the background", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
 		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
 		expect(debuggerCommands.some(({ method }) => method === "Emulation.setFocusEmulationEnabled")).toBe(false);
 		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
@@ -4435,6 +4551,10 @@ describe("agent browser runtime", () => {
 		await host.execute("sess-1", "get", { property: "url" });
 
 		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } });
+
+		// Brought to the front, the page reports its real focus again.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: false } });
 	});
 
 	it("keeps popup reads and mutations on the reported tab and returns their AO target identity", async () => {

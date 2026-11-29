@@ -682,6 +682,8 @@ type BrowserEntry = {
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
+  // Focus emulation is on (emulateAgentFocus); releaseAgentTab turns it off.
+  focusEmulated?: boolean;
   state: BrowserNavState;
   // Set on a tab that shows the agent's own browser: the agent browser tab it
   // shows, for life ("" until its viewer first reports).
@@ -747,7 +749,10 @@ type BrowserSessionEntry = {
   profilePartition: string;
   tabs: Map<string, BrowserEntry>;
   activeTabId: string;
-  activationRevision: number;
+  // The never-drawn agent tab being primed (keepAgentTabPainted): a
+  // selection during those moments parks it, so it cannot cover the tab the
+  // person picked.
+  primingTabId?: string;
   nextTabNumber: number;
   // Automatic mobile preview selection only owns the initial unused tab.
   // Keep this across reconnects so user-created blank tabs stay blank.
@@ -1712,7 +1717,6 @@ export function createBrowserViewHost(
         profilePartition: sessionBrowserPartition(profileId, hostId),
         tabs: new Map(),
         activeTabId: "",
-        activationRevision: 0,
         nextTabNumber: 1,
         livePreviewPending: true,
         bounds: OFFSCREEN_BOUNDS,
@@ -1990,30 +1994,69 @@ export function createBrowserViewHost(
     void debug.sendCommand("Page.startScreencast", AGENT_KEEPALIVE_SCREENCAST).catch(stop);
   };
 
+  // Stops what keeps the agent's tab working out of sight: the keepalive
+  // screencast and focus emulation (a page in the panel, or one the agent
+  // left, must report its real focus).
+  const releaseAgentTab = (entry: BrowserEntry): void => {
+    entry.stopKeepalive?.();
+    if (!entry.focusEmulated) return;
+    entry.focusEmulated = false;
+    const debug = entry.view.webContents.debugger;
+    if (debug?.isAttached())
+      void debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
+  };
+
+  // The agent's own tab, drawn before: leaving the panel it can keep drawing
+  // out of sight at once, with no priming.
+  const isAgentsDrawnTab = (session: BrowserSessionEntry, entry: BrowserEntry): boolean =>
+    Boolean(options.agentBrowserRuntime) &&
+    session.agentTargetTabId === entry.tabId &&
+    entry.agentTab === undefined &&
+    entry.painted === true;
+
+  // Visible, at its size, outside the window, with the keepalive running.
+  const parkAgentTabDrawing = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
+    // Show before moving, so Chromium takes the new bounds.
+    entry.view.setVisible?.(true);
+    applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS);
+    // The live stream's screencast still runs on it until it moves to the new
+    // tab, and stopping that would end a keepalive started now: the agent's
+    // next command starts it instead.
+    if (session.live?.tabId !== entry.tabId) startKeepalive(entry);
+  };
+
   // Puts a never-drawn tab on screen where the person cannot see it, so
-  // Chromium sets it up for input: right behind the tab they have in front, at
-  // its bounds, when that tab shows in the panel; else as a 1px sliver at the
-  // window's edge. Moving this hidden view in the stack, not the person's live
-  // page, keeps their page from flashing.
+  // Chromium sets it up for input. Right behind the tab they have in front, at
+  // its bounds, while that tab's page shows (a blank tab, or one that failed to
+  // load, has its view hidden). Otherwise under the app's own window layer: the
+  // shell sits at the bottom of the stack and draws the app over this spot.
+  // Only this hidden view moves in the stack, never the person's live page, so
+  // their page does not flash. Returns whether it went under the shell.
   const primeOutOfSight = (
     session: BrowserSessionEntry,
     entry: BrowserEntry,
     size: BrowserRect,
-  ): void => {
+  ): boolean => {
     const content = options.mainWindow.contentView;
     const front = session.tabs.get(session.activeTabId);
-    const frontIndex = front && isTabOnScreen(session, front)
-      ? content.children?.indexOf(front.view) ?? -1
-      : -1;
+    const frontIndex =
+      front &&
+      front !== entry &&
+      isTabOnScreen(session, front) &&
+      front.view.getVisible?.() !== false &&
+      !isBlankBrowserEntry(front)
+        ? content.children?.indexOf(front.view) ?? -1
+        : -1;
     if (front && frontIndex >= 0) {
       const ownIndex = content.children?.indexOf(entry.view) ?? -1;
       if (ownIndex > frontIndex) content.addChildView(entry.view, frontIndex);
       // Exactly where the person's tab is, so no edge of it shows.
       entry.view.setBounds(front.view.getBounds?.() ?? session.bounds);
-      return;
+      return false;
     }
-    const window = options.mainWindow.getContentBounds();
-    entry.view.setBounds({ x: window.width - 1, y: 0, width: size.width, height: size.height });
+    content.addChildView(entry.view, 0);
+    entry.view.setBounds({ x: 0, y: 0, width: size.width, height: size.height });
+    return true;
   };
 
   // The agent's tab, when the person is not looking at it, stays drawing where
@@ -2030,9 +2073,10 @@ export function createBrowserViewHost(
   ): Promise<void> => {
     // Only one agent tab draws offscreen: one it left goes back to parked.
     for (const other of session.tabs.values()) {
-      if (other === entry || !other.stopKeepalive) continue;
-      other.stopKeepalive();
-      if (other.tabId !== session.activeTabId)
+      if (other === entry || (!other.stopKeepalive && !other.focusEmulated)) continue;
+      const drawing = Boolean(other.stopKeepalive);
+      releaseAgentTab(other);
+      if (drawing && other.tabId !== session.activeTabId)
         applyBrowserViewBounds(other.view, OFFSCREEN_BOUNDS, false);
     }
     if (entry.agentTab !== undefined || isTabOnScreen(session, entry)) return;
@@ -2050,12 +2094,22 @@ export function createBrowserViewHost(
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
     if (!entry.painted) {
-      primeOutOfSight(session, entry, parked);
-      if (agentTabPrimeMs > 0)
-        await new Promise((resolve) => setTimeout(resolve, agentTabPrimeMs));
+      const underShell = primeOutOfSight(session, entry, parked);
+      session.primingTabId = entry.tabId;
+      try {
+        if (agentTabPrimeMs > 0)
+          await new Promise((resolve) => setTimeout(resolve, agentTabPrimeMs));
+      } finally {
+        if (session.primingTabId === entry.tabId) session.primingTabId = undefined;
+      }
       entry.painted = true;
       // The person may have brought it forward, or closed it, meanwhile.
       if (session.tabs.get(entry.tabId) !== entry || isTabOnScreen(session, entry)) return;
+      // Back above the shell, where every tab's view lives, before parking.
+      if (underShell) {
+        options.mainWindow.contentView.addChildView(entry.view);
+        options.onNativeViewAdded?.();
+      }
     }
     entry.view.setBounds(parked);
     startKeepalive(entry);
@@ -2182,7 +2236,12 @@ export function createBrowserViewHost(
         normalizedURL = normalized.href;
       }
       const entry = createTab(session, activate, syncNativeOnActivate);
-      if (preview) session.previewTabId = entry.tabId;
+      // A tab the session's terminal opens (`ao preview`, a link clicked in
+      // it) is the agent's from the start, before its page can open popups.
+      if (preview) {
+        session.previewTabId = entry.tabId;
+        session.agentTargetTabId = entry.tabId;
+      }
       registerBrowserSignalWatcher(session);
       await entry.ready;
       if (normalizedURL) {
@@ -2449,10 +2508,15 @@ export function createBrowserViewHost(
       );
     const previous = session.tabs.get(session.activeTabId);
     if (previous && previous !== next) {
-      applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
+      // The agent's tab keeps drawing out of sight, so a command already
+      // running on it (a screenshot) still gets a painted page.
+      if (isAgentsDrawnTab(session, previous)) parkAgentTabDrawing(session, previous);
+      else applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
     }
+    const priming = session.primingTabId ? session.tabs.get(session.primingTabId) : undefined;
+    if (priming && priming !== next && priming !== previous)
+      applyBrowserViewBounds(priming.view, OFFSCREEN_BOUNDS);
     session.activeTabId = tabId;
-    session.activationRevision += 1;
     if (previous && previous !== next) previous.driver().show(false);
     next.driver().show(true);
     if (session.devtools && isBlankBrowserEntry(next)) destroyDevTools(session);
@@ -2585,8 +2649,7 @@ export function createBrowserViewHost(
     preview = false,
   ): Promise<BrowserTabsState> => {
     if (!options.agentBrowserRuntime) {
-      const entry = await openTab(session, url, true, "opened", false, preview);
-      if (preview) session.agentTargetTabId = entry.tabId;
+      await openTab(session, url, true, "opened", false, preview);
       return listTabs(session);
     }
     return queueNativeOperation(session, async () => {
@@ -2599,10 +2662,8 @@ export function createBrowserViewHost(
       // CDP identity first (ensureNativeActiveTab), as after a person closes a
       // tab. Creating it directly also keeps a first tab from racing the
       // bootstrap page agent-browser makes when it connects to zero targets.
-      const entry = await openTab(session, url, true, "opened", false, preview);
-      // A tab the session's terminal opens (`ao preview`, a link clicked in
-      // it) is the agent's: its next command acts there.
-      if (preview) session.agentTargetTabId = entry.tabId;
+      // A preview tab is the agent's (openTab): its next command acts there.
+      await openTab(session, url, true, "opened", false, preview);
       session.nativeActiveTabId = undefined;
       session.snapshotDeltaBaseline = undefined;
       options.agentBrowserRuntime!.reconcileTargets(session.sessionId);
@@ -3074,6 +3135,9 @@ export function createBrowserViewHost(
           entry.view.setVisible?.(false);
           session.live.sink.error("BROWSER_CAPTURE_UNAVAILABLE", "Browser capture could not be parked outside the desktop window");
         }
+      } else if (isAgentsDrawnTab(session, entry)) {
+        // The panel closing must not stop the agent's tab drawing mid-command.
+        parkAgentTabDrawing(session, entry);
       } else {
         applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
       }
@@ -3092,9 +3156,9 @@ export function createBrowserViewHost(
     applyBrowserViewBounds(entry.view, session.bounds, drawn);
     if (drawn) {
       entry.painted = true;
-      // In the panel it draws anyway; the live stream may run its own
-      // screencast on this tab, which a keepalive would reconfigure.
-      entry.stopKeepalive?.();
+      // In the panel it draws anyway, and reports its real focus; the live
+      // stream may run its own screencast on this tab.
+      releaseAgentTab(entry);
     }
   }
 
@@ -3196,7 +3260,6 @@ export function createBrowserViewHost(
       // it) is the agent's tab: its next command acts there.
       if (!session.tabs.size) {
         const entry = await openTab(session, url, true, "opened", false, preview);
-        if (preview) session.agentTargetTabId = entry.tabId;
         return pushNavState(options, entry);
       }
       const entry = activeEntry(session);
@@ -4529,6 +4592,9 @@ export function createBrowserViewHost(
 		const entry = activeEntry(session);
 		await ensureDebugger(entry);
 		if (session.live !== live || activeEntry(session) !== entry) return;
+		// A page has one screencast: the live stream owns this tab's from here,
+		// so stopping the keepalive later cannot end it.
+		entry.stopKeepalive?.();
 		applySessionBounds(session, entry);
 		const cast = new BrowserScreencast(
 			entry.view.webContents.debugger!,
@@ -5255,7 +5321,7 @@ export function createBrowserViewHost(
                 "ref is required",
               ),
               ...(args.human === true ? { human: true } : {}),
-            });
+            }, signal, args.human === true ? async () => assertPanelPainted(session) : undefined);
           case "dblclick":
           case "focus":
           case "hover":
@@ -5332,7 +5398,7 @@ export function createBrowserViewHost(
                 "target ref is required",
               ),
               ...(args.human === true ? { human: true } : {}),
-            });
+            }, signal, args.human === true ? async () => assertPanelPainted(session) : undefined);
           case "unhighlight":
             return agentURLResult(await unhighlightEntry(entry));
           case "tabs":
@@ -5374,6 +5440,10 @@ export function createBrowserViewHost(
                 `Browser tab ${tabId} does not exist`,
               );
             await closing.driver().close(signal);
+            // The agent closed its own tab: its next command takes the tab in
+            // front without reporting `retargeted` (that means the person
+            // closed it).
+            if (session.agentTargetTabId === tabId) session.agentTargetTabId = undefined;
             return { closedTabId: tabId, ...agentTabsResult(session) };
           }
           case "scroll":
@@ -5906,7 +5976,11 @@ function agentEntry(session: BrowserSessionEntry): BrowserEntry {
 function bindAgentTarget(session: BrowserSessionEntry): boolean {
   const own = session.agentTargetTabId;
   if (own && session.tabs.has(own)) return false;
-  session.agentTargetTabId = session.activeTabId || undefined;
+  // A viewer tab (the agent browser's page, shown) is never the agent's own:
+  // agent-browser cannot target it. The agent keeps following the person's
+  // tab until it has a real one, so their next selection frees it.
+  const front = session.tabs.get(session.activeTabId);
+  session.agentTargetTabId = front && front.agentTab === undefined ? front.tabId : undefined;
   return own !== undefined;
 }
 
@@ -6423,6 +6497,7 @@ async function emulateAgentFocus(entry: BrowserEntry): Promise<void> {
   if (!debug?.isAttached()) return;
   try {
     await debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    entry.focusEmulated = true;
   } catch {
     // The page still works without it; only focus-sensitive sites differ.
   }
