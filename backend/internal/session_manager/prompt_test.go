@@ -50,7 +50,10 @@ func TestBuildSystemPrompt_WorkerIncludesRulesAndOrchestrator(t *testing.T) {
 		"For a workspace project whose recorded session branch",
 		"`<session-branch>-<topic>`",
 		"Keep the full collision suffix",
-		"ao session claim-pr <full-pr-url>",
+		"Right after every `gh pr create` (or other PR/MR creation), run `ao session claim-pr \"$AO_SESSION_ID\" <pr-url> --no-takeover` unless the PR already shows on this session.",
+		"If the claim is refused because another session owns the PR, report it instead of retrying without the flag.",
+		"Branch attribution runs on a poll and can lag, so do not rely on it.",
+		"`ao session claim-pr \"$AO_SESSION_ID\" <full-pr-url> --no-takeover`",
 		"## Docker Containers Started By This Session",
 		"## Worktree Git Isolation",
 		"provider's verified full head commit SHA",
@@ -395,7 +398,7 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 	}
 
 	on := build(true, true)
-	for _, want := range append(common, "This project asks workers to request it", "run `ao review trigger` again for the new head", "findings arrive in this session as PR review comments", "check `ao review ls` for the verdict before reporting the work done", "`ao review trigger --pr <url>`", "If it shows the run failed or was cancelled") {
+	for _, want := range append(common, "This project asks workers to request it", "run `ao review trigger` again for the new head", "findings arrive in this session as PR review comments", "one \"AO review done\" message with the verdict", "`ao review trigger --pr <url>`", "sends the requesting session") {
 		if !strings.Contains(on, want) {
 			t.Fatalf("opted-in worker prompt missing %q:\n%s", want, on)
 		}
