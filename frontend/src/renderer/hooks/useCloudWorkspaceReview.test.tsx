@@ -155,6 +155,51 @@ describe("Cloud workspace review queries", () => {
 		await expect(Promise.all([reads[1], reads[3]])).resolves.toHaveLength(2);
 	});
 
+	it("stops chips waiting their turn once the control plane answers that it cannot resolve them", async () => {
+		const reference = { id: "r", order: 1, sessionId: "s", path: "a.ts", side: "new", line: 1, endLine: 1, lines: [], source: { kind: "workspace" }, truncated: false } as unknown as ChatFileReference;
+		const pending: Array<() => void> = [];
+		const resolveFileReference = vi.fn(() => new Promise((_resolve, reject) => pending.push(() => reject(new CloudCpError("no", { status: 501, code: "WORKSPACE_VIEW_UNSUPPORTED" })))));
+		const flag = { current: false };
+		const resolve = resolveCloudFileReference({ resolveFileReference } as unknown as CloudCpClient, "org", flag);
+		const reads = ["1", "2", "3", "4"].map((id) => resolve({ ...reference, id }));
+		await vi.waitFor(() => expect(resolveFileReference).toHaveBeenCalledTimes(2));
+		pending.splice(0).forEach((refuse) => refuse());
+		for (const read of reads) await expect(read).rejects.toThrow(FILE_REFERENCE_RESOLVE_UNSUPPORTED);
+		// The two that waited never asked the route the first answer marked unsupported.
+		expect(resolveFileReference).toHaveBeenCalledTimes(2);
+		expect(flag.current).toBe(true);
+	});
+
+	it("asks a returning worker again for chips the one before it could not resolve", async () => {
+		const queryClient = new QueryClient();
+		const event = (type: string) => ({ type, sessionId: "s", sequence: 1, payload: {}, createdAt: "2026-11-29T00:00:00Z" });
+		const flag = { current: true };
+		await invalidateCloudFileReferences(queryClient, "b", "o", "s", event("workspace.changed"), flag);
+		expect(flag.current).toBe(true);
+		for (const type of ["worker.connected", "worker.ready"]) {
+			flag.current = true;
+			await invalidateCloudFileReferences(queryClient, "b", "o", "s", event(type), flag);
+			expect(flag.current).toBe(false);
+		}
+	});
+
+	it("reads branches and histories again when the session's worker comes back, in every repository", async () => {
+		const queryClient = new QueryClient();
+		const key = cloudWorkspaceReviewQueryKey("b", "o", "s");
+		const keys = {
+			branches: [...key, "branches"],
+			history: [...key, "history", "branch", "feat", "t"],
+			siblingHistory: [...key, "repository:docs", "history", "pr", "#4", "t"],
+			summary: [...key, "summary"],
+			selection: [...key, "history-selection", "k", ""],
+			otherSession: [...cloudWorkspaceReviewQueryKey("b", "o", "other"), "branches"],
+		};
+		for (const queryKey of Object.values(keys)) queryClient.setQueryData(queryKey, {});
+		await invalidateCloudWorkspaceReviewEvent(queryClient, key, { sessionId: "s", sequence: 4, type: "worker.connected", payload: {}, createdAt: "2026-11-29T00:00:00Z" });
+		const invalidated = Object.fromEntries(Object.entries(keys).map(([name, queryKey]) => [name, queryClient.getQueryState(queryKey)?.isInvalidated]));
+		expect(invalidated).toEqual({ branches: true, history: true, siblingHistory: true, summary: false, selection: false, otherSession: false });
+	});
+
 	it("reads chips again after the workspace changes or the session's worker comes back", async () => {
 		const queryClient = new QueryClient();
 		const invalidate = vi.spyOn(queryClient, "invalidateQueries");

@@ -420,12 +420,23 @@ export function resolveCloudFileReference(client: CloudCpClient, orgId: string, 
 			...(target.repository ? { repository: target.repository } : {}),
 		};
 		try {
-			const resolution = await limit(() => client.resolveFileReference(orgId, reference.sessionId, body, { signal }), signal);
+			const resolution = await limit(async () => {
+				// A chip that waited its turn behind the first 501 does not ask again.
+				if (unsupported.current) throw new AoError(FILE_REFERENCE_RESOLVE_UNSUPPORTED, FILE_REFERENCE_RESOLVE_UNSUPPORTED);
+				try {
+					return await client.resolveFileReference(orgId, reference.sessionId, body, { signal });
+				} catch (error) {
+					// Marked before this read hands its turn to the next chip.
+					if (!signal?.aborted && isWorkspaceViewUnsupported(error)) unsupported.current = true;
+					throw error;
+				}
+			}, signal);
 			// The answer names the path inside the repository; the views address it as the reference did.
 			return target.repository && resolution.path ? { ...resolution, path: joinWorkspaceRepositoryPath(target.repository, resolution.path) } : resolution;
 		} catch (error) {
 			// A chip that went away (or a newer read) cancelled this one.
 			if (signal?.aborted) throw error;
+			if (error instanceof AoError && error.code === FILE_REFERENCE_RESOLVE_UNSUPPORTED) throw error;
 			if (isWorkspaceViewUnsupported(error)) {
 				unsupported.current = true;
 				throw new AoError(FILE_REFERENCE_RESOLVE_UNSUPPORTED, FILE_REFERENCE_RESOLVE_UNSUPPORTED);
@@ -447,6 +458,20 @@ export async function invalidateCloudWorkspaceReviewEvent(
 	queryKey: ReturnType<typeof cloudWorkspaceReviewQueryKey>,
 	event: CloudCpClientEvent,
 ): Promise<void> {
+	if (event.type === "worker.connected" || event.type === "worker.ready") {
+		// A branch or PR read answered WORKER_UNAVAILABLE while the worker was
+		// away is not retried (a 4xx) and a history never goes stale, so read
+		// them again once the worker is back, in every repository of the session.
+		await queryClient.invalidateQueries({
+			queryKey,
+			predicate: (query) => {
+				const rest = query.queryKey.slice(queryKey.length);
+				const part = typeof rest[0] === "string" && rest[0].startsWith("repository:") ? rest[1] : rest[0];
+				return part === "branches" || part === "history";
+			},
+		});
+		return;
+	}
 	if (event.type !== "workspace.changed") return;
 	await queryClient.invalidateQueries({ queryKey });
 }
@@ -458,13 +483,15 @@ export async function invalidateCloudWorkspaceReviewEvent(
  * unavailable). A read still running started before the event, so it is
  * replaced by one that starts after it.
  */
-export async function invalidateCloudFileReferences(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, event: CloudCpClientEvent): Promise<void> {
+export async function invalidateCloudFileReferences(queryClient: QueryClient, baseUrl: string, orgId: string, sessionId: string, event: CloudCpClientEvent, unsupported?: { current: boolean }): Promise<void> {
 	if (event.type !== "workspace.changed" && event.type !== "worker.connected" && event.type !== "worker.ready") return;
+	// A replacement worker may resolve chips the one before it refused.
+	if (unsupported && event.type !== "workspace.changed") unsupported.current = false;
 	await queryClient.invalidateQueries({ queryKey: cloudFileReferenceQueryKey(baseUrl, orgId, sessionId) });
 }
 
 /** Keeps a Cloud chat's chips current (invalidateCloudFileReferences). */
-export function useCloudFileReferenceEvents(args: { baseUrl: string; orgId?: string; sessionId: string; enabled: boolean }): void {
+export function useCloudFileReferenceEvents(args: { baseUrl: string; orgId?: string; sessionId: string; enabled: boolean; unsupported?: { current: boolean } }): void {
 	const queryClient = useQueryClient();
 	useCloudSessionEventListener({
 		baseUrl: args.baseUrl,
@@ -472,7 +499,7 @@ export function useCloudFileReferenceEvents(args: { baseUrl: string; orgId?: str
 		sessionId: args.sessionId,
 		enabled: args.enabled,
 		onEvent: (event) => {
-			if (args.orgId) void invalidateCloudFileReferences(queryClient, args.baseUrl, args.orgId, args.sessionId, event);
+			if (args.orgId) void invalidateCloudFileReferences(queryClient, args.baseUrl, args.orgId, args.sessionId, event, args.unsupported);
 		},
 	});
 }

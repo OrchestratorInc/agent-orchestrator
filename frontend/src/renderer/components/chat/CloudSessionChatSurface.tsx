@@ -1730,11 +1730,13 @@ export function CloudSessionChatSurface({
 	// resolve them (an older one) marks this resolver unsupported, so the chips
 	// show their captures alone and offer no opening.
 	const cloudOrgId = cloud?.orgId;
-	const fileAnnotationResolver = useMemo(
-		() => cloudOrgId ? { queryKey: cloudFileReferenceQueryKey(baseUrl, cloudOrgId, session.id), resolve: resolveCloudFileReference(client, cloudOrgId, { current: false }) } : undefined,
-		[baseUrl, client, cloudOrgId, session.id],
-	);
-	useCloudFileReferenceEvents({ baseUrl, orgId: cloudOrgId, sessionId: session.id, enabled: Boolean(cloudOrgId && ready) });
+	// A worker coming back clears the mark, as a replacement may resolve them.
+	const fileAnnotationResolver = useMemo(() => {
+		if (!cloudOrgId) return undefined;
+		const unsupported = { current: false };
+		return { queryKey: cloudFileReferenceQueryKey(baseUrl, cloudOrgId, session.id), resolve: resolveCloudFileReference(client, cloudOrgId, unsupported), unsupported };
+	}, [baseUrl, client, cloudOrgId, session.id]);
+	useCloudFileReferenceEvents({ baseUrl, orgId: cloudOrgId, sessionId: session.id, enabled: Boolean(cloudOrgId && ready), unsupported: fileAnnotationResolver?.unsupported });
 	const restoreSession = useRestoreSession();
 	// The archived session a sent message is restoring, so the composer shows the
 	// restore. Kept by id: this surface outlives the session it shows.
