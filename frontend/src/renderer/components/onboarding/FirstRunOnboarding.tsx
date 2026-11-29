@@ -292,6 +292,9 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 	const setStep = (next: Step) => {
 		storeStep(next);
 		setStepState(next);
+		// Tell the parent right away, so its close-on-project check never
+		// acts on the page the person just left.
+		onStepChange?.(next);
 	};
 	useEffect(() => {
 		onStepChange?.(step);
