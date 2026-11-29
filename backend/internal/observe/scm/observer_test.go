@@ -1209,6 +1209,29 @@ func TestPoll_DiscoversSameRepoPRAfterRename(t *testing.T) {
 	}
 }
 
+// PR #9302's shape: a renamed task's root branch owns a sibling PR listed
+// under the repository's pre-transfer name, whose head and base GitHub reports
+// under the new owner.
+func TestPoll_DiscoversRootSiblingListedUnderPreTransferName(t *testing.T) {
+	store := testStoreWithSession()
+	store.sessions[0].Metadata.Branch = "ao/design-guidelines/root"
+	store.sessions[0].TemporaryBranch = "ao/p-1/root"
+	provider := &fakeProvider{
+		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "v2"}},
+		openPRs: map[string][]ports.SCMPRObservation{prKey(testRepo, 0): {{
+			URL: "https://github.com/neworg/r/pull/1", Number: 1, SourceBranch: "ao/design-guidelines/context-ring-size",
+			HeadRepo: "NewOrg/r", BaseRepo: "NewOrg/r", TargetBranch: "main", HeadSHA: "sha1",
+		}}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	if err := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(1, 0).UTC()).Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.writes) == 0 || store.writes[0].pr.SessionID != "p-1" || store.writes[0].pr.SourceBranch != "ao/design-guidelines/context-ring-size" {
+		t.Fatalf("root sibling listed under the old repository name must attach to p-1, got %#v", store.writes)
+	}
+}
+
 func mustGit(t *testing.T, args ...string) {
 	t.Helper()
 	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
