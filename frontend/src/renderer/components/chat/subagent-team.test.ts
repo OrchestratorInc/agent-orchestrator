@@ -255,6 +255,28 @@ describe("readSubagent", () => {
 		expect(readSubagent(launch("a", { status: "cancelled" }), [], true).state).toBe("stopped");
 	});
 
+	// Copilot's driver files a background child's work itself: its launch completes at
+	// once with a note to the model, and says it is background in the detail.
+	function copilotLaunch(id: string): ConversationActivity {
+		const base = launch(id, {
+			output: JSON.stringify([{ text: "Agent started in background with agent_id: a1. You'll be notified when it completes.", type: "text" }]),
+		});
+		return { ...base, activityKind: "mcp_tool", detail: { ...base.detail, providerToolName: "Task", nestedAgent: undefined, background: true } };
+	}
+
+	it("keeps a background launch working until its child reports, and done after", () => {
+		expect(readSubagent(copilotLaunch("a"), [], true).state).toBe("working");
+		const agent = readSubagent(copilotLaunch("a"), [step("a1", "tool-a"), handback("h", "tool-a", "Only README.md.")], false);
+		expect(agent.state).toBe("done");
+		expect(agent.report).toBe("Only README.md.");
+	});
+
+	it("never presents a background launch's note as its report", () => {
+		const agent = readSubagent(copilotLaunch("a"), [step("a1", "tool-a")], false);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
 	it("takes only its own hand-back when a child started a child of its own", () => {
 		const outer = launch("outer");
 		const inner = { ...launch("inner"), detail: { ...launch("inner").detail, parentProviderItemId: "tool-outer" } };
