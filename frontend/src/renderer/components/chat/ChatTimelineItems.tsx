@@ -2243,11 +2243,15 @@ function GenericActivityRow({
 						<StepTarget text={path} title={pathTitle} />
 					</span>
 				) : (
+					// A provider that titles a command with the command line itself (agy and
+					// other ACP agents) puts the whole line here, so the label truncates and
+					// the line stays one hover away.
 					<strong
 						className={cn(
+							"min-w-0 truncate",
 							compactSummary
-								? "activity-row-label shrink-0 text-xs font-normal text-muted-foreground group-hover/activity:text-foreground"
-								: "min-w-0 truncate font-medium",
+								? "activity-row-label text-xs font-normal text-muted-foreground group-hover/activity:text-foreground"
+								: "font-medium",
 							!compactSummary &&
 								(activity.status === "failed"
 									? "text-destructive"
@@ -2255,7 +2259,7 @@ function GenericActivityRow({
 										? "font-normal text-muted-foreground"
 										: "text-foreground"),
 						)}
-						title={compactSummary ? undefined : noticeLabel ?? label}
+						title={noticeLabel ?? label}
 					>
 						<ActivityTitle text={noticeLabel ?? label} />
 					</strong>
