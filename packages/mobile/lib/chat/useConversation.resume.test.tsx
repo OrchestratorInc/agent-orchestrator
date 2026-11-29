@@ -128,6 +128,28 @@ it("fails a waiting send when the machine can't be reached, reserving nothing", 
 	expect(posted("/messages")).toEqual([]);
 });
 
+// Resending a failed message reuses its reserved id. A wait that fails must
+// leave that message as it was, failed with its Retry and Discard, not take it
+// away while its reserved record stays and blocks the next send.
+it("keeps a failed, reserved send resolvable when its resend's wait fails", async () => {
+	const waitForConnection = vi.fn(async (): Promise<ServerConfig> => { throw new Error("Can't reach A."); });
+	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" id="resend" waitForConnection={waitForConnection} />); });
+	const deliver = fixture.request.getMockImplementation()!;
+	fixture.request.mockImplementation(async (cfg: ServerConfig, path: string, init?: RequestInit) => {
+		if (String(path).endsWith("/messages") && init?.method === "POST") throw new Error("The machine went away");
+		return deliver(cfg, path, init);
+	});
+	await act(async () => { await conversation.send("Lost on the way").catch(() => {}); });
+	expect(conversation.pendingSends.map((item) => [item.draftText, item.state])).toEqual([["Lost on the way", "failed"]]);
+	const failedId = conversation.pendingSends[0].id;
+	expect(reservedSends()).toHaveLength(1);
+
+	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="resend" waitForConnection={waitForConnection} />));
+	await act(async () => { await expect(conversation.send("Lost on the way", undefined, undefined, undefined, undefined, failedId)).rejects.toThrow("Can't reach A."); });
+	expect(conversation.pendingSends.map((item) => [item.id, item.state])).toEqual([[failedId, "failed"]]);
+	expect(reservedSends()).toHaveLength(1);
+});
+
 it("still refuses at once where nothing can wait for a connection", async () => {
 	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" id="nowait" />); });
 	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="nowait" />));

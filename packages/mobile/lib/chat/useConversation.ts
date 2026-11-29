@@ -612,14 +612,24 @@ export function useMobileConversation(
 	// waiting while the machine's check runs. Nothing is reserved until there
 	// is somewhere to send it: a reserved record that never reached the machine
 	// would block the next send with "Resolve the previous message". A wait that
-	// fails takes the entry away, and the composer puts the text back.
+	// fails takes a new send's entry away, and the composer puts the text back.
+	// A resend of a failed message reuses its reserved id: that one goes back to
+	// failed, keeping its Retry and Discard, since its record is still reserved.
+	const pendingSendsRef = useRef(pendingSends);
+	pendingSendsRef.current = pendingSends;
 	const connectionForSend = useCallback(async (waiting: PendingSend): Promise<ServerConfig> => {
 		if (cfg) return cfg;
+		const replaced = pendingSendsRef.current.find((item) => item.id === waiting.id && item.state !== "waiting");
 		setPendingSends((old) => upsertPending(old, waiting));
 		try {
 			return await connection();
+		} catch (cause) {
+			if (replaced) setPendingSends((old) => upsertPending(old, replaced));
+			throw cause;
 		} finally {
-			setPendingSends((old) => old.filter((item) => !(item.id === waiting.id && item.state === "waiting")));
+			// A new send's entry goes either way; a resend's is restored above, or
+			// taken over by its delivery.
+			if (!replaced) setPendingSends((old) => old.filter((item) => !(item.id === waiting.id && item.state === "waiting")));
 		}
 	}, [cfg, connection]);
 
