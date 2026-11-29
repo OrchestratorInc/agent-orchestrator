@@ -245,11 +245,11 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 });
 
 describe("orchestrator defaults refreshed from Chat", () => {
-	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>) {
+	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>, onSaveState?: (state: { phase: string; dirty?: boolean }) => void) {
 		return <QueryClientProvider client={new QueryClient()}><TooltipProvider>
 			<ProjectSettingsEditor initialValues={values} refreshOrchestratorDefaults section="agents"
 				capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: true }}
-				details={[]} modelScope={() => ""} save={save}
+				details={[]} modelScope={() => ""} save={save} onSaveState={onSaveState}
 				renderAgent={({ role, value, onChange }) => <input aria-label={`${role} choice`} value={value} onChange={(event) => onChange(event.target.value)} />} />
 		</TooltipProvider></QueryClientProvider>;
 	}
@@ -267,13 +267,15 @@ describe("orchestrator defaults refreshed from Chat", () => {
 
 	it("refreshes a saved choice before the project props catch up", async () => {
 		const save = vi.fn().mockResolvedValue({});
-		const view = render(refreshedEditor(initialValues, save));
+		const onSaveState = vi.fn();
+		const view = render(refreshedEditor(initialValues, save, onSaveState));
 		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
 		fireEvent.submit(document.getElementById("project-settings-form")!);
-		await screen.findByText("Saved");
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false })));
 		expect(save).toHaveBeenCalledTimes(1);
-		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "chat-model" }, save));
+		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "chat-model" }, save, onSaveState));
 		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("pi");
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: false })));
 		expect(save).toHaveBeenCalledTimes(1);
 	});
 
