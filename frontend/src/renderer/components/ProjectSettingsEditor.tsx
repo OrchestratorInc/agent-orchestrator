@@ -91,7 +91,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -109,9 +109,12 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	autoReviewDescription?: string;
 	/** The issue intake row's description, for an intake with rules of its own. */
 	intakeDescription?: string;
-	save: (values: ProjectSettingsDraft) => Promise<{ values?: ProjectSettingsDraft; replacementError?: string | null }>;
+	/** The saved baseline stays authoritative while project queries catch up. */
+	save: (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => Promise<{ values?: ProjectSettingsDraft; replacementError?: string | null }>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	saveUnchanged?: boolean;
+	/** Follow Chat choices without overwriting an edited orchestrator selection. */
+	refreshOrchestratorDefaults?: boolean;
 	/** Read-only sections appended to the General page (e.g. a Cloud project's Coder template). */
 	generalExtra?: ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
@@ -120,6 +123,24 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initialValues);
 	const saved = useRef(JSON.stringify(initialValues));
+	const upstreamOrchestrator = useRef({ agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel });
+	const orchestratorRefreshVersion = useRef(0);
+	useEffect(() => {
+		const previous = upstreamOrchestrator.current;
+		const next = { agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel };
+		upstreamOrchestrator.current = next;
+		if (!refreshOrchestratorDefaults || (previous.agent === next.agent && previous.model === next.model)) return;
+		orchestratorRefreshVersion.current += 1;
+		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
+		const baselineAgent = baseline.orchestratorAgent;
+		const baselineModel = baseline.orchestratorModel;
+		baseline.orchestratorAgent = next.agent;
+		baseline.orchestratorModel = next.model;
+		saved.current = JSON.stringify(baseline);
+		setDraft((current) => current.orchestratorAgent === baselineAgent && current.orchestratorModel === baselineModel
+			? { ...current, orchestratorAgent: next.agent, orchestratorModel: next.model }
+			: current);
+	}, [initialValues.orchestratorAgent, initialValues.orchestratorModel, refreshOrchestratorDefaults]);
 	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const [replacementError, setReplacementError] = useState<string>();
@@ -127,12 +148,23 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const [showSaving, setShowSaving] = useState(false);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const mutation = useMutation({
-		mutationFn: (values: ProjectSettingsDraft) => save(values),
-		onSuccess: (result, values) => {
-			const normalized = result.values ?? values;
+		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
+		onMutate: () => orchestratorRefreshVersion.current,
+		onSuccess: (result, values, startedAtVersion) => {
+			const newerRefresh = refreshOrchestratorDefaults && startedAtVersion !== undefined && startedAtVersion !== orchestratorRefreshVersion.current;
+			const latest = upstreamOrchestrator.current;
+			const normalized = newerRefresh
+				? { ...(result.values ?? values), orchestratorAgent: latest.agent, orchestratorModel: latest.model }
+				: result.values ?? values;
 			saved.current = JSON.stringify(normalized);
 			failedKey.current = undefined;
-			setDraft((current) => JSON.stringify(current) === JSON.stringify(values) ? normalized : current);
+			setDraft((current) => {
+				if (JSON.stringify(current) === JSON.stringify(values)) return normalized;
+				if (newerRefresh && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
+					return { ...current, orchestratorAgent: latest.agent, orchestratorModel: latest.model };
+				}
+				return current;
+			});
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},

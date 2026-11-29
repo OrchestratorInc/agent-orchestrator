@@ -6649,6 +6649,12 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	color: inherit;
 }
 
+/* Text an unsent artifact comment is on, until the comment goes to the agent. */
+[data-artifact-selection-scope] ::highlight(artifact-comment-pending) {
+	background-color: color-mix(in oklch, var(--color-brand-logo) 18%, transparent);
+	color: inherit;
+}
+
 /* pdf.js text layer over a PDF page canvas: invisible text sized to the page's glyphs, so it can be selected. */
 .pdf-text-layer {
 	position: absolute;

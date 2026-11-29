@@ -362,7 +362,7 @@ function openForge(url: string | undefined) {
 }
 
 /** What GitHub reported on the session's PR, in the PR glyph tinted by what it means. */
-function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAutomation; createdAt: string }) {
+export function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAutomation; createdAt: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { pr } = automation;
