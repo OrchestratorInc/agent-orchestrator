@@ -97,7 +97,7 @@ On macOS the user can then open the app with `open "/Applications/Agent Orchestr
 
 If the user has the desktop app, end by telling them what to do in the app, not in a shell. Only the Homebrew cask puts `ao` on the user's PATH; other app installs don't, so do not give them `ao` commands to run.
 
-If they installed only the CLI (`install.sh`, no app), end with the project id, the task id if you started one, and the commands that follow it, by the full path the installer printed (by default `~/.local/bin/ao`): `~/.local/bin/ao task status <task-id>`, `~/.local/bin/ao session ls`, and `~/.local/bin/ao stop` to stop the daemon. Plain `ao` works once that folder is on their PATH; the installer printed the line that adds it. The rest of this section is for app users.
+If they installed only the CLI (`install.sh`, no app), end with the project id, the task id if you started one, and the commands that follow it, by the full path the installer printed (by default `~/.local/bin/ao`): `~/.local/bin/ao task status <task-id>`, `~/.local/bin/ao session ls`, and `~/.local/bin/ao stop` to stop the daemon. If the installer warned that `~/.local/bin/ao` belongs to another program, or that another `ao` comes first on PATH, keep using the path it printed. Otherwise plain `ao` works once the folder is on their PATH, and the installer printed the line that adds it. The rest of this section is for app users.
 
 - Their project is in the sidebar. Its board has **New task**, which starts a worker, and **Orchestrator**, which opens the project's main agent.
 - Link each session you started as `ao://sessions/{project-id}/{session-id}` so they can open it. See [session.md](session.md).

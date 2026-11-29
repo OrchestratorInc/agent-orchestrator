@@ -82,6 +82,7 @@ ao stop >/dev/null
 mkdir -p "$HOME/.config/systemd/user"
 # The release current names now: on Linux the steps above already pruned $second.
 named="$(readlink "$HOME/.ao/host/current")"
+[[ -d "$named" ]] || fail "the service fixture names a release that does not exist"
 printf 'ExecStart=%s/resources/daemon/ao serve --foreground\n' "$named" > "$HOME/.config/systemd/user/dev-agent-orchestrator-serve.service"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "third install"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "fourth install"
