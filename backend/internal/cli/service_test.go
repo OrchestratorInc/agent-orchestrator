@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
@@ -1807,5 +1808,100 @@ func TestServiceSystemdUninstallWithNoUnitLoadedRemovesTheFile(t *testing.T) {
 	}
 	if _, err := os.Stat(st.File); err != nil {
 		t.Fatalf("unit file removed although the manager could not be asked: %v", err)
+	}
+}
+
+// Install and uninstall for one data dir's service run one at a time.
+func TestServiceInstallWaitsForAnotherServiceChange(t *testing.T) {
+	cfg := setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = old })
+	oldWait := serviceLockWait
+	serviceLockWait = 0
+	t.Cleanup(func() { serviceLockWait = oldWait })
+	held, err := datadirlock.AcquireNamed(context.Background(), cfg.dataDir, "service.lock", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []serviceCall
+	for _, cmd := range []string{"install", "uninstall"} {
+		args := []string{"service", cmd}
+		if cmd == "install" {
+			args = append(args, "--no-wait")
+		}
+		if _, _, err := executeCLI(t, serviceTestDeps(&calls, nil), args...); err == nil || !strings.Contains(err.Error(), "is running for") {
+			t.Fatalf("%s: err = %v, want a busy error while another change holds the lock", cmd, err)
+		}
+	}
+	if len(calls) != 0 {
+		t.Fatalf("the service manager was called while locked: %v", calls)
+	}
+	_ = held.Release()
+	if _, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait"); err != nil {
+		t.Fatalf("install after the lock was released: %v", err)
+	}
+}
+
+// A unit written outside ~/.config/systemd/user is enabled by its path, and
+// the manager reloads before the restart.
+func TestServiceSystemdEnablesUnitOutsideDefaultDirByPath(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	out, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range calls {
+		if c.name == "systemctl" && len(c.args) > 1 && c.args[1] != "show" {
+			got = append(got, strings.Join(c.args[1:], " "))
+		}
+	}
+	want := []string{"daemon-reload", "enable --no-reload " + st.File, "daemon-reload", "restart " + st.Name + ".service"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("systemctl calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A failed reinstall over an inactive unit stops the replacement the accepted
+// restart may have started, then puts the earlier definition back.
+func TestServiceSystemdReinstallRollbackStopsReplacementWhenOldWasInactive(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	if _, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait"); err != nil {
+		t.Fatal(err)
+	}
+	deps := systemdDeps(t, map[string]string{"systemctl --user is-active": "inactive\n", "systemctl --user is-enabled": "enabled\n"}, map[string]bool{"systemctl --user restart": true})
+	var verbs []string
+	inner := deps.CommandOutput
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "systemctl" && len(args) > 1 {
+			verbs = append(verbs, args[1])
+		}
+		return inner(ctx, name, args...)
+	}
+	if _, _, err := executeCLI(t, deps, "service", "install", "--port", "3999", "--no-wait"); err == nil {
+		t.Fatal("reinstall with a failing restart succeeded")
+	}
+	joined := strings.Join(verbs, " ")
+	i := strings.LastIndex(joined, "restart")
+	if i < 0 || !strings.Contains(joined[i:], "stop") {
+		t.Fatalf("systemctl verbs %q: the rollback must stop the replacement after the failed restart", joined)
 	}
 }

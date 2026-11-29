@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
 
 const (
@@ -454,6 +455,11 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 	if err != nil {
 		return serviceStatus{}, err
 	}
+	unlock, err := lockServiceChanges(ctx)
+	if err != nil {
+		return serviceStatus{}, err
+	}
+	defer unlock()
 	if spec.Manager == serviceManagerSystemd && strings.Contains(spec.Args[0], "$") {
 		// systemd expands $ in ExecStart, and its ":" prefix that turns
 		// expansion off needs systemd 249+. status and uninstall still work.
@@ -544,7 +550,7 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), launchdServiceGoneWait)
 		defer cancel()
 		if exists {
-			if err := c.restorePreviousService(rctx, spec, previous, previousRunning, previousEnabled); err != nil {
+			if err := c.restorePreviousService(rctx, spec, previous, previousRunning, previousEnabled, restarted); err != nil {
 				return serviceStatus{}, fmt.Errorf("%w; restoring the previous service also failed: %w", cause, err)
 			}
 			return serviceStatus{}, cause
@@ -589,8 +595,21 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		// a rollback always removes the link. The reload above covers
 		// --no-reload.
 		enabled = true
-		if err := c.serviceCmd(ctx, "systemctl", "--user", "enable", "--no-reload", spec.Name+".service"); err != nil {
+		// Outside the default unit directory (XDG_CONFIG_HOME set elsewhere)
+		// the user manager may not search the file's folder: enable it by
+		// path so systemd links it in, then reload so restart finds it.
+		byPath := !systemdUnitInDefaultDir(spec.File)
+		unit := spec.Name + ".service"
+		if byPath {
+			unit = spec.File
+		}
+		if err := c.serviceCmd(ctx, "systemctl", "--user", "enable", "--no-reload", unit); err != nil {
 			return rollback(err)
+		}
+		if byPath {
+			if err := c.serviceCmd(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
+				return rollback(err)
+			}
 		}
 		restarted = true // a job systemd accepted may run even if the client fails
 		if err := c.serviceCmd(ctx, "systemctl", "--user", "restart", spec.Name+".service"); err != nil {
@@ -629,6 +648,41 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		return st, fmt.Errorf("service installed, but the daemon is %s now; check it with `ao service status`", ds.State)
 	}
 	return st, nil
+}
+
+// serviceLockWait is how long install or uninstall waits for another one
+// working on the same data dir's service to finish.
+var serviceLockWait = 30 * time.Second
+
+// lockServiceChanges serializes install and uninstall for this data dir's
+// service, from the ownership checks through activation or rollback, so one
+// cannot stop or remove a unit another has just installed. The lock file
+// lives in the data dir; a filesystem without file locks runs unguarded.
+func lockServiceChanges(ctx context.Context) (func(), error) {
+	_, dataDir, _, err := config.ResolvePaths()
+	if err != nil {
+		return nil, err
+	}
+	lock, err := datadirlock.AcquireNamed(ctx, dataDir, "service.lock", serviceLockWait)
+	switch {
+	case errors.Is(err, datadirlock.ErrUnsupported):
+		return func() {}, nil
+	case errors.Is(err, datadirlock.ErrLocked):
+		return nil, fmt.Errorf("another `ao service install` or `ao service uninstall` is running for %s; try again when it finishes", dataDir)
+	case err != nil:
+		return nil, err
+	}
+	return func() { _ = lock.Release() }, nil
+}
+
+// systemdUnitInDefaultDir reports whether file is in ~/.config/systemd/user,
+// which every systemd user manager searches.
+func systemdUnitInDefaultDir(file string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	return sameDir(filepath.Dir(file), filepath.Join(home, ".config", "systemd", "user"))
 }
 
 // systemdUnitFragment returns the file the systemd user manager loads for
@@ -984,7 +1038,7 @@ func (c *commandContext) launchdJobLoaded(ctx context.Context, spec serviceSpec)
 
 // restorePreviousService puts back the definition a failed reinstall
 // replaced, and starts it again if it was running before.
-func (c *commandContext) restorePreviousService(ctx context.Context, spec serviceSpec, previous []byte, wasRunning, wasEnabled bool) error {
+func (c *commandContext) restorePreviousService(ctx context.Context, spec serviceSpec, previous []byte, wasRunning, wasEnabled, restarted bool) error {
 	if err := writeFileAtomic(spec.File, previous); err != nil {
 		return err
 	}
@@ -996,6 +1050,13 @@ func (c *commandContext) restorePreviousService(ctx context.Context, spec servic
 	case serviceManagerSystemd:
 		if err := c.serviceCmd(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 			return err
+		}
+		if restarted && !wasRunning {
+			// The failed install's restart may have started the replacement
+			// even though the client failed; the earlier service was off.
+			if err := c.serviceCmd(ctx, "systemctl", "--user", "stop", spec.Name+".service"); err != nil {
+				return err
+			}
 		}
 		if !wasEnabled {
 			// The failed install enabled it; a running unit keeps running.
@@ -1102,6 +1163,11 @@ func (c *commandContext) serviceUninstall(ctx context.Context) (serviceStatus, e
 	if err != nil {
 		return serviceStatus{}, err
 	}
+	unlock, err := lockServiceChanges(ctx)
+	if err != nil {
+		return serviceStatus{}, err
+	}
+	defer unlock()
 	exists, owned, err := ownedServiceFile(spec.File)
 	if err != nil {
 		return serviceStatus{}, err

@@ -1151,3 +1151,59 @@ func TestApplyProcessEnvKeepsEmptyValues(t *testing.T) {
 		t.Fatalf("explicitly empty variable lost: %q, %t", v, ok)
 	}
 }
+
+// A replacement seen booting that never becomes ready is reported, so the
+// service manager restarts serve, instead of a clean exit that would leave
+// that daemon unsupervised.
+func TestWaitForReplacementStuckBootingIsAnError(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := fakeBootingDaemon(t, 7070)
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: 7070, Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Owner: "persistent"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	start := now
+	c := &commandContext{deps: Deps{
+		ProcessAlive:   func(int) bool { return true },
+		PIDMayBeHidden: func() bool { return false },
+		Now:            func() time.Time { return now },
+		Sleep:          func(d time.Duration) { now = now.Add(d) },
+	}.withDefaults()}
+	loaded, _ := config.Load()
+	res, err := c.waitForReplacement(context.Background(), loaded)
+	if err == nil || !strings.Contains(err.Error(), "replacement daemon (pid 7070) did not become ready") {
+		t.Fatalf("res = %v, err = %v; want an error for a replacement stuck booting", res, err)
+	}
+	if waited := now.Sub(start); waited < serveReplacementReadyWait {
+		t.Fatalf("gave up after %s; a booting replacement gets %s", waited, serveReplacementReadyWait)
+	}
+}
+
+// A watched daemon that stays alive but unhealthy is reported after a bounded
+// time rather than watched forever.
+func TestServeForegroundReportsDaemonThatStaysUnhealthy(t *testing.T) {
+	h := newForegroundHarness(t)
+	h.daemon(4242, "persistent")
+	h.onTick = func() {
+		// Still alive, but its listener is gone: unhealthy.
+		_ = runfile.Write(h.cfg.runFile, runfile.Info{PID: 4242, Port: 1, StartedAt: time.Unix(100, 0).UTC(), Owner: "persistent"})
+	}
+	start := h.now
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		_, err = h.run()
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve kept watching an unhealthy daemon")
+	}
+	if err == nil || !strings.Contains(err.Error(), "has not answered its health check") {
+		t.Fatalf("err = %v, want an unhealthy-daemon error", err)
+	}
+	if waited := h.now.Sub(start); waited < serveUnhealthyLimit {
+		t.Fatalf("gave up after %s; a busy daemon gets %s", waited, serveUnhealthyLimit)
+	}
+}

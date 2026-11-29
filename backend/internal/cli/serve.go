@@ -267,7 +267,13 @@ var serveForegroundDaemon = runForegroundDaemon
 // after the one it watched stops, and how often it checks the daemon it watches.
 const (
 	serveReplacementWait = 20 * time.Second
-	serveWatchInterval   = 5 * time.Second
+	// serveReplacementReadyWait bounds how long a replacement that was seen
+	// booting may take to become ready before serve gives up on it.
+	serveReplacementReadyWait = 2 * time.Minute
+	// serveUnhealthyLimit bounds how long a watched daemon may stay alive but
+	// unhealthy before serve reports it and exits non-zero.
+	serveUnhealthyLimit = 2 * time.Minute
+	serveWatchInterval  = 5 * time.Second
 )
 
 // serveForeground runs the daemon in this process, or watches the one that
@@ -442,9 +448,13 @@ func (c *commandContext) settleStartup(ctx context.Context, timeout time.Duratio
 }
 
 // waitForReplacement waits briefly for another daemon to become ready for
-// this data dir. It returns nil, nil when none does.
+// this data dir. It returns nil, nil when none appears. A replacement seen
+// booting gets serveReplacementReadyWait to become ready; one that stays
+// unready is an error, so the service manager restarts serve rather than
+// leaving that daemon unsupervised.
 func (c *commandContext) waitForReplacement(ctx context.Context, cfg config.Config) (*serveResult, error) {
-	deadline := c.deps.Now().Add(serveReplacementWait)
+	appearDeadline := c.deps.Now().Add(serveReplacementWait)
+	var readyDeadline time.Time
 	var last daemonStatus
 	var booting *daemonStatus // the last verified replacement seen booting
 	for {
@@ -463,11 +473,23 @@ func (c *commandContext) waitForReplacement(ctx context.Context, cfg config.Conf
 			return &res, nil
 		}
 		last = st
+		stillBooting := false
 		if st.State == stateNotReady && st.workingDirectory != "" && checkDaemonDataDir(st, cfg.DataDir) == nil {
 			b := st
 			booting = &b
+			stillBooting = true
+			if readyDeadline.IsZero() {
+				readyDeadline = c.deps.Now().Add(serveReplacementReadyWait)
+			}
+		}
+		deadline := appearDeadline
+		if stillBooting && readyDeadline.After(deadline) {
+			deadline = readyDeadline
 		}
 		if !c.deps.Now().Before(deadline) {
+			if stillBooting {
+				return nil, fmt.Errorf("the replacement daemon (pid %d) did not become ready within %s; exiting so the service manager restarts serve", st.PID, serveReplacementReadyWait)
+			}
 			if last.State == stateStale {
 				// A replacement started, wrote its run file and died.
 				return nil, fmt.Errorf("the replacement daemon (pid %d) exited without shutting down; exiting so the service manager restarts it", last.PID)
@@ -484,6 +506,7 @@ func (c *commandContext) waitForReplacement(ctx context.Context, cfg config.Conf
 
 // watchDaemon follows the daemon serving this data dir until none is left.
 func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid int, owner string) error {
+	var unhealthySince time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -493,7 +516,21 @@ func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid
 		if err != nil {
 			return err
 		}
+		if st.State != stateUnhealthy {
+			unhealthySince = time.Time{}
+		}
 		switch st.State {
+		case stateUnhealthy:
+			// Alive but not answering: allow for a busy moment, but a daemon
+			// that stays that way cannot serve, so say so rather than look
+			// supervised. Serve does not kill it: it may be the app's.
+			now := c.deps.Now()
+			if unhealthySince.IsZero() {
+				unhealthySince = now
+			}
+			if now.Sub(unhealthySince) >= serveUnhealthyLimit {
+				return fmt.Errorf("the daemon (pid %d) has not answered its health check for %s (%s); stop it with `ao stop` so a healthy one can start", st.PID, serveUnhealthyLimit, st.Error)
+			}
 		case stateReady:
 			if st.PID != pid {
 				if err := checkDaemonDataDir(st, cfg.DataDir); err != nil {
