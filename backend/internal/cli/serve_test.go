@@ -1378,3 +1378,52 @@ func TestWaitForReplacementAllowancePerPIDAndThroughUnhealthy(t *testing.T) {
 		})
 	}
 }
+
+// A daemon that alternates between not ready and unhealthy cannot serve
+// either: one interval per PID spans both readings, so it is reported
+// instead of each reading resetting the other's timer forever.
+func TestServeForegroundAlternatingNotReadyAndUnhealthyIsBounded(t *testing.T) {
+	h := newForegroundHarness(t)
+	h.daemon(4242, "persistent")
+	srv := fakeBootingDaemon(t, 4343)
+	booting := serverPort(t, srv.URL)
+	h.failPorts = map[int]bool{2: true}
+	h.alive[4343] = true
+	write := func(port int) {
+		_ = runfile.Write(h.cfg.runFile, runfile.Info{PID: 4343, Port: port, StartedAt: time.Unix(100, 0).UTC(), Owner: "persistent"})
+	}
+	h.onTick = nil
+	tick := 0
+	var since time.Time
+	h.sleepHook = func() {
+		tick++
+		if tick < 3 {
+			return
+		}
+		if since.IsZero() {
+			since = h.now
+		}
+		if tick%2 == 0 {
+			write(2) // alive, health check fails
+		} else {
+			write(booting) // answers, not ready
+		}
+	}
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		_, err = h.run()
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve kept watching a daemon that alternated between not ready and unhealthy")
+	}
+	if err == nil || !strings.Contains(err.Error(), "pid 4343") {
+		t.Fatalf("err = %v, want 4343 reported", err)
+	}
+	if waited := h.now.Sub(since); waited < serveReplacementReadyWait-2*serveWatchInterval {
+		t.Fatalf("gave up after %s; it gets %s", waited, serveReplacementReadyWait)
+	}
+}

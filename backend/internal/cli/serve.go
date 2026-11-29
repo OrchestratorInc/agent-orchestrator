@@ -511,9 +511,10 @@ func (c *commandContext) waitForReplacement(ctx context.Context, cfg config.Conf
 
 // watchDaemon follows the daemon serving this data dir until none is left.
 func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid int, owner string) error {
-	// Each interval belongs to the PID it was started for.
-	var unhealthySince, notReadySince time.Time
-	var unhealthyPID, notReadyPID int
+	// One non-ready interval per PID, across both unhealthy and not-ready
+	// readings: a daemon alternating between them still cannot serve.
+	var downSince time.Time
+	var downPID int
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -523,22 +524,19 @@ func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid
 		if err != nil {
 			return err
 		}
-		if st.State != stateUnhealthy {
-			unhealthySince = time.Time{}
-		}
-		if st.State != stateNotReady {
-			notReadySince = time.Time{}
+		if st.State == stateUnhealthy || st.State == stateNotReady {
+			if downSince.IsZero() || downPID != st.PID {
+				downSince, downPID = c.deps.Now(), st.PID
+			}
+		} else {
+			downSince = time.Time{}
 		}
 		switch st.State {
 		case stateUnhealthy:
 			// Alive but not answering: allow for a busy moment, but a daemon
 			// that stays that way cannot serve, so say so rather than look
 			// supervised. Serve does not kill it: it may be the app's.
-			now := c.deps.Now()
-			if unhealthySince.IsZero() || unhealthyPID != st.PID {
-				unhealthySince, unhealthyPID = now, st.PID
-			}
-			if now.Sub(unhealthySince) >= serveUnhealthyLimit {
+			if c.deps.Now().Sub(downSince) >= serveUnhealthyLimit {
 				return fmt.Errorf("the daemon (pid %d) has not answered its health check for %s (%s); stop it with `ao stop` so a healthy one can start", st.PID, serveUnhealthyLimit, st.Error)
 			}
 		case stateReady:
@@ -556,11 +554,7 @@ func (c *commandContext) watchDaemon(ctx context.Context, cfg config.Config, pid
 			}
 			// A daemon that answers but never becomes ready cannot serve:
 			// bound it like a replacement, so the service manager can act.
-			now := c.deps.Now()
-			if notReadySince.IsZero() || notReadyPID != st.PID {
-				notReadySince, notReadyPID = now, st.PID
-			}
-			if now.Sub(notReadySince) >= serveReplacementReadyWait {
+			if c.deps.Now().Sub(downSince) >= serveReplacementReadyWait {
 				return fmt.Errorf("the daemon (pid %d) did not become ready within %s; exiting so the service manager restarts serve", st.PID, serveReplacementReadyWait)
 			}
 		case stateStale:
