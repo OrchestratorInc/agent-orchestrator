@@ -4,8 +4,8 @@ import { AppState } from "react-native";
 import { shouldPoll } from "../appStatePoll";
 import type { ConversationSnapshot } from "../chat/types";
 import type { CloudClient } from "./client";
-import { cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
-import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId } from "./conversation";
+import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
+import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
@@ -241,11 +241,13 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	}, [chatKey, client, hold, orgId, sessionId]);
 
 	// The half hour before the newest page, read right after it, so the chat
-	// opens on the recent exchange without reading the whole history.
+	// opens on the recent exchange without reading the whole history. A read
+	// already under way (an older page asked for as the list started over)
+	// turns it away, so it is asked again once that read lands.
 	const recentPending = Boolean(eventsLoaded && history?.recentPending);
 	useEffect(() => {
-		if (active && recentPending) void loadOlder(true);
-	}, [active, loadOlder, recentPending]);
+		if (active && recentPending && !loadingOlder) void loadOlder(true);
+	}, [active, loadOlder, loadingOlder, recentPending]);
 
 	// Live polling while the screen is in front.
 	useEffect(() => {
@@ -368,13 +370,61 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		};
 	}, [active, catalogKey, client, connected, orgId, sessionId, terminated]);
 
-	const snapshot = useMemo(() => {
+	const conversation = useMemo(() => {
 		if (!session || !eventsLoaded) return null;
 		return cloudConversationSnapshot(session, events, {
 			settings: { model: settings.model ?? cloudSessionModel(session), reasoningEffort: settings.reasoningEffort, approvalMode: settings.approvalMode },
 			partial: Boolean(history?.hasOlder),
 		});
 	}, [events, eventsLoaded, history?.hasOlder, session, settings]);
+
+	// Newest events that show none of the conversation (a paused session's pull
+	// request updates can fill a page and its half hour; comments between people,
+	// or an edit whose message is older, show none either) read further back, a
+	// bounded number of pages per list, until some of it shows or nothing older
+	// remains; "Load earlier messages" reads on from there. A read back belongs to
+	// one list (this session's, until it starts over: `generation`), so neither
+	// another session's list nor one that started over counts as read back. Until
+	// it ends the conversation is still loading, not an empty chat.
+	const chatKeyRef = useRef(chatKey);
+	chatKeyRef.current = chatKey;
+	const sessionRef = useRef(session);
+	sessionRef.current = session;
+	const holdsConversation = useCallback((list: readonly CloudClientEvent[]) => {
+		const shown = sessionRef.current;
+		return !shown || showsConversation(cloudConversationSnapshot(shown, list, { partial: true }).items);
+	}, []);
+	const [readBack, setReadBack] = useState<{ key: string; generation: number; running: boolean }>();
+	const readBackStarted = Boolean(chatKey) && readBack !== undefined && readBack.key === chatKey && readBack.generation === generation.current;
+	const quietPage = Boolean(conversation && history?.hasOlder && !showsConversation(conversation.items));
+	const readingBack = readBackStarted ? readBack!.running : quietPage;
+	const readBackReady = active && !readBackStarted && quietPage && !history?.recentPending && !loadingOlder;
+	useEffect(() => {
+		if (!readBackReady || !chatKey) return;
+		// What this session holds now: the reset for another session runs first,
+		// so a render still drawn from the last session's list starts nothing.
+		const own = generation.current;
+		if (chatKeyRef.current !== chatKey || !historyRef.current?.hasOlder || holdsConversation(eventsRef.current)) return;
+		const started = { key: chatKey, generation: own, running: true };
+		setReadBack(started);
+		void (async () => {
+			let waited = 0;
+			for (let read = 0; read < CLOUD_CHAT_READ_BACK_PAGES;) {
+				if (generation.current !== own || !historyRef.current?.hasOlder || holdsConversation(eventsRef.current)) return;
+				// A page another read has in flight is waited for, not counted, and
+				// only so long: a read that never settles ends the read back.
+				if (loadingOlderRef.current) {
+					if (waited >= CLOUD_CHAT_READ_BACK_WAIT_MS) return;
+					await new Promise((resolve) => setTimeout(resolve, 50));
+					waited += 50;
+					continue;
+				}
+				read++;
+				await loadOlder();
+			}
+		})().finally(() => setReadBack((current) => current === started ? { ...started, running: false } : current));
+	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
+	const snapshot = readingBack ? null : conversation;
 
 	const send = useCallback(async (text: string, attachmentIds: readonly string[] = []) => {
 		const body = text.trim();

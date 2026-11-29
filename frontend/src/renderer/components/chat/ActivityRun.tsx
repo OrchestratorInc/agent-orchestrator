@@ -105,7 +105,7 @@ export function ActivityRun({
 				aria-expanded={open}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle")}
 			>
-				<span className="activity-summary-label text-xs text-muted-foreground">
+				<span className="activity-summary-label min-w-0 truncate text-xs text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>{summary}</ActivityTransition>
 				</span>
 				{nonzeroExits > 0 ? (
@@ -330,7 +330,7 @@ function ActivitySubgroup({
 				aria-expanded={open}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle")}
 			>
-				<span className="activity-summary-label text-xs text-muted-foreground">
+				<span className="activity-summary-label min-w-0 truncate text-xs text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>
 						{summary}
 					</ActivityTransition>
