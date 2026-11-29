@@ -50,6 +50,13 @@ export function PageKeyboard({ typing, focused, control, connection, openRequest
 	const setText = (next: string) => setShown({ key: fieldKey, text: next });
 	const [dismissed, setDismissed] = useState(false);
 
+	// The page changed the field itself (a mask) while the phone was idle.
+	const fieldKeyRef = useRef(fieldKey);
+	fieldKeyRef.current = fieldKey;
+	useEffect(() => {
+		typing.onResync = (next) => setShown({ key: fieldKeyRef.current, text: next });
+		return () => { typing.onResync = undefined; };
+	}, [typing]);
 	useEffect(() => {
 		const reset = typing.observe(focused, connection, control);
 		if (reset !== null) setShown({ key: focused ? `${focused.kind}:${focused.field ?? ""}` : "", text: reset });

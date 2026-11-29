@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BrowserCommand, BrowserControl, FocusedEditable } from "../browserTransport";
-import { canType, keyboardTraits, PageTyping, TEXT_CHUNK } from "./pageTyping";
+import { canType, keyboardTraits, PageTyping, RESYNC_IDLE_MS, TEXT_CHUNK } from "./pageTyping";
 
 /** The caret moves PageTyping sends before its first edit after a reset. */
 const isCaretMove = (command: BrowserCommand) => {
@@ -220,5 +220,43 @@ describe("PageTyping", () => {
 		expect(page.observe(text("4242 "), 1, "human")).toBe("4242 ");
 		page.change("4242 4");
 		expect(typed()).toBe("42424");
+	});
+
+	it("moves the caret to the end again after a tap on the same field", () => {
+		const { page, all } = typing();
+		page.observe({ kind: "text", value: "", field: "t1:1:1" }, 1, "human");
+		page.change("hello");
+		// The person taps before the "h": same field, so the text stays.
+		page.tapped();
+		expect(page.observe({ kind: "text", value: "hello", field: "t1:1:1" }, 1, "human")).toBeNull();
+		all.length = 0;
+		page.change("hello!");
+		expect(all.map((command) => (command.payload as { key?: string; value?: string; phase?: string }))
+			.filter((payload) => payload.phase !== "up")
+			.map((payload) => payload.key ?? payload.value)).toEqual(["End", "!"]);
+	});
+
+	// Found in review: a mask reformats at once, so its report lands while the
+	// person is still typing, and a quiet page sends no other.
+	it("re-syncs with a mask's value once the phone goes idle, with no further report", () => {
+		vi.useFakeTimers();
+		try {
+			const resynced: string[] = [];
+			const page = new PageTyping(() => undefined, Date.now, (value) => resynced.push(value));
+			page.observe(text(""), 1, "human");
+			page.change("4242");
+			vi.advanceTimersByTime(200);
+			expect(page.observe(text("4242 "), 1, "human")).toBeNull();
+			expect(resynced).toEqual([]);
+			vi.advanceTimersByTime(RESYNC_IDLE_MS);
+			expect(resynced).toEqual(["4242 "]);
+
+			// Typing again before the deadline cancels it: the echo may yet catch up.
+			page.change("4242 4");
+			expect(page.observe(text("4242"), 1, "human")).toBeNull();
+			page.change("4242 42");
+			vi.advanceTimersByTime(RESYNC_IDLE_MS - 1);
+			expect(resynced).toEqual(["4242 "]);
+		} finally { vi.useRealTimers(); }
 	});
 });

@@ -81,8 +81,17 @@ export class PageTyping {
 	private tapPending = false;
 	private caretAtEnd = false;
 	private lastEdit = Number.NEGATIVE_INFINITY;
+	private resyncTimer: ReturnType<typeof setTimeout> | null = null;
 
-	constructor(private readonly send: (command: BrowserCommand) => void, private readonly now: () => number = Date.now) {}
+	/**
+	 * @param onResync Told the field's new text when the page changed it and
+	 *   the phone has been idle since, with no new report to carry it.
+	 */
+	constructor(
+		private readonly send: (command: BrowserCommand) => void,
+		private readonly now: () => number = Date.now,
+		public onResync?: (text: string) => void,
+	) {}
 
 	/** Takes the latest page state. Returns the field's new text when it starts again, else null. */
 	observe(focused: FocusedEditable, connection: unknown, control: BrowserControl): string | null {
@@ -102,9 +111,15 @@ export class PageTyping {
 		this.control = control;
 		this.focused = focused;
 		this.reported = reported;
-		const changedByPage = focused?.value !== undefined && focused.value !== this.baseline &&
-			this.now() - this.lastEdit >= RESYNC_IDLE_MS;
-		if (!reset && !changedByPage) return null;
+		this.cancelResync();
+		const differs = focused?.value !== undefined && focused.value !== this.baseline;
+		const idle = this.now() - this.lastEdit >= RESYNC_IDLE_MS;
+		if (!reset && !(differs && idle)) {
+			// Maybe an echo catching up, maybe the page's own change (a mask):
+			// looked at again once the phone has been idle.
+			if (differs) this.resyncTimer = setTimeout(() => this.resyncIfIdle(), this.lastEdit + RESYNC_IDLE_MS - this.now());
+			return null;
+		}
 		this.baseline = focused?.value ?? "";
 		this.caretAtEnd = false;
 		return this.baseline;
@@ -113,11 +128,27 @@ export class PageTyping {
 	/** The stream dropped: nothing typed now can reach the page. */
 	disconnect(): void {
 		this.connected = false;
+		this.cancelResync();
 	}
 
-	/** The person tapped the page, which may move its focus. */
+	/** The person tapped the page, which may move its focus or the caret. */
 	tapped(): void {
 		this.tapPending = true;
+		this.caretAtEnd = false;
+	}
+
+	private cancelResync(): void {
+		if (this.resyncTimer) clearTimeout(this.resyncTimer);
+		this.resyncTimer = null;
+	}
+
+	private resyncIfIdle(): void {
+		this.resyncTimer = null;
+		const value = this.focused?.value;
+		if (value === undefined || value === this.baseline || this.now() - this.lastEdit < RESYNC_IDLE_MS) return;
+		this.baseline = value;
+		this.caretAtEnd = false;
+		this.onResync?.(value);
 	}
 
 	/**
@@ -126,6 +157,7 @@ export class PageTyping {
 	 */
 	change(next: string): string {
 		if (!this.writable()) return this.baseline;
+		this.cancelResync();
 		if (next !== this.baseline) this.moveCaretToEnd();
 		for (const edit of textEdits(this.baseline, next)) {
 			if (edit.kind === "key") this.press(edit.key);
