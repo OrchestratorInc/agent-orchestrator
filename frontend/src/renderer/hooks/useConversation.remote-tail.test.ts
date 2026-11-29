@@ -131,7 +131,7 @@ describe("refreshRemoteConversation", () => {
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledOnce();
 		// m2 is settled below the running tool at 5, so it is named by digest.
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "1-df53023f" });
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30, outputLimit: 512, settledThrough: 4, settledDigest: "1-2c1758eba2aef93a" });
 		const live = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
 		expect(live.pages).toHaveLength(2);
 		expect(live.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2"]);

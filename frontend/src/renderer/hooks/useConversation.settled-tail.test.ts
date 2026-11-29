@@ -41,9 +41,9 @@ const prior = page(
 	],
 	{ hasMoreBefore: true, oldestSequence: 1 },
 );
-// sequence:revision of m2 and a2, "4:1;5:2;", hashed with 32-bit FNV-1a. The
-// daemon's controller test pins the same value.
-const SETTLED_DIGEST = "2-eef2ed33";
+// id:sequence:revision of m2 and a2, "m2:4:1;a2:5:2;", hashed with 64-bit
+// FNV-1a. The daemon's controller test pins the same value.
+const SETTLED_DIGEST = "2-27987ef6afad2e29";
 
 describe("settled rows of a tail", () => {
 	it("end just below the lowest row that can still change in place", () => {
@@ -58,13 +58,13 @@ describe("settled rows of a tail", () => {
 		expect(settledConversationFloor(page([], []))).toBe(0);
 	});
 
-	it("are named by count and the FNV-1a hash of each sequence:revision", () => {
+	it("are named by count and the 64-bit FNV-1a hash of each id:sequence:revision", () => {
 		expect(settledConversationRows(prior, 3)).toEqual({ through: 5, digest: SETTLED_DIGEST });
-		expect(settledRowsDigest(prior, 3, 4)).toBe("1-df53023f");
-		expect(settledRowsDigest(prior, 7, 9)).toBe("0-811c9dc5");
+		expect(settledRowsDigest(prior, 3, 4)).toBe("1-2c1758eba2aef93a");
+		expect(settledRowsDigest(prior, 7, 9)).toBe("0-cbf29ce484222325");
 		// A later change to a settled row raises its revision, which changes the digest.
 		const revised = { ...prior, items: prior.items.map((item) => item.id === "a2" ? { ...item, revision: 3 } : item) };
-		expect(settledRowsDigest(revised, 3, 5)).toBe("2-f6f53862");
+		expect(settledRowsDigest(revised, 3, 5)).toBe("2-279b7ef6afaf6400");
 		// Nothing is named when no row sits between the floor and the first row that can change.
 		expect(settledConversationRows(prior, 5)).toBeUndefined();
 		expect(settledConversationRows(page([turn("t2", "running")], [tool("a3", "t2", 6, "running")]), 3)).toBeUndefined();

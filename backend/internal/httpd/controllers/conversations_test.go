@@ -1028,8 +1028,8 @@ func TestSnapshotLeavesOutSettledRowsTheClientHolds(t *testing.T) {
 		}
 		return ids
 	}
-	// m2 and a2 hashed as "4:1;5:2;", the same value the renderer's test pins.
-	const named = "?afterSequence=3&settledThrough=5&settledDigest=2-eef2ed33"
+	// m2 and a2 hashed as "m2:4:1;a2:5:2;", the same value the renderer's test pins.
+	const named = "?afterSequence=3&settledThrough=5&settledDigest=2-27987ef6afad2e29"
 
 	body := conversationSnapshotBodyQuery(t, tail(2), named)
 	if body["settledThrough"] != float64(5) {
@@ -1051,10 +1051,10 @@ func TestSnapshotLeavesOutSettledRowsTheClientHolds(t *testing.T) {
 		"a settled row changed":     {tail(3), named},
 		"floor not applied":         {func() chatsvc.Snapshot { s := tail(2); s.AfterSequence = 0; return s }(), named},
 		"tail did not reach floor":  {func() chatsvc.Snapshot { s := tail(2); s.HasMoreBefore = true; return s }(), named},
-		"settled range is empty":    {tail(2), "?afterSequence=3&settledThrough=3&settledDigest=0-811c9dc5"},
+		"settled range is empty":    {tail(2), "?afterSequence=3&settledThrough=3&settledDigest=0-cbf29ce484222325"},
 		"no digest":                 {tail(2), "?afterSequence=3&settledThrough=5"},
 		"no settled rows named":     {tail(2), "?afterSequence=3"},
-		"other rows than the named": {tail(2), "?afterSequence=3&settledThrough=6&settledDigest=2-eef2ed33"},
+		"other rows than the named": {tail(2), "?afterSequence=3&settledThrough=6&settledDigest=2-27987ef6afad2e29"},
 	} {
 		body := conversationSnapshotBodyQuery(t, tc.snapshot, tc.query)
 		if _, ok := body["settledThrough"]; ok {

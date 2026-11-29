@@ -518,22 +518,27 @@ export interface SettledConversationRows {
 	digest: string;
 }
 
+const FNV64_OFFSET = 0xcbf29ce484222325n;
+const FNV64_PRIME = 0x100000001b3n;
+const FNV64_MASK = 0xffffffffffffffffn;
+const utf8 = new TextEncoder();
+
 /**
  * Fingerprint of the page's rows after `after` up to `through`, as the daemon
- * computes it for its copies: how many, and the 32-bit FNV-1a hash of
- * "sequence:revision;" for each in sequence order. Every change to a stored row
- * raises its revision, so equal digests mean both hold the same rows.
+ * computes it for its copies: how many, and the 64-bit FNV-1a hash of the UTF-8
+ * bytes of "id:sequence:revision;" for each in sequence order, as 16 hex digits.
+ * Every change to a stored row raises its revision, so equal digests mean both
+ * hold the same rows.
  */
 export function settledRowsDigest(page: ConversationSnapshot, after: number, through: number): string {
 	let count = 0;
-	let hash = 0x811c9dc5;
+	let hash = FNV64_OFFSET;
 	for (const item of page.items) {
 		if (item.sequence <= after || item.sequence > through) continue;
 		count++;
-		const key = `${item.sequence}:${item.revision};`;
-		for (let index = 0; index < key.length; index++) hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193) >>> 0;
+		for (const byte of utf8.encode(`${item.id}:${item.sequence}:${item.revision};`)) hash = ((hash ^ BigInt(byte)) * FNV64_PRIME) & FNV64_MASK;
 	}
-	return `${count}-${hash.toString(16)}`;
+	return `${count}-${hash.toString(16).padStart(16, "0")}`;
 }
 
 /**

@@ -1038,7 +1038,7 @@ func capActivityOutput(detail map[string]any, limit int) {
 
 // leaveOutSettledRows drops from a tail the rows its client already holds
 // settled: those after the floor up to settledThrough, when the client's digest
-// of them matches this page's. A later change to any of them, an output appended
+// of them (ids, sequences and revisions) matches this page's. A later change to any of them, an output appended
 // to a finished command or a queued prompt edited, raises that row's revision, so
 // the digests differ and the client gets every row after the floor, as before.
 // The turns stay those of the whole tail, so every turn the client holds open or
@@ -1067,27 +1067,31 @@ func leaveOutSettledRows(out *ConversationSnapshotResponse, through int64, diges
 }
 
 // settledRowsDigest fingerprints the rows after `after` up to `through`, as the
-// renderer does for its copies: their count, and the 32-bit FNV-1a hash of
-// "sequence:revision;" for each, in sequence order, written "count-hash".
+// renderer does for its copies: their count, and the 64-bit FNV-1a hash of
+// "id:sequence:revision;" for each, in sequence order, written "count-hash"
+// with the hash as 16 lowercase hex digits.
 func settledRowsDigest(messages []ConversationMessageResponse, activities []ConversationActivityResponse, after, through int64) string {
-	type row struct{ sequence, revision int64 }
+	type row struct {
+		id                 string
+		sequence, revision int64
+	}
 	rows := make([]row, 0, len(messages)+len(activities))
 	for _, message := range messages {
 		if message.Sequence > after && message.Sequence <= through {
-			rows = append(rows, row{message.Sequence, message.Revision})
+			rows = append(rows, row{message.ID, message.Sequence, message.Revision})
 		}
 	}
 	for _, activity := range activities {
 		if activity.Sequence > after && activity.Sequence <= through {
-			rows = append(rows, row{activity.Sequence, activity.Revision})
+			rows = append(rows, row{activity.ID, activity.Sequence, activity.Revision})
 		}
 	}
 	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.sequence, b.sequence) })
-	hash := fnv.New32a()
+	hash := fnv.New64a()
 	for _, entry := range rows {
-		_, _ = fmt.Fprintf(hash, "%d:%d;", entry.sequence, entry.revision)
+		_, _ = fmt.Fprintf(hash, "%s:%d:%d;", entry.id, entry.sequence, entry.revision)
 	}
-	return fmt.Sprintf("%d-%x", len(rows), hash.Sum32())
+	return fmt.Sprintf("%d-%016x", len(rows), hash.Sum64())
 }
 
 func optionalPositiveInt64(raw string) (int64, error) {

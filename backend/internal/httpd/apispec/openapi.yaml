@@ -9523,15 +9523,16 @@ paths:
           - "null"
           - integer
       - description: 'Fingerprint of the client''s rows after afterSequence up to
-          settledThrough, written count-hash: how many there are, and the 32-bit FNV-1a
-          hash in lowercase hex of sequence:revision; for each, in sequence order.'
+          settledThrough, written count-hash: how many there are, and the 64-bit FNV-1a
+          hash, as 16 lowercase hex digits, of id:sequence:revision; for each, in
+          sequence order.'
         in: query
         name: settledDigest
         schema:
           description: 'Fingerprint of the client''s rows after afterSequence up to
-            settledThrough, written count-hash: how many there are, and the 32-bit
-            FNV-1a hash in lowercase hex of sequence:revision; for each, in sequence
-            order.'
+            settledThrough, written count-hash: how many there are, and the 64-bit
+            FNV-1a hash, as 16 lowercase hex digits, of id:sequence:revision; for
+            each, in sequence order.'
           type:
           - "null"
           - string

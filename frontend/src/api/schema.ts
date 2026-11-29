@@ -23195,7 +23195,7 @@ export interface operations {
                 outputLimit?: null | number;
                 /** @description With afterSequence: the client already holds every row after afterSequence up to this sequence, settled. When settledDigest matches the daemon's copies of those rows, they are left out and the response echoes settledThrough. */
                 settledThrough?: null | number;
-                /** @description Fingerprint of the client's rows after afterSequence up to settledThrough, written count-hash: how many there are, and the 32-bit FNV-1a hash in lowercase hex of sequence:revision; for each, in sequence order. */
+                /** @description Fingerprint of the client's rows after afterSequence up to settledThrough, written count-hash: how many there are, and the 64-bit FNV-1a hash, as 16 lowercase hex digits, of id:sequence:revision; for each, in sequence order. */
                 settledDigest?: null | string;
             };
             header?: never;
