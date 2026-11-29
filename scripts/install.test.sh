@@ -39,6 +39,8 @@ first="$(readlink "$HOME/.ao/host/current")"
 # Nothing outside ~/.ao and the one link.
 extra="$(cd "$HOME" && find . -mindepth 1 -maxdepth 2 ! -path './.ao' ! -path './.ao/*' ! -path './.local' ! -path './.local/bin' | sort)"
 [[ -z "$extra" ]] || fail "installer wrote outside ~/.ao: $extra"
+beside="$(cd "$HOME/.local/bin" && find . -mindepth 1 | sort | tr '\n' ' ')"
+[[ "$beside" == "./ao " ]] || fail "unexpected files beside the launcher: $beside"
 pass "state only under ~/.ao (+ ~/.local/bin/ao)"
 
 # 2. The daemon runs from the link, with the bundled tmux and Node.
@@ -171,12 +173,18 @@ chmod +x "$root/hang/curl"
 before="$(readlink "$HOME/.ao/host/current")"
 PATH="$root/hang:$PATH" sh "$installer" >"$root/hang.out" 2>&1 &
 victim=$!
-sleep 2
+# Signal only once the download has started (the stub wrote its pid), within 30 s.
+for _ in $(seq 300); do [[ -s "$root/hang.pid" ]] && break; sleep 0.1; done
+[[ -s "$root/hang.pid" ]] || { kill "$victim" 2>/dev/null; cat "$root/hang.out"; fail "the download never started"; }
 start=$SECONDS
 kill -TERM "$victim"
+for _ in $(seq 50); do kill -0 "$victim" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$victim" 2>/dev/null; then
+	kill -9 "$victim" "$(cat "$root/hang.pid")" 2>/dev/null
+	cat "$root/hang.out"; fail "a killed install was still running 5 s later (download not interruptible)"
+fi
 wait "$victim" 2>/dev/null || true
 took=$((SECONDS - start))
-[[ "$took" -le 5 ]] || fail "a killed install took ${took}s to stop (download not interruptible)"
 [[ ! -L "$HOME/.ao/host/.cli-install.lock" ]] || fail "a killed install left its lock"
 [[ -z "$(find "$HOME/.ao/host" -maxdepth 1 -name '.install.*')" ]] || fail "a killed install left its staging folder"
 [[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "a killed install changed current"
@@ -225,5 +233,61 @@ out="$(PATH="$HOME/.local/bin/:/usr/bin:/bin:/usr/sbin:/sbin" sh "$installer" --
 [[ "$out" != *"is not on your PATH"* && "$out" != *"another ao comes first"* ]] || { printf '%s\n' "$out"; fail "trailing-slash PATH entry not recognised"; }
 [[ "$out" == *$'\n    ao setup\n'* ]] || fail "next step should be plain ao setup when on PATH"
 pass "PATH entries compared by resolved folder"
+
+# 14. Empty flag values are errors, never a silent default (or an unverified bundle).
+for args in "--bundle=" "--version=" "--bundle $bundle --sha256=" ; do
+	# shellcheck disable=SC2086 # split on purpose
+	if sh "$installer" $args >"$root/flag.out" 2>&1; then fail "accepted empty value: $args"; fi
+	grep -q "needs a" "$root/flag.out" || { cat "$root/flag.out"; fail "empty-value message for $args"; }
+done
+if sh "$installer" --bundle "" >"$root/flag.out" 2>&1; then fail "accepted --bundle ''"; fi
+pass "empty flag values refused"
+
+# 15. A required program that is not executable is refused.
+mkdir -p "$root/noexec"
+tar -xzf "$bundle" -C "$root/noexec"
+chmod -x "$root/noexec/resources/daemon/ao-chat-host"
+tar -czf "$root/noexec.tar.gz" -C "$root/noexec" resources
+if sh "$installer" --bundle "$root/noexec.tar.gz" >"$root/noexec.out" 2>&1; then fail "installed a package with a non-executable ao-chat-host"; fi
+grep -q "daemon/ao-chat-host is not executable" "$root/noexec.out" || { cat "$root/noexec.out"; fail "non-executable message"; }
+pass "non-executable bundled program refused"
+
+# 16. A daemon in an unknown state keeps every release; a dead one's run file does not.
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install before run-file checks"
+n0="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+sleep 300 & alive=$!
+printf '{"pid": %s, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' "$alive" > "$HOME/.ao/running.json"
+out="$(sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "install with a live unknown daemon"
+kill "$alive"; wait "$alive" 2>/dev/null || true
+n1="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+[[ "$n1" -eq $((n0 + 1)) ]] || fail "pruned while a daemon of unknown state was alive ($n0 -> $n1)"
+[[ "$out" == *"Kept older releases"* ]] || fail "no note that pruning was skipped"
+printf '{"pid": 999999, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' > "$HOME/.ao/running.json"
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install with a stale run file"
+rm -f "$HOME/.ao/running.json"
+n2="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+[[ "$n2" -eq 2 ]] || fail "a dead daemon's run file blocked pruning ($n2 releases)"
+pass "unknown daemon state keeps releases; a dead daemon's run file does not"
+
+# 17. A launcher folder that cannot be created stops the install before current moves.
+before="$(readlink "$HOME/.ao/host/current")"
+: > "$root/notadir"
+if AO_INSTALL_BIN_DIR="$root/notadir" sh "$installer" --bundle "$bundle" --sha256 "$digest" >"$root/bin.out" 2>&1; then fail "installed with an unusable bin dir"; fi
+grep -q "cannot create $root/notadir" "$root/bin.out" || { cat "$root/bin.out"; fail "bin-dir message"; }
+[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "an unusable bin dir still switched current"
+pass "unusable bin dir refused before switching current"
+
+# 18. A running daemon under a HOME with a comma (which the status parser cannot
+# read whole) keeps its release across two upgrades.
+comma="$root/a,b"
+mkdir -p "$comma"
+HOME="$comma" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install into a HOME with a comma"
+c_first="$(readlink "$comma/.ao/host/current")"
+HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.local/bin/ao" serve --json >/dev/null 2>&1 || fail "ao serve in a HOME with a comma"
+HOME="$comma" AO_PORT=$((AO_PORT + 1)) sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade 1 (comma HOME)"
+HOME="$comma" AO_PORT=$((AO_PORT + 1)) sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade 2 (comma HOME)"
+[[ -d "$c_first" ]] || { HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.local/bin/ao" stop >/dev/null 2>&1; fail "pruned the running daemon's release under a HOME with a comma"; }
+HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.local/bin/ao" stop >/dev/null 2>&1
+pass "running release kept when its path cannot be parsed (comma in HOME)"
 
 printf 'install.sh: all checks passed\n'

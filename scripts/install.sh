@@ -53,12 +53,12 @@ bundle_sha=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--nightly) channel=nightly ;;
-		--version) [ $# -ge 2 ] || die "--version needs a value"; version="${2#v}"; channel=version; shift ;;
-		--version=*) version="${1#--version=}"; version="${version#v}"; channel=version ;;
-		--bundle) [ $# -ge 2 ] || die "--bundle needs a file"; bundle="$2"; shift ;;
-		--bundle=*) bundle="${1#--bundle=}" ;;
-		--sha256) [ $# -ge 2 ] || die "--sha256 needs a value"; bundle_sha="$2"; shift ;;
-		--sha256=*) bundle_sha="${1#--sha256=}" ;;
+		--version) [ $# -ge 2 ] && [ -n "$2" ] || die "--version needs a value"; version="${2#v}"; channel=version; shift ;;
+		--version=*) version="${1#--version=}"; version="${version#v}"; [ -n "$version" ] || die "--version needs a value"; channel=version ;;
+		--bundle) [ $# -ge 2 ] && [ -n "$2" ] || die "--bundle needs a file"; bundle="$2"; shift ;;
+		--bundle=*) bundle="${1#--bundle=}"; [ -n "$bundle" ] || die "--bundle needs a file" ;;
+		--sha256) [ $# -ge 2 ] && [ -n "$2" ] || die "--sha256 needs a value"; bundle_sha="$2"; shift ;;
+		--sha256=*) bundle_sha="${1#--sha256=}"; [ -n "$bundle_sha" ] || die "--sha256 needs a value" ;;
 		-h|--help)
 			printf '%s\n' 'Usage: install.sh [--nightly | --version X.Y.Z | --bundle FILE [--sha256 HEX]]' \
 				'Installs the Orchestrator CLI (ao) under ~/.ao/host and writes ~/.local/bin/ao.' \
@@ -133,6 +133,20 @@ mkdir -p "$HOST_ROOT/releases"
 # The lock is a symlink whose target is the holder's pid: `ln -s` creates it
 # and records the pid in one step, so no other install sees a lock without one.
 lock="$HOST_ROOT/.cli-install.lock"
+reclaim="$lock.reclaim"
+stage=""
+# Installed before any lock is taken: removes only what this install made.
+cleanup() {
+	[ -z "$stage" ] || rm -rf "$stage"
+	[ -z "${next_link:-}" ] || rm -f "$next_link"
+	[ -z "${tmp_link:-}" ] || rm -f "$tmp_link"
+	for l in "$reclaim" "$lock"; do
+		[ "$(readlink "$l" 2>/dev/null || true)" != "$$" ] || rm -f "$l"
+	done
+}
+trap cleanup EXIT
+trap 'stop_child; exit 130' INT
+trap 'stop_child; exit 143' TERM
 if ! ln -s "$$" "$lock" 2>/dev/null; then
 	holder="$(readlink "$lock" 2>/dev/null || true)"
 	case "$holder" in
@@ -141,7 +155,6 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
 	kill -0 "$holder" 2>/dev/null && die "another install (pid $holder) is running; wait for it to finish"
 	# Stale: its installer is gone. Only one install may reclaim it: take a
 	# second lock the same way, check the holder again under it, then replace.
-	reclaim="$lock.reclaim"
 	ln -s "$$" "$reclaim" 2>/dev/null || die "another install is reclaiming the lock at $lock; wait for it to finish (or, if none is running, remove $reclaim)"
 	holder="$(readlink "$lock" 2>/dev/null || true)"
 	if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
@@ -155,10 +168,6 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
 	"$taken" || die "another install took the lock at $lock; wait for it to finish"
 fi
 stage="$(mktemp -d "$HOST_ROOT/.install.XXXXXX")"
-cleanup() { rm -rf "$stage"; [ "$(readlink "$lock" 2>/dev/null || true)" != "$$" ] || rm -f "$lock"; }
-trap cleanup EXIT
-trap 'stop_child; exit 130' INT
-trap 'stop_child; exit 143' TERM
 
 # --- download and verify --------------------------------------------------
 archive="$stage/$asset"
@@ -251,6 +260,7 @@ tar -xzf "$archive" -C "$stage/unpacked"
 resources="$stage/unpacked/resources"
 for required in daemon/ao daemon/ao-chat-host daemon/ao-mcp acp-runtime/node/bin/node tmux/bin/tmux; do
 	[ -f "$resources/$required" ] || die "the package is incomplete: resources/$required is missing"
+	[ -x "$resources/$required" ] || die "the package is broken: resources/$required is not executable"
 done
 # Run each bundled program once: an install that cannot start them would only fail
 # later, at the first session.
@@ -289,6 +299,7 @@ running=""
 prune=true
 status_json="$("$resources/daemon/ao" status --json 2>/dev/null || true)"
 case "$status_json" in
+	*'"state":"stopped"'*|*'"state": "stopped"'*) ;;
 	*'"state":"ready"'*|*'"state": "ready"'*)
 		running_exe="$(printf '%s' "$status_json" | tr ',{}' '\n\n\n' | sed -n 's/.*"executablePath": *"\([^"]*\)".*/\1/p' | head -n 1)"
 		# On macOS the path can go through `current`, which may have moved since the
@@ -303,8 +314,42 @@ case "$status_json" in
 				# Not known for sure: prune nothing this time rather than guess.
 				if [ -n "$opened" ]; then running_exe="$opened"; else prune=false; fi ;;
 		esac
+		# A path this parser could not read whole (a comma or quote in it) is unknown.
+		[ -f "$running_exe" ] || prune=false
 		[ -z "$running_exe" ] || running="$(real_release_of "$running_exe")" ;;
+	# A run file left by a daemon that is gone: nothing runs from any release.
+	*'"state":"stale"'*|*'"state": "stale"'*)
+		stale_pid="$(printf '%s' "$status_json" | tr ',{}' '\n\n\n' | sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+		[ -n "$stale_pid" ] && ! kill -0 "$stale_pid" 2>/dev/null || prune=false ;;
+	# unhealthy, not_ready or no answer: a daemon may still use a release.
+	*) prune=false ;;
 esac
+
+# --- put ao on PATH (prepared now, published after the switch) ---------------
+# A small script, not a symlink: the daemon finds its Node runtime and tmux next
+# to the path it was started from, and macOS reports that path unresolved.
+# Through ~/.ao/host/current it also keeps working across upgrades.
+link="$BIN_DIR/ao"
+link_target="$HOST_ROOT/current/resources/daemon/ao"
+marker="# Orchestrator CLI (written by install.sh; safe to delete)"
+mkdir -p "$BIN_DIR" 2>/dev/null && [ -d "$BIN_DIR" ] || die "cannot create $BIN_DIR for the ao launcher (set AO_INSTALL_BIN_DIR to another folder)"
+ours=false
+if [ ! -e "$link" ] && [ ! -L "$link" ]; then
+	ours=true
+elif [ -L "$link" ]; then
+	# A link to this exact target (setup-self-hosted.sh makes one) is replaced.
+	[ "$(readlink "$link")" = "$link_target" ] && ours=true
+elif [ -f "$link" ] && grep -qxF "$marker" "$link" 2>/dev/null; then
+	ours=true
+fi
+tmp_link=""
+if "$ours"; then
+	tmp_link="$BIN_DIR/.ao.$$"
+	# A single-quoted shell literal, so no character in the path is ever expanded.
+	quoted="'$(printf '%s' "$link_target" | sed "s/'/'\\\\''/g")'"
+	printf '#!/bin/sh\n%s\nexec %s "$@"\n' "$marker" "$quoted" > "$tmp_link" || die "cannot write the ao launcher in $BIN_DIR"
+	chmod 755 "$tmp_link"
+fi
 
 previous=""
 [ ! -L "$HOST_ROOT/current" ] || previous="$(real_release_of "$HOST_ROOT/current/resources/daemon/ao")"
@@ -321,6 +366,14 @@ mv -Tf "$next_link" "$HOST_ROOT/current" 2>/dev/null || mv -hf "$next_link" "$HO
 }
 [ "$(readlink "$HOST_ROOT/current")" = "$release" ] || die "could not switch $HOST_ROOT/current to $release"
 say "Installed ao $new_version in $release"
+
+if "$ours"; then
+	mv -f "$tmp_link" "$link"
+	tmp_link=""
+else
+	warn "$link exists and was not written by this installer; left unchanged. Use $link_target directly."
+	link="$link_target"
+fi
 
 # Keep the new release, the one it replaced, the one a running daemon uses, and
 # any an `ao service` or self-hosted service file still names. Prune the rest.
@@ -350,34 +403,6 @@ EOF
 	rm -rf "$old"
 done
 
-# --- put ao on PATH -----------------------------------------------------------
-# A small script, not a symlink: the daemon finds its Node runtime and tmux next
-# to the path it was started from, and macOS reports that path unresolved.
-# Through ~/.ao/host/current it also keeps working across upgrades.
-link="$BIN_DIR/ao"
-link_target="$HOST_ROOT/current/resources/daemon/ao"
-marker="# Orchestrator CLI (written by install.sh; safe to delete)"
-mkdir -p "$BIN_DIR"
-ours=false
-if [ ! -e "$link" ] && [ ! -L "$link" ]; then
-	ours=true
-elif [ -L "$link" ]; then
-	# Only the link setup-self-hosted.sh makes is ours to replace.
-	[ "$(readlink "$link")" = "$link_target" ] && ours=true
-elif [ -f "$link" ] && grep -qxF "$marker" "$link" 2>/dev/null; then
-	ours=true
-fi
-if "$ours"; then
-	tmp_link="$BIN_DIR/.ao.$$"
-	# A single-quoted shell literal, so no character in the path is ever expanded.
-	quoted="'$(printf '%s' "$link_target" | sed "s/'/'\\\\''/g")'"
-	printf '#!/bin/sh\n%s\nexec %s "$@"\n' "$marker" "$quoted" > "$tmp_link"
-	chmod 755 "$tmp_link"
-	mv -f "$tmp_link" "$link"
-else
-	warn "$link exists and was not written by this installer; left unchanged. Use $link_target directly."
-	link="$link_target"
-fi
 
 # --- running daemon ---------------------------------------------------------
 if [ -n "$running_exe" ] && [ "$running" != "$release" ]; then
@@ -391,6 +416,13 @@ if [ -n "$running_exe" ] && [ "$running" != "$release" ]; then
 fi
 
 # --- next steps -------------------------------------------------------------
+# A path as the user would type it: as is when it is plain, else single-quoted.
+sh_quote() {
+	case "$1" in
+		*[!A-Za-z0-9_./~:@%+=,-]*|'') printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+		*) printf '%s' "$1" ;;
+	esac
+}
 ao_cmd=ao
 # Compare folders by their resolved path, so `~/.local/bin/` or a linked HOME match.
 real_dir() { (cd -P "$1" 2>/dev/null && pwd -P); }
@@ -416,9 +448,10 @@ elif ! "$on_path"; then
 	esac
 	warn "$BIN_DIR is not on your PATH. Add it for new shells:"
 	if [ "$shell_name" = fish ]; then
-		printf '    fish_add_path %s\n' "$BIN_DIR" >&2
+		printf '    fish_add_path %s\n' "$(sh_quote "$BIN_DIR")" >&2
 	else
-		printf "    echo 'export PATH=\"%s:\$PATH\"' >> %s\n" "$BIN_DIR" "$rc" >&2
+		# shellcheck disable=SC2016 # $PATH is meant literally: it is expanded when the rc file runs.
+		printf '    echo %s >> %s\n' "$(sh_quote "export PATH=$(sh_quote "$BIN_DIR"):\"\$PATH\"")" "$(sh_quote "$rc")" >&2
 	fi
 elif [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; then
 	ao_cmd="$link"
@@ -429,6 +462,7 @@ fi
 command -v git >/dev/null 2>&1 || warn "git was not found. Orchestrator needs it for projects and worktrees: install git before running ao setup."
 
 printf '\n%sOrchestrator %s is installed.%s\n\n' "$BOLD" "$new_version" "$RESET"
+[ "$ao_cmd" = ao ] || ao_cmd="$(sh_quote "$ao_cmd")"
 printf 'Next, in your repository:\n\n    %s setup\n\n' "$ao_cmd"
 printf 'It starts the daemon, picks your coding agent and registers the project.\n'
 printf 'Then hand it work:  %s task start "<what to do>" --wait\n' "$ao_cmd"
