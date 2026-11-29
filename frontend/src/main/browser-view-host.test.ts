@@ -4297,6 +4297,38 @@ describe("agent browser runtime", () => {
 		expect(second.target).not.toHaveProperty("retargeted");
 	});
 
+	it("keeps the retargeted notice through tabs and a failed command, then reports it exactly once", async () => {
+		const { host, invoke, runtime } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		// The person closes the agent's tab: the agent falls back to t2.
+		await invoke("browser:closeTab", { viewId, tabId: "t1" });
+
+		// tabs shows the new active tab and carries no target: the notice waits.
+		const listed = await host.execute("sess-1", "tabs");
+		expect(listed).toMatchObject({ activeTabId: "t2" });
+		expect(listed).not.toHaveProperty("retargeted");
+
+		// A page command that fails does not deliver it either.
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...call: unknown[]) => Promise<unknown>;
+		let failGet = true;
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "get" && failGet) {
+				failGet = false;
+				throw Object.assign(new Error("boom"), { code: "AGENT_BROWSER_COMMAND_FAILED" });
+			}
+			return original(...call);
+		});
+		await expect(host.execute("sess-1", "get", { property: "url" })).rejects.toBeTruthy();
+
+		const first = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string; retargeted?: boolean } };
+		expect(first.target).toMatchObject({ tabId: "t2", retargeted: true });
+		const second = (await host.execute("sess-1", "get", { property: "url" })) as { target: { tabId: string; retargeted?: boolean } };
+		expect(second.target).not.toHaveProperty("retargeted");
+	});
+
 	it("moves the agent, not the panel, to a popup its background tab opens", async () => {
 		const { host, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };

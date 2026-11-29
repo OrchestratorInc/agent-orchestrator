@@ -280,9 +280,10 @@ Allowed page popups are captured as new Orchestrator tabs instead of opening a s
 OS browser; a popup opened from the agent's tab becomes the agent's tab. Take a
 new snapshot after switching tabs because element refs are invalidated at the
 tab boundary. The user can select or close these same tabs from the compact tab
-control in the Browser toolbar. If the user closes the agent's tab, the next
-agent command uses the tab in front and its `target` includes
-`retargeted: true`. While the user looks at another tab, the agent's tab keeps
+control in the Browser toolbar. If the user closes the agent's tab, agent
+commands move to the tab in front: `tabs` shows it as the active tab, and the
+next command that returns a `target` includes `retargeted: true`, exactly once
+(`tabs` and a failed command do not use it up). While the user looks at another tab, the agent's tab keeps
 rendering out of sight, so screenshots, clicks, and typing work there as usual;
 `--human` pointer actions still need the agent's tab in front.
 If the native automation runtime cannot reconcile its selected target with

@@ -792,6 +792,10 @@ type BrowserSessionEntry = {
   // Set while the agent's own `tab new` runs: the tab it creates opens behind
   // the person's tab and becomes the agent's.
   agentOpeningTab?: boolean;
+  // The agent's tab closed and its commands fell back to the tab in front:
+  // the next result that carries a `target` reports `retargeted: true`, once.
+  // `tabs` (no target) leaves it pending.
+  agentRetargetPending?: boolean;
   nativeActiveTabId?: string;
   // Agent browser pages whose tabs closed here: they are closing, so the
   // agent tab sync must not bring them back meanwhile. A page a person closed
@@ -4879,6 +4883,8 @@ export function createBrowserViewHost(
         if (probed) throw browserError("BROWSER_SECRET_FIELD_LOCKED", probed);
       }
       const commandId = randomUUID();
+      // Set when this command's result carries the pending `retargeted` notice.
+      let reportedRetarget = false;
       setAgentBrowserActivity(session, action, true, commandId, "started");
       // Branches return pending work (runNative, network capture setup). The
       // command stays active, and its pages unthrottled, until that settles.
@@ -4896,11 +4902,12 @@ export function createBrowserViewHost(
         }
         // Set once, for this command: the agent's tab closed since its last
         // command, so it now acts on the tab in front.
-        const retargeted = bindAgentTarget(session);
-        const actionTarget = (targetEntry: BrowserEntry) => ({
-          ...agentActionTarget(targetEntry),
-          ...(retargeted ? { retargeted: true as const } : {}),
-        });
+        bindAgentTarget(session);
+        const actionTarget = (targetEntry: BrowserEntry) => {
+          if (!session.agentRetargetPending) return agentActionTarget(targetEntry);
+          reportedRetarget = true;
+          return { ...agentActionTarget(targetEntry), retargeted: true as const };
+        };
         const entry = agentEntry(session);
         const approvalBinding = parseApprovalBinding(args.approvalBinding);
         const runNative = async (
@@ -5790,6 +5797,8 @@ export function createBrowserViewHost(
       };
       try {
         const result = await run();
+        // Delivered: only a successful result that carried it clears the notice.
+        if (reportedRetarget) session.agentRetargetPending = false;
         const filler = options.credentialFiller;
         if (!filler) return result;
         // Mask by element as well as by string: a filled field's current
@@ -6019,17 +6028,17 @@ function agentEntry(session: BrowserSessionEntry): BrowserEntry {
 }
 
 // Binds the agent to the tab in front when it has no tab of its own yet, or
-// its tab closed. Returns true when an earlier tab was lost, so the command can
-// tell the agent it now acts on a different page.
-function bindAgentTarget(session: BrowserSessionEntry): boolean {
+// its tab closed. A lost tab leaves a pending notice (agentRetargetPending) so
+// a later result can tell the agent it now acts on a different page.
+function bindAgentTarget(session: BrowserSessionEntry): void {
   const own = session.agentTargetTabId;
-  if (own && session.tabs.has(own)) return false;
+  if (own && session.tabs.has(own)) return;
+  if (own !== undefined) session.agentRetargetPending = true;
   // A viewer tab (the agent browser's page, shown) is never the agent's own:
   // agent-browser cannot target it. The agent keeps following the person's
   // tab until it has a real one, so their next selection frees it.
   const front = session.tabs.get(session.activeTabId);
   session.agentTargetTabId = front && front.agentTab === undefined ? front.tabId : undefined;
-  return own !== undefined;
 }
 
 function isBlankBrowserEntry(entry: BrowserEntry): boolean {
