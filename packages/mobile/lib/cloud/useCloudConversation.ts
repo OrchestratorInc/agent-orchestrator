@@ -10,6 +10,7 @@ import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage } from "./lifecycle";
+import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
@@ -116,10 +117,12 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const [error, setError] = useState<string | null>(null);
 	const [shown, setShown] = useState<ShownCatalog | undefined>(() => knownCatalog(orgId, sessionId, initial));
 	// Named as New task names them ("Opus 5.5", not Claude's bare "Opus"), as the desktop's chat does.
-	const models: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown?.catalog.models ?? []), [session?.harness, shown]);
+	const listedModels: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown?.catalog.models ?? []), [session?.harness, shown]);
 	const modes: string[] = shown?.catalog.modes ?? [];
 	const [modelsLoading, setModelsLoading] = useState(false);
 	const [settings, setSettings] = useState<CloudTurnSettings>({});
+	// The session's own level shows as its model's default, not the level a woken worker reset to.
+	const models: CloudChatModel[] = useMemo(() => session ? withSessionEffort(listedModels, session, settings) : listedModels, [listedModels, session, settings]);
 	const [sending, setSending] = useState(false);
 	const [stopping, setStopping] = useState(false);
 	const [wake, setWake] = useState<CloudWake>({ phase: "idle" });
@@ -434,8 +437,8 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 			await client.sendMessage(orgId, sessionId, {
 				text: body,
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
-				...(settings.model ? { model: settings.model } : {}),
-				...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+				// The model and effort the composer shows, so a woken worker does not run its own.
+				...cloudTurnSettings(models, session, settings),
 				// Plan mode is a read-only turn; the session's own mode applies otherwise.
 				...(settings.plan ? { mode: "read-only" as const } : {}),
 				...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
@@ -448,7 +451,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		} finally {
 			setSending(false);
 		}
-	}, [client, loadEvents, orgId, session, sessionId, settings, snapshot]);
+	}, [client, loadEvents, models, orgId, session, sessionId, settings, snapshot]);
 
 	const steer = useCallback(async (text: string) => {
 		const body = text.trim();
