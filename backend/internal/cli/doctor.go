@@ -194,9 +194,13 @@ func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
 			continue
 		}
 		lastAgent = i
-		if check.notInstalled {
+		switch {
+		case check.notInstalled:
 			missing = append(missing, check.Name)
-		} else if check.Level == doctorPass && check.Name != "codex-launch-flags" {
+		case check.Name == "codex-launch-flags", check.Name == "agent-inventory":
+			// Diagnostics about agents, not agents themselves.
+		default:
+			// Found, even when its version probe warned.
 			installed++
 		}
 	}

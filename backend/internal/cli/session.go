@@ -776,13 +776,14 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 		}
 		return nil
 	}
-	hiddenTerminatedCount := 0
+	hiddenTerminatedCount, hiddenTerminatedOrchestratorCount := 0, 0
 	if !opts.includeTerminated {
 		terminatedCount, terminatedOrchestratorCount, err := c.countHiddenTerminated(ctx, opts.project, opts.all)
 		if err != nil {
 			return err
 		}
 		hiddenTerminatedCount = terminatedCount
+		hiddenTerminatedOrchestratorCount = terminatedOrchestratorCount
 		hiddenOrchestratorCount += terminatedOrchestratorCount
 	}
 	prSummaries, err := c.listSessionPRSummaries(ctx, sessions)
@@ -793,10 +794,10 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 		out := sessionListOutput{Data: sessionListEntries(sessions, prSummaries)}
 		out.Meta.HiddenTerminatedCount = hiddenTerminatedCount
 		out.Meta.HiddenOrchestratorCount = hiddenOrchestratorCount
-		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount)
+		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount)
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
-	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, c.deps.Now())
+	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
 }
 
 // listSessionPRSummaries fetches rich PR facts concurrently from the daemon.
@@ -1294,7 +1295,7 @@ func cleanupLabel(sess sessionDTO, scopedProject string) string {
 	return sess.ID
 }
 
-func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount int, now time.Time) error {
+func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount int, now time.Time) error {
 	out := cmd.OutOrStdout()
 	if len(sessions) == 0 {
 		// An orchestrator that was just spawned is active but hidden by default;
@@ -1333,7 +1334,7 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 			return err
 		}
 	}
-	if hint := hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount); hint != "" {
+	if hint := hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount); hint != "" {
 		_, err := fmt.Fprintln(out, hint)
 		return err
 	}
@@ -1341,13 +1342,20 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 }
 
 // hiddenSessionsHint is the footer naming sessions `ao session ls` left out by
-// default and the flag that shows them, or "" when none were hidden.
-func hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount int) string {
+// default and the flag that shows them, or "" when none were hidden. A
+// terminated orchestrator needs --include-terminated as well as --all.
+func hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount int) string {
 	var lines []string
 	if hiddenTerminatedCount > 0 {
 		lines = append(lines, fmt.Sprintf("%d terminated session%s hidden. Use --include-terminated to show.", hiddenTerminatedCount, pluralS(hiddenTerminatedCount)))
 	}
-	if hiddenOrchestratorCount > 0 {
+	switch {
+	case hiddenOrchestratorCount == 0:
+	case hiddenTerminatedOrchestratorCount == hiddenOrchestratorCount:
+		lines = append(lines, fmt.Sprintf("%d terminated orchestrator session%s hidden. Use --all --include-terminated to show.", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount)))
+	case hiddenTerminatedOrchestratorCount > 0:
+		lines = append(lines, fmt.Sprintf("%d orchestrator session%s hidden (%d terminated). Use --all or `ao orchestrator ls` to show, and add --include-terminated for the terminated ones.", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount), hiddenTerminatedOrchestratorCount))
+	default:
 		lines = append(lines, fmt.Sprintf("%d orchestrator session%s hidden. Use --all or `ao orchestrator ls` to show.", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount)))
 	}
 	return strings.Join(lines, "\n")

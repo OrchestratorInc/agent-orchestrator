@@ -670,3 +670,32 @@ func TestRunStart_InstalledAppFromBundledCLI(t *testing.T) {
 		t.Fatalf("--no-wait --json = %s", out)
 	}
 }
+
+// A launch that failed must not claim the app was opened; the manual-open
+// path is printed instead.
+func TestRunStart_FailedLaunchDoesNotSayOpened(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a failed detached launch reports not-opened only on linux/windows")
+	}
+	setConfigEnv(t)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	bundle := makeBundle(t, "agent-orchestrator.AppImage")
+	t.Cleanup(swapPreferredAppPath(func() string { return bundle }))
+	t.Cleanup(swapScanLocations(func() []string { return nil }))
+	out, errOut, err := executeCLI(t, Deps{
+		Executable: func() (string, error) { return "/usr/lib/agent-orchestrator/resources/daemon/ao", nil },
+		CommandOutput: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) > 0 && args[0] == "query" {
+				return []byte(linuxDesktopEntryName + "\n"), nil
+			}
+			return nil, nil
+		},
+		StartProcess: func(processStartConfig) error { return os.ErrPermission },
+	}, "start")
+	if err != nil {
+		t.Fatalf("start failed: %v\nstderr=%s", err, errOut)
+	}
+	if strings.Contains(out, "Opened the Orchestrator desktop app") || !strings.Contains(out, "Could not open the app automatically") {
+		t.Fatalf("failed launch output = %q", out)
+	}
+}

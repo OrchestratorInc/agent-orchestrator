@@ -658,6 +658,26 @@ func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
 		t.Fatalf("with no agent installed the summary should warn:\n%s", out)
 	}
 
+	// A found agent whose version probe fails is still installed: the summary
+	// must not claim no agent CLI was found.
+	brokenCodex := deps(true)
+	brokenCodex.CommandOutput = func(_ context.Context, name string, _ ...string) ([]byte, error) {
+		switch name {
+		case "/bin/tmux":
+			return []byte("tmux 3.3a\n"), nil
+		case "/bin/codex":
+			return nil, errors.New("exit status 1")
+		}
+		return []byte("git version 2.43.0\n"), nil
+	}
+	out, _, err = executeCLI(t, brokenCodex, "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v", err)
+	}
+	if strings.Contains(out, "no agent CLI found") || !strings.Contains(out, "INFO not-installed:") || !strings.Contains(out, "WARN codex: codex resolves to /bin/codex, but") {
+		t.Fatalf("a found agent with a failing version probe was reported as absent:\n%s", out)
+	}
+
 	out, _, err = executeCLI(t, deps(true), "doctor", "--json")
 	if err != nil {
 		t.Fatalf("doctor --json failed: %v", err)

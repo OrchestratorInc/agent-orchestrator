@@ -150,7 +150,11 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 		return writeJSON(out, res)
 	}
 
-	c.printDeprecationNotice(out, c.cliInstallKind())
+	// "Opened the app" is only true after a launch; the npm notice applies
+	// either way.
+	if kind := c.cliInstallKind(); opened || kind == "npm" {
+		c.printDeprecationNotice(out, kind)
+	}
 	if !opened {
 		c.printManualOpen(out, appPath)
 	}

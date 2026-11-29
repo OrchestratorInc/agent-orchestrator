@@ -156,7 +156,7 @@ func TestSessionList_ProjectFilterAndDefaultFiltering(t *testing.T) {
 	if !strings.Contains(out, "1 terminated session hidden") {
 		t.Fatalf("hidden terminated hint missing:\n%s", out)
 	}
-	if !strings.Contains(out, "2 orchestrator sessions hidden. Use --all or `ao orchestrator ls` to show.") {
+	if !strings.Contains(out, "2 orchestrator sessions hidden (1 terminated). Use --all or `ao orchestrator ls` to show, and add --include-terminated for the terminated ones.") {
 		t.Fatalf("hidden orchestrator hint missing:\n%s", out)
 	}
 	want := []string{
@@ -191,7 +191,9 @@ func TestSessionList_HintsWhenOnlyTerminatedOrchestratorIsHidden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "1 orchestrator session hidden. Use --all or `ao orchestrator ls` to show.") {
+	// --all alone requests active sessions only, so the hint must name
+	// --include-terminated too.
+	if !strings.Contains(out, "1 terminated orchestrator session hidden. Use --all --include-terminated to show.") {
 		t.Fatalf("terminated orchestrator hint missing:\n%s", out)
 	}
 	if !strings.Contains(out, "(no active worker sessions)") {
@@ -224,7 +226,7 @@ func TestSessionList_JSONOutputDecodes(t *testing.T) {
 		t.Fatalf("hiddenOrchestratorCount = %d, want 2", got.Meta.HiddenOrchestratorCount)
 	}
 	// Agents often read only --json; the hidden footer must reach them too.
-	if !strings.Contains(got.Meta.Hint, "2 orchestrator sessions hidden. Use --all or `ao orchestrator ls` to show.") ||
+	if !strings.Contains(got.Meta.Hint, "2 orchestrator sessions hidden (1 terminated). Use --all or `ao orchestrator ls` to show, and add --include-terminated for the terminated ones.") ||
 		!strings.Contains(got.Meta.Hint, "1 terminated session hidden.") {
 		t.Fatalf("meta.hint = %q, want the hidden-session footer", got.Meta.Hint)
 	}
