@@ -149,6 +149,9 @@ type Service struct {
 	// ended meanwhile parks its device rather than forgetting it, so a failed
 	// shutdown is still powered off later, and a wake waits for it (Open).
 	suspending map[string]chan struct{}
+	// onSleepWait, when set (tests), runs as an open starts waiting for a
+	// sleep under way.
+	onSleepWait func()
 	// watches ends the hub connections opened under a lease when it is
 	// released or replaced, so a viewer cannot keep driving a device another
 	// session now holds.
@@ -357,6 +360,27 @@ func (s *Service) dropReleaseLocked(key string) {
 	s.releasing[key]--
 }
 
+// lockFreshList takes s.mu with a device list no boot has ended since: a list
+// taken before another open's boot ended shows that device off, and a plan
+// made from it would not count it (usageLocked counts a running device only),
+// so two devices could start in one slot. It lists again (a few times at most)
+// while the boot generation moves. On success s.mu is held; on error it is not.
+func (s *Service) lockFreshList(ctx context.Context, devices []ports.DeviceInfo, listGen uint64) ([]ports.DeviceInfo, uint64, error) {
+	for attempt := 0; ; attempt++ {
+		s.mu.Lock()
+		if s.bootGen == listGen || attempt >= 3 {
+			return devices, listGen, nil
+		}
+		listGen = s.bootGen
+		s.mu.Unlock()
+		listed, err := s.cfg.Provider.List(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		devices = listed
+	}
+}
+
 // stopUnheld shuts down a device a wake started when no lease holds it any
 // more, and forgets it as this service's.
 func (s *Service) stopUnheld(ctx context.Context, device ports.DeviceInfo) {
@@ -519,6 +543,7 @@ func (s *Service) retireParked(ctx context.Context) {
 	// Per platform: a list that succeeded while one platform failed lacks that
 	// platform's devices, and a running device it misses must not read as off.
 	lists := map[ports.DevicePlatform][]ports.DeviceInfo{}
+	gens := map[ports.DevicePlatform]uint64{}
 	failed := map[ports.DevicePlatform]bool{}
 	for _, p := range ended {
 		key, platform := deviceKey(p.device), p.device.Platform
@@ -531,7 +556,7 @@ func (s *Service) retireParked(ctx context.Context) {
 				s.log.Debug("keep parked devices: list failed", "platform", platform, "err", err)
 				failed[platform] = true
 			} else {
-				lists[platform] = devices
+				lists[platform], gens[platform] = devices, listGen
 				s.mu.Lock()
 				s.forgetRebootedLocked(devices, listGen)
 				s.mu.Unlock()
@@ -554,6 +579,13 @@ func (s *Service) retireParked(ctx context.Context) {
 		inUse := running && s.usedOutside(ctx, listed)
 		s.mu.Lock()
 		if cur, still := s.parked[key]; !still || cur.session != p.session || !cur.at.Equal(p.at) || !s.idleLocked(key) {
+			s.mu.Unlock()
+			continue
+		}
+		if s.bootGen != gens[platform] {
+			// A boot ended since the list: it may show the device on a boot
+			// that is not AO's (left unchecked by forgetRebootedLocked). The
+			// next pass lists again.
 			s.mu.Unlock()
 			continue
 		}
@@ -846,29 +878,44 @@ func (s *Service) awaitReady(ctx context.Context) error {
 // Open leases a device to a session, booting it when needed. Reopening returns
 // the session's existing lease unless the request names a different device.
 func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest) (Lease, error) {
+	return s.open(ctx, id, req, nil)
+}
+
+// open is Open, and when expect is set, a wake of that lease only: if the
+// session no longer holds it (released meanwhile), it fails rather than open
+// another device the caller did not ask for.
+func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest, expect *Lease) (Lease, error) {
 	if err := s.awaitReady(ctx); err != nil {
 		return Lease{}, err
 	}
 	s.pruneEnded(ctx)
 	s.mu.Lock()
 	existing, has := s.leases[id]
+	if expect != nil && (!has || !existing.OpenedAt.Equal(expect.OpenedAt) || deviceKey(existing.Device) != deviceKey(expect.Device)) {
+		s.mu.Unlock()
+		return Lease{}, apierr.NotFound("NO_DEVICE_LEASE", "This session's device was released. Run `ao device open` for a new one.")
+	}
 	// Touched under the same lock as the check below: no sleep begins after it.
 	s.touchLocked(id)
 	var sleeping chan struct{}
 	if has {
 		sleeping = s.suspending[deviceKey(existing.Device)]
 	}
+	onWait := s.onSleepWait
 	s.mu.Unlock()
 	if sleeping != nil {
 		// Still being put to sleep: its shutdown is under way, so a boot now would
 		// find it running and do nothing, leaving the lease awake on a device
 		// that then goes off. Wait for the sleep to end, then wake it properly.
+		if onWait != nil {
+			onWait()
+		}
 		select {
 		case <-sleeping:
 		case <-ctx.Done():
 			return Lease{}, ctx.Err()
 		}
-		return s.Open(ctx, id, req)
+		return s.open(ctx, id, req, expect)
 	}
 	if has && (req.DeviceID == "" || req.DeviceID == existing.Device.ID) && (req.Platform == "" || req.Platform == existing.Device.Platform) {
 		current := existing.Device
@@ -878,7 +925,18 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 			current = listed
 		}
 		if existing.Suspended {
+			// Asleep, so off, unless its user started it outside AO since: a
+			// fresh list (not the cache, which may predate the sleep's
+			// shutdown) tells. One running already needs no room and no boot.
 			current.Booted = false
+			if devices, err := s.cfg.Provider.List(ctx); err == nil {
+				for _, d := range devices {
+					if deviceKey(d) == deviceKey(existing.Device) {
+						current = d
+						break
+					}
+				}
+			}
 		}
 		if !current.Booted {
 			// Asleep, or shut down outside AO: starting it again takes memory
@@ -891,7 +949,10 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 				return Lease{}, apierr.Unavailable("DEVICE_LIST_FAILED", err.Error())
 			}
 			key := deviceKey(current)
-			s.mu.Lock()
+			listed, listGen, err = s.lockFreshList(ctx, listed, listGen)
+			if err != nil {
+				return Lease{}, apierr.Unavailable("DEVICE_LIST_FAILED", err.Error())
+			}
 			s.forgetRebootedLocked(listed, listGen)
 			plan, err := s.planRoomLocked(id, current, nil, listed)
 			if err == nil {
@@ -1010,7 +1071,11 @@ func (s *Service) Open(ctx context.Context, id domain.SessionID, req OpenRequest
 	}
 	// Pick, check the budget and reserve under one lock, before booting: two
 	// opens racing for the last room or the same device must not both boot one.
-	s.mu.Lock()
+	var listErr error
+	devices, listGen, listErr = s.lockFreshList(ctx, devices, listGen)
+	if listErr != nil {
+		return Lease{}, apierr.Unavailable("DEVICE_LIST_FAILED", listErr.Error())
+	}
 	s.forgetStoppedLocked(devices, listGen)
 	s.forgetRebootedLocked(devices, listGen)
 	device, err := s.pickLocked(devices, decision.Platform, req.DeviceID, id)
@@ -1539,7 +1604,9 @@ func (s *Service) awake(ctx context.Context, id domain.SessionID) (Lease, error)
 	if !sleeping {
 		return l, nil
 	}
-	return s.Open(ctx, id, OpenRequest{})
+	// This lease only: released meanwhile, the work fails rather than open
+	// another device the session no longer asked for.
+	return s.open(ctx, id, OpenRequest{}, &l)
 }
 
 // Close releases the session's device, optionally shutting it down. One this
