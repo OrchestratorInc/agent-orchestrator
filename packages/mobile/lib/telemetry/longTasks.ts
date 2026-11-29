@@ -15,12 +15,19 @@ export type LongTaskObserverClass = {
 /** Calls `onLongTask` with each long task's duration; returns the stop. */
 export function observeLongTasks(Observer: LongTaskObserverClass | undefined, onLongTask: (durationMs: number) => void): () => void {
 	if (typeof Observer !== "function" || !Observer.supportedEntryTypes?.includes("longtask")) return () => {};
+	// Notifications are delivered later, at idle priority, and disconnecting does
+	// not drop one already queued: nothing reaches the caller once stopped.
+	let stopped = false;
 	try {
 		const observer = new Observer((list) => {
+			if (stopped) return;
 			for (const entry of list.getEntries()) onLongTask(entry.duration);
 		});
 		observer.observe({ entryTypes: ["longtask"] });
-		return () => observer.disconnect();
+		return () => {
+			stopped = true;
+			observer.disconnect();
+		};
 	} catch {
 		return () => {};
 	}

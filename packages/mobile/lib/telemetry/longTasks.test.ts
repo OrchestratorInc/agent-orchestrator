@@ -34,6 +34,16 @@ describe("observeLongTasks", () => {
 		expect(fake.instances[0]?.disconnected).toBe(true);
 	});
 
+	// A notification queued before the stop is delivered after it.
+	it("forwards nothing once stopped", () => {
+		const fake = fakeObserver(["longtask"]);
+		const seen = vi.fn();
+		const stop = observeLongTasks(fake.Observer, seen);
+		stop();
+		fake.deliver(400);
+		expect(seen).not.toHaveBeenCalled();
+	});
+
 	it("observes nothing where long tasks or the observer are missing", () => {
 		const seen = vi.fn();
 		expect(() => observeLongTasks(undefined, seen)()).not.toThrow();
