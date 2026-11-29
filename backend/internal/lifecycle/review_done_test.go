@@ -396,11 +396,13 @@ type chatRelay struct {
 	store *chatNoticeStore
 	state domain.TurnState
 	ids   []string
+	msgs  []string
 }
 
-func (r *chatRelay) Send(ctx context.Context, _ domain.SessionID, _ string) error {
+func (r *chatRelay) Send(ctx context.Context, _ domain.SessionID, msg string) error {
 	id := ports.ClientMessageIDFromContext(ctx)
 	r.ids = append(r.ids, id)
+	r.msgs = append(r.msgs, msg)
 	r.store.turns[id] = r.state
 	return nil
 }
@@ -478,6 +480,46 @@ func TestQueuedReviewFeedbackIsDeliveredOnce(t *testing.T) {
 				t.Fatalf("confirmed feedback repeated after restart: %v", relay.ids)
 			}
 		})
+	}
+}
+
+// A Chat worker gets a review's comments in one relay. While it is queued,
+// nothing is sent again, across a restart too; once it started, a comment that
+// arrives later goes out in a relay of its own (#6830).
+func TestChatReviewFeedbackIsOneRelay(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
+	st.runs = nil
+	st.reviews[donePR] = []domain.PullRequestReview{observedReview("777")}
+	st.comments[donePR] = changesRequestedComments()
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("relays = %v, want both comments in one", relay.ids)
+	}
+	assertContains(t, relay.msgs[0], "The following 2 unresolved review comment(s)", "nil check", "missing test")
+	m = New(st, relay)
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("queued relay repeated after restart: %v", relay.ids)
+	}
+	st.turns[relay.ids[0]] = domain.TurnStateCompleted
+	st.started[relay.ids[0]] = true
+	st.comments[donePR] = append(changesRequestedComments(), domain.PullRequestComment{
+		ID: "c3", ThreadID: "T3", ReviewID: "778", Author: "me", File: "c.go", Line: 1, Body: "late finding", AutoInjectReview: true,
+	})
+	if err := New(st, relay).ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 2 || relay.ids[1] == relay.ids[0] {
+		t.Fatalf("relays = %v, want one new relay for the late comment", relay.ids)
+	}
+	assertContains(t, relay.msgs[1], "The following 1 unresolved review comment(s)", "late finding", " 3 unresolved review thread(s) are open")
+	if strings.Contains(relay.msgs[1], "nil check") {
+		t.Fatalf("late relay repeated delivered feedback:\n%s", relay.msgs[1])
 	}
 }
 
