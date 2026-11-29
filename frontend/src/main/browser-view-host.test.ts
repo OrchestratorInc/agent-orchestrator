@@ -1680,6 +1680,8 @@ function setupTabHost(
 		routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
 		/** Flip `destroyed` to model the BaseWindow closing under the host. */
 		window?: { destroyed: boolean };
+		/** Any other host options (a recorder, a session window's hooks). */
+		hostOptions?: Partial<Parameters<typeof createBrowserViewHost>[0]>;
 	},
 	prepareBrowserPartition?: (partition: string) => void,
 ) {
@@ -1941,6 +1943,7 @@ function setupTabHost(
 		// Kept only as a regression tripwire: the removed auto-send path used
 		// this option to discover the daemon before calling net.fetch.
 		...({ getDaemonPort: () => 43123 } as Record<string, unknown>),
+		...overrides?.hostOptions,
 	});
 	const invoke = (channel: string, ...args: unknown[]) =>
 		handlers.get(channel)!({ sender: { id: 1 } }, ...args) as Promise<unknown>;
@@ -5082,6 +5085,55 @@ describe("agent browser runtime", () => {
 		await opening;
 
 		expect(childViews.at(-1)).toBe(views[2]);
+	});
+
+	it("records the agent's own tab, bringing it in front while it records", async () => {
+		const directory = mkdtempSync(path.join(tmpdir(), "ao-host-recording-"));
+		const createEncoder = vi.fn(async () => ({ frame: () => undefined, finish: async () => undefined, abort: async () => undefined }));
+		const { host, invoke } = setupTabHost(undefined, false, undefined, undefined, undefined, {
+			hostOptions: { recording: { store: new BrowserRecordingStore(directory), createEncoder } },
+		});
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		const front = async () => ((await invoke("browser:getTabs", viewId)) as BrowserTabsState).activeTabId;
+
+		await host.execute("sess-1", "record-start");
+		expect(await front()).toBe("t1");
+		// The agent moves on to a tab of its own: the recording follows it.
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		expect(await front()).toBe("t3");
+	});
+
+	it("draws a new agent tab in the session's own window, not the app's", async () => {
+		const { addChildView, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		const children: unknown[] = [];
+		const sessionWindow = {
+			contentView: {
+				addChildView: vi.fn((view: unknown, index?: number) => {
+					const at = children.indexOf(view);
+					if (at >= 0) children.splice(at, 1);
+					children.splice(index ?? children.length, 0, view);
+				}),
+				removeChildView: vi.fn(),
+				children,
+			},
+			getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 820 }),
+			isDestroyed: () => false,
+		};
+		expect(host.attachWindow(viewId, sessionWindow as never)).toBe(true);
+		addChildView.mockClear();
+
+		// A person's tab in front, so the agent's new tab opens out of sight and primes.
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		await host.execute("sess-1", "tab-new", { url: "https://second.example.test/" });
+		const agentView = views.at(-1);
+		expect(sessionWindow.contentView.addChildView).toHaveBeenCalledWith(agentView, 0);
+		expect(addChildView.mock.calls.some(([view]) => view === agentView)).toBe(false);
 	});
 
 	it("makes the agent's new tab its own before the page loads", async () => {

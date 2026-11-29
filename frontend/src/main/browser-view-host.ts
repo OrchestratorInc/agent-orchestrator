@@ -2143,7 +2143,8 @@ export function createBrowserViewHost(
     entry: BrowserEntry,
     size: BrowserRect,
   ): boolean => {
-    const content = options.mainWindow.contentView;
+    // The session's pages may be in their own window: prime it there.
+    const content = windowOf(session).contentView;
     const front = session.tabs.get(session.activeTabId);
     const frontIndex =
       front &&
@@ -2213,8 +2214,9 @@ export function createBrowserViewHost(
       // Back above the shell, where every tab's view lives, also when the
       // person brought it forward meanwhile.
       if (underShell && open) {
-        options.mainWindow.contentView.addChildView(entry.view);
-        options.onNativeViewAdded?.();
+        windowOf(session).contentView.addChildView(entry.view);
+        if (session.window) session.window.onNativeViewAdded?.();
+        else options.onNativeViewAdded?.();
       }
       // The person may have brought it forward, or closed it, meanwhile.
       if (!open || isTabOnScreen(session, entry)) return;
@@ -4914,6 +4916,8 @@ export function createBrowserViewHost(
 			}
 		}
 		const viewport = resolveBrowserViewport(requestedSize, args.mobile === true)!;
+		// The recording shows and records the agent's own tab.
+		followAgentWhileRecording(session, true);
 		// The page records in its window, and draws only as large as that window:
 		// a size the screen cannot show would be a shrunk page in the video.
 		const largest = options.sessionWindowMaxSize?.();
@@ -4968,6 +4972,15 @@ export function createBrowserViewHost(
 		}
 		pushRecordingState(session);
 		return { ...started.status(), window: windowMode, target: agentActionTarget(activeEntry(session)) };
+	}
+
+	// A recording shows (in its window) and records the tab in front. While one
+	// runs, that is the agent's own tab: the front follows the agent, as the
+	// panel shows only that the page is recording elsewhere meanwhile.
+	function followAgentWhileRecording(session: BrowserSessionEntry, starting = false): void {
+		if ((!starting && !session.live?.recording) || !session.tabs.size) return;
+		const target = agentTargetId(session);
+		if (target && target !== session.activeTabId && session.tabs.has(target)) activateTab(session, target);
 	}
 
 	function finishRecording(
@@ -6223,6 +6236,8 @@ export function createBrowserViewHost(
           : filler.scrub(sessionId, result);
       } finally {
         setAgentBrowserActivity(session, action, false, commandId, "finished");
+        // The agent may have moved to another tab: a recording follows it.
+        if (entries.get(session.viewId) === session) followAgentWhileRecording(session);
       }
     },
     dispose: () => {
