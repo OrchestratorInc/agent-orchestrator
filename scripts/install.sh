@@ -114,18 +114,21 @@ umask 077
 mkdir -p "$HOST_ROOT/releases"
 [ ! -e "$HOST_ROOT/current" ] || [ -L "$HOST_ROOT/current" ] || die "$HOST_ROOT/current exists and is not a link; move it away first"
 
+# The lock is a symlink whose target is the holder's pid: `ln -s` creates it
+# and records the pid in one step, so no other install sees a lock without one.
 lock="$HOST_ROOT/.cli-install.lock"
-if ! mkdir "$lock" 2>/dev/null; then
-	holder="$(cat "$lock/pid" 2>/dev/null || true)"
-	if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-		die "another install (pid $holder) is running; wait for it to finish"
-	fi
-	rm -rf "$lock"
-	mkdir "$lock" 2>/dev/null || die "cannot take the install lock at $lock"
+if ! ln -s "$$" "$lock" 2>/dev/null; then
+	holder="$(readlink "$lock" 2>/dev/null || true)"
+	case "$holder" in
+		''|*[!0-9]*) die "the install lock at $lock is not one this installer made; remove it if no install is running" ;;
+	esac
+	kill -0 "$holder" 2>/dev/null && die "another install (pid $holder) is running; wait for it to finish"
+	# Stale: its installer is gone. Remove that exact lock, then take it.
+	[ "$(readlink "$lock" 2>/dev/null || true)" = "$holder" ] && rm -f "$lock"
+	ln -s "$$" "$lock" 2>/dev/null || die "another install took the lock at $lock; wait for it to finish"
 fi
-echo $$ > "$lock/pid"
 stage="$(mktemp -d "$HOST_ROOT/.install.XXXXXX")"
-cleanup() { rm -rf "$stage" "$lock"; }
+cleanup() { rm -rf "$stage"; [ "$(readlink "$lock" 2>/dev/null || true)" != "$$" ] || rm -f "$lock"; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -228,6 +231,16 @@ status_json="$("$resources/daemon/ao" status --json 2>/dev/null || true)"
 case "$status_json" in
 	*'"state":"ready"'*|*'"state": "ready"'*)
 		running_exe="$(printf '%s' "$status_json" | tr ',{}' '\n\n\n' | sed -n 's/.*"executablePath": *"\([^"]*\)".*/\1/p' | head -n 1)"
+		# On macOS the path can go through `current`, which may have moved since the
+		# daemon started; the open executable file names the release it really runs.
+		running_pid="$(printf '%s' "$status_json" | tr ',{}' '\n\n\n' | sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+		case "$running_exe" in
+			*/current/*)
+				if [ -n "$running_pid" ] && command -v lsof >/dev/null 2>&1; then
+					opened="$(lsof -a -p "$running_pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/resources/daemon/ao$' | head -n 1)"
+					[ -z "$opened" ] || running_exe="$opened"
+				fi ;;
+		esac
 		[ -z "$running_exe" ] || running="$(real_release_of "$running_exe")" ;;
 esac
 
@@ -277,14 +290,16 @@ ours=false
 if [ ! -e "$link" ] && [ ! -L "$link" ]; then
 	ours=true
 elif [ -L "$link" ]; then
-	# A link setup-self-hosted.sh made, or a dangling one, is ours to replace.
-	{ [ "$(readlink "$link")" = "$link_target" ] || [ ! -e "$link" ]; } && ours=true
+	# Only the link setup-self-hosted.sh makes is ours to replace.
+	[ "$(readlink "$link")" = "$link_target" ] && ours=true
 elif [ -f "$link" ] && grep -qxF "$marker" "$link" 2>/dev/null; then
 	ours=true
 fi
 if "$ours"; then
 	tmp_link="$BIN_DIR/.ao.$$"
-	printf '#!/bin/sh\n%s\nexec "%s" "$@"\n' "$marker" "$link_target" > "$tmp_link"
+	# A single-quoted shell literal, so no character in the path is ever expanded.
+	quoted="'$(printf '%s' "$link_target" | sed "s/'/'\\\\''/g")'"
+	printf '#!/bin/sh\n%s\nexec %s "$@"\n' "$marker" "$quoted" > "$tmp_link"
 	chmod 755 "$tmp_link"
 	mv -f "$tmp_link" "$link"
 else

@@ -13,6 +13,8 @@ curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ao setup
 ```
 
+如果还找不到 `ao`，请运行 `~/.local/bin/ao setup`；安装脚本会打印把 `~/.local/bin` 加入 `PATH` 的那一行。
+
 <Callout type="info" title="开始之前">
 	安装 Orchestrator；如果你使用 GitHub 项目，请用 `gh` 登录。如果你选择外部编程代理，请安装它，并在 **Settings → Agents**（**Install** 和 **Login**）中或用代理自己的登录命令完成登录。Orchestrator 把这些工具称为 harness。Unreal Agent 内置于 Orchestrator，可在 macOS 和 Linux 上用于 Chat。请参阅[安装](/installation)。
 </Callout>
@@ -111,7 +113,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 可选的 CLI
 
-CLI 是连接应用所管理的守护进程的轻量客户端。它适合脚本和以终端为主的工作流，但日常使用桌面应用时并不需要。应用自带 `ao`；Homebrew cask 会把它放进 `PATH`，其他情况下它的位置请参阅[安装](/installation#where-ao-is)。要让编程代理设置并操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+CLI 是连接守护进程的轻量客户端。它适合脚本和以终端为主的工作流，但日常使用桌面应用时并不需要。应用自带 `ao`；Homebrew cask 会把它放进 `PATH`，其他情况下它的位置请参阅[安装](/installation#where-ao-is)。不使用应用时，请[只安装 CLI](/installation#install-the-cli)。要让编程代理设置并操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
 
 ```bash
 ao status

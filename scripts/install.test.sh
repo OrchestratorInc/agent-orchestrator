@@ -29,7 +29,7 @@ digest="$(sha "$bundle")"
 out="$(sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || { printf '%s\n' "$out"; fail "fresh install"; }
 printf '%s\n' "$out"
 [[ -x "$HOME/.local/bin/ao" && ! -L "$HOME/.local/bin/ao" ]] || fail "$HOME/.local/bin/ao is not an executable script"
-grep -qF "exec \"$HOME/.ao/host/current/resources/daemon/ao\"" "$HOME/.local/bin/ao" || fail "ao script target"
+grep -qF "exec '$HOME/.ao/host/current/resources/daemon/ao' \"\$@\"" "$HOME/.local/bin/ao" || fail "ao script target"
 [[ "$out" == *"is not on your PATH"* ]] || fail "missing PATH hint"
 [[ "$out" == *"$HOME/.local/bin/ao setup"* ]] || fail "next step should use the full path when ao is not on PATH"
 version="$("$HOME/.local/bin/ao" version | awk '{print $1}')"
@@ -62,6 +62,11 @@ second="$(readlink "$HOME/.ao/host/current")"
 [[ "$out" == *"Orchestrator $version is installed"* ]] || fail "re-run output"
 pass "re-run installs side by side and keeps the running release"
 [[ "$out" == *"still running the version it started with"* ]] || fail "no restart hint for the running daemon"
+# A second upgrade while the same daemon runs: `current` has moved on, but the
+# release it really runs from stays.
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "second re-install"
+[[ -d "$first" ]] || fail "a second upgrade removed the release the daemon still runs from"
+pass "two upgrades under a running daemon keep its release"
 ao stop >/dev/null
 # A service file that names a release keeps it, as `ao service install` on Linux records one.
 mkdir -p "$HOME/.config/systemd/user"
@@ -105,5 +110,29 @@ out="$(sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "ins
 [[ "$("$HOME/.local/bin/ao")" == mine ]] || fail "overwrote a foreign ~/.local/bin/ao"
 [[ "$out" == *"$HOME/.ao/host/current/resources/daemon/ao setup"* ]] || fail "next step should name the installed ao"
 pass "foreign ~/.local/bin/ao left alone"
+
+# 7. A dangling ~/.local/bin/ao link to something else is not ours either.
+rm "$HOME/.local/bin/ao"
+ln -s "$root/elsewhere/ao" "$HOME/.local/bin/ao"
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install beside a dangling link"
+[[ "$(readlink "$HOME/.local/bin/ao")" == "$root/elsewhere/ao" ]] || fail "replaced a dangling link to another target"
+pass "dangling foreign link left alone"
+
+# 8. The install lock: a live holder blocks, a dead one is reclaimed.
+sleep 300 & holder=$!
+ln -s "$holder" "$HOME/.ao/host/.cli-install.lock"
+if sh "$installer" --bundle "$bundle" --sha256 "$digest" >"$root/lock.out" 2>&1; then fail "ran while another install held the lock"; fi
+grep -q "another install (pid $holder) is running" "$root/lock.out" || { cat "$root/lock.out"; fail "lock message"; }
+kill "$holder"; wait "$holder" 2>/dev/null || true
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "did not reclaim a stale lock"
+[[ ! -e "$HOME/.ao/host/.cli-install.lock" && ! -L "$HOME/.ao/host/.cli-install.lock" ]] || fail "left its lock behind"
+pass "install lock: live holder blocks, stale lock reclaimed, released on exit"
+
+# 9. A HOME with quotes, spaces and \$ still gets a working ~/.local/bin/ao.
+odd="$root/it's a \$x \"home\""
+mkdir -p "$odd"
+HOME="$odd" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install into an unusual HOME"
+[[ "$(HOME="$odd" "$odd/.local/bin/ao" version | awk '{print $1}')" == "$version" ]] || fail "the ao script mangles an unusual HOME path"
+pass "ao script quotes its path"
 
 printf 'install.sh: all checks passed\n'

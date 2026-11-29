@@ -95,7 +95,9 @@ On macOS the user can then open the app with `open "/Applications/Agent Orchestr
 
 ## Hand off in the app
 
-End by telling the user what to do in the desktop app, not in a shell. A new install has no `ao` command on the user's PATH, so do not give them `ao` commands to run.
+If the user has the desktop app, end by telling them what to do in the app, not in a shell. An app install has no `ao` command on the user's PATH, so do not give them `ao` commands to run.
+
+If they installed only the CLI (`install.sh`, no app), end with the project id, the task id if you started one, and the commands that follow it, by the path that works for them: `~/.local/bin/ao task status <task-id>`, `~/.local/bin/ao session ls`, and `~/.local/bin/ao stop` to stop the daemon (or `ao` once `~/.local/bin` is on their PATH; the installer printed the line that adds it). The rest of this section is for app users.
 
 - Their project is in the sidebar. Its board has **New task**, which starts a worker, and **Orchestrator**, which opens the project's main agent.
 - Link each session you started as `ao://sessions/{project-id}/{session-id}` so they can open it. See [session.md](session.md).

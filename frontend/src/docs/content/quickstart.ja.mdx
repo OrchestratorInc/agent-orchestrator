@@ -13,6 +13,8 @@ curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ao setup
 ```
 
+`ao` がまだ見つからない場合は `~/.local/bin/ao setup` を実行します。`~/.local/bin` を `PATH` に追加する行はインストーラーが表示します。
+
 <Callout type="info" title="始める前に">
 	Orchestrator をインストールし、GitHub のプロジェクトを使う場合は `gh` でサインインしておきます。外部のコーディングエージェントを選ぶ場合は、それをインストールし、**Settings → Agents**（**Install** と **Login**）またはエージェント自身のログインコマンドでサインインしてください。Orchestrator では、これらのツールをハーネスと呼びます。Unreal Agent は、macOS と Linux の Chat 用に組み込まれています。[インストール](/installation)を参照してください。
 </Callout>
@@ -111,7 +113,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 任意の CLI
 
-CLI は、アプリが管理するデーモンに接続する薄いクライアントです。スクリプトやターミナル中心の作業に便利ですが、通常のデスクトップでの利用には必要ありません。`ao` はアプリに同梱されています。Homebrew cask を使うと `PATH` に追加され、それ以外の場合の場所は[インストール](/installation#where-ao-is)に記載しています。コーディングエージェントに Orchestrator のセットアップと操作を任せるには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+CLI は、デーモンに接続する薄いクライアントです。スクリプトやターミナル中心の作業に便利ですが、通常のデスクトップでの利用には必要ありません。`ao` はアプリに同梱されています。Homebrew cask を使うと `PATH` に追加され、それ以外の場合の場所は[インストール](/installation#where-ao-is)に記載しています。アプリを使わない場合は、[CLI だけをインストール](/installation#install-the-cli)できます。コーディングエージェントに Orchestrator のセットアップと操作を任せるには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
 
 ```bash
 ao status
