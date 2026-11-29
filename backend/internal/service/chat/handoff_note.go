@@ -49,7 +49,8 @@ func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]doma
 }
 
 // chatHandoffTurns reduces a conversation to one request and one final response
-// per completed turn. A request is what a person typed or what was sent to the
+// per completed turn. A failed turn is kept with its error as the response, so
+// a request the provider rejected reads as failed instead of as no turn at all. A request is what a person typed or what was sent to the
 // session through AO; the daemon's own messages are not requests.
 //
 // Each turn is credited to the provider that answered it: the one the newest
@@ -85,11 +86,20 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	type exchange struct {
 		user, assistant *domain.ConversationMessage
+		// failure is a failed turn's error. It stands in for the reply, so a
+		// rejected request reads as failed rather than as no turn at all.
+		failure string
 	}
 	exchanges := make(map[string]*exchange, len(turns))
 	for _, turn := range turns {
-		if turn.State == domain.TurnStateCompleted && turn.RolledBackAt == nil {
+		if turn.RolledBackAt != nil {
+			continue
+		}
+		switch turn.State {
+		case domain.TurnStateCompleted:
 			exchanges[turn.ID] = &exchange{}
+		case domain.TurnStateFailed:
+			exchanges[turn.ID] = &exchange{failure: cmp.Or(strings.TrimSpace(turn.ErrorMessage), "unknown error")}
 		}
 	}
 	for index := range messages {
@@ -112,14 +122,21 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	complete := make([]*exchange, 0, len(exchanges))
 	for _, pair := range exchanges {
-		if pair.user != nil && pair.assistant != nil && strings.TrimSpace(pair.user.Text) != "" {
+		if pair.user != nil && (pair.assistant != nil || pair.failure != "") && strings.TrimSpace(pair.user.Text) != "" {
 			complete = append(complete, pair)
 		}
 	}
 	sort.Slice(complete, func(i, j int) bool { return complete[i].user.Sequence < complete[j].user.Sequence })
 	out := make([]domain.HandoffTurn, 0, len(complete))
 	for _, pair := range complete {
-		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: pair.assistant.Text, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence)})
+		response := ""
+		if pair.assistant != nil {
+			response = pair.assistant.Text
+		}
+		if pair.failure != "" {
+			response = strings.TrimSpace(response + "\n\n(turn failed: " + pair.failure + ")")
+		}
+		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: response, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence)})
 	}
 	return out
 }

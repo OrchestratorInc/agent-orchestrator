@@ -41,6 +41,10 @@ type doctorCheck struct {
 	Section string      `json:"section,omitempty"`
 	Name    string      `json:"name"`
 	Message string      `json:"message"`
+	// notInstalled marks an agent harness whose CLI is not on PATH and that
+	// the daemon does not report installed. Text output folds these into one
+	// summary line unless --verbose; --json keeps every check.
+	notInstalled bool
 }
 
 type doctorReport struct {
@@ -115,7 +119,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {
-	var asJSON bool
+	var asJSON, verbose bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Run local Orchestrator health checks",
@@ -136,7 +140,7 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			} else {
-				if err := writeDoctorText(cmd, checks); err != nil {
+				if err := writeDoctorText(cmd, checks, verbose); err != nil {
 					return err
 				}
 			}
@@ -148,10 +152,14 @@ func newDoctorCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output health checks as JSON")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "List every agent harness, including the ones that are not installed")
 	return cmd
 }
 
-func writeDoctorText(cmd *cobra.Command, checks []doctorCheck) error {
+func writeDoctorText(cmd *cobra.Command, checks []doctorCheck, verbose bool) error {
+	if !verbose {
+		checks = collapseNotInstalledAgents(checks)
+	}
 	var lastSection string
 	for _, check := range checks {
 		if check.Section != "" && check.Section != lastSection {
@@ -170,6 +178,49 @@ func writeDoctorText(cmd *cobra.Command, checks []doctorCheck) error {
 		}
 	}
 	return nil
+}
+
+// collapseNotInstalledAgents replaces the per-agent "not found in PATH" lines
+// with one summary line at the end of the agent section, so a machine with one
+// or two agents installed does not bury the real results under dozens of
+// warnings for agents nobody installed. With no agent installed at all the
+// summary stays a WARN.
+func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
+	var missing []string
+	installed := 0
+	lastAgent := -1
+	for i, check := range checks {
+		if check.Section != doctorSectionAgents {
+			continue
+		}
+		lastAgent = i
+		if check.notInstalled {
+			missing = append(missing, check.Name)
+		} else if check.Level == doctorPass && check.Name != "codex-launch-flags" {
+			installed++
+		}
+	}
+	if len(missing) == 0 {
+		return checks
+	}
+	summary := doctorCheck{
+		Level: doctorLevel("INFO"), Section: doctorSectionAgents, Name: "not-installed",
+		Message: fmt.Sprintf("%d agent CLI%s not found in PATH (%s); run `ao doctor --verbose` to list each one", len(missing), pluralS(len(missing)), strings.Join(missing, ", ")),
+	}
+	if installed == 0 {
+		summary.Level = doctorWarn
+		summary.Message = fmt.Sprintf("no agent CLI found in PATH (checked %d: %s); install one, such as claude or codex, then run `ao doctor` again", len(missing), strings.Join(missing, ", "))
+	}
+	out := make([]doctorCheck, 0, len(checks)-len(missing)+1)
+	for i, check := range checks {
+		if !check.notInstalled {
+			out = append(out, check)
+		}
+		if i == lastAgent {
+			out = append(out, summary)
+		}
+	}
+	return out
 }
 
 func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
@@ -590,7 +641,8 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 		}
 		return doctorCheck{
 			Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
-			Message: fmt.Sprintf("%s not found in PATH", harness.BinaryName),
+			Message:      fmt.Sprintf("%s not found in PATH", harness.BinaryName),
+			notInstalled: true,
 		}
 	}
 	if harness.VersionArg == "" {

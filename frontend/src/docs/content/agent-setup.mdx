@@ -8,12 +8,18 @@ This page is for a coding agent asked to "set up Orchestrator" or "install orche
 If the desktop app is already installed, [Set up with your coding agent](/guides/agent-setup) also shows how to ask an agent inside Orchestrator to do the setup.
 
 <Callout type="info" title="Coming soon">
-	A one-line installer and an `ao setup` command are coming. Until then, follow the steps below. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
+	An `ao setup` command is coming. Until then, follow the steps below. The same steps are at [orchestrator.inc/install.md](https://orchestrator.inc/install.md).
 </Callout>
 
 ## 1. Install the desktop app
 
 The desktop app runs the local daemon that the `ao` CLI talks to, and it bundles `ao`.
+
+The one-line installer does this step for you. On macOS with Homebrew it runs the cask below; everywhere else it prints the download links and these steps. It never prompts and never downloads anything itself:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
 
 On macOS, use the official Homebrew cask. It installs the app and puts `ao` on your `PATH`:
 

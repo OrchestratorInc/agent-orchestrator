@@ -252,6 +252,10 @@ type sessionListOutput struct {
 	Meta struct {
 		HiddenTerminatedCount   int `json:"hiddenTerminatedCount"`
 		HiddenOrchestratorCount int `json:"hiddenOrchestratorCount"`
+		// Hint repeats the text output's "hidden" footer so a script or agent
+		// reading only --json learns that orchestrators were left out and how
+		// to show them. Omitted when nothing is hidden.
+		Hint string `json:"hint,omitempty"`
 	} `json:"meta"`
 }
 
@@ -789,6 +793,7 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 		out := sessionListOutput{Data: sessionListEntries(sessions, prSummaries)}
 		out.Meta.HiddenTerminatedCount = hiddenTerminatedCount
 		out.Meta.HiddenOrchestratorCount = hiddenOrchestratorCount
+		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount)
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
 	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, c.deps.Now())
@@ -1292,7 +1297,13 @@ func cleanupLabel(sess sessionDTO, scopedProject string) string {
 func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount int, now time.Time) error {
 	out := cmd.OutOrStdout()
 	if len(sessions) == 0 {
-		if _, err := fmt.Fprintln(out, "(no active sessions)"); err != nil {
+		// An orchestrator that was just spawned is active but hidden by default;
+		// "(no active sessions)" would read as if the spawn had failed.
+		empty := "(no active sessions)"
+		if hiddenOrchestratorCount > 0 {
+			empty = "(no active worker sessions)"
+		}
+		if _, err := fmt.Fprintln(out, empty); err != nil {
 			return err
 		}
 	} else {
@@ -1322,16 +1333,24 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 			return err
 		}
 	}
-	if hiddenTerminatedCount > 0 {
-		if _, err := fmt.Fprintf(out, "%d terminated session%s hidden. Use --include-terminated to show.\n", hiddenTerminatedCount, pluralS(hiddenTerminatedCount)); err != nil {
-			return err
-		}
-	}
-	if hiddenOrchestratorCount > 0 {
-		_, err := fmt.Fprintf(out, "%d orchestrator session%s hidden. Use --all or `ao orchestrator ls` to show.\n", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount))
+	if hint := hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount); hint != "" {
+		_, err := fmt.Fprintln(out, hint)
 		return err
 	}
 	return nil
+}
+
+// hiddenSessionsHint is the footer naming sessions `ao session ls` left out by
+// default and the flag that shows them, or "" when none were hidden.
+func hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount int) string {
+	var lines []string
+	if hiddenTerminatedCount > 0 {
+		lines = append(lines, fmt.Sprintf("%d terminated session%s hidden. Use --include-terminated to show.", hiddenTerminatedCount, pluralS(hiddenTerminatedCount)))
+	}
+	if hiddenOrchestratorCount > 0 {
+		lines = append(lines, fmt.Sprintf("%d orchestrator session%s hidden. Use --all or `ao orchestrator ls` to show.", hiddenOrchestratorCount, pluralS(hiddenOrchestratorCount)))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func sessionPRColumns(sess sessionDTO, summaries []sessionPRSummaryDTO) (prNumbers, ci, review, threads string) {

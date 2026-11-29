@@ -369,6 +369,15 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		}
 		projectConfig = *in.Config
 	}
+	// Two project IDs that share their first 12 characters (orch-setup-test,
+	// orch-setup-test2) would otherwise display the same derived prefix. Only a
+	// new project is given an explicit prefix, so existing projects keep the
+	// prefix their orchestrator branch and worktree were named after.
+	if strings.TrimSpace(projectConfig.SessionPrefix) == "" {
+		if prefix := uniqueSessionPrefix(string(id), activeProjects); prefix != sessionPrefix(string(id)) {
+			projectConfig.SessionPrefix = prefix
+		}
+	}
 
 	registeredAt := time.Now()
 	row := domain.ProjectRecord{
@@ -1255,6 +1264,33 @@ func resolveSessionPrefix(row domain.ProjectRecord) string {
 		return p
 	}
 	return sessionPrefix(row.ID)
+}
+
+// uniqueSessionPrefix returns the derived prefix for a new project id, or,
+// when an existing project already displays that prefix, the full id (unique
+// among project ids), suffixed with -2, -3, ... in the rare case an explicit
+// prefix already took it.
+func uniqueSessionPrefix(id string, existing []domain.ProjectRecord) string {
+	taken := make(map[string]bool, len(existing))
+	for _, row := range existing {
+		if row.ID == id {
+			continue
+		}
+		taken[resolveSessionPrefix(row)] = true
+	}
+	prefix := sessionPrefix(id)
+	if !taken[prefix] {
+		return prefix
+	}
+	if !taken[id] {
+		return id
+	}
+	for i := 2; ; i++ {
+		candidate := id + "-" + strconv.Itoa(i)
+		if !taken[candidate] {
+			return candidate
+		}
+	}
 }
 
 func sessionPrefix(id string) string {

@@ -69,8 +69,14 @@ export function detectInstallSource(probe: InstallProbe): InstallSource | null {
  * kept, except "unknown", which a detected installer format refines: builds
  * before detection recorded every non-npm install as unknown. An
  * --installed-via value wins on first creation.
+ *
+ * A Homebrew cask receipt is the one detection that outranks npm-bootstrap.
+ * `ao start` used to pass --installed-via=npm-bootstrap for every app it
+ * opened (the frozen npm `ao` still does), so a cask install opened through
+ * `ao start` was recorded as npm. The Caskroom receipt proves the cask.
  */
 export function resolveInstallSource(existing: string | undefined, installedVia: string | undefined, detected: InstallSource | null): string {
+	if (detected === "brew-cask" && (existing === "npm-bootstrap" || (!existing && installedVia === "npm-bootstrap"))) return detected;
 	if (existing && existing !== "unknown") return existing;
 	if (!existing && installedVia) return installedVia;
 	return detected ?? existing ?? "unknown";

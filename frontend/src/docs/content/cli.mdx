@@ -57,11 +57,12 @@ This reference omits internal commands such as `daemon`, `hooks`, `launch`, `age
 
 ### `ao start`
 
-Opens the installed desktop app. If the app is missing, the legacy launcher can download the latest release first. The desktop app starts and supervises the daemon.
+Opens the installed desktop app. If the app is missing, the legacy launcher can download the latest release first. The desktop app starts and supervises the daemon. After opening the app, `ao start` waits up to 30 seconds for the daemon to be ready, then says whether it is. If it isn't ready, it prints the daemon's state and what to run next.
 
 | Flag | Purpose |
 | --- | --- |
-| `--json` | Print the launch result as JSON. |
+| `--json` | Print the launch result as JSON, including the daemon's state as `daemon`. |
+| `--no-wait` | Exit right after opening the app, without waiting for the daemon. |
 
 For a new installation, download the desktop app from the [installation guide](/installation). The frozen npm package is a legacy launcher, not the current distribution channel.
 
@@ -199,7 +200,8 @@ Checks Orchestrator configuration, the data directory and database, daemon state
 
 | Flag | Purpose |
 | --- | --- |
-| `--json` | Print checks as JSON. |
+| `--json` | Print checks as JSON, one entry per agent harness. |
+| `--verbose` | List every agent harness. Without it, agents that aren't installed are summarized on one line. |
 
 ## Projects and agents
 

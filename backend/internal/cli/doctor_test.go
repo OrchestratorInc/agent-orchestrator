@@ -568,7 +568,7 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 			return []byte("git version 2.43.0\n"), nil
 		},
 		ProcessAlive: func(int) bool { return false },
-	}, "doctor")
+	}, "doctor", "--verbose")
 	if err != nil {
 		t.Fatalf("doctor failed: %v\nstderr=%s\nstdout=%s", err, errOut, out)
 	}
@@ -592,6 +592,78 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestDoctorTextCollapsesNotInstalledAgents covers the default text output:
+// agents that are not installed fold into one summary line instead of one WARN
+// each, while installed agents keep their own line and --json keeps them all.
+func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
+	setConfigEnv(t)
+	clearDoctorGitHubEnv(t)
+	clearDoctorGitLabEnv(t)
+	deps := func(withCodex bool) Deps {
+		return Deps{
+			LookPath: func(name string) (string, error) {
+				switch {
+				case name == "git":
+					return "/bin/git", nil
+				case name == "tmux":
+					return "/bin/tmux", nil
+				case name == "codex" && withCodex:
+					return "/bin/codex", nil
+				}
+				return "", errors.New("missing")
+			},
+			CommandOutput: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+				switch name {
+				case "/bin/tmux":
+					return []byte("tmux 3.3a\n"), nil
+				case "/bin/codex":
+					return []byte("codex-cli 0.154.0\n"), nil
+				}
+				return []byte("git version 2.43.0\n"), nil
+			},
+			ProcessAlive: func(int) bool { return false },
+		}
+	}
+
+	out, errOut, err := executeCLI(t, deps(true), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v\nstderr=%s\nstdout=%s", err, errOut, out)
+	}
+	if strings.Contains(out, "WARN aider:") || strings.Contains(out, "WARN claude-code:") {
+		t.Fatalf("default doctor output still lists not-installed agents one by one:\n%s", out)
+	}
+	if !strings.Contains(out, "PASS codex: codex resolves to /bin/codex") {
+		t.Fatalf("installed agent missing from default output:\n%s", out)
+	}
+	missing := len(registry.Harnessed()) - 1
+	wantSummary := fmt.Sprintf("INFO not-installed: %d agent CLIs not found in PATH (", missing)
+	if !strings.Contains(out, wantSummary) || !strings.Contains(out, "aider") || !strings.Contains(out, "ao doctor --verbose") {
+		t.Fatalf("doctor output missing collapsed summary %q:\n%s", wantSummary, out)
+	}
+	if strings.Contains(out, " not found in PATH\n") {
+		t.Fatalf("a per-agent 'not found in PATH' line survived the collapse:\n%s", out)
+	}
+	if !strings.Contains(out, "GitHub:\nWARN github-token:") {
+		t.Fatalf("sections after the agent summary are missing:\n%s", out)
+	}
+
+	out, _, err = executeCLI(t, deps(false), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v", err)
+	}
+	if !strings.Contains(out, "WARN not-installed: no agent CLI found in PATH") {
+		t.Fatalf("with no agent installed the summary should warn:\n%s", out)
+	}
+
+	out, _, err = executeCLI(t, deps(true), "doctor", "--json")
+	if err != nil {
+		t.Fatalf("doctor --json failed: %v", err)
+	}
+	if !strings.Contains(out, `"name": "aider"`) || strings.Contains(out, "not-installed") {
+		t.Fatalf("--json should keep every agent check and no summary:\n%s", out)
 	}
 }
 
