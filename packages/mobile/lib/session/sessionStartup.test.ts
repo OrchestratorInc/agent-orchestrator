@@ -10,6 +10,7 @@ import {
 	stepElapsedMs,
 	stepLabel,
 	stepStatus,
+	withErrorId,
 } from "./sessionStartup";
 
 const step = (id: SessionProvisionStep["id"], status: SessionProvisionStep["status"], over: Partial<SessionProvisionStep> = {}): SessionProvisionStep => ({ id, status, ...over });
@@ -146,5 +147,21 @@ describe("a failed start's error ID", () => {
 		// A retry is provisioning again: an ID left from the last read is not shown.
 		const retrying = sessionStartupView({ provisionState: "provisioning", provisionErrorId: "1418000121" }, undefined);
 		expect(retrying?.errorIdLabel).toBeUndefined();
+	});
+});
+
+describe("a refused start's error ID", () => {
+	it("goes on its own line under the reason", () => {
+		// The shape of ApiError: the daemon's errorId is a property of the error.
+		const refused = Object.assign(new Error("409 Conflict - could not create the worktree"), { status: 409, code: "WORKSPACE_CREATE_FAILED", errorId: "1418000121" });
+		expect(withErrorId("Could not create the worktree.", refused)).toBe("Could not create the worktree.\nError ID 1-418-0001-21");
+	});
+
+	it("leaves the reason exactly as it was when there is no ID", () => {
+		const reason = "Couldn't start the worker. Try again.";
+		expect(withErrorId(reason, Object.assign(new Error("409 Conflict"), { status: 409 }))).toBe(reason);
+		expect(withErrorId(reason, Object.assign(new Error("x"), { errorId: "not-an-id" }))).toBe(reason);
+		expect(withErrorId(reason, new TypeError("Network request failed"))).toBe(reason);
+		expect(withErrorId(reason, undefined)).toBe(reason);
 	});
 });

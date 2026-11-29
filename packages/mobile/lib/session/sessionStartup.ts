@@ -1,5 +1,5 @@
 import { agentLabel } from "../../../product-ui/src/agents";
-import { formatErrorId, parseErrorId } from "../../../shared/telemetry/error-id";
+import { errorIdOf, formatErrorId, parseErrorId } from "../../../shared/telemetry/error-id";
 import type { DashboardSession, SessionProvisionStep } from "../api";
 import type { ConversationSnapshot } from "../chat/types";
 
@@ -52,6 +52,15 @@ export const BRANCH_NAMING_LABELS = [
 export function errorIdLabel(errorId: string | undefined | null): string | undefined {
 	const id = parseErrorId(errorId);
 	return id ? `Error ID ${formatErrorId(id)}` : undefined;
+}
+
+/**
+ * A failure's message with its error ID on its own line under it, when the
+ * error carries one: a refused start's ApiError does. Unchanged otherwise.
+ */
+export function withErrorId(message: string, error: unknown): string {
+	const label = errorIdLabel(errorIdOf(error));
+	return label ? `${message}\n${label}` : message;
 }
 
 export function stepLabel(step: SessionProvisionStep["id"], agentName: string): string {
