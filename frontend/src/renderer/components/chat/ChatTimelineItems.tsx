@@ -193,6 +193,8 @@ import {
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
+import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
+import { ArtifactCommentsLine } from "./AutomationMessage";
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
 	hour: "2-digit",
@@ -1287,7 +1289,9 @@ export function HumanMessage({
 	const animateIn = useRequestedEntrance(entranceKey ?? message.id, animateInRequested);
 	// A cloud message's files are listed by the message itself; the references
 	// its local echo carries until the server's copy arrives are not prose.
-	const visibleMessageText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	// Artifact comments sent with the message are drawn as their own line, above it.
+	const carried = parseArtifactCommentMessage(humanVisibleText(splitCloudAttachmentReferences(message.text).text));
+	const visibleMessageText = carried ? carried.message : humanVisibleText(splitCloudAttachmentReferences(message.text).text);
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
@@ -1310,7 +1314,7 @@ export function HumanMessage({
 	// The skills and files it sent as chips, drawn as colored text, and the people it named.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, message.mentions);
 	// Attachments carry themselves, so a message of nothing else draws no empty bubble.
-	const showBubble = Boolean(body) || !hasAttachments;
+	const showBubble = Boolean(body) || (!hasAttachments && !carried);
 	// A message that tags people started an aside: it draws as only a dashed box
 	// with its text and chips (no author line, no fill, no tint), the same for
 	// everyone. Its thread's marker is the comment icon in the right margin.
@@ -1330,6 +1334,7 @@ export function HumanMessage({
 			data-chat-message-revision={!queued && !editing ? message.revision : undefined}
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
+			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={message.createdAt} queued={queued} /> : null}
 			{message.authorName && !aside ? (
 				<span className="max-w-full truncate px-1 text-xs text-muted-foreground" data-chat-message-author>
 					{message.authorName}
@@ -3757,7 +3762,10 @@ export function SteerMessage({
 }) {
 	const [expanded, setExpanded] = useState(false);
 	const annotations = steerAnnotations(activity.detail?.content);
-	const text = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
+	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
+	// Artifact comments steered with the text are drawn as their own line, above it.
+	const carried = parseArtifactCommentMessage(rawText);
+	const text = carried ? carried.message : rawText;
 	const senderSessionId = activity.detail?.senderSessionId?.trim();
 	const senderProjectId = activity.detail?.senderProjectId?.trim();
 	const senderLabel = activity.detail?.senderDisplayName?.trim() || senderSessionId;
@@ -3820,6 +3828,7 @@ export function SteerMessage({
 	);
 	return (
 		<div className={cn("flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
+			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
 					label={<>[from {senderHref ? <SessionLabelLink href={senderHref}>{senderLabel}</SessionLabelLink> : senderLabel}]</>}
@@ -3861,7 +3870,7 @@ export function SteerMessage({
 								) : null}
 							</div>
 						</div>
-					) : body || (!annotationSummary && attachments.length === 0 && remainingContent.length === 0) ? (
+					) : body || (!carried && !annotationSummary && attachments.length === 0 && remainingContent.length === 0) ? (
 						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="">
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
@@ -4526,9 +4535,10 @@ export function TurnChangedFiles({
 			) : null}
 
 			{diff.truncated ? (
-				<p className="px-3 pb-2 text-xs leading-relaxed text-warning">
-					This turn changed more files than Orchestrator lists here.
-					{onReview ? " Use Review for the whole change." : " Open the Files tab for the whole change."}
+				<p className="px-3 pb-2 text-xs leading-relaxed text-muted-foreground">
+					{onReview
+						? "Preview shortened. Open Review for the full diff."
+						: "Preview shortened. Open the Files tab for the full diff."}
 				</p>
 			) : null}
 		</div>

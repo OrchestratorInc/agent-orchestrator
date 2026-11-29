@@ -353,6 +353,7 @@ export const ChatComposer = memo(function ChatComposer({
 	commandError,
 	notice,
 	trayBand,
+	contextChip,
 	queuedDock,
 	onCompact,
 	compacting,
@@ -538,6 +539,8 @@ export const ChatComposer = memo(function ChatComposer({
 	notice?: ReactNode;
 	/** A band hung on top of the chat box (a refused login's); the box itself is not moved or recolored. */
 	trayBand?: ReactNode;
+	/** A chip inside the chat box, first in its attachment row, for something that goes with the next message (an artifact's unsent comments). */
+	contextChip?: ReactNode;
 	/** Queued messages rendered above the composer. */
 	queuedDock?: ReactNode;
 	/** Run AO's built-in `/compact` command instead of sending it to the agent. */
@@ -2872,13 +2875,14 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				{(staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
+				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
 						className="-mr-1 -mt-1 max-w-none pr-2.5 pt-2.5"
 						itemCount={stripAttachments.length + pendingAttachments.length}
 						data-testid="composer-attachments-and-annotations"
 					>
+						{contextChip}
 						{(staged && !stripConcealed) || pendingAttachments.length > 0 ? (
 							<ul className="contents" aria-label="Attached files">
 								{stripAttachments.map(({ file, path, preview, mediaUrl }) => (

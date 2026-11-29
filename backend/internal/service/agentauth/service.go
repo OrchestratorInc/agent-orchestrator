@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/mastracode"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/harnessendpoint"
@@ -434,6 +435,11 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	if plan.AgentID == "prime-agent" && s.dataDir != "" {
 		// Sign in to the profile sessions run with, not ~/.prime/agent.
 		primeagent.New().AugmentRuntimeEnv(env, s.dataDir)
+	}
+	if plan.AgentID == "omp" {
+		// `omp setup` opens OMP's provider picker. Its Antigravity CLI sign-in
+		// must not write the user's own agy login in the keychain.
+		omp.New().AugmentRuntimeEnv(env, s.dataDir)
 	}
 	if len(env) > 0 {
 		input.Env = env
