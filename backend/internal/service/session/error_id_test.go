@@ -218,7 +218,10 @@ func TestRelaunchFailureCarriesTheErrorID(t *testing.T) {
 
 	originalCapture := captureRelaunchError
 	var sentryTags map[string]string
-	captureRelaunchError = func(_ context.Context, _ error, tags map[string]string, _ string) { sentryTags = tags }
+	var sentryFingerprint string
+	captureRelaunchError = func(_ context.Context, _ error, tags map[string]string, fingerprint string) {
+		sentryTags, sentryFingerprint = tags, fingerprint
+	}
 	t.Cleanup(func() { captureRelaunchError = originalCapture })
 
 	for name, tc := range map[string]struct {
@@ -246,6 +249,19 @@ func TestRelaunchFailureCarriesTheErrorID(t *testing.T) {
 		wantTag, _ := tc.wantID.(string)
 		if sentryTags["error_id"] != wantTag {
 			t.Errorf("%s: Sentry tag error_id = %q, want %q", name, sentryTags["error_id"], wantTag)
+		}
+		// PostHog's fingerprint never changes. Sentry's is the same one with no
+		// ID, and its own group when there is one.
+		plain := telemetrymeta.Fingerprint("session_service", "resume_agent", "runtime")
+		if payload["fingerprint"] != plain {
+			t.Errorf("%s: payload fingerprint = %v, want %s", name, payload["fingerprint"], plain)
+		}
+		wantSentry := plain
+		if wantTag != "" {
+			wantSentry = telemetrymeta.Fingerprint("session_service", "resume_agent", "runtime", wantTag)
+		}
+		if sentryFingerprint != wantSentry || (wantTag != "") == (sentryFingerprint == plain) {
+			t.Errorf("%s: Sentry fingerprint = %s, want %s (plain is %s)", name, sentryFingerprint, wantSentry, plain)
 		}
 	}
 }

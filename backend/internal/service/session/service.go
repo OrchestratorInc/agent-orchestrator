@@ -1014,7 +1014,10 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 	for key, value := range payload {
 		tags[key] = fmt.Sprint(value)
 	}
-	captureRelaunchError(ctx, err, tags, fingerprint)
+	// Sentry groups by the error ID when the failure has one, so each ID is its
+	// own issue. With no ID this is the same fingerprint PostHog gets.
+	sentryFingerprint := telemetrymeta.FingerprintWithID(err, "session_service", operation, relaunchErr.Step)
+	captureRelaunchError(ctx, err, tags, sentryFingerprint)
 	if s.telemetry == nil {
 		return
 	}
