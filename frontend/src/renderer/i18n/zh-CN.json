@@ -2052,6 +2052,8 @@
 	"settings.project.permissionMode": "权限模式",
 	"settings.project.refresh": "刷新",
 	"settings.project.repo": "仓库",
+	"settings.project.orchestratorStateUnavailable": "无法读取正在运行的编排器。更改其智能体或模型前，请刷新项目设置。",
+	"settings.project.orchestratorSettingsUnavailable": "无法读取编排器设置",
 	"settings.project.replaceOrchestratorFailed": "无法替换编排器",
 	"settings.project.restartFailed": "编排器重启失败：{{error}}",
 	"settings.project.reviewers": "评审者",

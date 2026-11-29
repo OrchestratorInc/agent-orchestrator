@@ -2754,3 +2754,36 @@ func TestManager_InitializeRepositoryCreateResumesItsOwnFolder(t *testing.T) {
 		wantCode(t, err, "INVALID_CREATE_ID")
 	})
 }
+
+func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
+	ctx := context.Background()
+	store := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "chat-settings", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "chat-settings", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := store.CreateConversation(ctx, "chat-settings", domain.ConversationScopeProject, "chat-settings", session.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "committed-chat-model"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := project.New(store).UpdateSettings(ctx, "chat-settings", project.UpdateSettingsInput{
+		DisplayName: "New name",
+		Config:      domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "stale-model"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config == nil || got.Config.Orchestrator.Harness != domain.HarnessClaudeCode || got.Config.Orchestrator.AgentConfig.Model != "committed-chat-model" {
+		t.Fatalf("response returned stale selection: %+v", got)
+	}
+}

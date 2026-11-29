@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +55,7 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 	}
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness:     domain.HarnessClaudeCode,
+		Model:             "claude-target-model",
 		IdempotencyKey:    "switch-once",
 		AutoCompactWindow: "1m",
 	}); err != nil {
@@ -86,6 +88,11 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 	// A page past the end is empty, not nil: the HTTP layer serialises it as [].
 	if past, total, err := h.svc.SessionHistory(ctx, testSession, 5, 10); err != nil || total != 2 || past == nil || len(past) != 0 {
 		t.Fatalf("history past the end = %#v (total %d), %v; want an empty page", past, total, err)
+	}
+
+	project, found, err := h.st.GetProject(ctx, string(testProject))
+	if err != nil || !found || project.Config.Orchestrator.Harness != domain.HarnessClaudeCode || project.Config.Orchestrator.AgentConfig.Model != "claude-target-model" {
+		t.Fatalf("switched orchestrator defaults = %+v, found=%v, err=%v", project.Config.Orchestrator, found, err)
 	}
 
 	// A switch is not replayed: asking again for the provider that now owns
@@ -299,10 +306,14 @@ func TestProviderSwitchFailureRestoresSourceController(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
-		ApprovalMode: domain.PermissionModeAcceptEdits,
+		ApprovalMode: domain.PermissionModeAcceptEdits, Model: "codex-source-model",
 	})
 	if err != nil {
 		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	projectBefore, _, err := h.st.GetProject(ctx, string(testProject))
+	if err != nil {
+		t.Fatal(err)
 	}
 	driver.startErr = errProviderSwitchTarget
 
@@ -326,6 +337,10 @@ func TestProviderSwitchFailureRestoresSourceController(t *testing.T) {
 	}
 	if got := snapshot.Conversation.ModelReroute; got == nil || *got != reroute {
 		t.Fatalf("model reroute after a failed switch = %+v, want the source's %+v", got, reroute)
+	}
+	projectAfter, _, err := h.st.GetProject(ctx, string(testProject))
+	if err != nil || !reflect.DeepEqual(projectAfter.Config.Orchestrator, projectBefore.Config.Orchestrator) {
+		t.Fatalf("failed switch changed orchestrator defaults: before=%+v after=%+v err=%v", projectBefore.Config.Orchestrator, projectAfter.Config.Orchestrator, err)
 	}
 	// The restored source runs with the mode it had, not the one it was launched with.
 	driver.mu.Lock()

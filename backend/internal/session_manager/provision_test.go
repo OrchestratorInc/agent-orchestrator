@@ -1455,3 +1455,14 @@ func TestSpawnModelTelemetryUsesOnlyFixedAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestOrchestratorProviderDefaultDoesNotInheritSharedModel(t *testing.T) {
+	cfg := domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "shared-model"}}
+	cfg.Orchestrator = domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{DefaultModel: true}}
+	if got := effectiveAgentConfig(domain.HarnessClaudeCode, domain.KindOrchestrator, cfg); got.Model != "" {
+		t.Fatalf("orchestrator inherited %q", got.Model)
+	}
+	if got := effectiveAgentConfig(domain.HarnessClaudeCode, domain.KindWorker, cfg); got.Model != "shared-model" {
+		t.Fatalf("worker model changed to %q", got.Model)
+	}
+}

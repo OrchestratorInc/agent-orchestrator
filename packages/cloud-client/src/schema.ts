@@ -7328,9 +7328,62 @@ export interface components {
                  */
                 asideId?: string;
                 fromAside?: components["schemas"]["FromAside"];
+                /** @description automation for a message AO sent, not a person: the project's orchestrator, a worker's report, or feedback from the session's pull request. Absent for a person's message. */
+                origin?: string;
+                /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
+                senderLabel?: string;
+                /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
+                displayText?: string;
+                automation?: components["schemas"]["ChatAutomation"];
             };
             /** Format: date-time */
             createdAt: string;
+        };
+        /** @description With origin automation, the pull request event that made AO send the message, so a client can show it as that event rather than as the prompt the agent received. A client that does not know the kind shows the message text. */
+        ChatAutomation: {
+            /**
+             * @description ci_failing: checks failed (checks). review_comment: an unresolved review comment (comment). changes_requested: a review requested changes (review). merge_conflict: the branch conflicts with its base.
+             * @enum {string}
+             */
+            kind: "ci_failing" | "review_comment" | "changes_requested" | "merge_conflict";
+            pullRequest: components["schemas"]["ChatAutomationPullRequest"];
+            /** @description ci_failing only. The checks that failed. */
+            checks?: {
+                name: string;
+                url?: string;
+            }[];
+            /** @description review_comment only. */
+            comment?: {
+                /** @description The commenter's forge login. */
+                author: string;
+                body: string;
+                /** @description The commented file, relative to the repository root. */
+                path?: string;
+                line?: number;
+                url?: string;
+            };
+            /** @description changes_requested only. */
+            review?: {
+                /** @description The reviewer's forge login. */
+                author?: string;
+                /** @description The review's own text; empty when the reviewer wrote none. */
+                body: string;
+                url?: string;
+            };
+            /**
+             * Format: date-time
+             * @description When the event happened on the forge, when known.
+             */
+            at?: string;
+        };
+        ChatAutomationPullRequest: {
+            number: number;
+            url?: string;
+            title?: string;
+            /** @description owner/name on the forge. */
+            repository?: string;
+            sourceBranch?: string;
+            targetBranch?: string;
         };
         /** @description A queued message was edited (editQueuedMessage). Its chat.user_message event (payload.messageSequence) now reads as edited; a client holding that event shows payload.text and payload.attachments in its place. */
         UserMessageEditedEvent: {
@@ -7403,10 +7456,41 @@ export interface components {
                 /** @description 0 for a turn stopped while still queued, before the agent started on it. */
                 attempt: number;
                 /**
-                 * @description Why a turn ended before it started. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. Absent for a stopped running turn and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
+                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted, interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
                  * @enum {string}
                  */
-                reason?: "deleted" | "interface_switch" | "steered";
+                reason?: "deleted" | "interface_switch" | "session_ended" | "steered";
+                /** @description With reason session_ended, who ended the session. orchestrator: the orchestrator session sessionId killed this worker (ao kill). user: the person userId deleted the session or its project. automation: the automation automationId ended its run's session (its time limit, or its next run). Absent when nobody is known to have ended it (a system cleanup, or a control plane that does not record enders). A client reads an unknown kind as nobody known. */
+                endedBy?: {
+                    /** @enum {string} */
+                    kind: "automation" | "orchestrator" | "user";
+                    /**
+                     * Format: uuid
+                     * @description The orchestrator's session, for kind orchestrator.
+                     */
+                    sessionId?: string;
+                    /**
+                     * Format: uuid
+                     * @description The person, for kind user.
+                     */
+                    userId?: string;
+                    /**
+                     * Format: uuid
+                     * @description The automation, for kind automation.
+                     */
+                    automationId?: string;
+                    /** @description For kind user, a snapshot of the person's display name when the session ended, as a prompt's authorName is. Absent when it could not be read. */
+                    name?: string;
+                };
+                /** @description Without a reason, the person whose Stop (cancelTurn) ended the running turn, so a client tells the viewer's own Stop from a teammate's. Absent when nobody asked for the stop (the agent stopped by itself), and from a control plane that does not record it; a client then shows the turn as interrupted, as before. */
+                stoppedBy?: {
+                    /** @enum {string} */
+                    kind: "user";
+                    /** Format: uuid */
+                    userId: string;
+                    /** @description A snapshot of the person's display name when the turn stopped. Absent when it could not be read. */
+                    name?: string;
+                };
             };
             /** Format: date-time */
             createdAt: string;
@@ -7467,10 +7551,11 @@ export interface components {
                 queuedTurnId?: string;
                 /** @description With queuedTurnId: the person deleted the message while the agent was taking its steer (deleteQueuedMessage). On chat.turn_steered the agent took it anyway, so it was delivered; on chat.turn_steer_failed it was deleted. */
                 deleteRequested?: boolean;
-                /** @description With queuedTurnId: automation for a message the project's orchestrator sent (senderLabel names it), absent for a person's. */
+                /** @description With queuedTurnId: automation for a message AO sent (the project's orchestrator, or feedback from the session's pull request; senderLabel names it), absent for a person's. */
                 origin?: string;
-                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator). */
+                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
                 /** @description With authorUserId, their name when they sent it. */
@@ -7536,10 +7621,11 @@ export interface components {
                 queuedTurnId?: string;
                 /** @description With queuedTurnId: the person deleted the message while the agent was taking its steer (deleteQueuedMessage). On chat.turn_steered the agent took it anyway, so it was delivered; on chat.turn_steer_failed it was deleted. */
                 deleteRequested?: boolean;
-                /** @description With queuedTurnId: automation for a message the project's orchestrator sent (senderLabel names it), absent for a person's. */
+                /** @description With queuedTurnId: automation for a message AO sent (the project's orchestrator, or feedback from the session's pull request; senderLabel names it), absent for a person's. */
                 origin?: string;
-                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator). */
+                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
                 /** @description With authorUserId, their name when they sent it. */

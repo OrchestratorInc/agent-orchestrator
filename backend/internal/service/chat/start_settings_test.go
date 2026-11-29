@@ -193,3 +193,67 @@ func TestOpenCodeRestartAfterOffFollowsTheSavedChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNativeOrchestratorSettingsSaveKeepsRuntimeModelFallback(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	record, found, err := st.GetSession(ctx, testSession)
+	if err != nil || !found {
+		t.Fatalf("read session: found=%v err=%v", found, err)
+	}
+	provider := newFakeConversation()
+	record.Metadata.Model = "session-picked-model"
+	record.Metadata.ProviderConversationID = provider.ProviderConversationID()
+	if err := st.UpdateSession(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	project, _, err := st.GetProject(ctx, string(testProject))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Config.AgentConfig.Model = "shared-worker-model"
+	project.Config.Orchestrator = domain.RoleOverride{Harness: record.Harness, AgentConfig: domain.AgentConfig{Model: record.Metadata.Model}}
+	if err := st.UpsertProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	var resumed ports.ChatResumeConfig
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: provider, resumeCfg: &resumed}},
+		Log:     slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+	})
+	t.Cleanup(func() { _ = svc.Stop(ctx, testSession) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Kind: domain.KindOrchestrator,
+		Harness: record.Harness, WorkspacePath: t.TempDir(),
+		ProviderConversationID: record.Metadata.ProviderConversationID, Model: record.Metadata.Model,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := st.ConversationForSession(ctx, testSession)
+	if err != nil || conversation.Settings.Model != "" || resumed.Model != "session-picked-model" {
+		t.Fatalf("native fallback: settings=%+v resumed=%q err=%v", conversation.Settings, resumed.Model, err)
+	}
+	if ok, err := st.UpdateProjectSettings(ctx, string(testProject), "Renamed", project.Config); err != nil || !ok {
+		t.Fatalf("save: ok=%v err=%v", ok, err)
+	}
+	got, _, err := st.GetProject(ctx, string(testProject))
+	if err != nil || got.Config.Orchestrator.AgentConfig.Model != resumed.Model || got.Config.Orchestrator.AgentConfig.DefaultModel {
+		t.Fatalf("Settings lost native model: %+v err=%v", got.Config.Orchestrator, err)
+	}
+	// An explicit clear also clears the session fallback; it must still remain
+	// the provider default, even if a stale Settings snapshot has the old model.
+	if _, err := svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.UpdateProjectSettings(ctx, string(testProject), "Renamed", project.Config); err != nil || !ok {
+		t.Fatalf("save after clear: ok=%v err=%v", ok, err)
+	}
+	got, _, err = st.GetProject(ctx, string(testProject))
+	if err != nil || got.Config.Orchestrator.AgentConfig.Model != "" || !got.Config.Orchestrator.AgentConfig.DefaultModel {
+		t.Fatalf("Settings lost explicit provider default: %+v err=%v", got.Config.Orchestrator, err)
+	}
+	if got.Config.AgentConfig.Model != "shared-worker-model" {
+		t.Fatalf("shared worker model changed: %+v", got.Config.AgentConfig)
+	}
+}

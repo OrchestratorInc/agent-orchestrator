@@ -2509,6 +2509,8 @@
 	"settings.project.permissionMode": "Режим разрешений",
 	"settings.project.refresh": "Обновить",
 	"settings.project.repo": "Репозиторий",
+	"settings.project.orchestratorStateUnavailable": "Не удалось прочитать данные работающего оркестратора. Обновите настройки проекта перед изменением его агента или модели.",
+	"settings.project.orchestratorSettingsUnavailable": "Не удалось прочитать настройки оркестратора",
 	"settings.project.replaceOrchestratorFailed": "Не удалось заменить оркестратор",
 	"settings.project.restartFailed": "Не удалось перезапустить оркестратор: {{error}}",
 	"settings.project.reviewers": "Рецензенты",
