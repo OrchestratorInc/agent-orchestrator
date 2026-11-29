@@ -5956,7 +5956,9 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 		got := h.conv.sentTexts()
 		return len(got) == 2 && got[1] == "after stop"
 	}
-	for deadline := time.Now().Add(2 * time.Second); !delivered() && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	deadline := time.Now().Add(2 * time.Second)
+	for !delivered() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
 	}
 	if !delivered() {
 		t.Fatalf("provider received %v, want the post-stop message delivered", h.conv.sentTexts())
