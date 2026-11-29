@@ -569,6 +569,52 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.disabled).toBe(false);
 	});
 
+	it("keeps the current agent unlocked when retrying a delivered switch message after a reversal", async () => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const claude = { ...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" } };
+		conversationState.snapshot = claude;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ duplicate: true });
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
+		});
+		// Another window switched back after delivery. The delivered message has paged out.
+		const reversed: typeof claude = {
+			...claude, activeBranchId: "branch-after-reversal", oldestSequence: 6, latestSequence: 6, hasMoreBefore: true,
+			items: [{
+				kind: "activity", id: "switch-back", sequence: 6, revision: 0, activityKind: "system", status: "completed",
+				createdAt: "2026-11-29T00:00:00Z", summary: "Switched provider",
+				detail: { event: "provider_switch", sourceHarness: "codex", targetHarness: "claude-code" },
+			}],
+		};
+		conversationState.snapshot = reversed;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).resolves.toEqual({ duplicate: true });
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledTimes(2);
+		for (const [request] of conversationCommandState.send.mock.calls) {
+			expect(request).toMatchObject({ clientMessageId: "switch-message", providerSwitch: { targetHarness: "codex" } });
+		}
+
+		conversationState.snapshot = { ...reversed };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("Opus 5.5");
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+	});
+
 	it("sends nothing with a switch until the agent's permission modes are known", async () => {
 		permissionModesState.known = false;
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };

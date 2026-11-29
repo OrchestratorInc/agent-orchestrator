@@ -863,19 +863,18 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
 						return Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
 					};
-					const switched = () => {
-						if (snapshot?.harness) setSentSwitch({
-							sessionId: uiSessionId, sourceHarness: snapshot.harness, afterSequence: snapshot.latestSequence, target: pendingSwitch,
-						});
-						setChosenSwitch(undefined);
-						// Ultracode picked with the switch stays on for the messages after it.
-						ultracode.onChange(Boolean(pendingSwitch.ultracode));
-					};
 					// The daemon switches and sends in one request, attachments included, so no other
 					// switch can take the message; it shows at once.
 					try {
 						const sent = await commands.send({ ...message, providerSwitch: switchRequest, switchDisplay });
-						switched();
+						setChosenSwitch(undefined);
+						// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
+						if (sent?.duplicate) return sent;
+						if (snapshot?.harness) setSentSwitch({
+							sessionId: uiSessionId, sourceHarness: snapshot.harness, afterSequence: snapshot.latestSequence, target: pendingSwitch,
+						});
+						// Ultracode picked with the switch stays on for the messages after it.
+						ultracode.onChange(Boolean(pendingSwitch.ultracode));
 						return sent;
 					} catch (error) {
 						if (error instanceof ProviderSwitchFailed) {
