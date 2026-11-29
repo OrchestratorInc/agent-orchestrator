@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
@@ -77,11 +78,9 @@ func jsonRequested(executed *cobra.Command, args []string) bool {
 		if arg == "--" {
 			break
 		}
-		if executed != nil && strings.HasPrefix(arg, "--") && !strings.Contains(arg, "=") && arg != "--json" {
-			if flag := executed.Flags().Lookup(arg[2:]); flag != nil && flag.NoOptDefVal == "" {
-				skipValue = true
-				continue
-			}
+		if executed != nil && valueFlagTakesNext(executed, arg) {
+			skipValue = true
+			continue
 		}
 		if arg == "--json" {
 			return true
@@ -92,6 +91,22 @@ func jsonRequested(executed *cobra.Command, args []string) bool {
 		}
 	}
 	return false
+}
+
+// valueFlagTakesNext reports whether arg is a flag of cmd that takes a value
+// and is written without one, so the next token is that value: `--project x`
+// or the shorthand `-p x`. `--flag=x` and `-px` carry their value inline.
+func valueFlagTakesNext(cmd *cobra.Command, arg string) bool {
+	var flag *pflag.Flag
+	switch {
+	case arg == "--json":
+		return false
+	case strings.HasPrefix(arg, "--") && !strings.Contains(arg, "="):
+		flag = cmd.Flags().Lookup(arg[2:])
+	case len(arg) == 2 && arg[0] == '-' && arg[1] != '-':
+		flag = cmd.Flags().ShorthandLookup(arg[1:])
+	}
+	return flag != nil && flag.NoOptDefVal == ""
 }
 
 // PrintError writes a failed command's error to w: a JSON envelope on one

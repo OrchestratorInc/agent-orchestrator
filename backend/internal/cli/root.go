@@ -324,8 +324,27 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newSearchCommand(ctx))
 	root.AddCommand(newCompletionCommand())
 	root.AddCommand(newVersionCommand())
+	makeGroupsRunnable(root)
 
 	return root
+}
+
+// makeGroupsRunnable gives each command group (`ao project`) a RunE that shows
+// its help. Cobra prints help for a group without one before any hook runs and
+// exits 0, so `ao project --json` would print text; a runnable group goes
+// through rejectUnsupportedJSON first and refuses the flag instead.
+func makeGroupsRunnable(cmd *cobra.Command) {
+	for _, sub := range cmd.Commands() {
+		if !sub.Runnable() && sub.HasSubCommands() {
+			sub.RunE = func(c *cobra.Command, _ []string) error {
+				if err := rejectUnsupportedJSON(c.Root(), c); err != nil {
+					return err
+				}
+				return c.Help()
+			}
+		}
+		makeGroupsRunnable(sub)
+	}
 }
 
 type commandContext struct {

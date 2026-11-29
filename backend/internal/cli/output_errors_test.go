@@ -71,6 +71,7 @@ func TestJSONErrorForUsageMistakes(t *testing.T) {
 		"flag before error":  {"--json", "project", "ls", "--nope"},
 		"command without it": {"report", "--json", "hello"},
 		"bare root":          {"--json"},
+		"command group":      {"project", "--json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			printed, err := runCLIForError(t, Deps{}, args...)
@@ -105,13 +106,16 @@ func TestErrorsStayPlainTextWithoutJSON(t *testing.T) {
 
 func TestJSONFallbackIgnoresFlagValues(t *testing.T) {
 	setConfigEnv(t)
-	// --json is the value of --project here, so the usage error stays text.
-	printed, err := runCLIForError(t, Deps{}, "session", "ls", "--project", "--json", "--nope")
-	if ExitCode(err) != 2 {
-		t.Fatalf("exit code = %d, want 2 (err=%v)", ExitCode(err), err)
-	}
-	if strings.Contains(printed, `{"error"`) {
-		t.Fatalf("printed = %q, want plain text", printed)
+	// --json is the value of --project (or its shorthand -p) here, so the
+	// usage error stays text.
+	for _, flag := range []string{"--project", "-p"} {
+		printed, err := runCLIForError(t, Deps{}, "session", "ls", flag, "--json", "--nope")
+		if ExitCode(err) != 2 {
+			t.Fatalf("%s: exit code = %d, want 2 (err=%v)", flag, ExitCode(err), err)
+		}
+		if strings.Contains(printed, `{"error"`) {
+			t.Fatalf("%s: printed = %q, want plain text", flag, printed)
+		}
 	}
 }
 
@@ -131,6 +135,15 @@ func TestBareRootStillShowsHelp(t *testing.T) {
 	setConfigEnv(t)
 	var out bytes.Buffer
 	err := executeWithDeps(Deps{Out: &out, Err: &out}, nil)
+	if err != nil || !strings.Contains(out.String(), "Usage:") {
+		t.Fatalf("err=%v out=%q", err, out.String())
+	}
+}
+
+func TestCommandGroupStillShowsHelp(t *testing.T) {
+	setConfigEnv(t)
+	var out bytes.Buffer
+	err := executeWithDeps(Deps{Out: &out, Err: &out}, []string{"project"})
 	if err != nil || !strings.Contains(out.String(), "Usage:") {
 		t.Fatalf("err=%v out=%q", err, out.String())
 	}
