@@ -6,6 +6,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { CloudCpClient } from "../../lib/cloud-cp";
+import type { CloudErrorCopy } from "../../lib/cloud-error-copy";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
@@ -203,6 +204,35 @@ describe("CloudFileContentPane", () => {
 		expect(updateWorkspaceReviewFile).toHaveBeenCalledWith("org-1", "session-1", { path: "a.ts", content: "# Hello changed", expectedFileFingerprint: "fp-1" });
 		expect(editor).toHaveValue("# Hello changed");
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	});
+
+	it("returns a reason instead of writing when the file has no save fingerprint", async () => {
+		const file = { ...detail, path: "a.ts", fileFingerprint: undefined };
+		const updateWorkspaceReviewFile = vi.fn();
+		let save: (() => Promise<true | CloudErrorCopy>) | null = null;
+		renderPane({ getWorkspaceReviewFile: vi.fn().mockResolvedValue(file), updateWorkspaceReviewFile } as unknown as CloudCpClient, { path: "a.ts", initialEditing: true, initialMode: "file", onSaveReady: (next) => { save = next; } });
+		await userEvent.type(await screen.findByRole("textbox", { name: "editor" }), " changed");
+		await expect(save!()).resolves.toMatchObject({ summary: "The file's editor is not ready to save. Cancel to return to the file.", retryable: false });
+		expect(updateWorkspaceReviewFile).not.toHaveBeenCalled();
+	});
+
+	it.each([true, false])("answers a save requested mid-save with that save's outcome (succeeds=%s)", async (succeeds) => {
+		const file = { ...detail, path: "a.ts" };
+		let settle!: () => void;
+		const updateWorkspaceReviewFile = vi.fn(() => new Promise((resolve, reject) => {
+			settle = () => succeeds ? resolve({ ...file, content: "# Hello changed", fileFingerprint: "fp-2" }) : reject(new Error("network down"));
+		}));
+		const client = { getWorkspaceReviewFile: vi.fn().mockResolvedValue(file), updateWorkspaceReviewFile } as unknown as CloudCpClient;
+		let save: (() => Promise<true | CloudErrorCopy>) | null = null;
+		renderPane(client, { path: "a.ts", initialMode: "file", initialEditing: true, onSaveReady: (next) => { save = next; } });
+		await userEvent.type(await screen.findByRole("textbox", { name: "editor" }), " changed");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(updateWorkspaceReviewFile).toHaveBeenCalledTimes(1));
+		const closeSave = save!();
+		await act(async () => { settle(); });
+		if (succeeds) await expect(closeSave).resolves.toBe(true);
+		else await expect(closeSave).resolves.toMatchObject({ summary: "network down" });
+		expect(updateWorkspaceReviewFile).toHaveBeenCalledTimes(1);
 	});
 
 	it.each([false, true])("refreshes a conflict fingerprint without losing the draft (initialEditing=%s)", async (initialEditing) => {
