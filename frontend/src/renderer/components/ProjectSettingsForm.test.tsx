@@ -10,7 +10,8 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate } = vi.hoisted(() => ({
+const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalSettingsMock, setOrchestratorReplacementErrorMock, captureOrchestratorReplacementFailureMock, ensureAgentReadinessMock, trackerIntakeGate, commitAttributionGate, modelVisibilityGate, applySelectionMock } = vi.hoisted(() => ({
+	applySelectionMock: vi.fn(),
 	getMock: vi.fn(),
 	putMock: vi.fn(),
 	postMock: vi.fn(),
@@ -21,7 +22,11 @@ const { getMock, putMock, postMock, navigateMock, closeSettingsMock, openGlobalS
 	captureOrchestratorReplacementFailureMock: vi.fn(),
 	ensureAgentReadinessMock: vi.fn(),
 	trackerIntakeGate: { enabled: true },
+	commitAttributionGate: { enabled: false },
+	modelVisibilityGate: { disabledModels: [] as string[] },
 }));
+
+vi.mock("../lib/apply-orchestrator-selection", () => ({ applyOrchestratorSelection: applySelectionMock }));
 
 vi.mock("../hooks/useAgentReadinessQuery", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useAgentReadinessQuery")>();
@@ -50,7 +55,7 @@ vi.mock("../lib/orchestrator-replacement-telemetry", () => ({
 }));
 
 vi.mock("../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { trackerIntakeEnabled: trackerIntakeGate.enabled }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: trackerIntakeGate.enabled, commitAttribution: commitAttributionGate.enabled, harnessDefaults: { codex: { disabledModels: modelVisibilityGate.disabledModels } } }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -116,9 +121,7 @@ function renderSettings(projectId = "proj-1", workspaces?: WorkspaceSummary[], s
 			mutations: { retry: false },
 		},
 	});
-	if (workspaces) {
-		queryClient.setQueryData(workspaceQueryKey, workspaces);
-	}
+	queryClient.setQueryData(workspaceQueryKey, workspaces ?? []);
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TestProjectSettings projectId={projectId} section={section} />
@@ -143,11 +146,6 @@ function submitSettings() {
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 }
 
-async function expectReplacementWithoutNavigation() {
-	await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-	expect(navigateMock).not.toHaveBeenCalled();
-	expect(closeSettingsMock).not.toHaveBeenCalled();
-}
 
 const agentCatalogResponse = {
 	data: {
@@ -195,6 +193,7 @@ function mockProject(project: Record<string, unknown>, agentResponse = agentCata
 
 beforeEach(() => {
 	getMock.mockReset();
+	applySelectionMock.mockReset().mockImplementation(async (_session, selection) => selection.model);
 	putMock.mockReset();
 	postMock.mockReset();
 	navigateMock.mockReset();
@@ -204,6 +203,8 @@ beforeEach(() => {
 	captureOrchestratorReplacementFailureMock.mockReset();
 	ensureAgentReadinessMock.mockReset();
 	trackerIntakeGate.enabled = true;
+	commitAttributionGate.enabled = false;
+	modelVisibilityGate.disabledModels = [];
 	putMock.mockResolvedValue({ data: { project: {} }, error: undefined });
 	postMock.mockResolvedValue({
 		data: { orchestrator: { id: "proj-1-orch-2" } },
@@ -504,6 +505,248 @@ describe("ProjectSettingsForm", () => {
 		);
 	});
 
+	// #8008: re-picking what the agent uses by default pins it, so the role keeps
+	// it when the agent's default changes, and "Use agent model" unpins it.
+	function mockCodexDefaults(agentConfig: Record<string, unknown>) {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: {
+				agent: "codex", selectionMode: "catalog", allowCustom: false,
+				models: [
+					{ id: "gpt-6.1-sol", label: "GPT-6.1-Sol", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
+					{ id: "gpt-6.1-mini", label: "GPT-6.1-Mini", efforts: ["low", "high"] },
+				],
+			} };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+				repo: "", defaultBranch: "main", config: {
+					worker: { agent: "codex", agentConfig },
+					orchestrator: { agent: "claude-code" },
+				},
+			} } };
+		});
+	}
+
+	it("pins the agent's default model and effort when they are picked explicitly", async () => {
+		mockCodexDefaults({ permissions: "auto" });
+		renderSettings("proj-1", undefined, "agents");
+		const picker = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(picker).toHaveTextContent("GPT-6.1-Sol"));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: "GPT-6.1-Sol" }));
+		const effort = screen.getByRole("button", { name: "Worker Effort" });
+		await userEvent.click(effort);
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig).toEqual(
+			expect.objectContaining({ model: "gpt-6.1-sol", effort: "low" }),
+		);
+	});
+
+	it("unpins a pinned default with Use agent model", async () => {
+		mockCodexDefaults({ model: "gpt-6.1-sol", effort: "low", permissions: "auto" });
+		renderSettings("proj-1", undefined, "agents");
+		const picker = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(picker).toHaveTextContent("GPT-6.1-Sol"));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: "Use agent model" }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const saved = putMock.mock.calls[0][1].body.config.worker.agentConfig;
+		expect(saved).not.toHaveProperty("model");
+		expect(saved).not.toHaveProperty("effort");
+	});
+
+	it("leaves effort unpinned after Use agent model when the default model reports no default effort", async () => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: {
+				agent: "codex", selectionMode: "catalog", allowCustom: false,
+				// No defaultEffort: AO would otherwise fill in its own middle level.
+				models: [{ id: "gpt-6.1-sol", label: "GPT-6.1-Sol", isDefault: true, efforts: ["low", "medium", "high"] }],
+			} };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+				repo: "", defaultBranch: "main", config: {
+					worker: { agent: "codex", agentConfig: { model: "gpt-6.1-sol", effort: "high", permissions: "auto" } },
+					orchestrator: { agent: "claude-code" },
+				},
+			} } };
+		});
+		renderSettings("proj-1", undefined, "agents");
+		const picker = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(picker).toHaveTextContent("GPT-6.1-Sol"));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: "Use agent model" }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const saved = putMock.mock.calls[0][1].body.config.worker.agentConfig;
+		expect(saved).not.toHaveProperty("model");
+		expect(saved).not.toHaveProperty("effort");
+	});
+
+	it.each([
+		["GPT-6.1-Sol", "gpt-6.1-sol"],
+		["GPT-6.1-Mini", "gpt-6.1-mini"],
+	])("reapplies AO's fallback effort when %s is picked again after Use agent model", async (label, model) => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: {
+				agent: "codex", selectionMode: "catalog", allowCustom: false,
+				models: [
+					{ id: "gpt-6.1-sol", label: "GPT-6.1-Sol", isDefault: true, efforts: ["low", "medium", "high"] },
+					{ id: "gpt-6.1-mini", label: "GPT-6.1-Mini", efforts: ["low", "medium", "high"] },
+				],
+			} };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+				repo: "", defaultBranch: "main", config: {
+					worker: { agent: "codex", agentConfig: { permissions: "auto" } },
+					orchestrator: { agent: "claude-code" },
+				},
+			} } };
+		});
+		renderSettings("proj-1", undefined, "agents");
+		const picker = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(picker).toHaveTextContent("GPT-6.1-Sol"));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: label }));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: "Use agent model" }));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: label }));
+		const effort = screen.getByRole("button", { name: "Worker Effort" });
+		expect(effort).toHaveTextContent("Medium");
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig).toEqual(
+			expect.objectContaining({ model, effort: "medium" }),
+		);
+	});
+
+	// #5679: a saved model the account's list lacks stays a noted row.
+	it("keeps a saved model the account's catalog lacks as a noted row", async () => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: {
+				agent: "codex", selectionMode: "catalog", allowCustom: false,
+				models: [{ id: "gpt-5.1", label: "GPT-5.1", isDefault: true }],
+			} };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+				repo: "", defaultBranch: "main", config: {
+					worker: { agent: "codex", agentConfig: { model: "gpt-5.4-mini" } },
+					orchestrator: { agent: "claude-code" },
+				},
+			} } };
+		});
+		renderSettings("proj-1", undefined, "agents");
+		const picker = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(picker).toHaveTextContent("gpt-5.4-mini"));
+		await userEvent.click(picker);
+		const pinned = screen.getByRole("menuitem", { name: /gpt-5\.4-mini/ });
+		expect(pinned).toHaveTextContent("Set for this project · Codex doesn't list it for this account");
+		expect(pinned).not.toHaveAttribute("aria-disabled", "true");
+		await userEvent.click(pinned);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.worker.agentConfig).toEqual(expect.objectContaining({ model: "gpt-5.4-mini" }));
+	});
+
+	it("still offers the saved unlisted model after a replacement fails to save", async () => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: {
+				agent: "codex", selectionMode: "catalog", allowCustom: false,
+				models: [{ id: "gpt-5.1", label: "GPT-5.1", isDefault: true }, { id: "gpt-5.2", label: "GPT-5.2" }],
+			} };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+				repo: "", defaultBranch: "main", config: {
+					worker: { agent: "codex", agentConfig: { model: "gpt-5.4-mini" } },
+					orchestrator: { agent: "claude-code" },
+				},
+			} } };
+		});
+		putMock.mockResolvedValue({ data: undefined, error: { message: "settings rejected" } });
+		renderSettings("proj-1", undefined, "agents");
+		const picker = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(picker).toHaveTextContent("gpt-5.4-mini"));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: /GPT-5\.2/ }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(picker).toHaveTextContent("GPT-5.2"));
+		await userEvent.click(picker);
+		const pinned = screen.getByRole("menuitem", { name: /gpt-5\.4-mini/ });
+		expect(pinned).toHaveTextContent("Set for this project · Codex doesn't list it for this account");
+		await userEvent.click(pinned);
+		await waitFor(() => expect(picker).toHaveTextContent("gpt-5.4-mini"));
+	});
+
+	it("keeps a saved switched-off catalog model labelled as listed after a failed save", async () => {
+		modelVisibilityGate.disabledModels = ["gpt-5.4-mini"];
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: {
+				agent: "codex", selectionMode: "catalog", allowCustom: false,
+				models: [{ id: "gpt-5.1", label: "GPT-5.1", isDefault: true }, { id: "gpt-5.4-mini", label: "GPT-5.4 Mini" }],
+			} };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+				repo: "", defaultBranch: "main", config: {
+					worker: { agent: "codex", agentConfig: { model: "gpt-5.4-mini" } },
+					orchestrator: { agent: "claude-code" },
+				},
+			} } };
+		});
+		putMock.mockResolvedValue({ data: undefined, error: { message: "settings rejected" } });
+		renderSettings("proj-1", undefined, "agents");
+		const picker = await screen.findByRole("button", { name: "Worker model" });
+		await waitFor(() => expect(picker).toHaveTextContent("GPT-5.4 Mini"));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: "GPT-5.1" }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		await userEvent.click(picker);
+		const saved = screen.getByRole("menuitem", { name: "GPT-5.4 Mini" });
+		expect(saved).not.toHaveTextContent("doesn't list it for this account");
+		expect(saved).not.toHaveAttribute("aria-disabled", "true");
+	});
+
+	it("still offers an inherited reviewer's unlisted model after a replacement fails to save", async () => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: {
+				agent: "codex", selectionMode: "catalog", allowCustom: false,
+				models: [{ id: "gpt-5.1", label: "GPT-5.1", isDefault: true }, { id: "gpt-5.2", label: "GPT-5.2" }],
+			} };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one",
+				repo: "", defaultBranch: "main", config: {
+					worker: { agent: "codex", agentConfig: { model: "gpt-5.4-mini" } },
+					orchestrator: { agent: "claude-code" },
+				},
+			} } };
+		});
+		putMock.mockResolvedValue({ data: undefined, error: { message: "settings rejected" } });
+		renderSettings("proj-1", undefined, "agents");
+		const picker = await screen.findByRole("button", { name: "Reviewer model" });
+		await waitFor(() => expect(picker).toHaveTextContent("gpt-5.4-mini"));
+		await userEvent.click(picker);
+		await userEvent.click(screen.getByRole("menuitem", { name: /GPT-5\.2/ }));
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.reviewers).toEqual([expect.objectContaining({ harness: "codex" })]);
+		await waitFor(() => expect(picker).toHaveTextContent("GPT-5.2"));
+		await userEvent.click(picker);
+		const pinned = screen.getByRole("menuitem", { name: /gpt-5\.4-mini/ });
+		expect(pinned).toHaveTextContent("Set for this project · Codex doesn't list it for this account");
+		await userEvent.click(pinned);
+		await waitFor(() => expect(picker).toHaveTextContent("gpt-5.4-mini"));
+	});
+
 	it("saves Claude effort from the effort chip beside the model picker", async () => {
 		getMock.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/agents") return agentCatalogResponse;
@@ -759,6 +1002,17 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.getByRole("menuitem", { name: /Reasoning effort/ })).toBeInTheDocument();
 	});
 
+
+	it("displays an explicit orchestrator provider default without inheriting the shared model", async () => {
+		mockProject({
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: { agentConfig: { model: "legacy-shared-model" }, worker: { agent: "codex" }, orchestrator: { agent: "claude-code", agentConfig: { model: "" } } },
+		});
+		renderSettings("proj-1", undefined, "agents");
+		expect(await screen.findByRole("button", { name: "Worker model" })).toHaveTextContent("legacy-shared-model");
+		expect(screen.getByRole("button", { name: "Orchestrator model" })).not.toHaveTextContent("legacy-shared-model");
+	});
+
 	it("loads agents fields and saves without dropping hidden workflow config", async () => {
 		mockProject({
 			id: "proj-1",
@@ -835,7 +1089,7 @@ describe("ProjectSettingsForm", () => {
 				}),
 			},
 		});
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+		expect(postMock).not.toHaveBeenCalled();
 		expect(await screen.findByText("Saved")).toBeInTheDocument();
 	}, 20_000);
 
@@ -861,6 +1115,27 @@ describe("ProjectSettingsForm", () => {
 		expect(await beginEdit("Default branch")).toHaveValue("develop");
 		await userEvent.keyboard("{Escape}");
 		expect(await beginEdit("Session prefix")).toHaveValue("po");
+	});
+
+	it("shows orchestrator as the session prefix new sessions get when none is set", async () => {
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: {
+				worker: { agent: "agent-a" },
+				orchestrator: { agent: "agent-b" },
+			},
+		});
+
+		renderSettings("proj-1", undefined, "general");
+
+		const input = await beginEdit("Session prefix");
+		expect(input).toHaveValue("");
+		expect(input).toHaveAttribute("placeholder", "orchestrator");
 	});
 
 	it("loads and saves the project auto review setting", async () => {
@@ -921,6 +1196,67 @@ describe("ProjectSettingsForm", () => {
 		const request = putMock.mock.calls[0]?.[1];
 		expect(request?.body.config.workersRequestReview).toBe(true);
 		expect(request?.body.config.reviewers).toBeUndefined();
+	});
+
+	it("hides the attribution switches while the beta is off", async () => {
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: { worker: { agent: "agent-a" }, orchestrator: { agent: "agent-b" } },
+		});
+		renderSettings("proj-1", undefined, "general");
+		await screen.findByRole("switch", { name: "Workers request a built-in review" });
+		expect(screen.queryByRole("switch", { name: "Credit Orchestrator on commits" })).toBeNull();
+		expect(screen.queryByRole("switch", { name: "Sign PRs" })).toBeNull();
+	});
+
+	it("shows attribution on by default and saves only the parts turned off", async () => {
+		commitAttributionGate.enabled = true;
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: { worker: { agent: "agent-a" }, orchestrator: { agent: "agent-b" } },
+		});
+		renderSettings("proj-1", undefined, "general");
+		const trailer = await screen.findByRole("switch", { name: "Credit Orchestrator on commits" });
+		const footer = screen.getByRole("switch", { name: "Sign PRs" });
+		expect(trailer).toBeChecked();
+		expect(footer).toBeChecked();
+
+		await userEvent.click(trailer);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0]?.[1]?.body.config.attribution).toEqual({ disableCommitTrailer: true });
+	});
+
+	it("loads a turned-off PR footer and clears the opt-out when turned back on", async () => {
+		commitAttributionGate.enabled = true;
+		mockProject({
+			id: "proj-1",
+			name: "Project One",
+			kind: "single_repo",
+			path: "/repo/project-one",
+			repo: "git@github.com:acme/project-one.git",
+			defaultBranch: "main",
+			config: { worker: { agent: "agent-a" }, orchestrator: { agent: "agent-b" }, attribution: { disablePRFooter: true } },
+		});
+		renderSettings("proj-1", undefined, "general");
+		const footer = await screen.findByRole("switch", { name: "Sign PRs" });
+		expect(footer).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Credit Orchestrator on commits" })).toBeChecked();
+
+		await userEvent.click(footer);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0]?.[1]?.body.config.attribution).toBeUndefined();
 	});
 
 	// With no reviewer configured the daemon reviews with the default worker
@@ -2156,7 +2492,7 @@ describe("ProjectSettingsForm", () => {
 		expect(putMock).not.toHaveBeenCalled();
 	});
 
-	it("restarts when the saved orchestrator agent already differs from the running orchestrator", async () => {
+	it("keeps a running orchestrator on another agent when the orchestrator agent setting is unchanged", async () => {
 		getMock.mockResolvedValue({
 			data: {
 				status: "ok",
@@ -2203,90 +2539,124 @@ describe("ProjectSettingsForm", () => {
 		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
 		expect(orchestratorAgent).toHaveTextContent("Goose");
 
+		// The orchestrator was switched to Claude Code on purpose: saving the
+		// project's settings must not replace it with a Goose one.
 		submitSettings();
 
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-		expect(postMock).toHaveBeenCalledWith("/api/v1/orchestrators", {
-			body: { projectId: "proj-1", clean: true },
-		});
-		await expectReplacementWithoutNavigation();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(postMock).not.toHaveBeenCalled();
+		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("navigates to the replacement orchestrator after changing the default agent", async () => {
-		mockProject({
-			id: "proj-1",
-			name: "Project One",
-			kind: "single_repo",
-			path: "/repo/project-one",
-			repo: "",
-			defaultBranch: "main",
-			config: {
-				worker: { agent: "codex" },
-				orchestrator: { agent: "claude-code" },
-			},
-		});
 
+	it("saves future defaults without spawning when there is no running orchestrator", async () => {
+		mockProject(projectForSync());
 		renderSettings("proj-1", undefined, "agents");
-
-		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		await chooseOption(orchestratorAgent, "Goose");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
 		submitSettings();
-
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-		await expectReplacementWithoutNavigation();
-		expect(setOrchestratorReplacementErrorMock).not.toHaveBeenCalled();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(applySelectionMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps the config save successful when orchestrator replacement fails", async () => {
-		mockProject({
-			id: "proj-1",
-			name: "Project One",
-			kind: "single_repo",
-			path: "/repo/project-one",
-			repo: "",
-			defaultBranch: "main",
-			config: {
-				worker: { agent: "codex" },
-				orchestrator: { agent: "claude-code" },
-			},
-		});
-		postMock.mockResolvedValue({
-			data: undefined,
-			error: {
-				code: "ORCHESTRATOR_SPAWN_FAILED",
-				message: "missing goose binary",
-				requestId: "request-42",
-			},
-			response: { status: 500 },
-		});
 
-		const queryClient = renderSettings("proj-1", undefined, "agents");
-		const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
-
-		const orchestratorAgent = await screen.findByRole("button", { name: "Orchestrator agent" });
-		await chooseOption(orchestratorAgent, "goose");
+	it.each(["agent", "model"] as const)("saves a future orchestrator %s default while its terminal session keeps running", async (field) => {
+		mockProject(projectForSync());
+		const workspaces = runningWorkspace();
+		workspaces[0].sessions[0].mode = "tui";
+		renderSettings("proj-1", workspaces, "agents");
+		const picker = await screen.findByRole("button", { name: "Orchestrator agent" });
+		if (field === "agent") await chooseOption(picker, "Goose");
+		else await chooseCustomModel("Orchestrator model", "future-model");
 		submitSettings();
-
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
-		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
-		expect(await screen.findByText("Saved")).toBeInTheDocument();
-		expect(await screen.findByText("Orchestrator restart failed: missing goose binary")).toBeInTheDocument();
-		expect(screen.queryByText("Save failed")).not.toBeInTheDocument();
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
-		expect(closeSettingsMock).not.toHaveBeenCalled();
-		expect(setOrchestratorReplacementErrorMock).toHaveBeenCalledWith("proj-1", {
-			message: "missing goose binary",
-			code: "ORCHESTRATOR_SPAWN_FAILED",
-			requestId: "request-42",
-		});
-		expect(captureOrchestratorReplacementFailureMock).toHaveBeenCalledWith(
-			expect.objectContaining({
-				code: "ORCHESTRATOR_SPAWN_FAILED",
-				requestId: "request-42",
-			}),
-			"proj-1",
-		);
+		const config = putMock.mock.calls[0][1].body.config;
+		expect(config.orchestrator.agent).toBe(field === "agent" ? "goose" : "claude-code");
+		if (field === "model") expect(config.orchestrator.agentConfig.model).toBe("future-model");
+		expect(config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
+		expect(applySelectionMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+	it("waits for the existing orchestrator handoff before saving project settings", async () => {
+		mockProject(projectForSync());
+		let finish!: (model: string) => void;
+		applySelectionMock.mockReturnValue(new Promise<string>((resolve) => { finish = resolve; }));
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await waitFor(() => expect(applySelectionMock).toHaveBeenCalledWith(expect.objectContaining({ id: "proj-1-orchestrator" }), { agent: "goose", model: "" }, undefined));
+		expect(putMock).not.toHaveBeenCalled();
+		finish("actual-target-model");
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const config = putMock.mock.calls[0][1].body.config;
+		expect(config.orchestrator).toMatchObject({ agent: "goose", agentConfig: { model: "actual-target-model" } });
+		expect(config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
+		expect(postMock).not.toHaveBeenCalled();
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
+
+	it("does not repeat a completed switch while project and workspace queries remain stale", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockResolvedValue("target-model");
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, runningWorkspace());
+		vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined);
+		const page = (section: ProjectSettingsSection) => <QueryClientProvider client={queryClient}>
+			<TestProjectSettings projectId="proj-1" section={section} />
+		</QueryClientProvider>;
+		const view = render(page("agents"));
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await screen.findByText("Saved");
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock).toHaveBeenCalledTimes(1);
+		view.rerender(<TooltipProvider>{page("general")}</TooltipProvider>);
+		const name = await beginEdit("Project name");
+		fireEvent.change(name, { target: { value: "Renamed after switch" } });
+		await userEvent.keyboard("{Enter}");
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2));
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock.mock.calls[1][1].body).toMatchObject({ displayName: "Renamed after switch", config: { orchestrator: { agent: "goose", agentConfig: { model: "target-model" } } } });
+	});
+
+	it("applies a model-only choice to the running Chat without changing worker defaults", async () => {
+		mockProject(projectForSync());
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await screen.findByRole("button", { name: "Orchestrator agent" });
+		await chooseCustomModel("Orchestrator model", "picked-model");
+		submitSettings();
+		await waitFor(() => expect(applySelectionMock).toHaveBeenCalledWith(expect.objectContaining({ id: "proj-1-orchestrator" }), { agent: "claude-code", model: "picked-model" }, undefined));
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("keeps a failed switch visible and does not save requested defaults", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockRejectedValue(new Error("target failed to start"));
+		const queryClient = renderSettings("proj-1", runningWorkspace(), "agents");
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		expect((await screen.findAllByText(/target failed to start/)).length).toBeGreaterThan(0);
+		expect(putMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
 	});
 });
+
+function projectForSync() {
+	return { id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+		config: { worker: { agent: "codex", agentConfig: { model: "worker-model" } }, orchestrator: { agent: "claude-code" } } };
+}
+
+function runningWorkspace(): WorkspaceSummary[] {
+	return [{ id: "proj-1", name: "Project One", path: "/repo/project-one", sessions: [{
+		id: "proj-1-orchestrator", workspaceId: "proj-1", workspaceName: "Project One", title: "Orchestrator", provider: "claude-code", kind: "orchestrator", mode: "chat", branch: "ao/proj-1-orchestrator", status: "working", createdAt: "2026-07-03T00:00:00Z", updatedAt: "2026-07-03T00:00:00Z", prs: [],
+	}] }];
+}

@@ -229,6 +229,14 @@ describe("CloudSessionStartupError", () => {
 		expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "sess-1");
 	});
 
+	// Prod: in a translucent window the failure screen's background was clear,
+	// so the Chat it covers showed through its title, message and Retry. It
+	// is a startup cover, which keeps the solid canvas there.
+	it("covers the session beneath it with the solid startup cover", () => {
+		mount({ phase: "failed", code: "sandbox_unresponsive", message: "The sandbox stopped responding." });
+		expect(screen.getByTestId("cloud-session-startup-error")).toHaveAttribute("data-startup-cover");
+	});
+
 	it.each([
 		["workspace_setup_not_ready", "The workspace setup didn't finish"],
 		["project_setup_failed", "The project's Setup script failed"],
@@ -236,12 +244,48 @@ describe("CloudSessionStartupError", () => {
 		["working_directory_unusable", "The working directory can't be used"],
 		["working_directory_occupied", "The working folder is already in use"],
 		["working_directory_not_durable", "The working folder isn't kept across restarts"],
+		["conversation_restore_failed", "The conversation could not be restored"],
 		["sandbox_unresponsive", "The sandbox stopped responding"],
 		["worker_never_started", "This session couldn't start"],
 		[undefined, "This session couldn't start"],
 	])("titles a failed startup with code %s as \"%s\"", (code, title) => {
 		mount({ phase: "failed", code, message: "The reason." });
 		expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+	});
+
+	// Every startup error code the control plane sends: the worker's own
+	// workspace failures are retried through the worker, and every other
+	// failure, a park included, through the startup retry. A resume would
+	// leave a parked session parked.
+	it.each([
+		["repository_checkout_failed", "checkout"],
+		["working_directory_unusable", "checkout"],
+		["working_directory_occupied", "checkout"],
+		["project_setup_failed", "checkout"],
+		["agent_start_failed", "checkout"],
+		["conversation_restore_failed", "checkout"],
+		["sandbox_unresponsive", "startup retry"],
+		["worker_never_started", "startup retry"],
+		["capacity_unavailable", "startup retry"],
+		["workspace_not_ready", "startup retry"],
+		["workspace_setup_not_ready", "startup retry"],
+		["workspace_build_failed", "startup retry"],
+		["workspace_create_failed", "startup retry"],
+		["terminal_unavailable", "startup retry"],
+		["unsupported_architecture", "startup retry"],
+		["durable_root_unavailable", "startup retry"],
+		["bootstrap_failed", "startup retry"],
+		["working_directory_not_durable", "startup retry"],
+		[undefined, "startup retry"],
+	])("retries a failed startup with code %s through the %s", async (code, route) => {
+		requestWorkspaceCheckout.mockResolvedValue({ requested: true });
+		retrySessionStartup.mockResolvedValue({ session: { id: "sess-1" } });
+		mount({ phase: "failed", code, message: "The reason.", at: "2026-11-26T00:00:00Z" });
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		const [sent, unsent] = route === "checkout" ? [requestWorkspaceCheckout, retrySessionStartup] : [retrySessionStartup, requestWorkspaceCheckout];
+		await waitFor(() => expect(sent).toHaveBeenCalledWith("org-1", "sess-1"));
+		expect(sent).toHaveBeenCalledTimes(1);
+		expect(unsent).not.toHaveBeenCalled();
 	});
 
 	it("titles a runtime that ended without a startup reason as not running", () => {
