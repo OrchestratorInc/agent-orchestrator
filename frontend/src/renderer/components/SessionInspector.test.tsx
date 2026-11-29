@@ -43,7 +43,7 @@ import type {
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { noPRDetails } from "../lib/pr-display";
 
-const { cloudCpMock, getMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
+const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
   () => ({
     cloudCpMock: {
       cancelSessionReviews: vi.fn(),
@@ -61,6 +61,7 @@ const { cloudCpMock, getMock, navigateMock, patchMock, putMock, postMock } = vi.
       updateSessionPreferences: vi.fn(),
     },
     getMock: vi.fn(),
+    sessionHostMock: vi.fn(),
     navigateMock: vi.fn(),
     patchMock: vi.fn(),
     putMock: vi.fn(),
@@ -116,7 +117,15 @@ vi.mock("../hooks/useCloudCp", async (importOriginal) => {
 
 vi.mock("../lib/host-clients", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/host-clients")>(),
-  clientForSessionHost: () => ({ GET: getMock, POST: postMock, PATCH: patchMock, PUT: putMock }),
+  clientForSessionHost: (hostId?: string) => ({
+    GET: (path: string, ...rest: unknown[]) => {
+      sessionHostMock(hostId, path);
+      return getMock(path, ...rest);
+    },
+    POST: postMock,
+    PATCH: patchMock,
+    PUT: putMock,
+  }),
   clientForHost: () => ({ GET: getMock, POST: postMock, PATCH: patchMock, PUT: putMock }),
 }));
 
@@ -444,11 +453,14 @@ describe("SessionInspector tabs", () => {
       expect(await screen.findByRole("tab", { name: "Background tasks" })).toHaveAttribute("aria-selected", "true");
     });
 
-    it("never polls this daemon for a session on another host", async () => {
+    it("reads a remote chat's tasks from its own host", async () => {
       respondWithTask();
+      sessionHostMock.mockClear();
       renderWithQuery(<SessionInspector hostId="box-a" session={session([], { mode: "chat" })} />);
-      await screen.findByRole("tab", { name: "Summary" });
-      expect(getMock.mock.calls.some(([path]) => String(path).includes("/background-tasks"))).toBe(false);
+      expect(await screen.findByRole("tab", { name: "Background tasks" })).toBeVisible();
+      const tasksPath = "/api/v1/sessions/{sessionId}/background-tasks";
+      expect(sessionHostMock).toHaveBeenCalledWith("box-a", tasksPath);
+      expect(sessionHostMock).not.toHaveBeenCalledWith(undefined, tasksPath);
     });
   });
 
@@ -6662,6 +6674,71 @@ describe("SessionInspector branch summary", () => {
     });
     expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
     expect(screen.queryByText(/agent/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["acme/demo#42", "acme/demo#42", "https://gitlab.local:8443/acme/demo/-/issues/42"],
+    ["https://github.com/acme/demo/issues/42", "acme/demo#42", "https://github.com/acme/demo/issues/42"],
+    ["https://gitlab.local:8443/group/sub/demo/-/issues/7", "group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
+  ])("links manual issue %s in the inspector", async (issueId, label, url) => {
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    const issue = await screen.findByRole("link", { name: `Issue: ${label}` });
+    expect(issue).toHaveAttribute("href", url);
+    expect(issue).toHaveAttribute("target", "_blank");
+  });
+
+  it.each(["#7", "7", "https://gitlab.local/group/sub/demo/-/issues/7"])("leaves %s unlinked in the inspector", async (issueId) => {
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    expect(await branch().findByText("feat/ns")).toBeInTheDocument();
+    expect(branch().queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["github:acme/demo#42", "Intake issue: acme/demo#42", "https://github.com/acme/demo/issues/42"],
+    ["group/sub/demo#7", "Issue: group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
+  ])("links issue %s in the default inspector", async (issueId, label, url) => {
+    useUiStore.setState({ developerMode: false, prView: false });
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    const issue = await branch().findByRole("link", { name: label });
+    expect(issue).toHaveAttribute("href", url);
+  });
+
+  it.each([false, true])("links an issue before an imported session is resumed (PR view=%s)", async (prView) => {
+    useUiStore.setState({ developerMode: prView, prView });
+    mockGitState({});
+    renderWithQuery(<SessionInspector session={session([], { needsResume: true, issueId: "github:acme/demo#42" })} />);
+    const issue = await screen.findByRole("link", { name: "Intake issue: acme/demo#42" });
+    expect(issue).toHaveAttribute("href", "https://github.com/acme/demo/issues/42");
+    expect(branch().queryByText("feat/ns")).not.toBeInTheDocument();
+  });
+
+  it("links an intake issue above the branch and leaves a typed task id plain", () => {
+    mockGitState({});
+    const view = renderWithQuery(<SessionInspector session={session([], { issueId: "gitlab:acme/platform/api#7@gitlab.internal" })} />);
+
+    const issue = branch().getByRole("link", { name: "Intake issue: acme/platform/api#7" });
+    expect(issue).toHaveAttribute("href", "https://gitlab.internal/acme/platform/api/-/issues/7");
+    expect(issue).toHaveAttribute("target", "_blank");
+    expect(branch().getByText("feat/ns")).toBeInTheDocument();
+    view.unmount();
+
+    renderWithQuery(<SessionInspector session={session([], { issueId: "Fix the login redirect" })} />);
+    expect(branch().queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("opens a status row to its files in place, opens a file's diff, and opens the Files tab from View all changes", async () => {

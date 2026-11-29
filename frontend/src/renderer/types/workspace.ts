@@ -7,6 +7,7 @@ import {
 	toSessionActivity,
 	toSessionStatus,
 	type AgentId,
+	type BoardTrackerIssue,
 	type KanbanColumn,
 	type SessionActivity,
 	type SessionActivityState,
@@ -300,6 +301,8 @@ export type WorkspaceSession = {
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */
 		createdByUserId?: string;
+		/** Set on an AO Cloud automation run's session: it is shared only to watch, with teams and by link. */
+		automationRunId?: string;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
 		sandboxProvider?: string;
@@ -319,20 +322,89 @@ export type WorkspaceSession = {
 	};
 };
 
-// Tracker providers whose ids the intake daemon stamps sessions with, in
-// "<provider>:<native>" form. Adding a provider (Linear, Jira, ...) later is
-// just another prefix in this list — no caller of canonicalTrackerIssueId
-// needs to change.
-const TRACKER_PROVIDER_PREFIXES = ["github:"] as const;
+// The ids tracker intake stamps on sessions (trackerintake.CanonicalIssueID):
+// "github:owner/repo#12" and "gitlab:group/sub/repo#7", with "@host" when the
+// forge is not github.com or gitlab.com.
+const GITHUB_ISSUE_ID = /^github:([\w.-]+\/[\w.-]+)#([1-9]\d*)(?:@([\w.-]+(?::\d+)?))?$/;
+const GITLAB_ISSUE_ID = /^gitlab:([\w.-]+(?:\/[\w.-]+)+)#([1-9]\d*)(?:@([\w.-]+(?::\d+)?))?$/;
 
-/**
- * The provider-prefixed issue id if `issueId` came from tracker intake, or
- * undefined for manually created sessions (whose issueId, if any, is a plain
- * task title with no provider prefix).
- */
-export function canonicalTrackerIssueId(issueId?: string): string | undefined {
+/** Resolve intake ids, full issue URLs and owner/repo#N refs; a bare number is never linked. */
+export function trackerIssueLink(issueId?: string, repository?: string, provider?: "github" | "gitlab"): BoardTrackerIssue | undefined {
 	if (!issueId) return undefined;
-	return TRACKER_PROVIDER_PREFIXES.some((prefix) => issueId.startsWith(prefix)) ? issueId : undefined;
+	issueId = issueId.trim();
+	const github = GITHUB_ISSUE_ID.exec(issueId);
+	if (github) {
+		const [, repo, number, host = "github.com"] = github;
+		return issueLink("github", repo, number, `https://${host}`, true);
+	}
+	const gitlab = GITLAB_ISSUE_ID.exec(issueId);
+	if (gitlab) {
+		const [, repo, number, host = "gitlab.com"] = gitlab;
+		return issueLink("gitlab", repo, number, `https://${host}`, true);
+	}
+	const project = repository ? projectForge(repository, provider) : undefined;
+	try {
+		if (/^https?:\/\//.test(issueId)) {
+			const url = new URL(issueId);
+			if (url.username || url.password) return undefined;
+			// Only a known forge, or the project's own forge, says whose issue this is.
+			const forge = knownForge(url.hostname) ?? (project && project.origin === url.origin ? project.forge : undefined);
+			const match = /^\/(.+?)\/(?:(-)\/)?issues\/([1-9]\d*)\/?$/.exec(url.pathname);
+			if (!forge || !match || (forge === "gitlab") !== Boolean(match[2])) return undefined;
+			return issueLink(forge, match[1], match[3], url.origin);
+		}
+	} catch {
+		return undefined;
+	}
+	const ref = /^([\w.-]+(?:\/[\w.-]+)+)#([1-9]\d*)$/.exec(issueId);
+	return ref && project ? issueLink(project.forge, ref[1], ref[2], project.origin) : undefined;
+}
+
+/** The repository path ("owner/repo", "group/sub/repo") of a git remote URL. */
+export function repositoryPath(repository: string): string | undefined {
+	return parseRepository(repository)?.path;
+}
+
+function parseRepository(repository: string): { url: URL; path: string } | undefined {
+	try {
+		const scp = /^git@([^/:]+):(.+)$/.exec(repository);
+		const url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : repository);
+		if (!["https:", "http:", "ssh:"].includes(url.protocol) || url.search || url.hash) return undefined;
+		return { url, path: url.pathname.replace(/^\/|\/$/g, "").replace(/\.git$/, "") };
+	} catch {
+		return undefined;
+	}
+}
+
+function knownForge(hostname: string): "github" | "gitlab" | undefined {
+	const host = hostname.toLowerCase();
+	if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".ghe.io") || host.endsWith(".ghe.com")) return "github";
+	if (host === "gitlab.com" || host === "www.gitlab.com") return "gitlab";
+	return undefined;
+}
+
+function projectForge(repository: string, provider?: "github" | "gitlab"): { forge: "github" | "gitlab"; origin: string } | undefined {
+	const parsed = parseRepository(repository);
+	if (!parsed) return undefined;
+	const { url } = parsed;
+	const host = url.hostname.toLowerCase();
+	const forge = knownForge(host) ?? provider;
+	if (!forge) return undefined;
+	if (url.protocol === "ssh:" && url.port && host !== "github.com" && host !== "gitlab.com") return undefined;
+	// An SSH port says nothing about the browser's port.
+	return { forge, origin: url.protocol === "ssh:" ? `https://${url.hostname}` : url.origin };
+}
+
+function issueLink(provider: "github" | "gitlab", repo: string, rawNumber: string, origin: string, intake = false): BoardTrackerIssue | undefined {
+	const number = Number(rawNumber);
+	const parts = repo.split("/");
+	if (!Number.isSafeInteger(number) || number <= 0 || parts.length < 2 || (provider === "github" && parts.length !== 2) || parts.some((part) => !/^[\w.-]+$/.test(part) || part === "." || part === "..")) return undefined;
+	try {
+		const url = new URL(`/${repo}/${provider === "gitlab" ? "-/issues" : "issues"}/${number}`, origin);
+		return intake ? { number, repo, url: url.href, intake } : { number, repo, url: url.href };
+	} catch {
+		return undefined;
+	}
 }
 
 export type ProjectKind = "single_repo" | "workspace" | "scratch";
