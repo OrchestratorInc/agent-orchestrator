@@ -26,8 +26,10 @@ function listedModel(models: readonly CloudChatModel[], model: string | undefine
 export function withSessionEffort(models: CloudChatModel[], session: SessionEffort, settings: TurnPick): CloudChatModel[] {
 	const effort = sessionEffort(session);
 	const sessionModel = cloudSessionModel(session);
-	if (!effort || (settings.model !== undefined && settings.model !== sessionModel)) return models;
+	if (!effort) return models;
 	const target = listedModel(models, sessionModel);
+	// By entry, not id: the default row picked by name is the model a session naming none runs.
+	if (settings.model !== undefined && settings.model !== sessionModel && listedModel(models, settings.model) !== target) return models;
 	if (!target?.efforts?.includes(effort) || target.defaultEffort === effort) return models;
 	return models.map((model) => model === target ? { ...model, defaultEffort: effort } : model);
 }

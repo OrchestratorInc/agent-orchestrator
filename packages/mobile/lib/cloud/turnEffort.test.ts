@@ -24,6 +24,15 @@ describe("the cloud chat's effort", () => {
 		expect(models.find((model) => model.id === "default")?.defaultEffort).toBe("xhigh");
 	});
 
+	// The default row picked by name is the model the session runs already.
+	it("keeps it when the agent's default model is picked by name", () => {
+		const session = { model: "", currentModel: "", currentReasoningEffort: "high" };
+		const settings = { model: "default" };
+		const models = withSessionEffort(woken, session, settings);
+		expect(models.find((model) => model.id === "default")?.defaultEffort).toBe("high");
+		expect(cloudTurnSettings(models, session, settings)).toEqual({ model: "default", reasoningEffort: "high" });
+	});
+
 	it("leaves another model picked in the chat its own levels", () => {
 		expect(withSessionEffort(woken, launchedHigh, { model: "default" })).toEqual(woken);
 	});
