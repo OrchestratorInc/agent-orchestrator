@@ -120,6 +120,6 @@ describe("Retry start", () => {
 			observedState: "terminated", runtimeState: "terminated",
 			startupError: { code: "workspace_create_failed", at: "2026-11-01T00:10:00Z", message: "AO couldn't create this session's workspace." },
 		} as Partial<CloudSession>);
-		await expect(retryCloudStartup({ retryStartup: vi.fn().mockResolvedValue({ session: stillParked }) }, "o", "s1")).rejects.toThrow("still stopped");
+		await expect(retryCloudStartup({ retryStartup: vi.fn().mockResolvedValue({ session: stillParked }) }, "o", "s1")).rejects.toMatchObject({ name: "RetryStillStoppedError", session: stillParked });
 	});
 });

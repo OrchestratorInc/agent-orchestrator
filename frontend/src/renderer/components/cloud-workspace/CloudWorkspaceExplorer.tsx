@@ -104,7 +104,9 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const summaryQuery = activeRepository !== "" ? siblingSummaryQuery : mainSummaryQuery;
 	// A summary that failed too many times in a row is no longer polled: the
 	// panel says so beside its Retry.
-	const summaryPollingStopped = reviewSummaryPollingStopped(activeRepository !== "" ? siblingSummaryOptions.queryKey : mainSummaryOptions.queryKey, summaryQuery);
+	const summaryPollingStopped = reviewSummaryPollingStopped(queryClient.getQueryCache().find({
+		queryKey: activeRepository !== "" ? siblingSummaryOptions.queryKey : mainSummaryOptions.queryKey, exact: true,
+	}));
 	// The branch or PR under review, picked from the same menus and rules as a
 	// local review. A worker without views lists no branches, so the menu stays
 	// hidden and the review shows the worktree as before.

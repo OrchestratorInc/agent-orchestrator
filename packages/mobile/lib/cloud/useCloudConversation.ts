@@ -11,7 +11,7 @@ import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./e
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage } from "./lifecycle";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession } from "./types";
-import { retryCloudStartup } from "./startup";
+import { retryCloudStartup, RetryStillStoppedError } from "./startup";
 
 // Chat events arrive over the session's event stream as they are committed.
 // The poll is the safety net, as on the desktop: every second while the
@@ -498,7 +498,13 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	}, [loadEvents, loadSession]);
 
 	const retryStartup = useCallback(async () => {
-		setSession(await retryCloudStartup(client, orgId, sessionId));
+		try {
+			setSession(await retryCloudStartup(client, orgId, sessionId));
+		} catch (error) {
+			// Show the session as the control plane returned it, then the error.
+			if (error instanceof RetryStillStoppedError) setSession(error.session);
+			throw error;
+		}
 	}, [client, orgId, sessionId]);
 
 	return {

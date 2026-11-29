@@ -19,6 +19,7 @@ import {
 	cloudWorkspaceReviewSummaryRetry,
 	invalidateCloudWorkspaceReviewEvent,
 	REVIEW_SUMMARY_MAX_FAILED_POLLS,
+	reviewSummaryFailedPolls,
 	reviewSummaryPollingStopped,
 	reviewSummaryPollInterval,
 } from "./useCloudWorkspaceReview";
@@ -283,7 +284,7 @@ describe("Cloud workspace review summary polling", () => {
 		await vi.advanceTimersByTimeAsync(14 * 60 * 60_000);
 		const sent = getWorkspaceReview.mock.calls.length;
 		expect(sent).toBeLessThanOrEqual(3 + REVIEW_SUMMARY_MAX_FAILED_POLLS);
-		expect(reviewSummaryPollingStopped(options.queryKey, observer.getCurrentResult())).toBe(true);
+		expect(reviewSummaryPollingStopped(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }))).toBe(true);
 
 		// Stopped: nothing more is sent on its own.
 		await vi.advanceTimersByTimeAsync(60 * 60_000);
@@ -293,11 +294,43 @@ describe("Cloud workspace review summary polling", () => {
 		answer = true;
 		await observer.refetch();
 		expect(getWorkspaceReview.mock.calls.length).toBe(sent + 1);
-		expect(reviewSummaryPollingStopped(options.queryKey, observer.getCurrentResult())).toBe(false);
+		expect(reviewSummaryPollingStopped(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }))).toBe(false);
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect(getWorkspaceReview.mock.calls.length).toBe(sent + 2);
 
 		unsubscribe();
+		queryClient.clear();
+	});
+
+	// The streak's baseline belongs to the Query instance: a summary query that
+	// answered after many failures and was then collected (the panel closed past
+	// gcTime) comes back counting from 0, and its first failure backs off rather
+	// than reading as no failure against the old baseline.
+	it("backs off on the first failure of a summary whose earlier query was collected", async () => {
+		const queryClient = new QueryClient();
+		let fail = true;
+		const getWorkspaceReview = vi.fn(async () => {
+			if (fail) throw new CloudCpError("conflict", { status: 409 });
+			return { repositories: [], sections: { unstaged: [], staged: [], untracked: [], committed: [] }, summary: { files: 0 }, files: [], commits: [] };
+		});
+		const options = cloudWorkspaceReviewSummaryQueryOptions({
+			client: { getWorkspaceReview } as unknown as CloudCpClient,
+			baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-gc", visible: true,
+		});
+		const find = () => queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true })!;
+		for (let i = 0; i < 20; i++) await queryClient.fetchQuery({ ...options, retry: false, staleTime: 0 }).catch(() => undefined);
+		fail = false;
+		await queryClient.fetchQuery({ ...options, retry: false, staleTime: 0 });
+		expect(find().state.errorUpdateCount).toBe(20);
+		expect(reviewSummaryFailedPolls(find())).toBe(0);
+
+		// Collected, then read again while the worker fails.
+		queryClient.removeQueries({ queryKey: options.queryKey, exact: true });
+		fail = true;
+		await queryClient.fetchQuery({ ...options, retry: false, staleTime: 0 }).catch(() => undefined);
+		expect(find().state.errorUpdateCount).toBe(1);
+		expect(reviewSummaryFailedPolls(find())).toBe(1);
+		expect(reviewSummaryPollInterval(reviewSummaryFailedPolls(find()))).toBe(10_000);
 		queryClient.clear();
 	});
 });

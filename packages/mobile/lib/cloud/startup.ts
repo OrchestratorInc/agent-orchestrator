@@ -149,8 +149,14 @@ export function useCloudStartup(session: CloudSession | null | undefined, snapsh
 export async function retryCloudStartup(client: Pick<CloudClient, "retryStartup">, orgId: string | undefined, sessionId: string): Promise<CloudSession> {
 	if (!orgId) throw new Error("This session's organization hasn't loaded yet. Try again in a moment.");
 	const { session } = await client.retryStartup(orgId, sessionId);
-	if (cloudStartupProblem(session)?.phase === "failed") {
-		throw new Error("AO Cloud took the retry, but the session is still stopped. Try again shortly.");
-	}
+	if (cloudStartupProblem(session)?.phase === "failed") throw new RetryStillStoppedError(session);
 	return session;
+}
+
+/** The control plane took the retry, but the session it returned still reads as stopped; it carries that session to show. */
+export class RetryStillStoppedError extends Error {
+	constructor(readonly session: CloudSession) {
+		super("AO Cloud took the retry, but the session is still stopped. Try again shortly.");
+		this.name = "RetryStillStoppedError";
+	}
 }

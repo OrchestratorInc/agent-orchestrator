@@ -1,4 +1,4 @@
-import { type QueryClient, hashKey, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type {
 	CloudCpClient,
 	CloudCpClientEvent,
@@ -56,10 +56,16 @@ export const REVIEW_SUMMARY_MAX_POLL_MS = 5 * 60_000;
  */
 export const REVIEW_SUMMARY_MAX_FAILED_POLLS = 6;
 
-/** Each summary's error count when it last answered, by query hash. */
-const reviewSummaryErrorsAtSuccess = new Map<string, number>();
-
 type ReviewSummaryState = { status: string; errorUpdateCount: number };
+type ReviewSummaryQuery = { state: ReviewSummaryState };
+
+/**
+ * Each summary query's error count when it last answered. It is keyed by the
+ * TanStack Query instance that owns errorUpdateCount: a summary whose query was
+ * garbage-collected (the panel closed past gcTime) comes back as a new
+ * instance counting from 0, with no baseline left over from the old one.
+ */
+const reviewSummaryErrorsAtSuccess = new WeakMap<object, number>();
 
 /**
  * How many polls of a summary have failed in a row: its errors since it last
@@ -67,12 +73,13 @@ type ReviewSummaryState = { status: string; errorUpdateCount: number };
  * summary that never answered reads as pending again while it is refetched,
  * so only an answer ends the streak.
  */
-export function reviewSummaryFailedPolls(queryHash: string, state: ReviewSummaryState): number {
+export function reviewSummaryFailedPolls(query: ReviewSummaryQuery): number {
+	const { state } = query;
 	if (state.status === "success") {
-		reviewSummaryErrorsAtSuccess.set(queryHash, state.errorUpdateCount);
+		reviewSummaryErrorsAtSuccess.set(query, state.errorUpdateCount);
 		return 0;
 	}
-	return state.errorUpdateCount - (reviewSummaryErrorsAtSuccess.get(queryHash) ?? 0);
+	return Math.max(0, state.errorUpdateCount - (reviewSummaryErrorsAtSuccess.get(query) ?? 0));
 }
 
 /**
@@ -86,9 +93,13 @@ export function reviewSummaryPollInterval(failedPolls: number): number | false {
 	return Math.min(REVIEW_SUMMARY_POLL_MS * 2 ** failedPolls, REVIEW_SUMMARY_MAX_POLL_MS);
 }
 
-/** Whether a summary stopped polling after failing too many times in a row (the panel offers Retry). */
-export function reviewSummaryPollingStopped(queryKey: readonly unknown[], state: ReviewSummaryState): boolean {
-	return reviewSummaryPollInterval(reviewSummaryFailedPolls(hashKey(queryKey), state)) === false;
+/**
+ * Whether a summary stopped polling after failing too many times in a row (the
+ * panel offers Retry). query is the summary's Query in the cache; none (not
+ * created yet, or collected) has not failed.
+ */
+export function reviewSummaryPollingStopped(query: ReviewSummaryQuery | undefined): boolean {
+	return query !== undefined && reviewSummaryPollInterval(reviewSummaryFailedPolls(query)) === false;
 }
 
 /**
@@ -151,7 +162,7 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 		// for again (reviewSummaryPollInterval).
 		refetchInterval: args.visible === false
 			? false as const
-			: (query: { queryHash: string; state: ReviewSummaryState }) => reviewSummaryPollInterval(reviewSummaryFailedPolls(query.queryHash, query.state)),
+			: (query: ReviewSummaryQuery) => reviewSummaryPollInterval(reviewSummaryFailedPolls(query)),
 		// A worker still preparing its workspace is asked again after its
 		// Retry-After (or a growing wait) while the panel keeps loading, not
 		// every poll, for as long as the session's starting budget lasts

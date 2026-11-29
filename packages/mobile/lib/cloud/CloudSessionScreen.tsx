@@ -178,7 +178,11 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 		});
 	}, [conversation, restoreWorker, runAction, sessionId]);
 	const retryStart = useCallback(() => {
-		void runAction("retry", async () => { await conversation.retryStartup(); await cloud.refreshSessions(); });
+		// The list is read again whether or not the retry worked, so it never
+		// keeps the state from before the retry.
+		void runAction("retry", async () => {
+			try { await conversation.retryStartup(); } finally { await cloud.refreshSessions(); }
+		});
 	}, [cloud, conversation, runAction]);
 
 	// Switching the session between Chat and Terminal UI, as a machine
