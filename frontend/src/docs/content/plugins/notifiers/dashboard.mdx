@@ -15,3 +15,15 @@ Use the notification center to review new and older alerts, open the related ses
 Electron app toasts are a presentation of the same durable records while the desktop is running. There is no `ao notify`, `ao setup`, routing preset, JSONL notification store, or external notifier configuration in the current CLI.
 
 Opening the panel marks loaded unread items as read; it does not clear them. Clear one item or the whole feed to remove alerts from the center. Paired mobile devices can receive push notifications when permission is granted and the daemon can reach the push service. Turn notifications off on the phone, or remove it in Connect Mobile. This does not enable legacy Slack, Discord, or webhook notifier plugins.
+
+## Settings
+
+Settings › Notifications holds this computer's notification settings:
+
+- **Notifications** turns the bell and desktop alerts on or off.
+- **Sound notifications** plays a sound with an alert. On macOS the alert's own chime carries it, so Focus, Do Not Disturb and the app's sound setting in System Settings › Notifications can silence it. Windows and Linux play AO's sound.
+- **Manage notifications** chooses which kinds of notifications, and which machines (this computer, other saved machines, Cloud), notify you. A kind or machine you turn off is left out of the bell and its count, with no alert or sound.
+
+Signed in to AO Cloud, the same page also has the mention switches (mentions of you, of a team you're in, and replies in comments you're in). Those are kept by your account and apply to every device, including your phone.
+
+The rest of the page applies to this computer only. A phone's push notifications follow the phone's own settings (its Notifications switch in AO and the system's notification settings), not a desktop's: muting a kind or a machine on a desktop does not change what the phone receives.

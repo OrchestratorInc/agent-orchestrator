@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useTeamsEnabled } from "../../hooks/useTeamsEnabled";
 import { useNavigateToSession } from "../../lib/navigate-to-session";
+import { isSourceAllowed } from "../../lib/notification-preferences";
+import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceShareSource, WorkspaceSummary } from "../../types/workspace";
 
@@ -78,7 +80,12 @@ export function SharedWithYouNotifier() {
 			if (fresh.length === 0) return;
 			// A link the person opened themselves isn't news to them; only a
 			// share someone else made (directly or through a team) is announced.
-			const announced = fresh.filter((arrival) => arrival.source.source === "direct" || arrival.source.source === "team");
+			// While this device's notifications, or its Cloud machine, are off
+			// (Settings > General), a share is only remembered: it is not announced
+			// then or later, as an OS alert missed while off is not replayed.
+			const device = useNotificationPreferencesStore.getState();
+			const quiet = !device.loaded || !isSourceAllowed(device, "cloud");
+			const announced = quiet ? [] : fresh.filter((arrival) => arrival.source.source === "direct" || arrival.source.source === "team");
 			for (const arrival of announced.slice(0, MAX_TOASTS)) {
 				const session = arrival.sessionId ? arrival.workspace.sessions.find((candidate) => candidate.id === arrival.sessionId) : undefined;
 				const target = session ?? arrival.workspace.sessions.find((candidate) => candidate.kind === "orchestrator") ?? arrival.workspace.sessions[0];

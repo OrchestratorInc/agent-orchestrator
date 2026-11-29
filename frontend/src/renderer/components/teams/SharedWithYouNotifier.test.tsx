@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
+import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { SessionAccessTag } from "./SessionAccessTag";
 import { SharedWithYouNotifier, shareArrivals } from "./SharedWithYouNotifier";
@@ -53,6 +54,7 @@ describe("SharedWithYouNotifier", () => {
 		useUiStore.setState({ globalToasts: [] });
 		mocks.navigate.mockReset();
 		mocks.teams = true;
+		useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	});
 
 	it("in a build without Teams announces nothing and keeps no record", async () => {
@@ -110,6 +112,35 @@ describe("SharedWithYouNotifier", () => {
 		expect(toasts[0]!.title).toBe("Someone shared Session 0 with you");
 		// All five are remembered, so the two not shown don't pop up later.
 		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toHaveLength(5);
+	});
+
+	it("announces nothing while this device's notifications or its Cloud machine are off, and doesn't replay it later", async () => {
+		window.localStorage.setItem(STORAGE, JSON.stringify([]));
+		const queryClient = new QueryClient();
+		mount(queryClient);
+		const shares = (index: number) => [workspace(`p${index}`, `project ${index}`, { sessions: { [`s${index}`]: { byName: "Asha", grantId: `g${index}`, source: "direct" } } }, [{ id: `s${index}`, title: `Session ${index}` }])];
+
+		useNotificationPreferencesStore.setState({ enabled: false });
+		await act(async () => {
+			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => shares(1), staleTime: 0 });
+		});
+		useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: ["cloud"] } });
+		await act(async () => {
+			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => [...shares(1), ...shares(2)], staleTime: 0 });
+		});
+		useNotificationPreferencesStore.setState({ filters: { mutedKinds: [], mutedSources: [] }, loaded: false });
+		await act(async () => {
+			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => [...shares(1), ...shares(2), ...shares(3)], staleTime: 0 });
+		});
+		expect(useUiStore.getState().globalToasts).toHaveLength(0);
+		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toEqual(["p1:s1:g1", "p2:s2:g2", "p3:s3:g3"]);
+
+		// Back on (with "Everything else" off, which covers bell kinds, not shares): only a new share is announced.
+		useNotificationPreferencesStore.setState({ loaded: true, filters: { mutedKinds: ["other"], mutedSources: ["local"] } });
+		await act(async () => {
+			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => [...shares(1), ...shares(2), ...shares(3), ...shares(4)], staleTime: 0 });
+		});
+		expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).toEqual(["Asha shared Session 4 with you"]);
 	});
 
 	it("doesn't announce a link the person opened themselves, but remembers it", async () => {
