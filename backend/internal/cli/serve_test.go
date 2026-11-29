@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -298,6 +299,27 @@ type foregroundHarness struct {
 	atTick  int
 	onTick  func()
 	started int
+	// failPorts makes every probe of these ports fail at the transport, so
+	// a daemon there reads unhealthy without depending on ambient ports.
+	failPorts map[int]bool
+	// firstFailedProbe is when a probe first hit failPorts.
+	firstFailedProbe time.Time
+	// sleepHook, when set, runs after every sleep.
+	sleepHook func()
+}
+
+// failingProbeTransport fails requests to the harness's failPorts and sends
+// the rest to the real fake daemons.
+type failingProbeTransport struct{ h *foregroundHarness }
+
+func (f failingProbeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if port, err := strconv.Atoi(r.URL.Port()); err == nil && f.h.failPorts[port] {
+		if f.h.firstFailedProbe.IsZero() {
+			f.h.firstFailedProbe = f.h.now
+		}
+		return nil, errors.New("connection reset by fake unhealthy daemon")
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 func newForegroundHarness(t *testing.T) *foregroundHarness {
@@ -322,6 +344,7 @@ func (h *foregroundHarness) run(args ...string) (string, error) {
 		return nil
 	}
 	out, _, err := executeCLI(h.t, Deps{
+		HTTPClient:     &http.Client{Transport: failingProbeTransport{h}},
 		ProcessAlive:   func(pid int) bool { return h.alive[pid] },
 		PIDMayBeHidden: func() bool { return false },
 		Now:            func() time.Time { return h.now },
@@ -330,6 +353,9 @@ func (h *foregroundHarness) run(args ...string) (string, error) {
 			h.ticks++
 			if h.ticks == h.atTick && h.onTick != nil {
 				h.onTick()
+			}
+			if h.sleepHook != nil {
+				h.sleepHook()
 			}
 		},
 	}, append([]string{"serve", "--foreground"}, args...)...)
@@ -408,6 +434,7 @@ func (h *foregroundHarness) runWithDaemon(replace func()) (string, error) {
 		return nil
 	}
 	out, _, err := executeCLI(h.t, Deps{
+		HTTPClient:     &http.Client{Transport: failingProbeTransport{h}},
 		ProcessAlive:   func(pid int) bool { return h.alive[pid] },
 		PIDMayBeHidden: func() bool { return false },
 		Now:            func() time.Time { return h.now },
@@ -416,6 +443,9 @@ func (h *foregroundHarness) runWithDaemon(replace func()) (string, error) {
 			h.ticks++
 			if h.ticks == h.atTick && h.onTick != nil {
 				h.onTick()
+			}
+			if h.sleepHook != nil {
+				h.sleepHook()
 			}
 		},
 	}, "serve", "--foreground")
@@ -1184,11 +1214,11 @@ func TestWaitForReplacementStuckBootingIsAnError(t *testing.T) {
 func TestServeForegroundReportsDaemonThatStaysUnhealthy(t *testing.T) {
 	h := newForegroundHarness(t)
 	h.daemon(4242, "persistent")
+	h.failPorts = map[int]bool{1: true}
 	h.onTick = func() {
-		// Still alive, but its listener is gone: unhealthy.
+		// Still alive, but its health probe fails: unhealthy.
 		_ = runfile.Write(h.cfg.runFile, runfile.Info{PID: 4242, Port: 1, StartedAt: time.Unix(100, 0).UTC(), Owner: "persistent"})
 	}
-	start := h.now
 	done := make(chan struct{})
 	var err error
 	go func() {
@@ -1203,7 +1233,148 @@ func TestServeForegroundReportsDaemonThatStaysUnhealthy(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "has not answered its health check") {
 		t.Fatalf("err = %v, want an unhealthy-daemon error", err)
 	}
-	if waited := h.now.Sub(start); waited < serveUnhealthyLimit {
-		t.Fatalf("gave up after %s; a busy daemon gets %s", waited, serveUnhealthyLimit)
+	if h.firstFailedProbe.IsZero() {
+		t.Fatal("no probe failed: the daemon was never unhealthy")
+	}
+	if waited := h.now.Sub(h.firstFailedProbe); waited < serveUnhealthyLimit {
+		t.Fatalf("gave up %s after the first failed probe; a busy daemon gets %s", waited, serveUnhealthyLimit)
+	}
+}
+
+// The unhealthy interval belongs to one PID: a different daemon found
+// unhealthy starts its own interval instead of inheriting the old one's.
+func TestServeForegroundUnhealthyIntervalIsPerPID(t *testing.T) {
+	h := newForegroundHarness(t)
+	h.daemon(4242, "persistent")
+	h.failPorts = map[int]bool{1: true, 2: true}
+	h.alive[4343] = true
+	var switchedAt time.Time
+	h.atTick = 0 // tick handling is below
+	unhealthy := func(pid, port int) {
+		_ = runfile.Write(h.cfg.runFile, runfile.Info{PID: pid, Port: port, StartedAt: time.Unix(100, 0).UTC(), Owner: "persistent"})
+	}
+	h.onTick = nil
+	tick := 0
+	h.sleepHook = func() {
+		tick++
+		switch {
+		case tick == 3:
+			unhealthy(4242, 1)
+		case switchedAt.IsZero() && !h.firstFailedProbe.IsZero() && h.now.Sub(h.firstFailedProbe) >= serveUnhealthyLimit-serveWatchInterval:
+			// Just before 4242's limit, another daemon takes over, also
+			// unhealthy.
+			switchedAt = h.now
+			unhealthy(4343, 2)
+		}
+	}
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		_, err = h.run()
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve kept watching")
+	}
+	if err == nil || !strings.Contains(err.Error(), "pid 4343") || !strings.Contains(err.Error(), "has not answered its health check") {
+		t.Fatalf("err = %v, want 4343 reported unhealthy", err)
+	}
+	if switchedAt.IsZero() {
+		t.Fatal("the second daemon never took over")
+	}
+	if waited := h.now.Sub(switchedAt); waited < serveUnhealthyLimit-serveWatchInterval {
+		t.Fatalf("4343 reported %s after it appeared; it gets its own %s", waited, serveUnhealthyLimit)
+	}
+}
+
+// A daemon the watcher follows that answers but never becomes ready is
+// reported after the readiness allowance, not watched forever.
+func TestServeForegroundReportsDaemonStuckBooting(t *testing.T) {
+	h := newForegroundHarness(t)
+	h.daemon(4242, "persistent")
+	srv := fakeBootingDaemon(t, 4343)
+	var bootedAt time.Time
+	h.onTick = func() {
+		// The ready daemon hands over to one that never finishes booting.
+		h.alive[4343] = true
+		bootedAt = h.now
+		_ = runfile.Write(h.cfg.runFile, runfile.Info{PID: 4343, Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Owner: "persistent"})
+	}
+	done := make(chan struct{})
+	var err error
+	go func() {
+		defer close(done)
+		_, err = h.run()
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve kept watching a daemon that never became ready")
+	}
+	if err == nil || !strings.Contains(err.Error(), "daemon (pid 4343) did not become ready") {
+		t.Fatalf("err = %v, want a stuck-booting error", err)
+	}
+	if waited := h.now.Sub(bootedAt); waited < serveReplacementReadyWait {
+		t.Fatalf("gave up after %s; a booting daemon gets %s", waited, serveReplacementReadyWait)
+	}
+}
+
+// Each booting replacement gets its own readiness allowance, and a booting
+// replacement that then misses a health check keeps it: neither ends in a
+// clean exit that would leave the daemon unsupervised.
+func TestWaitForReplacementAllowancePerPIDAndThroughUnhealthy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		switchAt time.Duration
+		pid      int
+		failing  bool // the switched-to record's health probe fails
+		minSince time.Duration
+	}{
+		{name: "second replacement gets a fresh allowance", switchAt: 90 * time.Second, pid: 7071, minSince: serveReplacementReadyWait},
+		{name: "booting replacement that turns unhealthy keeps its allowance", switchAt: 30 * time.Second, pid: 7070, failing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			srv0 := fakeBootingDaemon(t, 7070)
+			srv1 := fakeBootingDaemon(t, 7071)
+			ports := map[int]int{7070: serverPort(t, srv0.URL), 7071: serverPort(t, srv1.URL)}
+			write := func(pid, port int) {
+				_ = runfile.Write(cfg.runFile, runfile.Info{PID: pid, Port: port, StartedAt: time.Unix(100, 0).UTC(), Owner: "persistent"})
+			}
+			write(7070, ports[7070])
+			h := &foregroundHarness{failPorts: map[int]bool{1: true}, now: time.Unix(1000, 0)}
+			start := h.now
+			var switchedAt time.Time
+			c := &commandContext{deps: Deps{
+				HTTPClient:     &http.Client{Transport: failingProbeTransport{h}},
+				ProcessAlive:   func(int) bool { return true },
+				PIDMayBeHidden: func() bool { return false },
+				Now:            func() time.Time { return h.now },
+				Sleep: func(d time.Duration) {
+					h.now = h.now.Add(d)
+					if switchedAt.IsZero() && h.now.Sub(start) >= tc.switchAt {
+						switchedAt = h.now
+						port := ports[tc.pid]
+						if tc.failing {
+							port = 1
+						}
+						write(tc.pid, port)
+					}
+				},
+			}.withDefaults()}
+			loaded, _ := config.Load()
+			res, err := c.waitForReplacement(context.Background(), loaded)
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("replacement daemon (pid %d) did not become ready", tc.pid)) {
+				t.Fatalf("res = %v, err = %v; want pid %d reported stuck", res, err, tc.pid)
+			}
+			if waited := h.now.Sub(start); waited < serveReplacementReadyWait {
+				t.Fatalf("gave up after %s; a booting replacement gets %s", waited, serveReplacementReadyWait)
+			}
+			if tc.minSince > 0 && h.now.Sub(switchedAt) < tc.minSince {
+				t.Fatalf("pid %d reported %s after it appeared; it gets its own %s", tc.pid, h.now.Sub(switchedAt), tc.minSince)
+			}
+		})
 	}
 }
