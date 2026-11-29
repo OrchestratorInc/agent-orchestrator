@@ -693,8 +693,9 @@ func (l *agentLauncher) gateDeferredTask(ctx context.Context, reviewer ports.Rev
 }
 
 // deliverInitialMessage types the review task once the reviewer's readiness
-// marker shows. Readiness is best-effort: when the reviewer's own wait
-// expires, the task is sent anyway. When the caller's deadline would end the
+// marker shows. Readiness is best-effort unless the hints set RequireReady:
+// when the reviewer's own wait expires, the task is sent anyway, and a
+// reviewer that requires readiness fails the launch instead. When the caller's deadline would end the
 // wait first, the launch returns and the wait continues in the background:
 // a task typed into a TUI that has not finished starting is silently lost.
 func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle, workerID domain.SessionID, launchID, prURL, message string, runIDs []string) error {
@@ -719,7 +720,7 @@ func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer port
 			}
 		}
 		ready, err := l.waitForPromptReadiness(ctx, handle, hints, wait)
-		if err != nil && (!capped || !errors.Is(err, errReviewerPromptBlocked)) {
+		if err != nil && (!capped || !promptUndeliverable(err)) {
 			return fmt.Errorf("reviewer prompt readiness: %w", err)
 		}
 		if !ready && capped {
@@ -747,7 +748,7 @@ func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingD
 		return
 	}
 	if _, err := l.waitForPromptReadiness(ctx, handle, hints, wait); err != nil {
-		if errors.Is(err, errReviewerPromptBlocked) {
+		if promptUndeliverable(err) {
 			if unsent, held := l.pending.abandon(handle.ID, delivery); held && l.deliveryFailed != nil {
 				slog.Default().WarnContext(ctx, "reviewer review task not delivered", "handle", handle.ID, "launch", launchID, "err", err)
 				l.deliveryFailed(ctx, workerID, launchID, unsent, fmt.Errorf("reviewer prompt readiness: %w", err))
@@ -1011,7 +1012,8 @@ func (p *pendingDeliveries) finish(handleID string, delivery *pendingDelivery) {
 }
 
 // waitForPromptReadiness polls for a readiness marker for at most wait and
-// reports whether it appeared.
+// reports whether it appeared. When the wait ends without it, a reviewer whose
+// hints set RequireReady gets errReviewerPromptNotReady instead of false.
 func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, handle ports.RuntimeHandle, hints ports.PromptReadinessHints, wait time.Duration) (bool, error) {
 	poll := hints.PollInterval
 	if poll <= 0 {
@@ -1044,6 +1046,12 @@ func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, handle ports
 				// Typing the task there would lose it.
 				return false, errReviewerPromptBlocked
 			}
+			if hints.RequireReady {
+				// The marker is the only proof the reviewer's configuration
+				// loaded; a task typed without it can run under the wrong
+				// agent, model, or permissions.
+				return false, errReviewerPromptNotReady
+			}
 			return false, nil
 		case <-ticker.C:
 		}
@@ -1053,6 +1061,15 @@ func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, handle ports
 // errReviewerPromptBlocked reports that a blocking pattern was still visible
 // when the readiness wait ended, so the task was not typed.
 var errReviewerPromptBlocked = errors.New("reviewer terminal is still blocked by a startup state")
+
+// errReviewerPromptNotReady reports that a reviewer requiring readiness never
+// showed its marker before the wait ended, so the task was not typed.
+var errReviewerPromptNotReady = errors.New("reviewer never showed its readiness marker")
+
+// promptUndeliverable reports a readiness outcome that withholds the task.
+func promptUndeliverable(err error) bool {
+	return errors.Is(err, errReviewerPromptBlocked) || errors.Is(err, errReviewerPromptNotReady)
+}
 
 // outputContainsWrapped matches patterns across the line wraps and dialog
 // borders a TUI may draw through them.

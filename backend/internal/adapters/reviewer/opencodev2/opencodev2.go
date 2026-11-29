@@ -39,7 +39,8 @@ var reviewerAgentMarker = workeragent.AgentLabel("ao-review-")
 
 // reviewerReadinessTimeout bounds the wait for the reviewer agent. A busy
 // machine can take tens of seconds to start OpenCode 2; the launcher caps the
-// wait below the caller's deadline and still delivers the task when it expires.
+// wait below the caller's deadline, and the hints' RequireReady fails the
+// review instead of typing the task when it expires.
 const reviewerReadinessTimeout = 2 * time.Minute
 
 // Harness identifies this reviewer in the reviewer registry.
@@ -107,6 +108,11 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 		PollInterval:     250 * time.Millisecond,
 		Timeout:          reviewerReadinessTimeout,
 		Lines:            200,
+		// The marker is the only evidence the inline config loaded. Without
+		// it the task could start on OpenCode's default agent, with neither
+		// the configured model nor the reviewer's deny-all permissions, in
+		// the worker's workspace, so the review fails instead.
+		RequireReady: true,
 		// The marker sits in the TUI footer, which never ends with a newline,
 		// so only the rendered screen shows it.
 		RenderedScreen: true,

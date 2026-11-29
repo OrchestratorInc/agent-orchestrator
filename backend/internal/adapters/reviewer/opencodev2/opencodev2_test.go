@@ -243,6 +243,11 @@ func TestReviewPromptReadinessWaitsForReviewerAgent(t *testing.T) {
 	if !reflect.DeepEqual(hints.BlockingPatterns, []string{"No provider selected"}) {
 		t.Fatalf("blocking patterns = %#v, want the no-provider footer", hints.BlockingPatterns)
 	}
+	// Without the marker the task could run on OpenCode's default agent, so
+	// an expired wait fails the review instead of typing it.
+	if !hints.RequireReady {
+		t.Fatalf("hints = %+v, want RequireReady", hints)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := provider.ReviewPromptReadinessHints(ctx); err == nil {

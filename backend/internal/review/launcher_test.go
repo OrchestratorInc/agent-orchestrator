@@ -1659,6 +1659,67 @@ func TestLauncherReportsBackgroundTaskStillBlocked(t *testing.T) {
 	}
 }
 
+func requireReadyReviewer(timeout time.Duration) *fakeReviewerWithLaunchSpec {
+	return &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, RequireReady: true,
+			PollInterval: time.Millisecond, Timeout: timeout, Lines: 20,
+		},
+	}
+}
+
+func TestLauncherTypesTaskAfterBestEffortTimeout(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	reviewer := requireReadyReviewer(20 * time.Millisecond)
+	reviewer.hints.RequireReady = false
+	l := newTestLauncher(t, reviewer, rt)
+	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if got := rt.messages(); len(got) != 1 || got[0] != "task ref" {
+		t.Fatalf("messages = %q, want best-effort readiness to type the task", got)
+	}
+}
+
+func TestLauncherFailsLaunchWhenRequiredMarkerNeverShows(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, requireReadyReviewer(20*time.Millisecond), rt)
+	if _, err := l.Spawn(context.Background(), launchSpec()); err == nil {
+		t.Fatal("Spawn succeeded without the required readiness marker; want a launch failure")
+	}
+	if got := rt.messages(); len(got) != 0 {
+		t.Fatalf("task typed without the required readiness marker: %q", got)
+	}
+}
+
+func TestLauncherReportsBackgroundTaskNeverReady(t *testing.T) {
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
+	l := newTestLauncher(t, requireReadyReviewer(reviewerReadinessDeadlineReserve+300*time.Millisecond), rt)
+	failures := make(chan []string, 1)
+	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, _ domain.SessionID, _ string, runIDs []string, _ error) {
+		failures <- runIDs
+	})
+	spec := launchSpec()
+	spec.LaunchID = "launch-1"
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	if _, err := l.Spawn(ctx, spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	select {
+	case got := <-failures:
+		if len(got) != 1 || got[0] != spec.RunID {
+			t.Fatalf("failed runs = %q, want [%s]", got, spec.RunID)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("a background task abandoned without the readiness marker was not reported")
+	}
+	if got := rt.messages(); len(got) != 0 {
+		t.Fatalf("task typed without the required readiness marker: %q", got)
+	}
+}
+
 func TestLauncherReportsFailedBackgroundDelivery(t *testing.T) {
 	reviewer := &fakeReviewerWithLaunchSpec{
 		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
