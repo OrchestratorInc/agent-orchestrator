@@ -214,3 +214,23 @@ it("spaces reads out when showing each one is slow", async () => {
 	expect(during).toBeGreaterThanOrEqual(3);
 	expect(shown.at(-1)).toBe(`words ${reads}`);
 });
+
+it("waits out a gap that grew after the next read was scheduled", async () => {
+	answerAfter(30);
+	await act(async () => { renderer = create(<SlowHarness id="late-cost" />); await vi.advanceTimersByTimeAsync(2_500); });
+	const before = reads;
+	// A change is read at once; a second change, while that read is out, sets the
+	// timer at the old pace. The read then lands and showing it costs 300 ms.
+	await act(async () => {
+		for (const listener of fixture.listeners) listener({ payload: { conversationId: "c-a" } });
+		await vi.advanceTimersByTimeAsync(10);
+		for (const listener of fixture.listeners) listener({ payload: { conversationId: "c-a" } });
+		await vi.advanceTimersByTimeAsync(40);
+	});
+	// The read has landed and is on screen (its cost recorded); the timer is still set.
+	await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+	// The timer set for 250 ms fired, but the gap is now ~4 × the cost: no read yet.
+	expect(reads - before).toBe(1);
+	await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+	expect(reads - before).toBe(2);
+});

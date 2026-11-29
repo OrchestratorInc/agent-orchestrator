@@ -316,15 +316,23 @@ export function useMobileConversation(
 
 	// The first change is read at once; changes after it at most every
 	// REFRESH_INTERVAL_MS, or longer when showing a read costs a lot
-	// (refreshGapFor). One timer covers every change made while it waits.
+	// (refreshGapFor). One timer covers every change made while it waits. The
+	// gap is checked again when the timer fires: the last read's cost may have
+	// been measured after the timer was set, and then the read waits longer.
 	const scheduleRefresh = useCallback(() => {
 		if (refreshTimer.current) return;
-		const wait = Math.max(0, lastRefreshAt.current + refreshGapFor(refreshCost.current) - Date.now());
-		refreshTimer.current = setTimeout(() => {
+		const remaining = () => Math.max(0, lastRefreshAt.current + refreshGapFor(refreshCost.current) - Date.now());
+		const fire = () => {
+			const wait = remaining();
+			if (wait > 0) {
+				refreshTimer.current = setTimeout(fire, wait);
+				return;
+			}
 			refreshTimer.current = null;
 			lastRefreshAt.current = Date.now();
 			void refresh();
-		}, wait);
+		};
+		refreshTimer.current = setTimeout(fire, remaining());
 	}, [refresh]);
 
 	const loadOlder = useCallback(async () => {
