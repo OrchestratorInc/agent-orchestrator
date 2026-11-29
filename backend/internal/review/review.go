@@ -702,8 +702,11 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	// A live pane or a resumed native session keeps the model it started with
 	// (OpenCode 2 stores it on the session), so a pass that wants another model
 	// needs a fresh reviewer even when no override was passed, for example after
-	// the project's reviewer model changed.
-	freshReviewer := hasConfigOverride || reviewerModelChanged(runs, harness, config.Model)
+	// the project's reviewer model changed. While a pass is still running, its
+	// reviewer is left alone: replacing the pane would kill that review, which
+	// is not restarted here. The new task queues behind it, and the next launch
+	// picks up the model.
+	freshReviewer := hasConfigOverride || (!hadRunningReviewer && reviewerModelChanged(runs, harness, config.Model))
 	launchAgentSessionID := reviewRow.AgentSessionID
 	if freshReviewer || selectedMode == domain.ReviewerInterfaceChat {
 		launchAgentSessionID = ""

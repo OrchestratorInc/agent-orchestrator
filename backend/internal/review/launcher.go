@@ -773,9 +773,16 @@ func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingD
 
 // pendingDeliveries tracks at most one background task delivery per
 // reviewer handle, keyed by the exact handle a launch returned.
+//
+// Two locks guard it. mu protects the map and each delivery's fields and is
+// held only briefly. A per-handle lock (handleLock) serializes everything that
+// may type into one handle's pane: a send holds it, not mu, so a slow terminal
+// write only delays that worker's reviewer, never another's. Handle locks are
+// always taken before mu.
 type pendingDeliveries struct {
 	mu         sync.Mutex
 	deliveries map[string]*pendingDelivery
+	handles    map[string]*sync.Mutex
 }
 
 type pendingDelivery struct {
@@ -804,12 +811,31 @@ func reviewerHandleName(handleID string) string {
 	return handleID
 }
 
+// handleLock returns the lock that serializes sends and changes for one
+// reviewer handle.
+func (p *pendingDeliveries) handleLock(handleID string) *sync.Mutex {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.handles == nil {
+		p.handles = map[string]*sync.Mutex{}
+	}
+	lock := p.handles[handleID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		p.handles[handleID] = lock
+	}
+	return lock
+}
+
 func (p *pendingDeliveries) start(parent context.Context, handleID, key, message string) (context.Context, *pendingDelivery) {
 	ctx, cancel := context.WithCancel(parent)
 	delivery := &pendingDelivery{ctx: ctx, cancel: cancel}
 	if message != "" {
 		delivery.tasks = []pendingTask{{key: key, message: message}}
 	}
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.deliveries == nil {
@@ -822,9 +848,13 @@ func (p *pendingDeliveries) start(parent context.Context, handleID, key, message
 	return ctx, delivery
 }
 
-// drop abandons the handle's pending delivery. It serializes with deliver, so
-// a task is either typed before drop returns or never.
+// drop abandons the handle's pending delivery. It waits for a send already in
+// flight on the handle, so a task is either typed before drop returns or
+// never.
 func (p *pendingDeliveries) drop(handleID string) {
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if delivery := p.deliveries[handleID]; delivery != nil {
@@ -837,12 +867,15 @@ func (p *pendingDeliveries) drop(handleID string) {
 // whichever runtime its earlier launch ran under.
 func (p *pendingDeliveries) dropReviewer(name string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for handleID, delivery := range p.deliveries {
+	var handleIDs []string
+	for handleID := range p.deliveries {
 		if reviewerHandleName(handleID) == name {
-			delivery.cancel()
-			delete(p.deliveries, handleID)
+			handleIDs = append(handleIDs, handleID)
 		}
+	}
+	p.mu.Unlock()
+	for _, handleID := range handleIDs {
+		p.drop(handleID)
 	}
 }
 
@@ -851,8 +884,12 @@ func (p *pendingDeliveries) dropReviewer(name string) {
 // supersedes the older run); any other task waits behind the queued ones, so
 // every run's task is typed in order. It reports false when nothing is
 // pending, so the caller sends directly to a reviewer that already finished
-// starting.
+// starting; it first waits for a send in flight on the handle, so that direct
+// send lands after the queued tasks.
 func (p *pendingDeliveries) enqueue(handleID, key, message string) bool {
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delivery := p.deliveries[handleID]
@@ -875,22 +912,28 @@ func (p *pendingDeliveries) enqueue(handleID, key, message string) bool {
 }
 
 // deliver types the queued tasks in order only while delivery is still the
-// handle's current one, and retires it before unlocking so a later enqueue
-// sends directly. An empty gate retires without sending. The sends stay under
-// the lock so drop and enqueue cannot interleave with them; runtimes bound
-// their writes, so a stalled terminal host fails the send instead of holding
-// the lock. A failed send stops the rest.
+// handle's current one, and retires it first so a later enqueue sends
+// directly. An empty gate retires without sending. The sends hold the
+// handle's lock, so drop and enqueue on this handle cannot interleave with
+// them, while other handles are unaffected; runtimes bound their writes, so a
+// stalled terminal host fails the send instead of holding the lock. A failed
+// send stops the rest.
 func (p *pendingDeliveries) deliver(handleID string, delivery *pendingDelivery, send func(string) error) (bool, error) {
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.deliveries[handleID] != delivery || delivery.ctx.Err() != nil {
+		p.mu.Unlock()
 		return false, nil
 	}
 	delete(p.deliveries, handleID)
-	if len(delivery.tasks) == 0 {
+	tasks := delivery.tasks
+	p.mu.Unlock()
+	if len(tasks) == 0 {
 		return false, nil
 	}
-	for _, task := range delivery.tasks {
+	for _, task := range tasks {
 		if err := send(task.message); err != nil {
 			return true, err
 		}
@@ -901,6 +944,9 @@ func (p *pendingDeliveries) deliver(handleID string, delivery *pendingDelivery, 
 // abandon retires delivery without sending while it is still the handle's
 // current one, and reports whether it held a task the reviewer never got.
 func (p *pendingDeliveries) abandon(handleID string, delivery *pendingDelivery) bool {
+	lock := p.handleLock(handleID)
+	lock.Lock()
+	defer lock.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.deliveries[handleID] != delivery || delivery.ctx.Err() != nil {
