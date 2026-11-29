@@ -271,6 +271,14 @@ describe("readSubagent", () => {
 		expect(agent.report).toBe("Only README.md.");
 	});
 
+	it("reads a failed or stopped hand-back as how the child ended", () => {
+		const failed = readSubagent(hermesLaunch("a"), [step("a1", "tool-a"), { ...handback("h", "tool-a", "Rate limited.\n\nRetry later."), status: "failed" }], false);
+		expect(failed).toMatchObject({ state: "failed", error: "Rate limited.", report: "Rate limited.\n\nRetry later." });
+		expect(failed.endedAt! - failed.startedAt).toBe(9_000);
+		const stopped = readSubagent(hermesLaunch("a"), [{ ...handback("h", "tool-a", "Stopped by the parent."), status: "cancelled" }], false);
+		expect(stopped).toMatchObject({ state: "stopped", report: "Stopped by the parent." });
+	});
+
 	it("never presents the dispatch as a report", () => {
 		const agent = readSubagent(hermesLaunch("a"), [step("a1", "tool-a")], false);
 		expect(agent.state).toBe("unknown");

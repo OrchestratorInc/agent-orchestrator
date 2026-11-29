@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -127,5 +128,121 @@ func TestStoredChildFilesOnTheTurnThatLaunchedItAfterItEnds(t *testing.T) {
 	defer store.mu.Unlock()
 	if len(store.saw) != 1 || store.saw[0].Result != `{"status": "dispatched"}` {
 		t.Fatalf("the reader must get the launch and its result, got %+v", store.saw)
+	}
+}
+
+// scriptedStore runs each Read through its script, and records Close.
+type scriptedStore struct {
+	mu     sync.Mutex
+	reads  [][]FollowedLaunch
+	script func(n int, launches []FollowedLaunch) ([]StoredUpdate, []string)
+	closed int
+}
+
+func (s *scriptedStore) Read(_ context.Context, launches []FollowedLaunch) ([]StoredUpdate, []string) {
+	s.mu.Lock()
+	n := len(s.reads)
+	s.reads = append(s.reads, launches)
+	s.mu.Unlock()
+	return s.script(n, launches)
+}
+
+func (s *scriptedStore) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed++
+	return nil
+}
+
+func storedTestConversation(store StoredSubagentReader) *conversation {
+	return &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "s", events: make(chan ports.ChatEvent, 64), closing: make(chan struct{}),
+		storedSubagents: &StoredSubagents{
+			Launch: func(call StoredCall) (StoredLaunch, bool) {
+				return StoredLaunch{ToolName: "Task"}, strings.HasPrefix(call.Title, "delegate")
+			},
+			Open: func(LaunchConfig, string) StoredSubagentReader { return store },
+		},
+	}
+}
+
+func delegateTool(result string) *toolState {
+	tool := &toolState{id: "call_6", title: "delegate: List the files", status: acpsdk.ToolCallStatusInProgress}
+	if result != "" {
+		tool.status = acpsdk.ToolCallStatusCompleted
+		tool.content = []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(result))}
+	}
+	return tool
+}
+
+func TestStoredLaunchKeepsTheTurnItsActivityFiledOn(t *testing.T) {
+	conv := storedTestConversation(&scriptedStore{script: func(int, []FollowedLaunch) ([]StoredUpdate, []string) { return nil, nil }})
+	// The turn ended between processUpdate reading it and the launch's note.
+	conv.observeStoredLaunch(delegateTool(""), "turn-1")
+	if state := conv.stored.launches["call_6"]; state == nil || state.turn != "turn-1" {
+		t.Fatalf("launch = %+v; want it followed on turn-1", state)
+	}
+}
+
+func TestStoredLaunchWhoseResultChangedDuringAReadStaysFollowed(t *testing.T) {
+	storedSubagentPollEvery = 5e6
+	t.Cleanup(func() { storedSubagentPollEvery = 1e9 })
+	var conv *conversation
+	store := &scriptedStore{}
+	store.script = func(n int, launches []FollowedLaunch) ([]StoredUpdate, []string) {
+		if n == 0 {
+			// The launch's result changes while Read looks at the old one.
+			conv.observeStoredLaunch(delegateTool("second"), "turn-1")
+		}
+		return nil, []string{"call_6"}
+	}
+	conv = storedTestConversation(store)
+	conv.observeStoredLaunch(delegateTool("first"), "turn-1")
+	deadline := time.After(2 * time.Second)
+	for {
+		conv.mu.Lock()
+		polling := conv.stored.polling
+		conv.mu.Unlock()
+		if !polling {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("the poll never ended")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.reads) != 2 || store.reads[1][0].Result != "second" {
+		t.Fatalf("reads = %+v; want a second read of the changed result", store.reads)
+	}
+	if store.closed != 1 {
+		t.Fatalf("closed %d times; want the reader closed once nothing is followed", store.closed)
+	}
+}
+
+func TestStoredUpdatesNameTheirChild(t *testing.T) {
+	conv := storedTestConversation(&scriptedStore{script: func(int, []FollowedLaunch) ([]StoredUpdate, []string) { return nil, nil }})
+	follower := &storedFollower{launches: map[string]*storedLaunchState{"call_6": {turn: "turn-1"}}, tools: map[string]map[string]*toolState{}}
+	step := acpsdk.StartToolCall("call_12", "ls", acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress))
+	said := acpsdk.UpdateAgentMessageText("Hi.")
+	messageID := "m1"
+	said.AgentMessageChunk.MessageId = &messageID
+	for _, update := range []StoredUpdate{
+		{Launch: "call_6", Child: "sa-0-a", Update: &step},
+		{Launch: "call_6", Child: "sa-0-b", Update: &said},
+		{Launch: "call_6", Child: "sa-0-a", End: &StoredEnd{Run: "sa-0-a", Status: domain.ActivityStatusFailed, Report: "No."}},
+	} {
+		conv.fileStoredUpdate(follower, update)
+	}
+	for _, want := range []string{"sa-0-a", "sa-0-b", "sa-0-a"} {
+		e := <-conv.events
+		var detail map[string]any
+		_ = json.Unmarshal(e.Detail, &detail)
+		if detail["childId"] != want || detail["parentProviderItemId"] != conv.providerItemID("call_6") {
+			t.Fatalf("%s detail = %v; want childId %s under the launch", e.Summary, detail, want)
+		}
 	}
 }

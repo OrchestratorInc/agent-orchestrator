@@ -3,8 +3,10 @@ package hermesacp
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -51,7 +53,7 @@ func TestChildRowsFileUnderTheirLaunchAndEndInItsSummary(t *testing.T) {
 	run(t, db, `INSERT INTO messages (session_id, role, content) VALUES ('child-1', 'user', 'List the files.')`)
 	run(t, db, `INSERT INTO messages (session_id, role, tool_calls) VALUES ('child-1', 'assistant',
 		'[{"id": "call_12", "type": "function", "function": {"name": "terminal", "arguments": "{\"command\": \"ls\"}"}}]')`)
-	reader := &stateReader{path: path, seen: map[string]int64{}, ended: map[string]bool{}}
+	reader := newStateReader(path)
 	launch := []acpdriver.FollowedLaunch{{ID: "call_6", Result: dispatchResult}}
 
 	first, done := reader.Read(context.Background(), launch)
@@ -89,10 +91,19 @@ func TestChildRowsFileUnderTheirLaunchAndEndInItsSummary(t *testing.T) {
 	}
 }
 
+func noSummaryWait(t *testing.T) {
+	t.Helper()
+	saved := summaryWait
+	summaryWait = 0
+	t.Cleanup(func() { summaryWait = saved })
+}
+
 func TestStoppedChildReportsWhy(t *testing.T) {
+	noSummaryWait(t)
 	path, db := stateDB(t)
 	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'stopped', '{"session_id": "child-1", "failure_reason": "Stopped by the parent."}')`)
-	reader := &stateReader{path: path, seen: map[string]int64{}, ended: map[string]bool{}}
+	reader := newStateReader(path)
+	reader.Read(context.Background(), []acpdriver.FollowedLaunch{{ID: "call_6", Result: dispatchResult}})
 	updates, done := reader.Read(context.Background(), []acpdriver.FollowedLaunch{{ID: "call_6", Result: dispatchResult}})
 	if len(updates) != 1 || updates[0].End == nil || updates[0].End.Status != domain.ActivityStatusCancelled || updates[0].End.Report != "Stopped by the parent." || len(done) != 1 {
 		t.Fatalf("updates = %+v, done %v", updates, done)
@@ -101,7 +112,7 @@ func TestStoppedChildReportsWhy(t *testing.T) {
 
 func TestAResultThatDispatchedNothingIsNotFollowed(t *testing.T) {
 	path, _ := stateDB(t)
-	reader := &stateReader{path: path, seen: map[string]int64{}, ended: map[string]bool{}}
+	reader := newStateReader(path)
 	_, done := reader.Read(context.Background(), []acpdriver.FollowedLaunch{{ID: "call_7", Result: `{"error": "Unknown subagent"}`}})
 	if len(done) != 1 || done[0] != "call_7" {
 		t.Fatalf("done = %v; a launch that dispatched nothing ends at once", done)
@@ -127,5 +138,115 @@ func TestDelegationsThatSpawnAreLaunches(t *testing.T) {
 	launch, _ := subagentLaunch(acpdriver.StoredCall{Title: "delegate_task: List the files", Text: "Delegating task: List the files"})
 	if launch.Title != "List the files" || launch.Prompt != "List the files" {
 		t.Fatalf("launch = %+v", launch)
+	}
+}
+
+var launch6 = []acpdriver.FollowedLaunch{{ID: "call_6", Result: dispatchResult}}
+
+func ends(updates []acpdriver.StoredUpdate) []*acpdriver.StoredEnd {
+	var out []*acpdriver.StoredEnd
+	for _, update := range updates {
+		if update.End != nil {
+			out = append(out, update.End)
+		}
+	}
+	return out
+}
+
+func TestAFailedRunKeptResumableReportsAsFailed(t *testing.T) {
+	noSummaryWait(t)
+	path, db := stateDB(t)
+	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'resumable', '{"session_id": "child-1", "outcome": "failed", "failure_reason": "rate_limit"}')`)
+	reader := newStateReader(path)
+	reader.Read(context.Background(), launch6)
+	updates, done := reader.Read(context.Background(), launch6)
+	if got := ends(updates); len(got) != 1 || got[0].Status != domain.ActivityStatusFailed || got[0].Report != "rate_limit" || len(done) != 1 {
+		t.Fatalf("ends = %+v, done %v; want a failed report", got, done)
+	}
+	for _, state := range []string{"running", "claimed"} {
+		if _, ended := endStatus(state, "failed"); ended {
+			t.Errorf("a %s child must stay pending", state)
+		}
+	}
+}
+
+func TestAnEndedChildWaitsForItsSummary(t *testing.T) {
+	path, db := stateDB(t)
+	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'completed', '{"session_id": "child-1"}')`)
+	run(t, db, `INSERT INTO messages (session_id, role, content) VALUES ('child-1', 'assistant', 'Draft answer.')`)
+	reader := newStateReader(path)
+	first, done := reader.Read(context.Background(), launch6)
+	if len(ends(first)) != 0 || len(done) != 0 {
+		t.Fatalf("first = %+v; an ended child with no summary yet must wait", first)
+	}
+	// The reply was read already; the summary, written later, is the report.
+	run(t, db, `INSERT INTO async_delegations VALUES ('deleg_1', '{"results": [{"summary": "Final answer.", "subagent_id": "sa-0-a"}]}', 1)`)
+	second, done := reader.Read(context.Background(), launch6)
+	if got := ends(second); len(got) != 1 || got[0].Report != "Final answer." || len(done) != 1 {
+		t.Fatalf("ends = %+v; want the summary Hermes wrote after the child ended", got)
+	}
+}
+
+func TestWithNoSummaryTheLastReplyFromAnEarlierReadIsTheReport(t *testing.T) {
+	path, db := stateDB(t)
+	saved := summaryWait
+	summaryWait = 10 * time.Millisecond
+	t.Cleanup(func() { summaryWait = saved })
+	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'running', '{"session_id": "child-1"}')`)
+	run(t, db, `INSERT INTO messages (session_id, role, content) VALUES ('child-1', 'assistant', 'Only README.md.')`)
+	reader := newStateReader(path)
+	reader.Read(context.Background(), launch6)
+	run(t, db, `UPDATE resumable_subagents SET state = 'completed'`)
+	reader.Read(context.Background(), launch6)
+	time.Sleep(20 * time.Millisecond)
+	updates, _ := reader.Read(context.Background(), launch6)
+	if got := ends(updates); len(got) != 1 || got[0].Report != "Only README.md." {
+		t.Fatalf("ends = %+v; want the reply an earlier read took", got)
+	}
+}
+
+func TestAChildReportsOnlyAfterEveryRowIsRead(t *testing.T) {
+	noSummaryWait(t)
+	path, db := stateDB(t)
+	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'completed', '{"session_id": "child-1"}')`)
+	rows := messagePage*maxMessagePages + 3
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range rows {
+		if _, err := tx.Exec(`INSERT INTO messages (session_id, role, content) VALUES ('child-1', 'assistant', ?)`, fmt.Sprintf("step %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	reader := newStateReader(path)
+	first, done := reader.Read(context.Background(), launch6)
+	if len(first) != messagePage*maxMessagePages || len(ends(first)) != 0 || len(done) != 0 {
+		t.Fatalf("first read = %d updates, %d ends, done %v; want full pages and no report", len(first), len(ends(first)), done)
+	}
+	reader.Read(context.Background(), launch6)
+	updates, done := reader.Read(context.Background(), launch6)
+	if got := ends(updates); len(got) != 1 || len(done) != 1 {
+		t.Fatalf("ends = %+v, done %v; want the report once the backlog is read", got, done)
+	}
+}
+
+func TestCloseReleasesStateDBAndReadOpensItAgain(t *testing.T) {
+	path, db := stateDB(t)
+	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'running', '{"session_id": "child-1"}')`)
+	reader := newStateReader(path)
+	reader.Read(context.Background(), launch6)
+	if reader.db == nil {
+		t.Fatal("a read must open state.db")
+	}
+	if err := reader.Close(); err != nil || reader.db != nil {
+		t.Fatalf("close = %v, db %v", err, reader.db)
+	}
+	run(t, db, `INSERT INTO messages (session_id, role, content) VALUES ('child-1', 'assistant', 'Hi.')`)
+	if updates, _ := reader.Read(context.Background(), launch6); len(updates) != 1 {
+		t.Fatalf("after close, read = %+v; want it to open state.db again", updates)
 	}
 }

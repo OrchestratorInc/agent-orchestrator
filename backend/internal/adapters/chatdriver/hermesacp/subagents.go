@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -15,6 +16,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 
+	// The pure-Go sqlite driver, registered as "sqlite", that reads state.db.
 	_ "modernc.org/sqlite"
 )
 
@@ -51,7 +53,7 @@ func storedSubagents() *acpdriver.StoredSubagents {
 			if err != nil || home == "" {
 				return nil
 			}
-			return &stateReader{path: filepath.Join(home, "state.db"), seen: map[string]int64{}, ended: map[string]bool{}}
+			return newStateReader(filepath.Join(home, "state.db"))
 		},
 	}
 }
@@ -89,8 +91,8 @@ func firstLine(text string) string {
 	return line
 }
 
-// stateReader reads Hermes's state.db. Read is called from one goroutine at a
-// time.
+// stateReader reads Hermes's state.db. Read and Close are called from one
+// goroutine at a time.
 type stateReader struct {
 	path string
 	db   *sql.DB
@@ -98,7 +100,27 @@ type stateReader struct {
 	// children reported.
 	seen  map[string]int64
 	ended map[string]bool
+	// said is each child's last reply, whichever read it came in.
+	said map[string]string
+	// endedAt is when a child was first seen ended with no summary yet.
+	endedAt map[string]time.Time
 }
+
+func newStateReader(path string) *stateReader {
+	return &stateReader{path: path, seen: map[string]int64{}, ended: map[string]bool{},
+		said: map[string]string{}, endedAt: map[string]time.Time{}}
+}
+
+const (
+	// messagePage is how many of a child's rows one query reads.
+	messagePage = 500
+	// maxMessagePages bounds the pages one Read takes of a child.
+	maxMessagePages = 20
+)
+
+// summaryWait is how long an ended child waits for Hermes to write its
+// summary before it reports without one.
+var summaryWait = 30 * time.Second
 
 type dispatched struct {
 	Status      string   `json:"status"`
@@ -116,6 +138,16 @@ func (r *stateReader) open() *sql.DB {
 		r.db = db
 	}
 	return r.db
+}
+
+// Close closes state.db, which the next Read opens again.
+func (r *stateReader) Close() error {
+	if r.db == nil {
+		return nil
+	}
+	err := r.db.Close()
+	r.db = nil
+	return err
 }
 
 func (r *stateReader) Read(ctx context.Context, launches []acpdriver.FollowedLaunch) ([]acpdriver.StoredUpdate, []string) {
@@ -146,7 +178,9 @@ func (r *stateReader) Read(ctx context.Context, launches []acpdriver.FollowedLau
 }
 
 // readChild returns what subagent did since the last read, and whether it has
-// ended and been reported.
+// ended and been reported. A child reports only once every row it wrote has
+// been read, and once Hermes has written its summary, or summaryWait has
+// passed without one.
 func (r *stateReader) readChild(ctx context.Context, db *sql.DB, launch, subagent string) ([]acpdriver.StoredUpdate, bool) {
 	if r.ended[subagent] {
 		return nil, true
@@ -162,42 +196,81 @@ func (r *stateReader) readChild(ctx context.Context, db *sql.DB, launch, subagen
 	}
 	_ = json.Unmarshal([]byte(record), &info)
 	var updates []acpdriver.StoredUpdate
-	said := ""
+	caughtUp := true
 	if info.SessionID != "" {
-		var rows []acpdriver.StoredUpdate
-		rows, said = r.readMessages(ctx, db, launch, subagent, info.SessionID)
-		updates = append(updates, rows...)
+		updates, caughtUp = r.readMessages(ctx, db, launch, subagent, info.SessionID)
 	}
-	status, ended := endStatus(state)
-	if !ended {
+	status, ended := endStatus(state, info.Outcome)
+	if !ended || !caughtUp {
 		return updates, false
 	}
 	report := r.summary(ctx, db, subagent)
 	if report == "" {
-		report = said
+		// Hermes writes the summary when it delivers the delegation's result,
+		// which can come after the child's record ends.
+		first, waiting := r.endedAt[subagent]
+		if !waiting {
+			r.endedAt[subagent] = time.Now()
+			return updates, false
+		}
+		if time.Since(first) < summaryWait {
+			return updates, false
+		}
+		report = r.said[subagent]
 	}
 	if report == "" && status != domain.ActivityStatusCompleted {
 		report = strings.TrimSpace(info.Failure)
 		if report == "" {
-			report = "The subagent " + state + "."
+			report = "The subagent " + cmpOr(info.Outcome, state) + "."
 		}
 	}
 	r.ended[subagent] = true
+	delete(r.endedAt, subagent)
+	delete(r.said, subagent)
 	return append(updates, acpdriver.StoredUpdate{Launch: launch, Child: subagent,
 		End: &acpdriver.StoredEnd{Run: subagent, Status: status, Report: report}}), true
 }
 
-// readMessages turns the child's new rows into updates, and returns its last
-// reply so far.
-func (r *stateReader) readMessages(ctx context.Context, db *sql.DB, launch, subagent, session string) ([]acpdriver.StoredUpdate, string) {
+func cmpOr(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// readMessages turns the child's new rows into updates, a page at a time, and
+// reports whether it read them all: false after a failed query or scan, which
+// the next read retries from the row it reached, or when rows are left past
+// maxMessagePages.
+func (r *stateReader) readMessages(ctx context.Context, db *sql.DB, launch, subagent, session string) ([]acpdriver.StoredUpdate, bool) {
+	var out []acpdriver.StoredUpdate
+	for range maxMessagePages {
+		page, read, ok := r.readMessagePage(ctx, db, launch, subagent, session)
+		out = append(out, page...)
+		if !ok {
+			return out, false
+		}
+		if read < messagePage {
+			return out, true
+		}
+	}
+	return out, false
+}
+
+// readMessagePage reads one page of the child's rows past its cursor: the
+// updates, how many rows it read, and whether the query and every scan
+// succeeded.
+func (r *stateReader) readMessagePage(ctx context.Context, db *sql.DB, launch, subagent, session string) ([]acpdriver.StoredUpdate, int, bool) {
 	rows, err := db.QueryContext(ctx, `SELECT id, role, COALESCE(content, ''), COALESCE(tool_call_id, ''), COALESCE(tool_calls, ''), COALESCE(tool_name, '')
-		FROM messages WHERE session_id = ? AND id > ? ORDER BY id LIMIT 500`, session, r.seen[session])
+		FROM messages WHERE session_id = ? AND id > ? ORDER BY id LIMIT ?`, session, r.seen[session], messagePage)
 	if err != nil {
-		return nil, ""
+		return nil, 0, false
 	}
 	defer func() { _ = rows.Close() }()
 	var out []acpdriver.StoredUpdate
-	said := ""
+	read := 0
 	add := func(update acpsdk.SessionUpdate) {
 		out = append(out, acpdriver.StoredUpdate{Launch: launch, Child: subagent, Update: &update})
 	}
@@ -205,13 +278,14 @@ func (r *stateReader) readMessages(ctx context.Context, db *sql.DB, launch, suba
 		var id int64
 		var role, content, toolCallID, toolCalls, toolName string
 		if rows.Scan(&id, &role, &content, &toolCallID, &toolCalls, &toolName) != nil {
-			break
+			return out, read, false
 		}
+		read++
 		r.seen[session] = id
 		switch role {
 		case "assistant":
 			if text := strings.TrimSpace(content); text != "" {
-				said = text
+				r.said[subagent] = text
 				update := acpsdk.UpdateAgentMessageText(text)
 				messageID := "m" + strconv.FormatInt(id, 10)
 				update.AgentMessageChunk.MessageId = &messageID
@@ -254,7 +328,7 @@ func (r *stateReader) readMessages(ctx context.Context, db *sql.DB, launch, suba
 				acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))})))
 		}
 	}
-	return out, said
+	return out, read, rows.Err() == nil
 }
 
 // summary is the child's summary from its delegation's result, if it has one.
@@ -285,17 +359,32 @@ func (r *stateReader) summary(ctx context.Context, db *sql.DB, subagent string) 
 			}
 		}
 	}
+	_ = rows.Err() // a failed read finds no summary, as one not yet written
 	return ""
 }
 
-func endStatus(state string) (domain.ActivityStatus, bool) {
+// endStatus is how a child's run ended, from its record's state and outcome,
+// and whether it has. Hermes keeps a run that ended in an error resumable
+// (state "resumable", the error in outcome), so a resumable record's outcome
+// says how its run ended; a live one ("running", "claimed") has not.
+func endStatus(state, outcome string) (domain.ActivityStatus, bool) {
 	switch state {
+	case "running", "claimed":
+		return "", false
 	case "completed":
 		return domain.ActivityStatusCompleted, true
 	case "failed", "error":
 		return domain.ActivityStatusFailed, true
-	case "stopped", "cancelled", "interrupted":
+	case "stopped", "cancelled", "interrupted", "superseded", "expired":
 		return domain.ActivityStatusCancelled, true
+	case "resumable":
+		switch outcome {
+		case "completed":
+			return domain.ActivityStatusCompleted, true
+		case "interrupted", "cancelled", "stopped":
+			return domain.ActivityStatusCancelled, true
+		}
+		return domain.ActivityStatusFailed, true
 	}
 	return "", false
 }

@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"time"
 
@@ -56,7 +57,9 @@ type FollowedLaunch struct {
 }
 
 // StoredSubagentReader reads what an agent recorded of its subagents. It is
-// called from one goroutine at a time.
+// called from one goroutine at a time. A reader that also implements io.Closer
+// is closed whenever no launch is left to follow, and opens again on its next
+// Read.
 type StoredSubagentReader interface {
 	// Read returns, in order, what the launches' children did since the last
 	// Read, and the launches whose children have all ended. Each update names
@@ -130,9 +133,9 @@ func (c *conversation) decorateStoredLaunch(tool *toolState, detail map[string]a
 	detail["input"] = cappedPayload(input)
 }
 
-// observeStoredLaunch follows a launch from the turn that makes it, and reads
-// its children once its result names them.
-func (c *conversation) observeStoredLaunch(tool *toolState) {
+// observeStoredLaunch follows a launch from the turn that makes it, turnID as
+// processUpdate read it, and reads its children once its result names them.
+func (c *conversation) observeStoredLaunch(tool *toolState, turnID string) {
 	if _, ok := c.storedLaunchShown(tool); !ok {
 		return
 	}
@@ -151,11 +154,11 @@ func (c *conversation) observeStoredLaunch(tool *toolState) {
 	follower := c.stored
 	state := follower.launches[tool.id]
 	if state == nil {
-		if follower.reader == nil || c.activeTurn == "" || len(follower.launches) >= maxStoredLaunches {
+		if follower.reader == nil || turnID == "" || len(follower.launches) >= maxStoredLaunches {
 			c.mu.Unlock()
 			return
 		}
-		state = &storedLaunchState{turn: c.activeTurn, since: time.Now(), pending: true}
+		state = &storedLaunchState{turn: turnID, since: time.Now(), pending: true}
 		follower.launches[tool.id] = state
 	}
 	if toolTerminal(tool.status) {
@@ -179,9 +182,20 @@ func (c *conversation) observeStoredLaunch(tool *toolState) {
 func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 	ticker := time.NewTicker(storedSubagentPollEvery)
 	defer ticker.Stop()
+	// The reader holds what it opened only while there is something to read.
+	// It is closed before polling is cleared, so a poll that starts next never
+	// reads while it closes.
+	closeReader := func() {
+		if closer, ok := follower.reader.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}
 	for {
 		c.mu.Lock()
 		var launches []FollowedLaunch
+		// read is each launch's result as Read sees it: a launch it reports done
+		// stays followed if its result changed meanwhile.
+		read := map[string]string{}
 		for id, state := range follower.launches {
 			if time.Since(state.since) > storedSubagentFollowFor {
 				delete(follower.launches, id)
@@ -189,9 +203,11 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 			}
 			if !state.pending {
 				launches = append(launches, FollowedLaunch{ID: id, Result: state.result})
+				read[id] = state.result
 			}
 		}
 		if len(launches) == 0 {
+			closeReader()
 			follower.polling = false
 			c.mu.Unlock()
 			return
@@ -205,11 +221,14 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 		}
 		c.mu.Lock()
 		for _, id := range done {
-			delete(follower.launches, id)
+			if state := follower.launches[id]; state != nil && !state.pending && state.result == read[id] {
+				delete(follower.launches, id)
+			}
 		}
 		c.mu.Unlock()
 		select {
 		case <-c.closing:
+			closeReader()
 			return
 		case <-ticker.C:
 		}
@@ -217,7 +236,7 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 }
 
 // fileStoredUpdate files one child update under its launch, on the launch's
-// turn.
+// turn. Each names its child (childId): one launch can start several.
 func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredUpdate) {
 	c.mu.Lock()
 	state := follower.launches[stored.Launch]
@@ -228,7 +247,7 @@ func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredU
 	launch := c.providerItemID(stored.Launch)
 	scope := lengthPrefixedTuple(stored.Child)
 	if end := stored.End; end != nil {
-		detail := map[string]any{"parentProviderItemId": launch, "providerToolName": storedHandbackTool}
+		detail := map[string]any{"parentProviderItemId": launch, "childId": stored.Child, "providerToolName": storedHandbackTool}
 		if report := strings.TrimSpace(end.Report); report != "" {
 			detail["input"] = map[string]any{"message": report}
 		}
@@ -273,7 +292,7 @@ func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredU
 		}
 		event := c.toolEvent(state.turn, tool, terminal)
 		event.ProviderItemID = c.providerItemID("subagent-tool:" + lengthPrefixedTuple(stored.Child, tool.id))
-		event.Detail = withStoredParent(event.Detail, launch)
+		event.Detail = withStoredParent(event.Detail, launch, stored.Child)
 		c.emit(event)
 	case update.AgentMessageChunk != nil:
 		chunk := update.AgentMessageChunk
@@ -281,7 +300,7 @@ func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredU
 		if chunk.MessageId == nil || text == "" {
 			return
 		}
-		detail, _ := json.Marshal(map[string]any{"parentProviderItemId": launch, "nestedAgent": true})
+		detail, _ := json.Marshal(map[string]any{"parentProviderItemId": launch, "childId": stored.Child, "nestedAgent": true})
 		c.emit(ports.ChatEvent{
 			Kind: ports.ChatEventActivityCompleted, ProviderTurnID: state.turn,
 			ProviderItemID: c.providerItemID("subagent-message:" + lengthPrefixedTuple(stored.Child, *chunk.MessageId)),
@@ -317,12 +336,13 @@ func mergeStoredToolUpdate(tool *toolState, update *acpsdk.SessionToolCallUpdate
 	}
 }
 
-func withStoredParent(raw json.RawMessage, parent string) json.RawMessage {
+func withStoredParent(raw json.RawMessage, parent, child string) json.RawMessage {
 	detail := map[string]any{}
 	if len(raw) > 0 && json.Unmarshal(raw, &detail) != nil {
 		return raw
 	}
 	detail["parentProviderItemId"] = parent
+	detail["childId"] = child
 	if encoded, err := json.Marshal(detail); err == nil {
 		return encoded
 	}
