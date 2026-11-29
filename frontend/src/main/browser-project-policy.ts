@@ -6,8 +6,9 @@
 const LOOKUP_TIMEOUT_MS = 3_000;
 // Right after launch the daemon may not be ready yet. Wait for it briefly
 // rather than opening an always-Temporary project's session in the
-// persistent profile.
-const DAEMON_READY_TIMEOUT_MS = 5_000;
+// persistent profile: opening first and switching later would load the page
+// with the user's saved cookies, which is what the setting rules out.
+const DAEMON_READY_TIMEOUT_MS = 2_000;
 const DAEMON_READY_POLL_MS = 100;
 const RETRY_DELAY_MS = 250;
 

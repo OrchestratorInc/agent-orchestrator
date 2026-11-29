@@ -104,4 +104,21 @@ describe("createProjectBrowserTemporaryLookup", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(log).not.toHaveBeenCalled();
 	});
+
+	it("waits at most 2 s for the daemon by default", async () => {
+		vi.useFakeTimers();
+		try {
+			const log = vi.fn();
+			const lookup = createProjectBrowserTemporaryLookup({ daemonPort: () => undefined, log, fetch: vi.fn() as unknown as typeof fetch });
+			let settled = false;
+			const result = lookup("s").then((value) => { settled = true; return value; });
+			await vi.advanceTimersByTimeAsync(1_900);
+			expect(settled).toBe(false);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(settled).toBe(true);
+			expect(await result).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
