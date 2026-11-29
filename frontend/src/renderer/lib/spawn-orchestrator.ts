@@ -1,3 +1,4 @@
+import { apiErrorException } from "./api-error-exception";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId } from "./api-client";
 import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
@@ -6,6 +7,7 @@ import type { OrchestratorSpawnSource } from "./orchestrator-spawn-sources";
 import { captureRendererEvent } from "./telemetry";
 import { clientForSessionHost } from "./host-clients";
 import { ensureSpawnPreflight } from "./spawn-preflight";
+import { sessionUiKey } from "./hosts";
 import type { SessionMode } from "../types/conversation";
 
 // Every UI entry point that spawns an orchestrator: the board CTA, the topbar
@@ -24,6 +26,7 @@ const CHAT_PREFLIGHT_CODES = new Set([
 
 /** A rejected orchestrator spawn without flattening the daemon's error envelope. */
 export class OrchestratorSpawnError extends Error {
+	readonly telemetryCode: string = "ORCHESTRATOR_SPAWN_ERROR";
 	constructor(
 		message: string,
 		readonly code?: string,
@@ -36,14 +39,16 @@ export class OrchestratorSpawnError extends Error {
 	}
 }
 
-/** The enum-only properties ao.renderer.orchestrator_spawn_failed carries:
- *  the daemon's stable error code (or REQUEST_FAILED when the request never
- *  produced one), the harness, and the session kind. */
-export function orchestratorSpawnFailureProperties(error: unknown, harness?: string): Record<string, string> {
-	const code = error instanceof OrchestratorSpawnError ? error.code : undefined;
+/** The enum-only properties ao.orchestrators.spawn_failed carries: the
+ *  daemon's stable error code (or REQUEST_FAILED when the request never
+ *  produced one), the HTTP status when there was a response, the harness, and
+ *  the session kind. */
+export function orchestratorSpawnFailureProperties(error: unknown, harness?: string): Record<string, string | number> {
+	const spawnError = error instanceof OrchestratorSpawnError ? error : undefined;
 	return {
-		error_code: code || "REQUEST_FAILED",
+		error_code: spawnError?.code || "REQUEST_FAILED",
 		kind: "orchestrator",
+		...(spawnError?.status ? { http_status: spawnError.status } : {}),
 		...(harness ? { harness } : {}),
 	};
 }
@@ -100,10 +105,10 @@ export async function spawnOrchestrator(
 			);
 		}
 
-		void captureRendererEvent("ao.renderer.orchestrator_spawn_succeeded", { project_id: projectId, source });
+		void captureRendererEvent("ao.orchestrators.spawned", { project_id: projectId, source });
 		return data.orchestrator.id;
 	} catch (err) {
-		void captureRendererEvent("ao.renderer.orchestrator_spawn_failed", {
+		void captureRendererEvent("ao.orchestrators.spawn_failed", {
 			project_id: projectId,
 			source,
 			...orchestratorSpawnFailureProperties(err, preflight.harness),
@@ -126,8 +131,10 @@ export async function spawnOrchestrator(
  * working orchestrator and that is this one, so it resolves rather than throws.
  */
 export function resumeOrchestrator(sessionId: string, hostId?: string): Promise<void> {
-	// A local resume joins the one SessionView starts when it opens the session.
-	return hostId ? requestOrchestratorResume(sessionId, hostId) : resumeOnce(sessionId, () => requestOrchestratorResume(sessionId));
+	// A resume joins the one SessionView starts when it opens the session.
+	return resumeOnce(sessionUiKey(sessionId, hostId), () => requestOrchestratorResume(sessionId, hostId)).catch((error: unknown) => {
+		if (apiErrorCode(error) !== "AGENT_NOT_EXITED") throw error;
+	});
 }
 
 async function requestOrchestratorResume(sessionId: string, hostId?: string): Promise<void> {
@@ -135,7 +142,7 @@ async function requestOrchestratorResume(sessionId: string, hostId?: string): Pr
 		params: { path: { sessionId } },
 	});
 	if (error && apiErrorCode(error) !== "AGENT_NOT_EXITED") {
-		throw new Error(apiErrorMessage(error, `Could not resume the orchestrator (${response.status})`));
+		throw apiErrorException(error, `Could not resume the orchestrator (${response.status})`);
 	}
 	if (data?.resumeMode === "saved_prompt") {
 		void aoBridge.notifications

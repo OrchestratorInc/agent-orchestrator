@@ -1,11 +1,21 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatConfigOption } from "../../types/conversation";
-import { hasProviderPermissionMode, TurnSettingsBar } from "./TurnSettingsBar";
+import type { PickerSource } from "./AgentSwitchPicker";
+import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
+import { ComposerModeItems, hasProviderPermissionMode, TurnSettingsBar } from "./TurnSettingsBar";
 
-// The agent picker is tested on its own; here only the permission control matters.
-vi.mock("./AgentSwitchPicker", async (original) => ({ ...await original<typeof import("./AgentSwitchPicker")>(), AgentModelPicker: () => null }));
+// The agent picker is tested on its own; here only what it is given matters.
+const agentPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, autoCompact: undefined as { kind: string } | undefined }));
+vi.mock("./AgentSwitchPicker", async (original) => ({
+	...await original<typeof import("./AgentSwitchPicker")>(),
+	AgentModelPicker: ({ current, autoCompact }: { current: PickerSource; autoCompact?: { kind: string } }) => {
+		agentPicker.current = current;
+		agentPicker.autoCompact = autoCompact;
+		return null;
+	},
+}));
 
 const OPTIONS: ChatConfigOption[] = [
 	{
@@ -91,10 +101,12 @@ describe.each(["native", "ACP submenu", "ACP standalone"] as const)("%s model se
 			</div>,
 		);
 		const open = async () => {
-			await user.click(screen.getByRole("button", {
+			const trigger = screen.getByRole("button", {
 				name: path === "ACP standalone" ? "Model" : "Model and reasoning effort for the next turn",
-			}));
-			if (path !== "ACP standalone") await user.keyboard("{ArrowDown}{ArrowRight}");
+			});
+			const alreadyOpen = trigger.getAttribute("aria-expanded") === "true";
+			if (!alreadyOpen) await user.click(trigger);
+			if (path !== "ACP standalone") await user.keyboard(alreadyOpen ? "{ArrowRight}" : "{ArrowDown}{ArrowRight}");
 		};
 		return { user, onChange, onComposerClick, open };
 	}
@@ -129,6 +141,7 @@ describe.each(["native", "ACP submenu", "ACP standalone"] as const)("%s model se
 			expect(onChange).toHaveBeenCalledWith("model", { value: "provider-1/model-99" });
 		}
 		expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+		expect(screen.queryAllByRole("menu")).toHaveLength(path === "ACP standalone" ? 0 : 1);
 		await open();
 		expect(screen.getByRole("searchbox")).toHaveValue("");
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(100);
@@ -253,6 +266,7 @@ describe.each(["native", "ACP submenu", "ACP standalone"] as const)("%s model se
 		expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
 		await user.keyboard("{Escape}");
 		expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+		expect(screen.queryAllByRole("menu")).toHaveLength(0);
 		await open();
 		expect(screen.getByRole("searchbox")).toHaveValue("");
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(100);
@@ -333,6 +347,18 @@ it("keeps the Claude model menu open when expanding Other models, without an age
 	await user.click(screen.getByRole("menuitem", { name: /Other models/ }));
 	expect(screen.queryByRole("menuitemradio", { name: "Opus 4.1" })).not.toBeInTheDocument();
 	expect(screen.getByRole("menuitem", { name: /Other models/ })).toBeInTheDocument();
+});
+
+describe("TurnSettingsBar unset model", () => {
+	it("names what no chosen model means instead of asking for one", () => {
+		const models = [{ id: "gpt-a", displayName: "GPT A", default: false }];
+		const { rerender } = render(<TurnSettingsBar models={models} settings={{}} onChange={vi.fn()} />);
+		expect(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" })).toHaveTextContent("Choose a model");
+		rerender(<TurnSettingsBar models={models} settings={{}} onChange={vi.fn()} unsetModelLabel="Project or agent default" />);
+		expect(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" })).toHaveTextContent("Project or agent default");
+		rerender(<TurnSettingsBar models={models} settings={{ model: "gpt-a" }} onChange={vi.fn()} unsetModelLabel="Project or agent default" />);
+		expect(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" })).toHaveTextContent("GPT A");
+	});
 });
 
 describe("ACP session config options", () => {
@@ -624,9 +650,10 @@ describe("ACP session config options", () => {
 		);
 		expect(
 			within(tools).getByRole("button", { name: "Model and reasoning effort for the next turn" })
-				.querySelector(".lucide-chevron-down"),
+				.querySelector(".icon-chevron-down"),
 		).toBeNull();
-		expect(within(tools).getByRole("button", { name: "Permission mode" }).querySelector(".lucide-chevron-down")).toBeNull();
+		// The permission button reads as a select: value first, caret second.
+		expect(within(tools).getByRole("button", { name: "Permission mode" }).querySelector(".icon-chevron-down")).not.toBeNull();
 		expect(within(tools).queryByRole("button", { name: "Fast mode" })).not.toBeInTheDocument();
 		expect(within(tools).queryByRole("button", { name: "Agent" })).not.toBeInTheDocument();
 		expect(screen.queryByText("Default")).not.toBeInTheDocument();
@@ -834,8 +861,84 @@ describe("ACP session config options", () => {
 		expect(onChange).toHaveBeenCalledWith({ approvalMode: "auto" }, "approvalMode");
 	});
 
-	it("keeps Cloud model and effort choices without a per-turn permission picker", () => {
+	// Hermes' default session mode governs only its file-edit tool; ordinary
+	// shell commands still run without asking, so the hint copy must not read
+	// stronger than Hermes behaves.
+	it("describes what Hermes' Default actually gates in the approval menu", async () => {
+		const user = userEvent.setup();
 		render(
+			<TurnSettingsBar
+				harness="hermes"
+				models={[]}
+				settings={{ approvalMode: "default" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
+			/>,
+		);
+
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		expect(screen.getByText("Asks before file edits; shell commands run without asking")).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: /Use agent permissions/ })).toHaveAttribute("aria-checked", "true");
+	});
+
+	// A Cloud chat keeps its approval mode unless the change is marked as a pick
+	// from this menu, so the unified bar's rows must mark it like the plain rows do.
+	it("reports a pick from the unified bar's approval menu as an approval pick", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[]}
+				settings={{ model: "sonnet", approvalMode: "bypass-permissions" }}
+				onChange={onChange}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
+			/>,
+		);
+
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.click(screen.getByRole("menuitemradio", { name: /Accept edits/ }));
+		expect(onChange).toHaveBeenLastCalledWith({ model: "sonnet", approvalMode: "accept-edits" }, "approvalMode");
+		await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+		await user.keyboard("{Home}{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith({ model: "sonnet", approvalMode: "default" }, "approvalMode");
+	});
+
+	it("passes a model's note, such as the orchestrator's model, to the agent picker", () => {
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[
+					{ id: "sonnet", displayName: "Sonnet", default: true },
+					{ id: "opus", displayName: "Opus", default: false, hint: "Same as orchestrator" },
+				]}
+				settings={{ model: "opus" }}
+				onChange={vi.fn()}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
+			/>,
+		);
+		expect(agentPicker.current?.models.find((model) => model.id === "opus")?.hint).toBe("Same as orchestrator");
+		expect(agentPicker.current?.models.find((model) => model.id === "sonnet")?.hint).toBeUndefined();
+	});
+
+	it("passes a provider choice's note to the agent picker", () => {
+		render(
+			<TurnSettingsBar
+				harness="claude-code"
+				models={[]}
+				settings={{}}
+				configOptions={[{ id: "model", name: "Model", category: "model", type: "select", currentValue: "opus", choices: [
+					{ value: "sonnet", name: "Sonnet" },
+					{ value: "opus", name: "Opus", hint: "Same as orchestrator" },
+				] }]}
+				onChangeConfigOption={vi.fn()}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }}
+			/>,
+		);
+		expect(agentPicker.current?.models.find((model) => model.id === "opus")?.hint).toBe("Same as orchestrator");
+	});
+
+	it("keeps Cloud model and effort choices without a per-turn permission picker", () => {		render(
 			<TurnSettingsBar
 				harness="codex"
 				models={[{ id: "codex-test", displayName: "Codex Test", default: true, efforts: ["low", "high"] }]}
@@ -1027,6 +1130,31 @@ describe("remember project permissions", () => {
 		rerender(<TurnSettingsBar {...props} rememberPermissionsError="Could not save project default" />);
 		expect(screen.getByRole("alert")).toHaveTextContent("Could not save project default");
 		expect(screen.getByRole("button", { name: "Approval policy for the next turn" })).toBeEnabled();
+	});
+
+	it("shows a settings error inside the picker row, so the composer does not grow", async () => {
+		const message = "the agent rejected that model because the account cannot use it";
+		const props = { models: [], settings: {}, onChange: vi.fn() };
+		const { rerender } = render(<TurnSettingsBar {...props} />);
+		const bar = screen.getByRole("group", { name: "Turn settings" });
+		const row = bar.firstElementChild as HTMLElement;
+		expect(bar.children).toHaveLength(1);
+		expect(row).toHaveClass("h-7");
+		expect(row).toContainElement(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+
+		rerender(<TurnSettingsBar {...props} error={message} rememberPermissionsError="Could not save project default" />);
+		const alert = screen.getByRole("alert");
+		expect(row).toContainElement(alert);
+		// The row stays the only child of the bar: nothing is stacked under it.
+		expect(bar.children).toHaveLength(1);
+		expect(alert).toHaveTextContent(message);
+		expect(alert).toHaveTextContent("Could not save project default");
+		// However narrow the row, the warning icon keeps its room.
+		expect(alert).toHaveClass("min-w-3.5");
+		// The line truncates to the free space; keyboard focus opens the whole message.
+		expect(alert).toHaveAttribute("tabindex", "0");
+		act(() => alert.focus());
+		expect(await screen.findByRole("tooltip")).toHaveTextContent(`${message} · Could not save project default`);
 	});
 
 	it("matches the remembered mode against the provider mode instead of stale native settings", async () => {
@@ -1660,6 +1788,73 @@ describe("OpenCode-style execution modes", () => {
 	});
 });
 
+describe("agent picker effort names", () => {
+	const options = (efforts: ChatConfigOption["choices"]): ChatConfigOption[] => [
+		{ id: "model", name: "Model", category: "model", type: "select", currentValue: "opus", choices: [{ value: "opus", name: "Opus 5.5" }] },
+		{ id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "xhigh", choices: efforts },
+	];
+	const efforts = (choices: ChatConfigOption["choices"]) => {
+		agentPicker.current = undefined;
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{}} configOptions={options(choices)}
+			onChangeConfigOption={vi.fn()} agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />);
+		const source = agentPicker.current!;
+		return { rows: source.efforts, shown: source.efforts.find((effort) => effort.value === source.effort)?.label };
+	};
+
+	it("names levels the provider leaves unnamed, as the local chat and New Task do", () => {
+		const { rows, shown } = efforts(["low", "medium", "high", "xhigh", "max"].map((value) => ({ value, name: "" })));
+		expect(rows.map((effort) => effort.label)).toEqual(["Low", "Medium", "High", "Extra high", "Max"]);
+		// The level the next turn runs with is the one the composer shows.
+		expect(shown).toBe("Extra high");
+	});
+
+	it("offers Claude Code's Ultracode as a mode, not an effort level", () => {
+		agentPicker.current = undefined;
+		const onChangeConfigOption = vi.fn();
+		const ultracode = { on: false, onChange: vi.fn() };
+		const choices = ["high", "xhigh", "max"].map((value) => ({ value, name: "" }));
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{}}
+			configOptions={[options(choices)[0], { ...options(choices)[1], currentValue: "high" }]}
+			onChangeConfigOption={onChangeConfigOption} agentSwitch={{ projectId: "p", onPendingChange: vi.fn(), ultracode }} />);
+		const source = agentPicker.current!;
+		expect(source.efforts.map((effort) => effort.value)).toEqual(["high", "xhigh", "max"]);
+		expect(source.ultracode).toBe(false);
+		// It works at any level: turning it on leaves the effort alone, and so does a level its own.
+		act(() => source.onToggleUltracode?.(true));
+		expect(ultracode.onChange).toHaveBeenLastCalledWith(true);
+		expect(onChangeConfigOption).not.toHaveBeenCalled();
+		act(() => source.onPickEffort?.("max"));
+		expect(ultracode.onChange).toHaveBeenCalledTimes(1);
+		expect(onChangeConfigOption).toHaveBeenLastCalledWith("effort", { value: "max" });
+	});
+
+	it("offers Ultracode on a model without Extra high", () => {
+		agentPicker.current = undefined;
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{}} configOptions={options([{ value: "high", name: "High" }])}
+			onChangeConfigOption={vi.fn()} agentSwitch={{ projectId: "p", onPendingChange: vi.fn(), ultracode: { on: false, onChange: vi.fn() } }} />);
+		expect(agentPicker.current!.ultracode).toBe(false);
+	});
+
+	it("offers Ultracode and auto-compact when Orchestrator lists Claude Code's models", () => {
+		agentPicker.current = undefined;
+		const ultracode = { on: true, onChange: vi.fn() };
+		render(<TurnSettingsBar harness="claude-code" settings={{ model: "opus" }} onChange={vi.fn()}
+			models={[{ id: "opus", displayName: "Opus", default: true, efforts: ["high"] }]}
+			agentSwitch={{ projectId: "p", onPendingChange: vi.fn(), ultracode, autoCompact: { onChange: vi.fn() } }} />);
+		const source = agentPicker.current!;
+		expect(source.ultracode).toBe(true);
+		act(() => source.onToggleUltracode?.(false));
+		expect(ultracode.onChange).toHaveBeenLastCalledWith(false);
+		expect(agentPicker.autoCompact?.kind).toBe("window");
+	});
+
+	it("keeps the names a provider gives its levels", () => {
+		const { rows, shown } = efforts([{ value: "default", name: "Default" }, { value: "high", name: "High" }, { value: "xhigh", name: "Xhigh" }]);
+		expect(rows.map((effort) => effort.label)).toEqual(["High", "Xhigh"]);
+		expect(shown).toBe("Xhigh");
+	});
+});
+
 describe("effort default when the provider reports none", () => {
 	const acpEffort = (overrides: Partial<ChatConfigOption> = {}): ChatConfigOption => ({
 		id: "effort",
@@ -1868,5 +2063,27 @@ describe("permissions for the agent picked for the next message", () => {
 		await user.click(screen.getByRole("button", { name: note }));
 		await user.click(screen.getByRole("menuitemradio", { name: /Use agent permissions/ }));
 		expect(onPendingChange).toHaveBeenCalledWith({ harness: "kimi", approvalMode: "default" });
+	});
+});
+
+describe("composer add menu", () => {
+	it("leaves Fast mode to the agent picker and keeps the other switches", async () => {
+		const onChangeConfigOption = vi.fn();
+		render(
+			<OptionMenu open>
+				<OptionMenuTrigger>Add</OptionMenuTrigger>
+				<OptionMenuContent>
+					<ComposerModeItems
+						configOptions={[...OPTIONS, { id: "web", name: "Web search", type: "boolean", currentBoolean: false, choices: [] }]}
+						settings={{ model: "opus", fastMode: true }}
+						onChange={vi.fn()}
+						onChangeConfigOption={onChangeConfigOption}
+					/>
+				</OptionMenuContent>
+			</OptionMenu>,
+		);
+		const rows = screen.getAllByRole("menuitem").map((row) => row.textContent);
+		expect(rows).toEqual(["Plan modeTurn plan mode on", "Web searchTurn web search on"]);
+		expect(screen.queryByText("Fast mode")).not.toBeInTheDocument();
 	});
 });

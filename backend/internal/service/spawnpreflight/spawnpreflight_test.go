@@ -117,7 +117,7 @@ func TestCheckPassesAndEmitsPass(t *testing.T) {
 	if facts.got.Kind != domain.KindOrchestrator || facts.got.ProjectID != "p1" {
 		t.Fatalf("facts input = %+v", facts.got)
 	}
-	if len(sink.events) != 1 || sink.events[0].Name != "ao.session.preflight_checked" {
+	if len(sink.events) != 1 || sink.events[0].Name != "ao.sessions.preflight_checked" {
 		t.Fatalf("events = %+v, want one preflight_checked", sink.events)
 	}
 	payload := sink.events[0].Payload
@@ -275,7 +275,7 @@ func TestResolutionEmitsOnlyClearedKnownBlockers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	if len(sink.events) != 2 || sink.events[1].Name != "ao.session.preflight_resolved" {
+	if len(sink.events) != 2 || sink.events[1].Name != "ao.sessions.preflight_resolved" {
 		t.Fatalf("events = %+v, want checked + one resolved", sink.events)
 	}
 	resolved := sink.events[1].Payload

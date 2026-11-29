@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download, ExternalLink, LogIn } from "lucide-react";
+import { Download, ExternalLink, LogIn, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { useStartAgentAuth } from "../hooks/useAgentAuth";
@@ -18,7 +18,7 @@ import {
 	type SpawnPreflightMethod,
 } from "../lib/spawn-preflight";
 import { cn } from "../lib/utils";
-import { IssueSection, ManualCommand } from "./InstallDependencyDialog";
+import { ManualCommand } from "./InstallDependencyDialog";
 import { closeAuthTerminal, HarnessAuthTerminalPanel, type AuthTerminalWorkflow } from "./settings/harness/HarnessAuthTerminalPanel";
 import {
 	Dialog,
@@ -380,5 +380,20 @@ function CheckSection({
 				</div>
 			) : null}
 		</IssueSection>
+	);
+}
+
+function IssueSection({ label, detail, children }: { label: string; detail?: string; children?: ReactNode }) {
+	return (
+		<div className="flex flex-col gap-1">
+			<div className="flex items-start gap-2">
+				<XCircle className="mt-0.5 size-icon-sm shrink-0 text-destructive" aria-hidden="true" />
+				<div className="min-w-0">
+					<p className="text-control font-medium text-settings-title">{label}</p>
+					{detail ? <p className="text-caption text-settings-muted">{detail}</p> : null}
+				</div>
+			</div>
+			{children ? <div className="pl-[calc(var(--size-icon-sm)+0.625rem)]">{children}</div> : null}
+		</div>
 	);
 }

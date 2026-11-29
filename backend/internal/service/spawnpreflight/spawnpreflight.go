@@ -310,7 +310,7 @@ func (s *Service) emit(ctx context.Context, req Request, report Report) {
 		payload["harness"] = report.Harness
 	}
 	s.d.Telemetry.Emit(context.Background(), ports.TelemetryEvent{
-		Name: "ao.session.preflight_checked", Source: "spawn_preflight", OccurredAt: s.d.Now(),
+		Name: "ao.sessions.preflight_checked", Source: "spawn_preflight", OccurredAt: s.d.Now(),
 		Level: ports.TelemetryLevelInfo, ProjectID: &projectID, RequestID: reqid.FromContext(ctx), Payload: payload,
 	})
 	if req.Resolution == nil || !knownMethods[ResolutionMethod(req.Resolution.Method)] {
@@ -332,7 +332,7 @@ func (s *Service) emit(ctx context.Context, req Request, report Report) {
 			resolved["harness"] = report.Harness
 		}
 		s.d.Telemetry.Emit(context.Background(), ports.TelemetryEvent{
-			Name: "ao.session.preflight_resolved", Source: "spawn_preflight", OccurredAt: s.d.Now(),
+			Name: "ao.sessions.preflight_resolved", Source: "spawn_preflight", OccurredAt: s.d.Now(),
 			Level: ports.TelemetryLevelInfo, ProjectID: &projectID, RequestID: reqid.FromContext(ctx), Payload: resolved,
 		})
 	}

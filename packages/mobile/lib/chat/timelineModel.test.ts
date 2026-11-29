@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, conversationMarkers, countActivityNodes, editableHumanTurns, groupConversationByTurn, sameEditableTurns, latestFirstConversationGroups, partitionTurnItems, readableConversationItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -26,7 +26,7 @@ describe("mobile Chat timeline model", () => {
 		value.controller.state = "hibernated";
 		expect(canRollbackTurn(value, value.turns[0])).toBe(false);
 	});
-	it("keeps the empty state outside the inverted conversation surface", () => {
+	it("keeps the empty state outside the conversation list", () => {
 		const value = snapshot();
 		value.items = [];
 		value.turns = [];
@@ -34,47 +34,24 @@ describe("mobile Chat timeline model", () => {
 			timelineModel as unknown as {
 				conversationTimelineRenderPlan?: (snapshot: ConversationSnapshot) => {
 					kind: "empty" | "list";
-					inverted: boolean;
 					groups: unknown[];
 				};
 			}
 		).conversationTimelineRenderPlan;
 
-		expect(buildPlan?.(value)).toEqual({ kind: "empty", inverted: false, groups: [] });
+		expect(buildPlan?.(value)).toEqual({ kind: "empty", groups: [] });
 	});
 
-	it("puts the latest exchange first in the virtualized render plan", () => {
-		expect(latestFirstConversationGroups(snapshot()).map((group) => group.items.map((item) => item.id))).toEqual([
-			["u2", "a2"],
-			["u1", "a1"],
-		]);
-	});
-
-	it("renders Android exchanges in natural order without an inverted list transform", () => {
-		const plan = timelineModel.conversationTimelineRenderPlan(snapshot(), undefined, "android");
-		expect(plan).toMatchObject({ kind: "list", inverted: false });
+	// Never inverted, on either platform: see conversationTimelineRenderPlan.
+	it("renders exchanges in reading order", () => {
+		const plan = timelineModel.conversationTimelineRenderPlan(snapshot());
+		expect(plan).toMatchObject({ kind: "list" });
 		expect(plan.groups.map((group) => group.key)).toEqual(["turn-t1", "turn-t2"]);
 	});
 
 	it("keeps queued questions with their own answers instead of strict-sequence interleaving", () => {
 		const groups = groupConversationByTurn(snapshot());
 		expect(groups.map((group) => group.items.map((item) => item.id))).toEqual([["u1", "a1"], ["u2", "a2"]]);
-		expect(conversationMarkers(snapshot())).toMatchObject([
-			{ sequence: 1, title: "First task", detail: "First answer" },
-			{ sequence: 2, title: "Queued task", detail: "Queued answer" },
-		]);
-	});
-
-	it("titles a marker with the human's words rather than AO's staged attachment list", () => {
-		const value = snapshot();
-		const [first, second] = value.items;
-		if (first.kind !== "message" || second.kind !== "message") throw new Error("fixture");
-		first.text = "See screenshot\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-a.png";
-		second.text = "Attached files (read these files in the workspace):\n- .ao/attachments/attachment-b.png\n- .ao/attachments/attachment-c.png";
-		expect(conversationMarkers(value)).toMatchObject([
-			{ sequence: 1, title: "See screenshot" },
-			{ sequence: 2, title: "2 attachments" },
-		]);
 	});
 
 	it("keys a loaded turn by durable identity rather than its current page boundary", () => {
@@ -92,6 +69,39 @@ describe("mobile Chat timeline model", () => {
 			activity("usage", 5, "t1"), activity("reasoning", 6, "t1"), activity("plan", 7, "t1"), activity("system", 8, "t1"),
 		);
 		expect(readableConversationItems(value).slice(-1)[0]).toMatchObject({ activityKind: "system" });
+	});
+
+	it("drops model reroute notes, which the model picker already names", () => {
+		const value = snapshot();
+		value.items.push({ ...activity("system", 5, "t1"), id: "rerouted", detail: { event: "model.rerouted", fromModel: "sonnet", toModel: "claude-sonnet-5-5" } });
+		expect(readableConversationItems(value).map((item) => item.id)).not.toContain("rerouted");
+	});
+
+	// Claude keeps one task list across turns and can revise it after a turn ends,
+	// when the revision belongs to no turn. The daemon marks every older copy
+	// superseded, so only the newest shows.
+	it("hides plan rows the daemon marked superseded", () => {
+		const value = snapshot();
+		const row = (sequence: number, superseded: boolean): ConversationActivity => ({
+			...activity("plan", sequence),
+			detail: { event: "plan", spansTurns: true, superseded, steps: [{ text: "Render", status: "completed" }] },
+		});
+		value.items.push(row(5, true), row(6, false));
+		const planRows = groupConversationByTurn(value).flatMap((group) => group.items).filter((item) => item.kind === "activity" && item.activityKind === "plan");
+		expect(planRows.map((item) => item.id)).toEqual(["plan-6"]);
+	});
+
+	// Provider turns AO never correlated each carry their own plan row. Without the
+	// cross-turn flag those are separate plans, not revisions of one.
+	it("keeps each plan row that is not a copy of a cross-turn list", () => {
+		const value = snapshot();
+		const row = (sequence: number, text: string): ConversationActivity => ({
+			...activity("plan", sequence),
+			detail: { event: "plan", steps: [{ text, status: "completed" }] },
+		});
+		value.items.push(row(5, "Read"), row(6, "Write"));
+		const planRows = groupConversationByTurn(value).flatMap((group) => group.items).filter((item) => item.kind === "activity" && item.activityKind === "plan");
+		expect(planRows.map((item) => item.id)).toEqual(["plan-5", "plan-6"]);
 	});
 
 	it("docks queued human messages instead of rendering them as sent timeline turns", () => {
@@ -214,7 +224,7 @@ describe("partitionTurnItems", () => {
 	});
 
 	it("keeps errors and warnings out of the fold, and leaves later steers inside it", () => {
-		const items = [message("u", 1, "user", "go"), activity("ls", 2), activity("steer", 3, { activityKind: "system", detail: { event: "steer" } }), activity("err", 4, { activityKind: "error" }), activity("warn", 5, { activityKind: "system", detail: { event: "model.rerouted" } }), message("done", 6, "assistant", "ok")];
+		const items = [message("u", 1, "user", "go"), activity("ls", 2), activity("steer", 3, { activityKind: "system", detail: { event: "steer" } }), activity("err", 4, { activityKind: "error" }), activity("warn", 5, { activityKind: "system", detail: { event: "auth.reauth_required" } }), message("done", 6, "assistant", "ok")];
 		const part = partitionTurnItems(items, turn("failed"))!;
 		expect(ids(part.work)).toEqual(["ls", "steer"]);
 		expect(ids(part.notices)).toEqual(["err", "warn"]);
@@ -235,27 +245,6 @@ describe("partitionTurnItems", () => {
 	it("leaves queued and unrecorded turns flat", () => {
 		expect(partitionTurnItems([message("u", 1, "user", "go")], turn("queued"))).toBeUndefined();
 		expect(partitionTurnItems([message("u", 1, "user", "go")], undefined)).toBeUndefined();
-	});
-});
-
-describe("streamingCursorMessageId", () => {
-	const message = (id: string, sequence: number, streaming: boolean, role: "user" | "assistant" = "assistant"): ConversationItem => ({ kind: "message", id, turnId: "t", sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text: id, streaming, createdAt: "" });
-	const command = (id: string, sequence: number): ConversationItem => ({ kind: "activity", id, turnId: "t", sequence, revision: 1, activityKind: "command", status: "running", summary: id, createdAt: "" });
-
-	it("puts the cursor only on the newest streaming reply", () => {
-		// ACP providers settle a turn's text blocks only when the turn ends, so
-		// earlier blocks still arrive marked streaming.
-		const items = [message("u", 1, false, "user"), message("a", 2, true), command("ls", 3), message("b", 4, true)];
-		expect(timelineModel.streamingCursorMessageId(items)).toBe("b");
-	});
-
-	it("shows no cursor while work runs after the last reply", () => {
-		expect(timelineModel.streamingCursorMessageId([message("a", 1, true), command("ls", 2)])).toBeUndefined();
-	});
-
-	it("shows no cursor once the reply has settled", () => {
-		expect(timelineModel.streamingCursorMessageId([message("a", 1, false)])).toBeUndefined();
-		expect(timelineModel.streamingCursorMessageId([])).toBeUndefined();
 	});
 });
 
@@ -314,5 +303,197 @@ describe("editable human prompts", () => {
 		value.capabilities = [];
 		value.hasMoreBefore = true;
 		expect(editableHumanTurns(value).editable.size).toBe(0);
+	});
+});
+
+describe("turn plans", () => {
+	const list = (status: "pending" | "in_progress" | "completed") => [
+		{ text: "Read the code", status: "completed" as const },
+		{ text: "Write the fix", status },
+	];
+
+	it("shows a list the agent keeps across turns only on the latest turn that carries it", () => {
+		const value = snapshot();
+		// The daemon marks every older copy superseded, a failed turn's included.
+		value.turns[0].state = "failed";
+		value.turns[0].plan = { spansTurns: true, superseded: true, steps: list("in_progress") };
+		value.turns[1].plan = { spansTurns: true, steps: list("completed") };
+		const groups = groupConversationByTurn(value);
+		expect(groups.find((group) => group.turnId === "t1")?.plan).toBeUndefined();
+		expect(groups.find((group) => group.turnId === "t2")?.plan).toBe(value.turns[1].plan);
+	});
+
+	it("keeps each turn's own plan", () => {
+		const value = snapshot();
+		value.turns[0].plan = { steps: list("in_progress") };
+		value.turns[1].plan = { steps: list("completed") };
+		const groups = groupConversationByTurn(value);
+		expect(groups.map((group) => group.plan)).toEqual([value.turns[0].plan, value.turns[1].plan]);
+	});
+
+	it("shows no panel for a plan without steps", () => {
+		const value = snapshot();
+		value.turns[0].plan = { steps: [] };
+		expect(groupConversationByTurn(value)[0].plan).toBeUndefined();
+	});
+});
+
+describe("settledTurnItems", () => {
+	const limit = "You've hit your 5-hour limit · resets 4:50pm (Asia/Calcutta)";
+	const notice = (id: string, summary: string, status: ConversationActivity["status"] = "running"): ConversationActivity => ({
+		kind: "activity", id, turnId: "t", sequence: 1, revision: 1, activityKind: "system", status, summary, createdAt: "",
+		detail: { event: "provider.failure" },
+	} as ConversationActivity);
+	const command = (status: ConversationActivity["status"]): ConversationActivity => ({
+		kind: "activity", id: "c", turnId: "t", sequence: 2, revision: 1, activityKind: "command", status, summary: "ls", createdAt: "",
+	} as ConversationActivity);
+	const turn = (state: ConversationTurn["state"], errorMessage?: string): ConversationTurn => ({ id: "t", state, requestedAt: "x", errorMessage });
+
+	it("leaves a running turn's rows alone, spinners included", () => {
+		const items = [notice("n1", limit), command("running")];
+		expect(settledTurnItems(items, turn("running"))).toBe(items);
+		expect(settledTurnItems(items, undefined)).toBe(items);
+	});
+
+	// Older daemons store the replayed limit notice again, running, on every agent restart.
+	it("drops a finished turn's notices that restate its error, however many replays added", () => {
+		const items = [notice("n1", limit), notice("n2", limit), notice("n3", limit, "failed")];
+		expect(settledTurnItems(items, turn("failed", limit))).toEqual([]);
+	});
+
+	it("shows one copy of another replayed notice, without a spinner", () => {
+		const weekly = "You've hit your weekly limit · resets 12:30pm (Asia/Calcutta)";
+		const shown = settledTurnItems([notice("n1", weekly), notice("n2", weekly)], turn("completed"));
+		expect(shown.map((item) => [item.id, item.kind === "activity" && item.status])).toEqual([["n1", "completed"]]);
+	});
+
+	it("keeps notices that share a title but say something different", () => {
+		const title = "Reconnecting to Claude";
+		const first = { ...notice("n1", title), detail: { event: "provider.failure", category: "connection", text: "Trying again in 4s." } } as ConversationActivity;
+		const second = { ...notice("n2", title), detail: { event: "provider.failure", category: "connection", text: "The API is overloaded." } } as ConversationActivity;
+		const replay = { ...first, id: "n3" } as ConversationActivity;
+		expect(settledTurnItems([first, second, replay], turn("completed")).map((item) => item.id)).toEqual(["n1", "n2"]);
+	});
+
+	it("settles any leftover running row the way the daemon settles a turn", () => {
+		const status = (state: ConversationTurn["state"]) => (settledTurnItems([command("running")], turn(state))[0] as ConversationActivity).status;
+		expect([status("completed"), status("recovered"), status("interrupted"), status("failed")]).toEqual(["completed", "completed", "cancelled", "failed"]);
+		expect((settledTurnItems([command("failed")], turn("completed"))[0] as ConversationActivity).status).toBe("failed");
+	});
+});
+
+// The daemon writes a compaction's row while it runs, then settles it as done,
+// failed, stopped or "nothing to compact", all under the same event.
+describe("compactionLine", () => {
+	const compaction = (status: ConversationActivity["status"], detail: ConversationActivity["detail"] = {}): ConversationActivity => ({
+		kind: "activity", id: "cc", sequence: 1, revision: 0, activityKind: "system", status, summary: "",
+		detail: { event: "compaction", ...detail }, createdAt: "",
+	});
+
+	it("says a compaction under way is still running", () => {
+		expect(compactionLine(compaction("running", { tokensBefore: 180000, contextWindow: 200000 }))).toBe("Compacting conversation");
+	});
+
+	it("names what a finished compaction freed and how full the context is now", () => {
+		expect(compactionLine(compaction("completed", { tokensBefore: 180000, tokensAfter: 24000, tokensReclaimed: 156000, contextWindow: 200000 })))
+			.toBe("Compacted conversation · −156k · 12% full");
+		expect(compactionLine(compaction("completed"))).toBe("Compacted conversation");
+	});
+
+	it("says why a compaction could not run, or that it was stopped", () => {
+		expect(compactionLine(compaction("failed", { error: "Nothing to compact" }))).toBe("Couldn't compact conversation · Nothing to compact");
+		expect(compactionLine(compaction("cancelled"))).toBe("Couldn't compact conversation · Stopped");
+		expect(compactionLine(compaction("failed"))).toBe("Couldn't compact conversation");
+	});
+});
+
+describe("steers split a turn", () => {
+	const at = (second: number) => `2026-08-05T00:00:${String(second).padStart(2, "0")}Z`;
+	const user = (id: string, sequence: number, text: string): ConversationItem => ({ kind: "message", id, turnId: "t", sequence, revision: 1, role: "user", origin: "human", text, streaming: false, createdAt: at(sequence) });
+	const reply = (id: string, sequence: number, text: string): ConversationItem => ({ kind: "message", id, turnId: "t", sequence, revision: 1, role: "assistant", origin: "provider", text, streaming: false, createdAt: at(sequence) });
+	const command = (id: string, sequence: number): ConversationItem => ({ kind: "activity", id, turnId: "t", sequence, revision: 1, activityKind: "command", status: "completed", summary: id, createdAt: at(sequence) } as ConversationActivity);
+	const steer = (id: string, sequence: number, detail: Record<string, unknown> = {}): ConversationItem => ({ kind: "activity", id, turnId: "t", sequence, revision: 1, activityKind: "system", status: "completed", summary: id, createdAt: at(sequence), detail: { event: "steer", text: id, ...detail } } as ConversationActivity);
+	const chat = (state: ConversationTurn["state"], items: ConversationItem[]): ConversationSnapshot => ({
+		...snapshot(),
+		turns: [{ id: "t", state, providerTurnId: "p", requestedAt: at(0), startedAt: at(1), ...(state === "running" ? {} : { completedAt: at(50) }), plan: { steps: [{ text: "Fix", status: "completed" }] } }],
+		items,
+	});
+	const ids = (group: { items: ConversationItem[] }) => group.items.map((item) => item.id);
+
+	// The early copy of a steer just sent has its own id; keyed by the send's key,
+	// its part keeps its row when the real steer replaces it.
+	it("keys a steer's part by the send's key when it has one", () => {
+		const early = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("optimistic:5", 5.5, { clientMessageId: "mobile-k" })]));
+		const real = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 6, { clientMessageId: "mobile-k" })]));
+		expect(early.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:mobile-k"]);
+		expect(real.map((group) => group.key)).toEqual(early.map((group) => group.key));
+	});
+
+	it("starts a new segment at each steer the person typed, so it never folds into Worked for", () => {
+		const value = chat("completed", [user("u", 1, "go"), command("ls", 2), reply("r1", 3, "Looking"), steer("s1", 10), command("cat", 11), steer("s2", 20), reply("r2", 21, "Done")]);
+		const groups = groupConversationByTurn(value);
+		expect(groups.map(ids)).toEqual([["u", "ls", "r1"], ["s1", "cat"], ["s2", "r2"]]);
+		expect(groups.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:s1", "turn-t:steer:s2"]);
+		expect(groups.every((group) => group.turnId === "t")).toBe(true);
+		// Each earlier segment settles as worked up to the steer; the last keeps the turn's own outcome.
+		expect(groups.map((group) => [group.turn?.state, group.turn?.startedAt, group.turn?.completedAt])).toEqual([
+			["completed", at(1), at(10)],
+			["completed", at(10), at(20)],
+			["completed", at(20), at(50)],
+		]);
+		expect(groups.map((group) => group.continuesTurn ?? false)).toEqual([false, true, true]);
+		expect(groups.map((group) => group.endsTurn)).toEqual([false, false, true]);
+		// The plan, diff and actions belong to the real turn, drawn under its last segment.
+		expect(groups.map((group) => Boolean(group.plan))).toEqual([false, false, true]);
+		expect(partitionTurnItems(groups[1].items, groups[1].turn)!.prompt.map((item) => item.id)).toEqual(["s1"]);
+	});
+
+	it("settles the work before a steer while the turn keeps running after it", () => {
+		const groups = groupConversationByTurn(chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 10), command("cat", 11)]));
+		expect(groups.map((group) => group.turn?.state)).toEqual(["completed", "running"]);
+		expect(groups[1].turn?.startedAt).toBe(at(10));
+	});
+
+	it("keeps a steer another session sent inside the work", () => {
+		const groups = groupConversationByTurn(chat("completed", [user("u", 1, "go"), steer("s1", 10, { senderSessionId: "worker-1" }), reply("r", 11, "ok")]));
+		expect(groups.map(ids)).toEqual([["u", "s1", "r"]]);
+		expect(groups[0].endsTurn).toBe(true);
+	});
+
+	it("keeps each part's turn view while its turn is unchanged, so a settled part keeps its memo", () => {
+		const value = chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 10), command("cat", 11)]);
+		const first = groupConversationByTurn(value);
+		const streamed = { ...value, items: [...value.items, reply("r", 12, "Work")] };
+		const second = groupConversationByTurn(streamed);
+		expect(second.map((group) => group.turn)).toEqual(first.map((group) => group.turn));
+		expect(second[0].turn).toBe(first[0].turn);
+		expect(second[1].turn).toBe(first[1].turn);
+		// A new turn record from the daemon gives new views.
+		const settled = groupConversationByTurn({ ...streamed, turns: [{ ...streamed.turns[0], state: "completed", completedAt: at(50) }] });
+		expect(settled[1].turn).not.toBe(first[1].turn);
+		expect(settled[1].turn?.state).toBe("completed");
+	});
+
+	it("keys a page that opens on a steer by that steer, so loading the prompt above keeps each part's key", () => {
+		const page = chat("completed", [steer("s1", 10), command("cat", 11), reply("r2", 12, "Done")]);
+		const partial = groupConversationByTurn(page);
+		expect(partial.map((group) => group.key)).toEqual(["turn-t:steer:s1"]);
+		expect(partial[0]).toMatchObject({ continuesTurn: true, endsTurn: true });
+		expect(partial[0].turn?.startedAt).toBe(at(10));
+		const full = groupConversationByTurn({ ...page, items: [user("u", 1, "go"), command("ls", 2), ...page.items] });
+		expect(full.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:s1"]);
+	});
+
+	it("gives every part the real turn for its rows, so a command still running is not drawn finished", () => {
+		const value = chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 10)]);
+		const groups = groupConversationByTurn(value);
+		expect(groups[0].turn?.state).toBe("completed");
+		expect(groups.map((group) => group.sourceTurn)).toEqual([value.turns[0], value.turns[0]]);
+	});
+
+	it("leaves a queued turn whole", () => {
+		const value = chat("queued", [user("u", 1, "go"), steer("s1", 10)]);
+		const groups = groupConversationByTurn(value, value.items);
+		expect(groups.map(ids)).toEqual([["u", "s1"]]);
 	});
 });
