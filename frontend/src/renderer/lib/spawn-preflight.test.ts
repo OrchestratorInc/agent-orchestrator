@@ -43,7 +43,7 @@ describe("ensureSpawnPreflight", () => {
 	it("resolves at once with the resolved harness when every check passes", async () => {
 		respond(ready);
 		await expect(ensureSpawnPreflight({ projectId: "p1", kind: "orchestrator" })).resolves.toEqual({ harness: "claude-code" });
-		expect(post).toHaveBeenCalledWith("/api/v1/sessions/preflight", { body: { projectId: "p1", kind: "orchestrator" } });
+		expect(post).toHaveBeenCalledWith("/api/v1/sessions/preflight", { body: { projectId: "p1", kind: "orchestrator" }, signal: expect.any(AbortSignal) });
 		expect(useSpawnPreflightStore.getState().pending).toBeNull();
 	});
 
@@ -58,6 +58,11 @@ describe("ensureSpawnPreflight", () => {
 		post.mockResolvedValueOnce({ data: undefined, error: { code: "NOT_IMPLEMENTED" }, response: new Response() } as never);
 		await expect(ensureSpawnPreflight({ projectId: "p1", kind: "worker" })).resolves.toEqual({ harness: undefined });
 		respond({ ready: false });
+		await expect(ensureSpawnPreflight({ projectId: "p1", kind: "worker" })).resolves.toEqual({ harness: undefined });
+		// A missing ready flag, or a check this app cannot render, never blocks.
+		respond({ checks: [] });
+		await expect(ensureSpawnPreflight({ projectId: "p1", kind: "worker" })).resolves.toEqual({ harness: undefined });
+		respond({ ...blocked, checks: [{ code: "future_check", blocking: true }] });
 		await expect(ensureSpawnPreflight({ projectId: "p1", kind: "worker" })).resolves.toEqual({ harness: undefined });
 		expect(useSpawnPreflightStore.getState().pending).toBeNull();
 	});
@@ -139,6 +144,8 @@ describe("checkSpawnPreflight", () => {
 				mode: "tui",
 				resolution: { blockers: ["agent_not_installed"], method: "install" },
 			},
+			// A stalled daemon must not hold the start: the request has a deadline.
+			signal: expect.any(AbortSignal),
 		});
 	});
 });

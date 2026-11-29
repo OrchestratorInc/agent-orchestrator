@@ -87,6 +87,27 @@ export const useSpawnPreflightStore = create<SpawnPreflightState>((set, get) => 
 	},
 }));
 
+// The daemon bounds its own branch probe at 15s; past this the check is
+// treated as unavailable rather than holding the start forever.
+const PREFLIGHT_REQUEST_TIMEOUT_MS = 30_000;
+
+const KNOWN_CHECK_CODES: Record<SpawnPreflightBlocker, true> = {
+	agent_not_installed: true,
+	agent_unauthorized: true,
+	runtime_prerequisite_missing: true,
+	default_branch_unresolved: true,
+	agent_required: true,
+};
+
+/** A report the dialog can render: a newer daemon's unknown check, or a
+ *  missing field, must not block a start or break the dialog. */
+function isRenderableReport(report: unknown): report is SpawnPreflightReport {
+	if (!report || typeof report !== "object") return false;
+	const { ready, canProceed, checks } = report as Partial<SpawnPreflightReport>;
+	return typeof ready === "boolean" && typeof canProceed === "boolean" && Array.isArray(checks) &&
+		checks.every((check) => Boolean(check) && Object.hasOwn(KNOWN_CHECK_CODES, check.code));
+}
+
 export async function checkSpawnPreflight(
 	input: SpawnPreflightInput,
 	resolution?: { blockers: SpawnPreflightBlocker[]; method: SpawnPreflightMethod },
@@ -99,8 +120,10 @@ export async function checkSpawnPreflight(
 			...(input.mode ? { mode: input.mode } : {}),
 			...(resolution ? { resolution } : {}),
 		},
+		signal: AbortSignal.timeout(PREFLIGHT_REQUEST_TIMEOUT_MS),
 	});
 	if (error || !data) throw new Error(apiErrorMessage(error, "Could not check spawn prerequisites"));
+	if (!isRenderableReport(data)) throw new Error("Spawn pre-flight returned an unreadable report");
 	return data;
 }
 
@@ -124,7 +147,6 @@ export async function ensureSpawnPreflight(input: SpawnPreflightInput): Promise<
 		console.warn("Spawn pre-flight unavailable; spawning unchecked", error);
 		return { harness: input.harness };
 	}
-	if (!Array.isArray(report.checks)) return { harness: input.harness };
 	if (report.ready) return { harness: input.harness ?? report.harness };
 	if (launch < openedLaunch && useSpawnPreflightStore.getState().pending) throw new SpawnPreflightCancelledError();
 	openedLaunch = launch;

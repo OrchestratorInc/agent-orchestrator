@@ -299,6 +299,27 @@ describe("SpawnPreflightDialog", () => {
 		expect(mocks.closeTerminal).toHaveBeenCalledWith("shell-2");
 	});
 
+	it("keeps a login terminal it could not close, shows why, and does not re-check", async () => {
+		const user = userEvent.setup();
+		mocks.startAuth.mockResolvedValue({
+			action: "login",
+			terminal: { handleId: "shell-3", title: "Sign in to Codex", workingDir: "/tmp", createdAt: "2026-10-28T00:00:00Z" },
+		});
+		mocks.closeTerminal.mockRejectedValueOnce(new Error("terminal busy"));
+		openDialog({
+			ready: false, canProceed: false, kind: "orchestrator", harness: "codex",
+			checks: [{ code: "agent_unauthorized", blocking: true, canStartLogin: true }],
+		});
+		await user.click(screen.getByRole("button", { name: "Sign in" }));
+		await user.click(screen.getByRole("button", { name: "Exit login" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("terminal busy");
+		expect(screen.getByText("Sign in to Codex")).toBeInTheDocument();
+		expect(mocks.check).not.toHaveBeenCalled();
+		// Leaving the dialog still reaches the kept handle.
+		await user.keyboard("{Escape}");
+		expect(mocks.closeTerminal).toHaveBeenCalledTimes(2);
+	});
+
 	describe("a late result from a replaced launch", () => {
 		const blockedA: SpawnPreflightReport = {
 			ready: false, canProceed: false, kind: "orchestrator", harness: "codex",

@@ -160,16 +160,27 @@ function SpawnPreflightBody({ pending }: { pending: PendingSpawnPreflight }) {
 		}
 	};
 
+	// The handle is dropped only once the terminal really closed: a failed close
+	// keeps it, so closing again or leaving the dialog can still reach it.
+	const closeSignInTerminal = async (workflow: AuthTerminalWorkflow): Promise<boolean> => {
+		try {
+			await closeAuthTerminal(workflow.terminal.handleId);
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : t("spawnPreflight.signInFailed"));
+			return false;
+		}
+		setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? null : current);
+		return true;
+	};
+
 	const closeSignIn = async (workflow: AuthTerminalWorkflow) => {
-		setAuthWorkflow(null);
-		await closeAuthTerminal(workflow.terminal.handleId).catch(() => undefined);
+		setError(null);
+		await closeSignInTerminal(workflow);
 	};
 
 	const finishSignIn = async (workflow: AuthTerminalWorkflow) => {
 		setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "verifying" } : current);
-		await closeAuthTerminal(workflow.terminal.handleId).catch(() => undefined);
-		setAuthWorkflow(null);
-		if (isCurrent()) await recheck("login");
+		if ((await closeSignInTerminal(workflow)) && isCurrent()) await recheck("login");
 	};
 
 	const useAgent = () => {
@@ -223,7 +234,7 @@ function SpawnPreflightBody({ pending }: { pending: PendingSpawnPreflight }) {
 								<HarnessAuthTerminalPanel
 									workflow={authWorkflow}
 									onClose={() => void closeSignIn(authWorkflow)}
-									onRetry={() => void closeSignIn(authWorkflow).then(signIn)}
+									onRetry={() => void closeSignInTerminal(authWorkflow).then((closed) => (closed ? signIn() : undefined))}
 									onTerminalState={(state) => {
 										if (state === "exited" && authWorkflowRef.current?.phase === "running") void finishSignIn(authWorkflowRef.current);
 									}}
@@ -243,7 +254,7 @@ function SpawnPreflightBody({ pending }: { pending: PendingSpawnPreflight }) {
 									spellCheck={false}
 									className="font-mono"
 									onChange={(event) => setBranch(event.target.value)}
-									onKeyDown={(event) => event.key === "Enter" && saveBranch()}
+									onKeyDown={(event) => event.key === "Enter" && !busy && saveBranch()}
 								/>
 								<button type="button" className="settings-footer-button shrink-0" disabled={busy || !branch.trim()} onClick={saveBranch}>
 									{t("spawnPreflight.saveBranch")}
