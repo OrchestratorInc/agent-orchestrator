@@ -676,6 +676,68 @@ describe("Executor", () => {
 		expect(mouse.some((params) => params.type === "mouseReleased" && params.x === -1 && params.y === -1)).toBe(true);
 	});
 
+	describe("approved click release", () => {
+		// jsdom has no layout: the test says what is under the pointer.
+		let under: Element[] = [];
+		beforeEach(() => {
+			under = [];
+			Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => under });
+		});
+		afterEach(() => {
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+		});
+		// Chrome delivers the trusted press and release to whatever is under
+		// the pointer, then the click.
+		const deliver = (target: Element, type: string, params: Record<string, unknown>) =>
+			target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+
+		it("holds back an approved click when the page swaps the button in place", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			let clicks = 0;
+			const buy = document.getElementById("buy")!;
+			under = [buy, document.body];
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+				if (params.type !== "mouseReleased") return;
+				// Same document, no navigation: another button takes the approved
+				// one's place just before the release lands.
+				const replacement = document.createElement("button");
+				replacement.textContent = "Buy now";
+				replacement.addEventListener("click", () => clicks++);
+				buy.replaceWith(replacement);
+				under = [replacement, document.body];
+				deliver(replacement, "mouseup", params);
+				deliver(replacement, "click", params);
+			};
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+			expect(clicks).toBe(0);
+		});
+
+		it("completes an approved click on an unchanged button", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			let clicks = 0;
+			const buy = document.getElementById("buy")!;
+			buy.addEventListener("click", () => clicks++);
+			under = [buy, document.body];
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+				if (params.type !== "mouseReleased") return;
+				deliver(buy, "mouseup", params);
+				deliver(buy, "click", params);
+			};
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).resolves.toMatchObject({ clicked: true });
+			expect(clicks).toBe(1);
+		});
+	});
+
 	it("refuses an approved action once the page, tab, or element is not the one approved", async () => {
 		const { fake, run, approve } = setup();
 		await approve("s1", false);

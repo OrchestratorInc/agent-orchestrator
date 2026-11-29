@@ -716,6 +716,45 @@ export class Executor {
 		};
 	}
 
+	/**
+	 * The page can replace an approved target in place after any check. Once
+	 * the debugger is the gesture's, a page-side guard is armed on the approved
+	 * element: it holds back a release (and with presses, a press) that lands
+	 * anywhere else, and the gesture then fails.
+	 */
+	private async guardedRelease<T>(
+		ctx: Context,
+		page: ActiveTab,
+		approvalBinding: unknown,
+		ref: string,
+		presses: boolean,
+		binding: InputBinding | undefined,
+		gesture: (binding: InputBinding | undefined) => Promise<T>,
+	): Promise<T> {
+		if (!binding) return gesture(undefined);
+		let result: T;
+		let mismatch = false;
+		try {
+			result = await gesture({
+				...binding,
+				verify: async () => {
+					await binding.verify();
+					await this.content(page, ctx, { op: "arm-release", expectDocument: (approvalBinding as Record<string, unknown>).document, ref, presses });
+				},
+			});
+		} finally {
+			// A page that is gone was most likely navigated by the release itself.
+			mismatch = ((await this.content(page, ctx, { op: "disarm-release" }).catch(() => ({ mismatch: false }))) as { mismatch?: boolean }).mismatch === true;
+		}
+		if (mismatch) {
+			throw new BridgeError(
+				"BROWSER_TARGET_CHANGED",
+				"The element the user approved changed while the action was being sent, so the page held it back. Take a new snapshot and try again.",
+			);
+		}
+		return result;
+	}
+
 	private async elementAction(ctx: Context, action: string, ref: string, args: Record<string, unknown>): Promise<unknown> {
 		return this.withPage(ctx, async (page) => {
 			const clicking = action === "click" || action === "dblclick";
@@ -729,12 +768,15 @@ export class Executor {
 				case "click":
 				case "dblclick":
 					if (trusted) {
-						const input = await this.deps.trusted.click(page.tabId, await this.point(ctx, page, ref), {
-							clicks: action === "dblclick" ? 2 : 1,
-							human: args.human === true,
-							signal: ctx.signal,
-							binding,
-						});
+						const point = await this.point(ctx, page, ref);
+						const input = await this.guardedRelease(ctx, page, args.approvalBinding, ref, true, binding, (guarded) =>
+							this.deps.trusted.click(page.tabId, point, {
+								clicks: action === "dblclick" ? 2 : 1,
+								human: args.human === true,
+								signal: ctx.signal,
+								binding: guarded,
+							}),
+						);
 						value = { clicked: true, ...input };
 					} else {
 						value = await this.content(page, ctx, { op: "click", ref, clicks: action === "dblclick" ? 2 : 1 });
