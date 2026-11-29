@@ -36,6 +36,8 @@ type fakeProvider struct {
 	events []string
 	// listHook, when set, runs at the start of each List.
 	listHook func()
+	// inUse marks devices (by ID) a tool outside AO is working on.
+	inUse map[string]bool
 	// gateDevice, when set, limits bootGate and bootEntered to that device.
 	gateDevice string
 	// bootID, when set, renames a booted device (an emulator back under a new
@@ -86,6 +88,12 @@ func (f *fakeProvider) SetAgentAsleep(session string, asleep bool) error {
 	}
 	f.asleep[session] = asleep
 	return nil
+}
+
+func (f *fakeProvider) DeviceInUse(_ context.Context, d ports.DeviceInfo) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inUse[d.ID]
 }
 
 func (f *fakeProvider) NoteBooted(d ports.DeviceInfo) {

@@ -32,8 +32,11 @@ const (
 const defaultIdleSuspendAfter = 15 * time.Minute
 
 // evictIdleAfter is how long another session's device must have gone unused
-// before an open may shut it down early to make room.
-const evictIdleAfter = 2 * time.Minute
+// before an open may shut it down early to make room. Long enough that a
+// session working on its device with its own tools between AO calls (a build,
+// a test run) is not cut off; a tool still running against it is checked for
+// before the shutdown too (usedOutside).
+const evictIdleAfter = 10 * time.Minute
 
 // MemoryPressure is how hard the machine is pressed for memory, as its OS
 // reports it. Half the machine's memory is the budget at most; under pressure
@@ -156,7 +159,8 @@ func (s *Service) usageLocked(listed []ports.DeviceInfo) (int64, []runningDevice
 type roomPlan struct {
 	// previous is the session's own last device, which this open replaces,
 	// when the budget needs its memory: put to sleep before the new device
-	// boots, so the two never run together, and woken again if the open fails.
+	// boots, so the two never run together. If the open fails, the session
+	// keeps that lease asleep, and its next use wakes it.
 	previous *Lease
 	parked   []parkedDevice
 	// suspend holds other sessions' idle leases, marked suspended already.
@@ -261,9 +265,11 @@ func (s *Service) planRoomLocked(id domain.SessionID, device ports.DeviceInfo, r
 }
 
 // criticalMemoryError refuses a new device while the machine is critically
-// low on memory.
+// low on memory. A spike usually passes by itself, so it is a wait
+// (codeNoRoom), like a full budget: views and the agent's command start the
+// device once the pressure eases.
 func criticalMemoryError(platform ports.DevicePlatform) error {
-	return apierr.Conflict("NO_DEVICE_AVAILABLE", "This machine is critically low on memory, so AO is not starting another device. Close other apps, or release a device, and try again.", map[string]any{"platform": string(platform), "memoryPressure": "critical"})
+	return apierr.Conflict(codeNoRoom, "This machine is critically low on memory, so AO is not starting another device until it eases. Closing other apps, or releasing a device, helps.", map[string]any{"platform": string(platform), "memoryPressure": "critical"})
 }
 
 // checkPressureBeforeBoot refuses to start a stopped device once the machine
@@ -275,9 +281,9 @@ func (s *Service) checkPressureBeforeBoot(device ports.DeviceInfo) error {
 		return nil
 	}
 	s.mu.Lock()
-	pressure := s.cfg.MemoryPressure()
+	readPressure := s.cfg.MemoryPressure // swapped under s.mu in tests
 	s.mu.Unlock()
-	if pressure == PressureCritical {
+	if readPressure() == PressureCritical {
 		return criticalMemoryError(device.Platform)
 	}
 	return nil
@@ -373,19 +379,29 @@ func (s *Service) makeRoom(ctx context.Context, plan roomPlan, device ports.Devi
 		key := deviceKey(p.device)
 		listed, found := s.listedDevice(ctx, p.device)
 		var err error
-		rebooted := false
+		rebooted, inUse := false, false
 		if !found || listed.Booted {
-			if rebooted = found && s.restartedOutside(key, listed); !rebooted {
-				target := p.device
-				if found {
-					target = listed
-				}
+			target := p.device
+			if found {
+				target = listed
+			}
+			switch {
+			case found && s.restartedOutside(key, listed):
+				rebooted = true
+			case s.usedOutside(ctx, target):
+				inUse = true
+			default:
 				err = s.cfg.Provider.Shutdown(ctx, target)
 			}
 		}
 		s.mu.Lock()
 		s.dropReleaseLocked(key)
-		if rebooted || err == nil {
+		if inUse {
+			if cur, still := s.parked[key]; still {
+				cur.at = s.cfg.Now() // its idle time starts over
+				s.parked[key] = cur
+			}
+		} else if rebooted || err == nil {
 			// Off now, or started again outside AO since it was parked (its
 			// user's): either way nothing of AO's is left to power off.
 			delete(s.parked, key)
@@ -398,6 +414,9 @@ func (s *Service) makeRoom(ctx context.Context, plan roomPlan, device ports.Devi
 		case rebooted:
 			short++
 			s.log.Info("leave a device restarted outside AO running", "device", p.device.ID)
+		case inUse:
+			short++
+			s.log.Info("keep a device a tool outside AO is using", "device", p.device.ID)
 		case err != nil:
 			short++
 			s.log.Warn("power off a parked device to make room", "device", p.device.ID, "err", err)
@@ -414,6 +433,13 @@ func (s *Service) makeRoom(ctx context.Context, plan roomPlan, device ports.Devi
 		return apierr.Conflict(codeNoRoom, "AO could not free enough memory for "+device.Name+" just now: a device it meant to shut down is still running. It starts once there is room.", map[string]any{"platform": string(device.Platform)})
 	}
 	return nil
+}
+
+// usedOutside reports whether a tool outside AO (a build, a test run, a log
+// stream) is working on the device now, when the provider can tell.
+func (s *Service) usedOutside(ctx context.Context, device ports.DeviceInfo) bool {
+	checker, ok := s.cfg.Provider.(ports.DeviceUseChecker)
+	return ok && checker.DeviceInUse(ctx, device)
 }
 
 // restartedOutside reports whether the listed device runs on another boot
@@ -520,13 +546,20 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 	key := deviceKey(l.Device)
 	listed, found := s.listedDevice(ctx, l.Device)
 	var err error
-	rebooted := false
+	rebooted, inUse := false, false
 	if !found || listed.Booted {
-		if rebooted = found && s.restartedOutside(key, listed); !rebooted {
-			target := l.Device
-			if found {
-				target = listed
-			}
+		target := l.Device
+		if found {
+			target = listed
+		}
+		switch {
+		case found && s.restartedOutside(key, listed):
+			rebooted = true
+		case s.usedOutside(ctx, target):
+			// The agent builds and runs with its own tools too (xcodebuild,
+			// simctl, adb against the device id), which do not mark it used.
+			inUse = true
+		default:
 			err = s.cfg.Provider.Shutdown(ctx, target)
 		}
 	}
@@ -539,7 +572,7 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 	cur, held := s.leases[id]
 	held = held && deviceKey(cur.Device) == key
 	switch {
-	case (err != nil || rebooted) && held && cur.Suspended:
+	case (err != nil || rebooted || inUse) && held && cur.Suspended:
 		// Still running: awake again. The marker is this lease's, cleared
 		// under the same lock that checked it still holds.
 		cur.Suspended = false
@@ -547,6 +580,9 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 		_ = s.setAgentAsleep(id, false)
 		if rebooted {
 			s.disownLocked(key)
+		}
+		if inUse {
+			s.touchLocked(id) // in use: its idle time starts over
 		}
 		s.saveLocked()
 	case rebooted:
@@ -569,6 +605,9 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 	case rebooted:
 		s.log.Info("leave a device restarted outside AO running", "session", id, "device", l.Device.ID)
 		return false
+	case inUse:
+		s.log.Info("keep a device a tool outside AO is using awake", "session", id, "device", l.Device.ID)
+		return false
 	case err != nil:
 		s.log.Warn("put an unused device to sleep", "session", id, "device", l.Device.ID, "err", err)
 		return false
@@ -589,9 +628,6 @@ func (s *Service) setAgentAsleep(id domain.SessionID, asleep bool) error {
 	return nil
 }
 
-// suspendIdle shuts down the leased devices nobody used for the idle timeout
-// (shorter under memory pressure).
-// Only devices this service booted: one the user started is theirs to stop.
 // idleLeaseLocked reports whether session id's lease is one to put to sleep:
 // on a device AO booted, awake, unwatched, not busy, and unused for after.
 // Callers hold s.mu.
@@ -615,6 +651,9 @@ func (s *Service) anyIdleLocked(after time.Duration) bool {
 	return false
 }
 
+// suspendIdle shuts down the leased devices nobody used for the idle timeout
+// (shorter under memory pressure). Only devices this service booted: one the
+// user started is theirs to stop.
 func (s *Service) suspendIdle(ctx context.Context) {
 	after := s.idleAfter(s.cfg.MemoryPressure())
 	s.mu.Lock()
