@@ -16,6 +16,7 @@ import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { errorIdOf, type ErrorId } from "../../../../packages/shared/telemetry/error-id";
+import { ErrorIdNote } from "./ErrorIdNote";
 import { clientForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -268,6 +269,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [autoCompactWindow, setAutoCompactWindow] = useState<TurnSettings["autoCompactWindow"]>();
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
+	// The daemon's error ID for the refusal `error` describes. Read only while
+	// `error` is set, so it needs no clearing of its own.
+	const [errorId, setErrorId] = useState<ErrorId | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
 	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
@@ -1422,6 +1426,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					} else message = t("newTask.branchInUseElsewhere", { defaultValue: "That branch is open elsewhere. Choose another project or try again later." });
 				}
 			}
+			setErrorId(err instanceof TaskCreateError ? err.errorId : undefined);
 			setError(message);
 			throw err instanceof TaskCreateError
 				? new TaskCreateError(message, err.code, err.details, err.status, err.errorId)
@@ -1587,6 +1592,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		isSubmitting,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
 		error,
+		errorId: error ? errorId : undefined,
 		status,
 		errorAction: errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
@@ -1793,6 +1799,7 @@ export function TaskComposer({
 			submission={{
 				showFallbackAction: task.fallbackAction !== undefined,
 				error: task.error ?? task.remoteLoadError ?? undefined,
+				errorNote: task.error ? <ErrorIdNote errorId={task.errorId} className="mt-1" /> : undefined,
 				status: task.status,
 				errorAction: task.error ? task.errorAction : task.remoteLoadErrorAction,
 				isSubmitting: task.isSubmitting,

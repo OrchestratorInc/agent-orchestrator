@@ -1106,6 +1106,41 @@ describe("send keys", () => {
 		expect(onSend.mock.calls[0]?.[4]).toEqual(excerpts.map(upgradeExcerpt));
 	});
 
+	// A refused start from the new chat page comes back as a rejected send. The
+	// daemon's error ID, on the refusal's cause, is shown under the reason.
+	it("shows the daemon's error ID under a refused start, and only there", async () => {
+		const refusal = (code: string, errorId?: string) => Object.assign(
+			new Error("could not create the worktree", { cause: Object.assign(new Error("could not create the worktree"), { name: "TaskCreateError", errorId }) }),
+			{ code },
+		);
+		const onSend = vi.fn()
+			.mockRejectedValueOnce(refusal("TASK_CREATE_FAILED", "1418000121"))
+			.mockRejectedValueOnce(refusal("TASK_CREATE_FAILED"))
+			.mockRejectedValueOnce(refusal("CHAT_CONTROLLER_NOT_READY", "1418000121"));
+		render(<ChatComposer draftSessionId="composer-refused-start-error-id" onSend={onSend} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInComposer(field, "fix the build");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("could not create the worktree"));
+		expect(screen.getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
+		expect(screen.getByRole("button", { name: "Copy error ID" })).toBeInTheDocument();
+
+		// The same refusal from a daemon that sent no ID shows nothing extra.
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.queryByTestId("error-id")).not.toBeInTheDocument());
+		expect(screen.getByRole("alert")).toHaveTextContent("could not create the worktree");
+
+		// A refused message that is not a start shows no ID, even if one is there.
+		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
+		await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
+	});
+
 	it.each<[string, string, string?]>([
 		["CHAT_CONTROLLER_NOT_READY", "Request was rejected"],
 		["validation_error", "Request was rejected"],

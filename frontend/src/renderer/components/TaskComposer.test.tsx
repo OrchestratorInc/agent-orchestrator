@@ -1,8 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "./ui/tooltip";
 
 const h = vi.hoisted(() => ({
 	realPermissionDiscovery: false,
@@ -1936,6 +1937,31 @@ describe("TaskComposer", () => {
 		fireEvent.click(screen.getByText("Start task"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("no session");
 		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { scope: "standalone" });
+	});
+
+	// The New Task form shows a refused start in its alert. The daemon's error ID
+	// goes under the reason, and nothing extra appears when there is none.
+	it("shows the daemon's error ID under a refused start", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.post.mockResolvedValue({ error: { code: "WORKSPACE_CREATE_FAILED", message: "could not create the worktree", errorId: "1418000121" } });
+		render(<TooltipProvider><Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap></TooltipProvider>);
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
+		fireEvent.change(task(), { target: { value: "Say hello" } });
+		fireEvent.click(screen.getByText("Start task"));
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("could not create the worktree");
+		expect(within(alert).getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
+	});
+
+	it("shows no error ID when the refusal has none", async () => {
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.post.mockResolvedValue({ error: { code: "WORKSPACE_CREATE_FAILED", message: "could not create the worktree" } });
+		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
+		fireEvent.change(task(), { target: { value: "Say hello" } });
+		fireEvent.click(screen.getByText("Start task"));
+		expect(await screen.findByRole("alert")).toHaveTextContent("could not create the worktree");
+		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
 	});
 
 	it("reports dirty then clears it on unmount", () => {
