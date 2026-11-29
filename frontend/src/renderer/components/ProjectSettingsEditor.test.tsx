@@ -245,8 +245,8 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 });
 
 describe("orchestrator defaults refreshed from Chat", () => {
-	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>, onSaveState?: (state: { phase: string; dirty?: boolean }) => void) {
-		return <QueryClientProvider client={new QueryClient()}><TooltipProvider>
+	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>, onSaveState?: (state: { phase: string; dirty?: boolean }) => void, queryClient = new QueryClient()) {
+		return <QueryClientProvider client={queryClient}><TooltipProvider>
 			<ProjectSettingsEditor initialValues={values} refreshOrchestratorDefaults section="agents"
 				capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: true }}
 				details={[]} modelScope={() => ""} save={save} onSaveState={onSaveState}
@@ -276,6 +276,24 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "chat-model" }, save, onSaveState));
 		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("pi");
 		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: false })));
+		expect(save).toHaveBeenCalledTimes(1);
+	});
+
+
+	it.each(["worker", "orchestrator"] as const)("keeps a newer Chat refresh when an older %s save completes", async (role) => {
+		let finish!: (result: {}) => void;
+		const save = vi.fn().mockReturnValue(new Promise<{}>((resolve) => { finish = resolve; }));
+		const onSaveState = vi.fn();
+		const queryClient = new QueryClient();
+		const view = render(refreshedEditor(initialValues, save, onSaveState, queryClient));
+		fireEvent.change(screen.getByLabelText(`${role} choice`), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "newer-chat-model" }, save, onSaveState, queryClient));
+		await act(async () => finish({}));
+		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false })));
+		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("pi");
+		expect(screen.getByLabelText("worker choice")).toHaveValue(role === "worker" ? "goose" : "codex");
 		expect(save).toHaveBeenCalledTimes(1);
 	});
 
