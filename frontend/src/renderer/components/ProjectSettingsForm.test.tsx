@@ -2598,6 +2598,32 @@ describe("ProjectSettingsForm", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
+
+	it("does not repeat a completed switch while project and workspace queries remain stale", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockResolvedValue("target-model");
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, runningWorkspace());
+		vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined);
+		const page = (section: ProjectSettingsSection) => <QueryClientProvider client={queryClient}>
+			<TestProjectSettings projectId="proj-1" section={section} />
+		</QueryClientProvider>;
+		const view = render(page("agents"));
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await screen.findByText("Saved");
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock).toHaveBeenCalledTimes(1);
+		view.rerender(<TooltipProvider>{page("general")}</TooltipProvider>);
+		const name = await beginEdit("Project name");
+		fireEvent.change(name, { target: { value: "Renamed after switch" } });
+		await userEvent.keyboard("{Enter}");
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2));
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock.mock.calls[1][1].body).toMatchObject({ displayName: "Renamed after switch", config: { orchestrator: { agent: "goose", agentConfig: { model: "target-model" } } } });
+	});
+
 	it("applies a model-only choice to the running Chat without changing worker defaults", async () => {
 		mockProject(projectForSync());
 		renderSettings("proj-1", runningWorkspace(), "agents");

@@ -2483,6 +2483,8 @@
 	"settings.project.permissionMode": "İzin modu",
 	"settings.project.refresh": "Yenile",
 	"settings.project.repo": "Depo",
+	"settings.project.orchestratorStateUnavailable": "Çalışan düzenleyici okunamadı. Aracısını veya modelini değiştirmeden önce Proje Ayarlarını yenileyin.",
+	"settings.project.orchestratorSettingsUnavailable": "Düzenleyici ayarları okunamadı",
 	"settings.project.replaceOrchestratorFailed": "Düzenleyici değiştirilemedi",
 	"settings.project.restartFailed": "Orchestrator yeniden başlatılamadı: {{error}}",
 	"settings.project.reviewers": "İnceleyiciler",

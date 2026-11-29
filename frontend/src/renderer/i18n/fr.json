@@ -2113,6 +2113,8 @@
 	"settings.project.permissionMode": "Mode de permission",
 	"settings.project.refresh": "Actualiser",
 	"settings.project.repo": "dépôt",
+	"settings.project.orchestratorStateUnavailable": "Impossible de lire l’orchestrateur en cours. Actualisez les paramètres du projet avant de modifier son agent ou son modèle.",
+	"settings.project.orchestratorSettingsUnavailable": "Impossible de lire les paramètres de l’orchestrateur",
 	"settings.project.replaceOrchestratorFailed": "Impossible de remplacer l'orchestrateur",
 	"settings.project.restartFailed": "Échec du redémarrage de l'orchestrateur : {{error}}",
 	"settings.project.reviewers": "Relecteurs",

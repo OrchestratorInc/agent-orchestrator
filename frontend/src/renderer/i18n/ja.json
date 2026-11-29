@@ -2077,6 +2077,8 @@
 	"settings.project.permissionMode": "権限モード",
 	"settings.project.refresh": "更新",
 	"settings.project.repo": "repo",
+	"settings.project.orchestratorStateUnavailable": "実行中のオーケストレーターを読み取れません。エージェントやモデルを変更する前に、プロジェクト設定を更新してください。",
+	"settings.project.orchestratorSettingsUnavailable": "オーケストレーターの設定を読み取れません",
 	"settings.project.replaceOrchestratorFailed": "オーケストレーターを置き換えられませんでした",
 	"settings.project.restartFailed": "オーケストレーターの再起動に失敗しました: {{error}}",
 	"settings.project.reviewers": "レビュアー",

@@ -47,7 +47,7 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 			return fmt.Errorf("decode orchestrator project settings: %w", err)
 		}
 	}
-	if config.Orchestrator.Harness != session.Harness {
+	if config.Orchestrator.Harness != "" && config.Orchestrator.Harness != session.Harness {
 		config.Orchestrator.AgentConfig.Effort = ""
 		config.Orchestrator.AgentConfig.Mode = ""
 	}
@@ -93,7 +93,7 @@ func preserveChatOrchestratorSelection(ctx context.Context, q *gen.Queries, proj
 	if err != nil {
 		return err
 	}
-	if config.Orchestrator.Harness != active.Harness {
+	if config.Orchestrator.Harness != "" && config.Orchestrator.Harness != active.Harness {
 		config.Orchestrator.AgentConfig.Effort = ""
 		config.Orchestrator.AgentConfig.Mode = ""
 	}

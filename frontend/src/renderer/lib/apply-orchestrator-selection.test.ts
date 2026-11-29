@@ -36,9 +36,9 @@ describe("applyOrchestratorSelection", () => {
 		patch.mockResolvedValue({ error: { message: "model refused" } });
 		await expect(applyOrchestratorSelection(session, { agent: "codex", model: "invalid" })).rejects.toThrow("model refused");
 	});
-	it("refuses a terminal model change without replacing the session", async () => {
-		await expect(applyOrchestratorSelection({ ...session, mode: "tui" }, { agent: "codex", model: "picked" })).rejects.toThrow("Open the orchestrator in Chat");
-		expect(post).not.toHaveBeenCalled();
+	it("surfaces the localized fallback when orchestrator settings are unavailable", async () => {
+		get.mockResolvedValue({});
+		await expect(applyOrchestratorSelection(session, { agent: "codex", model: "picked" })).rejects.toThrow("Unable to read orchestrator settings");
 		expect(patch).not.toHaveBeenCalled();
 	});
 });

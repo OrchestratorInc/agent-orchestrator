@@ -168,7 +168,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
-	const persist = async (values: ProjectSettingsDraft) => {
+	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
 		const displayName = values.displayName.trim();
 		const { model: _legacyModel, mode: _legacyMode, effort: _legacyEffort, permissions: _legacyPermissions, ...sharedAgentConfig } = config.agentConfig ?? {};
 		const existingReviewer = config.reviewers?.[0];
@@ -251,9 +251,9 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 						disablePRFooter: values.attributionPRFooter === false || undefined,
 					}),
 				};
-		const selectionChanged = values.orchestratorAgent !== initialValues.orchestratorAgent || values.orchestratorModel !== initialValues.orchestratorModel;
+		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
-			throw new Error("Unable to read the running orchestrator. Refresh Project Settings before changing its agent or model.");
+			throw new Error(t("settings.project.orchestratorStateUnavailable"));
 		}
 		// Terminal sessions keep running; their new defaults apply on a future start.
 		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
@@ -268,9 +268,9 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		const stored = data?.project?.config?.orchestrator;
 		return { values: { ...values, orchestratorAgent: stored?.agent ?? values.orchestratorAgent, orchestratorModel: stored?.agentConfig?.model ?? next.orchestrator?.agentConfig?.model ?? "" } };
 	};
-	const save = async (values: ProjectSettingsDraft) => {
+	const save = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
 		try {
-			const result = await persist(values);
+			const result = await persist(values, baseline);
 			void captureRendererEvent("ao.settings.saved", { project_id: projectId });
 			return result;
 		} catch (error) {

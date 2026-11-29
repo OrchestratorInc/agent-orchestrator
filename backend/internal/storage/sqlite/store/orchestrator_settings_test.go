@@ -254,3 +254,60 @@ func TestUnknownAgentFieldsDoNotDiscardStoredProjectSettings(t *testing.T) {
 		t.Fatalf("Chat sync lost project settings: got=%+v want=%+v", after.Config, want)
 	}
 }
+
+func TestOrchestratorSelectionPreservesUnpinnedTuning(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		harness domain.AgentHarness
+		keep    bool
+	}{
+		{name: "unpinned", keep: true},
+		{name: "same harness", harness: domain.HarnessClaudeCode, keep: true},
+		{name: "different harness", harness: domain.HarnessCodex},
+	} {
+		for _, path := range []string{"chat", "project"} {
+			t.Run(tc.name+"/"+path, func(t *testing.T) {
+				ctx := context.Background()
+				s := newTestStore(t)
+				seedProject(t, s, "unpinned-tuning")
+				project, _, err := s.GetProject(ctx, "unpinned-tuning")
+				if err != nil {
+					t.Fatal(err)
+				}
+				project.Config.Orchestrator = domain.RoleOverride{Harness: tc.harness, AgentConfig: domain.AgentConfig{Model: "saved-model", Effort: "high", Mode: "high"}}
+				if err := s.UpsertProject(ctx, project); err != nil {
+					t.Fatal(err)
+				}
+				rec := sampleRecord("unpinned-tuning")
+				rec.Kind = domain.KindOrchestrator
+				rec.Mode = domain.SessionModeChat
+				session, err := s.CreateSession(ctx, rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				conversation, err := s.CreateConversation(ctx, "unpinned-tuning", domain.ConversationScopeProject, "unpinned-tuning", session.ID, rec.CreatedAt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if path == "chat" {
+					if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "picked-model"}, rec.UpdatedAt); err != nil {
+						t.Fatal(err)
+					}
+				} else if ok, err := s.UpdateProjectSettings(ctx, "unpinned-tuning", "Renamed", project.Config); err != nil || !ok {
+					t.Fatalf("save: ok=%v err=%v", ok, err)
+				}
+				got, _, err := s.GetProject(ctx, "unpinned-tuning")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := ""
+				if tc.keep {
+					want = "high"
+				}
+				if got.Config.Orchestrator.AgentConfig.Effort != want || got.Config.Orchestrator.AgentConfig.Mode != want {
+					t.Fatalf("tuning: %+v, want effort/mode %q", got.Config.Orchestrator.AgentConfig, want)
+				}
+			})
+		}
+	}
+}

@@ -114,7 +114,7 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 		await userEvent.click(screen.getByRole("switch", { name: "Credit Orchestrator on commits" }));
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed", error: "Save rejected" })));
-		expect(save).toHaveBeenCalledWith(expect.objectContaining({ attributionCommitTrailer: false }));
+		expect(save).toHaveBeenCalledWith(expect.objectContaining({ attributionCommitTrailer: false }), expect.any(Object));
 		expect(within(screen.getByTestId("setting-attribution")).getByText(/Unsaved changes.*Save rejected/)).toHaveAttribute("aria-live", "polite");
 		expect(within(screen.getByTestId("setting-autoReview")).queryByText(/Unsaved changes/)).not.toBeInTheDocument();
 	});
@@ -197,10 +197,10 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 		expect(Boolean(screen.queryByRole("button", { name: "Edit Session prefix" }))).toBe(!cloud);
 		await edit("Project name", "Renamed project");
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: "Renamed project", defaultBranch: "main" }));
+		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: "Renamed project", defaultBranch: "main" }), initialValues);
 		await edit("Default branch", "develop");
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: "Renamed project", defaultBranch: "develop" }));
+		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: "Renamed project", defaultBranch: "develop" }), expect.objectContaining({ displayName: "Renamed project", defaultBranch: "main" }));
 	});
 
 	it("validates a blank name and recovers after editing without a write", async () => {
@@ -261,7 +261,7 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "new-chat-model" }, save));
 		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("pi");
 		expect(screen.getByLabelText("worker choice")).toHaveValue("goose");
-		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ workerAgent: "goose", orchestratorAgent: "pi", orchestratorModel: "new-chat-model" })));
+		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ workerAgent: "goose", orchestratorAgent: "pi", orchestratorModel: "new-chat-model" }), expect.any(Object)));
 	});
 
 
@@ -285,6 +285,6 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
 		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "new-chat-model" }, save));
 		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("goose");
-		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ orchestratorAgent: "goose", orchestratorModel: "", workerAgent: "codex" })));
+		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ orchestratorAgent: "goose", orchestratorModel: "", workerAgent: "codex" }), expect.any(Object)));
 	});
 });
