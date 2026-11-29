@@ -1628,3 +1628,22 @@ func TestSessionActivityLabelShowsTurnFailedOnlyInPlaceOfIdle(t *testing.T) {
 		}
 	}
 }
+
+// A provider error that arrived as a JSON body reads as its message in the
+// text view; anything that is not such a body is shown unchanged.
+func TestReadableTurnError(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'model-x' model is not supported.","code":"model_not_found"}}`, "The 'model-x' model is not supported. (model_not_found)"},
+		{`{"message":"rate limited"}`, "rate limited"},
+		{`{"error":{"message":"model_not_found: bad model","code":"model_not_found"}}`, "model_not_found: bad model"},
+		{"model_not_found: 'model-x' is not supported", "model_not_found: 'model-x' is not supported"},
+		{`{"unexpected":true}`, `{"unexpected":true}`},
+		{`{not json`, `{not json`},
+		{"  spaced  ", "spaced"},
+		{"", ""},
+	} {
+		if got := readableTurnError(tc.raw); got != tc.want {
+			t.Errorf("readableTurnError(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}

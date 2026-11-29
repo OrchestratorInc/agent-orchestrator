@@ -683,6 +683,19 @@ func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
 	if !strings.Contains(out, "WARN not-installed: no agent CLI found in PATH") {
 		t.Fatalf("with no agent installed the summary should warn:\n%s", out)
 	}
+	// The daemon is down here, so its list (which also finds a built-in
+	// agent) was not read: the warning must say the count may be short.
+	if !strings.Contains(out, "the daemon is not running, so agents only it can find") {
+		t.Fatalf("offline no-agent warning should say the daemon list was not read:\n%s", out)
+	}
+	// With the daemon's list read, nothing is missing from the count.
+	read := collapseNotInstalledAgents([]doctorCheck{
+		{Section: doctorSectionAgents, Name: "a", notInstalled: true},
+		{Section: doctorSectionAgents, Name: "b", notInstalled: true},
+	})
+	if len(read) != 1 || !strings.Contains(read[0].Message, "no agent CLI found") || strings.Contains(read[0].Message, "daemon is not running") {
+		t.Fatalf("collapsed checks with the daemon list read = %+v", read)
+	}
 
 	out, _, err = executeCLI(t, deps(true, nil), "doctor", "--json")
 	if err != nil {

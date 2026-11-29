@@ -45,6 +45,9 @@ type doctorCheck struct {
 	// the daemon does not report installed. Text output folds these into one
 	// summary line unless --verbose; --json keeps every check.
 	notInstalled bool
+	// pathOnly marks a not-installed check made without the daemon's agent
+	// list (daemon down), so agents only the daemon finds are not counted.
+	pathOnly bool
 }
 
 type doctorReport struct {
@@ -187,7 +190,7 @@ func writeDoctorText(cmd *cobra.Command, checks []doctorCheck, verbose bool) err
 // summary stays a WARN.
 func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
 	var missing []string
-	installed := 0
+	installed, pathOnly := 0, false
 	lastAgent := -1
 	for i, check := range checks {
 		if check.Section != doctorSectionAgents {
@@ -197,6 +200,7 @@ func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
 		switch {
 		case check.notInstalled:
 			missing = append(missing, check.Name)
+			pathOnly = pathOnly || check.pathOnly
 		case check.Name == "codex-launch-flags", check.Name == "agent-inventory":
 			// Diagnostics about agents, not agents themselves.
 		default:
@@ -214,6 +218,11 @@ func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
 	if installed == 0 {
 		summary.Level = doctorWarn
 		summary.Message = fmt.Sprintf("no agent CLI found in PATH (checked %d: %s); install a coding agent (`ao agent ls` lists the supported ones), then run `ao doctor` again", len(missing), strings.Join(missing, ", "))
+		if pathOnly {
+			// The daemon's list also finds agents outside this PATH and the
+			// app's built-in agent; without it the count may be short.
+			summary.Message += "; the daemon is not running, so agents only it can find (such as a built-in agent) are not counted: start it with `ao start` and run `ao doctor` again"
+		}
 	}
 	out := make([]doctorCheck, 0, len(checks)-len(missing)+1)
 	for i, check := range checks {
@@ -287,6 +296,7 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 	// it finds agents outside this shell's PATH, and a built-in agent has no
 	// binary to find.
 	daemonInstalled := map[string]bool{}
+	inventoryRead := false
 	if err == nil && st.State == stateReady {
 		// The daemon re-probes agents whose cached state has expired, which
 		// takes longer than a health probe.
@@ -299,6 +309,7 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 				Message: fmt.Sprintf("could not read the running daemon's agent list (%v); the lines below reflect this shell's PATH only", err),
 			})
 		}
+		inventoryRead = err == nil
 		for _, agent := range inventory.Installed {
 			daemonInstalled[agent.ID] = true
 		}
@@ -310,14 +321,16 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		if binaryName == "" {
 			binaryName = id
 		}
-		checks = append(checks, c.checkHarness(ctx, harnessProbe{
+		check := c.checkHarness(ctx, harnessProbe{
 			Name:                  id,
 			BinaryName:            binaryName,
 			VersionArg:            spec.VersionArg,
 			VersionCheck:          spec.VersionCheck,
 			ExpectedVersionPrefix: spec.ExpectedVersionPrefix,
 			DaemonInstalled:       daemonInstalled[id],
-		}))
+		})
+		check.pathOnly = check.notInstalled && !inventoryRead
+		checks = append(checks, check)
 	}
 	checks = append(checks, c.checkCodexLaunchFlags(ctx), c.checkGitHubToken(ctx), c.checkGitLabToken(ctx))
 	return checks

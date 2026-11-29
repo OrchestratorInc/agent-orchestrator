@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1417,6 +1419,34 @@ func sessionActivityLabel(sess sessionDTO) string {
 	return emptyDash(sess.Activity.State)
 }
 
+// readableTurnError shortens a provider error that arrived as a JSON body,
+// such as {"type":"error","error":{"message":"..."}}, to its message for the
+// text view. --json keeps the raw value; anything else is shown as is.
+func readableTurnError(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "{") {
+		return raw
+	}
+	var body struct {
+		Message string `json:"message"`
+		Error   struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		return raw
+	}
+	message := strings.TrimSpace(cmp.Or(body.Error.Message, body.Message))
+	if message == "" {
+		return raw
+	}
+	if code := strings.TrimSpace(body.Error.Code); code != "" && !strings.Contains(message, code) {
+		message += " (" + code + ")"
+	}
+	return message
+}
+
 func sessionAge(now, at time.Time) string {
 	if at.IsZero() {
 		return "-"
@@ -1446,7 +1476,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		{"status", sess.Status},
 		{"activity", sess.Activity.State},
 		{"start failed", startFailure},
-		{"last turn failed", strings.TrimSpace(sess.LastTurnError)},
+		{"last turn failed", readableTurnError(sess.LastTurnError)},
 		{"harness", sess.Harness},
 		{"model", model},
 		{"effort", sess.Effort},

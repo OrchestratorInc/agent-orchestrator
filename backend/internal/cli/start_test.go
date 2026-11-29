@@ -655,8 +655,8 @@ func TestRunStart_InstalledAppFromBundledCLI(t *testing.T) {
 	if strings.Contains(out, "npm") {
 		t.Fatalf("app-bundled ao printed the npm notice:\n%s", out)
 	}
-	if !strings.Contains(out, "its daemon is not ready") {
-		t.Fatalf("stopped daemon not reported:\n%s", out)
+	if !strings.Contains(out, "its daemon is not ready after 30s (stopped)") {
+		t.Fatalf("stopped daemon not reported with the time waited:\n%s", out)
 	}
 
 	out, _, err = executeCLI(t, Deps{
@@ -697,5 +697,36 @@ func TestRunStart_FailedLaunchDoesNotSayOpened(t *testing.T) {
 	}
 	if strings.Contains(out, "Opened the Orchestrator desktop app") || !strings.Contains(out, "Could not open the app automatically") {
 		t.Fatalf("failed launch output = %q", out)
+	}
+}
+
+// A wait the caller cancelled (Ctrl-C from a wrapper, a timeout) says nothing
+// about the daemon, so `ao start` must not claim it waited the full budget.
+func TestRunStart_CancelledWaitPrintsNoDaemonVerdict(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("exercises the darwin `open` path")
+	}
+	setConfigEnv(t)
+	bundle := makeBundle(t, appBundleName)
+	t.Cleanup(swapPreferredAppPath(func() string { return bundle }))
+	t.Cleanup(swapScanLocations(func() []string { return nil }))
+	clock := &startClock{now: time.Unix(1000, 0)}
+	var out, errOut bytes.Buffer
+	cmd := NewRootCommand(Deps{
+		Out: &out, Err: &errOut,
+		CommandOutput: func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
+		Now:           clock.Now, Sleep: clock.Sleep,
+	})
+	cmd.SetArgs([]string{"start"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		t.Fatalf("start failed: %v\nstderr=%s", err, errOut.String())
+	}
+	if strings.Contains(out.String(), "not ready after") || strings.Contains(out.String(), "is ready on port") {
+		t.Fatalf("cancelled wait printed a daemon verdict:\n%s", out.String())
+	}
+	if waited := clock.now.Sub(time.Unix(1000, 0)); waited >= startDaemonWait {
+		t.Fatalf("cancelled wait still ran the full budget (%s)", waited)
 	}
 }

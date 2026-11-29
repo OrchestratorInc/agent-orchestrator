@@ -139,9 +139,12 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 	res.Opened = opened
 
 	var daemon daemonStatus
+	var waitedFor time.Duration
 	waited := opened && !opts.noWait
 	if waited {
+		began := c.deps.Now()
 		daemon = c.waitForDaemonReady(ctx, startDaemonWait)
+		waitedFor = c.deps.Now().Sub(began).Round(time.Second)
 		res.Daemon = string(daemon.State)
 		res.DaemonError = daemon.Error
 	}
@@ -158,8 +161,9 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 	if !opened {
 		c.printManualOpen(out, appPath)
 	}
-	if waited {
-		printStartDaemonStatus(out, daemon, startDaemonWait)
+	// A cancelled wait (the caller gave up) says nothing about the daemon.
+	if waited && ctx.Err() == nil {
+		printStartDaemonStatus(out, daemon, waitedFor)
 	}
 	return nil
 }
