@@ -745,6 +745,18 @@ describe("Executor", () => {
 			expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
 		});
 
+		it("refuses an approved click whose release never reaches the approved frame", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			// An iframe now covers the button: Chrome delivers the click into it,
+			// and this document sees nothing.
+			fake.onMouse = () => undefined;
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		});
+
 		it("completes an approved click on an unchanged button", async () => {
 			const { fake, run, approve } = setup();
 			await approve("s1", true);
@@ -1010,6 +1022,38 @@ describe("Executor", () => {
 		await run("__destroy-session");
 		expect([...fake.tabs.values()].map((tab) => tab.url).sort()).toEqual(["https://personal.test/", "https://shop.test/"]);
 		expect([...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/")).toMatchObject({ groupId: -1 });
+	});
+
+	it("guards a sibling frame too, and refuses an approved click that lands in it", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 3, parentFrameId: 0, url: "https://shop.test/ad" },
+		];
+		const guards: { frameId: number; message: Record<string, unknown> }[] = [];
+		fake.frameResponder = (frameId, message) => {
+			if (String(message.op).endsWith("-release")) guards.push({ frameId, message });
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "geometry" && frameId === 1) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping") return { visibility: "visible", documentId: `doc-${frameId}` };
+			if (message.op === "arm-release") return { token: `token-${frameId}` };
+			// A layout change put the sibling frame under the button.
+			if (message.op === "disarm-release") return frameId === 3 ? { mismatch: true } : { mismatch: false, released: frameId === 1 };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+
+		await expect(run("click", { ref: "eButton", approvalBinding: { tabId: "t1", document: "doc-1", ref: "eButton" } })).rejects.toMatchObject({
+			code: "BROWSER_TARGET_CHANGED",
+		});
+		expect(guards.filter((guard) => guard.message.op === "arm-release").map((guard) => [guard.frameId, guard.message.outside === true])).toEqual([
+			[1, false],
+			[0, true],
+			[3, true],
+		]);
 	});
 
 	it("adds every enclosing frame's offset to trusted pointer coordinates", async () => {

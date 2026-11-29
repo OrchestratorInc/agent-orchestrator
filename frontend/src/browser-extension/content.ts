@@ -114,14 +114,16 @@ function armPressGuard(document: Document, expectFocus: string): void {
 // misses is cancelled, along with the clicks that would follow it, and once
 // one has missed, every later one is cancelled too.
 //
-// In a document that encloses the approved frame (outside), any such event
-// missed it: an event that reaches the frame never reaches its parent.
+// In any other document of the tab (outside), any such event missed it: an
+// event that reaches the approved frame never reaches another one. The
+// approved frame's guard also records whether a release reached it at all,
+// so a release that went to a frame without a guard is still noticed.
 //
 // The executor arms and disarms a guard while it holds the tab's debugger,
 // and only the gesture that armed one (its token) can disarm it. A guard that
 // outlives its time is treated as missed, so a late event is never let
 // through unchecked; the executor sends nothing after that time either.
-type ReleaseGuard = { token: string; stop: () => void; mismatch: boolean };
+type ReleaseGuard = { token: string; stop: () => void; mismatch: boolean; released: boolean };
 let releaseGuard: ReleaseGuard | undefined;
 // The topmost element at (x, y), followed into open shadow roots, where
 // snapshot refs can live: the document's own hit test stops at the host.
@@ -159,6 +161,7 @@ function armReleaseGuard(document: Document, target: Element | null, presses: bo
 	const guard: ReleaseGuard = {
 		token,
 		mismatch: false,
+		released: false,
 		stop: () => {
 			if (timer) clearTimeout(timer);
 			timer = undefined;
@@ -172,7 +175,10 @@ function armReleaseGuard(document: Document, target: Element | null, presses: bo
 				// Where the event starts, through shadow roots it was retargeted out of.
 				const origin = event.composedPath()[0] ?? event.target;
 				const reached = !presses || (origin instanceof Element && within(target, origin));
-				if (reached && within(target, hitAt(document, clientX, clientY))) return;
+				if (reached && within(target, hitAt(document, clientX, clientY))) {
+					if (RELEASE_EVENTS.includes(event.type)) guard.released = true;
+					return;
+				}
 			}
 			guard.mismatch = true;
 		} else if (!guard.mismatch) {
@@ -266,12 +272,12 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			// No guard at all: this is a new document, most likely one the release
 			// itself navigated to. Another gesture's guard means this one's was
 			// replaced while it ran, so it was not guarded throughout.
-			if (!releaseGuard) return { mismatch: false };
+			if (!releaseGuard) return { mismatch: false, gone: true };
 			if (releaseGuard.token !== request.token) return { mismatch: true };
-			const mismatch = releaseGuard.mismatch;
+			const { mismatch, released } = releaseGuard;
 			releaseGuard.stop();
 			releaseGuard = undefined;
-			return { mismatch };
+			return { mismatch, released };
 		}
 		case "disarm-press": {
 			const mismatch = pressGuard?.mismatch ?? false;
