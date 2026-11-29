@@ -201,3 +201,56 @@ func TestProjectSaveKeepsCommittedChatSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownAgentFieldsDoNotDiscardStoredProjectSettings(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	seedProject(t, s, "compatible-config")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	// Rows written by another version may carry agent fields this build does
+	// not know. All recognized project and role settings must still load.
+	const stored = `{
+		"defaultBranch":"develop","sessionPrefix":"keep","agentRules":"keep workflow",
+		"agentConfig":{"model":"shared-model","futureSetting":true},
+		"worker":{"agent":"codex","agentConfig":{"model":"worker-model","futureSetting":true}},
+		"orchestrator":{"agent":"claude-code","agentConfig":{"model":"old-model","futureSetting":true}},
+		"reviewers":[{"harness":"codex","agentConfig":{"model":"reviewer-model","futureSetting":true}}]
+	}`
+	if _, err := db.ExecContext(ctx, `UPDATE projects SET config = ? WHERE id = ?`, stored, "compatible-config"); err != nil {
+		t.Fatal(err)
+	}
+	before, found, err := s.GetProject(ctx, "compatible-config")
+	if err != nil || !found {
+		t.Fatalf("load stored config: found=%v err=%v", found, err)
+	}
+	if before.Config.DefaultBranch != "develop" || before.Config.SessionPrefix != "keep" || before.Config.AgentRules != "keep workflow" || before.Config.AgentConfig.Model != "shared-model" || before.Config.Worker.AgentConfig.Model != "worker-model" || len(before.Config.Reviewers) != 1 || before.Config.Reviewers[0].AgentConfig.Model != "reviewer-model" {
+		t.Fatalf("stored config was discarded: %+v", before.Config)
+	}
+	rec := sampleRecord("compatible-config")
+	rec.Kind = domain.KindOrchestrator
+	session, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.CreateConversation(ctx, "compatible-config", domain.ConversationScopeProject, "compatible-config", session.ID, rec.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "new-model"}, rec.UpdatedAt); err != nil {
+		t.Fatalf("unknown agent fields blocked Chat settings: %v", err)
+	}
+	after, _, err := s.GetProject(ctx, "compatible-config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := before.Config
+	want.Orchestrator.AgentConfig.Model = "new-model"
+	if !reflect.DeepEqual(after.Config, want) {
+		t.Fatalf("Chat sync lost project settings: got=%+v want=%+v", after.Config, want)
+	}
+}

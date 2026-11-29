@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -65,16 +64,15 @@ func (c AgentConfig) MarshalJSON() ([]byte, error) {
 	}{plain: plain(c), Model: model})
 }
 
-// UnmarshalJSON retains explicit provider defaults and rejects unknown settings.
+// UnmarshalJSON retains explicit provider defaults while accepting unknown
+// settings from configs saved by other versions.
 func (c *AgentConfig) UnmarshalJSON(data []byte) error {
 	type plain AgentConfig
 	var wire struct {
 		plain
 		Model *string `json:"model,omitempty"`
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&wire); err != nil {
+	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
 	*c = AgentConfig(wire.plain)
