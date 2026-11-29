@@ -1294,6 +1294,39 @@ func TestLauncherFinishesReadinessAfterCallerDeadline(t *testing.T) {
 	}
 }
 
+func TestLauncherBoundsInlineReadinessWithoutCallerDeadline(t *testing.T) {
+	budget := reviewerInlineReadinessBudget
+	reviewerInlineReadinessBudget = 20 * time.Millisecond
+	t.Cleanup(func() { reviewerInlineReadinessBudget = budget })
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, RequireReady: true, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	// Auto-review launches with no deadline, under the worker's review lock.
+	started := time.Now()
+	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
+		t.Fatalf("Spawn: %v, want the launch to return after the inline budget", err)
+	}
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("Spawn waited %v inline, want it bounded by the inline budget", elapsed)
+	}
+	if sent := rt.messages(); len(sent) != 0 {
+		t.Fatalf("sent %q before the reviewer was ready", sent)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sent := rt.messages(); len(sent) != 1 || sent[0] != "task ref" {
+		t.Fatalf("sent = %q, want the task once the late marker shows", sent)
+	}
+}
+
 func TestLauncherDropsLateTaskForReplacedReviewer(t *testing.T) {
 	reviewer := &fakeReviewerWithLaunchSpec{
 		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},

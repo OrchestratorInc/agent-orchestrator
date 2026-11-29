@@ -30,6 +30,13 @@ const defaultReviewerInitialDelay = 500 * time.Millisecond
 // readiness wait leaves for finishing the launch.
 const reviewerReadinessDeadlineReserve = 5 * time.Second
 
+// reviewerInlineReadinessBudget bounds how long a launch waits inline for the
+// reviewer's readiness marker, whatever the caller's deadline. The launch runs
+// under the worker's review lock, and auto-review calls it with no deadline, so
+// a slow reviewer start would otherwise hold the lock for the whole readiness
+// timeout. Past the budget the wait finishes in the background.
+var reviewerInlineReadinessBudget = 10 * time.Second
+
 // readinessOutputEscape strips CSI and OSC sequences so a marker drawn with
 // styling (rendered screens, colored footers) still matches as plain text. An
 // OSC payload stops at its first terminator, so text between two
@@ -695,8 +702,9 @@ func (l *agentLauncher) gateDeferredTask(ctx context.Context, reviewer ports.Rev
 // deliverInitialMessage types the review task once the reviewer's readiness
 // marker shows. Readiness is best-effort unless the hints set RequireReady:
 // when the reviewer's own wait expires, the task is sent anyway, and a
-// reviewer that requires readiness fails the launch instead. When the caller's deadline would end the
-// wait first, the launch returns and the wait continues in the background:
+// reviewer that requires readiness fails the launch instead. When the inline
+// budget or the caller's deadline would end the wait first, the launch returns
+// and the wait continues in the background:
 // a task typed into a TUI that has not finished starting is silently lost.
 func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle, workerID domain.SessionID, launchID, prURL, message string, runIDs []string) error {
 	hints := ports.PromptReadinessHints{InitialDelay: defaultReviewerInitialDelay}
@@ -714,6 +722,9 @@ func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer port
 		started := time.Now()
 		wait := hints.Timeout
 		capped := false
+		if reviewerInlineReadinessBudget < wait {
+			wait, capped = reviewerInlineReadinessBudget, true
+		}
 		if callerDeadline, ok := ctx.Deadline(); ok {
 			if remaining := time.Until(callerDeadline) - reviewerReadinessDeadlineReserve; remaining < wait {
 				wait, capped = max(remaining, 0), true
