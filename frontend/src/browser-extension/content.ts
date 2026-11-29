@@ -109,9 +109,18 @@ function armPressGuard(document: Document, expectFocus: string): void {
 // is what the browser delivers to (an overlay over the target counts as
 // missing it), not at the event target, which pointer capture can pin to
 // another element. An event that would not reach the approved target is
-// cancelled, along with the clicks that would follow it. The guard covers every such event until it is disarmed, so a
-// page event cannot end it early, and it ends on its own after a short time.
-let releaseGuard: { stop: () => void; mismatch: boolean } | undefined;
+// cancelled, along with the clicks that would follow it, and once one has
+// missed, every later one is cancelled too.
+//
+// In a document that encloses the approved frame (outside), any such event
+// missed it: an event that reaches the frame never reaches its parent.
+//
+// The executor arms and disarms a guard while it holds the tab's debugger,
+// and only the gesture that armed one (its token) can disarm it. A guard that
+// outlives its time is treated as missed, so a late event is never let
+// through unchecked; the executor sends nothing after that time either.
+type ReleaseGuard = { token: string; stop: () => void; mismatch: boolean };
+let releaseGuard: ReleaseGuard | undefined;
 // The topmost element at (x, y), followed into open shadow roots, where
 // snapshot refs can live: the document's own hit test stops at the host.
 function hitAt(document: Document, x: number, y: number): Element | null {
@@ -123,30 +132,34 @@ function hitAt(document: Document, x: number, y: number): Element | null {
 	}
 	return hit;
 }
-const RELEASE_GUARD_TTL_MS = 5000;
+// Longer than the executor's own window for a guarded gesture.
+const RELEASE_GUARD_TTL_MS = 10_000;
 const RELEASE_EVENTS = ["pointerup", "mouseup", "drop"];
 const PRESS_EVENTS = ["pointerdown", "mousedown"];
 const AFTER_RELEASE_EVENTS = ["click", "auxclick", "dblclick"];
-function armReleaseGuard(document: Document, target: Element, presses: boolean): void {
+function armReleaseGuard(document: Document, target: Element | null, presses: boolean): string {
 	releaseGuard?.stop();
+	const token = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 	const view = document.defaultView;
-	if (!view) return;
 	const checked = presses ? [...RELEASE_EVENTS, ...PRESS_EVENTS] : RELEASE_EVENTS;
 	const types = [...checked, ...AFTER_RELEASE_EVENTS];
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const guard = {
+	const guard: ReleaseGuard = {
+		token,
 		mismatch: false,
 		stop: () => {
 			if (timer) clearTimeout(timer);
 			timer = undefined;
-			for (const type of types) view.removeEventListener(type, check, true);
+			for (const type of types) view?.removeEventListener(type, check, true);
 		},
 	};
 	function check(event: Event) {
 		if (checked.includes(event.type)) {
-			const { clientX, clientY } = event as MouseEvent;
-			const hit = hitAt(document, clientX, clientY);
-			if (hit && target.contains(hit)) return;
+			if (!guard.mismatch && target) {
+				const { clientX, clientY } = event as MouseEvent;
+				const hit = hitAt(document, clientX, clientY);
+				if (hit && target.contains(hit)) return;
+			}
 			guard.mismatch = true;
 		} else if (!guard.mismatch) {
 			return;
@@ -154,9 +167,18 @@ function armReleaseGuard(document: Document, target: Element, presses: boolean):
 		event.preventDefault();
 		event.stopImmediatePropagation();
 	}
-	for (const type of types) view.addEventListener(type, check, true);
-	timer = setTimeout(guard.stop, RELEASE_GUARD_TTL_MS);
+	if (view) {
+		for (const type of types) view.addEventListener(type, check, true);
+		timer = setTimeout(() => {
+			guard.mismatch = true;
+			guard.stop();
+		}, RELEASE_GUARD_TTL_MS);
+	} else {
+		// Nothing can be guarded here.
+		guard.mismatch = true;
+	}
 	releaseGuard = guard;
+	return token;
 }
 
 export function handleContentRequest(document: Document, registry: RefRegistry, request: ContentRequest): unknown | Promise<unknown> {
@@ -211,6 +233,7 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			armPressGuard(document, String(request.expectFocus ?? ""));
 			return { armed: true };
 		case "arm-release": {
+			if (request.outside === true) return { token: armReleaseGuard(document, null, request.presses === true) };
 			if (request.expectDocument !== documentId(document)) {
 				throw new BridgeError(
 					"BROWSER_TARGET_CHANGED",
@@ -223,12 +246,16 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			} catch {
 				throw new BridgeError("BROWSER_TARGET_CHANGED", "The element the user approved is no longer on the page. Take a new snapshot and try again.");
 			}
-			armReleaseGuard(document, target, request.presses === true);
-			return { armed: true };
+			return { token: armReleaseGuard(document, target, request.presses === true) };
 		}
 		case "disarm-release": {
-			const mismatch = releaseGuard?.mismatch ?? false;
-			releaseGuard?.stop();
+			// No guard at all: this is a new document, most likely one the release
+			// itself navigated to. Another gesture's guard means this one's was
+			// replaced while it ran, so it was not guarded throughout.
+			if (!releaseGuard) return { mismatch: false };
+			if (releaseGuard.token !== request.token) return { mismatch: true };
+			const mismatch = releaseGuard.mismatch;
+			releaseGuard.stop();
 			releaseGuard = undefined;
 			return { mismatch };
 		}

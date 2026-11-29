@@ -645,7 +645,9 @@ describe("Executor", () => {
 		let replaced = false;
 		fake.frameResponder = (_frameId, message) => (replaced && message.op === "ping" ? { documentId: "replacement-document" } : undefined);
 		const original = chrome.tabs.sendMessage;
+		const ops: string[] = [];
 		vi.spyOn(chrome.tabs, "sendMessage").mockImplementation(async (tabId, message, options) => {
+			ops.push(String((message as { op?: string }).op));
 			const result = await original(tabId, message, options);
 			if ((message as { op?: string }).op === "geometry") replaced = true;
 			return result;
@@ -654,6 +656,8 @@ describe("Executor", () => {
 
 		await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		expect(fake.debuggerCalls.slice(before).some((call) => call.method.startsWith("Input."))).toBe(false);
+		// Refused before arming a guard, so it has none to disarm.
+		expect(ops.filter((op) => op.endsWith("-release"))).toEqual([]);
 	});
 
 	it("stops an approved trusted click before the release once the page commits another document", async () => {
@@ -717,6 +721,28 @@ describe("Executor", () => {
 
 			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 			expect(clicks).toBe(0);
+		});
+
+		it("sends nothing more of an approved click once its guards could have run out", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			const start = Date.now();
+			let elapsed = 0;
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => start + elapsed);
+			// The page holds the press for longer than the guards' window.
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") elapsed = 9_000;
+			};
+			const before = fake.debuggerCalls.length;
+			try {
+				await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+			} finally {
+				clock.mockRestore();
+			}
+			const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
+			expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
 		});
 
 		it("completes an approved click on an unchanged button", async () => {
@@ -1015,6 +1041,46 @@ describe("Executor", () => {
 			message.op === "geometry" && frameId === 0 ? { x: 10, y: 15, width: 4, height: 4, inViewport: true } : message.op === "ping" ? { visibility: "visible" } : undefined;
 		await run("click", { ref: "eButton" });
 		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 10, y: 15 });
+	});
+
+	it("guards the documents around a selected frame, and refuses an approved click that lands in one", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 2, parentFrameId: 1, url: "https://shop.test/inner" },
+		];
+		const guards: { frameId: number; message: Record<string, unknown> }[] = [];
+		fake.frameResponder = (frameId, message) => {
+			if (String(message.op).endsWith("-release")) guards.push({ frameId, message });
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "frameOffset" && frameId === 1 && message.ref === "eInner") return { x: 20, y: 30, src: "https://shop.test/inner", name: "Inner" };
+			if (message.op === "geometry" && frameId === 2) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping") return { visibility: "visible", documentId: `doc-${frameId}` };
+			if (message.op === "arm-release") return { token: `token-${frameId}` };
+			// The page moved the frame: the click landed in its own document.
+			if (message.op === "disarm-release") return { mismatch: frameId === 0 };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+		await run("frame", { target: "eInner" });
+
+		await expect(run("click", { ref: "eButton", approvalBinding: { tabId: "t1", document: "doc-2", ref: "eButton" } })).rejects.toMatchObject({
+			code: "BROWSER_TARGET_CHANGED",
+		});
+		expect(guards.filter((guard) => guard.message.op === "arm-release").map((guard) => [guard.frameId, guard.message.outside === true])).toEqual([
+			[2, false],
+			[0, true],
+			[1, true],
+		]);
+		// Each guard is disarmed by its own token.
+		expect(guards.filter((guard) => guard.message.op === "disarm-release").map((guard) => [guard.frameId, guard.message.token])).toEqual([
+			[2, "token-2"],
+			[0, "token-0"],
+			[1, "token-1"],
+		]);
 	});
 
 	it("never returns another session's tab when sessions capture the same window at once", async () => {
