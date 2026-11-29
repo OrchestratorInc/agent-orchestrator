@@ -44,14 +44,20 @@ export default function MachineDetailScreen() {
 	// The machine as last read. Read without an id, its unidentified key tells
 	// it from another machine saved without one since.
 	const heldRef = useRef<Host | null>(null);
+	// Reads can overlap (a return to the page and a machine adopting its id):
+	// only the latest started may set the page.
+	const reloadRun = useRef(0);
 
 	// Read again on every return, so a save from the editor shows at once, and
 	// whenever the machines change. A machine with no id adopts one on its first
 	// connect, maybe while this page is open: the page follows it to that id, or
 	// Forget and Edit would act on an id no machine has any more.
 	const reload = useCallback(async () => {
+		const run = ++reloadRun.current;
 		try {
 			const [saved, selected] = await Promise.all([loadHosts(), activeHost()]);
+			// An older list could name the machine by the id it had before.
+			if (run !== reloadRun.current) return;
 			const current = id === null ? null : followHostId(heldRef.current ?? { id }, saved);
 			if (current !== null && current !== id) router.setParams({ id: machineRouteId(current) });
 			const found = saved.find((candidate) => candidate.id === current) ?? null;
@@ -59,7 +65,7 @@ export default function MachineDetailScreen() {
 			setHost(found);
 			setDefaultHostId(selected?.id ?? null);
 		} catch {
-			setHost((current) => current ?? null);
+			if (run === reloadRun.current) setHost((current) => current ?? null);
 		}
 	// eslint-disable-next-line react-hooks/exhaustive-deps -- machineIds is the trigger to read again
 	}, [id, machineIds, router]);

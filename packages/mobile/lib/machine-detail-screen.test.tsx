@@ -341,6 +341,31 @@ describe("a machine's page on iOS", () => {
 		expect(fixtures.forget).toHaveBeenCalledWith(a, "a");
 	});
 
+	// Two reads overlap (a return to the page and a machine adopting its id):
+	// the older one, reading the list from before the adoption, must not
+	// replace the machine the newer one found with "Machine not found".
+	it("keeps the machine when an older read lands after a newer one", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, id: "" }, b]);
+		fixtures.hostStates = [{ hostId: "", connection: "connecting", loading: true, config: null }];
+		await open();
+
+		let finishOlder!: (hosts: Host[]) => void;
+		fixtures.loadHosts.mockReturnValueOnce(new Promise((resolve) => { finishOlder = resolve; }));
+		fixtures.hostStates = [{ hostId: "", connection: "open", loading: false, config: null }, { hostId: "b", connection: "closed", loading: false, config: null }];
+		await act(async () => renderer!.update(<MachineDetailScreen />));
+
+		fixtures.loadHosts.mockResolvedValue([a, b]);
+		fixtures.followHostId.mockImplementation((held: { id: string }) => held.id === "" ? "a" : held.id);
+		fixtures.hostStates = [{ hostId: "a", connection: "open", loading: false, config: onTailscale }];
+		await act(async () => renderer!.update(<MachineDetailScreen />));
+		expect(byTestID("environment-forget-a")).toBeTruthy();
+
+		await act(async () => finishOlder([{ ...a, id: "" }, b]));
+		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+		expect(byTestID("environment-forget-a")).toBeTruthy();
+	});
+
 	it("says so when the machine is no longer paired", async () => {
 		fixtures.loadHosts.mockResolvedValue([b]);
 		await open();
