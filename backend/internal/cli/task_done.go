@@ -34,6 +34,9 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	last := res
 	sawTerminalWork := res.phase == taskPhaseTerminalActive
 	anyRead := res.Status != "" && !res.unread
+	// promptSince: when a timestamped terminal task with no recorded turn was
+	// first seen back at the agent's prompt after working.
+	var promptSince time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return interruptedDoneWait(id, last)
@@ -46,6 +49,10 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		obs := c.observeTask(readCtx, id)
 		readErr := readCtx.Err()
 		cancel()
+		if finishedReading(obs) {
+			// A final reading is kept even if a cancel arrived meanwhile.
+			return obs.result
+		}
 		if err := ctx.Err(); err != nil {
 			return interruptedDoneWait(id, last)
 		}
@@ -63,6 +70,27 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 			anyRead = true
 			if obs.phase == taskPhaseTerminalActive {
 				sawTerminalWork = true
+			}
+			if timestamped && obs.phase == taskPhaseTerminalIdle {
+				// No turn recorded for the brief yet. Once the agent has worked
+				// and sat at its prompt past the settle time with still nothing
+				// recorded, its harness records no turn for it (or the turn ended
+				// on an error): waiting longer would not tell more.
+				switch obs.activity {
+				case "active":
+					sawTerminalWork, promptSince = true, time.Time{}
+				case "idle", "waiting_input":
+					now := c.deps.Now()
+					if sawTerminalWork && promptSince.IsZero() {
+						promptSince = now
+					}
+					if sawTerminalWork && now.Sub(promptSince) >= taskTerminalNoReplySettle {
+						last.Status = taskStatusNeedsInput
+						last.Reason = "the terminal agent worked and went back to its prompt, but no turn with a reply was recorded for this task, so it cannot report whether the task is done; it was submitted, so do not start it again"
+						last.Fix = fmt.Sprintf("check the session with `ao session get %s` or open it in the Orchestrator app", id.session)
+						return last
+					}
+				}
 			}
 			if !timestamped && obs.phase == taskPhaseTerminalPrompt && sawTerminalWork {
 				// A terminal session with no recorded turns looks the same at
@@ -93,14 +121,13 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	finalCtx, cancel := context.WithTimeout(ctx, taskFinalReadTimeout)
 	final := c.observeTask(finalCtx, id)
 	cancel()
+	if finishedReading(final) {
+		return final.result
+	}
 	if err := ctx.Err(); err != nil {
 		return interruptedDoneWait(id, last)
 	}
 	if !final.readFailed {
-		switch final.result.Status {
-		case taskStatusDone, taskStatusFailed, taskStatusNeedsInput:
-			return final.result
-		}
 		last = final.result
 		anyRead = true
 	}
@@ -123,6 +150,19 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	}
 	out.Fix = fmt.Sprintf("keep waiting with `ao task wait %s --until done`, or check `ao task status %s`", id, id)
 	return out
+}
+
+// finishedReading reports whether a status read succeeded and found the task
+// done, failed or waiting on the user.
+func finishedReading(obs taskObservation) bool {
+	if obs.readFailed {
+		return false
+	}
+	switch obs.result.Status {
+	case taskStatusDone, taskStatusFailed, taskStatusNeedsInput:
+		return true
+	}
+	return false
 }
 
 // interruptedDoneWait is interruptedTask for `--until done`: the follow-up

@@ -90,7 +90,9 @@ With `--json` the object has three more fields, always present in this mode:
 A terminal (TUI) session whose agent records no turns cannot show that a task
 is done. If the wait sees it work and then return to its prompt, it ends with
 `needs_input` (exit `3`) and says to check the session, instead of waiting out
-the timeout.
+the timeout. For a terminal orchestrator's task (`<session>:tui-...`), that
+happens once the agent has sat at its prompt for about 20 seconds after working
+and still no turn with a reply is recorded for the brief.
 
 That polling works for Chat sessions, which report turns, and for terminal
 (TUI) sessions whose agent records its turns (Claude Code does; `ao session

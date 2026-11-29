@@ -917,15 +917,16 @@ type taskConversation struct {
 	Activities        []taskActivity        `json:"activities"`
 }
 
-// finalReply is the text of the last assistant message of a turn.
-func (conv *taskConversation) finalReply(turnID string) string {
+// finalReply is the text and sequence of the last assistant message of a
+// turn (sequence -1 when there is none).
+func (conv *taskConversation) finalReply(turnID string) (string, int64) {
 	reply, seq := "", int64(-1)
 	for _, msg := range conv.Messages {
 		if msg.TurnID == turnID && msg.Role == "assistant" && strings.TrimSpace(msg.Text) != "" && msg.Sequence >= seq {
 			reply, seq = msg.Text, msg.Sequence
 		}
 	}
-	return reply
+	return reply, seq
 }
 
 // taskHistoryPageLimit bounds how many older conversation pages a status read
@@ -1055,6 +1056,8 @@ type taskObservation struct {
 	// turnID is the turn the status describes (after retries), empty for a
 	// terminal session or before the turn exists.
 	turnID string
+	// activity is the session's reported activity state at this read.
+	activity string
 	// ownFix: the evaluation itself named the recovery (for example a
 	// terminal turn that stopped without a reply), so result.Fix is not the
 	// default "answer the pending request".
@@ -1164,9 +1167,11 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		reply:      eval.reply,
 	}
 	if eval.reply != "" {
-		if conv != nil {
-			res.replyCommand = fmt.Sprintf("ao session get %s --transcript 5 --cap 0", id.session)
-		} else {
+		if conv != nil && eval.replySequence >= 0 {
+			// The reply's own entry: --before is exclusive.
+			fullCap := 0
+			res.replyCommand = transcriptCommand(id.session, 1, eval.replySequence+1, &fullCap, "")
+		} else if conv == nil {
 			res.replyCommand = "ao session history " + id.session
 		}
 	}
@@ -1184,7 +1189,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		res = c.foldTaskWorkers(ctx, res, eval.spawned, eval.spawnedNow)
 	}
 	res.phase = eval.phase
-	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != ""}
+	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", activity: sess.Activity.State}
 }
 
 // waitingWorkersResult describes the workers that need a person: those with
@@ -1343,8 +1348,10 @@ type taskEvaluation struct {
 	// fix, when set, is the recovery the evaluation itself knows best; it
 	// takes the place of the default for its status.
 	fix string
-	// reply is the agent's final reply on a done turn.
-	reply string
+	// reply is the agent's final reply on a done turn; replySequence is its
+	// conversation entry's sequence (-1 for a terminal session's history).
+	reply         string
+	replySequence int64
 }
 
 // Why a task has not started yet.
@@ -1496,7 +1503,7 @@ func evaluateLiveTask(sess taskSession, conv *taskConversation, turnID string, l
 		return eval(taskStatusRunning, "the agent is working on it")
 	case "completed", "recovered":
 		res := eval(taskStatusDone, "the agent finished its turn")
-		res.reply = conv.finalReply(turn.ID)
+		res.reply, res.replySequence = conv.finalReply(turn.ID)
 		return res
 	case "failed":
 		reason := strings.TrimSpace(turn.ErrorMessage)
@@ -1741,7 +1748,7 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 		return terminalTurnEndedWithoutReply(sess, "the agent's turn on this task ended without a reply (terminal session) and the session has since moved on to later work; it likely ended on an error such as a usage limit or a failed request, or was interrupted. It was submitted, so do not start it again")
 	}
 	if replied {
-		done := taskEvaluation{status: taskStatusDone, reason: "the agent finished its turn (terminal session history)", reply: turn.AgentResponse}
+		done := taskEvaluation{status: taskStatusDone, reason: "the agent finished its turn (terminal session history)", reply: turn.AgentResponse, replySequence: -1}
 		if terminalTask {
 			// Terminal history has no records of the workers the turn started,
 			// so this confirms the orchestrator's own turn only.

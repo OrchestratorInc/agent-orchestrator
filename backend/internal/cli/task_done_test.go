@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -327,7 +328,7 @@ func TestTaskWaitUntilDoneTruncatesLongReplies(t *testing.T) {
 	reply := res["reply"].(string)
 	if res["replyTruncated"] != true || len([]rune(reply)) > taskReplyCap ||
 		!strings.HasPrefix(reply, "START ") || !strings.HasSuffix(reply, " END") ||
-		!strings.Contains(reply, "chars omitted; full entry: ao session get repo-1 --transcript 5 --cap 0") {
+		!strings.Contains(reply, "chars omitted; full entry: ao session get repo-1 --transcript 1 --before 3 --cap 0") {
 		t.Fatalf("reply (%d chars) = %.200q...", len([]rune(reply)), reply)
 	}
 }
@@ -391,5 +392,104 @@ func TestTaskWaitUntilStartedIsUnchanged(t *testing.T) {
 		if res := decodeTaskResult(t, out); res["status"] != "running" {
 			t.Fatalf("%v: result = %v", args, res)
 		}
+	}
+}
+
+// lateCancelContext reports cancellation through Err only, never Done, so a
+// read in flight completes and the cancel is seen right after it: the race of
+// a Ctrl-C landing just as a status read returns.
+type lateCancelContext struct {
+	context.Context
+	cancelled atomic.Bool
+}
+
+func (c *lateCancelContext) Err() error {
+	if c.cancelled.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A finished reading is kept when a cancel lands during that read, in the
+// loop and in the read made at the deadline: the task is done, not
+// interrupted.
+func TestTaskWaitUntilDoneKeepsAFinishedReadingDespiteACancel(t *testing.T) {
+	done := `{"turns":[{"id":"t1","state":"completed"}],"messages":[{"id":"m1","turnId":"t1","sequence":2,"role":"assistant","text":"all done"}]}`
+	for _, tc := range []struct {
+		name     string
+		finishAt time.Duration // when the task reads done (and the caller cancels)
+		timeout  time.Duration
+	}{
+		{name: "during the wait", finishAt: 10 * time.Second, timeout: time.Minute},
+		{name: "during the final read at the deadline", finishAt: time.Minute, timeout: time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			deps := fakeClockDeps()
+			start := deps.Now()
+			ctx := &lateCancelContext{Context: context.Background()}
+			cancel := func() { ctx.cancelled.Store(true) }
+			d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "active"))
+			d.setFunc("GET /api/v1/sessions/repo-1/conversation", func() (int, string) {
+				if deps.Now().Sub(start) < tc.finishAt {
+					return 200, `{"turns":[{"id":"t1","state":"running"}]}`
+				}
+				cancel() // the caller gives up as this read is answered
+				return 200, done
+			})
+			c := &commandContext{deps: deps.withDefaults()}
+			res := c.waitTaskDone(ctx, taskResult{TaskID: "repo-1"}, tc.timeout)
+			if res.Status != taskStatusDone || res.waitInterrupted || res.untilDoneTimedOut || res.reply != "all done" {
+				t.Fatalf("result = %+v; want the done reading with its reply", res)
+			}
+		})
+	}
+}
+
+// A terminal orchestrator task (timestamped id) whose session records no turn
+// for the brief: once the agent worked and has sat at its prompt past the
+// settle time, a person has to look (exit 3) instead of waiting 30 minutes.
+func TestTaskWaitUntilDoneTimestampedTerminalWithoutRecordedTurn(t *testing.T) {
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+		state := "waiting_input"
+		if elapsed := deps.Now().Sub(start); elapsed >= 2*time.Second && elapsed < 10*time.Second {
+			state = "active"
+		}
+		return 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"` + state + `"}}}`
+	})
+	d.set("GET /api/v1/sessions/repo-1/history", 200, `{"total":0,"offset":0,"turns":[]}`)
+
+	out, _, err := executeCLI(t, deps, "task", "wait", terminalTaskID(), "--until", "done", "--json")
+	if got := ExitCode(err); got != 3 {
+		t.Fatalf("exit = %d (%v), want 3\n%s", got, err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	if res["status"] != "needs_input" || res["reply"] != "" ||
+		!strings.Contains(res["reason"].(string), "no turn with a reply was recorded for this task") ||
+		!strings.Contains(res["fix"].(string), "ao session get repo-1") {
+		t.Fatalf("result = %v", res)
+	}
+	// Not before the settle time at the prompt, and well before the timeout.
+	if waited := deps.Now().Sub(start); waited < 10*time.Second+taskTerminalNoReplySettle || waited > time.Minute {
+		t.Fatalf("returned after %s", waited)
+	}
+}
+
+// Before the agent has worked, a timestamped terminal task at its prompt keeps
+// waiting (the brief may not have been picked up yet).
+func TestTaskWaitUntilDoneTimestampedTerminalIdleKeepsWaiting(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-1/history", 200, `{"total":0,"offset":0,"turns":[]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", terminalTaskID(), "--until", "done", "--timeout", "2m", "--json")
+	if got := ExitCode(err); got != 4 {
+		t.Fatalf("exit = %d (%v), want 4\n%s", got, err, out)
+	}
+	if res := decodeTaskDoneResult(t, out); !strings.Contains(res["reason"].(string), "still in progress") {
+		t.Fatalf("result = %v", res)
 	}
 }
