@@ -33,6 +33,7 @@ import {
 	useGitHubAuthRequirement,
 	useSystemRequirementsGate,
 } from "../../hooks/useSystemRequirementsGate";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import type { AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
@@ -175,6 +176,9 @@ export function FirstRunOnboarding() {
 	// The workspace query reports only the local list as loaded. Cloud projects,
 	// own and shared, count as projects too, so wait for them while they load; a signed-out
 	// (disabled) or failed cloud query does not hold onboarding back.
+	// The own-project query stays disabled until the organization resolves, so
+	// that lookup is waited on first.
+	const cloudOrg = useCloudOrg();
 	const cloudProjects = useCloudProjectsQuery();
 	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
 	const navigate = useNavigate();
@@ -190,6 +194,7 @@ export function FirstRunOnboarding() {
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
 		workspaceQuery.isSuccess &&
+		!cloudOrg.isLoading &&
 		!cloudProjects.isLoading &&
 		!sharedWorkspaces.isLoading;
 

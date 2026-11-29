@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	workspaces: [] as Array<{ id: string; kind: string }>,
 	cloudLoading: false,
 	sharedLoading: false,
+	orgLoading: false,
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -26,6 +27,10 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useSharedCloudWorkspacesQuery: () => ({ isLoading: mocks.sharedLoading }),
 }));
 
+vi.mock("../../hooks/useCloudOrg", () => ({
+	useCloudOrg: () => ({ isLoading: mocks.orgLoading }),
+}));
+
 function renderOnboarding() {
 	return render(
 		<QueryClientProvider client={new QueryClient()}>
@@ -41,11 +46,12 @@ describe("FirstRunOnboarding cloud projects gate", () => {
 		mocks.workspaces = [];
 		mocks.cloudLoading = false;
 		mocks.sharedLoading = false;
+		mocks.orgLoading = false;
 		vi.spyOn(aoBridge.appState, "getFirstRunProjectPrompt").mockResolvedValue("pending");
 		markSeen = vi.spyOn(aoBridge.appState, "markFirstRunProjectPromptSeen").mockResolvedValue(undefined);
 	});
 
-	it.each(["cloudLoading", "sharedLoading"] as const)("does not open on an empty local list while %s", async (loading) => {
+	it.each(["orgLoading", "cloudLoading", "sharedLoading"] as const)("does not open on an empty local list while %s", async (loading) => {
 		mocks[loading] = true;
 		const { container, rerender } = renderOnboarding();
 		// Let the first-run flag resolve to "pending".
