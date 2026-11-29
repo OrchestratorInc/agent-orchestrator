@@ -16,7 +16,6 @@ import {
 	type SessionCanvas,
 	sessionCanvasQueryKey,
 } from "../hooks/useSessionCanvas";
-import { type CanvasSnapshot, useCanvasSnapshots } from "../hooks/useCanvasSnapshots";
 import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { wheelZoomFactor } from "../lib/artifact-zoom";
@@ -48,8 +47,6 @@ const ANIMATE_MS = 240;
 const ANIMATE_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
 /** A press that moves less than this is a click, not a pan. */
 const DRAG_SLOP_PX = 3;
-/** How far past the board's edges, as a share of its size, frames stay loaded once the view stops. */
-const LIVE_MARGIN = 0.5;
 /** How long a frame the agent just rewrote stays outlined. */
 const WRITE_FLASH_MS = 1200;
 
@@ -163,31 +160,12 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	pickingRef.current = picking;
 	// Pages read the app theme before first paint, as renders in the thread do.
 	const themeFragment = useMemo(() => renderThemeFragment(readRenderTheme(), "fullscreen"), []);
-	const snapshots = useCanvasSnapshots(sessionId, frames, themeFragment);
-
-	// Frames near enough to the view to keep their live page loaded; null until the view first settles.
-	const [liveIds, setLiveIds] = useState<ReadonlySet<string> | null>(null);
-	const refreshLive = useCallback(() => {
-		const rect = viewportRef.current?.getBoundingClientRect();
-		if (!rect || rect.width <= 0 || rect.height <= 0) return;
-		const camera = cameraRef.current;
-		const marginX = rect.width * LIVE_MARGIN;
-		const marginY = rect.height * LIVE_MARGIN;
-		const left = (-marginX - camera.x) / camera.zoom;
-		const top = (-marginY - camera.y) / camera.zoom;
-		const right = (rect.width + marginX - camera.x) / camera.zoom;
-		const bottom = (rect.height + marginY - camera.y) / camera.zoom;
-		const ids = framesRef.current
-			.filter((frame) => frame.x < right && frame.x + frame.width > left && frame.y < bottom && frame.y + frame.height > top)
-			.map((frame) => frame.id);
-		setLiveIds((previous) => (previous && previous.size === ids.length && ids.every((id) => previous.has(id)) ? previous : new Set(ids)));
-	}, []);
 
 	// The zoom the screen-size parts (titles, pins, outlines) are drawn for. It
 	// changes only once the view stops: changing it re-lays those parts out, and
 	// doing that on every step of a pinch was what made the board lag.
 	const committedZoom = useRef<number | null>(null);
-	const motion = useRef({ moving: false, zooming: false });
+	const zooming = useRef(false);
 	const apply = useCallback((next: Camera, animate = false) => {
 		cameraRef.current = next;
 		viewMemory.set(sessionId, { camera: next, follow: followRef.current });
@@ -203,17 +181,10 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		if (committedZoom.current === null) {
 			committedZoom.current = next.zoom;
 			world.style.setProperty("--canvas-zoom", String(next.zoom));
-		} else {
-			// While the view moves, frames show their snapshots (styles.css) and,
-			// while it zooms, the screen-size parts hide until it stops.
-			if (!motion.current.moving) {
-				motion.current.moving = true;
-				board.dataset.moving = "";
-			}
-			if (!motion.current.zooming && Math.abs(next.zoom - committedZoom.current) > 1e-6) {
-				motion.current.zooming = true;
-				board.dataset.zooming = "";
-			}
+		} else if (!zooming.current && Math.abs(next.zoom - committedZoom.current) > 1e-6) {
+			// While it zooms, the screen-size parts hide until it stops (styles.css).
+			zooming.current = true;
+			board.dataset.zooming = "";
 		}
 		// One layer while moving so a pan stays smooth; dropped once still, so
 		// the frames re-raster sharp at the new zoom instead of staying blurred.
@@ -231,12 +202,10 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			}
 			const label = `${Math.round(zoom * 100)}%`;
 			if (zoomLabelRef.current && zoomLabelRef.current.textContent !== label) zoomLabelRef.current.textContent = label;
-			motion.current = { moving: false, zooming: false };
-			delete settledBoard.dataset.moving;
+			zooming.current = false;
 			delete settledBoard.dataset.zooming;
-			refreshLive();
 		}, glide ? ANIMATE_MS + 60 : 180);
-	}, [refreshLive, sessionId]);
+	}, [sessionId]);
 
 	useEffect(() => () => clearTimeout(settleTimer.current), []);
 
@@ -297,8 +266,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const hadFrames = lastLayoutKey.current !== "";
 		lastLayoutKey.current = layoutKey;
 		if (followRef.current) fitTo(framesRef.current, 1, hadFrames);
-		refreshLive();
-	}, [fitTo, layoutKey, refreshLive]);
+	}, [fitTo, layoutKey]);
 
 	// A frame that is gone cannot stay selected or hold a mark or a draft; a
 	// rewritten one may have moved its elements, so its marks go too.
@@ -767,9 +735,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 							<CanvasFrameView
 								frame={frame}
 								key={frame.id}
-								// A frame far from the view unloads its page once a picture of it can stand in.
-								live={!snapshots.has(frame.id) || liveIds === null || liveIds.has(frame.id)}
-								snapshot={snapshots.get(frame.id)}
 								onComment={commentAtMenuPoint}
 								onKeep={keepAsArtifact}
 								onSelect={setSelectedId}
@@ -940,8 +905,6 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId,
 	frame,
 	selected,
-	live,
-	snapshot,
 	themeFragment,
 	onSelect,
 	onZoomTo,
@@ -954,8 +917,6 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	selected: boolean;
 	/** The frame's Comment chip shares the title's line, so the title stops short of it. */
 	titleRoom: boolean;
-	live: boolean;
-	snapshot: CanvasSnapshot | undefined;
 	themeFragment: string;
 	onSelect: (id: string) => void;
 	onZoomTo: (id: string) => void;
@@ -983,8 +944,6 @@ const CanvasFrameView = memo(function CanvasFrameView({
 				<div
 					className="group/frame absolute"
 					data-canvas-frame={frame.id}
-					// A picture of this revision can stand in for the page while the board moves (styles.css).
-					data-snapshot={snapshot?.revision === frame.revision ? "" : undefined}
 					style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, "--frame-w": `${frame.width}px` } as CSSProperties}
 				>
 					<div
@@ -1006,16 +965,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 								: "[box-shadow:0_0_0_calc(1px/var(--canvas-zoom))_var(--color-border)] group-hover/frame:[box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]",
 						)}
 					>
-						{snapshot ? (
-							<img
-								alt=""
-								aria-hidden="true"
-								className="pointer-events-none absolute inset-0 h-full w-full select-none"
-								draggable={false}
-								src={snapshot.url}
-							/>
-						) : null}
-						{live && revisions.map((revision) => (
+						{revisions.map((revision) => (
 							<iframe
 								className={cn("pointer-events-none absolute inset-0 h-full w-full border-0 bg-transparent", revision !== shownRevision && "opacity-0")}
 								data-shown={revision === shownRevision ? "" : undefined}

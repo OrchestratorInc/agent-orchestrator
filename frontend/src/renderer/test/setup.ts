@@ -270,9 +270,6 @@ if (typeof window !== "undefined") {
 		artifactSnapshot: {
 			request: async () => false,
 		},
-		canvasSnapshot: {
-			render: async () => null,
-		},
 		daemon: {
 			getStatus: async () => ({ state: "stopped" }),
 			start: async () => ({ state: "starting" }),

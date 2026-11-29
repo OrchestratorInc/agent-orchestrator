@@ -9078,13 +9078,9 @@ html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector
 	color: var(--muted-foreground);
 }
 
-/* The design canvas while its view moves (SessionCanvasView): a frame shows the
- * picture of its page instead of the live page, and while it zooms, the parts
- * drawn at screen size (titles, pins, outlines) hide until the zoom they are
- * drawn for catches up, then fade back. */
-.session-canvas__board[data-moving] [data-canvas-frame][data-snapshot] iframe {
-	visibility: hidden;
-}
+/* The design canvas while it zooms (SessionCanvasView): the parts drawn at
+ * screen size (titles, pins, outlines) hide until the zoom they are drawn for
+ * catches up, then fade back. */
 .session-canvas__board[data-zooming] [data-canvas-overlay] {
 	opacity: 0;
 }
