@@ -534,6 +534,21 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, err
 	}
 
+	// A live pane or a resumed native session keeps the model its launch
+	// started with (OpenCode 2 stores it on the session), so a pass that wants
+	// another model needs a fresh reviewer even when no override was passed,
+	// for example after the project's reviewer model changed. While a pass is
+	// still running, its reviewer is left alone: replacing the pane would kill
+	// that review, which is not restarted here. The new task then queues behind
+	// it on the serving model and is recorded with that model, so the change
+	// is still seen, and applied, on the next trigger.
+	servingModel, servingKnown := launchedModel(runs, harness, reviewRow.ReviewerLaunchID)
+	modelChanged := servingKnown && servingModel != strings.TrimSpace(config.Model)
+	keepServingReviewer := modelChanged && hadRunningReviewer && !hasConfigOverride
+	runModel := config.Model
+	if keepServingReviewer {
+		runModel = servingModel
+	}
 	var created []domain.ReviewRun
 	type staleSupersede struct {
 		prURL     string
@@ -598,7 +613,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			// Completion refreshes this snapshot before delivery. Keeping the
 			// trigger-time value also makes a running pass truthful in the API.
 			AutoInjectReview: worker.AutoInjectReview,
-			ReviewerModel:    config.Model,
+			ReviewerModel:    runModel,
 		}
 		if err := e.store.InsertReviewRun(ctx, run); err != nil {
 			if errors.Is(err, domain.ErrDuplicateReviewRun) {
@@ -699,14 +714,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	queueRuns = append(queueRuns, created...)
 	queue := reviewQueue(queueRuns)
 	launchRun := queueRuns[0]
-	// A live pane or a resumed native session keeps the model it started with
-	// (OpenCode 2 stores it on the session), so a pass that wants another model
-	// needs a fresh reviewer even when no override was passed, for example after
-	// the project's reviewer model changed. While a pass is still running, its
-	// reviewer is left alone: replacing the pane would kill that review, which
-	// is not restarted here. The new task queues behind it, and the next launch
-	// picks up the model.
-	freshReviewer := hasConfigOverride || (!hadRunningReviewer && reviewerModelChanged(runs, harness, config.Model))
+	freshReviewer := hasConfigOverride || (modelChanged && !keepServingReviewer)
 	launchAgentSessionID := reviewRow.AgentSessionID
 	if freshReviewer || selectedMode == domain.ReviewerInterfaceChat {
 		launchAgentSessionID = ""
@@ -1063,20 +1071,29 @@ func (e *Engine) SwitchReviewer(
 	return e.listLocked(ctx, workerID, selected)
 }
 
-// reviewerModelChanged reports whether model differs from the one the harness's
-// reviewer last launched with. Runs that never launched carry no evidence.
-func reviewerModelChanged(runs []domain.ReviewRun, harness domain.ReviewerHarness, model string) bool {
-	var last *domain.ReviewRun
+// launchedModel returns the model the reviewer's current launch started
+// with: the one recorded on that launch's earliest run. Later runs a kept pane
+// serves record the same model, and a launch's native session keeps it.
+// ok is false when no run of the current launch is known.
+func launchedModel(runs []domain.ReviewRun, harness domain.ReviewerHarness, launchID string) (string, bool) {
+	launchID = strings.TrimSpace(launchID)
+	if launchID == "" {
+		return "", false
+	}
+	var first *domain.ReviewRun
 	for i := range runs {
 		run := &runs[i]
-		if run.Harness != harness || strings.TrimSpace(run.LaunchID) == "" {
+		if run.Harness != harness || strings.TrimSpace(run.LaunchID) != launchID {
 			continue
 		}
-		if last == nil || run.CreatedAt.After(last.CreatedAt) {
-			last = run
+		if first == nil || run.CreatedAt.Before(first.CreatedAt) {
+			first = run
 		}
 	}
-	return last != nil && strings.TrimSpace(last.ReviewerModel) != strings.TrimSpace(model)
+	if first == nil {
+		return "", false
+	}
+	return strings.TrimSpace(first.ReviewerModel), true
 }
 
 func reviewerPaneReusable(reviewRow domain.Review, hadRunningReviewer bool) bool {

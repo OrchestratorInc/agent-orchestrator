@@ -2227,6 +2227,31 @@ func TestTriggerChangedReviewerModelKeepsRunningReviewer(t *testing.T) {
 		if run.ID == "run-a" && run.Status != domain.ReviewRunRunning {
 			t.Fatalf("running pass on PR 2 changed to %q", run.Status)
 		}
+		// The kept pane serves the new pass on its own model.
+		if run.ID != "run-a" && run.ReviewerModel != "model-a" {
+			t.Fatalf("queued pass recorded model %q, want the serving model-a", run.ReviewerModel)
+		}
+	}
+
+	// Once both passes end, the model change still applies: the next pass
+	// starts a fresh reviewer instead of resuming the model-a session.
+	for i := range store.runs {
+		store.runs[i].Status = domain.ReviewRunCompleted
+		store.runs[i].Verdict = domain.VerdictApproved
+	}
+	prs.prs[0].HeadSHA = "sha2"
+	launcher.notified, launcher.spawned, launcher.destroyed = false, false, false
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("second Trigger: %v", err)
+	}
+	if !launcher.spawned || launcher.notified {
+		t.Fatalf("changed model should relaunch after the running pass ends: %+v", launcher)
+	}
+	if got := launcher.gotSpec.AgentSessionID; got != "" {
+		t.Fatalf("relaunch resumed native session %q", got)
+	}
+	if got := launcher.gotSpec.AgentConfig.Model; got != "model-b" {
+		t.Fatalf("relaunch model = %q, want model-b", got)
 	}
 }
 
