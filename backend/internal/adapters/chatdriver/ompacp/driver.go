@@ -63,9 +63,11 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	if effort := strings.TrimSpace(settings.Effort); effort != "" {
 		// OMP ACP advertises its thinking-level config option as "thinking"
 		// (category: thought_level). Sending "thought_level" or "effort" triggers
-		// "Unknown ACP config option". The option is marked optional so an
-		// unsupported value is a no-op rather than a session-launch failure.
-		options = append(options, acpdriver.SessionOption{ID: "thinking", Value: effort, Optional: true})
+		// "Unknown ACP config option".
+		// resolveAgentConfigOnce only forwards values OMP's catalog lists, so a
+		// rejected value means OMP's catalog and its runtime disagree and must
+		// fail loudly rather than silently run at a different level.
+		options = append(options, acpdriver.SessionOption{ID: "thinking", Value: effort})
 	}
 	if len(options) == 0 {
 		return nil
