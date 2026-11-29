@@ -282,6 +282,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		sessionId: string; conversationId: string; sourceHarness: string; target: PendingAgentSwitch;
 		state?: components["schemas"]["ProviderSwitchState"];
 		readingBack?: boolean;
+		// The daemon accepted the switch but no read has said where it landed yet.
+		unconfirmed?: { attempts: number; read: () => Promise<components["schemas"]["ProviderSwitchState"] | undefined> };
 	}>();
 	// The chat is the tab in front: not a file, terminal or reviewer tab.
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
@@ -323,7 +325,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const snapshotPredatesSwitch = acknowledgedSwitch && snapshot && snapshot.latestSequence < afterSequence;
 	const targetObserved = acknowledgedSwitch
 		? currentHarness === acknowledgedSwitch.harness && !snapshotPredatesSwitch
-		: !sentSwitch?.readingBack && currentHarness !== sentSwitch?.sourceHarness;
+		: sentSwitch?.unconfirmed
+			? currentHarness === sentSwitch.target.harness
+			: !sentSwitch?.readingBack && currentHarness !== sentSwitch?.sourceHarness;
 	// The send can finish before the conversation refetch. Keep the sent choice on screen
 	// until a snapshot reflects that send or a later switch, without sending the switch again.
 	const switchAwaitingSnapshot = sentSwitch?.sessionId === uiSessionId && sentSwitch.conversationId === snapshot?.conversationId &&
@@ -333,6 +337,20 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	useEffect(() => {
 		if (currentHarness && sentSwitch && !switchAwaitingSnapshot) setSentSwitch(undefined);
 	}, [currentHarness, sentSwitch, switchAwaitingSnapshot]);
+	// Until a read says where an accepted switch landed, the chat is read again, backing off.
+	useEffect(() => {
+		const unconfirmed = sentSwitch?.unconfirmed;
+		if (!sentSwitch || !unconfirmed) return;
+		const choice = sentSwitch;
+		const timer = setTimeout(() => {
+			void unconfirmed.read().then((fresh) => setSentSwitch((current) => {
+				if (current !== choice) return current;
+				if (!fresh) return { ...choice, unconfirmed: { ...unconfirmed, attempts: unconfirmed.attempts + 1 } };
+				return fresh.conversationId === choice.conversationId ? { ...choice, state: fresh, unconfirmed: undefined } : undefined;
+			}));
+		}, Math.min(SWITCH_READ_RETRY_MAX_MS, SWITCH_READ_RETRY_MS * 2 ** unconfirmed.attempts));
+		return () => clearTimeout(timer);
+	}, [sentSwitch]);
 	// Catalogs are cached by session; a switch made elsewhere (another window or device)
 	// leaves the outgoing agent's, so they follow the agent the chat reports.
 	useEffect(() => {
@@ -943,16 +961,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 								sourceHarness: snapshot.harness, target: pendingSwitch, state, readingBack: Boolean(readback),
 							};
 							setSentSwitch(sentChoice);
-							// The accepted switch landed after the snapshot held when sending.
-							const sentAfter = {
-								harness: targetHarness, conversationId: sentChoice.conversationId,
-								activeBranchId: snapshot.activeBranchId, latestSequence: snapshot.latestSequence,
-							};
+							const retry = sent?.retryProviderSwitchReadback;
 							void readback?.then((fresh) => setSentSwitch((current) => {
 								if (current !== sentChoice) return current;
-								// A failed read says nothing about the accepted switch, so the picked agent stays
-								// on screen until a snapshot from after that send shows the chat's agent.
-								if (!fresh) return { ...sentChoice, state: sentAfter, readingBack: false };
+								// A failed read says nothing about the accepted switch or where it landed, so
+								// the picked agent stays on screen while the chat is read again.
+								if (!fresh) return retry ? { ...sentChoice, readingBack: false, unconfirmed: { attempts: 0, read: retry } } : { ...sentChoice, readingBack: false };
 								return fresh.conversationId === sentChoice.conversationId ? { ...sentChoice, state: fresh, readingBack: false } : undefined;
 							}));
 						}
@@ -1080,6 +1094,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	);
 });
 
+/** The first wait before reading an accepted switch again, doubling up to the cap. */
+const SWITCH_READ_RETRY_MS = 1_000;
+const SWITCH_READ_RETRY_MAX_MS = 30_000;
 const HOST_REFUSALS = new Set(["BAD_PASSWORD", "HOST_API_INCOMPATIBLE", "DEVICE_REVOKED", "DEVICE_CREDENTIAL_REQUIRED"]);
 
 function whenSessionRecovered(queryClient: QueryClient, held: WorkspaceSession, hostId?: string): Promise<void> {

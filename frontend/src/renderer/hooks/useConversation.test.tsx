@@ -1158,6 +1158,26 @@ describe("conversation branching commands", () => {
 		});
 	});
 
+	it("reads an accepted switch again after its fresh read fails", async () => {
+		postMock.mockResolvedValueOnce({ data: { message: { turnId: "turn-9", duplicate: false } }, response: new Response() });
+		getMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
+		let acknowledged: Awaited<ReturnType<typeof result.current.send>> | undefined;
+		await act(async () => {
+			acknowledged = await result.current.send({ text: "First turn", clientMessageId: "m1", providerSwitch: { targetHarness: "codex" } });
+		});
+		await act(async () => { await expect(acknowledged?.providerSwitchReadback).resolves.toBeUndefined(); });
+
+		getMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+		await act(async () => { await expect(acknowledged?.retryProviderSwitchReadback?.()).resolves.toBeUndefined(); });
+		getMock.mockResolvedValueOnce({ data: { ...WIRE, harness: "codex", activeBranchId: "codex-branch", latestSequence: 8 } });
+		await act(async () => {
+			await expect(acknowledged?.retryProviderSwitchReadback?.()).resolves.toEqual({
+				harness: "codex", conversationId: "conv-1", activeBranchId: "codex-branch", latestSequence: 8,
+			});
+		});
+	});
+
 	it("keeps a newer branch that lands while the fresh switch read is pending", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 		const stableWrapper = ({ children }: { children: ReactNode }) =>
