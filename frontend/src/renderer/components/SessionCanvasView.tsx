@@ -720,7 +720,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					// The tools, as in Figma's toolbar: Move pans and selects; Annotate
 					// outlines elements on hover, comments on a click and on a dragged area.
 					<div
-						className="flex shrink-0 items-center gap-0.5 border-b border-border bg-background p-(--canvas-tool-inset)"
+						className="flex shrink-0 items-center gap-0.5 border-b border-border p-(--canvas-tool-inset)"
 						data-canvas-chrome=""
 						role="toolbar"
 						aria-label={t("canvas.tools")}
@@ -745,7 +745,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 				<div
 					ref={viewportRef}
 					aria-label={t("canvas.aria")}
-					className="session-canvas__board relative min-h-0 w-full flex-1 touch-none select-none overflow-hidden bg-muted outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+					className="session-canvas__board relative min-h-0 w-full flex-1 touch-none select-none overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
 					data-no-swipe-nav=""
 					data-telemetry-surface="inspector_canvas"
 					onDoubleClick={onDoubleClick}
