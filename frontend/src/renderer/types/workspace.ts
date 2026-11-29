@@ -2,10 +2,12 @@ import { deliverableArtifacts, type Deliverable } from "../../../../packages/sha
 import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
 import {
 	AGENT_OPTIONS,
+	agentLabel,
 	toKanbanColumn,
 	toSessionActivity,
 	toSessionStatus,
 	type AgentId,
+	type BoardTrackerIssue,
 	type KanbanColumn,
 	type SessionActivity,
 	type SessionActivityState,
@@ -149,6 +151,12 @@ export type WorkspaceSession = {
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;
 	provider: AgentProvider;
+	/**
+	 * The agent the project named for this session's role when the session's
+	 * agent was last chosen: at spawn, or by switching agents. Absent for
+	 * sessions from before the daemon recorded it.
+	 */
+	roleAgent?: AgentProvider;
 	/** Reviewer selected for this session; absent means use the project default. */
 	reviewerHarness?: ReviewerHarnessId;
 	/** Per-session reviewer override, including hidden fields preserved across saves. */
@@ -230,6 +238,10 @@ export type WorkspaceSession = {
 	autoInjectReview?: boolean;
 	/** Whether CI failures are automatically injected into the worker. */
 	autoInjectCI?: boolean;
+	/** The Orchestrator Cloud session this session moved to; it is archived here and continues there. */
+	movedTo?: { orgId: string; sessionId: string; at?: string };
+	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */
+	moveStarted?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
 	createdAt?: string;
 	/** ISO timestamp from the daemon. */
@@ -289,6 +301,8 @@ export type WorkspaceSession = {
 		requestedBy?: { userId: string; name: string };
 		/** The control-plane user who started the session; only they share its files as public links. */
 		createdByUserId?: string;
+		/** Set on an AO Cloud automation run's session: it is shared only to watch, with teams and by link. */
+		automationRunId?: string;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
 		sandboxProvider?: string;
@@ -303,23 +317,94 @@ export type WorkspaceSession = {
 		startupError?: { code: string; message: string; at: string; detail?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */
 		coderWorkspaceUrl?: string;
+		/** The session moved to another computer and continues there; it cannot be restored. */
+		movedAway?: true;
 	};
 };
 
-// Tracker providers whose ids the intake daemon stamps sessions with, in
-// "<provider>:<native>" form. Adding a provider (Linear, Jira, ...) later is
-// just another prefix in this list — no caller of canonicalTrackerIssueId
-// needs to change.
-const TRACKER_PROVIDER_PREFIXES = ["github:"] as const;
+// The ids tracker intake stamps on sessions (trackerintake.CanonicalIssueID):
+// "github:owner/repo#12" and "gitlab:group/sub/repo#7", with "@host" when the
+// forge is not github.com or gitlab.com.
+const GITHUB_ISSUE_ID = /^github:([\w.-]+\/[\w.-]+)#([1-9]\d*)(?:@([\w.-]+(?::\d+)?))?$/;
+const GITLAB_ISSUE_ID = /^gitlab:([\w.-]+(?:\/[\w.-]+)+)#([1-9]\d*)(?:@([\w.-]+(?::\d+)?))?$/;
 
-/**
- * The provider-prefixed issue id if `issueId` came from tracker intake, or
- * undefined for manually created sessions (whose issueId, if any, is a plain
- * task title with no provider prefix).
- */
-export function canonicalTrackerIssueId(issueId?: string): string | undefined {
+/** Resolve intake ids, full issue URLs and owner/repo#N refs; a bare number is never linked. */
+export function trackerIssueLink(issueId?: string, repository?: string, provider?: "github" | "gitlab"): BoardTrackerIssue | undefined {
 	if (!issueId) return undefined;
-	return TRACKER_PROVIDER_PREFIXES.some((prefix) => issueId.startsWith(prefix)) ? issueId : undefined;
+	issueId = issueId.trim();
+	const github = GITHUB_ISSUE_ID.exec(issueId);
+	if (github) {
+		const [, repo, number, host = "github.com"] = github;
+		return issueLink("github", repo, number, `https://${host}`, true);
+	}
+	const gitlab = GITLAB_ISSUE_ID.exec(issueId);
+	if (gitlab) {
+		const [, repo, number, host = "gitlab.com"] = gitlab;
+		return issueLink("gitlab", repo, number, `https://${host}`, true);
+	}
+	const project = repository ? projectForge(repository, provider) : undefined;
+	try {
+		if (/^https?:\/\//.test(issueId)) {
+			const url = new URL(issueId);
+			if (url.username || url.password) return undefined;
+			// Only a known forge, or the project's own forge, says whose issue this is.
+			const forge = knownForge(url.hostname) ?? (project && project.origin === url.origin ? project.forge : undefined);
+			const match = /^\/(.+?)\/(?:(-)\/)?issues\/([1-9]\d*)\/?$/.exec(url.pathname);
+			if (!forge || !match || (forge === "gitlab") !== Boolean(match[2])) return undefined;
+			return issueLink(forge, match[1], match[3], url.origin);
+		}
+	} catch {
+		return undefined;
+	}
+	const ref = /^([\w.-]+(?:\/[\w.-]+)+)#([1-9]\d*)$/.exec(issueId);
+	return ref && project ? issueLink(project.forge, ref[1], ref[2], project.origin) : undefined;
+}
+
+/** The repository path ("owner/repo", "group/sub/repo") of a git remote URL. */
+export function repositoryPath(repository: string): string | undefined {
+	return parseRepository(repository)?.path;
+}
+
+function parseRepository(repository: string): { url: URL; path: string } | undefined {
+	try {
+		const scp = /^git@([^/:]+):(.+)$/.exec(repository);
+		const url = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : repository);
+		if (!["https:", "http:", "ssh:"].includes(url.protocol) || url.search || url.hash) return undefined;
+		return { url, path: url.pathname.replace(/^\/|\/$/g, "").replace(/\.git$/, "") };
+	} catch {
+		return undefined;
+	}
+}
+
+function knownForge(hostname: string): "github" | "gitlab" | undefined {
+	const host = hostname.toLowerCase();
+	if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".ghe.io") || host.endsWith(".ghe.com")) return "github";
+	if (host === "gitlab.com" || host === "www.gitlab.com") return "gitlab";
+	return undefined;
+}
+
+function projectForge(repository: string, provider?: "github" | "gitlab"): { forge: "github" | "gitlab"; origin: string } | undefined {
+	const parsed = parseRepository(repository);
+	if (!parsed) return undefined;
+	const { url } = parsed;
+	const host = url.hostname.toLowerCase();
+	const forge = knownForge(host) ?? provider;
+	if (!forge) return undefined;
+	if (url.protocol === "ssh:" && url.port && host !== "github.com" && host !== "gitlab.com") return undefined;
+	// An SSH port says nothing about the browser's port.
+	return { forge, origin: url.protocol === "ssh:" ? `https://${url.hostname}` : url.origin };
+}
+
+function issueLink(provider: "github" | "gitlab", repo: string, rawNumber: string, origin: string, intake = false): BoardTrackerIssue | undefined {
+	const number = Number(rawNumber);
+	const parts = repo.split("/");
+	if (!Number.isSafeInteger(number) || number <= 0 || parts.length < 2 || (provider === "github" && parts.length !== 2) || parts.some((part) => !/^[\w.-]+$/.test(part) || part === "." || part === "..")) return undefined;
+	try {
+		const url = new URL(`/${repo}/${provider === "gitlab" ? "-/issues" : "issues"}/${number}`, origin);
+		return intake ? { number, repo, url: url.href, intake } : { number, repo, url: url.href };
+	} catch {
+		return undefined;
+	}
 }
 
 export type ProjectKind = "single_repo" | "workspace" | "scratch";
@@ -605,15 +690,27 @@ export function hasConfiguredOrchestratorAgent(
 	return Boolean(workspace?.orchestratorAgent);
 }
 
-export function orchestratorNeedsRestart(workspace: WorkspaceSummary, orchestrator?: WorkspaceSession): boolean {
-	if (!orchestrator || !workspace.orchestratorAgent) return false;
-	return orchestrator.provider !== workspace.orchestratorAgent;
+/**
+ * Whether the project's orchestrator agent setting changed after the running
+ * orchestrator's agent was chosen, and the orchestrator is not on the new
+ * agent. Like a worker, an orchestrator may run another agent than the
+ * project's setting: a spawn can pick one and switching agents picks another,
+ * so the running agent alone is never drift. Without a record of the setting
+ * at that choice (sessions from before it was kept) nothing is reported.
+ */
+export function orchestratorAgentSettingChanged(
+	workspace: Pick<WorkspaceSummary, "orchestratorAgent">,
+	orchestrator?: Pick<WorkspaceSession, "provider" | "roleAgent">,
+): boolean {
+	const configured = workspace.orchestratorAgent;
+	if (!orchestrator?.roleAgent || !configured) return false;
+	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured;
 }
 
 export type OrchestratorHealth =
 	| { state: "ok" }
 	| { state: "restarting"; message: string }
-	| { state: "restart_needed"; message: string }
+	| { state: "agent_setting_changed"; message: string }
 	| { state: "missing"; message: string }
 	| { state: "duplicates"; message: string };
 
@@ -636,10 +733,10 @@ export function orchestratorHealth(workspace: WorkspaceSummary, restarting = fal
 	if (!orchestrator) {
 		return { state: "missing", message: "No orchestrator is running for this project." };
 	}
-	if (orchestratorNeedsRestart(workspace, orchestrator)) {
+	if (workspace.orchestratorAgent && orchestratorAgentSettingChanged(workspace, orchestrator)) {
 		return {
-			state: "restart_needed",
-			message: `Configured orchestrator agent is ${workspace.orchestratorAgent}; running agent is ${orchestrator.provider}.`,
+			state: "agent_setting_changed",
+			message: `This project's orchestrator agent is now ${agentLabel(workspace.orchestratorAgent)}. The running orchestrator stays on ${agentLabel(orchestrator.provider)}; a restart starts a new one on ${agentLabel(workspace.orchestratorAgent)}.`,
 		};
 	}
 	return { state: "ok" };

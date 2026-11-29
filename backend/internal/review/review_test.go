@@ -728,6 +728,27 @@ func TestTriggerSpawnsNewReviewerAndRecordsRunAfterLaunch(t *testing.T) {
 	}
 }
 
+func TestTriggerChecksPerPassKiroEffort(t *testing.T) {
+	// Kiro only warns about an unknown level and runs at the model default, so
+	// a per-pass level for a Kiro reviewer must fail before anything launches.
+	store := &fakeStore{}
+	launcher := &fakeLauncher{handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	_, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "hihg"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), `effort "hihg" is not a Kiro level`) {
+		t.Fatalf("Trigger error = %v, want ErrInvalid naming the Kiro levels", err)
+	}
+	if launcher.spawned || len(store.runs) != 0 {
+		t.Fatalf("rejected trigger launched=%v runs=%d, want nothing started", launcher.spawned, len(store.runs))
+	}
+
+	res, err := trigger(context.Background(), eng, "mer-1", domain.ReviewerKiro, domain.AgentConfig{Effort: "high"})
+	if err != nil || !launcher.spawned || launcher.gotSpec.AgentConfig.Effort != "high" {
+		t.Fatalf("Trigger high = %+v, %v, spawned=%v effort=%q; want a Kiro pass at high", res, err, launcher.spawned, launcher.gotSpec.AgentConfig.Effort)
+	}
+}
+
 func TestTriggerPersistsChatModeBeforeCreatingReviewerConversation(t *testing.T) {
 	ctx := context.Background()
 	store := newSQLiteReviewStore(t)

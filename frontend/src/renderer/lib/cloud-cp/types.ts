@@ -207,10 +207,314 @@ export interface CloudCpNotification {
 	title: string;
 	body: string;
 	status: "unread" | "read";
+	/** Kind-specific detail; a `mentioned` row's is a CloudCpMentionNotificationMetadata. */
+	metadata?: Record<string, unknown>;
 	resolvedAt?: string;
 	createdAt: string;
 	updatedAt: string;
 }
+
+/**
+ * A `mentioned` notification's metadata: who wrote it, the message's event,
+ * the team that named the recipient (when only a team did), and what to show
+ * on the row's "session · project · time" line.
+ */
+export interface CloudCpMentionNotificationMetadata {
+	authorUserId?: string;
+	authorName?: string;
+	/** The session event (the message or steer) that named them. */
+	sequence?: number;
+	turnId?: string;
+	teamId?: string;
+	teamName?: string;
+	sessionTitle?: string;
+	projectName?: string;
+	/** The aside the mention is in: the one its message started, or the one whose reply named them. */
+	asideId?: string;
+	/** Set when a reply in the aside named them. */
+	replyId?: string;
+}
+
+/**
+ * POST /me/notifications/state: marks some of the caller's notifications read.
+ * Exactly one target: ids, all, or orgId with sessionId (the session's mentions).
+ */
+export type CloudCpMyNotificationStateChange =
+	| { ids: string[]; read: true }
+	| { all: true; read: true }
+	| { orgId: string; sessionId: string; read: true };
+
+/** GET/PUT /me/notification-preferences: which notifications alert on the desktop and the phone. */
+export interface CloudCpNotificationPreferences {
+	/** Someone mentions me. */
+	mentions: boolean;
+	/** Someone mentions a team I'm in. */
+	teamMentions: boolean;
+	/** New replies in asides I'm in. Absent from a control plane that predates asides. */
+	asideReplies?: boolean;
+}
+
+/**
+ * An `aside_reply` notification's metadata: the aside, its newest reply and
+ * who wrote it, the event of the message that started the aside, and what to
+ * show on the row's "session · project · time" line.
+ */
+export interface CloudCpAsideReplyNotificationMetadata {
+	asideId?: string;
+	replyId?: string;
+	authorUserId?: string;
+	authorName?: string;
+	/** The session event of the message that started the aside. */
+	sequence?: number;
+	turnId?: string;
+	sessionTitle?: string;
+	projectName?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Mentions
+// ---------------------------------------------------------------------------
+
+/** A person or team named in a message or steer, as the composer sends it. */
+export type CloudCpMentionToken =
+	| { kind: "person"; userId: string }
+	| { kind: "team"; teamId: string };
+
+/** A mention as a message's or steer's event records it, with the name it had then. */
+export interface CloudCpEventMention {
+	kind: "person" | "team";
+	id: string;
+	name: string;
+}
+
+export interface CloudCpMentionPerson {
+	userId: string;
+	name: string;
+	/** Has the session open now ("Here now"). */
+	present: boolean;
+	/** In the session (In this session); false for the workspace's other people who can open it. */
+	inSession: boolean;
+}
+
+export interface CloudCpMentionTeam {
+	teamId: string;
+	name: string;
+}
+
+/** GET /orgs/{orgId}/sessions/{sessionId}/mention-candidates: only people who can open the session, never the caller. */
+export interface CloudCpMentionCandidates {
+	people: CloudCpMentionPerson[];
+	teams: CloudCpMentionTeam[];
+}
+
+export interface CloudCpMentionCandidatesQuery {
+	q?: string;
+	limit?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Asides: a message that mentions people starts a thread between them about
+// it, which the agent never reads.
+// ---------------------------------------------------------------------------
+
+/** What kind of message a comment thread is about. */
+export type CloudCpAsideAnchorKind = "user_message" | "steer" | "agent_message";
+
+/** A person named on a comment thread: who started, resolved or sent it. Never an email address. */
+export interface CloudCpAsidePerson {
+	userId: string;
+	name: string;
+}
+
+/**
+ * GET /orgs/{orgId}/sessions/{sessionId}/asides: one aside (a comment thread,
+ * as the person sees it) as the caller sees it.
+ */
+export interface CloudCpAside {
+	asideId: string;
+	/** The message it is about. */
+	anchor: { sequence: number; kind?: CloudCpAsideAnchorKind; turnId?: string; itemId?: string; clientMessageId?: string };
+	replyCount: number;
+	lastReplyAt?: string;
+	/** The caller is in it and something by someone else is newer than when they last read it. */
+	unread: boolean;
+	muted: boolean;
+	/** `tag`: a message that mentioned people started it; `comment`: someone commented. Absent means `tag`. */
+	origin?: "tag" | "comment";
+	/** The exact passage it is about; absent for a thread on the whole message. */
+	quote?: string;
+	startedBy?: CloudCpAsidePerson;
+	resolvedAt?: string;
+	resolvedBy?: CloudCpAsidePerson;
+	sentToAgentAt?: string;
+	sentToAgentBy?: CloudCpAsidePerson;
+	/** The message the last send to the agent became, to jump to it. */
+	sentMessage?: CloudCpAsideSentMessage;
+	/** The newest comment the agent has received; later ones are new since the last send. */
+	lastSentReplyId?: string;
+	/** When the thread last changed (a comment, resolve, reopen or send). */
+	lastActivityAt?: string;
+	/** Its state changes, oldest first, shown as system rows among the comments by sequence. Absent from an older control plane. */
+	history?: CloudCpAsideHistoryEntry[];
+}
+
+/** One state change of a comment thread: "{Name} resolved this", "reopened this", "sent this thread to the agent". */
+export interface CloudCpAsideHistoryEntry {
+	kind: "resolved" | "reopened" | "sent_to_agent";
+	actor: CloudCpAsidePerson;
+	at: string;
+	/** Its session event; orders it among the comments (CloudCpAsideReply.sequence). */
+	sequence: number;
+	/** `sent_to_agent`: the comment sent as the request. */
+	replyId?: string;
+	/** `sent_to_agent`: the message the thread became. */
+	sentMessage?: CloudCpAsideSentMessage;
+}
+
+/** GET /me/comment-threads: one row of the threads view. */
+export interface CloudCpCommentThread {
+	orgId: string;
+	sessionId: string;
+	projectId: string;
+	sessionTitle: string;
+	projectName: string;
+	/** The session ended: the thread is read-only. */
+	sessionTerminated: boolean;
+	/** The caller may prompt the session's agent, so the pane offers "Also send to agent". Absent from an older control plane. */
+	canPrompt?: boolean;
+	/** When the message the thread is about was sent; absent when that message is gone. */
+	anchorAt?: string;
+	aside: CloudCpAside;
+	/** The newest comment; absent for a tagged message's thread with no reply yet. */
+	lastComment?: { replyId?: string; authorUserId?: string; authorName: string; preview: string; at: string };
+	/** Up to three people, whoever commented most recently first. */
+	participants: Array<{ userId: string; name: string; avatarUrl?: string }>;
+	participantCount: number;
+	commentCount: number;
+	unread: boolean;
+	muted: boolean;
+	sentToAgentAt?: string;
+	lastActivityAt: string;
+}
+
+/** GET /me/comment-threads: a page of the caller's threads. */
+export interface CloudCpCommentThreadPage {
+	items: CloudCpCommentThread[];
+	hasMore: boolean;
+	nextCursor?: string;
+}
+
+export interface CloudCpCommentThreadQuery {
+	status?: "open" | "resolved";
+	unread?: boolean;
+	cursor?: string;
+	limit?: number;
+}
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/asides: a new comment thread with its first comment; idempotent on clientMessageId. */
+export interface CloudCpAsideCreateRequest {
+	anchor: { sequence: number };
+	quote?: string;
+	text: string;
+	mentions?: CloudCpMentionToken[];
+	clientMessageId: string;
+}
+
+/** The message a reply with sendToAgent sent the agent. */
+export interface CloudCpAsideSentMessage {
+	sequence: number;
+	turnId?: string;
+	clientMessageId?: string;
+}
+
+/** A thread as "Also send to agent" sent it, on the user message the agent got. */
+export interface CloudCpFromAside {
+	asideId: string;
+	quote?: string;
+	anchorKind?: CloudCpAsideAnchorKind;
+	anchorExcerpt?: string;
+	/** The reply sent with the box ticked: what the agent was asked to do. Absent when it was empty ("Address this thread."). Not among comments. */
+	requestText?: string;
+	/** The thread was sent before; this carries only the comments written since (previouslySentAt). */
+	sinceSent?: boolean;
+	previouslySentAt?: string;
+	/** The comments the message covers, not counting the request: comments plus omittedComments. */
+	commentCount?: number;
+	/** Comments the limits left out of the middle. */
+	omittedComments?: number;
+	comments: Array<{ authorUserId?: string; authorName: string; text: string; createdAt?: string }>;
+}
+
+export interface CloudCpAsideListResponse {
+	items: CloudCpAside[];
+}
+
+/** The message that started an aside, as the transcript shows it. */
+export interface CloudCpAsideMessage {
+	kind?: CloudCpAsideAnchorKind;
+	sequence: number;
+	turnId?: string;
+	text: string;
+	mentions: CloudCpEventMention[];
+	authorUserId?: string;
+	authorName?: string;
+	createdAt: string;
+}
+
+export interface CloudCpAsideReply {
+	replyId: string;
+	asideId: string;
+	text: string;
+	mentions: CloudCpEventMention[];
+	authorUserId: string;
+	authorName: string;
+	createdAt: string;
+	/** When its author last edited it. */
+	editedAt?: string;
+	/** Its chat.aside_reply event, which orders it among the thread's history entries. */
+	sequence?: number;
+	/** Its newest edit's chat.aside_reply_edited event; absent when it was never edited. */
+	editedSequence?: number;
+}
+
+/** GET /orgs/{orgId}/sessions/{sessionId}/asides/{asideId}: the message and a page of replies, oldest first. */
+export interface CloudCpAsideThread {
+	aside: CloudCpAside;
+	message: CloudCpAsideMessage;
+	replies: CloudCpAsideReply[];
+	hasMore: boolean;
+	nextCursor?: string;
+}
+
+export interface CloudCpAsideThreadQuery {
+	cursor?: string;
+	limit?: number;
+}
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/asides/{asideId}/replies; idempotent on clientMessageId. */
+/** A comment as the sender's client showed it: its id and the version shown (editedSequence, else sequence). */
+export interface CloudCpAsideSeenComment {
+	replyId: string;
+	version: number;
+}
+
+interface CloudCpAsideReplyBase {
+	text: string;
+	mentions?: CloudCpMentionToken[];
+	clientMessageId: string;
+}
+
+/**
+ * A reply, or with sendToAgent a reply that also sends the thread to the
+ * agent and resolves it ("Also send to agent"). That one names what the
+ * sender read: seen, every comment shown at the version shown (at most 500),
+ * and throughSequence, the newest of them, as the upper bound. A comment the
+ * send would carry that is missing from seen, newer than listed or after
+ * throughSequence is refused with 409 thread_changed.
+ */
+export type CloudCpAsideReplyRequest =
+	| (CloudCpAsideReplyBase & { sendToAgent?: false })
+	| (CloudCpAsideReplyBase & { sendToAgent: true; throughSequence: number; seen: CloudCpAsideSeenComment[] });
 
 export interface CloudCpNotificationEvent {
 	sequence: number;
@@ -258,7 +562,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { AddAgentAccountInput, CloudAgentAccount, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
-import type { ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Cue, CueDefinitionInput, InvokeCueResult } from "../../../../../packages/cloud-client/src/types";
+import type { ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Cue, CueDefinitionInput, InvokeCueResult, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -269,6 +573,13 @@ export type CloudCpProjectTrackerIntake = ProjectTrackerIntake;
 export type CloudCpCue = Cue;
 export type CloudCpCueDefinition = CueDefinitionInput;
 export type CloudCpInvokeCueResult = InvokeCueResult;
+/** A scheduled prompt a project's worker runs in AO Cloud (`automation_handlers.go`). */
+export type CloudCpAutomation = Automation;
+export type CloudCpAutomationRun = AutomationRun;
+export type CloudCpAutomationList = AutomationList;
+export type CloudCpAutomationRunList = AutomationRunList;
+export type CloudCpCreateAutomationRequest = CreateAutomationInput;
+export type CloudCpUpdateAutomationRequest = UpdateAutomationInput;
 export type CloudCpProjectRoleConfig = ProjectRoleConfig;
 /**
  * Where a Coder project's orchestrator runs (config.orchestratorSandboxProvider):
@@ -484,6 +795,18 @@ export interface CloudCpCreateSessionRequest {
 	 * field (see createCloudSession).
 	 */
 	defaultInterfaceMode?: CloudCpInterfaceMode;
+	/**
+	 * Branch to continue: one already on the repository is checked out from its
+	 * commits. Only sent when offering.features lists session.branch; an older
+	 * control plane rejects the whole create.
+	 */
+	branch?: string;
+	/**
+	 * A conversation uploaded to transcript-imports/{id}, which the session
+	 * resumes instead of starting from prompt. Only sent when
+	 * offering.features lists session.transcriptImport.
+	 */
+	transcriptImportId?: string;
 }
 
 export interface CloudCpSessionRepo {
@@ -711,6 +1034,12 @@ export interface CloudCpSession {
 	 */
 	coderWorkspaceUrl?: string;
 	isTerminated: boolean;
+	/**
+	 * The session moved to another computer: the delete that finished its move
+	 * ended it, and it continues there, so it cannot be restored here. Absent
+	 * from an older control plane.
+	 */
+	movedAway?: boolean;
 	autoInjectCI?: boolean;
 	autoInjectReview?: boolean;
 	terminateOnPrMerge?: boolean;
@@ -729,6 +1058,8 @@ export interface CloudCpSession {
 	requestedBy?: CloudCpPersonRef;
 	/** The person who started the session; only they share its files as public links. Absent when none is on record. */
 	createdByUserId?: string;
+	/** The automation run the session was started for; such a session is shared only to watch, with teams and by link. */
+	automationRunId?: string;
 	/** What the session owns. Absent from older control planes. */
 	outputType?: "none" | "pr" | "artifact" | "pr_artifact";
 	/** How many committed artifact files the session has, while the deployment keeps artifacts. */
@@ -855,6 +1186,33 @@ export interface CloudCpArtifactShareView {
 	/** The link's viewer page; absent where the control plane has no viewer. */
 	viewerUrl?: string;
 }
+
+import type {
+	ArtifactComment,
+	ArtifactCommentEditInput,
+	ArtifactCommentsSnapshot,
+	ArtifactCommentThread,
+	ArtifactReplyInput,
+	ArtifactThreadCreateInput,
+	ArtifactCommentThreadStatus,
+} from "../../../../../packages/shared/artifact-comments/types";
+
+/** GET /artifact-shares/{linkId}/comments: every thread on one version of a link. */
+export type CloudCpArtifactCommentsSnapshot = ArtifactCommentsSnapshot;
+export type CloudCpArtifactCommentThread = ArtifactCommentThread;
+export type CloudCpArtifactComment = ArtifactComment;
+export type CloudCpArtifactThreadCreateRequest = ArtifactThreadCreateInput;
+export type CloudCpArtifactReplyRequest = ArtifactReplyInput;
+export type CloudCpArtifactCommentEditRequest = ArtifactCommentEditInput;
+export type CloudCpArtifactCommentThreadStatus = ArtifactCommentThreadStatus;
+
+/**
+ * listArtifactShareComments: the snapshot with the ETag to send next time, or
+ * notModified when the If-None-Match ETag still matches (HTTP 304).
+ */
+export type CloudCpArtifactCommentsResult =
+	| { notModified: true; etag: string }
+	| { notModified: false; etag: string | null; snapshot: CloudCpArtifactCommentsSnapshot };
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/artifacts/access */
 export interface CloudCpArtifactAccessResponse {
@@ -1491,6 +1849,56 @@ export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 	projectId?: string;
 }
 
+/** GET /orgs/{orgId}/sessions/{sessionId}/move/preview: what move/export would push now. */
+export interface CloudCpMovePreviewResponse {
+	branch: string;
+	/** untracked marks a file git did not track in the sandbox; absent from a control plane that does not say. */
+	changes: { path: string; status: "added" | "modified" | "deleted"; untracked?: boolean }[];
+	/** The Claude Code conversation the move would carry; bytes count its sidecar folder too. */
+	transcript?: { bytes: number; subagents?: number };
+}
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/move/export: the pushed branch, in the shape an AO daemon's move/import takes. */
+export interface CloudCpMoveExportResponse {
+	/** The export this answers. */
+	moveId?: string;
+	manifest: {
+		sourceSessionId: string;
+		sourceLabel: string;
+		repoKey: string;
+		branch: string;
+		tip: string;
+		wip: boolean;
+		harness: string;
+		model?: string;
+		displayName?: string;
+		/** The session's approval mode (in Chat, its last turn's); absent from a control plane that does not carry it. */
+		permissions?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+		/** The interface the session was in; absent from an older control plane. */
+		interface?: "chat" | "terminal";
+		/** The GitHub issue intake started the session for, as owner/repo#N. */
+		issueId?: string;
+		/** URLs of the session's open pull requests. */
+		pullRequests?: string[];
+	};
+	handoffNote: string;
+	/** Base64 gzip, as move/import takes it. Absent for another agent or when none was captured. */
+	transcript?: { agentSessionId: string; projectDir: string; transcriptGzip: string; sidecarGzip?: string };
+}
+
+/** A move export AO Cloud's worker is still on (202): ask again with moveId after retryAfterMs. */
+export interface CloudCpMoveExportRunning {
+	status: "running";
+	moveId: string;
+	/** The agent is stopped and the branch may already be pushed. */
+	branchMayBePushed?: boolean;
+	message?: string;
+	retryAfterMs?: number;
+}
+
+/** What move/export, or its GET, answers: the move, or the export still running. */
+export type CloudCpMoveExportResult = CloudCpMoveExportResponse | CloudCpMoveExportRunning;
+
 /** DELETE /orgs/{orgId}/sessions/{sessionId} responds 202: teardown is reconciler-owned. */
 export interface CloudCpSessionDeletedResponse {
 	session: {
@@ -1548,6 +1956,16 @@ export interface CloudCpSendMessageRequest {
 	displayText?: string;
 	/** The quotes and file captures the message attaches, as the transcript shows them (at most 64 blocks). */
 	content?: Array<{ type: string }>;
+	/** The people and teams the message notifies (at most 20); the agent reads only `text`. */
+	mentions?: CloudCpMentionToken[];
+}
+
+/** POST /orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/steer. */
+export interface CloudCpSteerTurnRequest {
+	text: string;
+	composerEpoch?: number;
+	/** The people and teams the guidance notifies (at most 20); the agent reads only `text`. */
+	mentions?: CloudCpMentionToken[];
 }
 
 export interface CloudCpChatModelsResponse {
@@ -1938,6 +2356,8 @@ export interface CloudCpBillingSummary {
 	subscriptionStatus?: string;
 	entitled: boolean;
 	currentPeriodEnd?: string;
+	/** How often the subscription renews; absent without one and from older control planes (read as month). */
+	billingInterval?: CloudCpBillingInterval;
 	/** When a plan set to cancel ends and the org moves to Free; absent while it renews. */
 	cancelAt?: string;
 	limits?: CloudCpPlanLimits;
@@ -1959,6 +2379,21 @@ export interface CloudCpPlanOffer {
 	 * viewer starts now would begin one: one trial per org and per person, never for
 	 * an org that already subscribed or trialed. Absent from older control planes.
 	 */
+	trialDays?: number;
+	/** The same plan sold yearly, with the same limits; absent when the deployment sells it monthly only. */
+	yearly?: CloudCpPlanOfferPrice;
+}
+
+/** How often a subscription renews. */
+export type CloudCpBillingInterval = "month" | "year";
+
+/** Another price a plan is sold at (its yearly price). Price fields are absent when Stripe could not be read. */
+export interface CloudCpPlanOfferPrice {
+	id: string;
+	unitAmount?: number;
+	currency?: string;
+	interval?: string;
+	/** Days of free trial a Checkout at this price starts; set as for CloudCpPlanOffer.trialDays. */
 	trialDays?: number;
 }
 
