@@ -27,7 +27,6 @@ import {
 } from "../../hooks/useAgentReadinessQuery";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
-import { useMigrationOffer } from "../../hooks/useMigrationOffer";
 import {
 	githubAuthRequirementQueryOptions,
 	systemRequirementsQueryKey,
@@ -173,7 +172,6 @@ function storeStep(step: Step | null) {
 export function FirstRunOnboarding() {
 	const { daemonStatus } = useShell();
 	const workspaceQuery = useWorkspaceQuery();
-	const migrationOffer = useMigrationOffer();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
@@ -186,8 +184,7 @@ export function FirstRunOnboarding() {
 	const projectCount = (workspaceQuery.data ?? []).filter((project) => project.kind !== STANDALONE_PROJECT_KIND).length;
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
-		workspaceQuery.isSuccess &&
-		(usesPreviewWorkspaceData || !migrationOffer.isPending);
+		workspaceQuery.isSuccess;
 
 	useEffect(() => {
 		let mounted = true;
@@ -207,14 +204,14 @@ export function FirstRunOnboarding() {
 
 	useEffect(() => {
 		if (status !== "pending" || !ready || open) return;
-		if (projectCount > 0 || migrationOffer.data?.show) {
+		if (projectCount > 0) {
 			// A run left open on an earlier launch ends here, for the person.
 			supersedeOnboardingRun();
 			markSeen();
 			return;
 		}
 		setOpen(true);
-	}, [migrationOffer.data?.show, open, projectCount, ready, status]);
+	}, [open, projectCount, ready, status]);
 
 	// Developer mode's Replay onboarding: start again from the first page,
 	// whatever the first-run flag and the projects say.
