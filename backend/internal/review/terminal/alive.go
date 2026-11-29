@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// Runtime supplies the liveness probes used for terminal reviewer launches.
 type Runtime interface {
 	ports.RuntimeChildInspector
 	ports.ExactSupervisedProcessInspector

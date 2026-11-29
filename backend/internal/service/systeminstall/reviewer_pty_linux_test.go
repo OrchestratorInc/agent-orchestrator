@@ -9,9 +9,10 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/creack/pty"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/creack/pty"
 )
 
 type reviewerPTY struct{ shellPID, reviewerPID int }

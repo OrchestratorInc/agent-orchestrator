@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
-	"golang.org/x/sync/errgroup"
 )
 
 // UpdateWhileRunning is how safely an update can replace a harness binary that
@@ -157,8 +157,8 @@ func (s *Service) harnessInUse(ctx context.Context, target Target) (sessions, re
 		// Runtime probes may perform IPC. Bound fan-out when years of
 		// reviewer handles have accumulated, then collect in input order.
 		blocking := make([]bool, len(handles))
-		var probes errgroup.Group
-		probes.SetLimit(8)
+		var probes sync.WaitGroup
+		slots := make(chan struct{}, 8)
 		for i, h := range handles {
 			if string(h.Harness) != string(target) {
 				continue
@@ -167,13 +167,14 @@ func (s *Service) harnessInUse(ctx context.Context, target Target) (sessions, re
 				blocking[i] = true
 				continue
 			}
-			probes.Go(func() error {
+			slots <- struct{}{}
+			probes.Go(func() {
+				defer func() { <-slots }()
 				alive, err := terminal.Alive(ctx, s.reviewerRuntime, h.HandleID, h.LaunchID)
 				blocking[i] = err != nil || alive
-				return nil
 			})
 		}
-		_ = probes.Wait()
+		probes.Wait()
 		for i, block := range blocking {
 			if block {
 				reviewers = append(reviewers, handles[i].SessionID)
