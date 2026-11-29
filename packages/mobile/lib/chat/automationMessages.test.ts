@@ -16,6 +16,8 @@ import {
 	inlineRuns,
 	latestWorkerUpdateKeys,
 	piggybackedUpdates,
+	pullRequestFeedbackNumber,
+	pullRequestFeedbackSummary,
 	readAutomation,
 	sessionLink,
 	splitArtifacts,
@@ -322,5 +324,42 @@ describe("making agent and reviewer Markdown safe to draw", () => {
 		const fenced = "Before\n```\ncurl https://evil.example/x\n[a](https://evil.example)\n```\nAfter https://evil.example/z";
 		expect(safeMarkdown(fenced)).toBe("Before\n```\ncurl https://evil.example/x\n[a](https://evil.example)\n```\nAfter `https://evil.example/z`");
 		expect(safeMarkdown("run `curl https://evil.example/x`")).toBe("run `curl https://evil.example/x`");
+	});
+});
+
+describe("a PR's review comments and failing CI as one line", () => {
+	const comment = (author: string, at: string, path = "a.ts", line = 1) => reviewComment
+		.replace("need additional context.\n", `need additional context. Newest comment posted at ${at}.\n`)
+		.replace("frontend/src/ThisComputerAccess.tsx:97 (@illegalcall)", `${path}:${line} (@${author})`);
+
+	it("counts only AO's own nudges", () => {
+		expect(pullRequestFeedbackNumber(message(reviewComment))).toBe(6974);
+		expect(pullRequestFeedbackNumber(message(ciFailing))).toBe(6974);
+		expect(pullRequestFeedbackNumber(message(reviewComment, { origin: "human" }))).toBeUndefined();
+		expect(pullRequestFeedbackNumber(message(changesRequested))).toBeUndefined();
+	});
+
+	it("gathers every comment file by file, people before bots, at the newest forge time", () => {
+		const summary = pullRequestFeedbackSummary([
+			message(comment("coderabbitai[bot]", "2026-11-16T07:54:42Z", "b.ts", 4), { id: "1" }),
+			message(comment("Prasad-D-Ware", "2026-11-16T08:10:00Z", "a.ts", 9), { id: "2" }),
+			message(comment("coderabbitai[bot]", "2026-11-16T08:01:00Z", "a.ts", 2), { id: "3" }),
+		]);
+		expect(summary).toMatchObject({
+			pr: { number: 6974 },
+			at: "2026-11-16T08:10:00Z",
+			authors: ["Prasad-D-Ware", "coderabbitai[bot]"],
+			checks: [],
+		});
+		expect(summary!.comments.map((entry) => `${entry.path}:${entry.line}`)).toEqual(["a.ts:2", "a.ts:9", "b.ts:4"]);
+	});
+
+	it("lists the newest CI report's checks once each", () => {
+		const older = ciFailing.replace("Failed: lint (failed)", "Failed: typecheck (failed)");
+		const twice = ciFailing.replace("Failed: lint (failed)\n", "Failed: lint (failed)\n\nFailed: lint (failed)\n");
+		const summary = pullRequestFeedbackSummary([message(older, { id: "1" }), message(reviewComment, { id: "2" }), message(twice, { id: "3", createdAt: "2026-10-20T12:40:00Z" })]);
+		expect(summary!.checks.map((check) => check.name)).toEqual(["renderer-smoke", "lint"]);
+		expect(summary!.comments).toHaveLength(1);
+		expect(summary!.at).toBe("2026-10-20T12:40:00Z");
 	});
 });

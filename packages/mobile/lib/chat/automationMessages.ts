@@ -436,6 +436,93 @@ export const automationOf = cachedBy((item): Automation | null =>
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
+/* -------------------------------------------------------------------------- */
+/* pull request feedback                                                       */
+/* -------------------------------------------------------------------------- */
+
+export type PullRequestFeedback = Extract<Automation, { kind: "reviewComments" | "ciFailing" }>;
+
+/**
+ * Review comments and failing CI: what a PR asks the agent to fix. Only AO's own
+ * nudges count, so a human message that reads like one stays a bubble and the
+ * feedback after it cannot hide behind it.
+ */
+function feedbackOf(item: ConversationItem | undefined): PullRequestFeedback | null {
+	if (item?.kind !== "message" || item.origin !== "automation") return null;
+	const automation = automationOf(item);
+	return automation?.kind === "reviewComments" || automation?.kind === "ciFailing" ? automation : null;
+}
+
+/** The PR a message carries review comments or failing CI for, when it is AO's nudge. */
+export function pullRequestFeedbackNumber(item: ConversationItem | undefined): number | undefined {
+	return feedbackOf(item)?.pr.number;
+}
+
+// The same check twice in one report (the daemon can list a check run twice) is
+// one row, keeping a log tail when only a later copy carries one.
+function uniqueChecks(checks: readonly FailedCheck[]): FailedCheck[] {
+	const byKey = new Map<string, FailedCheck>();
+	for (const check of checks) {
+		const key = `${check.name}\n${check.url ?? ""}`;
+		const kept = byKey.get(key);
+		if (!kept) byKey.set(key, check);
+		else if (!kept.log && check.log) byKey.set(key, { ...kept, log: check.log });
+	}
+	return [...byKey.values()];
+}
+
+// Comments read file by file, in line order; general comments come last.
+function byFile(comments: readonly ReviewComment[]): ReviewComment[] {
+	return [...comments].sort((a, b) => {
+		if (!a.path || !b.path) return a.path ? -1 : b.path ? 1 : 0;
+		return a.path.localeCompare(b.path) || (a.line ?? 0) - (b.line ?? 0);
+	});
+}
+
+export const isBotLogin = (login: string) => login.endsWith("[bot]");
+export const loginName = (login: string) => login.replace(/\[bot\]$/, "");
+
+export type PullRequestFeedbackSummary = {
+	/** The newest message's PR: it carries the current title and link. */
+	pr: PullRequestRef;
+	/** The newest instant the feedback came in: the forge time when AO wrote one, else delivery. */
+	at: string;
+	/** Every comment, file by file. */
+	comments: ReviewComment[];
+	/** The newest CI report's failing checks: an older report's check may pass since. */
+	checks: FailedCheck[];
+	/** Who commented, people before bots. */
+	authors: string[];
+};
+
+/**
+ * A PR's review comments and failing CI that came in back to back, as the one
+ * line the desktop draws them as: "3 comments from coderabbitai on #9120".
+ */
+export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]): PullRequestFeedbackSummary | null {
+	const each = messages.flatMap((message) => {
+		const feedback = feedbackOf(message);
+		if (!feedback || message.kind !== "message") return [];
+		// When it happened on the forge, not when AO delivered it: AO holds PR
+		// nudges while the agent works, so delivery can lag by a lot.
+		return [{ feedback, at: (feedback.kind === "reviewComments" && feedback.at) || message.createdAt }];
+	});
+	const last = each.at(-1);
+	if (!last) return null;
+	// A forge time and a delivery time differ in their fractional seconds, so compare instants, not strings.
+	const at = each.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
+	const comments = each.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.comments : []));
+	const report = [...each].reverse().find(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
+	const authors = [...new Set(comments.map((comment) => comment.author))].sort((a, b) => Number(isBotLogin(a)) - Number(isBotLogin(b)));
+	return {
+		pr: last.feedback.pr,
+		at,
+		comments: byFile(comments),
+		checks: report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [],
+		authors,
+	};
+}
+
 /** The forges AO reads PRs from. A URL in the text links only to these, so a look-alike message cannot send the user elsewhere. */
 export function forgeURL(url: string | undefined): string | undefined {
 	if (!url) return undefined;

@@ -120,6 +120,38 @@ describe("mobile Chat timeline model", () => {
 		expect(readableConversationItems(value).map((item) => item.id)).not.toContain("u2");
 	});
 
+	it("keeps a queued turn's PR feedback in the timeline, one group per PR", () => {
+		const nudge = (count: number, number: number) => [
+			`The following ${count} unresolved review comment(s) are on PR #${number} as of just now.`,
+			...Array.from({ length: count }, (_, index) => `\n${index + 1}. a.ts:${index + 1} (@coderabbitai[bot]):\nRename this.`),
+			"\nAddress each comment and push fixes.",
+			`PR: https://github.com/o/r/pull/${number}`,
+		].join("\n");
+		const value = snapshot();
+		const feedback = (id: string, turnId: string, sequence: number, number: number): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role: "user", origin: "automation", text: nudge(1, number), streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "t1", state: "running", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 5 },
+			{ id: "q2", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 6 },
+			{ id: "q3", state: "queued", requestedAt: "2026-08-05T00:00:03Z", anchorSequence: 7 },
+			{ id: "q4", state: "queued", requestedAt: "2026-08-05T00:00:04Z", anchorSequence: 8 },
+		];
+		value.items = [
+			value.items[0]!,
+			feedback("f1", "q1", 5, 12),
+			feedback("f2", "q2", 6, 12),
+			feedback("f3", "q3", 7, 13),
+			{ kind: "message", id: "h4", turnId: "q4", sequence: 8, revision: 1, role: "user", origin: "human", text: "next", streaming: false, createdAt: "" },
+		];
+		expect(readableConversationItems(value).map((item) => item.id)).toEqual(["u1", "f1", "f2", "f3"]);
+		expect(groupConversationByTurn(value).map((group) => [group.key, group.items.map((item) => item.id)])).toEqual([
+			["turn-t1", ["u1"]],
+			["turn-q1", ["f1", "f2"]],
+			["turn-q3", ["f3"]],
+		]);
+	});
+
 	it("shows a starting session's opening brief as sent instead of queued", () => {
 		const value = snapshot();
 		value.turns = [{ id: "t1", state: "queued", requestedAt: "2026-08-05T00:00:00Z" }];
