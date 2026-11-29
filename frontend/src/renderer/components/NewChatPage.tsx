@@ -547,6 +547,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				filePathsLoading={workspaceFiles.isLoading}
 				skills={skills}
+				emptyComposerPlaceholder={task.isCloudProject ? t("chat.welcome.cloudPlaceholder") : undefined}
 				composerTray={
 					<>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
