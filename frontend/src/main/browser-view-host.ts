@@ -595,6 +595,9 @@ export type BrowserViewHostOptions = {
   // Test hook: how long a never-shown agent tab is put on screen (1px at the
   // window edge) before it is parked offscreen. See keepAgentTabPainted.
   agentTabPrimeMs?: number;
+  // Test hook: how long the agent's queue stays idle before its tab stops
+  // drawing out of sight. See releaseIdleAgentTabs.
+  agentIdleReleaseMs?: number;
 };
 
 export type BrowserViewHost = {
@@ -749,6 +752,9 @@ type BrowserSessionEntry = {
   profilePartition: string;
   tabs: Map<string, BrowserEntry>;
   activeTabId: string;
+  // Stops the agent's tab drawing once its command queue has been idle a while
+  // (releaseIdleAgentTabs).
+  agentIdleTimer?: ReturnType<typeof setTimeout>;
   // The never-drawn agent tab being primed (keepAgentTabPainted): a
   // selection during those moments parks it, so it cannot cover the tab the
   // person picked.
@@ -1048,6 +1054,9 @@ export function scaleBoundsForZoom(
 // wait-action ceiling, so only a genuinely stuck load trips it.
 const DEFAULT_ENTRY_READY_TIMEOUT_MS = 60_000;
 const DEFAULT_AGENT_TAB_PRIME_MS = 300;
+// A tab drawing out of sight is a page that never throttles: once the agent
+// has sent nothing for this long, its tab stops drawing until the next command.
+const DEFAULT_AGENT_IDLE_RELEASE_MS = 15_000;
 // A screencast keeps Chromium drawing a view parked outside the window, so CDP
 // screenshots of it stay fresh. At this size and rate it delivers next to
 // nothing (no frames at all in the spike); it only has to be running.
@@ -1104,6 +1113,7 @@ export function createBrowserViewHost(
   const entryReadyTimeoutMs =
     options.entryReadyTimeoutMs ?? DEFAULT_ENTRY_READY_TIMEOUT_MS;
   const agentTabPrimeMs = options.agentTabPrimeMs ?? DEFAULT_AGENT_TAB_PRIME_MS;
+  const agentIdleReleaseMs = options.agentIdleReleaseMs ?? DEFAULT_AGENT_IDLE_RELEASE_MS;
   const entries = new Map<string, BrowserSessionEntry>();
   const historyFaviconCache = new WeakMap<
     Session,
@@ -1226,6 +1236,12 @@ export function createBrowserViewHost(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
+    session.agentIdleTimer = undefined;
+    if (!active && session.agentBrowserCommands === 0) {
+      session.agentIdleTimer = setTimeout(() => releaseIdleAgentTabs(session), agentIdleReleaseMs);
+      session.agentIdleTimer.unref?.();
+    }
     syncBackgroundThrottling(session);
     if (!active) wakeIfIdle(session);
     shellWebContents.send("browser:agentActivity", {
@@ -2025,6 +2041,22 @@ export function createBrowserViewHost(
     if (session.live?.tabId !== entry.tabId) startKeepalive(entry);
   };
 
+  // The agent went idle: its tabs stop drawing out of sight and are hidden like
+  // any other tab the person is not looking at, so their pages throttle again.
+  // The tab in the panel, and one the phone live stream owns, keep showing.
+  // The agent's next command draws its tab again (keepAgentTabPainted).
+  const releaseIdleAgentTabs = (session: BrowserSessionEntry): void => {
+    session.agentIdleTimer = undefined;
+    if (entries.get(session.viewId) !== session || session.agentBrowserCommands > 0) return;
+    for (const entry of session.tabs.values()) {
+      const drawing = Boolean(entry.stopKeepalive) || entry.tabId === session.agentTargetTabId;
+      releaseAgentTab(entry);
+      if (!drawing || entry.agentTab !== undefined || isTabOnScreen(session, entry)) continue;
+      if (session.live?.tabId === entry.tabId) continue;
+      applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
+    }
+  };
+
   // Puts a never-drawn tab on screen where the person cannot see it, so
   // Chromium sets it up for input. Right behind the tab they have in front, at
   // its bounds, while that tab's page shows (a blank tab, or one that failed to
@@ -2513,7 +2545,8 @@ export function createBrowserViewHost(
     if (previous && previous !== next) {
       // The agent's tab keeps drawing out of sight, so a command already
       // running on it (a screenshot) still gets a painted page.
-      if (isAgentsDrawnTab(session, previous)) parkAgentTabDrawing(session, previous);
+      if (isAgentsDrawnTab(session, previous) && session.agentBrowserCommands > 0)
+        parkAgentTabDrawing(session, previous);
       else applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
     }
     const priming = session.primingTabId ? session.tabs.get(session.primingTabId) : undefined;
@@ -3141,7 +3174,7 @@ export function createBrowserViewHost(
           entry.view.setVisible?.(false);
           session.live.sink.error("BROWSER_CAPTURE_UNAVAILABLE", "Browser capture could not be parked outside the desktop window");
         }
-      } else if (isAgentsDrawnTab(session, entry)) {
+      } else if (isAgentsDrawnTab(session, entry) && session.agentBrowserCommands > 0) {
         // The panel closing must not stop the agent's tab drawing mid-command.
         parkAgentTabDrawing(session, entry);
       } else {
@@ -3474,6 +3507,8 @@ export function createBrowserViewHost(
   const destroy = (viewId: string): void => {
     const session = entries.get(viewId);
     if (!session) return;
+    if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
+    session.agentIdleTimer = undefined;
     // Every teardown path below, including a window that already closed.
     for (const entry of session.tabs.values()) clearSiteChallenge(entry);
 		const live = session.live;

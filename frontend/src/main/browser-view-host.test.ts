@@ -1245,6 +1245,7 @@ function setupTabHost(
 	overrides?: {
 		entryReadyTimeoutMs?: number;
 		agentTabPrimeMs?: number;
+		agentIdleReleaseMs?: number;
 		openInUserBrowser?: (url: string) => Promise<{ name: string; chrome: boolean }>;
 		routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
 		/** Flip `destroyed` to model the BaseWindow closing under the host. */
@@ -1504,6 +1505,7 @@ function setupTabHost(
 		routeBrowserPartition: overrides?.routeBrowserPartition,
 		// Real hosts show a never-shown agent tab for 300 ms before parking it.
 		agentTabPrimeMs: overrides?.agentTabPrimeMs ?? 0,
+		agentIdleReleaseMs: overrides?.agentIdleReleaseMs,
 		onNativeViewAdded,
 		onTabCloseFailure,
 		// Kept only as a regression tripwire: the removed auto-send path used
@@ -4428,36 +4430,121 @@ describe("agent browser runtime", () => {
 		expect(await host.execute("sess-1", "tabs")).toMatchObject({ activeTabId: "t3", panelTabId: "t3" });
 	});
 
+	// The agent's next `get` waits in the runtime until released.
+	const holdAgentGet = (runtime: import("./agent-browser-runtime").AgentBrowserRuntime) => {
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...call: unknown[]) => Promise<unknown>;
+		let entered!: () => void;
+		let release!: () => void;
+		const started = new Promise<void>((resolve) => { entered = resolve; });
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "get") {
+				entered();
+				await held;
+			}
+			return original(...call);
+		});
+		return { started, release };
+	};
+	const attachDebugger = (view: { webContents: unknown }) =>
+		(view.webContents as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+
 	it("keeps the agent's tab drawing when the person switches away mid-command", async () => {
-		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { debuggerCommands, emit, host, invoke, runtime, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
 		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
-		// The panel draws the agent's page.
-		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
-		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
-
-		// The person opens their own tab: no agent command runs in between.
 		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		// The person looks at the agent's tab, which the panel draws.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		attachDebugger(views[0]);
 
-		// Visible, outside the window (at its own size), with the keepalive.
+		const { started, release } = holdAgentGet(runtime);
+		const reading = host.execute("sess-1", "get", { property: "url" });
+		await started;
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+
+		// While the command runs: visible, outside the window, with the keepalive.
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
 		expect(views[0].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
 		expect(debuggerCommands).toContainEqual({ method: "Page.startScreencast", params: expect.objectContaining({ maxWidth: 32 }) });
+		release();
+		await expect(reading).resolves.toMatchObject({ target: { tabId: "t1" } });
 	});
 
-	it("keeps the agent's tab drawing when the person closes the panel", async () => {
+	it("hides the agent's tab like any other when the person leaves it while the agent is idle", async () => {
 		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
 		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
 		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
-		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+		attachDebugger(views[0]);
 
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
+		expect(debuggerCommands.some(({ method }) => method === "Page.startScreencast")).toBe(false);
+	});
+
+	it("stops the agent's tab drawing out of sight once the agent goes idle", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { agentIdleReleaseMs: 20 });
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		attachDebugger(views[0]);
+		// The agent works on its tab out of sight: drawing, keepalive running.
+		await host.execute("sess-1", "get", { property: "url" });
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(false);
+
+		// Idle: the page stops drawing and is hidden, so it throttles again.
+		await vi.waitFor(() => expect(views[0].setVisible).toHaveBeenLastCalledWith(false));
+		expect(debuggerCommands).toContainEqual({ method: "Page.stopScreencast", params: undefined });
+		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: false } });
+
+		// Its next command draws it again, with no prime.
+		await host.execute("sess-1", "get", { property: "url" });
+		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
+		expect(views[0].setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ x: -10_000, y: -10_000 }));
+	});
+
+	it("keeps the agent's tab drawing when the person closes the panel mid-command", async () => {
+		const { debuggerCommands, emit, host, invoke, runtime, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		attachDebugger(views[0]);
+
+		const { started, release } = holdAgentGet(runtime);
+		const reading = host.execute("sess-1", "get", { property: "url" });
+		await started;
 		emit("browser:setBounds", { viewId, revision: 3, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
 
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
 		expect(debuggerCommands).toContainEqual({ method: "Page.startScreencast", params: expect.objectContaining({ maxWidth: 32 }) });
+		release();
+		await reading;
+	});
+
+	it("closes the agent's tab when the person closes it, ending its keepalive", async () => {
+		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		attachDebugger(views[0]);
+		await host.execute("sess-1", "get", { property: "url" });
+
+		// The person goes to the agent's tab and closes it.
+		await invoke("browser:selectTab", { viewId, tabId: "t1" });
+		const closed = (await invoke("browser:closeTab", { viewId, tabId: "t1" })) as { tabs: Array<{ id: string }> };
+
+		expect(closed.tabs.map((tab) => tab.id)).toEqual(["t2"]);
+		expect(views[0].webContents.close).toHaveBeenCalled();
+		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(true);
 	});
 
 	it("hands the agent tab's screencast to the phone live stream, which a later keepalive stop cannot end", async () => {
