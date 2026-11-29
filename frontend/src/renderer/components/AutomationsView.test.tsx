@@ -1081,6 +1081,32 @@ describe("AutomationsView", () => {
 		expect(within(details).queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
 	});
 
+	it("names the run a due occurrence waits behind and opens its session", async () => {
+		const base = { projectId: "demo", prompt: "Review", kind: "worker", harness: "codex", rrule: "FREQ=DAILY", timezone: "UTC", latestRun: { id: "today", status: "pending", scheduledFor: "2026-11-08T09:00:00Z" } };
+		const activeRun = { id: "yesterday", status: "running", scheduledFor: "2026-11-07T09:00:00Z", sessionId: "worker-7" };
+		mocks.automations = [
+			{ ...base, id: "blocked", displayName: "Blocked triage", enabled: true, activeRun },
+			{ ...base, id: "paused", displayName: "Paused triage", enabled: false, activeRun },
+			{ ...base, id: "running", displayName: "Running triage", enabled: true, latestRun: activeRun, activeRun },
+			// The latest run was read as pending just before it started, so it is also the active one.
+			{ ...base, id: "started", displayName: "Started triage", enabled: true, activeRun: { ...base.latestRun, status: "running", sessionId: "worker-8" } },
+		];
+		const user = userEvent.setup();
+		renderView();
+		const scheduledFor = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(activeRun.scheduledFor));
+		await openDetails(user, "Paused triage");
+		expect(within(screen.getByRole("complementary", { name: "Paused triage" })).queryByText(/Waiting for/)).not.toBeInTheDocument();
+		await openDetails(user, "Running triage");
+		expect(within(screen.getByRole("complementary", { name: "Running triage" })).queryByText(/Waiting for/)).not.toBeInTheDocument();
+		await openDetails(user, "Started triage");
+		expect(within(screen.getByRole("complementary", { name: "Started triage" })).queryByText(/Waiting for/)).not.toBeInTheDocument();
+		await openDetails(user, "Blocked triage");
+		const details = screen.getByRole("complementary", { name: "Blocked triage" });
+		expect(within(details).getByText(`Waiting for the ${scheduledFor} run to finish`)).toBeInTheDocument();
+		await user.click(within(details).getByRole("button", { name: "Open session" }));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "worker-7" } });
+	});
+
 	it("surfaces run-history fetch failures instead of an empty list", async () => {
 		mocks.automations = [{ id: "automation-1", projectId: "demo", displayName: "Morning triage", prompt: "Review", kind: "worker", harness: "codex", rrule: "FREQ=DAILY", timezone: "UTC", enabled: true, nextRunAt: "2026-08-27T09:00:00Z", createdAt: "2026-08-26T09:00:00Z", updatedAt: "2026-08-26T09:00:00Z" }];
 		mocks.runsError = new Error("daemon unavailable");

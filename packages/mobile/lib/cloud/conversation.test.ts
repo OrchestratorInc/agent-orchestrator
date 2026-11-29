@@ -200,6 +200,44 @@ describe("cloud conversation projection", () => {
 		expect(snapshot.items).toEqual([expect.objectContaining({ origin: "automation", text: "CI failed on main", senderLabel: "Orchestrator" })]);
 	});
 
+	it("carries the pull request event of Cloud feedback steered into the running turn", () => {
+		sequence = 0;
+		const automation = { kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app" } };
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_steered", { turnId: "t1", text: "Cloud's own wording", origin: "automation", senderLabel: "GitHub", automation }),
+			event("chat.turn_steered", { turnId: "t1", text: "mine", authorUserId: "u1", automation }),
+		]);
+		const steers = snapshot.items.filter((item) => item.kind === "activity" && item.detail?.event === "steer");
+		expect(steers[0]).toMatchObject({ detail: { origin: "automation", senderDisplayName: "GitHub", pullRequestEvent: { kind: "mergeConflict", pr: { number: 8717 } } } });
+		expect(steers[1]).toMatchObject({ detail: { origin: "human" } });
+		expect(steers[1]!.kind === "activity" && steers[1]!.detail?.pullRequestEvent).toBeFalsy();
+	});
+
+	it("reads the pull request event an automation message reports, and only from automation", () => {
+		sequence = 0;
+		const automation = {
+			kind: "review_comment",
+			pullRequest: { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs", repository: "acme/app" },
+			comment: { author: "whoisasx", body: "Rename this.", path: "a.ts", line: 3, url: "https://github.com/acme/app/pull/8717#discussion_r1" },
+		};
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "An unresolved review comment is on acme/app#8717.", displayText: "An unresolved review comment is on acme/app#8717.", origin: "automation", senderLabel: "GitHub", automation }),
+			event("chat.user_message", { turnId: "t2", text: "pasted", authorUserId: "u1", automation }),
+		]);
+		expect(snapshot.items[0]).toMatchObject({
+			origin: "automation", senderLabel: "GitHub",
+			pullRequestEvent: {
+				kind: "reviewComments",
+				pr: { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs" },
+				comments: [{ author: "whoisasx", body: "Rename this.", path: "a.ts", line: 3 }],
+			},
+		});
+		expect(snapshot.items[1]).toMatchObject({ origin: "human" });
+		expect(snapshot.items[1]).not.toHaveProperty("pullRequestEvent");
+	});
+
 	it("folds setup step events into one row", () => {
 		sequence = 0;
 		const snapshot = cloudConversationSnapshot(session(), [

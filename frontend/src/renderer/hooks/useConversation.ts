@@ -178,7 +178,7 @@ export type ConversationLocalEcho = {
 	clientMessageId: string;
 	text: string;
 	/** A retained receipt can fail locally or have an uncertain dispatch. */
-	delivery?: "failed" | "uncertain";
+	delivery?: "failed" | "uncertain" | "held";
 	/** A continue after a stop, drawn as a marker while it is sent. */
 	continuation?: boolean;
 	createdAt: string;
@@ -938,10 +938,17 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	};
 }
 
+// Model and agent choices can update the active orchestrator's project defaults.
+function refreshOrchestratorDefaults(queryClient: QueryClient, hostId?: string) {
+	void queryClient.invalidateQueries({ queryKey: hostId ? ["project", hostId] : ["project"] });
+	void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId] : ["project-config"] });
+}
+
 /** Drops what was cached from a session's outgoing agent once it switched. */
 async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string) {
 	// Catalogs are keyed by AO session id, so the outgoing agent's go before the new one can show them.
 	clearConversationProviderCatalogs(queryClient, sessionId, hostId);
+	refreshOrchestratorDefaults(queryClient, hostId);
 	await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 	await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
 	invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
@@ -1345,6 +1352,7 @@ export function useConversationCommands(
 		// Confirm from the daemon's response before enabling Remember. A background
 		// snapshot refetch can be slow; it must not expose the previous permission.
 		onSuccess: async (settings, { targetSessionId }, context) => {
+			refreshOrchestratorDefaults(queryClient, hostId);
 			if (context?.write !== settingsWrites.current.latest) return;
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
 			await queryClient.cancelQueries({ queryKey });
@@ -1668,7 +1676,7 @@ export function useConversationCommands(
 	const editTargetsCurrentSession = editMessage.variables?.targetSessionId === sessionId;
 
 	return {
-		send: (input: string | ConversationSendInput) => {
+		send: (input: string | ConversationSendInput, whenReady?: Promise<void>) => {
 			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
 			const clientMessageId = (typeof input === "string" ? undefined : input.clientMessageId) ?? crypto.randomUUID();
 			const normalizedInput: ConversationSendInput = typeof input === "string"
@@ -1687,13 +1695,17 @@ export function useConversationCommands(
 			}
 			recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
 			const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
-			if (!terminated) return send.mutateAsync(variables);
+			if (!terminated && !whenReady) return send.mutateAsync(variables);
 			// An archived chat is restored by sending to it. The message shows at once,
 			// as any send's does, and goes out only after the restore succeeded, so it
 			// lands after it. A failed restore sent nothing: the composer gets the draft
 			// back with the reason, and the session stays archived.
-			addConversationLocalEcho(queryClient, stateKey(sessionId), sendLocalEcho(clientMessageId, normalizedInput));
-			return resume.mutateAsync().then(
+			const echo = {
+				...sendLocalEcho(clientMessageId, normalizedInput),
+				providerSwitch: switchEcho(normalizedInput.switchDisplay, normalizedInput.providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
+			};
+			addConversationLocalEcho(queryClient, stateKey(sessionId), whenReady ? { ...echo, delivery: "held" } : echo);
+			return (whenReady ?? resume.mutateAsync()).then(
 				() => send.mutateAsync(variables),
 				(error: unknown) => {
 					releaseConversationDispatch(queryClient, stateKey(sessionId), clientMessageId);
@@ -2180,6 +2192,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			return write;
 		},
 		onSuccess: ({ controllerEpoch, options }, _variables, context) => {
+			refreshOrchestratorDefaults(queryClient, hostId);
 			if (context?.write !== writes.current.latest) return;
 			if (controllerEpoch !== conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId))) {
 				return;
