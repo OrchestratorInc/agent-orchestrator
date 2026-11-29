@@ -4491,12 +4491,21 @@ describe("agent browser runtime", () => {
 		// The viewer streams only while its page is visible, and Chromium reports a
 		// throttled page as hidden: a throttled viewer stays empty. Whether it
 		// streams is main's call, through show().
-		it("never throttles an agent tab's viewer, even in a hidden idle panel", async () => {
-			const { emit, viewId, views } = await openAgent();
+		it("throttles agent viewers in a hidden idle panel, and lifts it before the front one streams again", async () => {
+			const { emit, invoke, agent, viewId, views } = await openAgent();
+			agent.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
 			emit("browser:setBounds", { viewId, revision: 101, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
-			expect(views[1].webContents.setBackgroundThrottling).not.toHaveBeenCalledWith(true);
-			// A person's own tab is still throttled.
+			// Hidden and idle: no viewer streams, so none needs to run at full speed.
+			expect(views[1].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
 			expect(views[0].webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+			// Shown again: the viewer runs at full speed before it is told to stream
+			// (a throttled page reads hidden, and the viewer would not stream).
+			const order: string[] = [];
+			views[1].webContents.setBackgroundThrottling.mockImplementation((allowed: boolean) => { order.push(`throttle:${allowed}`); });
+			agent.executeJavaScript.mockImplementation(async (script: string) => { if (script.includes("__rbHost.show(")) order.push(script.includes("show(true)") ? "show:true" : "show:false"); });
+			emit("browser:setBounds", { viewId, revision: 102, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			expect(order).toEqual(["throttle:false", "show:true"]);
 		});
 
 		it("streams the agent tab in front only while its panel is on screen", async () => {

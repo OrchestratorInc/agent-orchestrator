@@ -1048,10 +1048,11 @@ export function createBrowserViewHost(
       const contents = entry.view.webContents;
       if (!contents?.setBackgroundThrottling) continue;
       try {
-        // Never an agent tab's viewer: Chromium reports a throttled page as
-        // hidden, and the viewer streams only while visible (a panel that
-        // stayed empty). Whether it streams is main's call, through show().
-        const allowed = throttle && entry.agentTab === undefined && contents.isCurrentlyAudible?.() !== true;
+        // Agent tab viewers too: a throttled page reads hidden, but tabs are
+        // throttled only while no viewer should stream (panel hidden, no
+        // phone), and this runs before show() below tells the front one to
+        // stream again.
+        const allowed = throttle && contents.isCurrentlyAudible?.() !== true;
         if ((entry.backgroundThrottled ?? false) === allowed) continue;
         contents.setBackgroundThrottling(allowed);
         entry.backgroundThrottled = allowed;
