@@ -3710,6 +3710,10 @@ export function createBrowserViewHost(
   type SavedBrowserTab = { tabId: string; url?: string; agentTab?: string; viewer?: string };
 
   const disposeSessionTabs = (session: BrowserSessionEntry): void => {
+    // The recorded tab is about to be replaced (a profile switch): finish the
+    // recording with what it has, rather than leave it waiting for frames.
+    const recording = session.live?.recording;
+    if (recording) void finishRecording(session, recording, "profile-switch").catch(() => undefined);
     for (const entry of session.tabs.values()) {
       tabsByWebContentsId.delete(entry.view.webContents.id);
       disposeNetworkCapture(entry, "profile-switch");

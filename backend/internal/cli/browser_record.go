@@ -166,6 +166,8 @@ func newBrowserRecordCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comma
 				note = "; it had reached its size limit"
 			case "session-closed":
 				note = "; it stopped when the browser session closed"
+			case "profile-switch":
+				note = "; it stopped when the Browser switched profiles"
 			}
 			_, err = fmt.Fprintf(
 				cmd.OutOrStdout(),

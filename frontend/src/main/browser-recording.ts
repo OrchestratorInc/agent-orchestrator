@@ -27,7 +27,7 @@ export type CreateBrowserRecordingEncoder = (
 	onWritten: (bytes: number) => void,
 ) => Promise<BrowserRecordingEncoder>;
 
-export type BrowserRecordingStopReason = "stopped" | "max-duration" | "max-size" | "session-closed" | "failed";
+export type BrowserRecordingStopReason = "stopped" | "max-duration" | "max-size" | "session-closed" | "profile-switch" | "failed";
 
 export type BrowserRecordingStatus = {
 	recording: boolean;

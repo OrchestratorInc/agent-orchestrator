@@ -3303,6 +3303,23 @@ describe("browser profile partitions and replacement", () => {
 		expect(constructorOptions).toHaveLength(0);
 	});
 
+	it("finishes a recording when a profile switch replaces its tab", async () => {
+		const store = fakeBrowserProfileStore(profile, {}, profile.id);
+		const directory = mkdtempSync(path.join(tmpdir(), "ao-host-recording-"));
+		const createEncoder = vi.fn(async () => ({ frame: () => undefined, finish: async () => undefined, abort: async () => undefined }));
+		const { host, invoke } = setupTabHost(store, false, undefined, undefined, undefined, {
+			hostOptions: { recording: { store: new BrowserRecordingStore(directory), createEncoder } },
+		});
+		const nav = (await invoke("browser:ensure", "worker-1")) as BrowserNavState;
+		await host.execute("worker-1", "record-start");
+		expect(await host.execute("worker-1", "record-status")).toMatchObject({ recording: true });
+
+		await host.switchProfile(nav.viewId, null);
+		// Not left running with no page to capture: a new recording can start.
+		expect(await host.execute("worker-1", "record-status")).toMatchObject({ recording: false });
+		await expect(host.execute("worker-1", "record-start")).resolves.toMatchObject({ recording: true });
+	});
+
 	it("keeps a session explicitly switched to Temporary out of the default profile, even across reconstruction", async () => {
 		const bindings: Record<string, string | null> = {};
 		const store = fakeBrowserProfileStore(profile, bindings, profile.id);
