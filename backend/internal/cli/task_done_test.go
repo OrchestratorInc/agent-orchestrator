@@ -559,7 +559,7 @@ func TestTaskWaitUntilDoneDeletedWorker(t *testing.T) {
 			t.Fatalf("exit = %d (%v), want 1\n%s", got, err, out)
 		}
 		res := decodeTaskDoneResult(t, out)
-		if res["status"] != "failed" || !strings.Contains(res["reason"].(string), "can no longer be read") ||
+		if res["status"] != "failed" || !strings.Contains(res["reason"].(string), "no longer exist") ||
 			!strings.Contains(res["reason"].(string), "repo-4") || !strings.Contains(res["fix"].(string), "do not start it again") {
 			t.Fatalf("result = %v", res)
 		}
@@ -737,6 +737,189 @@ func TestTaskWaitUntilDoneRetriedFollowUp(t *testing.T) {
 	}
 	res := decodeTaskDoneResult(t, out)
 	if res["status"] != "done" || res["reply"] != "FINAL: calc is fixed." || strings.Contains(res["reason"].(string), "did not finish") {
+		t.Fatalf("result = %v", res)
+	}
+}
+
+// Work the start read already saw counts toward the terminal settle rule:
+// an agent that is back at its prompt by the first poll does not run out the
+// timeout.
+func TestTaskWaitUntilDoneCarriesStartActivity(t *testing.T) {
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-1/history", 200, `{"total":0,"offset":0,"turns":[]}`)
+	c := &commandContext{deps: deps.withDefaults()}
+	start := deps.Now()
+	seen := taskResult{TaskID: terminalTaskID(), Status: taskStatusStarting, phase: taskPhaseTerminalIdle, activity: "active"}
+	res := c.waitTaskDone(context.Background(), seen, 30*time.Minute)
+	if res.Status != taskStatusNeedsInput || !strings.Contains(res.Reason, "no turn with a reply was recorded") {
+		t.Fatalf("result = %+v", res)
+	}
+	if waited := deps.Now().Sub(start); waited > time.Minute {
+		t.Fatalf("returned after %s", waited)
+	}
+	// A prompt-only start reading still keeps waiting.
+	seen.activity = "waiting_input"
+	if res := c.waitTaskDone(context.Background(), seen, 2*time.Minute); !res.untilDoneTimedOut {
+		t.Fatalf("prompt-only start: result = %+v", res)
+	}
+}
+
+// Review rules for an orchestrator's report-answer turns: an approval there
+// needs the user; a cancelled one warns; a retry without text does not clear
+// the warning; a cancel that lands after a newer running reading reports that
+// reading, not the earlier done one.
+func TestTaskWaitUntilDoneReportAnswerTurnStates(t *testing.T) {
+	const tmpl = `{"turns":[{"id":"t2","state":"completed"},%s],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-3."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [fix calc](ao://sessions/repo/repo-3)"}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}%s]}`
+	run := func(t *testing.T, conv string, args ...string) (map[string]any, int) {
+		t.Helper()
+		d := newTaskDaemon(t)
+		d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "active"))
+		d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+		d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+		d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, conv)
+		out, _, err := executeCLI(t, fakeClockDeps(), append([]string{"task", "wait", "repo-orchestrator:t2", "--until", "done", "--json"}, args...)...)
+		return decodeTaskDoneResult(t, out), ExitCode(err)
+	}
+
+	t.Run("approval in the report-answer turn", func(t *testing.T) {
+		res, code := run(t, fmt.Sprintf(tmpl, `{"id":"t3","state":"running"}`, `,{"id":"a2","turnId":"t3","activityKind":"approval","status":"pending"}`))
+		if code != 3 || res["status"] != "needs_input" || !strings.Contains(res["reason"].(string), "turn t3") ||
+			!strings.Contains(res["fix"].(string), "ao task wait repo-orchestrator:t2 --until done") {
+			t.Fatalf("exit %d, result = %v", code, res)
+		}
+	})
+	t.Run("cancelled report-answer turn warns", func(t *testing.T) {
+		res, code := run(t, fmt.Sprintf(tmpl, `{"id":"t3","state":"cancelled"}`, ""))
+		if code != 0 || !strings.Contains(res["reason"].(string), "its turn t3 answering their reports did not finish") {
+			t.Fatalf("exit %d, result = %v", code, res)
+		}
+	})
+	t.Run("retry without text keeps the warning", func(t *testing.T) {
+		res, code := run(t, fmt.Sprintf(tmpl, `{"id":"t3","state":"failed"},{"id":"t4","state":"completed","retryOfTurnId":"t3"}`, ""))
+		if code != 0 || res["reply"] != "Started repo-3." || !strings.Contains(res["reason"].(string), "did not finish") {
+			t.Fatalf("exit %d, result = %v", code, res)
+		}
+	})
+}
+
+// A cancel that lands as a confirming read sees new work reports that work
+// (exit 4), not the earlier done reading.
+func TestTaskWaitUntilDoneCancelAfterNewerRunningReading(t *testing.T) {
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	ctx := &lateCancelContext{Context: context.Background()}
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "active"))
+	d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	reads := 0
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		reads++
+		turns := `{"id":"t2","state":"completed"}`
+		if reads > 1 {
+			turns += `,{"id":"t3","state":"running"}`
+			ctx.cancelled.Store(true) // the cancel lands as this read returns
+		}
+		return 200, `{"turns":[` + turns + `],"messages":[
+			{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [x](ao://sessions/repo/repo-3)"}],"activities":[
+			{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`
+	})
+	c := &commandContext{deps: deps.withDefaults()}
+	res := c.waitTaskDone(ctx, taskResult{TaskID: "repo-orchestrator:t2"}, time.Hour)
+	if !res.waitInterrupted || res.Status != taskStatusRunning || !strings.Contains(res.Reason, "still answering their reports") {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+// A worker deleted between the last poll and the deadline read fails the
+// task like one deleted earlier; a worker the daemon refuses (403) is not
+// treated as deleted.
+func TestTaskWaitUntilDoneGoneWorkerEdges(t *testing.T) {
+	setup := func(t *testing.T, deps Deps, worker func() (int, string)) {
+		d := newTaskDaemon(t)
+		d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+		d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"activities":[
+			{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-4"}}]}`)
+		d.setFunc("GET /api/v1/sessions/repo-4", worker)
+		d.set("GET /api/v1/sessions/repo-4/conversation", 200, `{"turns":[{"id":"w1","state":"running"}]}`)
+	}
+	t.Run("deleted before the deadline read", func(t *testing.T) {
+		deps := fakeClockDeps()
+		start := deps.Now()
+		setup(t, deps, func() (int, string) {
+			if deps.Now().Sub(start) < 59*time.Second {
+				return 200, chatSession("repo-4", "active")
+			}
+			return 404, `{"error":{"code":"SESSION_NOT_FOUND","message":"session not found"}}`
+		})
+		out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+		if res := decodeTaskDoneResult(t, out); ExitCode(err) != 1 || !strings.Contains(res["reason"].(string), "no longer exist") {
+			t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+		}
+	})
+	t.Run("forbidden is not deleted", func(t *testing.T) {
+		setup(t, fakeClockDeps(), func() (int, string) {
+			return 403, `{"error":{"code":"FORBIDDEN","message":"forbidden"}}`
+		})
+		out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+		if ExitCode(err) != 4 {
+			t.Fatalf("exit %d, stdout = %s", ExitCode(err), out)
+		}
+	})
+}
+
+// Worker reasons are cleaned of terminal control characters in text output.
+func TestTaskWaitUntilDoneSanitizesWorkerReasons(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-4"}}]}`)
+	d.set("GET /api/v1/sessions/repo-4", 200, chatSession("repo-4", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-4/conversation", 200, `{"turns":[{"id":"w1","state":"failed","errorMessage":"boom \u001b[2J\u009b2J done ✓"}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done")
+	if err == nil || strings.ContainsAny(err.Error(), "\u001b\u009b") {
+		t.Fatalf("exit message = %v", err)
+	}
+	js, _, _ := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if w := decodeTaskDoneResult(t, js)["workers"].([]any)[0].(map[string]any); w["reason"] != "boom 2J done ✓" {
+		t.Fatalf("JSON worker reason = %q", w["reason"])
+	}
+	if !strings.Contains(out, "  worker repo-4: failed (boom 2J done ✓)\n") || !strings.Contains(out, "(worker repo-4 failed: boom 2J done ✓)") || strings.ContainsAny(out, "\u001b\u009b") {
+		t.Fatalf("stdout = %q", out)
+	}
+}
+
+// `start --wait --until done` applies the completion rules when the start
+// read is already done: an orchestrator still answering its worker's report
+// is waited for.
+func TestTaskStartUntilDoneFromADoneStartReading(t *testing.T) {
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"repo-orchestrator","projectId":"repo"}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "active"))
+	d.set("POST /api/v1/sessions/repo-orchestrator/conversation/messages", 202, `{"turnId":"t2","state":"queued","duplicate":false}`)
+	d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		t3, answer := `{"id":"t3","state":"running"}`, ""
+		if deps.Now().Sub(start) >= 30*time.Second {
+			t3, answer = `{"id":"t3","state":"completed"}`, `,{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: done."}`
+		}
+		return 200, `{"turns":[{"id":"t2","state":"completed"},` + t3 + `],"messages":[
+			{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-3."},
+			{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [x](ao://sessions/repo/repo-3)"}` + answer + `],"activities":[
+			{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`
+	})
+	out, _, err := executeCLI(t, deps, "task", "start", "fix calc", "--project", "repo", "--wait", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	if res := decodeTaskDoneResult(t, out); res["status"] != "done" || res["reply"] != "FINAL: done." {
 		t.Fatalf("result = %v", res)
 	}
 }

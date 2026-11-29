@@ -91,6 +91,8 @@ type taskResult struct {
 	// phase is the reading behind Status (not printed), so `start --wait`
 	// carries what the start already saw into the wait.
 	phase string
+	// activity is the session's activity state at that reading (not printed).
+	activity string
 	// waitTimedOut marks a result a wait gave up on (not printed).
 	waitTimedOut bool
 	// waitInterrupted marks a wait its caller stopped (not printed).
@@ -269,12 +271,15 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			}
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
-			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
-				if untilDone {
-					res = ctx.waitTaskDone(runCtx, res, opts.timeout)
-				} else {
-					res = ctx.waitTask(runCtx, res, opts.timeout)
-				}
+			inProgress := res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning
+			switch {
+			case !opts.wait || res.waitTimedOut:
+			case untilDone && (inProgress || res.Status == taskStatusDone):
+				// A done start reading still goes through the completion
+				// rules (an orchestrator may be answering its workers).
+				res = ctx.waitTaskDone(runCtx, res, opts.timeout)
+			case inProgress:
+				res = ctx.waitTask(runCtx, res, opts.timeout)
 			}
 			if untilDone {
 				return writeTaskDoneResult(cmd, res, opts.json)
@@ -945,8 +950,12 @@ type taskFollowUp struct {
 	// reply and replySequence are the last reply of a finished follow-up turn.
 	reply         string
 	replySequence int64
-	// failed names a follow-up turn that failed or was interrupted.
+	// failed names a follow-up turn that failed, was interrupted or was
+	// cancelled before it answered.
 	failed string
+	// asks names a running follow-up turn that waits on the user's answer or
+	// approval.
+	asks string
 }
 
 // workerReportsHeader starts the message the daemon sends an orchestrator
@@ -1014,12 +1023,19 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			if out.pending == "" {
 				out.pending = turn.ID
 			}
+			if turn.State == "running" && out.asks == "" {
+				for _, act := range conv.Activities {
+					if (act.ActivityKind == "approval" || act.ActivityKind == "user_input") && act.Status == "pending" && act.TurnID == turn.ID {
+						out.asks = turn.ID
+					}
+				}
+			}
 		case "completed", "recovered":
 			if reply, seq := conv.finalReply(turn.ID); reply != "" && seq > out.replySequence {
 				out.reply, out.replySequence = reply, seq
+				out.failed = "" // a later answer supersedes an earlier failure
 			}
-			out.failed = "" // a later answer supersedes an earlier failure
-		case "failed", "interrupted":
+		case "failed", "interrupted", "cancelled":
 			out.failed = turn.ID
 		}
 	}
@@ -1155,6 +1171,8 @@ type taskObservation struct {
 	turnID string
 	// activity is the session's reported activity state at this read.
 	activity string
+	// missing: the read failed because the session does not exist (deleted).
+	missing bool
 	// ownFix: the evaluation itself named the recovery (for example a
 	// terminal turn that stopped without a reply), so result.Fix is not the
 	// default "answer the pending request".
@@ -1199,7 +1217,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {
-		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), ""), readFailed: true, transient: isTransientReadErr(err)}
+		var apiErr apiResponseError
+		missing := errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
+		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), ""), readFailed: true, transient: isTransientReadErr(err), missing: missing}
 	}
 	var conv *taskConversation
 	// An archived session's history is still read: a turn that finished
@@ -1289,6 +1309,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		}
 	}
 	res.phase = eval.phase
+	res.activity = sess.Activity.State
 	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", activity: sess.Activity.State}
 }
 
@@ -1342,8 +1363,8 @@ type taskWorkerPass struct {
 	stopped []taskStoppedWorker
 	// reports is every worker's reading, in order, for `--until done`.
 	reports []taskWorkerReport
-	// gone holds the unread workers whose read failed for good (such as a
-	// deleted session), with the error; they are also in active.
+	// gone holds the unread workers whose session no longer exists (deleted),
+	// with the error; they are also in active.
 	gone []string
 }
 
@@ -1371,7 +1392,7 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 			// An unread worker may still be working, whichever attempt started
 			// it, so the task cannot be reported done or failed from it.
 			pass.active = append(pass.active, fmt.Sprintf("%s (could not be read: %s)", worker, w.Reason))
-			if !obs.transient {
+			if obs.missing {
 				pass.gone = append(pass.gone, fmt.Sprintf("%s (%s)", worker, w.Reason))
 			}
 			continue

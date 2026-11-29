@@ -26,14 +26,17 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		return res
 	}
 	res = untilDoneView(res)
-	switch res.Status {
-	case taskStatusDone, taskStatusFailed, taskStatusNeedsInput:
+	switch {
+	case res.Status == taskStatusDone && len(res.workers) > 0:
+		// An orchestrator's done reading is confirmed below like any other.
+	case res.Status == taskStatusDone, res.Status == taskStatusFailed, res.Status == taskStatusNeedsInput:
 		return res
 	}
 	_, timestamped := id.terminalSince()
 	deadline := c.deps.Now().Add(timeout)
 	last := res
-	sawTerminalWork := res.phase == taskPhaseTerminalActive
+	// Work the start read already saw counts, but never a prompt-only reading.
+	sawTerminalWork := res.phase == taskPhaseTerminalActive || (timestamped && res.activity == "active")
 	anyRead := res.Status != "" && !res.unread
 	// promptSince: when a timestamped terminal task with no recorded turn was
 	// first seen back at the agent's prompt after working.
@@ -68,11 +71,14 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 			// A final reading is kept even if a cancel arrived meanwhile.
 			return obs.result
 		}
-		if heldDone != nil && (obs.readFailed || ctx.Err() != nil) {
+		if heldDone != nil && obs.readFailed {
 			return *heldDone // the confirming read says nothing new
 		}
 		heldDone = nil
 		if err := ctx.Err(); err != nil {
+			if !obs.readFailed {
+				last = obs.result // the newest reading: still in progress
+			}
 			return interruptedDoneWait(id, last)
 		}
 		if obs.readFailed && readErr != nil {
@@ -126,10 +132,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 			}
 			if len(last.goneWorkers) > 0 {
 				// Waiting longer would only run out the timeout.
-				last.Status = taskStatusFailed
-				last.Reason = "the orchestrator finished, but these workers can no longer be read, so they cannot finish: " + strings.Join(last.goneWorkers, ", ")
-				last.Fix = fmt.Sprintf("check the workers with `ao session ls` and `ao task status %s`; it was submitted, so do not start it again", id)
-				return last
+				return goneWorkersFailed(id, last)
 			}
 		}
 		remaining = deadline.Sub(c.deps.Now())
@@ -160,6 +163,9 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	if !final.readFailed {
 		last = final.result
 		anyRead = true
+		if len(last.goneWorkers) > 0 {
+			return goneWorkersFailed(id, last)
+		}
 	}
 
 	out := last
@@ -182,11 +188,27 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	return out
 }
 
+// goneWorkersFailed reports an orchestrator task whose only unfinished
+// workers were deleted: no later read can show them finishing.
+func goneWorkersFailed(id taskID, res taskResult) taskResult {
+	res.Status = taskStatusFailed
+	res.Reason = "the orchestrator finished, but these workers no longer exist, so they cannot finish: " + strings.Join(res.goneWorkers, ", ")
+	res.Fix = fmt.Sprintf("check the workers with `ao session ls` and `ao task status %s`; it was submitted, so do not start it again", id)
+	return res
+}
+
 // untilDoneView is a reading as `--until done` reports it: an orchestrator
 // task whose workers finished is still in progress while the orchestrator
 // answers their reports, and its reply is the last answer it gave there.
 func untilDoneView(res taskResult) taskResult {
 	if res.Status != taskStatusDone {
+		return res
+	}
+	session, _, _ := strings.Cut(res.TaskID, ":")
+	if res.followUp.asks != "" {
+		res.Status = taskStatusNeedsInput
+		res.Reason = fmt.Sprintf("the workers finished; the orchestrator is waiting for your answer or approval while answering their reports (turn %s)", res.followUp.asks)
+		res.Fix = fmt.Sprintf("answer the pending request in session %s (open it in the Orchestrator app; `ao session get %s` shows it), then keep waiting with `ao task wait %s --until done`", session, session, res.TaskID)
 		return res
 	}
 	if res.followUp.pending != "" {
@@ -198,7 +220,6 @@ func untilDoneView(res taskResult) taskResult {
 		res.Reason += fmt.Sprintf("; its turn %s answering their reports did not finish, so the reply may not be its final answer", res.followUp.failed)
 	}
 	if res.followUp.reply != "" {
-		session, _, _ := strings.Cut(res.TaskID, ":")
 		fullCap := 0
 		res.reply = res.followUp.reply
 		res.replyCommand = transcriptCommand(session, 1, res.followUp.replySequence+1, &fullCap, "")
@@ -266,6 +287,10 @@ func capTaskReply(reply string, maxChars int, fullCmd string) (string, bool) {
 // status lines, the workers of an orchestrator task, and the final reply.
 func writeTaskDoneResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
 	res.Fix = untilDoneFollowUp(res.Fix, res.TaskID)
+	// Reasons can carry agent or provider text: clean it for every output,
+	// including the exit message on stderr.
+	res.Reason = strings.TrimSpace(stripC1(sanitizeText(res.Reason)))
+	res.Fix = strings.TrimSpace(stripC1(sanitizeText(res.Fix)))
 	if res.SessionIDs == nil {
 		res.SessionIDs = []string{}
 	}
@@ -277,6 +302,7 @@ func writeTaskDoneResult(cmd *cobra.Command, res taskResult, asJSON bool) error 
 		doc.Reply, doc.ReplyTruncated = capTaskReply(res.reply, taskReplyCap, res.replyCommand)
 	}
 	for _, w := range res.workers {
+		w.Reason = strings.TrimSpace(stripC1(sanitizeText(w.Reason)))
 		if w.Status == taskStatusDone {
 			w.Reply, w.ReplyTruncated = capTaskReply(w.Reply, taskWorkerReplyCap, w.replyCommand)
 		} else {

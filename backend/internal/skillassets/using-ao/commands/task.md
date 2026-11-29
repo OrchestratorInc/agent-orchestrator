@@ -69,9 +69,9 @@ keep polling until the task is `done`, `failed` or `needs_input`, or the timeout
 | Code | Meaning |
 |---|---|
 | `0` | `done`. The agent's final reply is printed after the status lines (`reply:`, or `reply: (the agent wrote no reply text)`), and `--json` sets `reply`. |
-| `1` | `failed`, including an orchestrator task whose only unfinished workers can no longer be read (for example deleted sessions). |
+| `1` | `failed`, including an orchestrator task whose only unfinished workers no longer exist (deleted sessions). |
 | `2` | Usage error (an unknown `--until` value, or `--until` on `start` without `--wait`). |
-| `3` | `needs_input`: the agent (or one of its workers) waits on the user. Answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. |
+| `3` | `needs_input`. When the agent (or one of its workers, or the orchestrator answering their reports) waits for an answer or approval, answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. When a terminal agent stopped without replying or recorded no turn for the task, waiting again cannot confirm it: check the session `fix` names and judge its work there. Never start the task again. |
 | `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. The task is still in progress: do not start it again; run `ao task wait <task-id> --until done` again. |
 
 With `--json` the object has three more fields, always present in this mode:

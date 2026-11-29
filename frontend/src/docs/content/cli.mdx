@@ -303,9 +303,9 @@ With `--until done`, the wait keeps polling until the task is `done`, `failed` o
 | Exit code with `--until done` | Meaning |
 | --- | --- |
 | `0` | `done`; the reply is printed. |
-| `1` | `failed`, including an orchestrator task whose only unfinished workers can no longer be read (for example deleted sessions). |
+| `1` | `failed`, including an orchestrator task whose only unfinished workers no longer exist (deleted sessions). |
 | `2` | Usage error: an unknown `--until` value, or `--until` on `start` without `--wait`. |
-| `3` | `needs_input`: answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. |
+| `3` | `needs_input`. For a pending answer or approval, answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. When a terminal agent stopped without replying or recorded no turn for the task, waiting again cannot confirm it: check the session `fix` names. Don't start the task again. |
 | `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. It is still in progress: don't start it again; run `ao task wait <task-id> --until done` again. |
 
 With `--json`, the command prints one object:
