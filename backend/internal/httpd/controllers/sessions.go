@@ -31,7 +31,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
-	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -221,8 +220,6 @@ type SessionsController struct {
 	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
-	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
-	Canvas *canvas.Store
 }
 
 // Register mounts the session routes on the supplied router.
@@ -243,7 +240,6 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/kept-artifacts", c.listKeptArtifacts)
 	r.Delete("/sessions/{sessionId}/artifact-files", c.deleteArtifactFile)
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
-	c.registerCanvasRoutes(r)
 	r.Post("/sessions/{sessionId}/artifact-registrations", c.registerArtifacts)
 	r.Get("/sessions/{sessionId}/artifact-versions", c.listArtifactVersions)
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
@@ -314,7 +310,6 @@ func (c *SessionsController) Register(r chi.Router) {
 func (c *SessionsController) RegisterStreams(r chi.Router) {
 	r.Get("/sessions/{sessionId}/workspace/events", c.streamWorkspaceChanges)
 	r.Get("/sessions/{sessionId}/artifact-events", c.streamArtifactChanges)
-	r.Get("/sessions/{sessionId}/canvas/events", c.streamCanvasChanges)
 }
 
 func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
