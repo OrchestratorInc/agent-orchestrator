@@ -1434,7 +1434,10 @@ func readableTurnError(raw string) string {
 			Code    string `json:"code"`
 		} `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+	// The daemon may append its own advice after the body, so decode only the
+	// leading JSON value and keep what follows.
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if err := dec.Decode(&body); err != nil {
 		return raw
 	}
 	message := strings.TrimSpace(cmp.Or(body.Error.Message, body.Message))
@@ -1443,6 +1446,9 @@ func readableTurnError(raw string) string {
 	}
 	if code := strings.TrimSpace(body.Error.Code); code != "" && !strings.Contains(message, code) {
 		message += " (" + code + ")"
+	}
+	if rest := strings.Join(strings.Fields(raw[dec.InputOffset():]), " "); rest != "" {
+		message += " " + rest
 	}
 	return message
 }

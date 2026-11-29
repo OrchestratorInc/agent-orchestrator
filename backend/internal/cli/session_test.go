@@ -1634,6 +1634,7 @@ func TestSessionActivityLabelShowsTurnFailedOnlyInPlaceOfIdle(t *testing.T) {
 func TestReadableTurnError(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{`{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'model-x' model is not supported.","code":"model_not_found"}}`, "The 'model-x' model is not supported. (model_not_found)"},
+		{"{\"error\":{\"message\":\"The 'model-x' model is not supported.\",\"code\":\"model_not_found\"}}\n\nChoose another model.", "The 'model-x' model is not supported. (model_not_found) Choose another model."},
 		{`{"message":"rate limited"}`, "rate limited"},
 		{`{"error":{"message":"model_not_found: bad model","code":"model_not_found"}}`, "model_not_found: bad model"},
 		{"model_not_found: 'model-x' is not supported", "model_not_found: 'model-x' is not supported"},
