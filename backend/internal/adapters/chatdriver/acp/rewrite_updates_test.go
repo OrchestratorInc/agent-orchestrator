@@ -129,6 +129,8 @@ func TestRewrittenUpdatesGiveEachEventItsOwnID(t *testing.T) {
 
 func TestChildReasoningFilesUnderItsLaunch(t *testing.T) {
 	conv := rewriteTestConversation(nil)
+	// thought sends one thought chunk and returns the activity it started,
+	// picked by its item id from all the events the chunk emitted.
 	thought := func(id, parent string) ports.ChatEvent {
 		t.Helper()
 		update := acpsdk.UpdateAgentThoughtText("Thinking.")
@@ -139,7 +141,16 @@ func TestChildReasoningFilesUnderItsLaunch(t *testing.T) {
 		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
 			t.Fatal(err)
 		}
-		return <-conv.events
+		var started *ports.ChatEvent
+		for len(conv.events) > 0 {
+			if e := <-conv.events; e.Kind == ports.ChatEventActivityStarted && e.ProviderItemID == conv.providerItemID(id) {
+				started = &e
+			}
+		}
+		if started == nil {
+			t.Fatalf("thought %s started no activity", id)
+		}
+		return *started
 	}
 	child := thought("t-child", "launch")
 	var detail map[string]any
@@ -147,7 +158,7 @@ func TestChildReasoningFilesUnderItsLaunch(t *testing.T) {
 	if child.ActivityKind != domain.ActivityKindReasoning || detail["parentProviderItemId"] != conv.providerItemID("launch") {
 		t.Fatalf("child reasoning = %+v %v; want it under its launch", child, detail)
 	}
-	if parent := thought("t-parent", ""); len(parent.Detail) != 0 {
-		t.Fatalf("parent reasoning detail = %s; want none", parent.Detail)
+	if parent := thought("t-parent", ""); parent.ActivityKind != domain.ActivityKindReasoning || len(parent.Detail) != 0 {
+		t.Fatalf("parent reasoning = %+v; want a reasoning row with no detail", parent)
 	}
 }
