@@ -212,7 +212,7 @@ describe("reading AO's automation messages", () => {
 	it("reads a changes-requested review sent with its comments", () => {
 		expect(readAutomation(reviewWithComments)).toEqual({
 			kind: "reviewComments",
-			pr,
+			pr: { number: 6974, title: "feat: link this computer", url: URL },
 			comments: [{ path: "frontend/src/ThisComputerAccess.tsx", line: 97, author: "illegalcall", body: "A failed turn-on does not undo what it started.\n\nThe switch then shows **off**." }],
 			reviews: [{ author: "whoisasx", body: "The migration IDs collide with shipped migrations.", at: "2026-11-16T07:54:41Z", url: "https://github.com/o/r/pull/6974#pullrequestreview-1" }],
 		});
