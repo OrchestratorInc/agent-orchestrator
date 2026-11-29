@@ -201,13 +201,20 @@ function variantSource(
 		? (want: Partial<ModelVariant>) => onPick(pickModelVariant(family, { ...variant, ...want }), family.label)
 		: undefined;
 	return {
-		models: families.map((entry) => ({ id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id })),
+		// A running agent lists its variants as they are, so a model remembered from one names its family.
+		models: families.map((entry) => ({
+			id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id,
+			aliases: entry.variants.map((candidate) => candidate.id),
+		})),
 		modelId: family?.id,
 		sendId: variant?.id,
 		modelLabel: family?.label ?? fallbackLabel,
 		onPickModel: onPick && ((id) => {
 			const next = families.find((entry) => entry.id === id);
-			if (next) onPick(next.defaultVariant, next.label);
+			if (next) return onPick(next.defaultVariant, next.label);
+			// A variant's own id picks that variant.
+			const found = findModelVariant(families, id);
+			if (found) onPick(found.variant, found.family.label);
 		}),
 		efforts: (family?.efforts ?? []).map((value) => ({ value, label: formatEffortLabel(value, t) })),
 		effort: variant?.effort,
@@ -369,17 +376,24 @@ export function AgentModelPicker({
 		),
 		held, onPick, t,
 	);
+	// The effort last picked for the agent, where the switch's model offers it. Its other settings stay.
+	const withRememberedEffort = (held: PendingAgentSwitch): PendingAgentSwitch => {
+		const picked = { next: held };
+		const effort = lastEfforts[held.harness];
+		const source = otherSource(held.harness, held, (next) => { picked.next = next; });
+		if (effort && effort !== source.effort && source.efforts.some((choice) => choice.value === effort)) source.onPickEffort?.(effort);
+		return picked.next;
+	};
 	// A switch to another agent starts on the model and effort last picked for it in any chat,
 	// where its list still offers them; otherwise on its own defaults.
 	const rememberedSwitch = (harness: string, model = lastModels[harness]): PendingAgentSwitch => {
-		let next: PendingAgentSwitch = { harness };
-		const capture = (picked: PendingAgentSwitch) => { next = picked; };
-		const bare = otherSource(harness, undefined, capture);
-		if (model && bare.models.some((row) => row.id === model && !row.unavailableReason)) bare.onPickModel?.(model);
-		const effort = lastEfforts[harness];
-		const withModel = otherSource(harness, next, capture);
-		if (effort && effort !== withModel.effort && withModel.efforts.some((choice) => choice.value === effort)) withModel.onPickEffort?.(effort);
-		return next;
+		const picked: { next: PendingAgentSwitch } = { next: { harness } };
+		const bare = otherSource(harness, undefined, (next) => { picked.next = next; });
+		// A Cursor or Agy variant remembered by its own id is listed under its family.
+		if (model && bare.models.some((row) => (row.id === model || Boolean(row.aliases?.includes(model))) && !row.unavailableReason)) {
+			bare.onPickModel?.(model);
+		}
+		return withRememberedEffort(picked.next);
 	};
 	// The rows below always describe who answers next: the pending agent, or the running one.
 	const shownHarness = pending?.harness ?? currentHarness;
@@ -420,9 +434,13 @@ export function AgentModelPicker({
 		// Remembered in every chat, so this agent's list starts with it next time.
 		rememberLastModel(harness, id);
 		if (harness !== currentHarness) {
-			if (pending?.harness === harness) return otherSource(harness, pending).onPickModel?.(id);
-			// A model of another agent found by search: that agent, at the effort last picked for it.
-			return onPendingChange(rememberedSwitch(harness, id));
+			// Another model for the pending agent, or one of another agent's found by search: either at
+			// the effort last picked for that agent.
+			if (pending?.harness !== harness) return onPendingChange(rememberedSwitch(harness, id));
+			const picked: { next?: PendingAgentSwitch } = {};
+			otherSource(harness, pending, (next) => { picked.next = next; }).onPickModel?.(id);
+			if (picked.next) onPendingChange(withRememberedEffort(picked.next));
+			return;
 		}
 		keepCurrent();
 		currentSource.onPickModel?.(id);

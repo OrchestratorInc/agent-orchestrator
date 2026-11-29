@@ -314,6 +314,31 @@ describe("AgentModelPicker", () => {
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-y", effort: "low" }));
 	});
 
+	it("keeps the effort last picked for the pending agent when another of its models is picked", async () => {
+		const user = userEvent.setup();
+		rememberLastEffort("codex", "low");
+		const { onPendingChange } = open({ harness: "codex", model: "gpt-x", effort: "low", approvalMode: "bypass-permissions" });
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /^GPT Y/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({
+			harness: "codex", model: "gpt-y", effort: "low", approvalMode: "bypass-permissions",
+		}));
+	});
+
+	it("starts a switch to Cursor on the variant last picked by its own id", async () => {
+		const user = userEvent.setup();
+		// A running Cursor chat lists its variants as they are, so its pick is a variant id.
+		rememberLastModel("cursor", "claude-opus-4-8-thinking-high");
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "opus");
+		await screen.findByRole("menuitemradio", { name: /Cursor$/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "Cursor" }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "cursor", model: "claude-opus-4-8-thinking-high", thinking: true }));
+	});
+
 	it("starts a switch on the agent's defaults when its remembered model is no longer offered", async () => {
 		const user = userEvent.setup();
 		rememberLastModel("codex", "gpt-gone");
