@@ -3,10 +3,13 @@ import type { BrowserCommand, BrowserControl, FocusedEditable } from "../browser
 import { textEdits } from "./textDiff";
 
 type EditableKind = NonNullable<FocusedEditable>["kind"];
-type PageKey = "Enter" | "Tab" | "Backspace" | "ArrowLeft" | "ArrowRight";
+type PageKey = "Enter" | "Tab" | "Backspace" | "ArrowLeft" | "ArrowRight" | "End" | "ArrowDown";
+type Modifier = "control" | "meta";
 
 /** The desktop refuses text over 16 KiB, so a paste goes in pieces under it. */
 export const TEXT_CHUNK = 4000;
+/** A field whose value differs this long after the phone's last edit was changed by the page. */
+export const RESYNC_IDLE_MS = 1500;
 
 export type KeyboardTraits = Pick<
 	TextInputProps,
@@ -63,7 +66,11 @@ export function canType(focused: FocusedEditable, control: BrowserControl): bool
  * phone already typed, with the page's caret at their end, so an echo of the
  * page's value never duplicates or drops a character. The field starts again
  * from the page's value whenever its field may have changed: a new stream,
- * another field, a tap that moves focus, or control coming back.
+ * another field, a tap that moves focus, or control coming back. It also starts
+ * again when the page changed the value itself (an input mask), once the
+ * phone has been idle long enough that the difference is no echo. After each
+ * start, the first edit first moves the page's caret to the end, wherever a
+ * tap left it.
  */
 export class PageTyping {
 	private baseline = "";
@@ -73,8 +80,10 @@ export class PageTyping {
 	private focused: FocusedEditable = null;
 	private reported = "null";
 	private tapPending = false;
+	private caretAtEnd = false;
+	private lastEdit = Number.NEGATIVE_INFINITY;
 
-	constructor(private readonly send: (command: BrowserCommand) => void) {}
+	constructor(private readonly send: (command: BrowserCommand) => void, private readonly now: () => number = Date.now) {}
 
 	/** Takes the latest page state. Returns the field's new text when it starts again, else null. */
 	observe(focused: FocusedEditable, connection: unknown, control: BrowserControl): string | null {
@@ -94,8 +103,11 @@ export class PageTyping {
 		this.control = control;
 		this.focused = focused;
 		this.reported = reported;
-		if (!reset) return null;
+		const changedByPage = focused?.value !== undefined && focused.value !== this.baseline &&
+			this.now() - this.lastEdit >= RESYNC_IDLE_MS;
+		if (!reset && !changedByPage) return null;
 		this.baseline = focused?.value ?? "";
+		this.caretAtEnd = false;
 		return this.baseline;
 	}
 
@@ -115,16 +127,36 @@ export class PageTyping {
 	 */
 	change(next: string): string {
 		if (!this.writable()) return this.baseline;
+		if (next !== this.baseline) this.moveCaretToEnd();
 		for (const edit of textEdits(this.baseline, next)) {
 			if (edit.kind === "key") this.press(edit.key);
 			else this.type(edit.value);
 		}
 		this.baseline = next;
+		this.lastEdit = this.now();
 		return next;
 	}
 
 	key(key: PageKey): void {
-		if (this.writable()) this.press(key);
+		if (!this.writable()) return;
+		this.moveCaretToEnd();
+		this.press(key);
+		this.lastEdit = this.now();
+	}
+
+	/**
+	 * End reaches the end of a single line. A multi-line field's end is
+	 * Ctrl+End on Windows and Linux and Cmd+Down on a Mac; the phone can't tell
+	 * which desktop it is, and each is harmless on the other.
+	 */
+	private moveCaretToEnd(): void {
+		if (this.caretAtEnd) return;
+		this.caretAtEnd = true;
+		this.press("End");
+		if (this.focused?.kind === "textarea" || this.focused?.kind === "contenteditable") {
+			this.press("End", ["control"]);
+			this.press("ArrowDown", ["meta"]);
+		}
 	}
 
 	private writable(): boolean {
@@ -145,8 +177,9 @@ export class PageTyping {
 		});
 	}
 
-	private press(key: PageKey): void {
-		this.send({ type: "input", payload: { kind: "key", phase: "down", key, code: key } });
-		this.send({ type: "input", payload: { kind: "key", phase: "up", key, code: key } });
+	private press(key: PageKey, modifiers?: Modifier[]): void {
+		const extra = modifiers ? { modifiers } : {};
+		this.send({ type: "input", payload: { kind: "key", phase: "down", key, code: key, ...extra } });
+		this.send({ type: "input", payload: { kind: "key", phase: "up", key, code: key, ...extra } });
 	}
 }

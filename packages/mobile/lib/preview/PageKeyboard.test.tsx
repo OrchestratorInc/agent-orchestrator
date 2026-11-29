@@ -77,7 +77,7 @@ describe("PageKeyboard", () => {
 		act(() => input.props.onSubmitEditing());
 
 		// The value reaches the page, and nowhere else: no log, no label.
-		expect(sent[0]).toEqual({ type: "input", payload: { kind: "text", value: "s3cret-pass" } });
+		expect(sent).toContainEqual({ type: "input", payload: { kind: "text", value: "s3cret-pass" } });
 		expect(JSON.stringify(logged)).not.toContain("s3cret");
 		const labels = screen.root.findAll((node) => typeof node.props.accessibilityLabel === "string" || (node.type as unknown) === "Text");
 		expect(JSON.stringify(labels.map((node) => [node.props.accessibilityLabel, node.props.children]))).not.toContain("s3cret");
@@ -99,14 +99,16 @@ describe("PageKeyboard", () => {
 		render({ kind: "text", value: "draft" });
 		expect(field()!.props.value).toBe("draft");
 		act(() => field()!.props.onChangeText("draft!"));
-		expect(sent).toEqual([{ type: "input", payload: { kind: "text", value: "!" } }]);
+		// The page's caret goes to the end first, wherever a tap left it.
+		expect(sent.at(0)).toMatchObject({ type: "input", payload: { kind: "key", key: "End" } });
+		expect(sent.filter((command) => (command.payload as { kind: string }).kind === "text")).toEqual([{ type: "input", payload: { kind: "text", value: "!" } }]);
 	});
 
 	it("sends Backspace from an empty field, where the page may still hold text", () => {
 		setup();
 		render({ kind: "text" });
 		act(() => field()!.props.onKeyPress({ nativeEvent: { key: "Backspace" } }));
-		expect(sent.map((command) => (command.payload as { phase?: string; key?: string }).key)).toEqual(["Backspace", "Backspace"]);
+		expect(sent.map((command) => (command.payload as { phase?: string; key?: string }).key)).toEqual(["End", "End", "Backspace", "Backspace"]);
 	});
 
 	it("puts the keyboard away on Done", () => {

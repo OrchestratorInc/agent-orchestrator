@@ -2,16 +2,28 @@ import { describe, expect, it } from "vitest";
 import type { BrowserCommand, BrowserControl, FocusedEditable } from "../browserTransport";
 import { canType, keyboardTraits, PageTyping, TEXT_CHUNK } from "./pageTyping";
 
+/** The caret moves PageTyping sends before its first edit after a reset. */
+const isCaretMove = (command: BrowserCommand) => {
+	const payload = command.type === "input" ? command.payload as { kind: string; key?: string; modifiers?: string[] } : null;
+	return payload?.kind === "key" && (payload.key === "End" || (payload.key === "ArrowDown" && payload.modifiers?.includes("meta") === true));
+};
+
 function typing() {
+	const all: BrowserCommand[] = [];
+	// Most cases compare edits only; the caret's own cases read `all`.
 	const sent: BrowserCommand[] = [];
-	const page = new PageTyping((command) => sent.push(command));
+	const clock = { now: 0 };
+	const page = new PageTyping((command) => {
+		all.push(command);
+		if (!isCaretMove(command)) sent.push(command);
+	}, () => clock.now);
 	const typed = () => sent.flatMap((command) => {
 		const payload = command.type === "input" ? command.payload as { kind: string; value?: string; key?: string; phase?: string } : null;
 		if (payload?.kind === "text") return [payload.value!];
 		if (payload?.kind === "key" && payload.phase === "down") return [`<${payload.key}>`];
 		return [];
 	}).join("");
-	return { page, sent, typed };
+	return { page, sent, typed, all, clock };
 }
 
 const text = (value?: string): FocusedEditable => ({ kind: "text", value });
@@ -173,5 +185,40 @@ describe("PageTyping", () => {
 		expect(page.observe({ kind: "text", value: "a", field: "t1:1:1" }, 1, "human")).toBeNull();
 		page.change("abc");
 		expect(typed()).toBe("abc");
+	});
+
+	// Found in review: a tap on a field with text puts the page's caret where
+	// the tap landed, but every edit assumes it is at the end.
+	it("moves the page's caret to the end before the first edit after a reset", () => {
+		const { page, all } = typing();
+		page.observe(text("hello"), 1, "human");
+		page.change("hello!");
+		page.change("hello!?");
+		const keys = (command: BrowserCommand) => {
+			const payload = command.payload as { kind: string; phase?: string; key?: string; value?: string; modifiers?: string[] };
+			if (payload.kind === "text") return payload.value;
+			return payload.phase === "down" ? `<${payload.modifiers?.length ? payload.modifiers.join("+") + "+" : ""}${payload.key}>` : null;
+		};
+		expect(all.map(keys).filter(Boolean)).toEqual(["<End>", "!", "?"]);
+
+		// A multi-line field also needs the end of its last line, on either desktop.
+		all.length = 0;
+		page.observe({ kind: "textarea", value: "a\nb" }, 1, "human");
+		page.key("Backspace");
+		expect(all.map(keys).filter(Boolean)).toEqual(["<End>", "<control+End>", "<meta+ArrowDown>", "<Backspace>"]);
+	});
+
+	it("re-syncs with a page that reformats the value once the phone is idle", () => {
+		const { page, typed, clock } = typing();
+		page.observe(text(""), 1, "human");
+		page.change("4242");
+		// Mid-typing, a different value is only an echo still catching up.
+		clock.now = 300;
+		expect(page.observe(text("424"), 1, "human")).toBeNull();
+		// Idle: a card-number mask reformatted what was typed.
+		clock.now = 3000;
+		expect(page.observe(text("4242 "), 1, "human")).toBe("4242 ");
+		page.change("4242 4");
+		expect(typed()).toBe("42424");
 	});
 });
