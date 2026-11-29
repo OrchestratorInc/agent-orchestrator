@@ -3000,8 +3000,9 @@ func effectiveAgentConfig(harness domain.AgentHarness, kind domain.SessionKind, 
 	role := roleOverride(kind, cfg)
 	override := role.AgentConfig
 	harnessMatches := role.Harness == "" || role.Harness == harness
-	if harnessMatches && override.Model != "" {
+	if harnessMatches && (override.Model != "" || override.DefaultModel) {
 		merged.Model = override.Model
+		merged.DefaultModel = override.DefaultModel
 	}
 	if harnessMatches && override.Effort != "" {
 		merged.Effort = override.Effort

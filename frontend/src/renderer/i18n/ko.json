@@ -2070,6 +2070,8 @@
 	"settings.project.permissionMode": "권한 모드",
 	"settings.project.refresh": "새로고침",
 	"settings.project.repo": "repo",
+	"settings.project.orchestratorStateUnavailable": "실행 중인 오케스트레이터를 읽을 수 없습니다. 에이전트나 모델을 변경하기 전에 프로젝트 설정을 새로고침하세요.",
+	"settings.project.orchestratorSettingsUnavailable": "오케스트레이터 설정을 읽을 수 없습니다",
 	"settings.project.replaceOrchestratorFailed": "오케스트레이터를 교체할 수 없습니다",
 	"settings.project.restartFailed": "오케스트레이터 재시작 실패: {{error}}",
 	"settings.project.reviewers": "리뷰어",

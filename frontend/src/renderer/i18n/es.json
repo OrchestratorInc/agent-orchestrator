@@ -2106,6 +2106,8 @@
 	"settings.project.permissionMode": "Modo de permisos",
 	"settings.project.refresh": "Actualizar",
 	"settings.project.repo": "repo",
+	"settings.project.orchestratorStateUnavailable": "No se puede leer el orquestador en ejecución. Actualiza los ajustes del proyecto antes de cambiar su agente o modelo.",
+	"settings.project.orchestratorSettingsUnavailable": "No se pueden leer los ajustes del orquestador",
 	"settings.project.replaceOrchestratorFailed": "No se pudo reemplazar el orquestador",
 	"settings.project.restartFailed": "Falló el reinicio del orquestador: {{error}}",
 	"settings.project.reviewers": "Revisores",

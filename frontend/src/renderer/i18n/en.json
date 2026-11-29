@@ -2476,6 +2476,8 @@
 	"settings.project.permissionMode": "Permission mode",
 	"settings.project.refresh": "Refresh",
 	"settings.project.repo": "Repository",
+	"settings.project.orchestratorStateUnavailable": "Unable to read the running orchestrator. Refresh Project Settings before changing its agent or model.",
+	"settings.project.orchestratorSettingsUnavailable": "Unable to read orchestrator settings",
 	"settings.project.replaceOrchestratorFailed": "Could not replace orchestrator",
 	"settings.project.restartFailed": "Orchestrator restart failed: {{error}}",
 	"settings.project.reviewers": "Reviewers",
