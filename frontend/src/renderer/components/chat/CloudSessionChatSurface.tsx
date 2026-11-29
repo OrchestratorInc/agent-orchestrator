@@ -33,6 +33,7 @@ import { PLAN_REFUSAL_CODES } from "../../lib/cloud-cp/client";
 import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { describeCloudError } from "../../lib/cloud-error-copy";
 import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
@@ -2963,6 +2964,25 @@ export function CloudSessionChatSurface({
 			}))}
 		/>
 	) : undefined;
+	const failedCommand =
+		shareSettings.error instanceof Error
+			? shareSettings.error
+			: interrupt.error instanceof Error
+			? interrupt.error
+			: decide.error instanceof Error
+				? decide.error
+				: steer.error instanceof Error
+					? steer.error
+				// A delete the agent beat: the row left with the steer, so the chat says it.
+				: cancelQueued.error instanceof AlreadyDeliveredError
+					? cancelQueued.error
+			: eventsQuery.error instanceof Error
+					? eventsQuery.error
+				: send.error instanceof Error
+					? send.error
+					: undefined;
+	// A control-plane failure says what to do next; its raw text stays one click away.
+	const commandFailure = failedCommand ? describeCloudError(failedCommand, appI18n.t, failedCommand.message) : undefined;
 	return (
 		<CommentMarkersContext.Provider value={commentMarkers}>
 		<MentionTintContext.Provider value={mentionTint}>
@@ -3035,24 +3055,8 @@ export function CloudSessionChatSurface({
 			busy={send.isPending}
 			controllerTransitioning={controllerTransitioning}
 			newWorkDisabled={newWorkDisabled}
-			commandError={
-				shareSettings.error instanceof Error
-					? shareSettings.error.message
-					: interrupt.error instanceof Error
-					? interrupt.error.message
-					: decide.error instanceof Error
-						? decide.error.message
-						: steer.error instanceof Error
-							? steer.error.message
-						// A delete the agent beat: the row left with the steer, so the chat says it.
-						: cancelQueued.error instanceof AlreadyDeliveredError
-							? cancelQueued.error.message
-					: eventsQuery.error instanceof Error
-							? eventsQuery.error.message
-						: send.error instanceof Error
-							? send.error.message
-							: modelsError
-			}
+			commandError={commandFailure ? commandFailure.summary : modelsError}
+			commandErrorDetail={commandFailure?.detail}
 			headerActions={headerActions}
 			composerNotice={
 				<>

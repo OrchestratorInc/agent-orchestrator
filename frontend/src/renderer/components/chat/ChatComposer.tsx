@@ -1,4 +1,5 @@
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
+import { CloudErrorDetails } from "../CloudErrorDetails";
 import type { SendInput } from "../../lib/ui-usage-registry";
 import { surfaceOf } from "../../lib/ui-surfaces";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
@@ -353,6 +354,7 @@ export const ChatComposer = memo(function ChatComposer({
 	savingQueuedEditPending,
 	queuedEditRecovery,
 	commandError,
+	commandErrorDetail,
 	notice,
 	trayBand,
 	contextChip,
@@ -537,6 +539,8 @@ export const ChatComposer = memo(function ChatComposer({
 	queuedEditRecovery?: boolean;
 	/** A failed send, approval, interrupt, or settings mutation. */
 	commandError?: string;
+	/** The raw failure behind commandError, shown folded under it. */
+	commandErrorDetail?: string;
 	/** A notice attached to the form, below queued messages and input requests. */
 	notice?: ReactNode;
 	/** A band hung on top of the chat box (a refused login's); the box itself is not moved or recolored. */
@@ -1260,6 +1264,8 @@ export const ChatComposer = memo(function ChatComposer({
 			// address bar, a terminal) before this fires; taking focus would send the
 			// user's typing into the composer instead.
 			if (isTextEntryFocused()) return;
+			// A keyboard user returning to an open error disclosure keeps their place in it.
+			if (document.activeElement?.closest("details")) return;
 			autoFocusEditor();
 		};
 		const onVisibilityChange = () => {
@@ -2809,6 +2815,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{commandError}
 					</p>
 				) : null}
+				{commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
 			</form>,
 		);
 	}
@@ -2841,7 +2848,7 @@ export const ChatComposer = memo(function ChatComposer({
 					// The focusable context tooltip must keep its focus on click.
 					if (
 						e.target === e.currentTarget ||
-						!(e.target as HTMLElement).closest("button, a, [role='option'], [data-context-meter], ul")
+						!(e.target as HTMLElement).closest("button, a, details, [role='option'], [data-context-meter], ul")
 					) {
 						// Preserve the live caret before the browser selects the padding.
 						e.preventDefault();
@@ -3001,6 +3008,8 @@ export const ChatComposer = memo(function ChatComposer({
 						{translateDraft(attachmentError)}
 					</p>
 				) : null}
+				{commandError && attachmentError !== commandError ? <p className="px-1.5 text-xs text-error" role="alert">{translateDraft(commandError)}</p> : null}
+				{commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button
