@@ -16,7 +16,7 @@ export function clearPreviousAccountState(queryClient: QueryClient): void {
 	}
 	useUiStore.setState({ orchestratorStartupErrors: {}, orchestratorReplacementErrors: {} });
 	clearCloudChatCaches(queryClient);
-	clearCloudGitHubUser(queryClient);
+	void clearCloudGitHubUser(queryClient);
 }
 
 /**

@@ -1854,8 +1854,8 @@ export interface CloudCpGitHubUserConnection {
 	upstream?: CloudCpGitHubUpstreamAuthorization;
 }
 
-/** POST /github/upstream/authorize: open authorizeUrl in the browser. */
-export interface CloudCpGitHubAuthorizationStart {
+/** The contract's GitHubUserAuthorizationStart (POST /github/upstream/authorize): open authorizeUrl in the browser. */
+export interface CloudCpGitHubUserAuthorizationStart {
 	authorizeUrl: string;
 	expiresAt: string;
 }

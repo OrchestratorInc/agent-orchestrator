@@ -73,7 +73,7 @@ import type {
 	CloudCpGitHubInstallationsResponse,
 	CloudCpSyncGitHubInstallationResponse,
 	CloudCpGitHubUserConnection,
-	CloudCpGitHubAuthorizationStart,
+	CloudCpGitHubUserAuthorizationStart,
 	CloudCpGitHubRepositoriesPage,
 	CloudCpPutAgentConnectionRequest,
 	CloudCpSendMessageRequest,
@@ -663,7 +663,7 @@ export interface CloudCpClient {
 	): Promise<CloudCpStartGitHubInstallationResponse>;
 	getGitHubUser(options?: CloudCpRequestOptions): Promise<CloudCpGitHubUserConnection>;
 	/** Connect GitHub for pull requests on the upstreams of the user's forks (AO's OAuth App). */
-	startGitHubUpstreamAuthorization(options?: CloudCpRequestOptions): Promise<CloudCpGitHubAuthorizationStart>;
+	startGitHubUpstreamAuthorization(options?: CloudCpRequestOptions): Promise<CloudCpGitHubUserAuthorizationStart>;
 	disconnectGitHubUpstream(options?: CloudCpRequestOptions): Promise<void>;
 	listGitHubInstallations(
 		orgId: string,

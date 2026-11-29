@@ -7232,6 +7232,14 @@ export interface operations {
                     "text/html": string;
                 };
             };
+            /** @description GitHub is connected, and the browser goes on to authorize AO's OAuth App for upstream pull requests (see /api/cloud/v1/github/upstream/authorize), which ends on its own completion page. Sent only by a control plane with the OAuth App configured, while the user has not granted it. */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             default: components["responses"]["Error"];
         };
     };

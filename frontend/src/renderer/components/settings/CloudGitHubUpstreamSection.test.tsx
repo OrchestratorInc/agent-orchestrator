@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { CloudCpError } from "../../lib/cloud-cp";
 import type { CloudCpGitHubUserConnection } from "../../lib/cloud-cp";
+import { clearCloudGitHubUser } from "../../lib/cloud-github-user";
 import { CloudGitHubUpstreamSection } from "./CloudGitHubUpstreamSection";
 
 const mocks = vi.hoisted(() => ({
@@ -35,6 +36,7 @@ function renderSection() {
 			<CloudGitHubUpstreamSection />
 		</QueryClientProvider>,
 	);
+	return queryClient;
 }
 
 describe("CloudGitHubUpstreamSection", () => {
@@ -64,6 +66,18 @@ describe("CloudGitHubUpstreamSection", () => {
 			),
 		).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Disconnect" })).toBeInTheDocument();
+	});
+
+	it("stops showing the previous account's connection while it stays mounted across an account switch", async () => {
+		mocks.client.getGitHubUser
+			.mockResolvedValueOnce({ ...user({ connected: true, login: "account-a" }), login: "account-a" })
+			.mockResolvedValue({ ...user({ connected: false }), login: "account-b" });
+		const queryClient = renderSection();
+		expect(await screen.findByRole("button", { name: "Disconnect" })).toBeInTheDocument();
+		await clearCloudGitHubUser(queryClient);
+		expect(await screen.findByRole("button", { name: "Connect" })).toBeInTheDocument();
+		expect(screen.queryByText(/account-a/)).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Disconnect" })).not.toBeInTheDocument();
 	});
 
 	it("disconnects", async () => {

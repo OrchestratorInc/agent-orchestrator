@@ -11,7 +11,12 @@ const CLOUD_GITHUB_USER = "cloud-github-user";
  */
 export const cloudGitHubUserQueryKey = (baseUrl: string) => [CLOUD_GITHUB_USER, baseUrl] as const;
 
-/** Drops every control plane's cached GitHub connection (account-scoped). */
-export function clearCloudGitHubUser(queryClient: QueryClient): void {
-	queryClient.removeQueries({ queryKey: [CLOUD_GITHUB_USER] });
+/**
+ * Drops every control plane's cached GitHub connection (account-scoped).
+ * Reset, not remove: a mounted Settings section keeps its observer across an
+ * account switch, and only a reset clears the result it shows (and refetches
+ * it for the new account; a signed-out section's query is disabled).
+ */
+export function clearCloudGitHubUser(queryClient: QueryClient): Promise<void> {
+	return queryClient.resetQueries({ queryKey: [CLOUD_GITHUB_USER] });
 }

@@ -36,7 +36,7 @@ export function CloudOnboardingGate() {
 		clearCloudChatCaches(queryClient);
 		// The account's GitHub connection (its login, and its upstream pull
 		// request authorization with a Disconnect button).
-		clearCloudGitHubUser(queryClient);
+		void clearCloudGitHubUser(queryClient);
 	}, [status, queryClient]);
 
 	if (!cloudEnabled) return null;
