@@ -317,10 +317,12 @@ case "$status_json" in
 		# A path this parser could not read whole (a comma or quote in it) is unknown.
 		[ -f "$running_exe" ] || prune=false
 		[ -z "$running_exe" ] || running="$(real_release_of "$running_exe")" ;;
-	# A run file left by a daemon that is gone: nothing runs from any release.
+	# A run file left by a daemon that is gone. On macOS a failed pid check means it
+	# is dead. On Linux the daemon's pid can be hidden (a sandbox with its own pid
+	# namespace), as `ao status` itself assumes, so it may still run: keep everything.
 	*'"state":"stale"'*|*'"state": "stale"'*)
 		stale_pid="$(printf '%s' "$status_json" | tr ',{}' '\n\n\n' | sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
-		[ -n "$stale_pid" ] && ! kill -0 "$stale_pid" 2>/dev/null || prune=false ;;
+		if [ "$os" = linux ] || [ -z "$stale_pid" ] || kill -0 "$stale_pid" 2>/dev/null; then prune=false; fi ;;
 	# unhealthy, not_ready or no answer: a daemon may still use a release.
 	*) prune=false ;;
 esac
@@ -353,27 +355,35 @@ fi
 
 previous=""
 [ ! -L "$HOST_ROOT/current" ] || previous="$(real_release_of "$HOST_ROOT/current/resources/daemon/ao")"
+previous_link="$(readlink "$HOST_ROOT/current" 2>/dev/null || true)"   # restored as is on rollback
 release="$HOST_ROOT/releases/$(date +%Y%m%d%H%M%S)-$$"
 mkdir "$release"
 mv "$resources" "$release/resources"
 # Switch `current` with one rename, so nothing starting ao sees it missing. mv must
 # replace the link itself, not move into the folder it names: -T (GNU), -h (BSD).
 next_link="$HOST_ROOT/.current.$$"
-ln -sfn "$release" "$next_link"
-mv -Tf "$next_link" "$HOST_ROOT/current" 2>/dev/null || mv -hf "$next_link" "$HOST_ROOT/current" 2>/dev/null || {
-	rm -f "$next_link"
-	ln -sfn "$release" "$HOST_ROOT/current"
+switch_current() { # release
+	ln -sfn "$1" "$next_link"
+	mv -Tf "$next_link" "$HOST_ROOT/current" 2>/dev/null || mv -hf "$next_link" "$HOST_ROOT/current" 2>/dev/null || {
+		rm -f "$next_link"
+		ln -sfn "$1" "$HOST_ROOT/current"
+	}
+	[ "$(readlink "$HOST_ROOT/current")" = "$1" ]
 }
-[ "$(readlink "$HOST_ROOT/current")" = "$release" ] || die "could not switch $HOST_ROOT/current to $release"
-say "Installed ao $new_version in $release"
+switch_current "$release" || die "could not switch $HOST_ROOT/current to $release"
 
 if "$ours"; then
-	mv -f "$tmp_link" "$link"
+	if ! mv -f "$tmp_link" "$link"; then
+		# Undo the switch, so a launcher already there keeps running the old release.
+		if [ -n "$previous_link" ]; then switch_current "$previous_link" || true; else rm -f "$HOST_ROOT/current"; fi
+		die "could not write $link; the previous install is unchanged"
+	fi
 	tmp_link=""
 else
 	warn "$link exists and was not written by this installer; left unchanged. Use $link_target directly."
 	link="$link_target"
 fi
+say "Installed ao $new_version in $release"
 
 # Keep the new release, the one it replaced, the one a running daemon uses, and
 # any an `ao service` or self-hosted service file still names. Prune the rest.

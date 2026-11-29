@@ -266,8 +266,26 @@ printf '{"pid": 999999, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' > "$H
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install with a stale run file"
 rm -f "$HOME/.ao/running.json"
 n2="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-[[ "$n2" -eq 2 ]] || fail "a dead daemon's run file blocked pruning ($n2 releases)"
-pass "unknown daemon state keeps releases; a dead daemon's run file does not"
+if [[ "$(uname -s)" == Linux ]]; then
+	# A pid can be hidden on Linux (as `ao status` assumes): a stale run file keeps all.
+	[[ "$n2" -eq $((n1 + 1)) ]] || fail "pruned on Linux with a stale run file ($n1 -> $n2)"
+	sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install after the stale run file"
+	[[ "$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" -eq 2 ]] || fail "pruning did not resume once the run file was gone"
+else
+	[[ "$n2" -eq 2 ]] || fail "a dead daemon's run file blocked pruning ($n2 releases)"
+fi
+pass "unknown daemon state keeps releases; a stale run file only on Linux"
+
+# 17b. If writing the launcher fails after the switch, current goes back.
+mkdir -p "$root/failmv"
+# shellcheck disable=SC2016 # the stub's own $vars, expanded when it runs
+printf '#!/bin/sh\nfor last; do :; done\ncase "$last" in */.local/bin/ao) exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$root/failmv/mv"
+chmod +x "$root/failmv/mv"
+before="$(readlink "$HOME/.ao/host/current")"
+if PATH="$root/failmv:$PATH" sh "$installer" --bundle "$bundle" --sha256 "$digest" >"$root/failmv.out" 2>&1; then fail "succeeded although the launcher could not be written"; fi
+grep -q "could not write $HOME/.local/bin/ao; the previous install is unchanged" "$root/failmv.out" || { cat "$root/failmv.out"; fail "launcher-failure message"; }
+[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "current was not restored after the launcher failed"
+pass "launcher write failure rolls current back"
 
 # 17. A launcher folder that cannot be created stops the install before current moves.
 before="$(readlink "$HOME/.ao/host/current")"
