@@ -631,6 +631,7 @@
 	"browser.queuedCount": "В очереди ({{count}})",
 	"browser.recentlyClosed": "Недавно закрытые",
 	"browser.reload": "Перезагрузить",
+	"files.reload": "Перезагрузить",
 	"browser.reopenTab": "Открыть снова {{title}}",
 	"browser.reopenClosedTab": "Открыть закрытую вкладку",
 	"browser.retryAnnotation": "Повторить аннотацию",
@@ -6525,5 +6526,16 @@
 	"errorId.copied": "ID ошибки скопирован",
 	"createProject.cloudProjectExistsTitle": "Проект уже добавлен",
 	"createProject.cloudProjectExistsBody": "У этого репозитория уже есть облачный проект, поэтому открыт он.",
-	"createProject.cloudProjectExistsNotFound": "У этого репозитория уже есть облачный проект. Откройте его на боковой панели."
+	"createProject.cloudProjectExistsNotFound": "У этого репозитория уже есть облачный проект. Откройте его на боковой панели.",
+	"cloudError.signedOut": "Сеанс Cloud истёк. Войдите снова и повторите попытку.",
+	"cloudError.unreachable": "Не удалось связаться с AO Cloud. Проверьте подключение и повторите попытку.",
+	"cloudError.forbidden": "У вас нет доступа к этому в AO Cloud. Попросите доступ у администратора рабочего пространства.",
+	"cloudError.notFound": "В AO Cloud этого больше нет. Обновите и повторите попытку.",
+	"cloudError.conflict": "Это изменилось в AO Cloud после открытия. Перезагрузите и повторите попытку.",
+	"cloudError.rateLimited": "AO Cloud перегружен. Подождите немного и повторите попытку.",
+	"cloudError.server": "В AO Cloud произошла ошибка. Повторите попытку чуть позже.",
+	"cloudError.details": "Подробности",
+	"cloudError.restoreFailed": "Не удалось восстановить сеанс",
+	"files.overwriteChanged": "Файл изменился. Сохранение перезапишет более новую версию.",
+	"files.allowOverwrite": "Разрешить перезапись"
 }

@@ -1616,6 +1616,37 @@ describe("send keys", () => {
 		expect(onSend.mock.calls[1]?.[1]).toBeUndefined();
 	});
 
+	it("leaves Cloud disclosure mouse events and focus alone", () => {
+		const { field } = renderComposer({ commandError: "Cloud failed", commandErrorDetail: "raw request: req-1" });
+		const summary = screen.getByText("Details");
+		summary.focus();
+		expect(fireEvent.mouseDown(summary, { button: 0 })).toBe(true);
+		expect(summary).toHaveFocus();
+		expect(fireEvent.mouseDown(screen.getByText("raw request: req-1"), { button: 0 })).toBe(true);
+		expect(field).not.toHaveFocus();
+		fireEvent.mouseDown(field.closest("form")!, { button: 0 });
+		expect(field).toHaveFocus();
+	});
+
+	it("keeps focus on a Cloud error disclosure when the window regains focus", () => {
+		const { field } = renderComposer({ autoFocus: true, commandError: "Cloud failed", commandErrorDetail: "raw request: req-1" });
+		const summary = screen.getByText("Details");
+		summary.focus();
+		act(() => window.dispatchEvent(new Event("focus")));
+		expect(summary).toHaveFocus();
+		expect(field).not.toHaveFocus();
+	});
+
+	it("keeps a structured Cloud failure visible beside a local send failure", async () => {
+		const send = vi.fn().mockRejectedValue(new Error("local send failed"));
+		const { field } = renderComposer({ onSend: send, commandError: "Cloud failed", commandErrorDetail: "raw request: req-1" });
+		await typeInComposer(field, "hello");
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() => expect(send).toHaveBeenCalled());
+		expect(screen.getByText("Cloud failed")).toBeInTheDocument();
+		expect(screen.getByText("raw request: req-1")).toBeInTheDocument();
+	});
+
 	it("renders command failures from the live surface", () => {
 		render(<ChatComposer onSend={vi.fn()} commandError="The approval could not be submitted" />);
 		expect(screen.getByRole("alert")).toHaveTextContent("The approval could not be submitted");

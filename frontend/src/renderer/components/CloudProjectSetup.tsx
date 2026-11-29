@@ -3,7 +3,7 @@
 // fields, and the agent step that creates the project.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../hooks/useCloudGitHubAppRepositories";
@@ -15,6 +15,8 @@ import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { cloudAgentInfos } from "../lib/cloud-agents";
 import { CloudCpError, type CloudCpProject } from "../lib/cloud-cp";
+import { describeCloudError } from "../lib/cloud-error-copy";
+import { CloudErrorDetails } from "./CloudErrorDetails";
 import { FREESTYLE_PROVIDER, projectSandboxProvider, type ResolvedCloudOffering } from "../lib/cloud-offering";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
 import { onboardingAlertErrorClass, onboardingFieldErrorClass, onboardingFieldHintClass, onboardingFooterActionsClass } from "../lib/onboarding-ui";
@@ -183,7 +185,12 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 	const { org } = useCloudOrg();
 	const queryClient = useQueryClient();
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setErrorText] = useState<string | null>(null);
+	const [errorDetail, setErrorDetail] = useState<string | undefined>(undefined);
+	const setError = useCallback((next: string | null) => {
+		setErrorText(next);
+		setErrorDetail(undefined);
+	}, []);
 	const connectAbortRef = useRef<AbortController | null>(null);
 	useEffect(() => () => connectAbortRef.current?.abort(), []);
 
@@ -292,7 +299,9 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 				);
 				onAuthRequired();
 			} else {
-				setError(err instanceof Error ? err.message : t("createProject.githubAuthFailed", { defaultValue: "GitHub authentication failed" }));
+				const failure = describeCloudError(err, t, t("createProject.githubAuthFailed", { defaultValue: "GitHub authentication failed" }));
+				setError(failure.summary);
+				setErrorDetail(failure.detail);
 			}
 		} finally {
 			if (!abort.signal.aborted) {
@@ -314,7 +323,9 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 			await client.syncGitHubInstallation(org.id, installationNeedingSync.id);
 		} catch (err) {
 			if (err instanceof CloudCpError && err.status === 401) onAuthRequired();
-			setError(err instanceof Error ? err.message : t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." }));
+			const failure = describeCloudError(err, t, t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." }));
+			setError(failure.summary);
+			setErrorDetail(failure.detail);
 		} finally {
 			await Promise.allSettled([
 				queryClient.invalidateQueries({ queryKey: ["cloud-github-installations"] }),
@@ -340,6 +351,7 @@ export function useCloudGitHubAppConnection(onAuthRequired: () => void) {
 		repositories,
 		busy,
 		error,
+		errorDetail,
 		connect,
 		retrySync,
 		cancelConnect,
@@ -382,7 +394,7 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 /** While GitHub is open in the browser, a way out; then the repositories' sync state and errors. */
 export function CloudGitHubConnectionStatus({ connection }: { connection: CloudGitHubAppConnection }) {
 	const { t } = useTranslation();
-	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, repositories, busy, error } = connection;
+	const { appConnected, appRepositoriesReady, allActiveInstallationsReady, appRepositorySyncFailed, noRepositoriesShared, repositories, busy, error, errorDetail } = connection;
 	return (
 		<>
 			{busy ? (
@@ -435,7 +447,10 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 				) : null
 			) : null}
 			{error ? (
-				<p className="text-[12px] leading-5 text-destructive" role="alert">{error}</p>
+				<div className="flex flex-col gap-1" role="alert">
+					<p className="text-[12px] leading-5 text-destructive">{error}</p>
+					<CloudErrorDetails detail={errorDetail} />
+				</div>
 			) : null}
 		</>
 	);

@@ -2,10 +2,11 @@
 
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { CloudCpClient } from "../../lib/cloud-cp";
+import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
 import { CloudFileContentPane } from "./CloudFileContentPane";
@@ -17,8 +18,8 @@ vi.mock("../markdown/MarkdownFileView", () => ({ MarkdownFileView: ({ content }:
 const annotation: FileAnnotationModel = { targets: [], status: "idle", error: "", begin: vi.fn(), draftFor: () => "", statusFor: () => "idle", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn() };
 const detail = { path: "README.md", status: "modified" as const, additions: 1, deletions: 1, size: 8, binary: false, editable: true, fileFingerprint: "fp-1", deleted: false, content: "# Hello", contentTruncated: false, diff: "diff", diffTruncated: false, workspaceVersion: "v1" };
 
-function renderPane(client: CloudCpClient, props: Partial<React.ComponentProps<typeof CloudFileContentPane>> = {}) {
-	return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><CloudFileContentPane annotation={annotation} baseUrl="https://cloud.test" client={client} orgId="org-1" path="README.md" sessionId="session-1" split={false} {...props} /></TooltipProvider></QueryClientProvider>);
+function renderPane(client: CloudCpClient, props: Partial<React.ComponentProps<typeof CloudFileContentPane>> = {}, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+	return render(<QueryClientProvider client={queryClient}><TooltipProvider><CloudFileContentPane annotation={annotation} baseUrl="https://cloud.test" client={client} orgId="org-1" path="README.md" sessionId="session-1" split={false} {...props} /></TooltipProvider></QueryClientProvider>);
 }
 
 describe("CloudFileContentPane", () => {
@@ -143,5 +144,117 @@ describe("CloudFileContentPane", () => {
 		expect(await screen.findByTestId("cloud-diff")).toHaveAttribute("data-chat", "false");
 		await userEvent.click(screen.getByRole("tab", { name: "File" }));
 		expect(screen.getByText("# Hello")).toHaveAttribute("data-chat", "false");
+	});
+	it("explains a Cloud load failure, offers Retry, and folds the raw error away", async () => {
+		const getWorkspaceReviewFile = vi.fn().mockRejectedValueOnce(new CloudCpError("workspace version moved on", { status: 409, code: "WORKSPACE_FILE_STALE", requestId: "req-9" })).mockResolvedValue(detail);
+		renderPane({ getWorkspaceReviewFile } as unknown as CloudCpClient, { initialMode: "file" });
+		expect(await screen.findByText("This changed in AO Cloud since you opened it. Reload it, then retry.")).toBeInTheDocument();
+		expect(screen.getByText("Details")).toBeInTheDocument();
+		expect(screen.getByText(/workspace version moved on/)).not.toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("# Hello")).toBeInTheDocument();
+	});
+
+	it.each(["WORKER_STARTING", "WORKER_UNAVAILABLE", "INTERFACE_TRANSITION_IN_PROGRESS"])("offers Retry, not Reload, for %s", async (code) => {
+		const file = { ...detail, path: "a.ts" };
+		const updateWorkspaceReviewFile = vi.fn().mockRejectedValue(new CloudCpError("The session is not ready yet.", { status: 409, code }));
+		renderPane({ getWorkspaceReviewFile: vi.fn().mockResolvedValue(file), updateWorkspaceReviewFile } as unknown as CloudCpClient, { path: "a.ts", initialMode: "file", initialEditing: true });
+		await userEvent.type(await screen.findByRole("textbox", { name: "editor" }), " changed");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("The session is not ready yet.");
+		expect(within(alert).queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+		expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+	});
+
+	it("retries a transient save failure directly with the same draft", async () => {
+		const file = { ...detail, path: "a.ts" };
+		const updateWorkspaceReviewFile = vi.fn().mockRejectedValueOnce(new CloudCpError("temporarily down", { status: 503 })).mockResolvedValue({ ...file, content: "# Hello changed" });
+		const getWorkspaceReviewFile = vi.fn().mockResolvedValue(file);
+		renderPane({ getWorkspaceReviewFile, updateWorkspaceReviewFile } as unknown as CloudCpClient, { path: "a.ts", initialMode: "file" });
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "editor" }), " changed");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		const alert = await screen.findByRole("alert");
+		expect(within(alert).queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+		await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(updateWorkspaceReviewFile).toHaveBeenCalledTimes(2));
+		expect(updateWorkspaceReviewFile).toHaveBeenLastCalledWith("org-1", "session-1", { path: "a.ts", content: "# Hello changed", expectedFileFingerprint: "fp-1" });
+	});
+
+	it.each([false, true])("saves with the draft's original fingerprint after a background refetch (initialEditing=%s)", async (initialEditing) => {
+		const file = { ...detail, path: "a.ts" };
+		const getWorkspaceReviewFile = vi.fn().mockResolvedValueOnce(file).mockResolvedValue({ ...file, content: "External", fileFingerprint: "fp-2" });
+		const updateWorkspaceReviewFile = vi.fn().mockRejectedValue(new CloudCpError("fingerprint mismatch", { status: 409, code: "WORKSPACE_FILE_STALE" }));
+		const client = { getWorkspaceReviewFile, updateWorkspaceReviewFile } as unknown as CloudCpClient;
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const onDirtyChange = vi.fn();
+		renderPane(client, { path: "a.ts", initialMode: "file", initialEditing, onDirtyChange }, queryClient);
+		if (!initialEditing) await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		const editor = await screen.findByRole("textbox", { name: "editor" });
+		await userEvent.type(editor, " changed");
+		await act(async () => { await queryClient.refetchQueries(); });
+		expect(getWorkspaceReviewFile).toHaveBeenCalledTimes(2);
+		expect(editor).toHaveValue("# Hello changed");
+		expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await screen.findByRole("alert");
+		expect(updateWorkspaceReviewFile).toHaveBeenCalledWith("org-1", "session-1", { path: "a.ts", content: "# Hello changed", expectedFileFingerprint: "fp-1" });
+		expect(editor).toHaveValue("# Hello changed");
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	});
+
+	it.each([false, true])("refreshes a conflict fingerprint without losing the draft (initialEditing=%s)", async (initialEditing) => {
+		const updateWorkspaceReviewFile = vi.fn().mockRejectedValue(new CloudCpError("fingerprint mismatch", { status: 409, code: "WORKSPACE_FILE_STALE" }));
+		const getWorkspaceReviewFile = vi.fn().mockResolvedValueOnce(detail).mockResolvedValue({ ...detail, content: "# External", fileFingerprint: "fp-2" });
+		const client = { getWorkspaceReviewFile, updateWorkspaceReviewFile } as unknown as CloudCpClient;
+		renderPane(client, { initialMode: "file", initialEditing });
+		if (!initialEditing) await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		await screen.findByRole("textbox", { name: "Edit README.md" });
+		const editor = screen.getByRole("textbox", { name: "Edit README.md" }).querySelector<HTMLElement>(".cm-content");
+		await userEvent.click(editor!);
+		await userEvent.keyboard("{Control>}a{/Control}# Changed");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("This changed in AO Cloud since you opened it. Reload it, then retry.");
+		expect(within(alert).queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		await userEvent.click(within(alert).getByRole("button", { name: "Reload" }));
+		await screen.findByText("The file changed. Saving will overwrite the newer version.");
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Allow overwrite" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+		expect(editor).toHaveTextContent("# Changed");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(updateWorkspaceReviewFile).toHaveBeenLastCalledWith("org-1", "session-1", { path: "README.md", content: "# Changed", expectedFileFingerprint: "fp-2" }));
+		expect(within(alert).getByText(/fingerprint mismatch/)).not.toBeVisible();
+	});
+
+	it("drops a reloaded conflict baseline once editing is cancelled, so a later transient failure offers Retry", async () => {
+		const updateWorkspaceReviewFile = vi.fn()
+			.mockRejectedValueOnce(new CloudCpError("fingerprint mismatch", { status: 409, code: "WORKSPACE_FILE_STALE" }))
+			.mockRejectedValue(new CloudCpError("the worker is restarting", { status: 503, code: "WORKER_UNAVAILABLE" }));
+		const file = { ...detail, path: "a.ts" };
+		const getWorkspaceReviewFile = vi.fn().mockResolvedValueOnce(file).mockResolvedValue({ ...file, content: "external", fileFingerprint: "fp-2" });
+		const client = { getWorkspaceReviewFile, updateWorkspaceReviewFile } as unknown as CloudCpClient;
+		renderPane(client, { initialMode: "file", path: "a.ts" });
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "editor" }), " changed");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		const conflict = await screen.findByRole("alert");
+		await userEvent.click(within(conflict).getByRole("button", { name: "Reload" }));
+		await screen.findByText("The file changed. Saving will overwrite the newer version.");
+
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		await userEvent.click(screen.getByRole("button", { name: "Edit file" }));
+		await userEvent.type(screen.getByRole("textbox", { name: "editor" }), " again");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		const transient = await screen.findByRole("alert");
+		expect(transient).toHaveTextContent("the worker is restarting");
+		expect(screen.queryByText("The file changed. Saving will overwrite the newer version.")).not.toBeInTheDocument();
+		expect(within(transient).queryByRole("button", { name: "Allow overwrite" })).not.toBeInTheDocument();
+		expect(within(transient).getByRole("button", { name: "Retry" })).toBeInTheDocument();
 	});
 });

@@ -8102,6 +8102,19 @@ describe("ChatWorkspace shell tabs", () => {
 	});
 });
 
+describe("Cloud error disclosure", () => {
+	it("keeps focus on the disclosure instead of redirecting to the editor", () => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} onSend={vi.fn()} commandError="Cloud failed" commandErrorDetail="raw request: req-1" />);
+		const summary = screen.getByText("Details");
+		summary.focus();
+		fireEvent.click(summary);
+		expect(summary).toHaveFocus();
+		fireEvent.mouseDown(screen.getByText("raw request: req-1"), { button: 0 });
+		fireEvent.click(screen.getByText("raw request: req-1"));
+		expect(screen.getByLabelText("Message the agent")).not.toHaveFocus();
+	});
+});
+
 describe("durable queued edits", () => {
 	function queuedSnapshot(): ConversationSnapshot {
 		return {
@@ -8114,6 +8127,16 @@ describe("durable queued edits", () => {
 			items: [{ kind: "message", id: "queued-message", turnId: "queued", role: "user", origin: "human", streaming: false, text: "queued text", sequence: 1, revision: 0, createdAt: "2026-09-07T00:00:00Z" }],
 		};
 	}
+
+	it("hides unrelated Cloud detail when an edited queue entry disappears", async () => {
+		const snapshot = queuedSnapshot();
+		const props = { onSend: vi.fn(), onEditQueuedTurn: vi.fn(), commandError: "Cloud failed", commandErrorDetail: "raw request: unrelated" };
+		const view = render(<ChatWorkspace snapshot={snapshot} {...props} />);
+		await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: snapshot.turns.filter((turn) => turn.id !== "queued"), items: [] }} {...props} />);
+		expect(screen.getByRole("alert")).toHaveTextContent(appI18n.t("chat.draft.queueMissing"));
+		expect(screen.queryByText("raw request: unrelated")).not.toBeInTheDocument();
+	});
 
 	it("keeps the sharing notice directly above the locked form and below the queue", () => {
 		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} composerLockedPlaceholder="" composerNotice={<div data-composer-notice>Live draft stays visible</div>} />);

@@ -1,3 +1,4 @@
+import { CloudErrorDetails } from "./CloudErrorDetails";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw } from "@/components/app-icons";
@@ -1190,7 +1191,7 @@ function AttachedTerminal({
 	const lastInputRequestIdRef = useRef<number | null>(null);
 	const [initFailed, setInitFailed] = useState(false);
 	const [isRestoring, setIsRestoring] = useState(false);
-	const [restoreError, setRestoreError] = useState<string | undefined>();
+	const [restoreError, setRestoreError] = useState<{ message: string; detail?: string } | undefined>();
 	const [restoreUnavailable, setRestoreUnavailable] = useState(false);
 	const queryClient = useQueryClient();
 	const restoreSessionById = useRestoreSession();
@@ -1355,10 +1356,10 @@ function AttachedTerminal({
 				return;
 			}
 			if (result.status === "error") {
-				setRestoreError(result.message);
+				setRestoreError({ message: result.message, detail: result.detail });
 			}
 		} catch (err) {
-			setRestoreError(err instanceof Error ? err.message : t("terminal.unableRestore"));
+			setRestoreError({ message: err instanceof Error ? err.message : t("terminal.unableRestore") });
 		} finally {
 			setIsRestoring(false);
 		}
@@ -1486,7 +1487,8 @@ function AttachedTerminal({
 				<TerminalEndedStrip
 					canRestore={canRestoreSession}
 					contentExpired={contentExpired}
-					error={contentExpired ? undefined : restoreError}
+					error={contentExpired ? undefined : restoreError?.message}
+					errorDetail={contentExpired ? undefined : restoreError?.detail}
 					isRestoring={isRestoring}
 					onRestore={restoreSession}
 					session={session}
@@ -1616,6 +1618,7 @@ function ReplayCover({ message }: { message?: string }) {
 }
 
 type TerminalEndedStripProps = {
+	errorDetail?: string;
 	canRestore: boolean;
 	/** The control plane refused to restore the session for its data retention. */
 	contentExpired?: boolean;
@@ -1627,7 +1630,7 @@ type TerminalEndedStripProps = {
 	variant: "reviewer" | "session" | "shell";
 };
 
-function TerminalEndedStrip({ canRestore, contentExpired, error, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
+function TerminalEndedStrip({ canRestore, contentExpired, error, errorDetail, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
 	const { t } = useTranslation();
 	const reviewDelivered = variant === "reviewer" && reviewStatus === "delivered";
 	const terminated = variant === "session" && session && !sessionIsActive(session);
@@ -1682,7 +1685,7 @@ function TerminalEndedStrip({ canRestore, contentExpired, error, isRestoring, on
 						</>
 					)}
 				</div>
-				{error && <div className="max-w-content-max truncate text-xs text-destructive">{error}</div>}
+				{error && <div className="max-w-content-max text-xs text-destructive"><div>{error}</div><CloudErrorDetails detail={errorDetail} /></div>}
 				{variant === "session" && session ? <ResumeAgentControl session={session} /> : null}
 				{canRestore && (
 					<Tooltip>

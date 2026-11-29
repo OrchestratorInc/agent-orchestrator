@@ -671,6 +671,7 @@
 	"browser.reopenTab": "{{title}} 다시 열기",
 	"browser.reopenClosedTab": "닫은 탭 다시 열기",
 	"browser.reload": "새로고침",
+	"files.reload": "새로고침",
 	"browser.retryAnnotation": "주석 다시 시도",
 	"browser.runtimeDisconnected": "브라우저 런타임 연결이 끊겼습니다.",
 	"browser.runtimeRejected": "Orchestrator 데몬이 브라우저 런타임을 거부했습니다. `ao stop`을 실행한 다음 Orchestrator를 다시 여세요.",
@@ -6150,5 +6151,16 @@
 	"automations.hook.copied": "복사됨",
 	"createProject.cloudProjectExistsTitle": "이미 추가된 프로젝트",
 	"createProject.cloudProjectExistsBody": "이 저장소에는 이미 클라우드 프로젝트가 있어서 그 프로젝트를 열었습니다.",
-	"createProject.cloudProjectExistsNotFound": "이 저장소에는 이미 클라우드 프로젝트가 있습니다. 사이드바에서 여세요."
+	"createProject.cloudProjectExistsNotFound": "이 저장소에는 이미 클라우드 프로젝트가 있습니다. 사이드바에서 여세요.",
+	"cloudError.signedOut": "Cloud 세션이 만료되었습니다. 다시 로그인한 후 재시도하세요.",
+	"cloudError.unreachable": "AO Cloud에 연결할 수 없습니다. 연결을 확인한 후 재시도하세요.",
+	"cloudError.forbidden": "AO Cloud에서 이 항목에 대한 접근 권한이 없습니다. 워크스페이스 관리자에게 권한을 요청하세요.",
+	"cloudError.notFound": "AO Cloud에 더 이상 이 항목이 없습니다. 새로 고친 후 재시도하세요.",
+	"cloudError.conflict": "연 이후 AO Cloud에서 변경되었습니다. 다시 불러온 후 재시도하세요.",
+	"cloudError.rateLimited": "AO Cloud가 바쁩니다. 잠시 기다린 후 재시도하세요.",
+	"cloudError.server": "AO Cloud에 문제가 발생했습니다. 잠시 후 재시도하세요.",
+	"cloudError.details": "세부 정보",
+	"cloudError.restoreFailed": "세션을 복원할 수 없습니다",
+	"files.overwriteChanged": "파일이 변경되었습니다. 저장하면 최신 버전을 덮어씁니다.",
+	"files.allowOverwrite": "덮어쓰기 허용"
 }

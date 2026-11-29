@@ -631,6 +631,7 @@
 	"browser.queuedCount": "Sırada ({{count}})",
 	"browser.recentlyClosed": "Son kapatılanlar",
 	"browser.reload": "Yeniden yükle",
+	"files.reload": "Yeniden yükle",
 	"browser.reopenTab": "{{title}} öğesini yeniden aç",
 	"browser.reopenClosedTab": "Kapatılan sekmeyi yeniden aç",
 	"browser.retryAnnotation": "Açıklamayı yeniden dene",
@@ -6130,5 +6131,16 @@
 	"automations.hook.copied": "Kopyalandı",
 	"createProject.cloudProjectExistsTitle": "Proje zaten eklendi",
 	"createProject.cloudProjectExistsBody": "Bu deponun zaten bir bulut projesi var, bu yüzden o açıldı.",
-	"createProject.cloudProjectExistsNotFound": "Bu deponun zaten bir bulut projesi var. Kenar çubuğundan açın."
+	"createProject.cloudProjectExistsNotFound": "Bu deponun zaten bir bulut projesi var. Kenar çubuğundan açın.",
+	"cloudError.signedOut": "Cloud oturumunuzun süresi doldu. Yeniden oturum açıp tekrar deneyin.",
+	"cloudError.unreachable": "AO Cloud'a ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+	"cloudError.forbidden": "AO Cloud'da buna erişiminiz yok. Bir çalışma alanı yöneticisinden erişim isteyin.",
+	"cloudError.notFound": "AO Cloud'da bu artık yok. Yenileyip tekrar deneyin.",
+	"cloudError.conflict": "Bu, açtığınızdan beri AO Cloud'da değişti. Yeniden yükleyip tekrar deneyin.",
+	"cloudError.rateLimited": "AO Cloud meşgul. Biraz bekleyip tekrar deneyin.",
+	"cloudError.server": "AO Cloud bir sorunla karşılaştı. Biraz sonra tekrar deneyin.",
+	"cloudError.details": "Ayrıntılar",
+	"cloudError.restoreFailed": "Oturum geri yüklenemiyor",
+	"files.overwriteChanged": "Dosya değişti. Kaydetmek daha yeni sürümün üzerine yazacak.",
+	"files.allowOverwrite": "Üzerine yazmaya izin ver"
 }

@@ -675,6 +675,7 @@
 	"browser.reopenTab": "Rouvrir {{title}}",
 	"browser.reopenClosedTab": "Rouvrir l'onglet fermé",
 	"browser.reload": "Actualiser",
+	"files.reload": "Actualiser",
 	"browser.retryAnnotation": "Réessayer l'annotation",
 	"browser.runtimeDisconnected": "Le moteur du navigateur est déconnecté.",
 	"browser.runtimeRejected": "Le daemon Orchestrator a refusé le moteur du navigateur. Exécutez `ao stop`, puis rouvrez Orchestrator.",
@@ -6343,5 +6344,16 @@
 	"automations.hook.copied": "Copié",
 	"createProject.cloudProjectExistsTitle": "Projet déjà ajouté",
 	"createProject.cloudProjectExistsBody": "Ce dépôt a déjà un projet cloud, il a donc été ouvert.",
-	"createProject.cloudProjectExistsNotFound": "Ce dépôt a déjà un projet cloud. Ouvrez-le depuis la barre latérale."
+	"createProject.cloudProjectExistsNotFound": "Ce dépôt a déjà un projet cloud. Ouvrez-le depuis la barre latérale.",
+	"cloudError.signedOut": "Votre session Cloud a expiré. Reconnectez-vous, puis réessayez.",
+	"cloudError.unreachable": "Impossible de joindre AO Cloud. Vérifiez votre connexion, puis réessayez.",
+	"cloudError.forbidden": "Vous n'avez pas accès à cet élément dans AO Cloud. Demandez l'accès à un administrateur de l'espace de travail.",
+	"cloudError.notFound": "AO Cloud ne contient plus cet élément. Actualisez, puis réessayez.",
+	"cloudError.conflict": "Cet élément a changé dans AO Cloud depuis son ouverture. Rechargez-le, puis réessayez.",
+	"cloudError.rateLimited": "AO Cloud est occupé. Patientez un instant, puis réessayez.",
+	"cloudError.server": "AO Cloud a rencontré un problème. Réessayez dans un instant.",
+	"cloudError.details": "Détails",
+	"cloudError.restoreFailed": "Impossible de restaurer la session",
+	"files.overwriteChanged": "Le fichier a changé. L’enregistrement écrasera la version plus récente.",
+	"files.allowOverwrite": "Autoriser l’écrasement"
 }

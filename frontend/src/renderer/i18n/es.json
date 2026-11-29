@@ -675,6 +675,7 @@
 	"browser.reopenTab": "Reabrir {{title}}",
 	"browser.reopenClosedTab": "Reabrir pestaña cerrada",
 	"browser.reload": "Recargar",
+	"files.reload": "Recargar",
 	"browser.retryAnnotation": "Reintentar anotación",
 	"browser.runtimeDisconnected": "El entorno del navegador está desconectado.",
 	"browser.runtimeRejected": "El daemon de Orchestrator rechazó el entorno del navegador. Ejecuta `ao stop` y vuelve a abrir Orchestrator.",
@@ -6343,5 +6344,16 @@
 	"automations.hook.copied": "Copiado",
 	"createProject.cloudProjectExistsTitle": "Proyecto ya añadido",
 	"createProject.cloudProjectExistsBody": "Este repositorio ya tiene un proyecto en la nube, así que se abrió ese.",
-	"createProject.cloudProjectExistsNotFound": "Este repositorio ya tiene un proyecto en la nube. Ábrelo desde la barra lateral."
+	"createProject.cloudProjectExistsNotFound": "Este repositorio ya tiene un proyecto en la nube. Ábrelo desde la barra lateral.",
+	"cloudError.signedOut": "Tu sesión de Cloud caducó. Vuelve a iniciar sesión y reinténtalo.",
+	"cloudError.unreachable": "No se pudo conectar con AO Cloud. Revisa tu conexión y reinténtalo.",
+	"cloudError.forbidden": "No tienes acceso a esto en AO Cloud. Pide acceso a un administrador del espacio de trabajo.",
+	"cloudError.notFound": "AO Cloud ya no tiene esto. Actualiza y reinténtalo.",
+	"cloudError.conflict": "Esto cambió en AO Cloud desde que lo abriste. Vuelve a cargarlo y reinténtalo.",
+	"cloudError.rateLimited": "AO Cloud está ocupado. Espera un momento y reinténtalo.",
+	"cloudError.server": "AO Cloud tuvo un problema. Reinténtalo en un momento.",
+	"cloudError.details": "Detalles",
+	"cloudError.restoreFailed": "No se puede restaurar la sesión",
+	"files.overwriteChanged": "El archivo cambió. Guardar sobrescribirá la versión más reciente.",
+	"files.allowOverwrite": "Permitir sobrescritura"
 }

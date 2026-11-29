@@ -631,6 +631,7 @@
 	"browser.queuedCount": "Queued ({{count}})",
 	"browser.recentlyClosed": "Recently closed",
 	"browser.reload": "Reload",
+	"files.reload": "Reload",
 	"browser.reopenTab": "Reopen {{title}}",
 	"browser.reopenClosedTab": "Reopen closed tab",
 	"browser.retryAnnotation": "Retry annotation",
@@ -6130,5 +6131,16 @@
 	"automations.hook.copied": "Copied",
 	"createProject.cloudProjectExistsTitle": "Project already added",
 	"createProject.cloudProjectExistsBody": "This repository already has a cloud project, so it was opened instead.",
-	"createProject.cloudProjectExistsNotFound": "This repository already has a cloud project. Open it from the sidebar."
+	"createProject.cloudProjectExistsNotFound": "This repository already has a cloud project. Open it from the sidebar.",
+	"cloudError.signedOut": "Your Cloud session expired. Sign in again, then retry.",
+	"cloudError.unreachable": "Couldn't reach AO Cloud. Check your connection, then retry.",
+	"cloudError.forbidden": "You don't have access to this in AO Cloud. Ask a workspace admin for access.",
+	"cloudError.notFound": "AO Cloud no longer has this. Refresh, then retry.",
+	"cloudError.conflict": "This changed in AO Cloud since you opened it. Reload it, then retry.",
+	"cloudError.rateLimited": "AO Cloud is busy. Wait a moment, then retry.",
+	"cloudError.server": "AO Cloud ran into a problem. Retry in a moment.",
+	"cloudError.details": "Details",
+	"cloudError.restoreFailed": "Unable to restore session",
+	"files.overwriteChanged": "The file changed. Saving will overwrite the newer version.",
+	"files.allowOverwrite": "Allow overwrite"
 }

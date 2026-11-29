@@ -671,6 +671,7 @@
 	"browser.reopenTab": "{{title}} を再度開く",
 	"browser.reopenClosedTab": "閉じたタブを再度開く",
 	"browser.reload": "再読み込み",
+	"files.reload": "再読み込み",
 	"browser.retryAnnotation": "注釈を再試行",
 	"browser.runtimeDisconnected": "ブラウザランタイムが切断されました。",
 	"browser.runtimeRejected": "Orchestrator デーモンがブラウザランタイムを拒否しました。`ao stop` を実行してから Orchestrator を開き直してください。",
@@ -6150,5 +6151,16 @@
 	"automations.hook.copied": "コピーしました",
 	"createProject.cloudProjectExistsTitle": "プロジェクトは追加済みです",
 	"createProject.cloudProjectExistsBody": "このリポジトリにはすでにクラウドプロジェクトがあるため、それを開きました。",
-	"createProject.cloudProjectExistsNotFound": "このリポジトリにはすでにクラウドプロジェクトがあります。サイドバーから開いてください。"
+	"createProject.cloudProjectExistsNotFound": "このリポジトリにはすでにクラウドプロジェクトがあります。サイドバーから開いてください。",
+	"cloudError.signedOut": "Cloud セッションの有効期限が切れました。もう一度サインインしてから再試行してください。",
+	"cloudError.unreachable": "AO Cloud に接続できませんでした。接続を確認してから再試行してください。",
+	"cloudError.forbidden": "AO Cloud でこれにアクセスする権限がありません。ワークスペースの管理者にアクセスを依頼してください。",
+	"cloudError.notFound": "AO Cloud にこの項目はもうありません。更新してから再試行してください。",
+	"cloudError.conflict": "開いた後に AO Cloud で変更されました。再読み込みしてから再試行してください。",
+	"cloudError.rateLimited": "AO Cloud が混み合っています。少し待ってから再試行してください。",
+	"cloudError.server": "AO Cloud で問題が発生しました。しばらくしてから再試行してください。",
+	"cloudError.details": "詳細",
+	"cloudError.restoreFailed": "セッションを復元できません",
+	"files.overwriteChanged": "ファイルが変更されました。保存すると新しいバージョンを上書きします。",
+	"files.allowOverwrite": "上書きを許可"
 }

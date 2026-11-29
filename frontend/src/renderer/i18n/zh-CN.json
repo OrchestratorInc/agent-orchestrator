@@ -671,6 +671,7 @@
 	"browser.reopenTab": "重新打开 {{title}}",
 	"browser.reopenClosedTab": "重新打开已关闭的标签页",
 	"browser.reload": "重新加载",
+	"files.reload": "重新加载",
 	"browser.retryAnnotation": "重试标注",
 	"browser.runtimeDisconnected": "浏览器运行时已断开连接。",
 	"browser.runtimeRejected": "Orchestrator 守护进程拒绝了浏览器运行时。请运行 `ao stop`，然后重新打开 Orchestrator。",
@@ -6132,5 +6133,16 @@
 	"automations.hook.copied": "已复制",
 	"createProject.cloudProjectExistsTitle": "项目已添加",
 	"createProject.cloudProjectExistsBody": "此仓库已有云端项目，已为你打开该项目。",
-	"createProject.cloudProjectExistsNotFound": "此仓库已有云端项目。请从侧边栏打开它。"
+	"createProject.cloudProjectExistsNotFound": "此仓库已有云端项目。请从侧边栏打开它。",
+	"cloudError.signedOut": "你的 Cloud 会话已过期。请重新登录后重试。",
+	"cloudError.unreachable": "无法连接 AO Cloud。请检查网络连接后重试。",
+	"cloudError.forbidden": "你在 AO Cloud 中无权访问此内容。请向工作区管理员申请权限。",
+	"cloudError.notFound": "AO Cloud 中已不存在此内容。请刷新后重试。",
+	"cloudError.conflict": "自你打开后，此内容已在 AO Cloud 中更改。请重新加载后重试。",
+	"cloudError.rateLimited": "AO Cloud 正忙。请稍候再试。",
+	"cloudError.server": "AO Cloud 出现问题。请稍后重试。",
+	"cloudError.details": "详细信息",
+	"cloudError.restoreFailed": "无法恢复会话",
+	"files.overwriteChanged": "文件已更改。保存将覆盖较新的版本。",
+	"files.allowOverwrite": "允许覆盖"
 }

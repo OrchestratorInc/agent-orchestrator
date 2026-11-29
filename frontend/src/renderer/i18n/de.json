@@ -671,6 +671,7 @@
 	"browser.reopenTab": "{{title}} erneut öffnen",
 	"browser.reopenClosedTab": "Geschlossenen Tab erneut öffnen",
 	"browser.reload": "Neu laden",
+	"files.reload": "Neu laden",
 	"browser.retryAnnotation": "Annotation erneut versuchen",
 	"browser.runtimeDisconnected": "Browser-Laufzeit getrennt.",
 	"browser.runtimeRejected": "Der Orchestrator-Daemon hat die Browser-Laufzeit abgelehnt. Führen Sie `ao stop` aus und öffnen Sie Orchestrator dann erneut.",
@@ -6150,5 +6151,16 @@
 	"automations.hook.copied": "Kopiert",
 	"createProject.cloudProjectExistsTitle": "Projekt bereits hinzugefügt",
 	"createProject.cloudProjectExistsBody": "Für dieses Repository gibt es bereits ein Cloud-Projekt, daher wurde es geöffnet.",
-	"createProject.cloudProjectExistsNotFound": "Für dieses Repository gibt es bereits ein Cloud-Projekt. Öffnen Sie es über die Seitenleiste."
+	"createProject.cloudProjectExistsNotFound": "Für dieses Repository gibt es bereits ein Cloud-Projekt. Öffnen Sie es über die Seitenleiste.",
+	"cloudError.signedOut": "Ihre Cloud-Sitzung ist abgelaufen. Melden Sie sich erneut an und versuchen Sie es dann noch einmal.",
+	"cloudError.unreachable": "AO Cloud ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+	"cloudError.forbidden": "Sie haben in AO Cloud keinen Zugriff darauf. Bitten Sie einen Workspace-Admin um Zugriff.",
+	"cloudError.notFound": "AO Cloud hat dies nicht mehr. Aktualisieren Sie und versuchen Sie es erneut.",
+	"cloudError.conflict": "Dies wurde in AO Cloud geändert, seit Sie es geöffnet haben. Laden Sie es neu und versuchen Sie es erneut.",
+	"cloudError.rateLimited": "AO Cloud ist ausgelastet. Warten Sie kurz und versuchen Sie es erneut.",
+	"cloudError.server": "In AO Cloud ist ein Problem aufgetreten. Versuchen Sie es gleich noch einmal.",
+	"cloudError.details": "Details",
+	"cloudError.restoreFailed": "Sitzung kann nicht wiederhergestellt werden",
+	"files.overwriteChanged": "Die Datei hat sich geändert. Speichern überschreibt die neuere Version.",
+	"files.allowOverwrite": "Überschreiben erlauben"
 }
