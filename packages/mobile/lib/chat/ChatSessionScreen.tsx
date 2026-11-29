@@ -1,7 +1,7 @@
 import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { Stack, useIsFocused, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
@@ -32,6 +32,10 @@ import { getWorkspacePaths, openSessionShell, forkSession, getForkOptions, resol
 import { requestDockModel } from "./requestDockModel";
 import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
+import { useComposerSnapshot } from "./composerSnapshot";
+import { useChatPushTiming } from "./chatPushTiming";
+import { useKeepUnchanged } from "../keepUnchanged";
+import { useStableFunctionProps } from "../useStableFunctionProps";
 import { KeyboardFollower } from "./KeyboardFollower";
 import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -41,6 +45,7 @@ import { McpServerNotice } from "./McpServerNotice";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
 import { useChatKeyboard } from "./useChatKeyboard";
 import { ConversationTitle } from "./ConversationTitle";
+import { conversationProjectLabel } from "./conversationHeaderModel";
 import { chatSheetRoute, type ChatSheetEntry } from "./chatSheetRegistry";
 import { conversationMenuGroups, type CloudConversationMenuAction, type ConversationMenuAction, type ConversationMenuGroup } from "./conversationMenuModel";
 import { shouldAutoResume } from "./autoResume";
@@ -48,27 +53,33 @@ import { controllerStoppedBanner, errorBanner, mcpNoticeKey, reauthBanner, rolle
 import { contextReadout } from "./conversationChrome";
 import { conversationActionError, conversationActionUnsupported } from "./conversationErrors";
 import { providerCatalogLive, turnOptionsLoadFor } from "./turnOptionsCatalog";
-import { brokenMcpServers, can, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
+import { activeTurn, brokenMcpServers, can, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
+import { newestSequence, type SendAnchor } from "./timelineScroll";
 import { sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
 import { useSessionPreview } from "../session/useSessionPreview";
+import { useSessionDevice } from "../useSessionDevice";
+import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import { toolbarIcon } from "../toolbarIcon";
 import { useChatViewLease } from "./useChatViewLease";
+import { ScreenActiveContext } from "../screenActivity";
 import { useOpenPage } from "../pageNavigation";
-import { usePushSettled } from "../usePushSettled";
 import { usePRSummaries } from "../usePRSummaries";
-import { reviewRouteForPR, reviewRouteForSession, sessionPRReadyForReview } from "../reviewView";
+import { reviewRouteForPR } from "../reviewView";
+import { pullRequestMenuAction } from "../sessionPullRequests";
+import { useSessionPullRequests } from "../useSessionPullRequests";
 import { space } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { backOr } from "../backNavigation";
 import { userFacingError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
 import { agentAccountLabel, agentAccountOptions, moveSessionAgentAccount, useAgentAccounts } from "../agentAccounts";
+import { useValueFeed } from "../useValueFeed";
 import { useStillHere } from "../useStillHere";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
@@ -79,6 +90,7 @@ import { usageLimitedTurn } from "./usageLimit";
 import { useChangeSummary } from "../files/useChangeSummary";
 import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
+import { rememberChatSkills } from "./rememberedSkills";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -87,6 +99,9 @@ const HANDOFF_STALLED_COPY = "This screen hasn't switched over yet. Retry, or go
 
 /** How long the composer's height holds still before the timeline takes it: past its spring. */
 const COMPOSER_SETTLE_MS = 120;
+
+/** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
+const OPTIMISTIC_SETTLED_MS = 10_000;
 
 async function dismissKeyboardBeforeSheet(keyboardVisible: boolean): Promise<void> {
 	Keyboard.dismiss();
@@ -118,10 +133,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
 	const conversation = useMobileConversation(config, machine, session.id);
-	// See `awaitingConversation`: only a conversation the page opened without is held.
-	const pushSettled = usePushSettled();
-	const [openedWithSnapshot] = useState(() => Boolean(conversation.snapshot));
-	const holdArrivingSnapshot = !pushSettled && !openedWithSnapshot && Boolean(conversation.snapshot);
+	// When the conversation may draw during the push: an uncached one is held
+	// until the slide settles (see `awaitingConversation`), a small cached one
+	// mounts its timeline a frame after the push starts, a large cached one once
+	// the slide settles. See useChatPushTiming.
+	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(conversation.snapshot);
 	// Opening a hibernated chat wakes it, and only the lease request says when.
 	// The catalog is asked for again too if it has none of its own yet: a page
 	// cached as ready loads it before the wake, and that load can fail unseen.
@@ -130,7 +146,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		void refreshOnView();
 		void loadTurnOptionsOnView({ refresh: true, ifMissing: true }).catch(() => {});
 	}, [loadTurnOptionsOnView, refreshOnView]);
-	useChatViewLease(config, session.id, onViewing);
+	// Whether the chat can be seen: on top, or under nothing but a chat sheet.
+	const chatViewing = useChatViewLease(config, session.id, onViewing);
 	// Plain focus, not the lease's "focused or under chat sheets": every chat
 	// sheet is a bottom sheet over the composer, where the MCP note sits.
 	const chatFocused = useIsFocused();
@@ -229,21 +246,89 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	useEffect(() => {
 		if (config && pendingHarness) void prewarmChatAgent(config, pendingHarness).catch(() => {});
 	}, [config, pendingHarness]);
-	const agentBusy = conversation.snapshot?.controller.state === "busy" ||
-		Boolean(conversation.snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"));
+	const agentBusy = sendWaitsInQueue(conversation.snapshot);
 	const otherAgents = useMemo(
 		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentBusy, onPick: setChosenSwitch } : undefined),
 		[agentBusy, agentSwitchMenu, pendingSwitch],
 	);
 	const agentSwitchSending = conversation.pendingSends.some((item) => item.state === "sending" && Boolean(item.providerSwitch));
 	const sendConversation = conversation.send;
+	// The send under way, for the timeline to show its message and bring it up
+	// (ChatTimeline's `sendAnchor`). A plain message or steer shows the moment it
+	// is sent, before the daemon has it; one with files or quotes, and a send
+	// that will wait in the queue, appear once the conversation has them. A send
+	// that fails clears it.
+	const [sendAnchor, setSendAnchor] = useState<SendAnchor | undefined>(undefined);
+	useEffect(() => { setSendAnchor(undefined); }, [session.id]);
+	// The send's own key goes with it, so the timeline knows its message from
+	// one another device or agent sends meanwhile.
+	// A failed send waiting to be resolved decides the key: the same text resends
+	// it under its own (reservePendingSend), and other text is refused, so no
+	// early copy is drawn for it.
+	const pendingSendsRef = useRef(conversation.pendingSends);
+	pendingSendsRef.current = conversation.pendingSends;
+	// Whether the send under way closes the keyboard, as the composer reports it
+	// just before calling `send` or `steer` (ChatComposer's `onSendStart`).
+	const sendClosesKeyboard = useRef(false);
+	const noteSendStart = useCallback((closes: boolean) => { sendClosesKeyboard.current = closes; }, []);
+	const anchorSend = (kind: "send" | "steer", text?: string): SendAnchor | undefined => {
+		const current = latestSnapshot.current;
+		if (!current) return undefined;
+		const turnId = kind === "steer" ? activeTurn(current)?.id : undefined;
+		const waiting = pendingSendsRef.current.find((item) => item.state === "failed");
+		const resends = waiting && (waiting.kind ?? "send") === kind && waiting.draftText === text && !waiting.hasAttachments;
+		const shown = waiting && !resends ? undefined : text;
+		const closesKeyboard = sendClosesKeyboard.current;
+		sendClosesKeyboard.current = false;
+		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: resends && waiting ? waiting.id : clientMessageId(), closesKeyboard };
+		setSendAnchor(anchor);
+		return anchor;
+	};
+	// The send returned with the key it was delivered under (a resend of an
+	// earlier send keeps that one's). Its message shows until the conversation
+	// has it; should the conversation keep it under another key, the early copy
+	// stops being drawn a little later rather than staying beside it.
+	const settleAnchor = (anchor: SendAnchor | undefined, id: string) => {
+		if (!anchor) return;
+		setSendAnchor((shown) => shown?.at === anchor.at ? { ...shown, clientMessageId: id } : shown);
+		setTimeout(() => setSendAnchor((shown) => shown?.at === anchor.at && shown.text ? { ...shown, text: undefined } : shown), OPTIMISTIC_SETTLED_MS);
+	};
+	const dropAnchor = (anchor: SendAnchor | undefined) => {
+		if (anchor) setSendAnchor((shown) => shown?.at === anchor.at ? undefined : shown);
+	};
 	const send = useCallback(
-		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => sendConversation(
-			text, attachments, resources, excerpts,
-			pendingSwitch ? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model) } : undefined,
-		),
-		[pendingSwitch, sendConversation],
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
+			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
+			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined);
+			try {
+				const id = await sendConversation(
+					text, attachments, resources, excerpts,
+					pendingSwitch ? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model) } : undefined,
+					anchor?.clientMessageId,
+				);
+				settleAnchor(anchor, id);
+				return id;
+			} catch (cause) {
+				dropAnchor(anchor);
+				throw cause;
+			}
+		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[agentBusy, pendingSwitch, sendConversation],
 	);
+	const steerConversation = conversation.steer;
+	const steer = useCallback(async (text: string) => {
+		const anchor = anchorSend("steer", text);
+		try {
+			const id = await steerConversation(text, anchor?.clientMessageId);
+			settleAnchor(anchor, id);
+			return id;
+		} catch (cause) {
+			dropAnchor(anchor);
+			throw cause;
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [steerConversation]);
 	// A new agent brings its own models and options: reload them uncached, so
 	// the outgoing agent's never stay in the menu (desktop's
 	// useAgentSwitchProviderCatalogs).
@@ -260,6 +345,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// stopping. Until then (`draining` lasts as long as the agent's turn) the
 	// conversation stays readable behind a banner, dismissed requests included.
 	const switchCardShown = mobileInterfaceTransitionStoppingSource(interfaceSwitch.transition) || handoff.pending;
+	// Opening the session is timed until its messages are drawn and not covered by the switch card.
+	useSessionContentShown(Boolean(conversation.snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable && !switchCardShown);
 	// The usage sheet follows the conversation while it is up: the numbers move
 	// with every turn.
 	const latestSnapshot = useRef<ConversationSnapshot | undefined>(conversation.snapshot);
@@ -307,8 +394,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 
 	// Loaded again when the provider comes up: a chat opened while hibernated or
 	// connecting has no catalog to give, and the composer would otherwise keep the
-	// empty one until the screen was reopened.
-	const providerLive = conversation.snapshot ? providerCatalogLive(conversation.snapshot) : undefined;
+	// empty one until the screen was reopened. A page saved on the phone says
+	// nothing of the provider now (savedPageView shows a busy one as ready), so the
+	// load waits for the live read: one made from it was never asked again.
+	const providerLive = conversation.snapshot && !conversation.saved ? providerCatalogLive(conversation.snapshot) : undefined;
 	useEffect(() => {
 		const load = turnOptionsLoadFor(turnOptionsRequestedFor.current, session.id, providerLive);
 		if (!load) return;
@@ -355,20 +444,28 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// Re-read git's totals when a turn reports edits, not on a timer.
 	const lastTurn = conversation.snapshot?.turns.at(-1);
 	const changeSignal = `${changedPathCount(conversation.snapshot?.turns)}:${lastTurn?.id ?? ""}:${lastTurn?.state ?? ""}:${lastTurn?.diff?.files.length ?? 0}`;
-	const changeSummary = useChangeSummary(config, session.id, changeSignal);
+	const changeSummary = useChangeSummary(config, machine, session.id, changeSignal);
 	// Desktop derives one name from the session (useWorkspaceQuery: displayName ??
 	// issueId ?? id) and its chat header prefers it over the conversation's own
 	// title (ChatWorkspace: sessionTitle || session.title || snapshot.title). This
 	// had that precedence inverted, so renaming from the board changed the row but
 	// left this header on the agent's auto-generated conversation title.
 	const title = sessionName || conversation.snapshot?.title || session.id;
-	const projectName = "projectName" in session
-		? session.projectName
-		: session.projectId ? projects.find((project) => project.id === session.projectId)?.name : "Standalone";
+	const projectName = conversationProjectLabel(session, projects);
 	const headerHarness = conversation.snapshot?.harness || session.harness || "Agent";
+	// What this chat's agent offers on "/", kept for the New task page's list
+	// (see rememberedSkills), so a task started next lists the same skills.
+	const skillsHarness = conversation.snapshot?.harness || session.harness || undefined;
+	useEffect(() => {
+		rememberChatSkills(currentHostId ?? undefined, skillsHarness, session.projectId || undefined, conversation.skills);
+	}, [conversation.skills, currentHostId, session.projectId, skillsHarness]);
 	const headerState = conversation.snapshot?.controller.state;
-	// The PR ready for review, as a chip over the composer that opens it.
-	const reviewPromptPR = "projectName" in session ? undefined : sessionPRReadyForReview(session);
+	// Every PR the worker raised, as a chip over the composer: one opens its
+	// review, several open a list of them. An orchestrator has none.
+	const workerSession = "projectName" in session ? undefined : session;
+	const hasPullRequests = Boolean(workerSession && (workerSession.prs?.length || workerSession.pr));
+	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
+	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
 	// Session fork: offered when the daemon supports it.
 	const [forkOptions, setForkOptions] = useState<ForkOptions | null>(null);
 	const forkTurnCount = conversation.snapshot?.turns.length ?? 0;
@@ -394,17 +491,19 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [config, router, session.id, session.projectId]);
 	// Fetched only over the live connection; read through the last verified one
 	// too, so the card stays put while an app switch has the connection down.
-	const reviewSummaries = usePRSummaries(config && reviewPromptPR ? [{ config, sessionId: session.id }] : []);
+	const reviewSummaries = usePRSummaries(config && hasPullRequests ? [{ config, sessionId: session.id }] : []);
 	const summaryConfig = useLastVerifiedConfig(config, machine);
-	const reviewPromptSummary = summaryConfig && reviewPromptPR ? reviewSummaries.summaryFor(summaryConfig, session.id, reviewPromptPR.number) : undefined;
+	const pullRequests = useSessionPullRequests(workerSession, (number) => summaryConfig ? reviewSummaries.summaryFor(summaryConfig, session.id, number) : undefined);
 
 	// The blocking request. It takes the composer's place until it is answered.
 	// Computed here rather than at render because the back-swipe below is a hook
 	// and cannot sit after this screen's early returns.
-	const request = requestDockModel(conversation.snapshot, {
+	// Kept by identity while its data is the same, so the composer (which shows
+	// it) is not re-rendered by every snapshot.
+	const request = useKeepUnchanged(requestDockModel(conversation.snapshot, {
 		approval: conversation.pendingActions.includes("approval"),
 		input: conversation.pendingActions.includes("input"),
-	});
+	}));
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
 	// The timeline collapses a request the card is answering to a record of what
 	// was asked — one live set of controls, never two.
@@ -426,7 +525,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				const heading = (
 					<ConversationTitle
 						title={title}
-						subtitle={[projectName, headerHarness].filter(Boolean).join(" · ")}
+						subtitle={projectName}
 						harness={headerHarness}
 						state={headerState}
 					/>
@@ -541,6 +640,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		[conversation.snapshot, session],
 	);
 	const startupShown = startupVisible(startupView, conversation.snapshot);
+	// The composer's view of the conversation: unchanged while a reply streams,
+	// so the composer does not re-render with every word (see composerSnapshot).
+	const composerSnapshot = useComposerSnapshot(conversation.snapshot, startupView?.openingTurnId);
+	const composerChanges = useMemo(
+		() => changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined,
+		[changeSummary, filesNavigation.openChanges],
+	);
 	// The agent coming up is not a conversation event, so over the direct link
 	// nothing tells the screen. With an opening brief the turn's own events cover
 	// it; a promptless start stayed on "Connecting to the agent…". Once
@@ -637,6 +743,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
 	const previewReady = useSessionPreview(config, session.id);
+	// Only a local worker can hold a simulator or emulator.
+	const menuDeviceName = useSessionDevice("projectName" in session ? undefined : config, session.id)?.device.name;
 	// Offered only where the agent can carry the conversation on in Terminal UI.
 	const menuCanSwitch = Boolean(interfaceSwitch.status?.supported);
 	const menuSwitching = interfaceSwitch.starting || switchingToTerminal;
@@ -648,6 +756,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const currentAccount = agentAccounts.accounts.find((account) => account.id === agentAccounts.current);
 	const menuAccountName = currentAccount ? agentAccountLabel(currentAccount, agentAccounts.accounts) : undefined;
 	const menuAccountCanMove = agentAccounts.accounts.some((account) => account.signedIn && account.id !== agentAccounts.current);
+	// The account sheet follows the accounts while it is up (see `AccountPickerEntry`).
+	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
+	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
 	const { retryTurn, setTurnAutoResume } = conversation;
 	const turnRecovery = useMemo((): TurnRecovery => ({
@@ -661,6 +772,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}), [agentAccounts.accounts, limitedTurnId, retryTurn, setTurnAutoResume]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
+		deviceName: menuDeviceName,
 		artifactCount: menuArtifactCount,
 		hasPullRequest: menuHasPullRequest,
 		// Orchestrators are not pinned or archived from here; the board owns their lifecycle.
@@ -675,7 +787,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		turnInFlight: turnActive,
 		contextPercent: menuContextPercent,
 		account: menuAccountName ? { name: menuAccountName, moving: accountMoving, canMove: menuAccountCanMove } : undefined,
-	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
+	}) : undefined, [accountMoving, menuAccountCanMove, menuAccountName, isOrchestrator, menuArtifactCount, menuCanCompact, menuCanSwitch, menuCompacting, menuContextPercent, menuDeviceName, menuHasPullRequest, menuPinned, menuReady, menuSwitching, openingShell, previewReady, turnActive]);
 	// The actions sheet follows what it shows while it is up (see `ConversationActionsEntry`).
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
@@ -694,16 +806,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A local chat's sheet never offers the cloud-only actions (see conversationMenuSections).
 	const menuActions: Record<Exclude<ConversationMenuAction, CloudConversationMenuAction>, () => void> = {
 		preview: () => router.push({ pathname: "/preview/[id]", params: { id: session.id, title, hostId: currentHostId } }),
+		device: () => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }),
 		shell: () => void openShell(),
 		artifacts: () => router.push({ pathname: "/artifacts/[sessionId]", params: { sessionId: session.id, title: sessionName, hostId: currentHostId } }),
 		pull_requests: () => {
-			const route = !("projectName" in session) && (session.prs?.length ?? (session.pr ? 1 : 0)) <= 1
-				? reviewRouteForSession(session, currentHostId)
-				: undefined;
-			if (route) openPage(route);
-			// Several PRs open Pull Requests over this page, so closing it
-			// returns here.
-			else openPage("/prs");
+			const action = pullRequestMenuAction(pullRequests?.rows.length ?? 0);
+			if (action === "review" && pullRequests) openPage(reviewRouteForPR(session.id, pullRequests.lead, currentHostId));
+			// Several open the same list the PR chip does, over this chat.
+			else if (action === "list") setPullRequestListRequest((request) => request + 1);
 		},
 		pin: () => {
 			if ("projectName" in session) return;
@@ -723,6 +833,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				subtitle: "The agent resumes this conversation on the account you choose.",
 				options: agentAccountOptions(accounts),
 				selected: current ?? "",
+				subscribe: subscribeAccountPicker,
 				onSelect: (accountId) => {
 					if (!turnActive) return move(accountId, false);
 					const target = accounts.find((account) => account.id === accountId);
@@ -778,6 +889,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		});
 		return () => navigation.setOptions({ headerRight: undefined });
 	}, [menuReady, navigation, openActions]);
+	// The device the session holds opens from its chip over the composer and from
+	// the actions sheet, like the PR and the changed files.
+	const openDevice = useCallback(() => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }), [currentHostId, router, session.id]);
 	const headerItems = useMemo(() => menuReady && !PILL_HEADER ? (
 		<Stack.Toolbar placement="right">
 			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Conversation actions" onPress={openActions} />
@@ -838,7 +952,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A conversation that arrives while the page is still sliding in waits for
 	// the slide to finish: mounting the timeline mid-push stalled the UI thread
 	// for hundreds of milliseconds, so the slide froze and then jumped to its
-	// end. One already cached renders with the page, before the slide starts.
+	// end. One already cached renders the page at once and its timeline after:
+	// a frame later if small, once the slide settles if large (see
+	// useChatPushTiming).
 	const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;
 	if (awaitingConversation && startupView && !startupView.failed) {
 		return <View style={[styles.startupLoading, { paddingTop: space.md + headerOverlap }]}><SessionStartupStatus startup={startupView} /></View>;
@@ -935,6 +1051,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).
 	return (
+		<ScreenActiveContext.Provider value={chatViewing}>
 		<KeyboardMotionScope>
 		<View style={styles.screen}>
 		{/* Not padded for the keyboard: the timeline moves its content with the
@@ -947,18 +1064,21 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				<FilesNavigationContext.Provider value={filesNavigation}>
 				<TurnArtifactsContext.Provider value={turnArtifacts}>
 				<TurnRecoveryContext.Provider value={turnRecovery}>
-				<ChatTimeline
+				{timelineMounted ? <ChatTimeline
 					snapshot={snapshot}
+					liveReplies={conversation.liveReplies}
 					loadingOlder={conversation.loadingOlder}
 					onLoadOlder={conversation.loadOlder}
 					approvalPending={conversation.pendingActions.includes("approval")}
 					inputPending={conversation.pendingActions.includes("input")}
 					onDecide={conversation.resolveApproval}
 					onResolveInput={conversation.resolveInput}
-					onRollback={conversation.rollback}
-					onFork={forkOptions?.allowed ? forkTurn : undefined}
+					// A page saved on the phone is a record until the live read lands: its
+					// turns may have moved on, so none can be rolled back, forked or edited.
+					onRollback={conversation.saved ? undefined : conversation.rollback}
+					onFork={forkOptions?.allowed && !conversation.saved ? forkTurn : undefined}
 					forkAnyTurn={forkOptions?.anyTurn === true}
-					onEditMessage={conversation.editMessage}
+					onEditMessage={conversation.saved ? undefined : conversation.editMessage}
 					onEditingChange={setEditingMessage}
 					jumpToSequence={jumpToSequence}
 					onJumpHandled={clearJumpToSequence}
@@ -970,7 +1090,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					composerGrowth={composerFieldGrowth}
 					jumpHidden={composerOpen}
-				/>
+					sendAnchor={sendAnchor}
+				/> : null}
 				</TurnRecoveryContext.Provider>
 				</TurnArtifactsContext.Provider>
 				</FilesNavigationContext.Provider>
@@ -1025,19 +1146,20 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			    transcript; the daemon's own marker replaces it once it lands. */}
 			{agentSwitchSending ? <View style={styles.switchingLine}><ProviderSwitchLine switching /></View> : null}
 			<View style={editingMessage ? styles.composerHidden : undefined}>
-				<ChatComposer
+				<StableChatComposer
 					key={composerKey}
 					quoteRequest={quoteRequest?.composerKey === composerKey ? quoteRequest : undefined}
 					onQuoteHandled={quoteHandled}
-					reviewPR={reviewPromptPR}
-					reviewPRSummary={reviewPromptSummary}
-					onOpenReview={reviewPromptPR ? () => openPage(reviewRouteForPR(session.id, reviewPromptPR, currentHostId)) : undefined}
+					pullRequests={pullRequests}
+					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}
+					pullRequestListRequest={pullRequestListRequest}
 					onExpandedChange={composerOpen.set}
 					sessionId={session.id}
 					config={config}
 					machine={machine}
-					snapshot={snapshot}
-					changes={changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined}
+					snapshot={composerSnapshot ?? snapshot}
+					changes={composerChanges}
+					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}
 					onOpenUsage={openUsage}
 					request={request}
 					requestDismissed={requestDismissed}
@@ -1060,7 +1182,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onSend={send}
 					onAcknowledgeSend={conversation.acknowledgeSend}
 					completedRetry={conversation.completedRetry}
-					onSteer={conversation.steer}
+					discardedSend={conversation.discardedSend}
+					onSendStart={noteSendStart}
+					onSteer={steer}
 					onPromoteQueuedTurn={conversation.promoteQueuedTurn}
 					onCancelQueuedTurn={conversation.cancelQueuedTurn}
 					onInterrupt={() => void conversation.interrupt().catch(() => {})}
@@ -1078,7 +1202,19 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		</KeyboardFollower>
 		</View>
 		</KeyboardMotionScope>
+		</ScreenActiveContext.Provider>
 	);
+}
+
+const MemoChatComposer = memo(ChatComposer);
+
+/**
+ * The composer, rendered again only when something it shows changes. Its
+ * handlers are passed as stable forwarders to the newest ones, so the screen's
+ * inline handlers neither force a render nor go stale.
+ */
+function StableChatComposer(props: ComponentProps<typeof ChatComposer>) {
+	return <MemoChatComposer {...useStableFunctionProps(props)} />;
 }
 
 function ConversationBanners({ snapshot, startFailure, starting, resuming, resumeError, terminated, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; resuming: boolean; resumeError?: string; terminated: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
