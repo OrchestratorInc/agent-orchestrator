@@ -153,7 +153,7 @@ surface (`npm run sqlc`, `npm run api`).
   create/list; desktop handles edit/delete/invoke. Direct commands require loopback.
 - Projectless standalone workers; controller exit/resume separate from session
   kill/restore; worker reports with attention state and artifact/PR outputs.
-- Project `autoReview` defaults copied into sessions, with per-session controls
+- Project `autoReview` defaults copied into sessions (and applied to live workers not toggled per session when the setting changes), with per-session controls
   and idle/eligible-head gating. Workspace/PR/commit inspection is separate from merge.
 
 ### Frontend (Electron + React)

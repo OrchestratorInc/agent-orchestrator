@@ -2525,7 +2525,7 @@
 	"settings.project.autoReviewToggle": "Автоматически проверять PR",
 	"settings.project.workersRequestReviewDescription": "Если включено, новые воркеры запускают ревью своего PR в Orchestrator, когда он готов, и после каждого исправления. Если выключено, воркеры запрашивают разрешение перед запуском ревью.",
 	"settings.project.workersRequestReviewToggle": "Воркеры запрашивают встроенное ревью",
-	"settings.project.autoReviewDescription": "Если включено, новые воркер-сессии будут автоматически проверять свои pull request. После запуска это можно изменить отдельно для каждой сессии.",
+	"settings.project.autoReviewDescription": "Если включено, воркер-сессии этого проекта автоматически проверяют свои pull request. Изменение применяется и к запущенным сессиям, кроме тех, где переключатель меняли вручную.",
 	"settings.project.saveChanges": "Сохранить изменения",
 	"settings.project.scripts": "Скрипты",
 	"settings.project.scriptSetup": "Подготовка",

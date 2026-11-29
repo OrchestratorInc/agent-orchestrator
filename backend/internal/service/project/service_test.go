@@ -702,6 +702,59 @@ func TestManager_SetConfigRejectsScratchGitOnlyFields(t *testing.T) {
 	}
 }
 
+// Both config write paths (the desktop's settings save and `ao project`'s
+// config write) apply a changed "Auto review PRs" setting to the project's
+// live workers that never had their own toggle set.
+func TestManager_AutoReviewChangeReachesExistingWorkers(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store})
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{
+		ID: "rev", Path: t.TempDir(), DisplayName: "Rev", RegisteredAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("seed project: %v", err)
+	}
+	now := time.Now().UTC()
+	worker, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "rev", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	autoReview := func() bool {
+		t.Helper()
+		got, _, err := store.GetSession(ctx, worker.ID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		return got.AutoReviewEnabled
+	}
+
+	if _, err := m.UpdateSettings(ctx, "rev", project.UpdateSettingsInput{DisplayName: "Rev", Config: domain.ProjectConfig{AutoReview: true}}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if !autoReview() {
+		t.Fatal("settings save turned auto review on but the existing worker stayed off")
+	}
+	if _, err := m.SetConfig(ctx, "rev", project.SetConfigInput{Config: domain.ProjectConfig{}}); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	if autoReview() {
+		t.Fatal("config write turned auto review off but the existing worker stayed on")
+	}
+	if _, err := m.SetConfig(ctx, "rev", project.SetConfigInput{Config: domain.ProjectConfig{AutoReview: true}}); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+	if !autoReview() {
+		t.Fatal("config write turned auto review on but the existing worker stayed off")
+	}
+}
+
 func TestManager_RemoveTeardownsBeforeArchive(t *testing.T) {
 	ctx := context.Background()
 	store, err := sqlitetest.Open(t.TempDir())

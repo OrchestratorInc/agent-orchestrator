@@ -918,9 +918,17 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	autoReviewChanged := row.Config.AutoReview != in.Config.AutoReview
 	row.Config = in.Config
 	if err := m.store.UpsertProject(ctx, row); err != nil {
 		return Project{}, apierr.Internal("PROJECT_CONFIG_UPDATE_FAILED", "Failed to update project config")
+	}
+	// Live workers that follow the project's "Auto review PRs" setting take
+	// the new value. UpdateSettings does this inside its store transaction.
+	if autoReviewChanged {
+		if err := m.store.FollowProjectAutoReview(ctx, string(id), in.Config.AutoReview); err != nil {
+			return Project{}, apierr.Internal("PROJECT_CONFIG_UPDATE_FAILED", "Failed to apply auto review to the project's sessions")
+		}
 	}
 	return m.projectFromRow(ctx, row), nil
 }

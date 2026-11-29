@@ -230,6 +230,31 @@ func (q *Queries) EndSessionMoveStartedFor(ctx context.Context, arg EndSessionMo
 	return result.RowsAffected()
 }
 
+const followProjectAutoReview = `-- name: FollowProjectAutoReview :execrows
+UPDATE sessions SET auto_review_enabled = ?1, updated_at = ?2
+WHERE project_id = ?3
+  AND kind = 'worker'
+  AND is_terminated = 0
+  AND auto_review_explicit = 0
+  AND auto_review_enabled <> ?1
+`
+
+type FollowProjectAutoReviewParams struct {
+	AutoReviewEnabled bool
+	UpdatedAt         time.Time
+	ProjectID         *domain.ProjectID
+}
+
+// Live workers whose toggle was never set for the session itself follow the
+// project's "Auto review PRs" setting when it changes.
+func (q *Queries) FollowProjectAutoReview(ctx context.Context, arg FollowProjectAutoReviewParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, followProjectAutoReview, arg.AutoReviewEnabled, arg.UpdatedAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getClientRequestSession = `-- name: GetClientRequestSession :one
 SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ?
 `
@@ -1949,7 +1974,7 @@ func (q *Queries) SetSessionAutoInjectReview(ctx context.Context, arg SetSession
 }
 
 const setSessionAutoReview = `-- name: SetSessionAutoReview :execrows
-UPDATE sessions SET auto_review_enabled = ?, updated_at = ? WHERE id = ?
+UPDATE sessions SET auto_review_enabled = ?, auto_review_explicit = 1, updated_at = ? WHERE id = ?
 `
 
 type SetSessionAutoReviewParams struct {
@@ -1958,6 +1983,7 @@ type SetSessionAutoReviewParams struct {
 	ID                domain.SessionID
 }
 
+// A toggle set for the session itself is kept when the project setting changes.
 func (q *Queries) SetSessionAutoReview(ctx context.Context, arg SetSessionAutoReviewParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setSessionAutoReview, arg.AutoReviewEnabled, arg.UpdatedAt, arg.ID)
 	if err != nil {

@@ -104,7 +104,7 @@ Repository observation and Orchestrator reviewer agents are related but separate
 - The GitHub/GitLab observer watches a claimed pull request or merge request and records CI, review, and merge data.
 - An Orchestrator review run starts a configured reviewer against a worker's pull request. Use **Reviews** in the desktop app or `ao review trigger`, `ao review ls`, and `ao review cancel`.
 
-`autoReview` is a project default copied to new worker sessions. Each session also has its own toggle. Automatic review waits for an eligible pull-request revision and an idle worker. It does not merge the pull request or publish every workspace inspection as a review. See the [agent catalog](/plugins/agents) for reviewer support.
+`autoReview` is a project default copied to new worker sessions. Changing it also updates running worker sessions whose own toggle you have not changed. Each session also has its own toggle, which keeps its value once you set it. Automatic review waits for an eligible pull-request revision and an idle worker. It does not merge the pull request or publish every workspace inspection as a review. See the [agent catalog](/plugins/agents) for reviewer support.
 
 <Cards>
 	<Card title="CI recovery" href="/guides/ci-recovery" description="Follow the built-in CI feedback loop." />
