@@ -4,8 +4,8 @@ import { canType, keyboardTraits, PageTyping, TEXT_CHUNK } from "./pageTyping";
 
 /** The caret moves PageTyping sends before its first edit after a reset. */
 const isCaretMove = (command: BrowserCommand) => {
-	const payload = command.type === "input" ? command.payload as { kind: string; key?: string; modifiers?: string[] } : null;
-	return payload?.kind === "key" && (payload.key === "End" || (payload.key === "ArrowDown" && payload.modifiers?.includes("meta") === true));
+	const payload = command.type === "input" ? command.payload as { kind: string; key?: string } : null;
+	return payload?.kind === "key" && payload.key === "End";
 };
 
 function typing() {
@@ -201,11 +201,11 @@ describe("PageTyping", () => {
 		};
 		expect(all.map(keys).filter(Boolean)).toEqual(["<End>", "!", "?"]);
 
-		// A multi-line field also needs the end of its last line, on either desktop.
+		// A multi-line field also needs the end of its last line.
 		all.length = 0;
 		page.observe({ kind: "textarea", value: "a\nb" }, 1, "human");
 		page.key("Backspace");
-		expect(all.map(keys).filter(Boolean)).toEqual(["<End>", "<control+End>", "<meta+ArrowDown>", "<Backspace>"]);
+		expect(all.map(keys).filter(Boolean)).toEqual(["<End>", "<control+End>", "<Backspace>"]);
 	});
 
 	it("re-syncs with a page that reformats the value once the phone is idle", () => {

@@ -642,6 +642,9 @@ type BrowserEntry = {
   focusQuery?: Promise<void>;
   // The query whose answer may still be stored; one given up on is not.
   focusQueryToken?: object;
+  // A query given up on that the page has still not answered; no other starts
+  // until it does, or a hung page collects one per poll.
+  focusQueryLost?: Promise<void>;
   // The page's focused text field as the focus query last found it.
   focusedEditable?: BrowserFocusedEditable | null;
   // Tells a phone watching this tab that its focused field changed.
@@ -6369,15 +6372,36 @@ const REMOTE_KEYS: Record<string, { keyCode: number; text?: string }> = {
 };
 const CDP_MODIFIERS: Record<string, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
 
-function remoteKeyEvent(
+// On a Mac, the browser turns an editing shortcut into a command before the
+// page sees the key; a key sent through CDP skips that, so it names the
+// command itself or does nothing. Keyed by sorted modifiers and the key.
+const MAC_EDITING_COMMANDS: Record<string, string> = {
+  "control+End": "moveToEndOfDocument",
+  "control+Home": "moveToBeginningOfDocument",
+  "meta+ArrowDown": "moveToEndOfDocument",
+  "meta+ArrowUp": "moveToBeginningOfDocument",
+  "meta+ArrowLeft": "moveToLeftEndOfLine",
+  "meta+ArrowRight": "moveToRightEndOfLine",
+  "meta+a": "selectAll",
+  "meta+c": "copy",
+  "meta+x": "cut",
+  "meta+v": "paste",
+  "meta+z": "undo",
+  "meta+shift+z": "redo",
+};
+
+export function remoteKeyEvent(
   input: Extract<BrowserRemoteInput, { kind: "key" }>,
   modifiers: string[],
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, unknown> {
   const named = REMOTE_KEYS[input.key];
   const printable = !named && [...input.key].length === 1 ? input.key : undefined;
   const keyCode = named?.keyCode ?? (printable && /^[a-z0-9]$/i.test(printable) ? printable.toUpperCase().charCodeAt(0) : 0);
   // Text makes a key down type its character; a shortcut types nothing.
   const text = modifiers.some((value) => value !== "shift") ? undefined : named?.text ?? printable;
+  const shortcut = [...modifiers].sort().concat(named ? input.key : input.key.toLowerCase()).join("+");
+  const command = platform === "darwin" && modifiers.length ? MAC_EDITING_COMMANDS[shortcut] : undefined;
   return {
     type: input.phase === "down" ? (text ? "keyDown" : "rawKeyDown") : "keyUp",
     key: input.key,
@@ -6385,6 +6409,7 @@ function remoteKeyEvent(
     windowsVirtualKeyCode: keyCode,
     modifiers: modifiers.reduce((mask, value) => mask | (CDP_MODIFIERS[value] ?? 0), 0),
     ...(input.phase === "down" && text ? { text, unmodifiedText: text } : {}),
+    ...(input.phase === "down" && command ? { commands: [command] } : {}),
   };
 }
 
@@ -6400,12 +6425,18 @@ function queryFocus(entry: BrowserEntry): Promise<void> {
 // A page that stops answering must hold up neither the phone's next command
 // nor later reads: the query is given up on, and its late answer dropped.
 async function boundedFocusQuery(entry: BrowserEntry): Promise<void> {
+  if (entry.focusQueryLost) return;
   const token = {};
   entry.focusQueryToken = token;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const giveUp = new Promise<void>((resolve) => { timer = setTimeout(resolve, FOCUS_QUERY_MAX_MS); });
+  const giveUp = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), FOCUS_QUERY_MAX_MS); });
+  const query = runFocusQuery(entry, token).catch(() => undefined);
   try {
-    await Promise.race([runFocusQuery(entry, token), giveUp]);
+    const answered = await Promise.race([query.then(() => true), giveUp]);
+    if (!answered) {
+      const lost = query.finally(() => { if (entry.focusQueryLost === lost) entry.focusQueryLost = undefined; });
+      entry.focusQueryLost = lost;
+    }
   } finally {
     clearTimeout(timer);
     if (entry.focusQueryToken === token) entry.focusQueryToken = undefined;

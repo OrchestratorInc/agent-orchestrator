@@ -9,6 +9,7 @@ import {
 	createBrowserViewHost,
 	isAllowedBrowserURL,
 	normalizeBrowserURL,
+	remoteKeyEvent,
 	sanitizeBrowserTitle,
 	sanitizeBrowserURL,
 	scaleBoundsForZoom,
@@ -7172,8 +7173,9 @@ describe("browser live typing", () => {
 			await host.startLiveStream("sess-1", 7, sink);
 			const answer = debuggerSendCommand.getMockImplementation()!;
 			let hang = true;
+			const hung: Array<() => void> = [];
 			debuggerSendCommand.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
-				if (method === "Runtime.evaluate" && hang) return new Promise(() => undefined);
+				if (method === "Runtime.evaluate" && hang) return new Promise((resolve) => hung.push(() => resolve(undefined)));
 				return answer(method, params);
 			});
 			const input = host.handleRemoteInput("sess-1", { kind: "text", value: "x" });
@@ -7182,11 +7184,36 @@ describe("browser live typing", () => {
 			await vi.advanceTimersByTimeAsync(1_100);
 			expect(settled).toBe(true);
 
-			// The page answers again: the next read is not stuck behind the lost one.
+			// The page answers again, its lost read too: the next read is not stuck behind it.
 			hang = false;
+			for (const settle of hung) settle();
+			await vi.advanceTimersByTimeAsync(0);
 			page.focus = JSON.stringify({ kind: "search", value: "q", field: 1 });
 			await host.handleRemoteInput("sess-1", { kind: "text", value: "y" });
 			expect(sink.state).toHaveBeenLastCalledWith(expect.objectContaining({ focusedEditable: expect.objectContaining({ kind: "search", value: "q" }) }));
+		} finally { vi.useRealTimers(); }
+	});
+
+	// Found in review: each poll gave up after a second but its read stayed
+	// out, so a page hung for minutes collected one per poll.
+	it("adds no focus reads while a lost one is still out", async () => {
+		vi.useFakeTimers();
+		try {
+			const { debuggerSendCommand, host } = setupHost();
+			focusPage(debuggerSendCommand);
+			const sink = liveSink();
+			await host.startLiveStream("sess-1", 7, sink);
+			const answer = debuggerSendCommand.getMockImplementation()!;
+			let reads = 0;
+			debuggerSendCommand.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+				if (method === "Runtime.evaluate") {
+					reads++;
+					return new Promise(() => undefined);
+				}
+				return answer(method, params);
+			});
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(reads).toBe(1);
 		} finally { vi.useRealTimers(); }
 	});
 
@@ -7221,6 +7248,22 @@ describe("browser live typing", () => {
 			const controls = sink.state.mock.calls.map(([state]) => (state as { control: string }).control);
 			expect(controls).toEqual(["agent", "human"]);
 		});
+	});
+
+	// Found in review, then measured in Electron on macOS: through CDP a Mac's
+	// editing shortcuts do nothing without their command (Ctrl+End and Cmd+Down
+	// left the caret where it was), while plain End and Backspace work.
+	it("names the Mac editing command for a shortcut, and only on a Mac", () => {
+		const down = (key: string, code: string, modifiers: string[], platform: NodeJS.Platform) =>
+			remoteKeyEvent({ kind: "key", phase: "down", key, code, modifiers }, modifiers, platform);
+		expect(down("End", "End", ["control"], "darwin")).toMatchObject({ commands: ["moveToEndOfDocument"] });
+		expect(down("ArrowDown", "ArrowDown", ["meta"], "darwin")).toMatchObject({ commands: ["moveToEndOfDocument"] });
+		expect(down("a", "KeyA", ["meta"], "darwin")).toMatchObject({ commands: ["selectAll"] });
+		expect(down("v", "KeyV", ["meta"], "darwin")).toMatchObject({ commands: ["paste"] });
+		expect(down("z", "KeyZ", ["meta", "shift"], "darwin")).toMatchObject({ commands: ["redo"] });
+		expect(down("End", "End", ["control"], "linux")).not.toHaveProperty("commands");
+		expect(down("End", "End", [], "darwin")).not.toHaveProperty("commands");
+		expect(remoteKeyEvent({ kind: "key", phase: "up", key: "a", code: "KeyA", modifiers: ["meta"] }, ["meta"], "darwin")).not.toHaveProperty("commands");
 	});
 
 	it("types keys through CDP so a parked page receives them", async () => {

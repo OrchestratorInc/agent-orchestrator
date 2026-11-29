@@ -3,8 +3,7 @@ import type { BrowserCommand, BrowserControl, FocusedEditable } from "../browser
 import { textEdits } from "./textDiff";
 
 type EditableKind = NonNullable<FocusedEditable>["kind"];
-type PageKey = "Enter" | "Tab" | "Backspace" | "ArrowLeft" | "ArrowRight" | "End" | "ArrowDown";
-type Modifier = "control" | "meta";
+type PageKey = "Enter" | "Tab" | "Backspace" | "ArrowLeft" | "ArrowRight" | "End";
 
 /** The desktop refuses text over 16 KiB, so a paste goes in pieces under it. */
 export const TEXT_CHUNK = 4000;
@@ -145,9 +144,8 @@ export class PageTyping {
 	}
 
 	/**
-	 * End reaches the end of a single line. A multi-line field's end is
-	 * Ctrl+End on Windows and Linux and Cmd+Down on a Mac; the phone can't tell
-	 * which desktop it is, and each is harmless on the other.
+	 * End reaches the end of a single line; Ctrl+End, the end of a multi-line
+	 * field (a Mac desktop sends it as its own editing command).
 	 */
 	private moveCaretToEnd(): void {
 		if (this.caretAtEnd) return;
@@ -155,7 +153,6 @@ export class PageTyping {
 		this.press("End");
 		if (this.focused?.kind === "textarea" || this.focused?.kind === "contenteditable") {
 			this.press("End", ["control"]);
-			this.press("ArrowDown", ["meta"]);
 		}
 	}
 
@@ -177,7 +174,7 @@ export class PageTyping {
 		});
 	}
 
-	private press(key: PageKey, modifiers?: Modifier[]): void {
+	private press(key: PageKey, modifiers?: Array<"control">): void {
 		const extra = modifiers ? { modifiers } : {};
 		this.send({ type: "input", payload: { kind: "key", phase: "down", key, code: key, ...extra } });
 		this.send({ type: "input", payload: { kind: "key", phase: "up", key, code: key, ...extra } });
