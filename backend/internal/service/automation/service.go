@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 const (
@@ -27,11 +28,13 @@ type Store interface {
 	DeleteAutomation(context.Context, domain.AutomationID) (bool, error)
 	ListAutomationRuns(context.Context, domain.AutomationRunFilter) (domain.AutomationRunPage, error)
 	ListLatestAutomationRuns(context.Context, []domain.AutomationID) (map[domain.AutomationID]domain.AutomationRun, error)
+	ListActiveAutomationRuns(context.Context) ([]domain.AutomationRun, error)
 }
 
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
-	Store Store
+	Store     Store
+	Telemetry ports.EventSink
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
@@ -41,10 +44,11 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
-	store   Store
-	spawner SessionSpawner
-	clock   func() time.Time
-	newID   func() string
+	store     Store
+	telemetry ports.EventSink
+	spawner   SessionSpawner
+	clock     func() time.Time
+	newID     func() string
 }
 
 // New constructs the daemon-owned automation service.
@@ -55,7 +59,7 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{store: deps.Store, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -63,8 +67,13 @@ type CreateInput struct {
 	ProjectID   domain.ProjectID
 	DisplayName string
 	Prompt      string
+	TemplateID  string
+	UseCase     string
 	Kind        domain.SessionKind
 	Harness     domain.AgentHarness
+	Model       string
+	Mode        string
+	Effort      string
 	RRule       string
 	Cron        string
 	Timezone    string
@@ -76,8 +85,12 @@ type CreateInput struct {
 type UpdateInput struct {
 	DisplayName *string
 	Prompt      *string
+	UseCase     *string
 	Kind        *domain.SessionKind
 	Harness     *domain.AgentHarness
+	Model       *string
+	Mode        *string
+	Effort      *string
 	RRule       *string
 	Cron        *string
 	Timezone    *string
@@ -89,12 +102,30 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if s.store == nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
 	}
-	project, ok, err := s.store.GetProject(ctx, string(input.ProjectID))
-	if err != nil {
-		return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
+	if input.TemplateID == "" {
+		input.TemplateID = domain.AutomationTemplateCustom
 	}
-	if !ok || !project.ArchivedAt.IsZero() {
-		return domain.Automation{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	if input.UseCase == "" {
+		input.UseCase = domain.AutomationUseCaseUnknown
+	}
+	if !domain.ValidAutomationTemplateID(input.TemplateID) {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TEMPLATE", "Unknown automation template", nil)
+	}
+	if !domain.ValidAutomationUseCase(input.UseCase) {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_USE_CASE", "Unknown automation use case", nil)
+	}
+	if input.ProjectID == "" {
+		if err := validateScratchpad(input.Kind, input.Harness); err != nil {
+			return domain.Automation{}, err
+		}
+	} else {
+		project, ok, err := s.store.GetProject(ctx, string(input.ProjectID))
+		if err != nil {
+			return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
+		}
+		if !ok || !project.ArchivedAt.IsZero() {
+			return domain.Automation{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		}
 	}
 	displayName := strings.TrimSpace(input.DisplayName)
 	if displayName == "" || utf8.RuneCountInString(displayName) > maxDisplayNameRunes {
@@ -126,8 +157,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		ProjectID:   input.ProjectID,
 		DisplayName: displayName,
 		Prompt:      prompt,
+		TemplateID:  input.TemplateID,
+		UseCase:     input.UseCase,
 		Kind:        input.Kind,
 		Harness:     input.Harness,
+		Model:       strings.TrimSpace(input.Model),
+		Mode:        strings.TrimSpace(input.Mode),
+		Effort:      strings.TrimSpace(input.Effort),
 		RRuleText:   schedule.RRuleText,
 		Timezone:    schedule.Timezone,
 		Enabled:     enabled,
@@ -139,17 +175,21 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if err != nil {
 		return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
 	}
+	if s.telemetry != nil {
+		s.telemetry.Emit(context.WithoutCancel(ctx), ports.TelemetryEvent{
+			Name: "ao.automation.created", Source: "automation_service", OccurredAt: now,
+			Level:   ports.TelemetryLevelInfo,
+			Payload: map[string]any{"template_id": created.TemplateID, "use_case": created.UseCase},
+		})
+	}
 	return created, nil
 }
 
-// Get returns one automation definition.
+// Get returns one automation definition with its latest and active runs.
 func (s *Service) Get(ctx context.Context, id domain.AutomationID) (domain.Automation, error) {
-	rec, ok, err := s.store.GetAutomation(ctx, id)
+	rec, err := s.definition(ctx, id)
 	if err != nil {
-		return domain.Automation{}, apierr.Internal("AUTOMATION_READ_FAILED", "Failed to read automation")
-	}
-	if !ok {
-		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
+		return domain.Automation{}, err
 	}
 	latest, err := s.store.ListLatestAutomationRuns(ctx, []domain.AutomationID{id})
 	if err != nil {
@@ -157,6 +197,28 @@ func (s *Service) Get(ctx context.Context, id domain.AutomationID) (domain.Autom
 	}
 	if run, found := latest[id]; found {
 		rec.LatestRun = &run
+	}
+	active, err := s.store.ListActiveAutomationRuns(ctx)
+	if err != nil {
+		return domain.Automation{}, apierr.Internal("AUTOMATION_READ_FAILED", "Failed to read automation")
+	}
+	for _, run := range active {
+		if run.AutomationID == id {
+			rec.ActiveRun = &run
+		}
+	}
+	return rec, nil
+}
+
+// definition returns one automation definition without the run projections Get
+// adds, for callers that only need its settings.
+func (s *Service) definition(ctx context.Context, id domain.AutomationID) (domain.Automation, error) {
+	rec, ok, err := s.store.GetAutomation(ctx, id)
+	if err != nil {
+		return domain.Automation{}, apierr.Internal("AUTOMATION_READ_FAILED", "Failed to read automation")
+	}
+	if !ok {
+		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return rec, nil
 }
@@ -181,10 +243,22 @@ func (s *Service) List(ctx context.Context, filter domain.AutomationFilter) (dom
 	if err != nil {
 		return domain.AutomationPage{}, apierr.Internal("AUTOMATION_LIST_FAILED", "Failed to list automations")
 	}
+	activeRuns, err := s.store.ListActiveAutomationRuns(ctx)
+	if err != nil {
+		return domain.AutomationPage{}, apierr.Internal("AUTOMATION_LIST_FAILED", "Failed to list automations")
+	}
+	active := make(map[domain.AutomationID]domain.AutomationRun, len(activeRuns))
+	for _, run := range activeRuns {
+		active[run.AutomationID] = run
+	}
 	for i := range page.Items {
 		if run, ok := latest[page.Items[i].ID]; ok {
 			latestRun := run
 			page.Items[i].LatestRun = &latestRun
+		}
+		if run, ok := active[page.Items[i].ID]; ok {
+			activeRun := run
+			page.Items[i].ActiveRun = &activeRun
 		}
 	}
 	return page, nil
@@ -196,6 +270,12 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	rec, err := s.Get(ctx, id)
 	if err != nil {
 		return domain.Automation{}, err
+	}
+	if input.UseCase != nil {
+		if !domain.ValidAutomationUseCase(*input.UseCase) {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_USE_CASE", "Unknown automation use case", nil)
+		}
+		rec.UseCase = *input.UseCase
 	}
 	if input.DisplayName != nil {
 		rec.DisplayName = strings.TrimSpace(*input.DisplayName)
@@ -219,7 +299,25 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		if *input.Harness != "" && !input.Harness.IsKnown() {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
 		}
+		if rec.Harness != *input.Harness {
+			// Model capabilities belong to the harness; explicit replacements below survive.
+			rec.Model, rec.Mode, rec.Effort = "", "", ""
+		}
 		rec.Harness = *input.Harness
+	}
+	if rec.ProjectID == "" {
+		if err := validateScratchpad(rec.Kind, rec.Harness); err != nil {
+			return domain.Automation{}, err
+		}
+	}
+	if input.Model != nil {
+		rec.Model = strings.TrimSpace(*input.Model)
+	}
+	if input.Mode != nil {
+		rec.Mode = strings.TrimSpace(*input.Mode)
+	}
+	if input.Effort != nil {
+		rec.Effort = strings.TrimSpace(*input.Effort)
 	}
 	now := s.clock().UTC()
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
@@ -234,10 +332,11 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		if input.Timezone != nil {
 			timezone = *input.Timezone
 		}
+		anchorTimezone := ""
 		if input.RRule == nil && input.Cron == nil {
-			rruleText = rec.RRuleText
+			rruleText, anchorTimezone = rec.RRuleText, rec.Timezone
 		}
-		schedule, scheduleErr := CanonicalizeSchedule(ScheduleInput{RRule: rruleText, Cron: cronText, Timezone: timezone}, now)
+		schedule, scheduleErr := CanonicalizeSchedule(ScheduleInput{RRule: rruleText, Cron: cronText, Timezone: timezone, AnchorTimezone: anchorTimezone}, now)
 		if scheduleErr != nil {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", scheduleErr.Error(), nil)
 		}
@@ -263,6 +362,19 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return s.Get(ctx, id)
+}
+
+// validateScratchpad holds a Scratchpad automation, one with no project, to the
+// rules of the standalone session each of its runs starts: a worker, with its
+// harness named.
+func validateScratchpad(kind domain.SessionKind, harness domain.AgentHarness) error {
+	if kind != domain.KindWorker {
+		return apierr.Invalid("INVALID_AUTOMATION_KIND", "Scratchpad automations must be workers", nil)
+	}
+	if harness == "" {
+		return apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Scratchpad automations need a harness", nil)
+	}
+	return nil
 }
 
 // Delete removes a definition and its run history. Linked sessions survive by

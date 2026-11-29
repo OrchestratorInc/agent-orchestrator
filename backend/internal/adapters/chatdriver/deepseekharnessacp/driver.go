@@ -4,12 +4,14 @@ package deepseekharnessacp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -27,13 +29,37 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:              domain.HarnessDeepSeek,
 		Configure:            configure,
+		NativeHistoryReplay:  nativeHistoryReplay,
 		SessionOptions:       sessionOptions,
+		PromptFailureCode:    promptFailureCode,
+		SessionPreamble:      SessionPreamble,
 		PermissionPolicy:     permissionPolicy,
 		ValidateTurnSettings: validateTurnSettings,
 	}, log)
 }
 
-func configure(_ context.Context, _ acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+// The harness reports a missing key as a generic ACP internal error. Only its
+// explicit route-specific diagnostic is safe to turn into setup guidance.
+func promptFailureCode(err error) domain.ConversationFailureCode {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
+		return ""
+	}
+	detail, _ := requestErr.Data.(string)
+	if detail == "" && strings.HasPrefix(requestErr.Message, "Internal error: ") {
+		detail = strings.TrimPrefix(requestErr.Message, "Internal error: ")
+	}
+	if !strings.HasPrefix(strings.TrimSpace(detail),
+		`turn failed: llm-deepseek: no API key for provider route "deepseek-official";`) {
+		return ""
+	}
+	return domain.ConversationFailureProviderKeyMissing
+}
+
+func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	if err := deepseekharness.ValidateImportedACP(ctx, cfg.Env["DSH_HOME"], cfg.ProviderConversationID, cfg.WorkspacePath); err != nil {
+		return nil, nil, err
+	}
 	return []string{"--profile", acpProfile}, nil, nil
 }
 
@@ -70,6 +96,20 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 		return nil
 	}
 	return options
+}
+
+// SessionPreamble delivers AO's standing instructions as a text block ahead of
+// the first prompt. DeepSeek Harness accepts no system-prompt launch flag and
+// its session/new handler reads only the working directory, so plain text on
+// the first turn is the channel it follows — the same shape as agyacp. An
+// embedded resource is avoided: Antigravity-class agents treated the resource
+// URI as something to look up rather than as instructions in testing.
+func SessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
+	standing := strings.TrimSpace(cfg.SystemPrompt)
+	if standing == "" {
+		return nil
+	}
+	return []acpsdk.ContentBlock{acpdriver.PlainStandingInstructionsBlock(standing)}
 }
 
 // deepseekEffort resolves one AO effort value to a Harness level, passing an

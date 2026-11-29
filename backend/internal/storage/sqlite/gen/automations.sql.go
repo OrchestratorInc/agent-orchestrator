@@ -42,6 +42,58 @@ func (q *Queries) AdvanceAutomationSchedule(ctx context.Context, arg AdvanceAuto
 	return result.RowsAffected()
 }
 
+const automationSessionReadyToComplete = `-- name: AutomationSessionReadyToComplete :one
+SELECT EXISTS (
+    SELECT 1 FROM sessions s
+    WHERE s.id = ?1
+      AND s.is_terminated = 0 AND s.activity_state = 'idle'
+      AND NOT EXISTS (
+          SELECT 1 FROM reports r
+          WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
+            AND r.state IN ('needs_input', 'stuck')
+      )
+      AND NOT EXISTS (SELECT 1 FROM pr WHERE session_id = s.id AND pr_state IN ('open', 'draft'))
+      AND NOT EXISTS (
+          SELECT 1 FROM conversation_turns t
+          JOIN conversations c ON c.id = t.conversation_id
+          WHERE (t.handled_by_session_id = s.id OR c.session_id = s.id OR c.current_session_id = s.id)
+            AND t.state IN ('queued', 'running')
+      )
+      AND (
+          (s.session_mode = 'chat' AND (
+              SELECT t.state FROM conversation_turns t
+              JOIN conversations c ON c.id = t.conversation_id
+              WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
+                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
+                AND t.branch_id = c.active_branch_id
+              ORDER BY t.requested_at DESC, t.rowid DESC LIMIT 1
+          ) = 'completed')
+          OR (s.session_mode = 'tui' AND EXISTS (
+              SELECT 1 FROM reports r
+              WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
+                AND r.state = 'done' AND r.settlement_deadline IS NOT NULL
+                AND r.settlement_deadline <= ?2
+                AND r.created_at >= s.created_at
+                AND (s.latest_user_prompt_at IS NULL OR r.created_at >= s.latest_user_prompt_at)
+          ))
+      )
+)
+`
+
+type AutomationSessionReadyToCompleteParams struct {
+	SessionID domain.SessionID
+	Now       sql.NullTime
+}
+
+// Idle alone is not completion: a successful durable turn (Chat) or a settled
+// done report (TUI) is required, with no outstanding work or open PR.
+func (q *Queries) AutomationSessionReadyToComplete(ctx context.Context, arg AutomationSessionReadyToCompleteParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, automationSessionReadyToComplete, arg.SessionID, arg.Now)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const claimAutomationRun = `-- name: ClaimAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'spawning', attempt_count = attempt_count + 1,
@@ -175,7 +227,7 @@ func (q *Queries) FailAutomationRun(ctx context.Context, arg FailAutomationRunPa
 
 const getAutomation = `-- name: GetAutomation :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case
 FROM automations
 WHERE id = ?
 `
@@ -197,6 +249,11 @@ func (q *Queries) GetAutomation(ctx context.Context, id domain.AutomationID) (Au
 		&i.LastRunAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Model,
+		&i.Mode,
+		&i.Effort,
+		&i.TemplateID,
+		&i.UseCase,
 	)
 	return i, err
 }
@@ -305,13 +362,13 @@ func (q *Queries) GetNextClaimableAutomationRun(ctx context.Context) (Automation
 const insertAutomation = `-- name: InsertAutomation :exec
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertAutomationParams struct {
 	ID          domain.AutomationID
-	ProjectID   domain.ProjectID
+	ProjectID   *domain.ProjectID
 	DisplayName string
 	Prompt      string
 	Kind        domain.SessionKind
@@ -323,6 +380,11 @@ type InsertAutomationParams struct {
 	LastRunAt   sql.NullTime
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	Model       string
+	Mode        string
+	Effort      string
+	TemplateID  string
+	UseCase     string
 }
 
 func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationParams) error {
@@ -340,6 +402,11 @@ func (q *Queries) InsertAutomation(ctx context.Context, arg InsertAutomationPara
 		arg.LastRunAt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Model,
+		arg.Mode,
+		arg.Effort,
+		arg.TemplateID,
+		arg.UseCase,
 	)
 	return err
 }
@@ -499,7 +566,7 @@ func (q *Queries) ListAutomationRuns(ctx context.Context, arg ListAutomationRuns
 
 const listAutomations = `-- name: ListAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case
 FROM automations
 WHERE (?1 = '' OR project_id = ?1)
   AND (?2 < 0 OR enabled = ?2)
@@ -542,6 +609,11 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 			&i.LastRunAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Model,
+			&i.Mode,
+			&i.Effort,
+			&i.TemplateID,
+			&i.UseCase,
 		); err != nil {
 			return nil, err
 		}
@@ -558,9 +630,10 @@ func (q *Queries) ListAutomations(ctx context.Context, arg ListAutomationsParams
 
 const listDueAutomations = `-- name: ListDueAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
-    timezone, enabled, next_run_at, last_run_at, created_at, updated_at
+    timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case
 FROM automations
 WHERE enabled = 1 AND next_run_at <= ?
+  AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
 ORDER BY next_run_at, id
 LIMIT ?
 `
@@ -593,6 +666,11 @@ func (q *Queries) ListDueAutomations(ctx context.Context, arg ListDueAutomations
 			&i.LastRunAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Model,
+			&i.Mode,
+			&i.Effort,
+			&i.TemplateID,
+			&i.UseCase,
 		); err != nil {
 			return nil, err
 		}
@@ -697,6 +775,28 @@ func (q *Queries) MarkAutomationRunRunning(ctx context.Context, arg MarkAutomati
 	return result.RowsAffected()
 }
 
+const recordAutomationRunOutcome = `-- name: RecordAutomationRunOutcome :execrows
+UPDATE automation_runs
+SET error_message = ?, updated_at = ?
+WHERE id = ? AND status = 'running'
+`
+
+type RecordAutomationRunOutcomeParams struct {
+	ErrorMessage sql.NullString
+	UpdatedAt    time.Time
+	ID           domain.AutomationRunID
+}
+
+// Before a running session is closed, record the failure its run takes when
+// that session ends. NULL means the run completes.
+func (q *Queries) RecordAutomationRunOutcome(ctx context.Context, arg RecordAutomationRunOutcomeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordAutomationRunOutcome, arg.ErrorMessage, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const releaseAutomationRun = `-- name: ReleaseAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'pending', claimed_at = NULL, lease_expires_at = NULL,
@@ -718,10 +818,30 @@ func (q *Queries) ReleaseAutomationRun(ctx context.Context, arg ReleaseAutomatio
 	return result.RowsAffected()
 }
 
+const supersedePendingAutomationRuns = `-- name: SupersedePendingAutomationRuns :exec
+UPDATE automation_runs
+SET status = 'failed', finished_at = ?1, updated_at = ?1,
+    claimed_at = NULL, lease_expires_at = NULL,
+    error_message = 'Superseded by a newer scheduled occurrence'
+WHERE status = 'pending' AND scheduled_for <= ?1
+  AND EXISTS (
+      SELECT 1 FROM automation_runs newer
+      WHERE newer.automation_id = automation_runs.automation_id
+        AND newer.scheduled_for > automation_runs.scheduled_for
+        AND newer.scheduled_for <= ?1
+  )
+`
+
+// Preserve stale queued occurrences in history, without replaying obsolete work.
+func (q *Queries) SupersedePendingAutomationRuns(ctx context.Context, now sql.NullTime) error {
+	_, err := q.db.ExecContext(ctx, supersedePendingAutomationRuns, now)
+	return err
+}
+
 const updateAutomation = `-- name: UpdateAutomation :execrows
 UPDATE automations
-SET display_name = ?, prompt = ?, kind = ?, harness = ?, rrule_text = ?,
-    timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?
+SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
+    timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?, use_case = ?
 WHERE id = ?
 `
 
@@ -730,12 +850,16 @@ type UpdateAutomationParams struct {
 	Prompt      string
 	Kind        domain.SessionKind
 	Harness     domain.AgentHarness
+	Model       string
+	Mode        string
+	Effort      string
 	RruleText   string
 	Timezone    string
 	Enabled     bool
 	NextRunAt   time.Time
 	LastRunAt   sql.NullTime
 	UpdatedAt   time.Time
+	UseCase     string
 	ID          domain.AutomationID
 }
 
@@ -745,12 +869,16 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 		arg.Prompt,
 		arg.Kind,
 		arg.Harness,
+		arg.Model,
+		arg.Mode,
+		arg.Effort,
 		arg.RruleText,
 		arg.Timezone,
 		arg.Enabled,
 		arg.NextRunAt,
 		arg.LastRunAt,
 		arg.UpdatedAt,
+		arg.UseCase,
 		arg.ID,
 	)
 	if err != nil {

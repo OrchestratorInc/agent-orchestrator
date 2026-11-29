@@ -6,6 +6,7 @@ vi.mock("./config", () => ({}));
 vi.mock("./hosts", () => ({
 	findHost: vi.fn(),
 	updateHostEndpoints: vi.fn(),
+	endpointRevisionOf: vi.fn(() => 0),
 	adoptHostIdentity: vi.fn(),
 	touchHost: vi.fn(),
 }));
@@ -48,6 +49,15 @@ describe("runtimeConnectDeps", () => {
 		vi.stubGlobal("fetch", fetch);
 		await expect(runtimeConnectDeps({ refreshEndpoints: false }).refreshEndpoints(config)).resolves.toEqual([]);
 		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("rejects an HTTP error with its status and the daemon's error code", async () => {
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({ code: "DEVICE_REVOKED" }) }));
+		await expect(runtimeConnectDeps().refreshEndpoints(config)).rejects.toMatchObject({ status: 401, code: "DEVICE_REVOKED", message: "endpoint refresh returned 401" });
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 502, json: async () => { throw new SyntaxError("not JSON"); } }));
+		const failed = await runtimeConnectDeps().refreshEndpoints(config).catch((error: unknown) => error);
+		expect(failed).toMatchObject({ status: 502 });
+		expect((failed as { code?: string }).code).toBeUndefined();
 	});
 
 	it("refreshes by default", async () => {

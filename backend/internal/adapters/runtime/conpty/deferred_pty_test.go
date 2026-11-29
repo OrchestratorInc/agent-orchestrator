@@ -212,25 +212,84 @@ func TestServeStartsDeferredProcessAtFirstClientGrid(t *testing.T) {
 	}
 }
 
-func TestPtyHostArgsCarryStartOnAttach(t *testing.T) {
+func TestPtyHostArgsCarryHostOptions(t *testing.T) {
 	argv := []string{"/bin/zsh", "-l"}
-	deferred := ptyHostArgs("shellterm-1", "/tmp/ws", argv, true)
-	if want := []string{"pty-host", "--start=attach", "shellterm-1", "/tmp/ws", "/bin/zsh", "-l"}; !slices.Equal(deferred, want) {
-		t.Fatalf("deferred args = %q, want %q", deferred, want)
+	opts := HostOptions{StartOnAttach: true, LazySurface: true}
+	shell := ptyHostArgs("shellterm-1", "/tmp/ws", argv, opts)
+	if want := []string{"pty-host", "--start=attach", "--surface=lazy", "shellterm-1", "/tmp/ws", "/bin/zsh", "-l"}; !slices.Equal(shell, want) {
+		t.Fatalf("shell args = %q, want %q", shell, want)
 	}
-	startOnAttach, rest := splitStartOnAttachArg(deferred[1:])
-	if !startOnAttach || !slices.Equal(rest, deferred[2:]) {
-		t.Fatalf("split deferred = %v, %q", startOnAttach, rest)
+	got, rest := splitHostOptionArgs(shell[1:])
+	if got != opts || !slices.Equal(rest, shell[3:]) {
+		t.Fatalf("split shell = %+v, %q", got, rest)
 	}
 
-	// Agents, command terminals and hosts spawned by older daemons keep the
-	// legacy positional argv and start immediately.
-	immediate := ptyHostArgs("shellterm-1", "/tmp/ws", argv, false)
-	if want := []string{"pty-host", "shellterm-1", "/tmp/ws", "/bin/zsh", "-l"}; !slices.Equal(immediate, want) {
-		t.Fatalf("immediate args = %q, want %q", immediate, want)
+	// Agents and hosts spawned by older daemons keep the legacy positional
+	// argv: they start immediately and keep their rendered surface current.
+	agent := ptyHostArgs("session-1", "/tmp/ws", argv, HostOptions{})
+	if want := []string{"pty-host", "session-1", "/tmp/ws", "/bin/zsh", "-l"}; !slices.Equal(agent, want) {
+		t.Fatalf("agent args = %q, want %q", agent, want)
 	}
-	startOnAttach, rest = splitStartOnAttachArg(immediate[1:])
-	if startOnAttach || !slices.Equal(rest, immediate[1:]) {
-		t.Fatalf("split immediate = %v, %q", startOnAttach, rest)
+	got, rest = splitHostOptionArgs(agent[1:])
+	if got != (HostOptions{}) || !slices.Equal(rest, agent[1:]) {
+		t.Fatalf("split agent = %+v, %q", got, rest)
+	}
+}
+
+func TestPtyHostArgsCarryReplayFileAndOutputLines(t *testing.T) {
+	opts := HostOptions{StartOnAttach: true, ReplayFile: "/tmp/saved output", OutputLines: 5000}
+	args := ptyHostArgs("shellterm-1", "/tmp/ws", []string{"/bin/zsh"}, opts)
+	if want := []string{"pty-host", "--start=attach", "--replay=/tmp/saved output", "--lines=5000", "shellterm-1", "/tmp/ws", "/bin/zsh"}; !slices.Equal(args, want) {
+		t.Fatalf("args = %q, want %q", args, want)
+	}
+	got, rest := splitHostOptionArgs(args[1:])
+	if got != opts || !slices.Equal(rest, args[4:]) {
+		t.Fatalf("split = %+v, %q", got, rest)
+	}
+}
+
+func TestHostStartGrid(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		opts       HostOptions
+		cols, rows uint16
+		deferred   bool
+	}{
+		{name: "explicit grid starts now", opts: HostOptions{StartOnAttach: true, Cols: 146, Rows: 37}, cols: 146, rows: 37},
+		{name: "start-on-attach waits for the viewer", opts: HostOptions{StartOnAttach: true}, deferred: true},
+		{name: "one-sided grid still waits", opts: HostOptions{StartOnAttach: true, Cols: 146}, deferred: true},
+		{name: "default starts now at the default grid", opts: HostOptions{}, cols: initialConPTYColumns, rows: initialConPTYRows},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cols, rows, deferred := hostStartGrid(tc.opts)
+			if cols != tc.cols || rows != tc.rows || deferred != tc.deferred {
+				t.Fatalf("hostStartGrid(%+v) = (%d, %d, %v), want (%d, %d, %v)", tc.opts, cols, rows, deferred, tc.cols, tc.rows, tc.deferred)
+			}
+		})
+	}
+}
+
+func TestPtyHostArgsCarryInitialGrid(t *testing.T) {
+	argv := []string{"/bin/zsh"}
+	opts := HostOptions{StartOnAttach: true, LazySurface: true, Cols: 146, Rows: 37}
+	shell := ptyHostArgs("shellterm-1", "/tmp/ws", argv, opts)
+	if want := []string{"pty-host", "--start=attach", "--surface=lazy", "--size=146x37", "shellterm-1", "/tmp/ws", "/bin/zsh"}; !slices.Equal(shell, want) {
+		t.Fatalf("shell args = %q, want %q", shell, want)
+	}
+	got, rest := splitHostOptionArgs(shell[1:])
+	if got != opts || !slices.Equal(rest, shell[4:]) {
+		t.Fatalf("split shell = %+v, %q", got, rest)
+	}
+
+	// A one-sided grid is no grid: the host keeps start-on-attach.
+	half := ptyHostArgs("shellterm-2", "/tmp/ws", argv, HostOptions{StartOnAttach: true, Cols: 146})
+	if want := []string{"pty-host", "--start=attach", "shellterm-2", "/tmp/ws", "/bin/zsh"}; !slices.Equal(half, want) {
+		t.Fatalf("one-sided grid args = %q, want %q", half, want)
+	}
+
+	// A malformed size is ignored rather than taken as the session id.
+	got, rest = splitHostOptionArgs([]string{"--size=wide", "shellterm-3", "/tmp/ws", "/bin/zsh"})
+	if got != (HostOptions{}) || !slices.Equal(rest, []string{"shellterm-3", "/tmp/ws", "/bin/zsh"}) {
+		t.Fatalf("split malformed size = %+v, %q", got, rest)
 	}
 }

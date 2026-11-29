@@ -20,11 +20,15 @@ func WrapReportDelivery(id, message string) string {
 // Delivery ids are generated internally and deliberately restricted so a
 // malformed prompt cannot manufacture markup or an unbounded correlation key.
 func ReportDeliveryID(message string) (string, bool) {
+	return deliveryID(message, reportDeliveryPrefix)
+}
+
+func deliveryID(message, prefix string) (string, bool) {
 	message = strings.TrimSpace(message)
-	if !strings.HasPrefix(message, reportDeliveryPrefix) {
+	if !strings.HasPrefix(message, prefix) {
 		return "", false
 	}
-	rest := strings.TrimPrefix(message, reportDeliveryPrefix)
+	rest := strings.TrimPrefix(message, prefix)
 	end := strings.Index(rest, `">`)
 	if end <= 0 || end > 128 {
 		return "", false
@@ -44,8 +48,13 @@ const (
 	MaxReportTextCharacters = 1000
 	// ReportBatchFallback is the fixed informational-report fallback deadline.
 	ReportBatchFallback = time.Hour
-	// ReportSettlementWindow is the fixed window opened by a done report.
+	// ReportSettlementWindow is the upper bound a done report waits for other
+	// workers of its project before its batch is delivered.
 	ReportSettlementWindow = 5 * time.Minute
+	// ReportEarlyFlushDebounce delays an early done-batch flush after the
+	// newest done report or worker stop, so completions within seconds of each
+	// other still land in one batch.
+	ReportEarlyFlushDebounce = 15 * time.Second
 )
 
 // ReportState is an optional worker-originated coordination claim.
@@ -104,14 +113,19 @@ const (
 	ReportPending      ReportDeliveryState = "pending"
 	ReportClaimed      ReportDeliveryState = "claimed"
 	ReportAcknowledged ReportDeliveryState = "acknowledged"
+	ReportFailed       ReportDeliveryState = "failed"
+	ReportAbandoned    ReportDeliveryState = "abandoned"
 )
 
 // ReportRecord is the durable report and outbox persistence shape. State and
 // outputs are independent, and neither changes authoritative session state.
 type ReportRecord struct {
-	ID                 string
-	SessionID          SessionID
-	ProjectID          ProjectID
+	ID        string
+	SessionID SessionID
+	ProjectID ProjectID
+	// SessionDisplayName is resolved at delivery time for presentation. It is
+	// intentionally not persisted with the durable report row.
+	SessionDisplayName string
 	State              ReportState
 	Note               string
 	Message            string
@@ -160,6 +174,10 @@ func (r ReportRecord) Validate() error {
 		if r.ClaimToken == "" || r.ClaimedAt.IsZero() || r.AcknowledgedAt.IsZero() {
 			return ErrInvalidReport
 		}
+	case ReportFailed, ReportAbandoned:
+		if r.ClaimToken != "" || !r.ClaimedAt.IsZero() || !r.AcknowledgedAt.IsZero() {
+			return ErrInvalidReport
+		}
 	default:
 		return ErrInvalidReport
 	}
@@ -195,4 +213,34 @@ func ValidateReportContent(state ReportState, note, message string, outputs []Re
 		}
 	}
 	return nil
+}
+
+// WrapSessionDelivery preserves AO session-origin direction as coordination in
+// terminal prompt hooks, without labeling it as a human prompt or worker report.
+func WrapSessionDelivery(id, message string) string {
+	return fmt.Sprintf("<ao-session-delivery id=%q>\n%s\n</ao-session-delivery>", id, message)
+}
+
+// CoordinationDeliveryID recognizes both durable reports and session sends.
+func CoordinationDeliveryID(message string) (string, bool) {
+	if id, ok := ReportDeliveryID(message); ok {
+		return id, true
+	}
+	return deliveryID(message, `<ao-session-delivery id="`)
+}
+
+// IsCoordinationMessage reports a prompt AO wrote itself: a delivery, a handoff
+// request, or a continuation kickoff. A report envelope followed by human text
+// is not coordination. These stay in provider history but aren't
+// the user's latest instruction.
+func IsCoordinationMessage(message string) bool {
+	message = strings.TrimSpace(message)
+	if _, report := ReportDeliveryID(message); report {
+		// A report envelope may share a prompt with a human instruction; only
+		// the bare envelope is coordination.
+		return strings.HasSuffix(message, "</ao-report-delivery>")
+	}
+	_, delivery := CoordinationDeliveryID(message)
+	return delivery || strings.HasPrefix(message, "<ao-handoff-request") ||
+		strings.HasPrefix(message, "AO transferred the previous agent's context in hidden system instructions.")
 }

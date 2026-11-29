@@ -1,164 +1,68 @@
 /**
- * Shared sidebar/inspector resize hit-strip + grip.
+ * Shared sidebar/inspector resize hit-strip.
  *
- * DO NOT regress these design contracts (home-page-ui / shell polish):
- * - Grip is a fixed, hover/active-only pill on the CENTER-PANE border (sidebar:
- *   sidebar-container right edge ≈ center surface left; inspector: panel
- *   `border-l`). Not inset into the panel, not a CSS `::after`, not always-visible.
- * - Height is 80vh, vertically centered — not full inset-y / not titlebar-tall.
- * - useResizable is the ONLY width integrator. This handle only paints the grip
- *   on the live border — never a second drag/clamp state machine.
- * - Callers MUST pass `getBorderElement` (scoped to their panel), not global
- *   document.querySelector, so nested/preview shells cannot pick the wrong node.
- * - Ancestor refs attach after descendant layout effects — getters live in refs and
- *   we re-bind observers once the border node appears (inspector close/reopen).
- * - Drag follow is scoped to *this* handle (not every `is-resizing-x` peer).
+ * - On hover only, a thin line is drawn over the panel edge, brightest in the middle and
+ *   fading out at the top and bottom, stopping 20px inside the panel's top and bottom;
+ *   it fades and grows in quickly and shrinks out the same way; not painted on click/drag, not always-visible.
+ * - The line traces the edge it resizes exactly: on hover the strip measures `edge` (the
+ *   panel whose 1px border is the visible boundary) and centers the line on the border
+ *   nearest to it, so insets, paddings and the hit strip's own offset can never pull the
+ *   line off the edge. It is wider than the hairline so it reads over it, and straddles
+ *   it evenly. Without an edge it falls back to the strip's center.
+ * - useResizable is the ONLY width integrator; this strip just forwards pointer events.
  */
-import { useLayoutEffect, useRef } from "react";
+import { useRef } from "react";
 import { cn } from "@/lib/utils";
 
 type ResizeHandleProps = React.HTMLAttributes<HTMLDivElement> & {
 	side: "left" | "right";
-	/** Panel/surface whose border the grip sits on. */
-	getBorderElement: () => HTMLElement | null;
-	/** Extra nodes to ResizeObserver (gap, container, etc.). */
-	getObserveElements?: () => ReadonlyArray<HTMLElement | null>;
+	/** The panel whose border the hover line traces. */
+	edge?: () => Element | null;
+	/** The panel's visible top and bottom, when they differ from `edge`'s box (a top bar over it). */
+	span?: () => Pick<DOMRect, "top" | "bottom"> | null;
+	/**
+	 * Where the line's center goes, in viewport x, when the boundary is not a
+	 * border, such as the middle of a gap between two panels. Wins over `edge`'s
+	 * border; return null to fall back to it.
+	 */
+	lineCenter?: () => number | null;
 };
 
-function borderCenterX(el: HTMLElement, edge: "left" | "right"): number {
-	const rect = el.getBoundingClientRect();
-	const style = getComputedStyle(el);
-	if (edge === "left") {
-		return rect.left + (Number.parseFloat(style.borderLeftWidth) || 1) / 2;
-	}
-	return rect.right - (Number.parseFloat(style.borderRightWidth) || 1) / 2;
+/** A panel's border is a 1px hairline. */
+export const PANEL_BORDER_PX = 1;
+/** The hover line, wider than the hairline so it shows over it. */
+export const RESIZE_LINE_WIDTH_PX = 2;
+
+/**
+ * Where the line goes inside the strip: centered on the edge's border that is
+ * nearest the strip, its left side if the strip sits nearer that, else its right.
+ */
+export function resizeLineLeft(handle: Pick<DOMRect, "left" | "width">, edge: Pick<DOMRect, "left" | "right">): number {
+	const center = handle.left + handle.width / 2;
+	const nearLeft = Math.abs(edge.left - center) <= Math.abs(edge.right - center);
+	const borderStart = nearLeft ? edge.left : edge.right - PANEL_BORDER_PX;
+	const borderCenter = borderStart + PANEL_BORDER_PX / 2;
+	return borderCenter - RESIZE_LINE_WIDTH_PX / 2 - handle.left;
 }
 
-export function ResizeHandle({
-	className,
-	side,
-	getBorderElement,
-	getObserveElements,
-	onPointerDown,
-	...props
-}: ResizeHandleProps) {
-	const hitRef = useRef<HTMLDivElement>(null);
-	const gripRef = useRef<HTMLSpanElement>(null);
-	const getBorderElementRef = useRef(getBorderElement);
-	const getObserveElementsRef = useRef(getObserveElements);
-	const draggingRef = useRef(false);
-	getBorderElementRef.current = getBorderElement;
-	getObserveElementsRef.current = getObserveElements;
-	// Sidebar handle paints on the panel's right edge; inspector on its left.
-	const borderEdge: "left" | "right" = side === "right" ? "right" : "left";
+/** How far inside the panel's top and bottom the line stops. */
+export const RESIZE_LINE_INSET_PX = 20;
 
-	useLayoutEffect(() => {
-		const hit = hitRef.current;
-		if (!hit) return;
+/**
+ * The line's top and bottom inside the strip: the panel's own height, less the
+ * inset at each end, so it never runs past the panel into the window chrome.
+ */
+export function resizeLineSpan(handle: Pick<DOMRect, "top" | "bottom">, edge: Pick<DOMRect, "top" | "bottom">) {
+	return {
+		top: Math.max(edge.top, handle.top) - handle.top + RESIZE_LINE_INSET_PX,
+		bottom: handle.bottom - Math.min(edge.bottom, handle.bottom) + RESIZE_LINE_INSET_PX,
+	};
+}
 
-		const place = (x: number | null) => {
-			const grip = gripRef.current;
-			if (!grip) return;
-			grip.style.display = x === null ? "none" : "";
-			if (x !== null) grip.style.left = `${x}px`;
-		};
-
-		const sync = () => {
-			const hitRect = hit.getBoundingClientRect();
-			if (hitRect.width < 1 || hitRect.height < 1 || getComputedStyle(hit).display === "none") {
-				place(null);
-				return;
-			}
-			const el = getBorderElementRef.current();
-			place(el ? borderCenterX(el, borderEdge) : null);
-		};
-
-		// ResizeObserver follows the painted border after layout and before paint.
-		// Reading it on every pointermove forced layout after each width write.
-		const endLocalDrag = () => {
-			draggingRef.current = false;
-			sync();
-		};
-		const onBodyClass = () => {
-			if (!document.body.classList.contains("is-resizing-x")) endLocalDrag();
-		};
-
-		const observed = new Set<Element>();
-		const ro = new ResizeObserver(sync);
-		const observe = (el: Element | null | undefined) => {
-			if (!el || observed.has(el)) return;
-			observed.add(el);
-			ro.observe(el);
-		};
-		const refreshObserved = () => {
-			observe(hit);
-			if (hit.parentElement) observe(hit.parentElement);
-			for (const el of getObserveElementsRef.current?.() ?? []) observe(el);
-			observe(getBorderElementRef.current());
-		};
-
-		// During drag ResizeObserver owns sync; the style observer must not
-		// force layout between the width write and the browser layout pass.
-		let borderMoTarget: HTMLElement | null = null;
-		const mo = new MutationObserver(() => {
-			if (draggingRef.current) return;
-			refreshObserved();
-			const border = getBorderElementRef.current();
-			if (border !== borderMoTarget) bindBorderMo();
-			sync();
-		});
-		const bindBorderMo = () => {
-			const border = getBorderElementRef.current();
-			mo.disconnect();
-			borderMoTarget = border;
-			mo.observe(hit, { attributes: true, attributeFilter: ["class", "hidden"] });
-			if (border) {
-				mo.observe(border, {
-					attributes: true,
-					attributeFilter: ["data-state", "hidden", "class", "style"],
-				});
-			}
-		};
-
-		refreshObserved();
-		bindBorderMo();
-		sync();
-
-		// Ancestor refs attach after this descendant layout effect — retry until
-		// the border node exists (inspector mount / close+reopen).
-		let borderPollRaf = 0;
-		let borderPollAttempts = 0;
-		const pollForBorder = () => {
-			borderPollRaf = 0;
-			refreshObserved();
-			bindBorderMo();
-			sync();
-			if (!getBorderElementRef.current() && borderPollAttempts++ < 120) {
-				borderPollRaf = requestAnimationFrame(pollForBorder);
-			}
-		};
-		if (!getBorderElementRef.current()) {
-			borderPollRaf = requestAnimationFrame(pollForBorder);
-		}
-
-		const bodyMo = new MutationObserver(onBodyClass);
-		bodyMo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-		onBodyClass();
-
-		window.addEventListener("resize", sync);
-		return () => {
-			if (borderPollRaf) cancelAnimationFrame(borderPollRaf);
-			ro.disconnect();
-			mo.disconnect();
-			bodyMo.disconnect();
-			endLocalDrag();
-			window.removeEventListener("resize", sync);
-		};
-	}, [borderEdge]);
-
+export function ResizeHandle({ className, side, edge, span: panelSpan, lineCenter, onPointerEnter, ...props }: ResizeHandleProps) {
+	const lineRef = useRef<HTMLSpanElement>(null);
 	return (
 		<div
-			ref={hitRef}
 			data-side={side}
 			data-slot="resize-handle"
 			data-testid="resize-handle"
@@ -168,21 +72,28 @@ export function ResizeHandle({
 				side === "left" && "left-[calc(-1*var(--size-resize-handle-offset))]",
 				className,
 			)}
-			onPointerDown={(event) => {
-				// Mark local drag before useResizable adds `is-resizing-x`.
-				draggingRef.current = true;
-				onPointerDown?.(event);
+			onPointerEnter={(event) => {
+				// Measured as the line appears, so it follows the edge wherever layout put it.
+				const target = edge?.();
+				const line = lineRef.current;
+				if (target && line) {
+					const handle = event.currentTarget.getBoundingClientRect();
+					const panel = target.getBoundingClientRect();
+					const span = resizeLineSpan(handle, panelSpan?.() ?? panel);
+					const center = lineCenter?.();
+					line.style.left = `${center == null ? resizeLineLeft(handle, panel) : center - RESIZE_LINE_WIDTH_PX / 2 - handle.left}px`;
+					line.style.top = `${span.top}px`;
+					line.style.bottom = `${span.bottom}px`;
+				}
+				onPointerEnter?.(event);
 			}}
 			{...props}
 		>
 			<span
-				ref={gripRef}
+				ref={lineRef}
 				aria-hidden="true"
-				data-resize-grip=""
-				// Fixed + 80vh + hover opacity only. Do not restore always-on / inset-y /
-				// ::after grips — those were rejected for this shell polish.
-				className="pointer-events-none fixed z-[6] h-[80vh] w-0.5 rounded-full bg-foreground/20 opacity-0 transition-opacity duration-fast group-hover/resize:opacity-100 group-active/resize:opacity-100 motion-reduce:transition-none"
-				style={{ display: "none", top: "50%", transform: "translate(-50%, -50%)" }}
+				data-resize-line=""
+				className="pointer-events-none absolute inset-y-5 left-[calc(50%-1px)] w-0.5 [--resize-line:color-mix(in_oklab,var(--color-foreground)_28%,transparent)] bg-[linear-gradient(to_bottom,transparent,var(--resize-line),transparent)] origin-center scale-y-90 opacity-0 transition-[opacity,scale] duration-fast ease-out group-hover/resize:scale-y-100 group-hover/resize:opacity-100 motion-reduce:transition-none"
 			/>
 		</div>
 	);
