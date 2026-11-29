@@ -438,8 +438,8 @@ Right after every `gh pr create` (or other PR/MR creation), a worker runs
 `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover` unless the PR
 already shows on its session. Branch attribution runs on a poll and can lag, so
 do not rely on it. `--no-takeover` keeps a mistyped PR reference from taking a
-PR away from another session; if the claim is refused, report it instead of
-retrying without the flag.
+PR away from another active session; if the claim is refused, report it
+instead of retrying without the flag.
 
 Claiming changes ownership metadata only; it does not check out the PR branch.
 For implementation, preserve local edits, fetch the PR, and switch the session's
