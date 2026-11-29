@@ -339,3 +339,24 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "new-session" },
 	});
 });
+
+it("does not alert on older remote rows exposed by read refreshes, but still alerts on new rows", async () => {
+	const shown = vi.spyOn(aoBridge.notifications, "show").mockResolvedValue(undefined);
+	remoteA = Array.from({ length: 100 }, (_, index) => ({ ...hostA, id: `recent-${index}` }));
+	remoteB = [];
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const runtime = () => <QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>;
+	const view = render(runtime());
+	expect(shown).not.toHaveBeenCalled();
+	// Both a streaming API read and the desktop's own read refetch the unread
+	// query. Its next page consists of historical rows the runtime never saw.
+	remoteA = Array.from({ length: 100 }, (_, index) => ({
+		...hostA, id: `older-${index}`, createdAt: "2026-09-29T10:00:00Z",
+	}));
+	view.rerender(runtime());
+	expect(shown).not.toHaveBeenCalled();
+	remoteA = [{ ...hostA, id: "new-arrival", createdAt: "2026-09-30T11:00:00Z" }, ...remoteA];
+	view.rerender(runtime());
+	await waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
+	expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: "remote-notification:host-a:new-arrival" }));
+});

@@ -33,7 +33,9 @@ func (h *Hub) Subscribe(projectID domain.ProjectID) (<-chan domain.NotificationE
 		close(ch)
 		return ch, func() {}
 	}
-	ch := make(chan domain.NotificationEvent, subscriberBuffer)
+	// Reserve one extra slot so read-state invalidations cannot be lost behind
+	// a full normal-event queue. Further reads can coalesce behind that hint.
+	ch := make(chan domain.NotificationEvent, subscriberBuffer+1)
 	h.mu.Lock()
 	id := h.nextID
 	h.nextID++
@@ -54,8 +56,8 @@ func (h *Hub) Publish(_ context.Context, event domain.NotificationEvent) error {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for _, sub := range h.subs {
 		if event.Kind != domain.NotificationCleared && event.Kind != domain.NotificationReadChanged && sub.projectID != "" && sub.projectID != event.Record.ProjectID {
 			continue
@@ -64,6 +66,9 @@ func (h *Hub) Publish(_ context.Context, event domain.NotificationEvent) error {
 			// Clear supersedes every queued event. Making room here guarantees a
 			// slow subscriber observes the reset before any later notification.
 			drainNotificationEvents(sub.ch)
+		}
+		if event.Kind != domain.NotificationReadChanged && len(sub.ch) >= subscriberBuffer {
+			continue
 		}
 		select {
 		case sub.ch <- event:

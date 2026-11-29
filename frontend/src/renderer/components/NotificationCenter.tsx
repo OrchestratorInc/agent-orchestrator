@@ -217,6 +217,7 @@ export function NotificationRuntime() {
 	const routeRef = useRef(params);
 	routeRef.current = params;
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
+	const latestRemoteNotificationAt = useRef(new Map<HostId, number>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());
 	const seenCloudIds = useRef<{ scope: string; ids: Set<string> } | undefined>(undefined);
 	const shownCloudNotifications = useRef(new Map<string, CloudCpNotification>());
@@ -249,12 +250,20 @@ export function NotificationRuntime() {
 			if (!host.data) continue;
 			const currentIds = new Set(host.data.notifications.map((item) => item.id));
 			const previousIds = seenRemoteIds.current.get(host.hostId);
+			const previousLatestAt = latestRemoteNotificationAt.current.get(host.hostId) ?? Number.NEGATIVE_INFINITY;
+			const latestAt = host.data.notifications.reduce(
+				(latest, item) => Math.max(latest, Date.parse(item.createdAt)), previousLatestAt,
+			);
+			latestRemoteNotificationAt.current.set(host.hostId, latestAt);
 			if (!previousIds) {
 				seenRemoteIds.current.set(host.hostId, currentIds);
 				continue; // Reconnecting to a host must not replay its existing inbox.
 			}
 			for (const notification of host.data.notifications) {
 				if (previousIds.has(notification.id)) continue;
+				// Reads move the unread page into older history. Those unknown IDs
+				// are not new arrivals and must not replay OS alerts.
+				if (Date.parse(notification.createdAt) < previousLatestAt) continue;
 				const id = `${REMOTE_NOTIFICATION_PREFIX}${notificationKey(host.hostId, notification.id)}`;
 				shownRemoteNotifications.current.set(id, notification);
 				if (shownRemoteNotifications.current.size > 256) {

@@ -163,6 +163,39 @@ func TestHubClearSupersedesQueuedEventsForEverySubscriber(t *testing.T) {
 	}
 }
 
+func TestHubReadOverflowPreservesCreatesAndInvalidation(t *testing.T) {
+	hub := NewHub()
+	ch, unsubscribe := hub.Subscribe("mer")
+	defer unsubscribe()
+	for range subscriberBuffer {
+		if err := hub.Publish(context.Background(), domain.NotificationEvent{
+			Kind: domain.NotificationCreated, Record: domain.NotificationRecord{ProjectID: "mer"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		t.Fatal(err)
+	}
+	// A second read can coalesce with the first while the queue stays full.
+	if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		t.Fatal(err)
+	}
+	for range subscriberBuffer {
+		if event, ok := <-ch; !ok || event.Kind != domain.NotificationCreated {
+			t.Fatalf("queued create lost: event=%+v open=%v", event, ok)
+		}
+	}
+	select {
+	case event, ok := <-ch:
+		if !ok || event.Kind != domain.NotificationReadChanged {
+			t.Fatalf("missing read invalidation: event=%+v open=%v", event, ok)
+		}
+	default:
+		t.Fatal("read invalidation was dropped")
+	}
+}
+
 // Resolution is how a notification leaves the unresolved list: AO observed the
 // underlying issue going away. There is no user-facing resolve action.
 func TestManagerResolveClosesSessionNotificationsAndPublishes(t *testing.T) {
