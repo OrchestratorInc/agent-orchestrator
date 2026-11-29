@@ -78,7 +78,7 @@ function AndroidMessageMenu({ children, canEdit, onAction, style }: MessageConte
 			{/* The menu's trigger is no accessibility node, so the bubble itself offers Edit and Copy to TalkBack. */}
 			<Pressable
 				accessible
-				accessibilityHint="Long-press for Edit and Copy"
+				accessibilityHint={canEdit ? "Long-press for Edit and Copy" : "Long-press for Copy"}
 				accessibilityActions={items.map((item) => ({ name: item.id, label: item.title }))}
 				onAccessibilityAction={(event) => onAction(event.nativeEvent.actionName as MessageMenuAction)}
 				onPressIn={(event: GestureResponderEvent) => {

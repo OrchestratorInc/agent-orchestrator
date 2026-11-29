@@ -105,6 +105,7 @@ it("reports the chosen action, and takes the menu away once it has closed", () =
 it("offers only Copy when the message cannot be edited", () => {
 	render(false);
 	expect(trigger().props.accessibilityActions).toEqual([{ name: "copy", label: "Copy" }]);
+	expect(trigger().props.accessibilityHint).toBe("Long-press for Copy");
 	act(() => trigger().props.onLongPress());
 	expect(menu().props.actions.map((action: { id: string }) => action.id)).toEqual(["copy"]);
 });
@@ -113,6 +114,7 @@ it("offers Edit and Copy to TalkBack on the bubble itself", () => {
 	const onAction = render(true);
 	expect(trigger().props.accessible).toBe(true);
 	expect(trigger().props.accessibilityActions).toEqual([{ name: "edit", label: "Edit" }, { name: "copy", label: "Copy" }]);
+	expect(trigger().props.accessibilityHint).toBe("Long-press for Edit and Copy");
 	act(() => trigger().props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }));
 	expect(onAction).toHaveBeenCalledExactlyOnceWith("copy");
 });
