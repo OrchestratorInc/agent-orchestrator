@@ -6929,7 +6929,7 @@ export interface components {
             message: string;
             /** Format: date-time */
             at: string;
-            /** @description Redacted detail behind the error: operator detail for an organization's own (bring-your-own) compute, and the failed command's output for project_setup_failed. */
+            /** @description Redacted detail behind the error, shown to the session's organization members (never through a project share): operator detail for an organization's own (bring-your-own) compute, and on any compute the session's own workspace output the worker reports for project_setup_failed (the failed command's output), repository_checkout_failed (git's error, including a stash's, then each of the session's repositories' state: branch, an operation left in progress, lock files, commits not on origin, uncommitted changes), agent_start_failed and conversation_restore_failed. */
             detail?: string;
         };
         CreateSessionInput: {
@@ -7139,6 +7139,19 @@ export interface components {
             githubLogin?: string;
             avatarUrl?: string;
         };
+        /** @description Whether the person AO merges this pull request as may merge it, and where. An older control plane omits it; a client then treats it as unknown and shows merging as before. */
+        PullRequestMergeAccess: {
+            /**
+             * @description That person's permission on the pull request's repository, as GitHub last reported it: write (write, maintain or admin), read (read or triage: they can't merge), or unknown (not read yet, or no GitHub token could read it).
+             * @enum {string}
+             */
+            permission: "write" | "read" | "unknown";
+            /**
+             * @description Where they can merge it: ao (AO can merge it as them, so the client offers Merge), github (only on GitHub: AO can't write to the repository as them, for example its GitHub App isn't installed there), or none (they don't have write access: a maintainer has to merge it).
+             * @enum {string}
+             */
+            via: "ao" | "github" | "none";
+        };
         PullRequestSummary: {
             url: string;
             htmlUrl?: string;
@@ -7159,6 +7172,7 @@ export interface components {
             ci: components["schemas"]["PullRequestCISummary"];
             review: components["schemas"]["PullRequestReviewSummary"];
             mergeability: components["schemas"]["PullRequestMergeabilitySummary"];
+            mergeAccess?: components["schemas"]["PullRequestMergeAccess"];
             /** Format: date-time */
             stateChangedAt?: string;
             /** Format: date-time */
