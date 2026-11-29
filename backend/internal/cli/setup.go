@@ -1901,7 +1901,10 @@ func (c *commandContext) setupStartStep(ctx context.Context, opts setupOptions, 
 		topts.agent = res.Agent.Worker
 	}
 	task := c.createTask(ctx, project, opts.start, topts)
-	if task.Status == taskStatusStarting || task.Status == taskStatusQueued || task.Status == taskStatusRunning {
+	// A result already settled as "submitted, not confirmed" (such as a
+	// brief left unsubmitted in a terminal) carries its own instructions; a
+	// wait would replace them, as in `ao task start --wait`.
+	if !task.waitTimedOut && (task.Status == taskStatusStarting || task.Status == taskStatusQueued || task.Status == taskStatusRunning) {
 		task = c.waitTask(ctx, task, topts.timeout)
 	}
 	if task.SessionIDs == nil {
@@ -1923,6 +1926,11 @@ func (c *commandContext) setupStartStep(ctx context.Context, opts setupOptions, 
 		step.Detail = fmt.Sprintf("task %s was submitted to %s, but the wait ended before it was confirmed; do not start it again", task.TaskID, target)
 		if task.Reason != "" {
 			step.Detail += ": " + task.Reason
+		}
+		// Keep ao task's own recovery (for an unsubmitted brief: submit it in
+		// the terminal), which a wait alone cannot do.
+		if task.Fix != "" {
+			step.Detail += "; " + task.Fix
 		}
 		step.Fix = "ao task wait " + task.TaskID
 		return step

@@ -2097,3 +2097,35 @@ func TestSetupPinsTheWorkerAgentOnTheTask(t *testing.T) {
 		t.Fatalf("delegate body = %s, want the worker agent pinned", d.bodies["POST /api/v1/orchestrators/delegate"])
 	}
 }
+
+// A brief typed into a terminal orchestrator but left unsubmitted comes back
+// from ao task already settled (exit 4) with instructions to submit it. Setup
+// keeps those instructions: a wait would replace them, and waiting does not
+// submit the brief.
+func TestSetupStartUnsubmittedTerminalBriefKeepsTheSubmitInstruction(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	d.set("POST /api/v1/orchestrators", 201, `{"orchestrator":{"id":"calc-orchestrator","projectId":"calc"}}`)
+	d.set("GET /api/v1/sessions/calc-orchestrator", 200, `{"session":{"id":"calc-orchestrator","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle"}}}`)
+	d.set("POST /api/v1/sessions/calc-orchestrator/conversation/messages", 409, `{"error":"conflict","code":"SESSION_MODE_MISMATCH","message":"no chat conversation"}`)
+	d.set("POST /api/v1/sessions/calc-orchestrator/send", 409, `{"error":"conflict","code":"SESSION_DELIVERY_UNCONFIRMED","message":"Message was written to the terminal but the agent did not start a turn"}`)
+	d.set("GET /api/v1/sessions/calc-orchestrator/history", 200, `{"total":0,"offset":0,"turns":[]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--start", "fix the calc bug", "--json")
+	if got := ExitCode(err); got != taskExitStillQueued {
+		t.Fatalf("exit = %d (%v), want 4\n%s", got, err, out)
+	}
+	res := decodeSetup(t, out)
+	if res.Task == nil || !strings.HasPrefix(res.Task.TaskID, "calc-orchestrator:tui-") {
+		t.Fatalf("task = %+v", res.Task)
+	}
+	if !strings.Contains(res.Task.Fix, "submit the brief waiting in its terminal") {
+		t.Fatalf("task fix = %q, want the submit instruction ao task gave", res.Task.Fix)
+	}
+	start := stepNamed(t, res, "start")
+	if start.Status != setupFixed || !strings.Contains(start.Detail, "do not start it again") ||
+		!strings.Contains(start.Detail, "submit the brief waiting in its terminal") || start.Fix != "ao task wait "+res.Task.TaskID {
+		t.Fatalf("start step = %+v", start)
+	}
+}
