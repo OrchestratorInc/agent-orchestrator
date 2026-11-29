@@ -109,6 +109,12 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// subagentJournal reads the subagents the agent records only in its own
+	// store, for journalLaunch; journal is the reading, once a turn launches
+	// one. See subagent_journal.go.
+	subagentJournal *SubagentJournal
+	journalLaunch   LaunchConfig
+	journal         *journalFollower
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
@@ -1247,6 +1253,9 @@ func (c *conversation) finishPrompt(
 	}
 	c.mu.Unlock()
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
+	// The children's last steps and reports belong to this turn: file them
+	// before it settles.
+	c.drainSubagentJournal()
 	c.settleOpenItems(turnID, c.keepToolsOutlivingTurn(interruptRequested, resp, err))
 	interruptedLocally := false
 	if interrupt != nil && interrupt.turnID == turnID {

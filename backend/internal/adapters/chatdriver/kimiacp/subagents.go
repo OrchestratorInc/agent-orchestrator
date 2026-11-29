@@ -1,0 +1,401 @@
+package kimiacp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimi"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+)
+
+// Kimi subagents, filed the way the chat reads Claude's.
+//
+// `kimi acp` (as of 2.8.1) forwards only the main agent's events: a subagent
+// shows over ACP as its Agent tool call, retitled "Launching <type> agent:
+// <description>" with rawInput {prompt, description, subagent_type?,
+// run_in_background?}, and a text result. Kimi writes the rest to its session
+// store, $KIMI_CODE_HOME/sessions/<workdir>/<session>/agents/:
+//
+//   - main/wire.jsonl has the launch (a context.append_loop_event whose event
+//     is a tool.call {turnId, toolCallId, name: "Agent"}), then
+//     subagent.spawned {subagentId, parentToolCallId, parentAgentId,
+//     runInBackground}, and subagent.completed {resultSummary},
+//     subagent.failed {error} or subagent.cancelled;
+//   - <subagentId>/wire.jsonl has the child's own loop events: tool.call
+//     {toolCallId, name, args}, tool.result {toolCallId, result: {output,
+//     isError}} and content.part {stepUuid, part: {type: "text", text}}.
+//
+// ACP names the launch "<turnId>:<toolCallId>". The reader turns each child's
+// work into updates tagged with that launch, and its end into a
+// SubagentHandback carrying its report.
+
+const (
+	agentTool = "Agent"
+	// launchTool is the name the renderer lists as a launch.
+	launchTool   = "Agent"
+	handbackTool = "SubagentHandback"
+	// maxWireLine bounds one journal line; a longer one is skipped.
+	maxWireLine = 8 << 20
+)
+
+// envAugmenter is the Kimi plugin's hook that points Kimi at AO's own home.
+type envAugmenter interface {
+	AugmentRuntimeEnv(map[string]string, string)
+}
+
+func subagentJournal(plugin any) *acpdriver.SubagentJournal {
+	augmenter, _ := plugin.(envAugmenter)
+	return &acpdriver.SubagentJournal{
+		Launch: subagentLaunch,
+		Open: func(cfg acpdriver.LaunchConfig, session string) acpdriver.SubagentJournalReader {
+			return &wireReader{home: kimiHome(augmenter, cfg), session: session}
+		},
+	}
+}
+
+// subagentLaunch tells Kimi's Agent call, by the title it starts with or the
+// one its first update gives it.
+func subagentLaunch(title string, rawInput any) (string, bool) {
+	if title == agentTool {
+		return launchTool, true
+	}
+	input, _ := rawInput.(map[string]any)
+	_, hasPrompt := input["prompt"].(string)
+	if hasPrompt && strings.HasPrefix(title, "Launching ") && strings.Contains(title, " agent") {
+		return launchTool, true
+	}
+	return "", false
+}
+
+// kimiHome is the KIMI_CODE_HOME the conversation's `kimi acp` runs with, as
+// its launch sets it.
+func kimiHome(plugin envAugmenter, cfg acpdriver.LaunchConfig) string {
+	if home := cfg.Env["KIMI_CODE_HOME"]; kimi.IsImportedHome(home, cfg.DataDir) {
+		return home
+	}
+	env := map[string]string{}
+	for key, value := range cfg.Env {
+		env[key] = value
+	}
+	if plugin != nil {
+		plugin.AugmentRuntimeEnv(env, cfg.DataDir)
+	}
+	if home := env["KIMI_CODE_HOME"]; home != "" {
+		return home
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".kimi-code")
+	}
+	return ""
+}
+
+// wireReader reads a session's agent journals. Read is called from one
+// goroutine at a time.
+type wireReader struct {
+	home, session string
+	dir           string
+	main          *wireFile
+	// launches are the main agent's Agent calls, by tool call id, as ACP names
+	// them.
+	launches map[string]string
+	children map[string]*wireChild
+	started  bool
+}
+
+type wireChild struct {
+	launch string
+	file   *wireFile
+	// reports counts the child's ends, naming each report.
+	reports int
+}
+
+// wireFile is one journal read line by line from where the last read ended.
+type wireFile struct {
+	path    string
+	offset  int64
+	partial []byte
+}
+
+func (r *wireReader) Read(context.Context) []acpsdk.SessionUpdate {
+	if r.dir == "" && !r.locate() {
+		return nil
+	}
+	if r.main == nil {
+		r.main = &wireFile{path: filepath.Join(r.dir, "agents", "main", "wire.jsonl")}
+		r.launches, r.children = map[string]string{}, map[string]*wireChild{}
+		// Only the turn running now: start at its prompt.
+		r.main.offset = lastPromptOffset(r.main.path)
+	}
+	var out []acpsdk.SessionUpdate
+	for _, line := range r.main.lines() {
+		out = append(out, r.mainLine(line)...)
+	}
+	for id, child := range r.children {
+		if child.file == nil {
+			continue
+		}
+		for _, line := range child.file.lines() {
+			out = append(out, childLine(id, child.launch, line)...)
+		}
+	}
+	return out
+}
+
+// locate finds the session's folder under any workdir bucket.
+func (r *wireReader) locate() bool {
+	if r.home == "" || r.session == "" || strings.ContainsAny(r.session, `/\`) {
+		return false
+	}
+	matches, _ := filepath.Glob(filepath.Join(r.home, "sessions", "*", r.session))
+	for _, match := range matches {
+		if info, err := os.Stat(filepath.Join(match, "agents")); err == nil && info.IsDir() {
+			r.dir = match
+			return true
+		}
+	}
+	return false
+}
+
+type wireRecord struct {
+	Type            string          `json:"type"`
+	AgentID         string          `json:"agentId"`
+	SubagentID      string          `json:"subagentId"`
+	ParentToolCall  string          `json:"parentToolCallId"`
+	ParentAgentID   string          `json:"parentAgentId"`
+	RunInBackground bool            `json:"runInBackground"`
+	ResultSummary   string          `json:"resultSummary"`
+	Error           string          `json:"error"`
+	Event           json.RawMessage `json:"event"`
+}
+
+type loopEvent struct {
+	Type       string         `json:"type"`
+	TurnID     string         `json:"turnId"`
+	StepUUID   string         `json:"stepUuid"`
+	ToolCallID string         `json:"toolCallId"`
+	Name       string         `json:"name"`
+	Args       map[string]any `json:"args"`
+	Result     struct {
+		Output  any  `json:"output"`
+		IsError bool `json:"isError"`
+	} `json:"result"`
+	Part struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"part"`
+}
+
+// mainLine follows launches and children in the main agent's journal.
+func (r *wireReader) mainLine(line []byte) []acpsdk.SessionUpdate {
+	var record wireRecord
+	if json.Unmarshal(line, &record) != nil {
+		return nil
+	}
+	switch record.Type {
+	case "context.append_loop_event":
+		var event loopEvent
+		if json.Unmarshal(record.Event, &event) == nil && event.Type == "tool.call" && event.Name == agentTool && event.ToolCallID != "" {
+			r.launches[event.ToolCallID] = event.TurnID + ":" + event.ToolCallID
+		}
+	case "subagent.spawned":
+		if record.SubagentID == "" || strings.ContainsAny(record.SubagentID, `/\.`) || record.RunInBackground {
+			// A background child outlives the turn that launched it; its work is
+			// not followed.
+			return nil
+		}
+		launch := ""
+		if parent := r.children[record.ParentAgentID]; parent != nil {
+			// A grandchild files under the launch of the child that started it.
+			launch = parent.launch
+		} else if record.ParentAgentID == "" || record.ParentAgentID == "main" {
+			launch = r.launches[record.ParentToolCall]
+		}
+		if launch == "" {
+			return nil
+		}
+		if child := r.children[record.SubagentID]; child != nil {
+			// Resumed: its next run reports under its new launch.
+			child.launch = launch
+			return nil
+		}
+		path := filepath.Join(r.dir, "agents", record.SubagentID, "wire.jsonl")
+		r.children[record.SubagentID] = &wireChild{launch: launch, file: &wireFile{path: path, offset: lastPromptOffset(path)}}
+	case "subagent.completed", "subagent.failed", "subagent.cancelled":
+		child := r.children[record.SubagentID]
+		if child == nil {
+			return nil
+		}
+		var updates []acpsdk.SessionUpdate
+		// Its last steps come first: the end is written after them.
+		if child.file != nil {
+			for _, line := range child.file.lines() {
+				updates = append(updates, childLine(record.SubagentID, child.launch, line)...)
+			}
+		}
+		child.reports++
+		status, report := acpsdk.ToolCallStatusCompleted, strings.TrimSpace(record.ResultSummary)
+		switch record.Type {
+		case "subagent.failed":
+			status, report = acpsdk.ToolCallStatusFailed, strings.TrimSpace(record.Error)
+		case "subagent.cancelled":
+			status, report = acpsdk.ToolCallStatusFailed, "The subagent was stopped."
+		}
+		return append(updates, handback(record.SubagentID, child.launch, child.reports, status, report))
+	}
+	return nil
+}
+
+// childLine turns one line of a child's journal into updates under launch.
+func childLine(child, launch string, line []byte) []acpsdk.SessionUpdate {
+	var record wireRecord
+	if json.Unmarshal(line, &record) != nil || record.Type != "context.append_loop_event" {
+		return nil
+	}
+	var event loopEvent
+	if json.Unmarshal(record.Event, &event) != nil {
+		return nil
+	}
+	meta := func(toolName string) map[string]any {
+		claude := map[string]any{"parentToolUseId": launch}
+		if toolName != "" {
+			claude["toolName"] = toolName
+		}
+		return map[string]any{"claudeCode": claude}
+	}
+	id := acpsdk.ToolCallId("subagent-tool:" + child + ":" + event.ToolCallID)
+	switch event.Type {
+	case "tool.call":
+		if event.ToolCallID == "" {
+			return nil
+		}
+		title := event.Name
+		if description, _ := event.Args["description"].(string); strings.TrimSpace(description) != "" {
+			title = description
+		}
+		update := acpsdk.StartToolCall(id, title, acpsdk.WithStartKind(toolKind(event.Name)),
+			acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartRawInput(event.Args))
+		update.ToolCall.Meta = meta(event.Name)
+		return []acpsdk.SessionUpdate{update}
+	case "tool.result":
+		if event.ToolCallID == "" {
+			return nil
+		}
+		status := acpsdk.ToolCallStatusCompleted
+		if event.Result.IsError {
+			status = acpsdk.ToolCallStatusFailed
+		}
+		options := []acpsdk.ToolCallUpdateOpt{acpsdk.WithUpdateStatus(status), acpsdk.WithUpdateRawOutput(event.Result.Output)}
+		if text, ok := event.Result.Output.(string); ok && text != "" {
+			options = append(options, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(text))}))
+		}
+		return []acpsdk.SessionUpdate{acpsdk.UpdateToolCall(id, options...)}
+	case "content.part":
+		if event.Part.Type != "text" || event.Part.Text == "" {
+			return nil
+		}
+		update := acpsdk.UpdateAgentMessageText(event.Part.Text)
+		messageID := "subagent-message:" + child + ":" + event.StepUUID
+		update.AgentMessageChunk.MessageId = &messageID
+		update.AgentMessageChunk.Meta = meta("")
+		return []acpsdk.SessionUpdate{update}
+	}
+	return nil
+}
+
+// handback is a child's report on one run, to the launch that started it.
+func handback(child, launch string, run int, status acpsdk.ToolCallStatus, report string) acpsdk.SessionUpdate {
+	input := map[string]any{}
+	if report != "" {
+		input["message"] = report
+	}
+	id := acpsdk.ToolCallId("subagent-handback:" + child + ":" + strconv.Itoa(run))
+	update := acpsdk.StartToolCall(id, handbackTool, acpsdk.WithStartKind(acpsdk.ToolKindOther),
+		acpsdk.WithStartStatus(status), acpsdk.WithStartRawInput(input))
+	update.ToolCall.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": launch, "toolName": handbackTool}}
+	return update
+}
+
+// toolKind matches the kind kimi acp gives the same tool.
+func toolKind(name string) acpsdk.ToolKind {
+	switch name {
+	case "Read", "Glob", "Grep":
+		return acpsdk.ToolKindRead
+	case "Write", "Edit":
+		return acpsdk.ToolKindEdit
+	case "Bash", "Terminal":
+		return acpsdk.ToolKindExecute
+	case "WebFetch", "WebSearch", "FetchURL":
+		return acpsdk.ToolKindFetch
+	case "Think":
+		return acpsdk.ToolKindThink
+	}
+	return acpsdk.ToolKindOther
+}
+
+// lines returns the complete lines added since the last call.
+func (f *wireFile) lines() [][]byte {
+	file, err := os.Open(f.path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = file.Close() }()
+	if info, err := file.Stat(); err != nil || info.Size() < f.offset {
+		// Rewritten from scratch: start over.
+		f.offset, f.partial = 0, nil
+	}
+	if _, err := file.Seek(f.offset, io.SeekStart); err != nil {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 4*maxWireLine))
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	f.offset += int64(len(data))
+	data = append(f.partial, data...)
+	end := bytes.LastIndexByte(data, '\n')
+	if end < 0 {
+		if len(data) > maxWireLine {
+			data = nil
+		}
+		f.partial = data
+		return nil
+	}
+	f.partial = append([]byte(nil), data[end+1:]...)
+	var out [][]byte
+	for _, line := range bytes.Split(data[:end], []byte{'\n'}) {
+		if len(line) > 0 && len(line) <= maxWireLine {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// lastPromptOffset is where the journal's last turn.prompt line starts: the
+// running turn's work begins there. 0 when it has none.
+func lastPromptOffset(path string) int64 {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = file.Close() }()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64<<10), maxWireLine)
+	var offset, last int64
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if bytes.Contains(line, []byte(`"type":"turn.prompt"`)) {
+			last = offset
+		}
+		offset += int64(len(line)) + 1
+	}
+	return last
+}

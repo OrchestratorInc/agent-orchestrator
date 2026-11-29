@@ -865,6 +865,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeJournalLaunch(tool)
 	case update.ToolCallUpdate != nil:
 		tool := c.mergeToolUpdate(update.ToolCallUpdate)
 		if delta := terminalOutput(update.ToolCallUpdate.Meta); delta != "" {
@@ -874,6 +875,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeJournalLaunch(tool)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		plan.SpansTurns = c.plansSpanTurns
@@ -1108,6 +1110,9 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			// even when a provider wraps it in a shell invocation.
 			detailMap["rawCommand"] = rawCommand
 		}
+	}
+	if name := c.launchToolName(tool); name != "" {
+		detailMap["providerToolName"] = name
 	}
 	detail, _ := json.Marshal(detailMap)
 	status := activityStatusFromTool(tool.status)
