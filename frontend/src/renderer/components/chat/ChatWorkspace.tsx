@@ -242,6 +242,7 @@ import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
 import { UsageLimitNotice } from "./UsageLimitNotice";
+import { ArtifactCommentsChip, releaseCarriedArtifactComments, remarkCarriedArtifactComments, settleCarriedArtifactComments, takeFocusedArtifactComments, useFocusedArtifactComments, type CarriedArtifactComments } from "./ArtifactCommentsChip";
 import {
 	activeTurn,
 	activityPlan,
@@ -1088,6 +1089,8 @@ function ChatWorkspaceContent({
 		!entry.rolledBack && entry.state !== "queued" && entry.state !== "cancelled",
 	);
 	const retryableTurns = useMemo(() => retryableFailedTurns(snapshot, retrySourceTurnIds(snapshot)), [snapshot]);
+	// The open artifact's unsent comments, which go along with the next message.
+	const artifactComments = useFocusedArtifactComments(snapshot.sessionId);
 	const chatLogin = useChatLogin({
 		snapshot,
 		retryable: retryableTurns,
@@ -1524,6 +1527,31 @@ function ChatWorkspaceContent({
 	const tourAwaitedIds = useRef(new Set<string>());
 	// Keep the dispatch target with this composer instance while attachment staging
 	// awaits. A newer queue editor must not redirect an older ordinary send.
+	// The open artifact's comments each chat message carries, by its client message id. A retry
+	// or recovery under that id resolves the same comments with the same text, so none reaches
+	// the agent twice, and comments added in between wait for the next message.
+	const carriedByMessage = useRef(new Map<string, { carried: CarriedArtifactComments; typed: string }>());
+	const carryComments = useCallback((sessionId: string | undefined, typed: string, messageId: string | undefined): CarriedArtifactComments | null => {
+		const earlier = messageId ? carriedByMessage.current.get(messageId) : undefined;
+		if (earlier && earlier.typed === typed) {
+			remarkCarriedArtifactComments(earlier.carried);
+			return earlier.carried;
+		}
+		if (!sessionId) return null;
+		const carried = takeFocusedArtifactComments(sessionId, typed);
+		if (carried && messageId) carriedByMessage.current.set(messageId, { carried, typed });
+		return carried;
+	}, []);
+	/**
+	 * What became of the message carrying `carried`: accepted settles them; refused (never
+	 * delivered) puts them back for any message; unknown puts them back but keeps them tied to
+	 * the message, for its retry or recovery to resolve.
+	 */
+	const settleCarried = useCallback((messageId: string | undefined, carried: CarriedArtifactComments, outcome: "accepted" | "refused" | "unknown") => {
+		if (outcome === "accepted") settleCarriedArtifactComments(carried);
+		else releaseCarriedArtifactComments(carried);
+		if (outcome !== "unknown" && messageId) carriedByMessage.current.delete(messageId);
+	}, []);
 	const handleComposerSend = useCallback(
 		async (text: string, attachments?: Parameters<NonNullable<typeof onSend>>[1], clientMessageId?: string, retainedContent?: number[], excerpts?: ChatDraftExcerptReference[], fileReferences?: ChatFileReference[], displayText?: string, mentions?: ComposerMention[]) => {
 			if (queueEdit) {
@@ -1580,12 +1608,23 @@ function ChatWorkspaceContent({
 				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
 			}
 			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
-			// A refused send throws past the count.
-			const sent = await onSend?.(text, attachments, clientMessageId, excerpts, fileReferences, displayText, mentions);
+			// The open artifact's unsent comments go in this message, ahead of the text, so the
+			// agent reads them, and what was typed about them, in one turn.
+			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
+			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
+			let sent: unknown;
+			try {
+				// A refused send throws past the count.
+				sent = await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions);
+			} catch (error) {
+				if (carried) settleCarried(clientMessageId, carried, "unknown");
+				throw error;
+			}
+			if (carried) settleCarried(clientMessageId, carried, "accepted");
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) setComposerSends((count) => count + 1);
 			return sent;
 		},
-		[draftScope, onEditQueuedTurn, onSend, nativeImages, queueEdit, queuedMessages, updateQueueDraft],
+		[carryComments, draftScope, onEditQueuedTurn, onSend, nativeImages, queueEdit, queuedMessages, settleCarried, snapshot.sessionId, updateQueueDraft],
 	);
 	const stableInterrupt = useStableCallback(onInterrupt);
 	const stableSteer = useStableCallback(onSteer);
@@ -1640,6 +1679,7 @@ function ChatWorkspaceContent({
 	const steerEchoTarget = useStableCallback(() =>
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
+	const steerSessionId = useStableCallback(() => snapshot.sessionId);
 	const steer = useCallback(
 		async (
 			text: string,
@@ -1650,7 +1690,10 @@ function ChatWorkspaceContent({
 		) => {
 			const id = clientMessageId ?? crypto.randomUUID();
 			tourAwaitedIds.current.add(id);
-			// A recovery re-asks about a steer sent before; the daemon may already have it.
+			// The open artifact's unsent comments go in the steer itself, ahead of the text; a
+			// recovery re-asks about the steer, and with it the comments it carried.
+			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(steerSessionId(), text, id);
+			const steerText = carried && !recoverOnly ? carried.text : text;
 			const target = recoverOnly ? undefined : steerEchoTarget();
 			if (target) {
 				setSteerEchoes((current) => [
@@ -1660,7 +1703,8 @@ function ChatWorkspaceContent({
 			}
 			const dropEcho = () => setSteerEchoes((current) => current.filter((echo) => echo.clientMessageId !== id));
 			try {
-				const outcome = await stableSteer(text, attachments, id, recoverOnly, mentions);
+				const outcome = await stableSteer(steerText, attachments, id, recoverOnly, mentions);
+				if (carried) settleCarried(id, carried, outcome?.status === "accepted" ? "accepted" : outcome?.status === "not-accepted" ? "refused" : "unknown");
 				// A refused steer stays in the composer, so its echo goes.
 				if (outcome?.status === "not-accepted") dropEcho();
 				else {
@@ -1672,11 +1716,12 @@ function ChatWorkspaceContent({
 				}
 				return outcome;
 			} catch (error) {
+				if (carried) settleCarried(id, carried, "unknown");
 				dropEcho();
 				throw error;
 			}
 		},
-		[latestSequence, stableSteer, steerEchoTarget],
+		[carryComments, latestSequence, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIds = useMemo(
 		() =>
@@ -2193,7 +2238,9 @@ function ChatWorkspaceContent({
 	// then it counts as docked, so nothing glides in when Chat appears.
 	const [settledDocked, setSettledDocked] = useState<boolean | undefined>(shellActive ? undefined : historyUnread);
 	if (settledDocked === undefined && !shellActive) setSettledDocked(historyUnread);
-	const openedDocked = settledDocked !== false;
+	// Older history remains above whatever is loaded (a page of only PR updates,
+	// say): the chat is not new, so it stays docked with its earlier messages to load.
+	const openedDocked = settledDocked !== false || Boolean(hasOlder);
 	const conversationEmpty = !openedDocked && !arrivingWithHistory && snapshot.items.length === 0 && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	// With comments, the composer keeps the messages' column (the Timeline's), whose margin holds their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
@@ -2597,6 +2644,7 @@ function ChatWorkspaceContent({
 									) : <ChatComposer
 										notice={composerNotice}
 										trayBand={chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : undefined}
+										contextChip={artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined}
 										onSelectAnnotation={navigateToAnnotation}
 										focusRef={composerFocusRef}
 										key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${queueEdit ? `${queueEdit.turnId}:${queueEdit.ownerId ?? queueEdit.expectedRevision ?? "legacy"}` : "composer"}`}
@@ -6026,7 +6074,9 @@ export function Timeline({
 		updateScrollbar();
 	}
 
-	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup) {
+	// With older pages to read, the list stays: its "Load earlier messages" and
+	// the fill that reads them live here, even before a row has loaded.
+	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder) {
 		return null;
 	}
 

@@ -35,7 +35,7 @@ import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "../../lib/cloud-script-runs";
-import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SystemEventDetail, TurnSettings } from "../../types/conversation";
@@ -1077,6 +1077,15 @@ function eventContent(payload: EventPayload): ConversationContentSummary[] | und
 }
 
 /**
+ * Whether the items show any of the conversation: a message, or a step of one
+ * of its turns. Session and pull request updates, comments between people and
+ * an edit whose message is not loaded show none of it.
+ */
+export function showsConversation(items: readonly ConversationItem[]): boolean {
+	return items.some((item) => item.kind === "message" || item.turnId !== undefined);
+}
+
+/**
  * The chat of a Cloud session from its events. `partial`: the events are the
  * newest part of the history (older pages load on demand), so the first of
  * them is not the session's first.
@@ -1914,11 +1923,15 @@ export function CloudSessionChatSurface({
 	const loadOlder = useCallback((recent?: boolean) => {
 		if (cloud) void loadOlderCloudChatEvents(queryClient, client, cloud.orgId, session.id, { recent }).catch(() => {});
 	}, [client, cloud, queryClient, session.id]);
-	// The half hour before the first page follows it at once.
+	// The half hour before the first page follows it at once, or once a page
+	// another read has in flight lands: a read under way (the timeline filling
+	// a view no row fills yet) turns this one away, and the half hour must still
+	// be read before the read back starts.
 	const recentPending = Boolean(history?.recentPending && eventsQuery.data);
+	const olderInFlight = Boolean(history?.loadingOlder);
 	useEffect(() => {
-		if (recentPending) loadOlder(true);
-	}, [loadOlder, recentPending]);
+		if (recentPending && !olderInFlight) loadOlder(true);
+	}, [loadOlder, olderInFlight, recentPending]);
 	const onLoadOlder = useCallback(() => loadOlder(), [loadOlder]);
 	// Until the worker lists its models (it starts the agent to ask, after a
 	// sandbox waking from a pause has come back), the picker shows the control
@@ -2307,6 +2320,23 @@ export function CloudSessionChatSurface({
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return { ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } };
 	}, [eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+	// Newest events that show none of the conversation (a paused session's pull
+	// request updates can fill a page and its half hour; comments between people,
+	// or an edit whose message is older, show none either) read further back, a
+	// bounded number of pages per list, until some of it shows or nothing older
+	// remains; "Load earlier messages" reads on from there. Until the read back
+	// ends the history reads as pending, never as a new chat's.
+	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
+	const readingBack = history?.readBack === "running" || (quietPage && !history?.readBack);
+	const readBackReady = quietPage && !history?.readBack && !recentPending && !history?.recentPending && !olderInFlight;
+	const conversationOf = useRef({ session, me });
+	conversationOf.current = { session, me };
+	useEffect(() => {
+		if (!readBackReady || !cloud) return;
+		void readBackToCloudChat(queryClient, client, cloud.orgId, session.id, {
+			holdsConversation: (events) => showsConversation(toSnapshot(conversationOf.current.session, events, conversationOf.current.me, { partial: true }).items),
+		}).catch(() => {});
+	}, [client, cloud, queryClient, readBackReady, session.id]);
 	// Refusals present when this chat opened are history; a new refusal while
 	// it is open explains the limit above the composer.
 	const refusalKey = `${cloud?.orgId ?? ""}:${session.id}`;
@@ -2848,8 +2878,9 @@ export function CloudSessionChatSurface({
 			// A new orchestrator (openedNew) has none, so it opens as the new chat it
 			// is, not docked as one being restored for the moment the read takes. A
 			// worker may start with its task, and a woken session has history: both
-			// wait for the read.
-			historyPending={Boolean(cloud && ready) && eventsQuery.data === undefined && !eventsQuery.isError && !openedNew}
+			// wait for the read. A read that found only session and pull request
+			// updates is still pending while it reads back to a message (readingBack).
+			historyPending={Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew}
 			hasOlder={history?.hasOlder}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
