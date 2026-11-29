@@ -1509,15 +1509,22 @@ func selectTerminalTaskTurn(turns []domain.HandoffTurn, id taskID, since time.Ti
 // shortenedRecordAgrees reports whether a recorder-shortened record keeps the
 // start and end of brief around its marker. The recorder may replace a rune
 // it cut through with "?", so one such character at either cut is allowed.
+// The brief itself may contain the marker text, so every occurrence is tried
+// as the recorder's cut, not only the first.
 func shortenedRecordAgrees(record, brief string) bool {
-	head, tail, ok := strings.Cut(record, recorderTruncationMarker)
-	if !ok {
-		return false
+	for from := 0; ; {
+		i := strings.Index(record[from:], recorderTruncationMarker)
+		if i < 0 {
+			return false
+		}
+		at := from + i
+		head, tail := record[:at], record[at+len(recorderTruncationMarker):]
+		if (strings.HasPrefix(brief, head) || strings.HasPrefix(brief, strings.TrimSuffix(head, "?"))) &&
+			(strings.HasSuffix(brief, tail) || strings.HasSuffix(brief, strings.TrimPrefix(tail, "?"))) {
+			return true
+		}
+		from = at + 1
 	}
-	if !strings.HasPrefix(brief, head) && !strings.HasPrefix(brief, strings.TrimSuffix(head, "?")) {
-		return false
-	}
-	return strings.HasSuffix(brief, tail) || strings.HasSuffix(brief, strings.TrimPrefix(tail, "?"))
 }
 
 // evaluateTerminalHistory judges a terminal task by the session's recorded
