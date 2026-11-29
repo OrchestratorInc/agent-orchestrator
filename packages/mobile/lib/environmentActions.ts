@@ -4,7 +4,7 @@ import { resolveManualAddress } from "./connectionFields";
 import { probeEndpoint } from "./connectRuntime";
 import { forgetPairedHost, forgetServer } from "./disconnect";
 import { MachineSaveError, type EnvironmentMachineDraft } from "./environmentEditor";
-import { activeHostMetadata, loadHosts, renameHost, saveHost, updateHostAppearance, type Host } from "./hosts";
+import { activeHostMetadata, currentHost, loadHosts, renameHost, saveHost, updateHostAppearance, type Host } from "./hosts";
 import { machineAppearance } from "./machineAppearance";
 import { AccountManagedHostError, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
@@ -21,10 +21,13 @@ import { IncompatibleHostVersionError } from "./race";
  * than as a connection failure that would hide the saved route.
  */
 export async function saveEnvironmentMachine(
-	host: Host,
+	opened: Host,
 	draft: EnvironmentMachineDraft,
 	platform: string,
 ): Promise<{ routeChanged: boolean; appearanceError?: MachineSaveError }> {
+	// Opened before it adopted an id: saving under the empty one would rename
+	// nothing and store a second machine.
+	const host = await currentHost(opened);
 	const before = host.endpoints[draft.endpointIndex];
 	const appearanceChanged = machineAppearance(host).symbol !== draft.appearance.symbol;
 	let after: Host["endpoints"][number] | undefined;
@@ -87,15 +90,17 @@ export type ForgottenMachine = {
  * which account sync may have moved since, so the default is read from
  * storage; the machine asked for is forgotten either way.
  */
-export async function forgetEnvironmentMachine(host: Host, knownDefaultId: string | null): Promise<ForgottenMachine> {
+export async function forgetEnvironmentMachine(opened: Host, knownDefaultId: string | null): Promise<ForgottenMachine> {
 	let selectedId = knownDefaultId;
-	let failed = false;
+	let host = opened;
 	try {
+		// Opened before it adopted an id: removing the empty one forgets nothing.
+		host = await currentHost(opened);
 		selectedId = (await activeHostMetadata())?.id ?? null;
 		if (selectedId === host.id) await forgetServer(host);
 		else await forgetPairedHost(host);
 	} catch {
-		failed = true;
+		// A step can fail after the machine was removed: the list below decides.
 	}
 	let remaining: Host[];
 	try {
@@ -103,7 +108,8 @@ export async function forgetEnvironmentMachine(host: Host, knownDefaultId: strin
 	} catch {
 		throw new ForgetMachineError("The saved machines couldn't be read. Try again.");
 	}
-	if (failed && remaining.some((candidate) => candidate.id === host.id)) {
+	// Still saved is never "forgotten", whether or not a step reported failing.
+	if (remaining.some((candidate) => candidate.id === host.id)) {
 		throw new ForgetMachineError("This machine's saved connection couldn't be removed. Try again.");
 	}
 	const wasDefault = selectedId === host.id;

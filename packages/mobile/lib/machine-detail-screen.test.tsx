@@ -19,6 +19,8 @@ const fixtures = vi.hoisted(() => ({
 	alert: vi.fn(),
 	push: vi.fn(),
 	back: vi.fn(),
+	setParams: vi.fn(),
+	followHostId: vi.fn((id: string, _stored: readonly { id: string }[]) => id),
 	setSheetOptions: vi.fn(),
 	setPageOptions: vi.fn(),
 	focused: { current: true },
@@ -40,7 +42,7 @@ vi.mock("./headerPill", async () => {
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	const router = { push: fixtures.push, back: fixtures.back, canGoBack: () => true, replace: vi.fn() };
+	const router = { push: fixtures.push, back: fixtures.back, canGoBack: () => true, replace: vi.fn(), setParams: fixtures.setParams };
 	const navigation = { setOptions: fixtures.setPageOptions, getParent: () => ({ setOptions: fixtures.setSheetOptions }), isFocused: () => fixtures.focused.current };
 	return {
 		Stack: {
@@ -76,7 +78,7 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: fixtures.copy }));
 vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./api", () => ({ ApiError: class ApiError extends Error {}, pingServer: fixtures.ping }));
 vi.mock("./environmentActions", () => ({ forgetEnvironmentMachine: fixtures.forget }));
-vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, loadHosts: fixtures.loadHosts }));
+vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, followHostId: fixtures.followHostId, loadHosts: fixtures.loadHosts }));
 vi.mock("./store", () => ({
 	useApp: () => ({
 		hostStates: fixtures.hostStates,
@@ -120,10 +122,12 @@ let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
+	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setParams, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
 	fixtures.routeId = "a";
+	fixtures.followHostId.mockReset();
+	fixtures.followHostId.mockImplementation((id: string) => id);
 	fixtures.platform.Version = 34;
 	fixtures.loadHosts.mockResolvedValue([a, b]);
 	fixtures.activeHost.mockResolvedValue(b);
@@ -308,6 +312,33 @@ describe("a machine's page on iOS", () => {
 		expect(renderer!.root.findByType("StackScreen" as never).props.options).toEqual({ title: "Studio Mac" });
 		act(() => renderer!.root.findByType("StackToolbarButton" as never).props.onPress());
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/edit", params: { id: "unidentified" } });
+	});
+
+	// It connects while its page is open and adopts an id (adoptHostIdentity).
+	// Holding the empty one, Forget removed nothing yet said it had, Edit found
+	// no machine, and the status went missing. The page follows it instead.
+	it("follows a machine with no id to the id it adopts while the page is open", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, id: "" }, b]);
+		fixtures.activeHost.mockResolvedValue({ ...a, id: "" });
+		fixtures.hostStates = [{ hostId: "", connection: "connecting", loading: true, config: null }];
+		await open();
+		expect(byTestID("environment-forget-")).toBeTruthy();
+
+		fixtures.loadHosts.mockResolvedValue([a, b]);
+		fixtures.activeHost.mockResolvedValue(a);
+		fixtures.followHostId.mockImplementation((id: string) => id === "" ? "a" : id);
+		fixtures.hostStates = [{ hostId: "a", connection: "open", loading: false, config: onTailscale }];
+		await act(async () => renderer!.update(<MachineDetailScreen />));
+
+		expect(fixtures.setParams).toHaveBeenCalledWith({ id: "a" });
+		act(() => renderer!.root.findByType("StackToolbarButton" as never).props.onPress());
+		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/edit", params: { id: "a" } });
+		fixtures.forget.mockResolvedValue({ remaining: [b], nextDefault: b, wasDefault: true, notice: "Studio Mac forgotten. Dev is now the default." });
+		act(() => byTestID("environment-forget-a").props.onPress());
+		const buttons = fixtures.alert.mock.calls.at(-1)![2];
+		await act(async () => buttons.find((button: { text: string }) => button.text === "Forget").onPress());
+		expect(fixtures.forget).toHaveBeenCalledWith(a, "a");
 	});
 
 	it("says so when the machine is no longer paired", async () => {

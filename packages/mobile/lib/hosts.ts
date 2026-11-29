@@ -330,6 +330,31 @@ export async function migrateLegacyConfig(): Promise<void> {
 	});
 }
 
+/** The id the machine with no id adopted while the app ran, if it did. */
+let adoptedFromNoId: string | null = null;
+
+/**
+ * The id a machine held as `id` has now, among the `stored` machines.
+ *
+ * A page or action can hold a machine that had no id when it was read; the
+ * machine adopts one on its first connect (adoptHostIdentity). Acting on the
+ * empty id after that forgets or renames nothing, so the empty id follows the
+ * adopted one, unless a machine with no id is stored again (Connect manually
+ * saves one when its identity probe fails): the empty id names that one now.
+ */
+export function followHostId(id: string, stored: readonly { id: string }[]): string {
+	if (id !== "" || adoptedFromNoId === null || stored.some((host) => host.id === "")) return id;
+	return adoptedFromNoId;
+}
+
+/** The machine as saved now, for one read before it adopted an id. */
+export async function currentHost(host: Host): Promise<Host> {
+	if (host.id !== "") return host;
+	const stored = await loadHosts();
+	const id = followHostId(host.id, stored);
+	return id === host.id ? host : stored.find((candidate) => candidate.id === id) ?? host;
+}
+
 /**
  * Gives a migrated machine the identity it just reported.
  *
@@ -355,6 +380,7 @@ export async function adoptHostIdentity(oldId: string, hostId: string): Promise<
 		return stored.map((h) => (h.id === "" ? { ...h, id: hostId } : h));
 	});
 	if (!adopted) return;
+	adoptedFromNoId = hostId;
 	if (token) {
 		await SecureStore.setItemAsync(tokenKey(hostId), token);
 		await SecureStore.deleteItemAsync(tokenKey(""));

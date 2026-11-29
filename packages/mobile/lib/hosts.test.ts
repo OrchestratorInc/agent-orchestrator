@@ -360,6 +360,33 @@ describe("adopting an identity", () => {
 		expect(got[0].token).toBe("legacy-pw");
 	});
 
+	// A page opened on the machine while it had no id still holds the empty one
+	// after it connects; acting on it would forget or rename nothing.
+	it("follows a machine from no id to the one it adopted", async () => {
+		const { saveHost, adoptHostIdentity, loadHosts, followHostId } = await mod();
+		await saveHost({
+			id: "", name: "192.168.1.42", platform: "",
+			endpoints: [lan("192.168.1.42")], token: "legacy-pw", lastConnected: 1,
+		});
+		expect(followHostId("", await loadHosts())).toBe("");
+
+		await adoptHostIdentity("", "h_learned");
+
+		expect(followHostId("", await loadHosts())).toBe("h_learned");
+		expect(followHostId("h_other", await loadHosts())).toBe("h_other");
+	});
+
+	// Connect manually saves another id-less machine when its probe fails: that
+	// one is the empty id now, not the machine that adopted one before.
+	it("stops following once another machine has no id", async () => {
+		const { saveHost, adoptHostIdentity, loadHosts, followHostId } = await mod();
+		await saveHost({ id: "", name: "old", platform: "", endpoints: [lan("192.168.1.42")], token: "pw", lastConnected: 1 });
+		await adoptHostIdentity("", "h_learned");
+		await saveHost({ id: "", name: "new", platform: "", endpoints: [lan("192.168.1.50")], token: "pw2", lastConnected: 2 });
+
+		expect(followHostId("", await loadHosts())).toBe("");
+	});
+
 	it("leaves an already-identified machine alone", async () => {
 		const { saveHost, adoptHostIdentity, loadHosts } = await mod();
 		await saveHost({

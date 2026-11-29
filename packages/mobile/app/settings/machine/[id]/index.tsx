@@ -6,7 +6,7 @@ import { forgetEnvironmentMachine } from "../../../../lib/environmentActions";
 import { postEnvironmentNotice } from "../../../../lib/environmentNotice";
 import { environmentStatus, FORGET_MACHINE_MESSAGE } from "../../../../lib/environmentView";
 import { haptics } from "../../../../lib/haptics";
-import { activeHost, loadHosts, type Host } from "../../../../lib/hosts";
+import { activeHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineDetail } from "../../../../lib/MachineDetail";
 import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
@@ -38,16 +38,26 @@ export default function MachineDetailScreen() {
 	const [switching, setSwitching] = useState(false);
 	const [forgetting, setForgetting] = useState(false);
 
-	// Read again on every return, so a save from the editor shows at once.
+	// The machines as the app knows them, keyed by id only, so a fleet poll
+	// doesn't read storage again but a machine adopting an id does.
+	const machineIds = hostStates.map((item) => item.hostId).join("\n");
+
+	// Read again on every return, so a save from the editor shows at once, and
+	// whenever the machines change. A machine with no id adopts one on its first
+	// connect, maybe while this page is open: the page follows it to that id, or
+	// Forget and Edit would act on an id no machine has any more.
 	const reload = useCallback(async () => {
 		try {
 			const [saved, selected] = await Promise.all([loadHosts(), activeHost()]);
-			setHost(saved.find((candidate) => candidate.id === id) ?? null);
+			const current = id === null ? null : followHostId(id, saved);
+			if (current !== null && current !== id) router.setParams({ id: machineRouteId(current) });
+			setHost(saved.find((candidate) => candidate.id === current) ?? null);
 			setDefaultHostId(selected?.id ?? null);
 		} catch {
 			setHost((current) => current ?? null);
 		}
-	}, [id]);
+	// eslint-disable-next-line react-hooks/exhaustive-deps -- machineIds is the trigger to read again
+	}, [id, machineIds, router]);
 	useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
 	// A forget can't be called back, so the page stays until it lands: no swipe
@@ -59,9 +69,11 @@ export default function MachineDetailScreen() {
 		return () => { for (const screen of held) screen?.setOptions({ gestureEnabled: true }); };
 	}, [forgetting, navigation]);
 
+	// The machine's id as last read: the route's may name it before it adopted one.
+	const hostId = host?.id;
 	const edit = useCallback(() => {
-		if (id !== null) router.push({ pathname: "/settings/machine/[id]/edit", params: { id: machineRouteId(id) } });
-	}, [id, router]);
+		if (hostId !== undefined) router.push({ pathname: "/settings/machine/[id]/edit", params: { id: machineRouteId(hostId) } });
+	}, [hostId, router]);
 
 	// Titled for the machine. Memoized on the name, so a fleet poll that
 	// re-renders the page doesn't set the header's options again.

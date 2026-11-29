@@ -11,6 +11,7 @@ const savedAsTyped = vi.hoisted(() => async (host: Host, config: { host: string;
 const fixtures = vi.hoisted(() => ({
 	activeHostMetadata: vi.fn<() => Promise<{ id: string } | null>>(async () => null),
 	loadHosts: vi.fn<() => Promise<Host[]>>(async () => []),
+	currentHost: vi.fn(async (host: Host) => host),
 	forgetServer: vi.fn(async () => {}),
 	forgetPairedHost: vi.fn(async () => {}),
 	persist: vi.fn(savedAsTyped),
@@ -29,6 +30,7 @@ vi.mock("./disconnect", () => ({ forgetServer: fixtures.forgetServer, forgetPair
 vi.mock("./hosts", () => ({
 	activeHostMetadata: fixtures.activeHostMetadata,
 	loadHosts: fixtures.loadHosts,
+	currentHost: fixtures.currentHost,
 	renameHost: vi.fn(),
 	saveHost: vi.fn(),
 	updateHostAppearance: fixtures.updateHostAppearance,
@@ -50,6 +52,7 @@ const b: Host = { ...a, id: "b", name: "B", token: "b-token", lastConnected: 1 }
 beforeEach(() => {
 	for (const mock of Object.values(fixtures)) mock.mockReset();
 	fixtures.persist.mockImplementation(savedAsTyped);
+	fixtures.currentHost.mockImplementation(async (host: Host) => host);
 });
 
 describe("forgetting a machine", () => {
@@ -85,6 +88,24 @@ describe("forgetting a machine", () => {
 		expect(result).toMatchObject({ wasDefault: false, notice: "A forgotten." });
 	});
 
+	// A machine with no id adopts one on its first connect, while its page may
+	// still hold the empty id: removing "" would forget nothing.
+	it("forgets the machine under the id it adopted after the page opened", async () => {
+		fixtures.currentHost.mockResolvedValue(a);
+		fixtures.activeHostMetadata.mockResolvedValue({ id: "a" });
+		fixtures.loadHosts.mockResolvedValue([b]);
+		const result = await forgetEnvironmentMachine({ ...a, id: "" }, null);
+		expect(fixtures.forgetServer).toHaveBeenCalledWith(a);
+		expect(result).toMatchObject({ wasDefault: true, notice: "A forgotten. B is now the default." });
+	});
+
+	// Nothing threw, but the machine is still saved: never say it was forgotten.
+	it("says so when the machine is still saved although nothing failed", async () => {
+		fixtures.activeHostMetadata.mockResolvedValue({ id: "b" });
+		fixtures.loadHosts.mockResolvedValue([a, b]);
+		await expect(forgetEnvironmentMachine(a, "b")).rejects.toEqual(new ForgetMachineError("This machine's saved connection couldn't be removed. Try again."));
+	});
+
 	it("reports a connection it couldn't remove, or saved machines it couldn't read", async () => {
 		fixtures.activeHostMetadata.mockResolvedValue({ id: "a" });
 		fixtures.forgetServer.mockRejectedValue(new Error("storage failed"));
@@ -101,6 +122,15 @@ describe("saving a machine", () => {
 		appearance: { symbol },
 		endpointIndex: 0,
 		config: { host: "10.0.0.2", httpPort: "3011", muxPort: "14801", secure: false, password: "a-token", hostId: "a", ...patch },
+	});
+
+	// The editor opened while the machine had no id; it adopted one since.
+	// Saving under the empty id would rename nothing and save a second machine.
+	it("saves to the machine under the id it adopted after the editor opened", async () => {
+		fixtures.currentHost.mockResolvedValue(a);
+		await saveEnvironmentMachine({ ...a, id: "" }, draft({}, "cloud"), "ios");
+		expect(fixtures.persist).toHaveBeenCalledWith(a, expect.anything(), "A", 0, expect.anything());
+		expect(fixtures.updateHostAppearance).toHaveBeenCalledWith("a", { symbol: "cloud" });
 	});
 
 	it("stores a new icon and says whether the route changed", async () => {
