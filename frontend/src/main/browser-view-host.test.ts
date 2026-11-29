@@ -451,17 +451,18 @@ describe("browser recording", () => {
 		const directory = mkdtempSync(path.join(tmpdir(), "ao-host-recording-"));
 		const store = new BrowserRecordingStore(directory);
 		const encoded: string[] = [];
+		const abort = vi.fn(async () => undefined);
 		const createEncoder = vi.fn(async (file: string) => ({
 			frame: (jpeg: Buffer) => encoded.push(jpeg.toString("base64")),
 			finish: async () => writeFileSync(file, "webm-bytes"),
-			abort: async () => undefined,
+			abort,
 		}));
 		const harness = setupHost(undefined, { recording: { store, createEncoder }, ...hostOptions });
 		const sendFrame = (data = jpegFrame()) =>
 			harness.debuggerListeners.get("message")?.({} as never, "Page.screencastFrame" as never, { sessionId: 1, data } as never);
 		const record = (action: string, args: Record<string, unknown> = {}) =>
 			harness.host.execute("sess-1", action, args) as Promise<Record<string, unknown>>;
-		return { ...harness, createEncoder, directory, encoded, record, sendFrame };
+		return { ...harness, abort, createEncoder, directory, encoded, record, sendFrame, store };
 	}
 
 	it("records the page's frames and reads the finished video back", async () => {
@@ -632,8 +633,18 @@ describe("browser recording", () => {
 		expect(closeSessionWindow).not.toHaveBeenCalled();
 	});
 
-	it("records off screen when no window opens in time", async () => {
-		const { invoke, record, sendFrame, view } = setupRecordingHost({ requestSessionWindow: vi.fn(), recordingWindowTimeoutMs: 5 });
+	it("refuses to record when its window does not open", async () => {
+		const { abort, debuggerSendCommand, invoke, record } = setupRecordingHost({ requestSessionWindow: vi.fn(), recordingWindowTimeoutMs: 5 });
+		await invoke("browser:ensure", "sess-1");
+		await expect(record("record-start")).rejects.toMatchObject({ code: "BROWSER_RECORDING_NO_WINDOW" });
+		// The encoder and its file go; nothing captures or lays the page out.
+		expect(abort).toHaveBeenCalledTimes(1);
+		expect(debuggerSendCommand).not.toHaveBeenCalledWith("Page.startScreencast", expect.anything());
+		expect(await record("record-status")).toEqual({ recording: false });
+	});
+
+	it("records off screen on a host that cannot open windows", async () => {
+		const { invoke, record, sendFrame, view } = setupRecordingHost();
 		await invoke("browser:ensure", "sess-1");
 		expect(await record("record-start")).toMatchObject({ window: "none" });
 		expect(view.setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1280, height: 800 });
@@ -641,13 +652,28 @@ describe("browser recording", () => {
 		expect(await record("record-stop")).toMatchObject({ frames: 1 });
 	});
 
+	it("tries the recordings folder again after it failed to set up", async () => {
+		const { invoke, record, store } = setupRecordingHost();
+		await invoke("browser:ensure", "sess-1");
+		vi.spyOn(store, "prepare").mockRejectedValueOnce(new Error("disk full"));
+		await expect(record("record-start")).rejects.toThrow("disk full");
+		await expect(record("record-start")).resolves.toMatchObject({ recording: true });
+	});
+
 	it("refuses a size bigger than a window on the screen can show, naming the largest", async () => {
-		const requestSessionWindow = vi.fn();
-		const { debuggerSendCommand, invoke, record } = setupRecordingHost({
+		let attach: (() => void) | undefined;
+		const requestSessionWindow = vi.fn(() => attach?.());
+		const { debuggerSendCommand, host, invoke, record } = setupRecordingHost({
 			requestSessionWindow,
 			sessionWindowMaxSize: () => ({ width: 1462, height: 836 }),
 		});
-		await invoke("browser:ensure", "sess-1");
+		const { viewId } = await invoke("browser:ensure", "sess-1");
+		attach = () =>
+			host.attachWindow(viewId, {
+				contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+				getContentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+				isDestroyed: () => false,
+			});
 		await expect(record("record-start", { size: "laptop" })).rejects.toMatchObject({
 			code: "BROWSER_RECORDING_TOO_LARGE",
 			message: expect.stringContaining("up to 1462x836"),
@@ -660,6 +686,7 @@ describe("browser recording", () => {
 	});
 
 	it("takes no screenshots of a still page recording in its window, and plain ones off screen", async () => {
+		// Off screen is only a host that cannot open windows: the second host below.
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
 		try {
 			const sessionWindow = {
@@ -698,14 +725,53 @@ describe("browser recording", () => {
 
 			// Off screen nobody paints the page: a still page is captured, without
 			// laying it out beyond the view that is already its size.
-			attach = undefined;
-			expect(await settle(record("record-start", { size: "800x600" }))).toMatchObject({ window: "none" });
+			const offScreen = setupRecordingHost();
+			await offScreen.invoke("browser:ensure", "sess-1");
+			const offScreenShots = () => offScreen.debuggerSendCommand.mock.calls.filter(([method]) => method === "Page.captureScreenshot");
+			expect(await settle(offScreen.record("record-start", { size: "800x600" }))).toMatchObject({ window: "none" });
 			await vi.advanceTimersByTimeAsync(6000);
-			expect(screenshots().length).toBeGreaterThan(0);
-			expect(screenshots().at(-1)?.[1]).toMatchObject({ captureBeyondViewport: false });
+			expect(offScreenShots().length).toBeGreaterThan(0);
+			expect(offScreenShots().at(-1)?.[1]).toMatchObject({ captureBeyondViewport: false });
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("leaves out the frames of a page holding a secret Orchestrator filled", async () => {
+		let held = false;
+		const holdsFilledSecret = vi.fn((_sessionId: string, _documentKey: string) => held);
+		// Only the recording's check matters here; anything else the host asks is a no-op.
+		const credentialFiller = new Proxy({ holdsFilledSecret } as Record<string, unknown>, {
+			get: (target, key) => target[key as string] ?? (() => undefined),
+		});
+		const { encoded, invoke, record, sendFrame } = setupRecordingHost({ credentialFiller: credentialFiller as never });
+		await invoke("browser:ensure", "sess-1");
+		// The capture passes on only frames that changed: give each its own byte.
+		let frameNumber = 0;
+		const nextFrame = () => {
+			const data = Buffer.from(jpegFrame(), "base64");
+			data[20] = ++frameNumber;
+			sendFrame(data.toString("base64"));
+		};
+		await record("record-start", { fps: 30 });
+		nextFrame();
+		await vi.waitFor(() => expect(encoded).toHaveLength(1));
+
+		held = true;
+		const checks = holdsFilledSecret.mock.calls.length;
+		nextFrame();
+		nextFrame();
+		// Frames reach the recording asynchronously.
+		await vi.waitFor(() => expect(holdsFilledSecret.mock.calls.length).toBe(checks + 2));
+		expect(encoded).toHaveLength(1);
+		expect(await record("record-status")).toMatchObject({ frames: 1, pausedForSecret: true });
+		expect(holdsFilledSecret).toHaveBeenCalledWith("sess-1", expect.stringMatching(/:\d+$/));
+
+		// The secret is gone (submitted, or the code expired): frames go in again.
+		held = false;
+		nextFrame();
+		await vi.waitFor(() => expect(holdsFilledSecret.mock.calls.length).toBe(checks + 3));
+		expect(await record("record-stop")).toMatchObject({ frames: 2, pausedForSecret: true });
 	});
 
 	it("undoes a recording whose capture fails to start", async () => {

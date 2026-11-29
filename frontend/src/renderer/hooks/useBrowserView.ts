@@ -241,6 +241,26 @@ function scrollCanMoveSlot(target: EventTarget | null, slot: Element | null): bo
 
 // Sized recordings by view, kept across hook remounts and session switches.
 const recordingViewports = new Map<string, { width: number; height: number; mobile: boolean }>();
+const recordingViewportListeners = new Set<() => void>();
+let recordingStateSource: unknown;
+
+// One listener for the app, never removed, keeps the map current: a recording
+// that stops while no Browser view is mounted must not leave its notice behind.
+function subscribeRecordingViewports(listener: () => void): () => void {
+	const browser = window.ao?.browser;
+	if (browser?.onRecordingState && recordingStateSource !== browser) {
+		recordingStateSource = browser;
+		browser.onRecordingState((state) => {
+			if (state.recording && state.viewport) recordingViewports.set(state.viewId, state.viewport);
+			else recordingViewports.delete(state.viewId);
+			for (const notify of recordingViewportListeners) notify();
+		});
+	}
+	recordingViewportListeners.add(listener);
+	return () => {
+		recordingViewportListeners.delete(listener);
+	};
+}
 
 function claimLayoutRevision(): number {
 	nextLayoutRevision += 1;
@@ -1436,15 +1456,7 @@ export function useBrowserView({
 	const modelAgentBrowserActive = stateBelongsToSession && agentBrowserActive;
 	const modelAgentBrowserActivity = stateBelongsToSession ? agentBrowserActivity : null;
 	const [recordingViewportsVersion, setRecordingViewportsVersion] = useState(0);
-	useEffect(
-		() =>
-			window.ao?.browser.onRecordingState((state) => {
-				if (state.recording && state.viewport) recordingViewports.set(state.viewId, state.viewport);
-				else recordingViewports.delete(state.viewId);
-				setRecordingViewportsVersion((version) => version + 1);
-			}),
-		[],
-	);
+	useEffect(() => subscribeRecordingViewports(() => setRecordingViewportsVersion((version) => version + 1)), []);
 	const modelRecordingViewport = useMemo(
 		() => (stateBelongsToSession && modelViewId ? recordingViewports.get(modelViewId) ?? null : null),
 		// The version marks changes to the module-level map.

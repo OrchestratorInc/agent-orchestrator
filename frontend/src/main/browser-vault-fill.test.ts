@@ -284,6 +284,21 @@ describe("credential filler", () => {
     await expect(filler.screenshotBlocked("s1", "tab1:3", t.cdp)).resolves.toBeUndefined();
   });
 
+  it("says a document holds a filled code, shown or not, until it expires", async () => {
+    let now = 1_000_000;
+    const frames: FakeFrame[] = [{ id: "top", url: `${ORIGIN}/2fa`, focused: { tag: "INPUT", type: "text" } }];
+    const filler = createCredentialFiller({ store, now: () => now });
+    const t = { ...target(frames), documentKey: () => "tab1:3" };
+    expect(filler.holdsFilledSecret("s1", "tab1:3")).toBe(false);
+    await filler.fillSecret(t, { itemId, field: "totp" });
+    // Held whether or not the code is visible: a recording cannot wait to check.
+    expect(filler.holdsFilledSecret("s1", "tab1:3")).toBe(true);
+    expect(filler.holdsFilledSecret("s1", "tab1:4")).toBe(false);
+    expect(filler.holdsFilledSecret("other", "tab1:3")).toBe(false);
+    now += 91_000;
+    expect(filler.holdsFilledSecret("s1", "tab1:3")).toBe(false);
+  });
+
   it("allows screenshots while a filled password stays masked, and blocks them once it is revealed", async () => {
     let now = 1_000_000;
     const frames: FakeFrame[] = [{ id: "top", url: `${ORIGIN}/login`, focused: { tag: "INPUT", type: "password" } }];

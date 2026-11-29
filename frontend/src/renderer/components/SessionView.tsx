@@ -3571,7 +3571,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// under it learn to pause from the main-view flag. File panes keep their
 	// own `active`, which also moves focus, so closing the Browser leaves focus
 	// where it was.
-	return <MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>{view}</MainViewVisibleContext.Provider>;
+	// Covered only while the maximized Browser actually renders: not once the
+	// session's page is in its own window.
+	return (
+		<MainViewVisibleContext.Provider value={mainViewVisible && !(browserPopOutMounted && session && !browserInWindow)}>
+			{view}
+		</MainViewVisibleContext.Provider>
+	);
 }
 
 /** The key a terminal target's tab has in the strips and the split layout. */

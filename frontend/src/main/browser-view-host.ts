@@ -4801,7 +4801,12 @@ export function createBrowserViewHost(
 			entry.view.webContents.debugger!,
 			(frame) => {
 				if (session.live !== live || live.screencast !== cast || live.tabId !== entry.tabId) return;
-				live.recording?.frame(frame);
+				if (live.recording) {
+					// A recording must not hold what an agent screenshot may not
+					// show: while the page holds a filled secret, its frames stay out.
+					if (options.credentialFiller?.holdsFilledSecret?.(session.sessionId, vaultDocumentKey(entry))) live.recording.leaveOutFrame();
+					else live.recording.frame(frame);
+				}
 				if (!live.sink) return;
 				live.sink.frame(frame);
 				emitLiveState(session);
@@ -4928,7 +4933,11 @@ export function createBrowserViewHost(
 			);
 		}
 		if (!session.tabs.size) await openTab(session, undefined, true);
-		recordingDirectoryReady ??= recordingOptions.store.prepare();
+		recordingDirectoryReady ??= recordingOptions.store.prepare().catch((error: unknown) => {
+			// A failed setup (a permission, a full disk) is tried again next time.
+			recordingDirectoryReady = undefined;
+			throw error;
+		});
 		await recordingDirectoryReady;
 		const id = recordingOptions.store.newId();
 		const file = recordingOptions.store.fileFor(id);
@@ -4936,13 +4945,22 @@ export function createBrowserViewHost(
 		const encoder = await recordingOptions.createEncoder(file, (bytes) => {
 			if (bytes > MAX_RECORDING_BYTES && recording) void finishRecording(session, recording, "max-size").catch(() => undefined);
 		});
+		// The page is recorded where the person can watch it: its own window.
+		// The recording (and its time limit) starts once that window is ready.
+		const windowMode = await prepareRecordingWindow(session, viewport);
+		// It must show there: no window, no recording. Only a host that cannot
+		// open windows at all (no requestSessionWindow) records off screen.
+		if (windowMode === "none" && options.requestSessionWindow) {
+			await encoder.abort().catch(() => undefined);
+			throw browserError(
+				"BROWSER_RECORDING_NO_WINDOW",
+				"The recording's window did not open, so nothing was recorded; try record start again",
+			);
+		}
 		// A finished recording nobody read gives way to the new one.
 		const previous = finishedRecordings.get(session.sessionId);
 		finishedRecordings.delete(session.sessionId);
 		void previous?.then((result) => recordingOptions.store.remove(result.id)).catch(() => undefined);
-		// The page is recorded where the person can watch it: its own window.
-		// The recording (and its time limit) starts once that window is ready.
-		const windowMode = await prepareRecordingWindow(session, viewport);
 		const started = new BrowserRecording(encoder, {
 			id,
 			file,

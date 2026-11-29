@@ -523,6 +523,18 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
     },
 
     /**
+     * Whether this document holds a secret Orchestrator filled: a password, or
+     * a 2FA code still within its on-screen time. A recording leaves out every
+     * frame of it, since a check for a visible secret could miss one shown
+     * only briefly.
+     */
+    holdsFilledSecret(sessionId: string, documentKey: string): boolean {
+      const filled = filledDocuments.get(sessionId)?.get(documentKey);
+      if (!filled) return false;
+      return filled.hasPassword || (filled.codeUntil !== undefined && now() < filled.codeUntil);
+    },
+
+    /**
      * Why an agent key press must not reach this document, if it must not:
      * focus is in a field holding a filled secret, where Backspace or Delete
      * would turn it into a value the redactor no longer recognises.

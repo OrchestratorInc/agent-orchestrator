@@ -33,6 +33,8 @@ type browserRecordFileResult struct {
 	Width      int    `json:"width"`
 	Height     int    `json:"height"`
 	StopReason string `json:"stopReason,omitempty"`
+	// Frames were left out while the page held a secret Orchestrator filled.
+	PausedForSecret bool `json:"pausedForSecret,omitempty"`
 }
 
 func newBrowserRecordCommand(ctx *commandContext, jsonOutput *bool) *cobra.Command {
@@ -167,6 +169,9 @@ func newBrowserRecordCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comma
 			case "session-closed":
 				note = "; it stopped when the browser session closed"
 			}
+			if saved.PausedForSecret {
+				note += "; it paused while the page held a password or 2FA code Orchestrator filled"
+			}
 			_, err = fmt.Fprintf(
 				cmd.OutOrStdout(),
 				"Saved %s (%.1f s, %dx%d, %s)%s\n",
@@ -207,14 +212,16 @@ func (c *commandContext) saveBrowserRecording(ctx context.Context, result map[st
 		return browserRecordFileResult{}, err
 	}
 	reason, _ := result["stopReason"].(string)
+	paused, _ := result["pausedForSecret"].(bool)
 	return browserRecordFileResult{
-		Path:       abs,
-		Size:       written,
-		DurationMs: numberInt(result["durationMs"]),
-		Frames:     numberInt(result["frames"]),
-		Width:      numberInt(result["width"]),
-		Height:     numberInt(result["height"]),
-		StopReason: reason,
+		Path:            abs,
+		Size:            written,
+		DurationMs:      numberInt(result["durationMs"]),
+		Frames:          numberInt(result["frames"]),
+		Width:           numberInt(result["width"]),
+		Height:          numberInt(result["height"]),
+		StopReason:      reason,
+		PausedForSecret: paused,
 	}, nil
 }
 
