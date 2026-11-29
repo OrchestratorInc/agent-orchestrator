@@ -407,6 +407,19 @@ export function frameOffset(element: Element): { x: number; y: number; src: stri
 	};
 }
 
+/**
+ * Whether a trusted click at (x, y), given in this document's viewport
+ * coordinates, would reach the iframe element rather than something stacked
+ * over it. Run in each enclosing parent document of a framed click target.
+ */
+export function frameCoverage(element: Element, x: number, y: number): { coveredBy?: string } {
+	if (element.tagName !== "IFRAME" && element.tagName !== "FRAME") {
+		throw new BridgeError("INVALID_ARGUMENT", "The element is not a frame");
+	}
+	const hit = hitTarget(element.ownerDocument.defaultView!, element, x, y);
+	return hit.kind === "covered" ? { coveredBy: describeElement(hit.by) } : {};
+}
+
 /** Synthetic key press (T0) on the focused element. */
 export function pressSynthetic(document: Document, chord: string): void {
 	const parts = chord.split("+").map((part) => part.trim()).filter(Boolean);

@@ -63,6 +63,9 @@ describe("TrustedInput debugger availability", () => {
 			code: "BROWSER_DEBUGGER_UNAVAILABLE",
 			message: expect.stringContaining("URL restriction (Cannot access a chrome-extension:// URL of different extension)"),
 		});
+		await expect(input.click(1, { x: 10, y: 20 }, {})).rejects.toMatchObject({
+			message: expect.stringContaining("disabling it may help"),
+		});
 	});
 
 	it("keeps pointing at DevTools when another debugger is attached", async () => {

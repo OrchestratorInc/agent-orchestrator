@@ -917,6 +917,7 @@ describe("Executor", () => {
 		fake.frameResponder = (frameId, message) => {
 			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
 			if (message.op === "frameOffset" && frameId === 1 && message.ref === "eInner") return { x: 20, y: 30, src: "https://shop.test/inner", name: "Inner" };
+			if (message.op === "frameCoverage") return {};
 			if (message.op === "geometry" && frameId === 2) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
 			if (message.op === "ping" && frameId === 0) return { visibility: "visible" };
 			return undefined;
@@ -934,6 +935,37 @@ describe("Executor", () => {
 			message.op === "geometry" && frameId === 0 ? { x: 10, y: 15, width: 4, height: 4, inViewport: true } : message.op === "ping" ? { visibility: "visible" } : undefined;
 		await run("click", { ref: "eButton" });
 		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 10, y: 15 });
+	});
+
+	it("rejects a framed trusted click when a parent document element covers the iframe", async () => {
+		const { fake, run, approve } = setup();
+		await approve();
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+		];
+		let parentCover: string | undefined = '<div#cookie-banner> "Accept cookies"';
+		const seen: Array<{ x: unknown; y: unknown }> = [];
+		fake.frameResponder = (frameId, message) => {
+			if (message.op === "frameOffset" && frameId === 0) return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "frameCoverage" && frameId === 0) {
+				seen.push({ x: message.x, y: message.y });
+				return parentCover ? { coveredBy: parentCover } : {};
+			}
+			if (message.op === "geometry" && frameId === 1) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping" && frameId === 0) return { visibility: "visible" };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+		await expect(run("click", { ref: "eButton" })).rejects.toMatchObject({ code: "ELEMENT_COVERED", message: expect.stringContaining("cookie-banner") });
+		expect(seen).toEqual([{ x: 110, y: 215 }]);
+		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")).toBeUndefined();
+
+		// An unobscured iframe still dispatches at the translated point.
+		parentCover = undefined;
+		await run("click", { ref: "eButton" });
+		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 110, y: 215 });
 	});
 
 	it("never returns another session's tab when sessions capture the same window at once", async () => {

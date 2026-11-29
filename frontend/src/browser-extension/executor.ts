@@ -684,6 +684,12 @@ export class Executor {
 			const offset = (await this.content(page, ctx, { op: "frameOffset", ref: link.ref }, link.parentFrameId)) as { x: number; y: number };
 			x += offset.x;
 			y += offset.y;
+			// (x, y) is now in the parent document's coordinates: an overlay there
+			// can cover the iframe even though the frame's own hit test passed.
+			const cover = (await this.content(page, ctx, { op: "frameCoverage", ref: link.ref, x, y }, link.parentFrameId)) as { coveredBy?: string } | undefined;
+			if (cover?.coveredBy) {
+				throw new BridgeError("ELEMENT_COVERED", `Element ${ref} is covered by ${cover.coveredBy} over its frame, so a click would not reach it`);
+			}
 		}
 		return { x, y };
 	}
