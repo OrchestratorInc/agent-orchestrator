@@ -2006,7 +2006,8 @@ describe("CloudSessionChatSurface", () => {
 		expect(props().session).toMatchObject({
 			provisionState: "failed",
 			provisionSteps: [{ id: "worktree", status: "done" }, { id: "setup", status: "running" }, { id: "agent", status: "pending" }],
-			provisionError: "Setup step 1 failed: exit status 1. Output: could not reach registry",
+			provisionError: "Setup step 1 failed: exit status 1.",
+			provisionErrorDetail: "could not reach registry",
 		});
 		// No agent runs until a retry prepares the workspace, so the composer waits as local's does.
 		expect(props().snapshot.controller.state).toBe("stopped");
@@ -3686,6 +3687,22 @@ describe("cloudStartupChecklist", () => {
 	it("shows no checklist while a new Freestyle session's worker connects: its composer shimmers instead", () => {
 		const starting = { ...session, mode: "chat" as const, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "running", observedState: "bootstrapping" } };
 		expect(cloudStartupChecklist(starting, [], undefined, false)).toBeUndefined();
+	});
+
+	it("keeps a failed checkout's detail apart from its message, so git's output shows as printed", () => {
+		const detail = "fatal: Unable to create '/workspace/repository/.git/index.lock': File exists.\n\nRepository state:\n/workspace/repository: on main";
+		const failed = cloudStartupChecklist(session, [], {
+			phase: "failed", code: "repository_checkout_failed", at: "2026-11-28T10:00:00Z",
+			message: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it.", detail,
+		}, false);
+		expect(failed).toMatchObject({
+			provisionState: "failed",
+			provisionError: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it.",
+			provisionErrorDetail: detail,
+		});
+		expect(failed?.provisionSteps?.find((step) => step.id === "worktree")?.status).toBe("running");
+		const withoutDetail = cloudStartupChecklist(session, [], { phase: "failed", code: "agent_start_failed", at: "2026-11-28T10:00:00Z", message: "AO couldn't start the coding agent." }, false);
+		expect(withoutDetail).not.toHaveProperty("provisionErrorDetail");
 	});
 });
 
