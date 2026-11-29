@@ -80,16 +80,18 @@ pass "without a working lsof, nothing the daemon may use is pruned"
 ao stop >/dev/null
 # A service file that names a release keeps it, as `ao service install` on Linux records one.
 mkdir -p "$HOME/.config/systemd/user"
-printf 'ExecStart=%s/resources/daemon/ao serve --foreground\n' "$second" > "$HOME/.config/systemd/user/dev-agent-orchestrator-serve.service"
+# The release current names now: on Linux the steps above already pruned $second.
+named="$(readlink "$HOME/.ao/host/current")"
+printf 'ExecStart=%s/resources/daemon/ao serve --foreground\n' "$named" > "$HOME/.config/systemd/user/dev-agent-orchestrator-serve.service"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "third install"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "fourth install"
-[[ -d "$second" ]] || fail "pruned a release a service file names"
+[[ -d "$named" ]] || fail "pruned a release a service file names"
 [[ ! -d "$first" ]] || fail "the oldest release was not pruned"
 rm "$HOME/.config/systemd/user/dev-agent-orchestrator-serve.service"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "fifth install"
 count="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 [[ "$count" == 2 ]] || fail "expected 2 releases after pruning, found $count"
-[[ ! -d "$second" ]] || fail "kept a release nothing uses"
+[[ ! -d "$named" ]] || fail "kept a release nothing uses"
 pass "old releases pruned; running and service-named ones kept"
 
 # 4. A wrong checksum is refused and changes nothing.
