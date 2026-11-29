@@ -127,20 +127,12 @@ describe.each([
 		expect(title).toBe("AO can't merge on upstream/repo (its GitHub App isn't installed there, or the session's owner hasn't connected GitHub), so merge this PR on GitHub.");
 	});
 
-	it("says a ready PR only a maintainer can merge is ready for a maintainer, not ready to merge", () => {
+	// The status wording itself is prCardPresentation's (pr-display tests);
+	// the card must not call this PR ready to merge anywhere.
+	it("never calls a ready PR only a maintainer can merge ready to merge", () => {
 		renderCard({ ...ready, mergeAccess: { permission: "read", via: "none" } });
-		expect(screen.queryByText("Ready to merge")).toBeNull();
-		expect(screen.getByText("Ready for a maintainer")).toBeTruthy();
+		expect(document.body.textContent).not.toContain("Ready to merge");
 		expect(screen.getByTestId("pr-merge-maintainer").textContent).toBe("Waiting for a maintainer to merge");
-	});
-
-	it("keeps Ready to merge when the person can merge, in AO or on GitHub", () => {
-		const { unmount } = renderCard({ ...ready, mergeAccess: { permission: "write", via: "ao" } });
-		expect(screen.getByText("Ready to merge")).toBeTruthy();
-		unmount();
-		renderCard({ ...ready, mergeAccess: { permission: "write", via: "github" } });
-		expect(screen.getByText("Ready to merge")).toBeTruthy();
-		expect(screen.queryByText("Ready for a maintainer")).toBeNull();
 	});
 
 	it("sends an unknown permission to GitHub when AO can't merge there", () => {
