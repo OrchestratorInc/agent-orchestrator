@@ -2560,6 +2560,26 @@ describe("ProjectSettingsForm", () => {
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
+
+	it.each(["agent", "model"] as const)("saves a future orchestrator %s default while its terminal session keeps running", async (field) => {
+		mockProject(projectForSync());
+		const workspaces = runningWorkspace();
+		workspaces[0].sessions[0].mode = "tui";
+		renderSettings("proj-1", workspaces, "agents");
+		const picker = await screen.findByRole("button", { name: "Orchestrator agent" });
+		if (field === "agent") await chooseOption(picker, "Goose");
+		else await chooseCustomModel("Orchestrator model", "future-model");
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const config = putMock.mock.calls[0][1].body.config;
+		expect(config.orchestrator.agent).toBe(field === "agent" ? "goose" : "claude-code");
+		if (field === "model") expect(config.orchestrator.agentConfig.model).toBe("future-model");
+		expect(config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
+		expect(applySelectionMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
+		expect(navigateMock).not.toHaveBeenCalled();
+	});
+
 	it("waits for the existing orchestrator handoff before saving project settings", async () => {
 		mockProject(projectForSync());
 		let finish!: (model: string) => void;

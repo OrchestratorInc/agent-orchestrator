@@ -255,7 +255,8 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
 			throw new Error("Unable to read the running orchestrator. Refresh Project Settings before changing its agent or model.");
 		}
-		if (activeOrchestrator && selectionChanged) {
+		// Terminal sessions keep running; their new defaults apply on a future start.
+		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
 			const model = await applyOrchestratorSelection(activeOrchestrator, { agent: values.orchestratorAgent, model: values.orchestratorModel }, hostId);
 			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
 		}
