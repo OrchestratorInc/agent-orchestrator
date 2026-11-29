@@ -61,7 +61,10 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 		options = append(options, acpdriver.SessionOption{ID: "model", Value: model})
 	}
 	if effort := strings.TrimSpace(settings.Effort); effort != "" {
-		options = append(options, acpdriver.SessionOption{ID: "thought_level", Value: effort})
+		// OMP ACP advertises its thinking level as the "effort" session config
+		// option, not "thought_level". Sending "thought_level" triggers
+		// "Unknown ACP config option: thought_level".
+		options = append(options, acpdriver.SessionOption{ID: "effort", Value: effort})
 	}
 	if len(options) == 0 {
 		return nil
