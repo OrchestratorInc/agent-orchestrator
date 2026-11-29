@@ -275,11 +275,11 @@ By default the project's orchestrator receives the task, plans it, and starts wo
 
 | Command | Purpose |
 | --- | --- |
-| `ao task start "<brief>"` | Start the task. Flags: `--project <id>`, `--worker`, `--agent <id>` and `--base <branch>` (only with `--worker`), `--wait`, `--timeout <duration>` (default `120s`), `--json`. |
+| `ao task start "<brief>"` | Start the task. Flags: `--project <id>`, `--worker`, `--agent <id>` and `--base <branch>` (only with `--worker`), `--wait`, `--until started\|done` (with `--wait`; default `started`), `--timeout <duration>` (default `120s`, or `30m` with `--until done`), `--json`. |
 | `ao task status <task-id>` | Report the task's status once. Supports `--json`. |
-| `ao task wait <task-id>` | Wait until the task has started, failed, or needs you. Supports `--timeout` and `--json`. |
+| `ao task wait <task-id>` | Wait until the task has started, failed, or needs you; with `--until done`, until it is done, failed, or needs you. Supports `--until`, `--timeout` and `--json`. |
 
-`start --wait` behaves like `start` followed by `wait`. A status read that fails for a passing reason, such as the daemon being briefly unreachable, doesn't end a wait; it keeps polling within `--timeout`. A task has started once its turn has finished, or has stayed running for a few seconds before `--timeout` ends. `wait` confirms that the task started, not that it finished, so an approval the agent asks for later is not seen by that call. Once it has started, poll `ao task status` every so often until it reports `done`, `failed` or `needs_input`; another `ao task wait` would return again as soon as the task is running. For a terminal (TUI) task this works when its agent records turns (Claude Code does); otherwise check the session with `ao session get <id>`. If a terminal agent's turn records no reply and it has been back at its prompt for about 20 seconds, the task reads `needs_input`: the turn most likely ended on an error, such as a usage limit, that shows only in that session. Until then it reads `starting`, so a wait does not report it as started. It keeps reading `needs_input` after the session records later work, since that work is not proof the task was done. Before starting, Orchestrator checks that each agent involved is signed in, and stops if one definitely is not. Without `--worker`, `--agent` and `--base` exit `2` as a usage error, because the orchestrator chooses agents and branches for its workers; set project defaults with `ao project set-config` instead.
+`start --wait` behaves like `start` followed by `wait`. A status read that fails for a passing reason, such as the daemon being briefly unreachable, doesn't end a wait; it keeps polling within `--timeout`. A task has started once its turn has finished, or has stayed running for a few seconds before `--timeout` ends. By default `wait` confirms that the task started, not that it finished, so an approval the agent asks for later is not seen by that call. To wait until the agent is done, add `--until done` (below) instead of polling `ao task status`. For a terminal (TUI) task this works when its agent records turns (Claude Code does); otherwise check the session with `ao session get <id>`. If a terminal agent's turn records no reply and it has been back at its prompt for about 20 seconds, the task reads `needs_input`: the turn most likely ended on an error, such as a usage limit, that shows only in that session. Until then it reads `starting`, so a wait does not report it as started. It keeps reading `needs_input` after the session records later work, since that work is not proof the task was done. Before starting, Orchestrator checks that each agent involved is signed in, and stops if one definitely is not. Without `--worker`, `--agent` and `--base` exit `2` as a usage error, because the orchestrator chooses agents and branches for its workers; set project defaults with `ao project set-config` instead.
 
 For a task sent to a Chat orchestrator, the status includes the workers it started: `needs_input` if any of them needs you, `running` while the orchestrator or any worker is still working, `failed` if a worker failed after the orchestrator's turn ended, and `done` only when the orchestrator and all its workers have finished. Each worker is read at the turn it is running now (otherwise its latest), so follow-up work the orchestrator sends it keeps the task `running`, and an approval on its running turn reads `needs_input` even when a follow-up is queued. A worker that cannot be read keeps the task `running`. After a retry of the orchestrator's turn, only the current attempt's workers can fail the task. Workers that existed before the task are not tracked. A terminal (TUI) worker is read from its recorded turns too; one whose agent records none never reads `done`, so the task stays `running`. A terminal orchestrator's history does not name the workers it started, so its status covers its own turn only: its `done` does not mean its workers have finished.
 
@@ -290,6 +290,23 @@ For a task sent to a Chat orchestrator, the status includes the workers it start
 | `2` | Usage error: the command itself needs fixing. It prints no JSON. |
 | `3` | The task is waiting on you, for example for an approval, or a terminal agent stopped without replying (its turn likely ended on an error such as a usage limit). Look at it in Orchestrator; starting the task again would run it twice. |
 | `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a caller's timeout). The output still has the `taskId`; don't start the task again, follow it with `ao task wait`. If `fix` says the brief was typed into a terminal orchestrator but not submitted, submit it in that session first: waiting doesn't submit it. |
+
+#### Wait until the agent is done
+
+```bash
+ao task start "Add a unit test for parseDate" --worker --wait --until done --json
+ao task wait my-app-3 --until done --json
+```
+
+With `--until done`, the wait keeps polling until the task is `done`, `failed` or `needs_input`, or the timeout (default `30m`) ends. On `done`, text output prints the agent's final reply after the status lines, and `--json` adds three fields that are always present in this mode: `reply` (a Chat turn's last agent message, or a terminal session's recorded reply; `""` unless `done`), `replyTruncated` (`true` when a reply over 8000 characters was shortened; the kept text ends with a marker naming the command that prints it in full), and `workers` (for a task sent to a Chat orchestrator, each worker it started as `{sessionId, status, reason, reply, replyTruncated}`, otherwise `[]`). A terminal session whose agent records no turns cannot show that a task is done: once the wait sees it work and return to its prompt, it ends with `needs_input` and says to check the session.
+
+| Exit code with `--until done` | Meaning |
+| --- | --- |
+| `0` | `done`; the reply is printed. |
+| `1` | `failed`. |
+| `2` | Usage error: an unknown `--until` value, or `--until` on `start` without `--wait`. |
+| `3` | `needs_input`: answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. |
+| `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. It is still in progress: don't start it again; run `ao task wait <task-id> --until done` again. |
 
 With `--json`, the command prints one object:
 

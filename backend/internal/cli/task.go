@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -96,6 +97,77 @@ type taskResult struct {
 	waitInterrupted bool
 	// unread marks a status synthesized without a successful read (not printed).
 	unread bool
+	// reply is the agent's final reply to a done task, as recorded (printed
+	// only by `--until done`).
+	reply string
+	// replyCommand prints the full reply when it had to be shortened.
+	replyCommand string
+	// workers are the workers an orchestrator task started, each at its
+	// latest reading (printed only by `--until done`).
+	workers []taskWorkerReport
+	// untilDoneTimedOut marks a `--until done` wait that ended while the task
+	// was still in progress (not printed).
+	untilDoneTimedOut bool
+}
+
+// taskWorkerReport is one worker of an orchestrator task in `--until done`
+// output.
+type taskWorkerReport struct {
+	SessionID      string `json:"sessionId"`
+	Status         string `json:"status"`
+	Reason         string `json:"reason"`
+	Reply          string `json:"reply"`
+	ReplyTruncated bool   `json:"replyTruncated"`
+	// replyCommand prints the worker's full reply (not printed).
+	replyCommand string
+}
+
+// taskDoneJSON is the --json shape of `--until done`: the stable task fields
+// plus the final reply and the workers. Every field is always present.
+type taskDoneJSON struct {
+	Status         string             `json:"status"`
+	TaskID         string             `json:"taskId"`
+	SessionIDs     []string           `json:"sessionIds"`
+	Reason         string             `json:"reason"`
+	Fix            string             `json:"fix"`
+	Reply          string             `json:"reply"`
+	ReplyTruncated bool               `json:"replyTruncated"`
+	Workers        []taskWorkerReport `json:"workers"`
+}
+
+// What a wait waits for: the default confirms the task started; done waits
+// until it finished, failed or needs the user.
+const (
+	taskUntilStarted = "started"
+	taskUntilDone    = "done"
+)
+
+// defaultTaskDoneTimeout is how long `--until done` waits by default: long
+// enough for a typical task to finish.
+const defaultTaskDoneTimeout = 30 * time.Minute
+
+// taskDonePollInterval paces status reads while waiting for a task to finish.
+var taskDonePollInterval = 2 * time.Second
+
+// taskReplyCap and taskWorkerReplyCap bound the replies `--until done`
+// prints, in characters; a longer reply keeps its start and end.
+var (
+	taskReplyCap       = 8000
+	taskWorkerReplyCap = 2000
+)
+
+// parseTaskUntil validates an --until value.
+func parseTaskUntil(cmd *cobra.Command, until string, timeout *time.Duration) (bool, error) {
+	switch strings.TrimSpace(until) {
+	case taskUntilStarted, "":
+		return false, nil
+	case taskUntilDone:
+		if !cmd.Flags().Changed("timeout") {
+			*timeout = defaultTaskDoneTimeout
+		}
+		return true, nil
+	}
+	return false, usageError{fmt.Errorf("invalid --until %q: use %q or %q", until, taskUntilStarted, taskUntilDone)}
 }
 
 // taskExitError carries a task outcome's exit code to the process entrypoint.
@@ -112,11 +184,13 @@ type taskStartOptions struct {
 	base    string
 	worker  bool
 	wait    bool
+	until   string
 	timeout time.Duration
 	json    bool
 }
 
 type taskWaitOptions struct {
+	until   string
 	timeout time.Duration
 	json    bool
 }
@@ -132,7 +206,9 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"without --wait) also exits 0 while starting or queued, so check status. 1 failed,\n" +
 			"2 usage error, 3 waiting on the user,\n" +
 			"4 the task was submitted but the wait ended before confirming it (timed out or interrupted); do not start it again.\n" +
-			"--wait and `ao task wait` confirm the task started; poll `ao task status` for completion.\n" +
+			"--wait and `ao task wait` confirm the task started; add --until done to wait until it finished.\n" +
+			"With --until done: 0 done (the agent's reply is printed), 1 failed, 3 waiting on the user,\n" +
+			"4 still in progress when the wait ended (default 30m); run `ao task wait <id> --until done` again.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
 			"starting, queued, running, done, failed, needs_input.",
 		// Runnable so a mistyped subcommand (`ao task statuz`) is a usage
@@ -165,6 +241,13 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if opts.timeout <= 0 {
 				return usageError{fmt.Errorf("--timeout must be positive")}
 			}
+			if cmd.Flags().Changed("until") && !opts.wait {
+				return usageError{fmt.Errorf("--until applies only with --wait")}
+			}
+			untilDone, err := parseTaskUntil(cmd, opts.until, &opts.timeout)
+			if err != nil {
+				return err
+			}
 			// The orchestrator picks agents and branches for the workers it
 			// starts, so nothing could enforce these flags on that path.
 			if !opts.worker && (strings.TrimSpace(opts.agent) != "" || strings.TrimSpace(opts.base) != "") {
@@ -181,7 +264,14 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
-				res = ctx.waitTask(runCtx, res, opts.timeout)
+				if untilDone {
+					res = ctx.waitTaskDone(runCtx, res, opts.timeout)
+				} else {
+					res = ctx.waitTask(runCtx, res, opts.timeout)
+				}
+			}
+			if untilDone {
+				return writeTaskDoneResult(cmd, res, opts.json)
 			}
 			return writeTaskResult(cmd, res, opts.json)
 		},
@@ -192,7 +282,8 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (requires --worker; default: the project's worker agent)")
 	f.StringVar(&opts.base, "base", "", "Base branch for the worker (requires --worker; default: the project's default branch)")
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
-	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
+	f.StringVar(&opts.until, "until", taskUntilStarted, "With --wait: \"started\" returns once the task has started; \"done\" waits until it finished and prints the agent's reply")
+	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing (default 30m with --until done)")
 	f.BoolVar(&opts.json, "json", false, "Print the result as JSON")
 	return cmd
 }
@@ -229,13 +320,21 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 			if opts.timeout <= 0 {
 				return usageError{fmt.Errorf("--timeout must be positive")}
 			}
+			untilDone, err := parseTaskUntil(cmd, opts.until, &opts.timeout)
+			if err != nil {
+				return err
+			}
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			if untilDone {
+				return writeTaskDoneResult(cmd, ctx.waitTaskDone(runCtx, taskResult{TaskID: id.String()}, opts.timeout), opts.json)
+			}
 			res := ctx.waitTask(runCtx, taskResult{TaskID: id.String()}, opts.timeout)
 			return writeTaskResult(cmd, res, opts.json)
 		},
 	}
-	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing")
+	cmd.Flags().StringVar(&opts.until, "until", taskUntilStarted, "\"started\" returns once the task has started; \"done\" waits until it finished and prints the agent's reply")
+	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing (default 30m with --until done)")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Print the result as JSON")
 	return cmd
 }
@@ -391,28 +490,39 @@ func writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
 		if err := writeJSON(out, res); err != nil {
 			return err
 		}
-	} else {
-		line := fmt.Sprintf("task %s: %s", res.TaskID, res.Status)
-		if res.TaskID == "" {
-			line = "task: " + res.Status
-		}
-		if res.Reason != "" {
-			line += " (" + res.Reason + ")"
-		}
-		if _, err := fmt.Fprintln(out, line); err != nil {
+	} else if err := writeTaskLines(out, res); err != nil {
+		return err
+	}
+	return taskResultExit(res)
+}
+
+// writeTaskLines prints a task result's status, sessions and fix lines.
+func writeTaskLines(out io.Writer, res taskResult) error {
+	line := fmt.Sprintf("task %s: %s", res.TaskID, res.Status)
+	if res.TaskID == "" {
+		line = "task: " + res.Status
+	}
+	if res.Reason != "" {
+		line += " (" + res.Reason + ")"
+	}
+	if _, err := fmt.Fprintln(out, line); err != nil {
+		return err
+	}
+	if len(res.SessionIDs) > 0 {
+		if _, err := fmt.Fprintf(out, "  sessions: %s\n", strings.Join(res.SessionIDs, ", ")); err != nil {
 			return err
 		}
-		if len(res.SessionIDs) > 0 {
-			if _, err := fmt.Fprintf(out, "  sessions: %s\n", strings.Join(res.SessionIDs, ", ")); err != nil {
-				return err
-			}
-		}
-		if res.Fix != "" {
-			if _, err := fmt.Fprintf(out, "  fix: %s\n", res.Fix); err != nil {
-				return err
-			}
+	}
+	if res.Fix != "" {
+		if _, err := fmt.Fprintf(out, "  fix: %s\n", res.Fix); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// taskResultExit maps a task result to its exit code.
+func taskResultExit(res taskResult) error {
 	msg := res.Reason
 	if res.Fix != "" {
 		msg += "; " + res.Fix
@@ -422,6 +532,10 @@ func writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
 		return taskExitError{code: taskExitFailed, msg: "task failed: " + msg}
 	case taskStatusNeedsInput:
 		return taskExitError{code: taskExitNeedsInput, msg: "task is waiting on you: " + msg}
+	}
+	if res.untilDoneTimedOut {
+		// Still in progress when the wait ended: never a retry.
+		return taskExitError{code: taskExitStillQueued, msg: "task still in progress: " + msg}
 	}
 	if res.waitTimedOut {
 		// Submitted, not confirmed before --timeout ran out: never a retry.
@@ -778,6 +892,15 @@ type taskActivity struct {
 	Detail       map[string]any `json:"detail"`
 }
 
+// taskMessage is the part of a conversation message a task's reply needs.
+type taskMessage struct {
+	ID       string `json:"id"`
+	TurnID   string `json:"turnId"`
+	Sequence int64  `json:"sequence"`
+	Role     string `json:"role"`
+	Text     string `json:"text"`
+}
+
 type taskBatchedDelivery struct {
 	TurnID              string `json:"turnId"`
 	DeliveredWithTurnID string `json:"deliveredWithTurnId"`
@@ -790,7 +913,19 @@ type taskConversation struct {
 	OldestSequence    int64                 `json:"oldestSequence"`
 	BatchedDeliveries []taskBatchedDelivery `json:"batchedDeliveries"`
 	Turns             []taskTurn            `json:"turns"`
+	Messages          []taskMessage         `json:"messages"`
 	Activities        []taskActivity        `json:"activities"`
+}
+
+// finalReply is the text of the last assistant message of a turn.
+func (conv *taskConversation) finalReply(turnID string) string {
+	reply, seq := "", int64(-1)
+	for _, msg := range conv.Messages {
+		if msg.TurnID == turnID && msg.Role == "assistant" && strings.TrimSpace(msg.Text) != "" && msg.Sequence >= seq {
+			reply, seq = msg.Text, msg.Sequence
+		}
+	}
+	return reply
 }
 
 // taskHistoryPageLimit bounds how many older conversation pages a status read
@@ -888,6 +1023,20 @@ func (conv *taskConversation) prepend(older taskConversation) {
 		}
 	}
 	conv.Activities = append(acts, conv.Activities...)
+
+	seenMsgs := map[string]bool{}
+	for _, msg := range conv.Messages {
+		if msg.ID != "" {
+			seenMsgs[msg.ID] = true
+		}
+	}
+	msgs := make([]taskMessage, 0, len(older.Messages)+len(conv.Messages))
+	for _, msg := range older.Messages {
+		if msg.ID == "" || !seenMsgs[msg.ID] {
+			msgs = append(msgs, msg)
+		}
+	}
+	conv.Messages = append(msgs, conv.Messages...)
 	conv.BatchedDeliveries = append(older.BatchedDeliveries, conv.BatchedDeliveries...)
 	conv.HasMoreBefore = older.HasMoreBefore
 	conv.OldestSequence = older.OldestSequence
@@ -1012,6 +1161,14 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		SessionIDs: append([]string{id.session}, eval.spawned...),
 		Reason:     eval.reason,
 		Fix:        eval.fix,
+		reply:      eval.reply,
+	}
+	if eval.reply != "" {
+		if conv != nil {
+			res.replyCommand = fmt.Sprintf("ao session get %s --transcript 5 --cap 0", id.session)
+		} else {
+			res.replyCommand = "ao session history " + id.session
+		}
 	}
 	switch eval.failureCode {
 	case "auth_required":
@@ -1078,6 +1235,8 @@ type taskWorkerPass struct {
 	// recovery. needs holds both.
 	asks    []string
 	stopped []taskStoppedWorker
+	// reports is every worker's reading, in order, for `--until done`.
+	reports []taskWorkerReport
 }
 
 // taskStoppedWorker is a waiting worker whose own evaluation named the
@@ -1093,6 +1252,13 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 	for _, worker := range workers {
 		obs := c.observeTask(ctx, taskID{session: worker, latest: true})
 		w := obs.result
+		report := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand}
+		if obs.readFailed {
+			report.Status, report.Reason = taskStatusRunning, "could not be read: "+w.Reason
+		} else if w.Status == taskStatusFailed && !slices.Contains(current, worker) {
+			report.Reason += " (superseded by a retry)"
+		}
+		pass.reports = append(pass.reports, report)
 		if obs.readFailed {
 			// An unread worker may still be working, whichever attempt started
 			// it, so the task cannot be reported done or failed from it.
@@ -1142,6 +1308,7 @@ func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, wo
 		// the same rules (needs input, current-attempt failure, still working).
 		pass = c.readTaskWorkers(ctx, workers, current)
 	}
+	res.workers = pass.reports
 	switch {
 	case len(pass.needs) > 0:
 		res.Status = taskStatusNeedsInput
@@ -1176,6 +1343,8 @@ type taskEvaluation struct {
 	// fix, when set, is the recovery the evaluation itself knows best; it
 	// takes the place of the default for its status.
 	fix string
+	// reply is the agent's final reply on a done turn.
+	reply string
 }
 
 // Why a task has not started yet.
@@ -1326,7 +1495,9 @@ func evaluateLiveTask(sess taskSession, conv *taskConversation, turnID string, l
 	case "running":
 		return eval(taskStatusRunning, "the agent is working on it")
 	case "completed", "recovered":
-		return eval(taskStatusDone, "the agent finished its turn")
+		res := eval(taskStatusDone, "the agent finished its turn")
+		res.reply = conv.finalReply(turn.ID)
+		return res
 	case "failed":
 		reason := strings.TrimSpace(turn.ErrorMessage)
 		if reason == "" {
@@ -1570,7 +1741,7 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 		return terminalTurnEndedWithoutReply(sess, "the agent's turn on this task ended without a reply (terminal session) and the session has since moved on to later work; it likely ended on an error such as a usage limit or a failed request, or was interrupted. It was submitted, so do not start it again")
 	}
 	if replied {
-		done := taskEvaluation{status: taskStatusDone, reason: "the agent finished its turn (terminal session history)"}
+		done := taskEvaluation{status: taskStatusDone, reason: "the agent finished its turn (terminal session history)", reply: turn.AgentResponse}
 		if terminalTask {
 			// Terminal history has no records of the workers the turn started,
 			// so this confirms the orchestrator's own turn only.
