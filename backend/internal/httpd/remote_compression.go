@@ -25,7 +25,8 @@ const remoteJSONCompressionLevel = 6
 // phone's HTTP stack advertises gzip on the app's behalf, and an intermediary
 // can hold back or re-encode a compressed stream, so only a client that knows
 // each flushed frame reaches its reader at once may ask. On a stream of change
-// notices, one gzip stream flushed per event sends each about 12 times smaller.
+// notices, one gzip stream flushed per event sends each in about a tenth of
+// its bytes (about 330 B down to 32 B).
 const remoteEventStreamCompressionHeader = "X-AO-Event-Stream-Compression"
 
 // remoteJSONCompression compresses remote JSON, and a remote event stream whose
