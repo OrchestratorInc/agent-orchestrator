@@ -53,9 +53,10 @@ first status read fails.
 
 `--wait` and `ao task wait` confirm that the task **started**, not that it
 finished: they return once its turn has run for 5 seconds. An approval the
-agent asks for after that is not seen by that call. Keep calling
-`ao task status <task-id>` (or `ao task wait`) until `status` is `done`,
-`failed` or `needs_input`, and act on `needs_input` when it appears.
+agent asks for after that is not seen by that call. Once it has started,
+poll `ao task status <task-id>` every so often until `status` is `done`,
+`failed` or `needs_input`, and act on `needs_input` when it appears; another
+`ao task wait` would return again as soon as the task is running.
 
 That polling works for Chat sessions, which report turns, and for terminal
 (TUI) sessions whose agent records its turns (Claude Code does; `ao session
@@ -67,8 +68,12 @@ get <id>`.
 If a terminal agent's turn records no reply and the agent has been back at its
 prompt for about 20 seconds, the task reads `needs_input` (exit `3`): the turn
 most likely ended on an error, such as a usage limit or a failed request, that
-the agent shows only in its own session. Open that session (`fix` names it),
-resolve the error there, and do not start the task again.
+the agent shows only in its own session. Until then the task reads `starting`,
+so a wait does not report it as started. Open that session (`fix` names it),
+resolve the error there, and do not start the task again. The task keeps
+reading `needs_input` after the session records later work (for example a
+"continue" typed after the error): that later turn is not proof the task was
+done, so check the session and decide.
 
 For a terminal orchestrator, `done` confirms its own turn only: its history
 has no records of the workers it started, so check those with `ao session ls`.
@@ -78,8 +83,8 @@ before the brief is typed into it. If the brief still lands in its terminal
 unsubmitted, the command exits `4` with the task id: open that session, submit
 the brief, then follow it with `ao task wait`. Do not start the task again.
 
-On the orchestrator path, the status covers the workers the orchestrator
-started for the task, not just its own turn:
+For a task sent to a Chat orchestrator, the status covers the workers the
+orchestrator started for the task, not just its own turn:
 
 - `needs_input` if any of those workers needs the user;
 - `running` while the orchestrator or any worker is still working (the reason
@@ -105,7 +110,9 @@ that worker with `ao session get <id>`.
 - `fix` is set when the cause is known. For `needs_input` it names the session
   that owns the pending request: the orchestrator when its own turn asks, or
   the worker when a tracked worker asks. Answer in the session `fix` names;
-  don't assume it is a worker. When the agent is not signed in, it is
+  don't assume it is a worker. When a tracked terminal worker stopped without
+  replying, there is no request to answer: `fix` gives that worker's own
+  recovery, then says to keep following the task. When the agent is not signed in, it is
   the agent's own login command, for example ``run `claude auth login`, then
   retry``. Show it to the user; signing in is theirs to do.
 - `taskId` is the worker's session id, or `<orchestrator-session>:<turn>` for a
@@ -129,9 +136,12 @@ that worker with `ao session get <id>`.
   `starting` and a wait times out with exit 4. Check the id `ao task start`
   printed.
 - A terminal session is judged by its recorded turns when its agent records
-  them. Without them it is never `done`: if `ao task wait` sees the agent
-  working and then back at its prompt, it reports `running` (started), because
-  that work may predate the task; check the session with `ao session get <id>`.
+  them. Without them it is never `done`: if `ao task wait` sees a terminal
+  worker (followed by its session id) working and then back at its prompt, it
+  reports `running` (started), because that work may predate the task; check
+  the session with `ao session get <id>`. A terminal orchestrator's task is
+  never confirmed that way: without a matching recorded turn it stays
+  `starting`, and the wait can end with exit `4`.
 - If the reason says delivery could not be confirmed, check `ao session ls` or
   `ao session history <id>` before starting the task again, so it does not run
   twice.

@@ -2133,7 +2133,7 @@ func TestTaskStatusTerminalTurnStoppedWithoutReplyNeedsAPerson(t *testing.T) {
 	}{
 		{"idle past the settle time", "idle", -time.Minute, "needs_input"},
 		{"waiting for input past the settle time", "waiting_input", -time.Minute, "needs_input"},
-		{"idle only just now: the reply may still be on its way", "idle", -5 * time.Second, "running"},
+		{"idle only just now: the reply may still be on its way", "idle", -5 * time.Second, "starting"},
 		{"idle since before the turn: not this turn's stop", "idle", -3 * time.Minute, "running"},
 		{"still working", "active", -time.Minute, "running"},
 	}
@@ -2182,5 +2182,113 @@ func TestTaskWaitTerminalOrchestratorStoppedWithoutReplyReturnsAtOnce(t *testing
 	}
 	if waited := deps.Now().Sub(start); waited > 10*time.Second {
 		t.Fatalf("wait took %s on the fake clock; it should return on the first read", waited)
+	}
+}
+
+// A terminal brief whose turn recorded no reply stays needs_input after the
+// session records later work: the later turn is not proof the task was done.
+// A brief that did reply is done whatever came after it.
+func TestTaskStatusTerminalNoReplyTurnFollowedByLaterWork(t *testing.T) {
+	briefAt := time.Unix(1_800_000_000, 0).Add(-2 * time.Minute)
+	orchestratorID := fmt.Sprintf("repo-1:tui-%d", briefAt.Add(-time.Second).UnixMilli())
+	cases := []struct {
+		name, session, id, briefReply, want string
+	}{
+		{"worker, brief without a reply", "repo-2", "repo-2", "", "needs_input"},
+		{"worker, brief replied", "repo-2", "repo-2", "done it", "done"},
+		{"terminal orchestrator, brief without a reply", "repo-1", orchestratorID, "", "needs_input"},
+		{"terminal orchestrator, brief replied", "repo-1", orchestratorID, "spawned a worker", "done"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/"+tc.session, 200, `{"session":{"id":"`+tc.session+`","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"waiting_input","lastActivityAt":"`+fakeNowRFC3339(-10*time.Second)+`"}}}`)
+			d.set("GET /api/v1/sessions/"+tc.session+"/history", 200, `{"total":2,"offset":0,"turns":[
+				{"userRequest":"continue","agentResponse":"carried on","at":"`+fakeNowRFC3339(-time.Minute)+`"},
+				{"userRequest":"Reply OK","agentResponse":"`+tc.briefReply+`","at":"`+fakeNowRFC3339(-2*time.Minute)+`"}]}`)
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", tc.id, "--json")
+			res := decodeTaskResult(t, out)
+			if res["status"] != tc.want {
+				t.Fatalf("status = %v, want %s (err %v, out %s)", res["status"], tc.want, err, out)
+			}
+			if tc.want != "needs_input" {
+				return
+			}
+			if ExitCode(err) != 3 {
+				t.Fatalf("exit = %d, want 3", ExitCode(err))
+			}
+			reason, _ := res["reason"].(string)
+			fix, _ := res["fix"].(string)
+			if !strings.Contains(reason, "do not start it again") || !strings.Contains(fix, "ao session get "+tc.session) {
+				t.Fatalf("reason = %q, fix = %q", reason, fix)
+			}
+		})
+	}
+}
+
+// A wait that begins while the agent has only just gone back to its prompt
+// without a reply does not confirm the task as started from that: it keeps
+// polling, and returns needs_input once the stop has settled.
+func TestTaskWaitTerminalStopWithinSettleIsNotConfirmedAsStarted(t *testing.T) {
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	stoppedAt := deps.Now().Add(-2 * time.Second)
+	d.setFunc("GET /api/v1/sessions/repo-2", func() (int, string) {
+		return 200, `{"session":{"id":"repo-2","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle","lastActivityAt":"` + stoppedAt.UTC().Format(time.RFC3339Nano) + `"}}}`
+	})
+	d.set("GET /api/v1/sessions/repo-2/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"Reply OK","agentResponse":"","at":"`+fakeNowRFC3339(-10*time.Second)+`"}]}`)
+	start := deps.Now()
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-2", "--json")
+	if ExitCode(err) != 3 {
+		t.Fatalf("exit = %d (%v), want 3; out = %s", ExitCode(err), err, out)
+	}
+	if res := decodeTaskResult(t, out); res["status"] != "needs_input" {
+		t.Fatalf("result = %v", res)
+	}
+	if waited := deps.Now().Sub(start); waited < 15*time.Second {
+		t.Fatalf("returned after %s; it must wait for the stop to settle", waited)
+	}
+}
+
+// A wait that times out while the stop is still settling says so.
+func TestTaskWaitTerminalStopWithinSettleTimeoutNamesIt(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-2", 200, `{"session":{"id":"repo-2","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle","lastActivityAt":"`+fakeNowRFC3339(-time.Second)+`"}}}`)
+	d.set("GET /api/v1/sessions/repo-2/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"Reply OK","agentResponse":"","at":"`+fakeNowRFC3339(-10*time.Second)+`"}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-2", "--timeout", "10s", "--json")
+	if ExitCode(err) != 4 {
+		t.Fatalf("exit = %d (%v), want 4; out = %s", ExitCode(err), err, out)
+	}
+	if res := decodeTaskResult(t, out); !strings.Contains(res["reason"].(string), "without a recorded reply") {
+		t.Fatalf("result = %v", res)
+	}
+}
+
+// A tracked terminal worker that stopped without a reply keeps its own
+// recovery in the orchestrator task's result: there is no request to answer.
+func TestTaskStatusWorkerStoppedWithoutReplyKeepsItsRecovery(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`)
+	d.set("GET /api/v1/sessions/repo-3", 200, `{"session":{"id":"repo-3","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle","lastActivityAt":"`+fakeNowRFC3339(-time.Minute)+`"}}}`)
+	d.set("GET /api/v1/sessions/repo-3/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"write tests","agentResponse":"","at":"`+fakeNowRFC3339(-2*time.Minute)+`"}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orchestrator:t2", "--json")
+	if ExitCode(err) != 3 {
+		t.Fatalf("exit = %d (%v), want 3", ExitCode(err), err)
+	}
+	res := decodeTaskResult(t, out)
+	reason, _ := res["reason"].(string)
+	fix, _ := res["fix"].(string)
+	if res["status"] != "needs_input" || !strings.Contains(reason, "worker repo-3: the agent stopped without replying") || strings.Contains(fix, "answer the pending request") ||
+		!strings.Contains(fix, "ao session get repo-3") || !strings.Contains(fix, "ao task status repo-orchestrator:t2") {
+		t.Fatalf("result = %v", res)
+	}
+
+	// A worker with a real pending approval still says to answer it.
+	d.set("GET /api/v1/sessions/repo-3", 200, `{"session":{"id":"repo-3","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"blocked"}}}`)
+	out, _, _ = executeCLI(t, fakeClockDeps(), "task", "status", "repo-orchestrator:t2", "--json")
+	if fix, _ := decodeTaskResult(t, out)["fix"].(string); !strings.Contains(fix, "answer the pending request in session repo-3") {
+		t.Fatalf("approval fix = %q", fix)
 	}
 }
