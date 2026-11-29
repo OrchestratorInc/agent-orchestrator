@@ -246,6 +246,18 @@ export function FirstRunOnboarding() {
 		setOpen(true);
 	}, [replayRequest]);
 
+	// A project registered from outside the app while the welcome page is up
+	// (`ao setup` or `ao project add` in a terminal, often run by a coding
+	// agent) means setup already happened: close the flow instead of walking
+	// the person through it. Only on the first page, so a person who has
+	// started the flow is never interrupted, and never during a replay.
+	useEffect(() => {
+		if (!open || runKind.current === "replay" || projectCount === 0 || readStoredStep() !== "welcome") return;
+		supersedeOnboardingRun();
+		setOpen(false);
+		markSeen();
+	}, [open, projectCount]);
+
 	if (!open) return null;
 	return (
 		<OnboardingFlow
