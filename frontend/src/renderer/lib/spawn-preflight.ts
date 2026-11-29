@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import type { components } from "../../api/schema";
 import { appI18n } from "../i18n";
-import { apiClient, apiErrorMessage } from "./api-client";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { apiClient } from "./api-client";
+import { apiErrorException } from "./api-error-exception";
 
 export type SpawnPreflightReport = components["schemas"]["SpawnPreflightResponse"];
 export type SpawnPreflightCheck = components["schemas"]["SpawnPreflightCheck"];
@@ -122,8 +124,8 @@ export async function checkSpawnPreflight(
 		},
 		signal: AbortSignal.timeout(PREFLIGHT_REQUEST_TIMEOUT_MS),
 	});
-	if (error || !data) throw new Error(apiErrorMessage(error, "Could not check spawn prerequisites"));
-	if (!isRenderableReport(data)) throw new Error("Spawn pre-flight returned an unreadable report");
+	if (error || !data) throw apiErrorException(error, "Could not check spawn prerequisites");
+	if (!isRenderableReport(data)) throw new AoError("SPAWN_PREFLIGHT_UNREADABLE", "Spawn pre-flight returned an unreadable report");
 	return data;
 }
 
@@ -157,13 +159,13 @@ export async function ensureSpawnPreflight(input: SpawnPreflightInput): Promise<
 
 async function updateProjectConfig(projectId: string, change: (config: ProjectConfig) => ProjectConfig): Promise<void> {
 	const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
-	if (error || data?.status !== "ok") throw new Error(apiErrorMessage(error, "Could not load the project"));
+	if (error || data?.status !== "ok") throw apiErrorException(error, "Could not load the project");
 	const config = ("config" in data.project ? data.project.config : undefined) ?? {};
 	const { error: saveError } = await apiClient.PUT("/api/v1/projects/{id}/config", {
 		params: { path: { id: projectId } },
 		body: { config: change(config) },
 	});
-	if (saveError) throw new Error(apiErrorMessage(saveError, "Could not save the project"));
+	if (saveError) throw apiErrorException(saveError, "Could not save the project");
 }
 
 /** Persists the orchestrator's agent so every later start uses it. Model and
@@ -195,7 +197,7 @@ export async function setWorkspaceRepoDefaultBranch(projectId: string, repositor
 		params: { path: { id: projectId, name: repository } },
 		body: { defaultBranch: branch },
 	});
-	if (error) throw new Error(apiErrorMessage(error, "Could not save the default branch"));
+	if (error) throw apiErrorException(error, "Could not save the default branch");
 }
 
 const ACTIVE_INSTALL_STATUSES = new Set<InstallJob["status"]>(["running", "waiting_for_idle", "installing", "verifying"]);
@@ -213,14 +215,14 @@ export async function runPreflightInstall(
 ): Promise<InstallJob> {
 	const runtime = check.code === "runtime_prerequisite_missing";
 	const agent = harness ?? "";
-	if (!runtime && (check.code !== "agent_not_installed" || !agent)) throw new Error("Nothing to install");
+	if (!runtime && (check.code !== "agent_not_installed" || !agent)) throw new AoError("SPAWN_PREFLIGHT_NOTHING_TO_INSTALL", "Nothing to install");
 	const start = runtime
 		? await apiClient.POST("/api/v1/system/install/{target}", { params: { path: { target: "tmux" } } })
 		: await apiClient.POST("/api/v1/agents/{agent}/install", {
 				params: { path: { agent } },
 				body: { operation: "install" },
 			});
-	if (start.error || !start.data) throw new Error(apiErrorMessage(start.error, appI18n.t("spawnPreflight.installFailed")));
+	if (start.error || !start.data) throw apiErrorException(start.error, appI18n.t("spawnPreflight.installFailed"));
 	let job: InstallJob = start.data;
 	const deadline = Date.now() + timeoutMs;
 	while (ACTIVE_INSTALL_STATUSES.has(job.status) && Date.now() < deadline) {
