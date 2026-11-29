@@ -673,7 +673,7 @@ func (s *Service) AgentInstallCommand(ctx context.Context, target Target) (Agent
 		if plan.Unsupported || plan.Script != nil {
 			continue
 		}
-		if command := displayCommand(plan); command != "" {
+		if command := copyableCommand(s.goos, plan); command != "" {
 			hint.Command = command
 			break
 		}
@@ -1835,6 +1835,33 @@ func DisplayCommand(plan Plan) string {
 // displayCommand renders the plan for display. Prepare steps are joined with
 // "; " rather than "&&": a failed step is noted and Command still runs.
 func displayCommand(plan Plan) string {
+	return renderCommand(plan, func(argv []string) string { return strings.Join(argv, " ") })
+}
+
+// copyableCommand renders plan for pasting into goos's shell: each argument
+// is quoted when needed so a path with a space stays one argument.
+func copyableCommand(goos string, plan Plan) string {
+	return renderCommand(plan, func(argv []string) string {
+		quoted := make([]string, len(argv))
+		for i, arg := range argv {
+			quoted[i] = shellArg(goos, arg)
+		}
+		return strings.Join(quoted, " ")
+	})
+}
+
+func shellArg(goos, arg string) string {
+	if arg != "" && strings.Trim(arg, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
+		return arg
+	}
+	if goos == "windows" {
+		// PowerShell and cmd both read a double-quoted word as one argument.
+		return `"` + strings.ReplaceAll(arg, `"`, `\"`) + `"`
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
+
+func renderCommand(plan Plan, join func([]string) string) string {
 	if plan.download != nil {
 		return "download " + plan.download.URL
 	}
@@ -1851,11 +1878,11 @@ func displayCommand(plan Plan) string {
 	}
 	steps := make([]string, 0, len(plan.Prepare)+1+len(plan.Cleanup))
 	for _, prepare := range plan.Prepare {
-		steps = append(steps, strings.Join(prepare, " "))
+		steps = append(steps, join(prepare))
 	}
-	steps = append(steps, strings.Join(argv, " "))
+	steps = append(steps, join(argv))
 	for _, cleanup := range plan.Cleanup {
-		steps = append(steps, strings.Join(cleanup, " "))
+		steps = append(steps, join(cleanup))
 	}
 	return strings.Join(steps, "; ")
 }

@@ -332,3 +332,23 @@ func TestDefaultBranchCheckNamesWorkspaceChild(t *testing.T) {
 		t.Fatalf("checks = %+v, want the web child named", report.Checks)
 	}
 }
+
+// A re-check that could not observe a requirement must not report its
+// blocker as cleared, though it still lets the spawn proceed.
+func TestResolutionSkipsUnverifiedBlockers(t *testing.T) {
+	facts := &fakeFacts{
+		facts: sessionmanager.SpawnPreflightFacts{Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat},
+		err:   context.DeadlineExceeded,
+	}
+	svc, sink := newService(t, Deps{Facts: facts, Readiness: fakeReadiness{err: errors.New("probe failed")}, GOOS: "linux", LookPath: noTmux})
+	report, err := svc.Check(context.Background(), Request{ProjectID: "p1", Kind: "worker", Resolution: &Resolution{
+		Method:   "recheck",
+		Blockers: []string{"default_branch_unresolved", "agent_not_installed"},
+	}})
+	if err != nil || !report.Ready {
+		t.Fatalf("report, err = %+v, %v; want unknown checks to pass", report, err)
+	}
+	if len(sink.events) != 1 || sink.events[0].Name != "ao.sessions.preflight_checked" {
+		t.Fatalf("events = %+v, want only preflight_checked", sink.events)
+	}
+}

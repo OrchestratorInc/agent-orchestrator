@@ -198,11 +198,22 @@ func (s *Service) Check(ctx context.Context, req Request) (Report, error) {
 			return Report{}, err
 		}
 	}
+	// unknown holds blockers this run could not verify either way: a timed-out
+	// branch probe or an unavailable readiness check. They never block, and a
+	// re-check must not count them as resolved.
+	unknown := map[Blocker]bool{}
+	if err != nil {
+		unknown[BlockerDefaultBranchUnresolved] = true
+	}
 	report := Report{Kind: req.Kind, Harness: string(facts.Harness), Mode: string(facts.Mode), Checks: []Check{}}
 	if facts.Harness == "" {
 		report.Checks = append(report.Checks, Check{Code: BlockerAgentRequired, Blocking: true})
 	} else {
-		report.Checks = append(report.Checks, s.agentChecks(ctx, facts.Harness, req.Resolution != nil)...)
+		checks, verified := s.agentChecks(ctx, facts.Harness, req.Resolution != nil)
+		report.Checks = append(report.Checks, checks...)
+		if !verified {
+			unknown[BlockerAgentNotInstalled], unknown[BlockerAgentUnauthorized] = true, true
+		}
 	}
 	if facts.Mode == domain.SessionModeTUI {
 		if err := sessionmanager.RuntimePrerequisiteError(s.d.GOOS, s.d.Executable, s.d.LookPath); err != nil {
@@ -214,13 +225,15 @@ func (s *Service) Check(ctx context.Context, req Request) (Report, error) {
 	}
 	report.Ready = len(report.Checks) == 0
 	report.CanProceed = !slices.ContainsFunc(report.Checks, func(c Check) bool { return c.Blocking })
-	s.emit(ctx, req, report)
+	s.emit(ctx, req, report, unknown)
 	return report, nil
 }
 
-func (s *Service) agentChecks(ctx context.Context, harness domain.AgentHarness, recheck bool) []Check {
+// agentChecks reports the harness's failed checks, and whether readiness
+// could be observed at all.
+func (s *Service) agentChecks(ctx context.Context, harness domain.AgentHarness, recheck bool) ([]Check, bool) {
 	if s.d.Readiness == nil {
-		return nil
+		return nil, false
 	}
 	if recheck {
 		// The user just installed or signed in; a cached observation from
@@ -231,17 +244,17 @@ func (s *Service) agentChecks(ctx context.Context, harness domain.AgentHarness, 
 	snapshot, err := s.d.Readiness.EnsureAgentReadiness(ctx, string(harness), domain.AgentReadinessPurposeLaunch)
 	if err != nil {
 		// An unavailable readiness check is not proof the harness is missing.
-		return nil
+		return nil, false
 	}
 	switch {
 	case snapshot.Installation.State == domain.AgentInstallationNotInstalled:
-		return []Check{s.installCheck(ctx, harness)}
+		return []Check{s.installCheck(ctx, harness)}, true
 	case snapshot.Installation.State == domain.AgentInstallationInstalled &&
 		snapshot.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 		snapshot.Authentication.Freshness == domain.AgentReadinessFresh:
-		return []Check{s.loginCheck(ctx, harness)}
+		return []Check{s.loginCheck(ctx, harness)}, true
 	}
-	return nil
+	return nil, true
 }
 
 func (s *Service) installCheck(ctx context.Context, harness domain.AgentHarness) Check {
@@ -284,7 +297,7 @@ func (s *Service) tmuxCheck() Check {
 	return check
 }
 
-func (s *Service) emit(ctx context.Context, req Request, report Report) {
+func (s *Service) emit(ctx context.Context, req Request, report Report, unknown map[Blocker]bool) {
 	if s.d.Telemetry == nil {
 		return
 	}
@@ -323,7 +336,7 @@ func (s *Service) emit(ctx context.Context, req Request, report Report) {
 	seen := map[Blocker]bool{}
 	for _, raw := range req.Resolution.Blockers {
 		blocker := Blocker(raw)
-		if !knownBlockers[blocker] || remaining[blocker] || seen[blocker] {
+		if !knownBlockers[blocker] || remaining[blocker] || unknown[blocker] || seen[blocker] {
 			continue
 		}
 		seen[blocker] = true

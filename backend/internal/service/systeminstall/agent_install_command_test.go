@@ -55,3 +55,22 @@ func TestAgentInstallCommandWithoutRunnableMethodKeepsGuide(t *testing.T) {
 		t.Fatal("tmux is not an agent target")
 	}
 }
+
+// A copied command must keep a path with a space as one argument.
+func TestCopyableCommandQuotesArguments(t *testing.T) {
+	plan := Plan{Command: []string{"npm", "install", "-g", "--prefix", "/Users/Jane Doe/.ao/npm", "@openai/codex"}}
+	for goos, want := range map[string]string{
+		"darwin":  `npm install -g --prefix '/Users/Jane Doe/.ao/npm' @openai/codex`,
+		"windows": `npm install -g --prefix "/Users/Jane Doe/.ao/npm" @openai/codex`,
+	} {
+		if got := copyableCommand(goos, plan); got != want {
+			t.Errorf("%s: copyableCommand = %q, want %q", goos, got, want)
+		}
+	}
+	if got := shellArg("linux", "it's"); got != `'it'\''s'` {
+		t.Errorf("shellArg = %q", got)
+	}
+	if got := displayCommand(plan); got != strings.Join(plan.Command, " ") {
+		t.Errorf("displayCommand changed: %q", got)
+	}
+}
