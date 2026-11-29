@@ -49,6 +49,7 @@ export function ArtifactFileView({
 	readOnly = false,
 	noFeedback = false,
 	published = false,
+	commentsElsewhere = false,
 	cloud = false,
 	artifactRoot,
 	onAccessRefused,
@@ -74,6 +75,8 @@ export function ArtifactFileView({
 	noFeedback?: boolean;
 	/** The file has a published link: its comments are the published ones, so feedback here goes straight to the agent, as before local comments. */
 	published?: boolean;
+	/** Another view of the file takes its comments (its HTML page, over this hidden view): none here, or both lists would open and close each other. */
+	commentsElsewhere?: boolean;
 	/** Told whenever the file enters or leaves edit mode. */
 	onEditingChange?: (editing: boolean) => void;
 	/** Fetches rawUrl through the cloud control-plane bridge. */
@@ -94,7 +97,7 @@ export function ArtifactFileView({
 }) {
 	const boxes = useFileAnnotation(sessionId, { hostId, source: artifactName, sendMessage });
 	// An unpublished file's comments wait on its list until sent together (or one, with Send to agent).
-	const local = !noFeedback && !published;
+	const local = !noFeedback && !published && !commentsElsewhere;
 	const queue = useArtifactCommentQueue({ focused: active && local, hostId, name: artifactName, path, sendMessage, sessionId });
 	const annotation = useQueuedArtifactAnnotation(boxes, queue, local);
 	// Comment mode, from the header's Comments button: a click picks a block of the page.

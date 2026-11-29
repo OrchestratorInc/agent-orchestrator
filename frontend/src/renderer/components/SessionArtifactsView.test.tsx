@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -81,8 +82,8 @@ vi.mock("./ArtifactSnapshotThumbnail", async () => {
 	return { ArtifactSnapshotThumbnail: ArtifactThumbnail };
 });
 vi.mock("./ArtifactFileView", () => ({
-	ArtifactFileView: ({ active = true, cloud, feedbackRequestKey, initialEditing, onEditingChange, path, published, rawUrl, readOnly, save, sendMessage }: { active?: boolean; cloud?: boolean; published?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
-		<div data-active={active ? "true" : "false"} data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-published={published ? "true" : "false"} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-artifact-scroll="" data-testid="artifact-view">
+	ArtifactFileView: ({ active = true, cloud, commentsElsewhere, feedbackRequestKey, initialEditing, onEditingChange, path, published, rawUrl, readOnly, save, sendMessage }: { active?: boolean; cloud?: boolean; commentsElsewhere?: boolean; published?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
+		<div data-active={active ? "true" : "false"} data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-published={published ? "true" : "false"} data-comments-elsewhere={commentsElsewhere ? "true" : "false"} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-artifact-scroll="" data-testid="artifact-view">
 			{`viewer:${path}`}
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
@@ -236,6 +237,23 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: "send feedback" }));
 
 		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" });
+	});
+
+	it("lists a local html page's comments from its bar's Review, with the hidden file view taking none", async () => {
+		const key = artifactCommentsKey("sess-1", "report.html");
+		useArtifactCommentsStore.getState().add(key, "report.html", { place: { kind: "selection", quote: "Revenue" }, feedback: "Round these" });
+		try {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			// The file view under the page keeps no second list: two would open and close each other.
+			expect(await screen.findByTestId("artifact-view")).toHaveAttribute("data-comments-elsewhere", "true");
+			const bar = await screen.findByTestId("artifact-comments-bar");
+			await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
+			const list = await screen.findByRole("list", { name: "Comments not sent yet" });
+			expect(list).toHaveTextContent("Round these");
+			expect(useArtifactCommentsStore.getState().reviewOpenFor).toBe(key);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
 	});
 
 	it("frames an html artifact from its access URL instead of the Browser panel", async () => {

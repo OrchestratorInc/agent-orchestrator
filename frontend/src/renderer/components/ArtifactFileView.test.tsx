@@ -408,6 +408,19 @@ describe("ArtifactFileView", () => {
 		expect(message).toContain("File: plan.md");
 	});
 
+	it("keeps no comments bar while another view of the file takes its comments", async () => {
+		fetchMock.mockResolvedValue(new Response("<p>Revenue</p>", { status: 200 }));
+		const key = artifactCommentsKey("sess-1", "report.html");
+		useArtifactCommentsStore.getState().add(key, "report.html", { place: { kind: "selection", quote: "Revenue" }, feedback: "Round these" });
+		try {
+			renderWithQuery(<ArtifactFileView artifactName="report.html" commentsElsewhere path="report.html" rawUrl={RAW_URL} sessionId="sess-1" />);
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(screen.queryByTestId("artifact-comments-bar")).not.toBeInTheDocument();
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
 	it("opens no comment on selected text of an unpublished file until comment mode is on", async () => {
 		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));

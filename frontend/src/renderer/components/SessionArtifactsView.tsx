@@ -563,6 +563,7 @@ function ArtifactViewerBody({
 						readOnly={readOnly}
 						noFeedback={noFeedback}
 						published={published}
+						commentsElsewhere={showingPage}
 						save={save}
 						sendMessage={sendMessage}
 						sessionId={sessionId}
