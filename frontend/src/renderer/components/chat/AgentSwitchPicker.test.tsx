@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
-import { forgetLastModels, rememberLastModel } from "../../lib/last-models";
+import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../lib/last-models";
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
 import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
@@ -288,6 +288,44 @@ describe("AgentModelPicker", () => {
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Sonnet/ }));
 		expect(JSON.parse(window.localStorage.getItem("ao.chat.lastModels") ?? "{}")).toEqual({ "claude-code": "sonnet" });
+	});
+
+	it("remembers a picked effort for that agent in every chat", async () => {
+		const user = userEvent.setup();
+		open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.click(screen.getByRole("menuitem", { name: /Effort.*High/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "Max" }));
+		expect(JSON.parse(window.localStorage.getItem("ao.chat.lastEfforts") ?? "{}")).toEqual({ "claude-code": "max" });
+	});
+
+	it("starts a switch to another agent on the model and effort last picked for it", async () => {
+		const user = userEvent.setup();
+		rememberLastModel("codex", "gpt-y");
+		rememberLastEffort("codex", "low");
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		// Codex's list is loaded once the search finds its models.
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "gpt");
+		await screen.findByRole("menuitemradio", { name: /GPT Y.*Codex/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "Codex" }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-y", effort: "low" }));
+	});
+
+	it("starts a switch on the agent's defaults when its remembered model is no longer offered", async () => {
+		const user = userEvent.setup();
+		rememberLastModel("codex", "gpt-gone");
+		rememberLastEffort("codex", "ultra");
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "gpt");
+		await screen.findByRole("menuitemradio", { name: /GPT X.*Codex/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "Codex" }));
+		expect(onPendingChange).toHaveBeenCalledWith({ harness: "codex" });
 	});
 
 	it("lists the model last picked for another agent first when it is picked on the rail", async () => {

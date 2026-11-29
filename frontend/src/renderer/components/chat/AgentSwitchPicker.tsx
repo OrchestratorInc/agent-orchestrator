@@ -18,7 +18,7 @@ import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, rec
 import { agentLabel } from "../../lib/agent-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
 import { clientForSessionHost } from "../../lib/host-clients";
-import { rememberLastModel, useLastModels } from "../../lib/last-models";
+import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
 import {
 	collapseModelVariants,
 	groupModelsByVendor,
@@ -322,6 +322,7 @@ export function AgentModelPicker({
 	// The composer's model menu; a terminal's agent menu is not counted as one.
 	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
 	const lastModels = useLastModels();
+	const lastEfforts = useLastEfforts();
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
 	// Cursor's command-line ids fold settings into the model; a running Cursor chat reports its own, kept as is.
 	const live = listsModelVariants(currentHarness) && current.efforts.length === 0 && current.thinking === undefined
@@ -359,15 +360,27 @@ export function AgentModelPicker({
 		queries: others.map((agent) => ({ ...catalogOptions(agent.id), enabled: open })),
 	});
 	// A pending agent offers the models its own session will, so the catalog is narrowed to match.
-	const otherSource = (harness: string, held?: PendingAgentSwitch) => otherAgentSource(
+	const otherSource = (harness: string, held?: PendingAgentSwitch, onPick: (next: PendingAgentSwitch) => void = onPendingChange) => otherAgentSource(
 		harness,
 		offeredCatalogModels(
 			catalogs[others.findIndex((agent) => agent.id === harness)]?.data,
 			hostSettings?.harnessDefaults?.[harness]?.disabledModels,
 			[held?.model],
 		),
-		held, onPendingChange, t,
+		held, onPick, t,
 	);
+	// A switch to another agent starts on the model and effort last picked for it in any chat,
+	// where its list still offers them; otherwise on its own defaults.
+	const rememberedSwitch = (harness: string, model = lastModels[harness]): PendingAgentSwitch => {
+		let next: PendingAgentSwitch = { harness };
+		const capture = (picked: PendingAgentSwitch) => { next = picked; };
+		const bare = otherSource(harness, undefined, capture);
+		if (model && bare.models.some((row) => row.id === model && !row.unavailableReason)) bare.onPickModel?.(model);
+		const effort = lastEfforts[harness];
+		const withModel = otherSource(harness, next, capture);
+		if (effort && effort !== withModel.effort && withModel.efforts.some((choice) => choice.value === effort)) withModel.onPickEffort?.(effort);
+		return next;
+	};
 	// The rows below always describe who answers next: the pending agent, or the running one.
 	const shownHarness = pending?.harness ?? currentHarness;
 	const source = pending ? otherSource(pending.harness, pending) : currentSource;
@@ -406,7 +419,11 @@ export function AgentModelPicker({
 		countModelPick(harness, [id]);
 		// Remembered in every chat, so this agent's list starts with it next time.
 		rememberLastModel(harness, id);
-		if (harness !== currentHarness) return otherSource(harness, pending?.harness === harness ? pending : undefined).onPickModel?.(id);
+		if (harness !== currentHarness) {
+			if (pending?.harness === harness) return otherSource(harness, pending).onPickModel?.(id);
+			// A model of another agent found by search: that agent, at the effort last picked for it.
+			return onPendingChange(rememberedSwitch(harness, id));
+		}
 		keepCurrent();
 		currentSource.onPickModel?.(id);
 	};
@@ -453,7 +470,7 @@ export function AgentModelPicker({
 	const pickAgent = (id: string) => {
 		markModelPick();
 		if (id === currentHarness) keepCurrent();
-		else if (id !== pending?.harness) onPendingChange({ harness: id });
+		else if (id !== pending?.harness) onPendingChange(rememberedSwitch(id));
 	};
 	// Seen on the rail but not pickable from it now: a terminal's one-shot agent, or any other while switching is refused.
 	const blockedReason = (id: string): string | undefined => {
@@ -501,6 +518,8 @@ export function AgentModelPicker({
 							disabled={!source.onPickEffort}
 							onSelect={() => {
 								markModelPick();
+								// Remembered in every chat, so a switch to this agent starts at it next time.
+								if (source.onPickEffort) rememberLastEffort(shownHarness, choice.value);
 								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
 							}}
 							className="text-xs text-foreground"
