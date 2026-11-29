@@ -520,7 +520,10 @@ export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appA
 		const entry = runners.current.get(hostId);
 		const snapshot = snapshotsRef.current[hostId];
 		const config = entry?.runner.config;
-		if (config && snapshot?.connection === "open") return Promise.resolve(config);
+		// The runner holds a route only once the identity race has verified it, so
+		// it is usable before the machine's first poll answers (as the selected
+		// machine's is).
+		if (config && config.hostId === hostId) return Promise.resolve(config);
 		if (!entry) return Promise.reject(new MachineUnreachableError(snapshot?.name));
 		const waiting = waiters.wait(hostId, () => new MachineUnreachableError(snapshot?.name));
 		if (!snapshot?.reach.attempting && !config) void entry.runner.refresh();

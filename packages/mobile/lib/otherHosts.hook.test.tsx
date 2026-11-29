@@ -101,6 +101,26 @@ describe("other host ownership handoff", () => {
 		} finally { act(() => renderer.unmount()); }
 	});
 
+	// A route verified by the identity race is usable before the machine's first
+	// poll answers, as the selected machine's is: an action waits for no more.
+	it("hands a waiting action the verified route before the first poll answers", async () => {
+		const { getSessions } = await import("./api");
+		vi.mocked(getSessions).mockImplementation((config) => config.hostId === "b" ? new Promise(() => {}) : Promise.resolve({ projects: [], sessions: [], orchestrators: [], orchestratorId: null, stats: {} }));
+		const renderer = await renderHarness();
+		try {
+			expect(current.snapshots.b.config).toBe(configB);
+			expect(current.snapshots.b.connection).not.toBe("open");
+			let ready: ServerConfig | undefined;
+			await act(async () => {
+				void current.waitForConnection("b").then((config) => { ready = config; });
+				await Promise.resolve();
+			});
+			expect(ready).toBe(configB);
+		} finally {
+			act(() => renderer.unmount());
+		}
+	});
+
 	it("keeps verified runners when only a name, appearance, or recency changes", async () => {
 		const { connectToHost } = await import("./connectRuntime");
 		const renderer = await renderHarness();
