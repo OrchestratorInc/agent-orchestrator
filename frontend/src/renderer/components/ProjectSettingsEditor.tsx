@@ -88,7 +88,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -109,6 +109,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	save: (values: ProjectSettingsDraft) => Promise<{ values?: ProjectSettingsDraft; replacementError?: string | null }>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	saveUnchanged?: boolean;
+	/** Follow Chat choices without overwriting an edited orchestrator selection. */
+	refreshOrchestratorDefaults?: boolean;
 	/** Read-only sections appended to the General page (e.g. a Cloud project's Coder template). */
 	generalExtra?: ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
@@ -117,6 +119,20 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initialValues);
 	const saved = useRef(JSON.stringify(initialValues));
+	const upstreamOrchestrator = useRef({ agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel });
+	useEffect(() => {
+		const previous = upstreamOrchestrator.current;
+		const next = { agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel };
+		upstreamOrchestrator.current = next;
+		if (!refreshOrchestratorDefaults || (previous.agent === next.agent && previous.model === next.model)) return;
+		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
+		baseline.orchestratorAgent = next.agent;
+		baseline.orchestratorModel = next.model;
+		saved.current = JSON.stringify(baseline);
+		setDraft((current) => current.orchestratorAgent === previous.agent && current.orchestratorModel === previous.model
+			? { ...current, orchestratorAgent: next.agent, orchestratorModel: next.model }
+			: current);
+	}, [initialValues.orchestratorAgent, initialValues.orchestratorModel, refreshOrchestratorDefaults]);
 	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const [replacementError, setReplacementError] = useState<string>();

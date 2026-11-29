@@ -938,10 +938,17 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	};
 }
 
+// Model and agent choices can update the active orchestrator's project defaults.
+function refreshOrchestratorDefaults(queryClient: QueryClient, hostId?: string) {
+	void queryClient.invalidateQueries({ queryKey: hostId ? ["project", hostId] : ["project"] });
+	void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId] : ["project-config"] });
+}
+
 /** Drops what was cached from a session's outgoing agent once it switched. */
 async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string) {
 	// Catalogs are keyed by AO session id, so the outgoing agent's go before the new one can show them.
 	clearConversationProviderCatalogs(queryClient, sessionId, hostId);
+	refreshOrchestratorDefaults(queryClient, hostId);
 	await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 	await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
 	invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
@@ -1345,6 +1352,7 @@ export function useConversationCommands(
 		// Confirm from the daemon's response before enabling Remember. A background
 		// snapshot refetch can be slow; it must not expose the previous permission.
 		onSuccess: async (settings, { targetSessionId }, context) => {
+			refreshOrchestratorDefaults(queryClient, hostId);
 			if (context?.write !== settingsWrites.current.latest) return;
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
 			await queryClient.cancelQueries({ queryKey });
@@ -2180,6 +2188,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			return write;
 		},
 		onSuccess: ({ controllerEpoch, options }, _variables, context) => {
+			refreshOrchestratorDefaults(queryClient, hostId);
 			if (context?.write !== writes.current.latest) return;
 			if (controllerEpoch !== conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId))) {
 				return;

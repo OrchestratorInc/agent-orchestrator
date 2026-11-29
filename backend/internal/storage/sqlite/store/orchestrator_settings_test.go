@@ -1,0 +1,140 @@
+package store_test
+
+import (
+	"context"
+	"database/sql"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+func TestConversationSettingsSynchronizeOnlyLiveOrchestratorDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		kind       domain.SessionKind
+		terminated bool
+		wantModel  string
+	}{
+		{"orchestrator", domain.KindOrchestrator, false, "selected-model"},
+		{"worker", domain.KindWorker, false, "saved-model"},
+		{"terminated orchestrator", domain.KindOrchestrator, true, "saved-model"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newTestStore(t)
+			seedProject(t, s, "sync")
+			project, _, _ := s.GetProject(ctx, "sync")
+			project.Config.Orchestrator.Harness = domain.HarnessClaudeCode
+			project.Config.Orchestrator.AgentConfig.Model = "saved-model"
+			project.Config.Worker.Harness = domain.HarnessCodex
+			project.Config.Worker.AgentConfig.Model = "worker-model"
+			if err := s.UpsertProject(ctx, project); err != nil {
+				t.Fatal(err)
+			}
+			rec := sampleRecord("sync")
+			rec.Kind = tc.kind
+			rec.IsTerminated = tc.terminated
+			session, err := s.CreateSession(ctx, rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := s.CreateConversation(ctx, "sync-conversation", domain.ConversationScopeSession, "sync", session.ID, rec.CreatedAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "selected-model"}, rec.UpdatedAt); err != nil {
+				t.Fatal(err)
+			}
+			got, _, err := s.GetProject(ctx, "sync")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Config.Orchestrator.AgentConfig.Model != tc.wantModel {
+				t.Fatalf("orchestrator model = %q, want %q", got.Config.Orchestrator.AgentConfig.Model, tc.wantModel)
+			}
+			if tc.kind == domain.KindOrchestrator && !tc.terminated {
+				active, _, err := s.GetSession(ctx, session.ID)
+				if err != nil || active.Metadata.Model != "selected-model" {
+					t.Fatalf("session model = %q, err=%v", active.Metadata.Model, err)
+				}
+			}
+			if !reflect.DeepEqual(got.Config.Worker, project.Config.Worker) {
+				t.Fatalf("worker defaults changed: %+v", got.Config.Worker)
+			}
+			saved, err := s.ConversationForSession(ctx, session.ID)
+			if err != nil || saved.Settings.Model != "selected-model" {
+				t.Fatalf("conversation settings = %+v, err=%v", saved.Settings, err)
+			}
+		})
+	}
+}
+
+func TestOrchestratorModelWriteRollsBackWithProjectFailure(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	seedProject(t, s, "atomic-sync")
+	rec := sampleRecord("atomic-sync")
+	rec.Kind = domain.KindOrchestrator
+	session, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.CreateConversation(ctx, "atomic-sync", domain.ConversationScopeProject, "atomic-sync", session.ID, rec.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "source-model"}, rec.UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`CREATE TRIGGER reject_orchestrator_settings BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'injected settings failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "new-model"}, rec.UpdatedAt); err == nil {
+		t.Fatal("expected project write failure")
+	}
+	saved, err := s.ConversationForSession(ctx, session.ID)
+	if err != nil || saved.Settings.Model != "source-model" {
+		t.Fatalf("settings did not roll back: %+v, %v", saved.Settings, err)
+	}
+	project, _, err := s.GetProject(ctx, "atomic-sync")
+	if err != nil || project.Config.Orchestrator.AgentConfig.Model != "source-model" {
+		t.Fatalf("project defaults changed: %+v, %v", project.Config.Orchestrator, err)
+	}
+}
+
+func TestStaleOrchestratorCannotChangeDefaults(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "stale-sync")
+	rec := sampleRecord("stale-sync")
+	rec.Kind = domain.KindOrchestrator
+	old, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.CreateConversation(ctx, "stale-sync", domain.ConversationScopeSession, "stale-sync", old.ID, rec.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.CreatedAt = rec.CreatedAt.Add(time.Second)
+	if _, err := s.CreateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "stale-model"}, rec.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	project, _, err := s.GetProject(ctx, "stale-sync")
+	if err != nil || project.Config.Orchestrator.AgentConfig.Model != "" {
+		t.Fatalf("stale coordinator changed defaults: %+v %v", project.Config.Orchestrator, err)
+	}
+}

@@ -243,3 +243,33 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false, error: undefined })));
 	});
 });
+
+describe("orchestrator defaults refreshed from Chat", () => {
+	function refreshedEditor(values: ProjectSettingsDraft, save: (values: ProjectSettingsDraft) => Promise<{}>) {
+		return <QueryClientProvider client={new QueryClient()}><TooltipProvider>
+			<ProjectSettingsEditor initialValues={values} refreshOrchestratorDefaults section="agents"
+				capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: true }}
+				details={[]} modelScope={() => ""} save={save}
+				renderAgent={({ role, value, onChange }) => <input aria-label={`${role} choice`} value={value} onChange={(event) => onChange(event.target.value)} />} />
+		</TooltipProvider></QueryClientProvider>;
+	}
+
+	it("refreshes untouched orchestrator choices while preserving worker edits", async () => {
+		const save = vi.fn().mockResolvedValue({});
+		const view = render(refreshedEditor(initialValues, save));
+		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "goose" } });
+		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "new-chat-model" }, save));
+		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("pi");
+		expect(screen.getByLabelText("worker choice")).toHaveValue("goose");
+		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ workerAgent: "goose", orchestratorAgent: "pi", orchestratorModel: "new-chat-model" })));
+	});
+
+	it("preserves an unsaved orchestrator choice when Chat defaults refresh", async () => {
+		const save = vi.fn().mockResolvedValue({});
+		const view = render(refreshedEditor(initialValues, save));
+		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
+		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "new-chat-model" }, save));
+		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("goose");
+		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ orchestratorAgent: "goose", orchestratorModel: "", workerAgent: "codex" })));
+	});
+});
