@@ -291,6 +291,7 @@ import {
 	alreadyLooking,
 	createTaggedToasts,
 	dockBounceType,
+	playsOwnSound,
 	shouldReplaceBounce,
 	shouldSignalAttention,
 	shouldToast,
@@ -4479,20 +4480,17 @@ ipcMain.handle(
 		// A cloud mention or aside reply about a session not on screen alerts
 		// even while the window has focus (`alertWhenFocused`).
 		const looking = alreadyLooking(mainWindow.isFocused(), notification);
-		// On Linux the sound ignores that guess: Wayland gives apps no reliable
-		// visibility, so a window parked on another workspace still reports
-		// focused/visible and would otherwise stay silent. macOS and Windows
-		// report focus accurately and keep the quieter behaviour.
-		const playsSound =
-			shouldSignalAttention(notification.type) &&
-			soundNotificationsEnabled &&
-			(process.platform === "linux" || !looking);
+		const toasts = !looking && shouldToast(notification, ElectronNotification.isSupported());
+		// AO's own sound: on Linux even while "looking" (Wayland misreports
+		// focus); on macOS the toast chimes instead, so Focus can hold it back
+		// (see playsOwnSound).
+		const playsSound = playsOwnSound(process.platform, { type: notification.type, looking, toasts }, soundNotificationsEnabled);
 		if (playsSound) playNotificationSound();
 		if (looking) return;
 		// OS toast: a native banner the user can click to jump straight back to the
 		// session. Fires for every backend notification type (see shouldToast), so a
 		// new type in notification.go never silently loses its toast.
-		if (shouldToast(notification, ElectronNotification.isSupported())) {
+		if (toasts) {
 			const toast = new ElectronNotification({
 				title: notification.title,
 				body: notification.body,
