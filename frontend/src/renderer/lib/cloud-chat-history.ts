@@ -24,6 +24,12 @@ export const CLOUD_CHAT_OLDER_PAGE = 200;
  */
 export const CLOUD_CHAT_READ_BACK_PAGES = 5;
 /**
+ * How long the read back waits, in all, for older pages another read has in
+ * flight. A read that never settles (a hung request) ends the read back
+ * there, and "Load earlier messages" reads on, instead of waiting forever.
+ */
+export const CLOUD_CHAT_READ_BACK_WAIT_MS = 30_000;
+/**
  * How long a closed chat keeps its events: reopened within it, the
  * conversation shows at once and only what is newer is read. React Query's
  * default (5 min) made a chat reopened after a short break read its whole
@@ -83,7 +89,7 @@ export async function readBackToCloudChat(
 	client: ChatEventsClient,
 	orgId: string,
 	sessionId: string,
-	{ holdsConversation, pages = CLOUD_CHAT_READ_BACK_PAGES }: { holdsConversation: (events: CloudCpClientEvent[]) => boolean; pages?: number },
+	{ holdsConversation, pages = CLOUD_CHAT_READ_BACK_PAGES, waitMs = CLOUD_CHAT_READ_BACK_WAIT_MS }: { holdsConversation: (events: CloudCpClientEvent[]) => boolean; pages?: number; waitMs?: number },
 ): Promise<void> {
 	const eventsKey = cloudChatEventsKey(orgId, sessionId);
 	const historyKey = cloudChatHistoryKey(orgId, sessionId);
@@ -91,6 +97,7 @@ export async function readBackToCloudChat(
 	if (!started || started.readBack) return;
 	const { generation } = started;
 	queryClient.setQueryData<CloudChatHistory>(historyKey, { ...started, readBack: "running" });
+	let waited = 0;
 	try {
 		for (let read = 0; read < pages;) {
 			const history = queryClient.getQueryData<CloudChatHistory>(historyKey);
@@ -98,7 +105,9 @@ export async function readBackToCloudChat(
 			// A list that started over reads back on its own.
 			if (history?.generation !== generation || !history.hasOlder || !events || holdsConversation(events)) return;
 			if (history.loadingOlder) {
+				if (waited >= waitMs) return;
 				await new Promise((resolve) => setTimeout(resolve, 50));
+				waited += 50;
 				continue;
 			}
 			read++;

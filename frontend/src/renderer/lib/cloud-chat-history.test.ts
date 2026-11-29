@@ -328,4 +328,13 @@ describe("readBackToCloudChat", () => {
 		await reading;
 		expect(cloud.listChatEvents).toHaveBeenCalledTimes(1);
 	});
+
+	it("stops waiting for a page that never settles, and ends the read back", async () => {
+		// Another read's page is stuck in flight (loadingOlder never clears).
+		const queryClient = held(range(801, 1000, update), 801, true);
+		const cloud = client();
+		await readBackToCloudChat(queryClient, cloud, ORG, SESSION, { holdsConversation, waitMs: 150 });
+		expect(cloud.listChatEvents).not.toHaveBeenCalled();
+		expect(history(queryClient)).toMatchObject({ readBack: "ended", hasOlder: true });
+	});
 });

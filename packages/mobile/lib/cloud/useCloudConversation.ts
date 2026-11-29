@@ -4,7 +4,7 @@ import { AppState } from "react-native";
 import { shouldPoll } from "../appStatePoll";
 import type { ConversationSnapshot } from "../chat/types";
 import type { CloudClient } from "./client";
-import { CLOUD_CHAT_READ_BACK_PAGES, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
+import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
@@ -408,11 +408,15 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		const started = { key: chatKey, generation: own, running: true };
 		setReadBack(started);
 		void (async () => {
+			let waited = 0;
 			for (let read = 0; read < CLOUD_CHAT_READ_BACK_PAGES;) {
 				if (generation.current !== own || !historyRef.current?.hasOlder || holdsConversation(eventsRef.current)) return;
-				// A page another read has in flight is waited for, not counted.
+				// A page another read has in flight is waited for, not counted, and
+				// only so long: a read that never settles ends the read back.
 				if (loadingOlderRef.current) {
+					if (waited >= CLOUD_CHAT_READ_BACK_WAIT_MS) return;
 					await new Promise((resolve) => setTimeout(resolve, 50));
+					waited += 50;
 					continue;
 				}
 				read++;
