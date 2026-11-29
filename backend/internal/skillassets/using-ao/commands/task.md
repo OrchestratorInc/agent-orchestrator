@@ -85,6 +85,10 @@ With `--json` the object has three more fields, always present in this mode:
   task, including turns that its workers' reports started after its own turn;
   while it is still answering those reports the task reads `running`. A turn
   a person starts afterwards is a new task and is not included.
+  A report the daemon holds back (retrying a refused delivery, or keeping it
+  for the next message) is not visible to this command, so `reply` can come
+  from before the orchestrator answered it; `workers` still has each
+  worker's own reply.
 - `replyTruncated`: `true` when `reply` was shortened.
 - `workers`: for a task sent to a Chat orchestrator, each worker it started as
   `{sessionId, status, reason, reply, replyTruncated}` (a worker's reply is
