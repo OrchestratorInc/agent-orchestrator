@@ -179,17 +179,21 @@ session's account with `"$ao_bin" account show <session-id> --json`. Pass the re
 session ID; without one it reports the current session. This read-only lookup returns
 only account IDs, falling back to the provider's default when none is saved.
 
-`account ls` (`GET /agents/accounts`) is not passive: it re-reads sign-in and limits for
-any account whose reading is due, which runs CLI or provider calls, and it returns
-every account's identity and limits. Read it only for account symptoms, record the
-time, and keep only the session's account and its diagnostic fields. Don't use
-`--refresh`, `account switch`, or `account default`.
+`GET /agents/accounts` (behind `account ls`) is not passive: it re-reads sign-in and
+limits for any account whose reading is due, which runs CLI or provider calls, and it
+returns every account's identity and limits. Read it only for account symptoms, record
+the time, and keep only the session's account and its diagnostic fields. Read it from
+the daemon, not `account ls --json`, which drops `problemKind`, `limits`, and
+`sameLoginAs`. Don't use `--refresh`, `account switch`, or `account default`.
 
 ```bash
 sid=<session-id>  # the reporter's session
 acct=$("$ao_bin" account show "$sid" --json | jq -r '.claude // empty')  # .codex for Codex
-"$ao_bin" account ls --json | jq --arg a "$acct" '.accounts[] | select(.id == $a)
-  | {id, provider, kind, default, signedIn, loggedIn, problem, problemKind, limits}'
+if [ -n "$port" ]; then  # $port and $api from the snippet above
+  curl -fsS "$api/accounts" | jq --arg a "$acct" '.accounts[] | select(.id == $a)
+    | {id, provider, kind, default, signedIn, loggedIn, problem, problemKind, limits,
+       sameLoginAs}'
+fi
 ```
 
 Don't call any non-GET `/agents/*` route just to collect evidence; they run native
