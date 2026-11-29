@@ -335,7 +335,7 @@ export class TrustedInput {
  * Mouse buttons and keys a gesture has pressed but not yet released, so a
  * cancelled gesture never leaves the page with a stuck button or modifier.
  */
-class HeldInput {
+export class HeldInput {
 	private mouse?: { x: number; y: number; button: string };
 	private readonly keys = new Map<string, Record<string, unknown>>();
 
@@ -352,26 +352,32 @@ class HeldInput {
 	}
 
 	async release(send: Send, releaseCapture: () => Promise<void>): Promise<void> {
-		if (this.mouse) {
-			await releaseCapture();
-			// Releasing on the pressed target completes a click (and can submit a
-			// form). Move outside the viewport first, then release there. If the
-			// move fails, the release still uses the outside coordinates. Capture
-			// has already been cleared; buttons:0 prevents re-capture on movement.
-			const outside = { x: -1, y: -1, button: this.mouse.button };
-			await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...outside, buttons: 0 }).catch(() => undefined);
-			await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...outside, buttons: 0, clickCount: 1 }).catch(() => undefined);
-			this.mouse = undefined;
-		}
-		for (const [code, params] of [...this.keys].reverse()) {
-			await send("Input.dispatchKeyEvent", {
-				type: "keyUp",
-				key: params.key,
-				code: params.code,
-				windowsVirtualKeyCode: params.windowsVirtualKeyCode,
-				modifiers: 0,
-			}).catch(() => undefined);
-			this.keys.delete(code);
+		try {
+			if (this.mouse) {
+				// If capture cleanup fails (throws), the button stays pressed: an up
+				// would go to whatever holds capture and could activate it.
+				await releaseCapture();
+				// Releasing on the pressed target completes a click (and can submit a
+				// form). Move outside the viewport first, then release there. If the
+				// move fails, the release still uses the outside coordinates. Capture
+				// has already been cleared; buttons:0 prevents re-capture on movement.
+				const outside = { x: -1, y: -1, button: this.mouse.button };
+				await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...outside, buttons: 0 }).catch(() => undefined);
+				await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...outside, buttons: 0, clickCount: 1 }).catch(() => undefined);
+				this.mouse = undefined;
+			}
+		} finally {
+			// Keys have no capture to clear: let go of them whatever the mouse did.
+			for (const [code, params] of [...this.keys].reverse()) {
+				await send("Input.dispatchKeyEvent", {
+					type: "keyUp",
+					key: params.key,
+					code: params.code,
+					windowsVirtualKeyCode: params.windowsVirtualKeyCode,
+					modifiers: 0,
+				}).catch(() => undefined);
+				this.keys.delete(code);
+			}
 		}
 	}
 }
