@@ -3,6 +3,7 @@ package hermes
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,5 +98,40 @@ func TestHomebrewKegOnNewerLine(t *testing.T) {
 	support, reason, _ := probeNativeVersion(t.Context(), launcher)
 	if support != releaseNewer || !strings.Contains(reason, "newer than the Hermes release lines") {
 		t.Fatalf("Homebrew 0.24.0 keg: support=%v reason=%q; want releaseNewer", support, reason)
+	}
+}
+
+// A clean checkout tagged both v0.20.9 and v0.24.0 at HEAD is on the newer
+// line: the older, unsupported tag sorts first and must not hide it.
+func TestSourceCheckoutPrefersNewerTagOverUnsupported(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "release")
+	git("tag", "v0.20.9")
+	git("tag", "v0.24.0")
+	launcher := filepath.Join(root, ".hermes", "bin", "hermes")
+	if err := os.MkdirAll(filepath.Dir(launcher), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	head := git("rev-parse", "HEAD")
+	banner := "Hermes Agent vgit." + head[:7] + " (2026.12.1) · stable · local " + head[:12]
+	if got := SourceReleaseTag(t.Context(), launcher, banner); got != "v0.24.0" {
+		t.Fatalf("SourceReleaseTag = %q, want v0.24.0", got)
+	}
+	if got := sourceCheckoutSupport(t.Context(), launcher, banner); got != releaseNewer {
+		t.Fatalf("sourceCheckoutSupport = %v, want releaseNewer", got)
 	}
 }

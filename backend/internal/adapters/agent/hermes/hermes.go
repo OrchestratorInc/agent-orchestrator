@@ -694,8 +694,9 @@ func homebrewKegVersion(launcher string) string {
 // source stamp. So git itself must report that the launcher's source
 // checkout is at the banner's commit, has no tracked modifications, and
 // carries an effective vX.Y.Z tag on that commit (preferring a qualified
-// line). Asking git covers packed and loose refs, shadowing, annotated tags
-// in packs and alternates. It returns "" otherwise, including without git.
+// line, then a newer one). Asking git covers packed and loose refs,
+// shadowing, annotated tags in packs and alternates. It returns "" otherwise,
+// including without git.
 func SourceReleaseTag(ctx context.Context, launcher, banner string) string {
 	firstLine, _, _ := strings.Cut(banner, "\n")
 	m := nativeSourceVersionLine.FindStringSubmatch(strings.TrimSuffix(firstLine, "\r"))
@@ -724,9 +725,13 @@ func SourceReleaseTag(ctx context.Context, launcher, banner string) string {
 		}
 	}
 	slices.Sort(tags)
-	for _, tag := range tags {
-		if supportedNativeVersion("Hermes Agent " + tag) {
-			return tag
+	// A qualified tag, then a newer-line one, then any: an older or
+	// unsupported tag on the same commit must not hide a usable one.
+	for _, want := range []releaseSupport{releaseQualified, releaseNewer} {
+		for _, tag := range tags {
+			if nativeReleaseSupport("Hermes Agent "+tag) == want {
+				return tag
+			}
 		}
 	}
 	if len(tags) > 0 {
