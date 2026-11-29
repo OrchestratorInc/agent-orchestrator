@@ -127,8 +127,12 @@ func (*Plugin) resolveRelease(ctx context.Context) (resolvedLauncher, error) {
 	var unconfirmed []string
 	var newer []resolvedLauncher
 	validate := func(ctx context.Context, path string) bool {
-		if identityConfirmed(ctx, path) {
-			return true
+		if support, note, ok := cachedRelease(ctx, path); ok {
+			if support == releaseQualified {
+				return true
+			}
+			newer = append(newer, resolvedLauncher{path: path, support: releaseNewer, note: note})
+			return false
 		}
 		// Retry once: a probe can fail transiently on a loaded machine.
 		var reason string
@@ -139,7 +143,10 @@ func (*Plugin) resolveRelease(ctx context.Context) (resolvedLauncher, error) {
 				return true
 			}
 			if support == releaseNewer {
-				forgetIdentity(path)
+				// Remembered like a qualified launcher: the search keeps going
+				// past it for a qualified one, so without this every lookup
+				// re-probes each newer install and outlasts readiness's budget.
+				rememberRelease(path, releaseNewer, why)
 				newer = append(newer, resolvedLauncher{path: path, support: releaseNewer, note: why})
 				return false
 			}
@@ -216,11 +223,12 @@ func customHomeCandidates() []string {
 	return []string{filepath.Join(home, "hermes-agent", ".hermes", "bin", "hermes")}
 }
 
-// confirmedIdentities remembers launchers whose --version banner passed, so a
-// spawn or restore right after readiness's launch check reuses that probe
-// instead of waiting on another Python start. A launcher can forward to code
-// that changes without touching the launcher file, so an entry is also keyed
-// on the installation's revision and expires after confirmedIdentityTTL.
+// confirmedIdentities remembers launchers whose --version banner passed, as
+// qualified or newer-line, so a spawn or restore right after readiness's launch
+// check reuses that probe instead of waiting on another Python start. A
+// launcher can forward to code that changes without touching the launcher file,
+// so an entry is also keyed on the installation's revision and expires after
+// confirmedIdentityTTL.
 var confirmedIdentities sync.Map
 
 // confirmedIdentityTTL is long enough to span AO's launch readiness check and
@@ -236,7 +244,9 @@ type binaryIdentity struct {
 
 type confirmedIdentity struct {
 	binaryIdentity
-	at time.Time
+	at      time.Time
+	support releaseSupport
+	note    string
 }
 
 func currentIdentity(path string) (binaryIdentity, bool) {
@@ -455,28 +465,36 @@ func gitDirs(checkout string) (gitDir, commonDir string) {
 }
 
 func identityConfirmed(ctx context.Context, path string) bool {
+	support, _, ok := cachedRelease(ctx, path)
+	return ok && support == releaseQualified
+}
+
+// cachedRelease returns a remembered probe of path while the launcher, its
+// install revision and its clean source state are unchanged and the entry is
+// younger than confirmedIdentityTTL.
+func cachedRelease(ctx context.Context, path string) (releaseSupport, string, bool) {
 	current, ok := currentIdentity(path)
 	if !ok {
-		return false
+		return releaseUnsupported, "", false
 	}
 	// A shell wrapper whose source checkout AO cannot name could forward to
 	// changed code with no visible revision, so it is always re-probed.
 	// Homebrew's versioned Cellar target already names its release.
 	root := launcherSourceRoot(path)
 	if !inCellar(current.target) && isShellScript(current.target) && root == "" {
-		return false
+		return releaseUnsupported, "", false
 	}
 	remembered, found := confirmedIdentities.Load(path)
 	entry, ok := remembered.(confirmedIdentity)
 	if !found || !ok || entry.binaryIdentity != current || time.Since(entry.at) >= confirmedIdentityTTL {
-		return false
+		return releaseUnsupported, "", false
 	}
 	// A tracked edit changes neither the launcher nor HEAD; the probe's
 	// clean-source condition must still hold when its result is reused.
 	if root != "" && !sourceUnmodified(ctx, root) {
-		return false
+		return releaseUnsupported, "", false
 	}
-	return true
+	return entry.support, entry.note, true
 }
 
 func inCellar(path string) bool {
@@ -494,9 +512,13 @@ func isShellScript(path string) bool {
 	return n == 2 && string(b) == "#!"
 }
 
-func rememberIdentity(path string) {
+func rememberIdentity(path string) { rememberRelease(path, releaseQualified, "") }
+
+// rememberRelease records a probe that classified path as qualified or newer,
+// with note saying why a newer-line launcher is not qualified.
+func rememberRelease(path string, support releaseSupport, note string) {
 	if current, ok := currentIdentity(path); ok {
-		confirmedIdentities.Store(path, confirmedIdentity{binaryIdentity: current, at: time.Now()})
+		confirmedIdentities.Store(path, confirmedIdentity{binaryIdentity: current, at: time.Now(), support: support, note: note})
 	}
 }
 
@@ -544,7 +566,7 @@ func probeNativeVersion(ctx context.Context, path string) (support releaseSuppor
 	case support == releaseQualified:
 		return support, "", false
 	case support == releaseNewer:
-		return support, fmt.Sprintf("version banner %q is newer than the Hermes release lines Orchestrator's terminal view has been checked against (%s)", firstLine, qualifiedLinesText()), false
+		return support, fmt.Sprintf("version banner %q is on a release line newer than the qualified ones (%s)", firstLine, qualifiedLinesText()), false
 	case err != nil:
 		return support, fmt.Sprintf("version probe failed (%v): %q", err, firstLine), false
 	}
@@ -943,7 +965,8 @@ func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, con
 	// speaks ACP and does not depend on them.
 	if launcher.support != releaseQualified {
 		newest := qualifiedReleaseLines[len(qualifiedReleaseLines)-1]
-		return nil, fmt.Errorf("hermes: %s: %s; use Chat for this session, or install a v%d.%d release to use the terminal", launcher.path, launcher.note, newest[0], newest[1])
+		refused := &ports.LaunchRefusedError{Message: fmt.Sprintf("This Hermes release is newer than the Hermes versions Orchestrator's terminal view has been checked against (%s). Use Chat for this session, or install a v%d.%d release to use the terminal.", qualifiedLinesText(), newest[0], newest[1])}
+		return nil, fmt.Errorf("hermes: %s: %s: %w", launcher.path, launcher.note, refused)
 	}
 	binary := launcher.path
 	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath, "--continue", conversation}

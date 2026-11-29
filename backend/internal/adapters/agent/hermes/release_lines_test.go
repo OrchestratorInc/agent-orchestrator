@@ -52,10 +52,23 @@ func TestNewerReleaseLineRunsChatButNotTerminal(t *testing.T) {
 	if err == nil {
 		t.Fatal("terminal launched a release line whose chrome AO has not checked")
 	}
-	for _, want := range []string{`"Hermes Agent v0.24.0`, "newer than the Hermes release lines", "v0.21, v0.22, v0.23", "use Chat for this session", "install a v0.23 release"} {
+	// The log keeps the launcher and its banner; the user gets fixed text.
+	for _, want := range []string{binary, `"Hermes Agent v0.24.0`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("terminal refusal %q does not mention %q", err, want)
 		}
+	}
+	var refused *ports.LaunchRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("terminal refusal %v is not a LaunchRefusedError", err)
+	}
+	for _, want := range []string{"newer than the Hermes versions", "v0.21, v0.22, v0.23", "Use Chat for this session", "install a v0.23 release"} {
+		if !strings.Contains(refused.Message, want) {
+			t.Errorf("user message %q does not mention %q", refused.Message, want)
+		}
+	}
+	if strings.Contains(refused.Message, binary) || strings.Contains(refused.Message, "v0.24.0") {
+		t.Errorf("user message %q carries the path or command output", refused.Message)
 	}
 }
 
@@ -96,7 +109,7 @@ func TestNewMajorStaysUnverified(t *testing.T) {
 func TestHomebrewKegOnNewerLine(t *testing.T) {
 	launcher := writeHomebrewKeg(t, "hermes-agent", "0.24.0", "0.24.0", "Hermes Agent vunknown (2026.12.1)")
 	support, reason, _ := probeNativeVersion(t.Context(), launcher)
-	if support != releaseNewer || !strings.Contains(reason, "newer than the Hermes release lines") {
+	if support != releaseNewer || !strings.Contains(reason, "newer than the qualified ones") {
 		t.Fatalf("Homebrew 0.24.0 keg: support=%v reason=%q; want releaseNewer", support, reason)
 	}
 }
@@ -133,5 +146,42 @@ func TestSourceCheckoutPrefersNewerTagOverUnsupported(t *testing.T) {
 	}
 	if got := sourceCheckoutSupport(t.Context(), launcher, banner); got != releaseNewer {
 		t.Fatalf("sourceCheckoutSupport = %v, want releaseNewer", got)
+	}
+}
+
+// Break caught live: a newer-line launcher was re-probed on every lookup, and
+// the search probes every install looking for a qualified one, so readiness's
+// 10s auth check timed out and Hermes stayed "auth unknown". Its probe is now
+// remembered like a qualified one.
+func TestNewerReleaseLineProbeIsRemembered(t *testing.T) {
+	local := fakeNativeBinary(t)
+	if err := os.Remove(local); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Dir(filepath.Dir(filepath.Dir(local)))
+	count := filepath.Join(home, "probes")
+	launcher := filepath.Join(home, ".hermes", "hermes-agent", ".hermes", "bin", "hermes")
+	if err := os.MkdirAll(filepath.Dir(launcher), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho probe >> '" + count + "'\necho 'Hermes Agent v0.24.0'\n"
+	if err := os.WriteFile(launcher, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if path, err := New().ResolveBinary(t.Context()); err != nil || path != launcher {
+			t.Fatalf("ResolveBinary = %q, %v; want %q", path, err, launcher)
+		}
+	}
+	var refused *ports.LaunchRefusedError
+	if _, err := New().GetLaunchCommand(t.Context(), ports.LaunchConfig{DataDir: t.TempDir(), SessionID: "ao-1", WorkspacePath: "/workspace"}); !errors.As(err, &refused) {
+		t.Fatalf("cached newer-line launcher reached the terminal: %v", err)
+	}
+	b, err := os.ReadFile(count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probes := strings.Count(string(b), "probe"); probes != 1 {
+		t.Fatalf("newer-line launcher probed %d times across four lookups; want 1", probes)
 	}
 }
