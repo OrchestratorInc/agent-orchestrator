@@ -229,6 +229,27 @@ describe("content operations", () => {
 			expect(disarm(token)).toEqual({ mismatch: false });
 		});
 
+		it("holds back a click whose events pointer capture sends to another element", () => {
+			const save = document.getElementById("save")!;
+			const other = document.getElementById("status")!;
+			const token = arm(refFor("Save"), { presses: true });
+			// The approved button is under the pointer, but the page captured the
+			// pointer to another element, so that is where the events go.
+			stack(document, [save, document.body]);
+			expect(release(other, "pointerup")).toBe(true);
+			expect(release(other, "click")).toBe(true);
+			expect(disarm(token)).toEqual({ mismatch: true });
+		});
+
+		it("lets a drag's release through when pointer capture sends it to the dragged element", () => {
+			const save = document.getElementById("save")!;
+			const dragged = document.getElementById("status")!;
+			const token = arm(refFor("Save"));
+			stack(document, [save, document.body]);
+			expect(release(dragged, "pointerup")).toBe(false);
+			expect(disarm(token)).toEqual({ mismatch: false });
+		});
+
 		it("keeps holding back once a press has missed, even if the target is back under the pointer", () => {
 			const save = document.getElementById("save")!;
 			const cover = document.createElement("div");

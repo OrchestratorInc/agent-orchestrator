@@ -107,10 +107,12 @@ function armPressGuard(document: Document, expectFocus: string): void {
 // after any check. The guard checks each release, and for a click each press,
 // as it is dispatched. It looks at the topmost element under the pointer, which
 // is what the browser delivers to (an overlay over the target counts as
-// missing it), not at the event target, which pointer capture can pin to
-// another element. An event that would not reach the approved target is
-// cancelled, along with the clicks that would follow it, and once one has
-// missed, every later one is cancelled too.
+// missing it). For a drag that is all: pointer capture can pin its release to
+// the dragged element. A click (presses) must also start at the approved
+// element, press, release, and the click itself, so the page cannot capture
+// the pointer to another element and have that one clicked. An event that
+// misses is cancelled, along with the clicks that would follow it, and once
+// one has missed, every later one is cancelled too.
 //
 // In a document that encloses the approved frame (outside), any such event
 // missed it: an event that reaches the frame never reaches its parent.
@@ -151,8 +153,8 @@ function armReleaseGuard(document: Document, target: Element | null, presses: bo
 	releaseGuard?.stop();
 	const token = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 	const view = document.defaultView;
-	const checked = presses ? [...RELEASE_EVENTS, ...PRESS_EVENTS] : RELEASE_EVENTS;
-	const types = [...checked, ...AFTER_RELEASE_EVENTS];
+	const checked = presses ? [...RELEASE_EVENTS, ...PRESS_EVENTS, ...AFTER_RELEASE_EVENTS] : RELEASE_EVENTS;
+	const types = [...new Set([...checked, ...AFTER_RELEASE_EVENTS])];
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const guard: ReleaseGuard = {
 		token,
@@ -167,7 +169,10 @@ function armReleaseGuard(document: Document, target: Element | null, presses: bo
 		if (checked.includes(event.type)) {
 			if (!guard.mismatch && target) {
 				const { clientX, clientY } = event as MouseEvent;
-				if (within(target, hitAt(document, clientX, clientY))) return;
+				// Where the event starts, through shadow roots it was retargeted out of.
+				const origin = event.composedPath()[0] ?? event.target;
+				const reached = !presses || (origin instanceof Element && within(target, origin));
+				if (reached && within(target, hitAt(document, clientX, clientY))) return;
 			}
 			guard.mismatch = true;
 		} else if (!guard.mismatch) {
