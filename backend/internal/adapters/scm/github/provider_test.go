@@ -2658,3 +2658,78 @@ func TestListOpenPRsByBranchFiltersOnTheServer(t *testing.T) {
 		t.Fatalf("list requests = %d, want 1", n)
 	}
 }
+
+// A repository moved to another owner still answers under its old name
+// through GitHub's redirect, but the head filter matches only the current
+// owner. An empty answer is asked again once under the owner GitHub reports.
+func TestListOpenPRsByBranchFollowsATransferredRepositorysOwner(t *testing.T) {
+	f := newFakeGH(t)
+	var heads []string
+	f.on(http.MethodGet, "/repos/oldorg/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
+		head := r.URL.Query().Get("head")
+		heads = append(heads, head)
+		if head != "neworg:ao/x/fix" {
+			_ = json.NewEncoder(w).Encode([]any{})
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"number": 7, "html_url": "https://github.com/neworg/repo/pull/7", "state": "open",
+			"user": map[string]any{"login": "alice"},
+			"head": map[string]any{"ref": "ao/x/fix", "repo": map[string]any{"full_name": "neworg/repo"}},
+			"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "neworg/repo"}},
+		}})
+	})
+	f.on(http.MethodGet, "/repos/oldorg/repo", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"full_name": "neworg/repo", "owner": map[string]any{"login": "neworg"}})
+	})
+	p := newProviderForTest(t, f)
+
+	prs, err := p.ListOpenPRsByBranch(ctx(), ports.SCMRepo{Provider: "github", Owner: "oldorg", Name: "repo", Repo: "oldorg/repo"}, "ao/x/fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(heads, ",") != "oldorg:ao/x/fix,neworg:ao/x/fix" {
+		t.Fatalf("head filters = %v, want the old owner then the current one", heads)
+	}
+	if len(prs) != 1 || prs[0].HTMLURL != "https://github.com/neworg/repo/pull/7" || prs[0].Author != "alice" {
+		t.Fatalf("prs = %+v", prs)
+	}
+}
+
+// A branch with no PR yet costs no second listing when the owner has not
+// changed. The owner is remembered, so a repeat lookup does not read the
+// repository again, while a failed read keeps the empty answer and is retried.
+func TestListOpenPRsByBranchEmptyWithoutATransfer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		repoHandler http.HandlerFunc
+		repoReads   int
+	}{
+		"same owner": {repoHandler: func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"owner": map[string]any{"login": "Acme"}})
+		}, repoReads: 1},
+		"read fails": {repoHandler: func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+		}, repoReads: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeGH(t)
+			f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode([]any{})
+			})
+			f.on(http.MethodGet, "/repos/acme/repo", tc.repoHandler)
+			p := newProviderForTest(t, f)
+			for range 2 {
+				prs, err := p.ListOpenPRsByBranch(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, "ao/x/fix")
+				if err != nil || len(prs) != 0 {
+					t.Fatalf("prs=%+v err=%v", prs, err)
+				}
+			}
+			if n := f.callsTo(http.MethodGet, "/repos/acme/repo/pulls"); n != 2 {
+				t.Fatalf("list requests = %d, want one per lookup", n)
+			}
+			if n := f.callsTo(http.MethodGet, "/repos/acme/repo"); n != tc.repoReads {
+				t.Fatalf("repository reads = %d, want %d", n, tc.repoReads)
+			}
+		})
+	}
+}
