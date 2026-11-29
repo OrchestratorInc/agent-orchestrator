@@ -73,8 +73,7 @@ function readWhere(line: string): ArtifactCommentPlace | null {
 	return described ? { kind: "described", where: described[1]! } : null;
 }
 
-/** One message with every comment, in order, capped at the send limit. */
-export function formatArtifactCommentBatch(batch: ArtifactCommentBatch): string {
+function batchMessage(batch: ArtifactCommentBatch): string {
 	const count = batch.comments.length;
 	const name = compactText(batch.name, MAX_NAME_LENGTH).replaceAll("\"", "'");
 	const lines = [
@@ -91,24 +90,77 @@ export function formatArtifactCommentBatch(batch: ArtifactCommentBatch): string 
 		"",
 		CLOSING,
 	];
-	return limitMessage(lines.join("\n"), MAX_FILE_ANNOTATION_MESSAGE_LENGTH);
+	return lines.join("\n");
+}
+
+/** One message with every comment, in order, capped at the send limit. */
+export function formatArtifactCommentBatch(batch: ArtifactCommentBatch): string {
+	return limitMessage(batchMessage(batch), MAX_FILE_ANNOTATION_MESSAGE_LENGTH);
+}
+
+/**
+ * The comments as whole messages, each within the send limit and none cut
+ * short: as many comments to a message as fit, in order. A single comment
+ * always fits (its parts are capped well under the limit). `count` is how many
+ * of the batch's comments a message carries, to settle them as each is sent.
+ */
+export function formatArtifactCommentBatches(batch: ArtifactCommentBatch): Array<{ message: string; count: number }> {
+	const messages: Array<{ message: string; count: number }> = [];
+	let group: ArtifactBatchComment[] = [];
+	let groupMessage = "";
+	for (const comment of batch.comments) {
+		const next = batchMessage({ ...batch, comments: [...group, comment] });
+		if (group.length > 0 && next.length > MAX_FILE_ANNOTATION_MESSAGE_LENGTH) {
+			messages.push({ message: groupMessage, count: group.length });
+			group = [comment];
+			groupMessage = formatArtifactCommentBatch({ ...batch, comments: group });
+		} else {
+			group = [...group, comment];
+			groupMessage = group.length === 1 ? formatArtifactCommentBatch({ ...batch, comments: group }) : next;
+		}
+	}
+	if (group.length > 0) messages.push({ message: groupMessage, count: group.length });
+	return messages;
+}
+
+/**
+ * Reads comments `index`, `index + 1`, … `total` from `body`, which starts
+ * just past comment `index`'s heading. Feedback can itself hold a line that
+ * reads "Comment N:", so each candidate end is tried until the rest reads.
+ */
+function readComments(body: string, index: number, total: number): ArtifactBatchComment[] | null {
+	const comment = (block: string): ArtifactBatchComment | null => {
+		const split = block.indexOf("\nFeedback:\n");
+		if (split < 0) return null;
+		const place = readWhere(block.slice(0, split));
+		if (!place) return null;
+		const feedback = block.slice(split + "\nFeedback:\n".length);
+		return { place, feedback: feedback === "(empty)" ? "" : feedback };
+	};
+	if (index === total) {
+		// One more heading after the last means the count is wrong: not this message.
+		if (body.includes(`\n\nComment ${total + 1}:\n`)) return null;
+		const last = comment(body);
+		return last ? [last] : null;
+	}
+	const heading = `\n\nComment ${index + 1}:\n`;
+	for (let at = body.indexOf(heading); at >= 0; at = body.indexOf(heading, at + 1)) {
+		const first = comment(body.slice(0, at));
+		if (!first) continue;
+		const rest = readComments(body.slice(at + heading.length), index + 1, total);
+		if (rest) return [first, ...rest];
+	}
+	return null;
 }
 
 /** The batch a message carries, or null for any other message (a truncated one included). */
 export function parseArtifactCommentBatch(text: string): ArtifactCommentBatch | null {
 	const head = HEAD.exec(text);
 	if (!head || !text.endsWith(`\n\n${CLOSING}`)) return null;
+	const total = Number(head[1]);
+	if (!Number.isSafeInteger(total) || total < 1) return null;
 	const body = text.slice(head[0].length, text.length - CLOSING.length - 2);
-	const blocks = body.split(/\n\nComment \d+:\n/).slice(1);
-	if (blocks.length !== Number(head[1])) return null;
-	const comments: ArtifactBatchComment[] = [];
-	for (const block of blocks) {
-		const split = block.indexOf("\nFeedback:\n");
-		if (split < 0) return null;
-		const place = readWhere(block.slice(0, split));
-		if (!place) return null;
-		const feedback = block.slice(split + "\nFeedback:\n".length);
-		comments.push({ place, feedback: feedback === "(empty)" ? "" : feedback });
-	}
-	return { name: head[2]!, path: head[3]!, comments };
+	if (!body.startsWith("\n\nComment 1:\n")) return null;
+	const comments = readComments(body.slice("\n\nComment 1:\n".length), 1, total);
+	return comments ? { name: head[2]!, path: head[3]!, comments } : null;
 }

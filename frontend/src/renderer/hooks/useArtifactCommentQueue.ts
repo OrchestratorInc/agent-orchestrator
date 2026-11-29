@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { formatArtifactCommentBatch, type ArtifactCommentPlace } from "../../shared/artifact-comment-batch";
+import { formatArtifactCommentBatches, type ArtifactCommentPlace } from "../../shared/artifact-comment-batch";
 import type { FileAnnotationTarget } from "../../shared/file-annotations";
 import type { ActiveFileAnnotationTarget, FileAnnotationModel } from "../components/WorkspaceDiffView";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -13,6 +13,7 @@ import {
 	usePendingArtifactComments,
 	type ArtifactCommentSender,
 	type PendingArtifactComment,
+	unsentArtifactComments,
 } from "../stores/artifact-comments-store";
 
 export type ArtifactCommentQueueStatus = "idle" | "sending" | "sent" | "error";
@@ -39,18 +40,28 @@ export function daemonArtifactCommentSender(sessionId: string, hostId: string | 
 }
 
 /**
- * Sends `comments` on one artifact to its agent as one message. They leave
- * the list as the send starts and come back if it fails, so a comment is
- * never in two sends and never lost.
+ * Sends `comments` on one artifact to its agent, as few whole messages as
+ * fit the send limit (usually one). While a message is on its way its
+ * comments are out of view and out of any other send, but still saved; each
+ * message's comments are dropped only once it is accepted. A failed message
+ * stops the rest and leaves its comments, and those after it, to send again;
+ * a restart mid-send brings them back.
  */
 export async function sendArtifactComments(key: string, path: string, name: string, comments: readonly PendingArtifactComment[], send: ArtifactCommentSender): Promise<void> {
 	if (comments.length === 0) return;
+	const ids = comments.map((comment) => comment.id);
 	const store = useArtifactCommentsStore.getState();
-	store.take(key, comments.map((comment) => comment.id));
+	store.markSending(key, ids);
+	const messages = formatArtifactCommentBatches({ path, name, comments: comments.map(({ place, feedback }) => ({ place, feedback })) });
+	let sent = 0;
 	try {
-		await send(formatArtifactCommentBatch({ path, name, comments: comments.map(({ place, feedback }) => ({ place, feedback })) }));
+		for (const { message, count } of messages) {
+			await send(message);
+			store.settle(key, ids.slice(sent, sent + count));
+			sent += count;
+		}
 	} catch (error) {
-		useArtifactCommentsStore.getState().restore(key, name, [...comments]);
+		store.unmarkSending(key, ids.slice(sent));
 		throw error;
 	}
 }
@@ -88,14 +99,16 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 
 	// Keyed by session alone: the chat names the same session whichever host it is on.
 	const sessionKey = artifactCommentsSessionKey(sessionId);
-	const setFocused = useArtifactCommentsStore((state) => state.setFocused);
+	// Each view holds the focus while it shows; when the newest closes, the one under it has it again.
+	const [focusToken] = useState(() => Symbol("artifact-comments-focus"));
 	useEffect(() => {
 		if (!focused) return;
-		setFocused(sessionKey, { key, path, name, send });
-		return () => {
-			if (useArtifactCommentsStore.getState().focused[sessionKey]?.key === key) setFocused(sessionKey, undefined);
-		};
-	}, [focused, key, name, path, send, sessionKey, setFocused]);
+		useArtifactCommentsStore.getState().holdFocus(sessionKey, focusToken, { key, path, name, send });
+	}, [focusToken, focused, key, name, path, send, sessionKey]);
+	useEffect(() => {
+		if (!focused) return;
+		return () => useArtifactCommentsStore.getState().releaseFocus(sessionKey, focusToken);
+	}, [focusToken, focused, sessionKey]);
 
 	const run = useCallback(async (list: readonly PendingArtifactComment[]) => {
 		if (sentTimer.current !== null) window.clearTimeout(sentTimer.current);
@@ -129,7 +142,7 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 	}, [run]);
 	const add = useCallback((target: FileAnnotationTarget, feedback: string) => addAt(artifactCommentPlace(target), feedback), [addAt]);
 	const sendNow = useCallback((target: FileAnnotationTarget, feedback: string) => sendAt(artifactCommentPlace(target), feedback), [sendAt]);
-	const sendAll = useCallback(() => run(useArtifactCommentsStore.getState().pending[key]?.comments ?? []), [key, run]);
+	const sendAll = useCallback(() => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key)), [key, run]);
 	const remove = useCallback((id: string) => useArtifactCommentsStore.getState().remove(key, id), [key]);
 	const clear = useCallback(() => useArtifactCommentsStore.getState().clear(key), [key]);
 

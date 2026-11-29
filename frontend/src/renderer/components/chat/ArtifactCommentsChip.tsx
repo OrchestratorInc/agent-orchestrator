@@ -5,7 +5,9 @@ import {
 	artifactCommentsSessionKey,
 	useArtifactCommentsStore,
 	usePendingArtifactComments,
+	type ArtifactCommentSender,
 	type FocusedArtifact,
+	unsentArtifactComments,
 } from "../../stores/artifact-comments-store";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -20,14 +22,15 @@ export function useFocusedArtifactComments(sessionId: string): { artifact: Focus
 /**
  * Before the chat sends a message, the open artifact's unsent comments go to
  * the agent first, as their own message, so the agent has them when it reads
- * what was typed. A failed send puts them back and stops the message.
+ * what was typed. `send` replaces the artifact's own send (a steer, while a
+ * turn runs). A failed send leaves them and stops the message.
  */
-export async function sendFocusedArtifactComments(sessionId: string): Promise<void> {
+export async function sendFocusedArtifactComments(sessionId: string, send?: ArtifactCommentSender): Promise<void> {
 	const state = useArtifactCommentsStore.getState();
 	const artifact = state.focused[artifactCommentsSessionKey(sessionId)];
 	if (!artifact) return;
-	const comments = state.pending[artifact.key]?.comments ?? [];
-	await sendArtifactComments(artifact.key, artifact.path, artifact.name, comments, artifact.send);
+	const comments = unsentArtifactComments(state, artifact.key);
+	await sendArtifactComments(artifact.key, artifact.path, artifact.name, comments, send ?? artifact.send);
 }
 
 /**

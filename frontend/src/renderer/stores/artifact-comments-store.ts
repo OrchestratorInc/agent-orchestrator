@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { create } from "zustand";
 import type { ArtifactCommentPlace } from "../../shared/artifact-comment-batch";
 
@@ -70,20 +71,36 @@ function savePending(pending: Record<string, PendingArtifact>): void {
 }
 
 type ArtifactCommentsState = {
-	/** Unsent comments per artifact, kept across restarts until they are sent or removed. */
+	/** Unsent comments per artifact, kept across restarts until the agent has them or they are removed. */
 	pending: Record<string, PendingArtifact>;
+	/**
+	 * The ids of comments whose send is in flight, per artifact. Not saved: the
+	 * comments stay in `pending` (and on disk) until the send is accepted, so a
+	 * restart mid-send brings them back; while listed here they are in no other
+	 * send and not shown.
+	 */
+	sending: Record<string, readonly string[]>;
 	/** The artifact each session's viewer shows, by session key. Not saved. */
 	focused: Record<string, FocusedArtifact | undefined>;
+	/**
+	 * Every view holding a session's chat focus, oldest first; the newest one
+	 * is `focused`. When it closes the one under it takes the focus back.
+	 */
+	focusStack: Record<string, readonly { token: symbol; artifact: FocusedArtifact }[]>;
 	/** The artifact whose review list is open, if any. Not saved. */
 	reviewOpenFor: string | null;
 	add: (key: string, name: string, comment: Omit<PendingArtifactComment, "id" | "createdAt">) => void;
-	/** Puts comments back where they were, as after a send that failed. */
-	restore: (key: string, name: string, comments: PendingArtifactComment[]) => void;
 	remove: (key: string, id: string) => void;
-	/** Takes the comments out of the list, as a send starts. */
-	take: (key: string, ids: readonly string[]) => void;
+	/** Marks comments as on their way: out of view and out of any other send, still saved. */
+	markSending: (key: string, ids: readonly string[]) => void;
+	/** Their send failed: back in view, to send again. */
+	unmarkSending: (key: string, ids: readonly string[]) => void;
+	/** Their send was accepted: gone for good. */
+	settle: (key: string, ids: readonly string[]) => void;
 	clear: (key: string) => void;
-	setFocused: (sessionKey: string, artifact: FocusedArtifact | undefined) => void;
+	/** Holds the session's chat focus for `artifact` while the view that holds `token` shows. */
+	holdFocus: (sessionKey: string, token: symbol, artifact: FocusedArtifact) => void;
+	releaseFocus: (sessionKey: string, token: symbol) => void;
 	setReviewOpen: (key: string | null) => void;
 };
 
@@ -94,9 +111,24 @@ function withComments(pending: Record<string, PendingArtifact>, key: string, nam
 	return next;
 }
 
+function withoutIds(list: readonly string[] | undefined, ids: readonly string[]): readonly string[] {
+	return (list ?? []).filter((id) => !ids.includes(id));
+}
+
+function withSending(sending: Record<string, readonly string[]>, key: string, ids: readonly string[]): Record<string, readonly string[]> {
+	const { [key]: _previous, ...rest } = sending;
+	return ids.length > 0 ? { ...rest, [key]: ids } : rest;
+}
+
+function topOf(stack: readonly { artifact: FocusedArtifact }[] | undefined): FocusedArtifact | undefined {
+	return stack?.[stack.length - 1]?.artifact;
+}
+
 export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => ({
 	pending: readPending(),
+	sending: {},
 	focused: {},
+	focusStack: {},
 	reviewOpenFor: null,
 	add: (key, name, comment) => set((state) => ({
 		pending: withComments(state.pending, key, name, [
@@ -104,37 +136,58 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => (
 			{ ...comment, id: crypto.randomUUID(), createdAt: new Date().toISOString() },
 		]),
 	})),
-	restore: (key, name, comments) => set((state) => {
-		const current = state.pending[key]?.comments ?? [];
-		const missing = comments.filter((comment) => !current.some((item) => item.id === comment.id));
-		const merged = [...missing, ...current].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-		return { pending: withComments(state.pending, key, name, merged) };
-	}),
 	remove: (key, id) => set((state) => {
 		const artifact = state.pending[key];
 		if (!artifact) return {};
 		return { pending: withComments(state.pending, key, artifact.name, artifact.comments.filter((comment) => comment.id !== id)) };
 	}),
-	take: (key, ids) => set((state) => {
+	markSending: (key, ids) => set((state) => ({ sending: withSending(state.sending, key, [...(state.sending[key] ?? []), ...ids.filter((id) => !state.sending[key]?.includes(id))]) })),
+	unmarkSending: (key, ids) => set((state) => ({ sending: withSending(state.sending, key, withoutIds(state.sending[key], ids)) })),
+	settle: (key, ids) => set((state) => {
 		const artifact = state.pending[key];
-		if (!artifact) return {};
-		return { pending: withComments(state.pending, key, artifact.name, artifact.comments.filter((comment) => !ids.includes(comment.id))) };
+		const sending = withSending(state.sending, key, withoutIds(state.sending[key], ids));
+		if (!artifact) return { sending };
+		return { sending, pending: withComments(state.pending, key, artifact.name, artifact.comments.filter((comment) => !ids.includes(comment.id))) };
 	}),
-	clear: (key) => set((state) => ({
-		pending: withComments(state.pending, key, state.pending[key]?.name ?? "", []),
-		reviewOpenFor: state.reviewOpenFor === key ? null : state.reviewOpenFor,
-	})),
-	setFocused: (sessionKey, artifact) => set((state) => {
-		const current = state.focused[sessionKey];
-		if (current === artifact || (current && artifact && current.key === artifact.key && current.send === artifact.send && current.name === artifact.name)) return {};
-		return { focused: { ...state.focused, [sessionKey]: artifact } };
+	clear: (key) => set((state) => {
+		// Comments on their way are the send's to settle; the rest go.
+		const artifact = state.pending[key];
+		const inFlight = state.sending[key] ?? [];
+		return {
+			pending: withComments(state.pending, key, artifact?.name ?? "", (artifact?.comments ?? []).filter((comment) => inFlight.includes(comment.id))),
+			reviewOpenFor: state.reviewOpenFor === key ? null : state.reviewOpenFor,
+		};
+	}),
+	holdFocus: (sessionKey, token, artifact) => set((state) => {
+		const current = state.focusStack[sessionKey] ?? [];
+		const index = current.findIndex((entry) => entry.token === token);
+		const unchanged = index >= 0 && current[index]!.artifact.key === artifact.key && current[index]!.artifact.send === artifact.send && current[index]!.artifact.name === artifact.name;
+		if (unchanged) return {};
+		// A view already holding focus keeps its place; a new one goes on top.
+		const stack = index >= 0 ? current.map((entry, at) => (at === index ? { token, artifact } : entry)) : [...current, { token, artifact }];
+		return { focusStack: { ...state.focusStack, [sessionKey]: stack }, focused: { ...state.focused, [sessionKey]: topOf(stack) } };
+	}),
+	releaseFocus: (sessionKey, token) => set((state) => {
+		const current = state.focusStack[sessionKey];
+		if (!current?.some((entry) => entry.token === token)) return {};
+		const stack = current.filter((entry) => entry.token !== token);
+		return { focusStack: { ...state.focusStack, [sessionKey]: stack }, focused: { ...state.focused, [sessionKey]: topOf(stack) } };
 	}),
 	setReviewOpen: (key) => set({ reviewOpenFor: key }),
 }));
 
-const NO_COMMENTS: readonly PendingArtifactComment[] = [];
+/** The comments on one artifact that can be sent now: saved, and not already on their way. */
+export function unsentArtifactComments(state: Pick<ArtifactCommentsState, "pending" | "sending">, key: string): PendingArtifactComment[] {
+	const inFlight = state.sending[key] ?? [];
+	return (state.pending[key]?.comments ?? []).filter((comment) => !inFlight.includes(comment.id));
+}
 
-/** The unsent comments on one artifact, oldest first. */
+const NO_COMMENTS: readonly PendingArtifactComment[] = [];
+const NO_IDS: readonly string[] = [];
+
+/** The unsent comments on one artifact, oldest first, leaving out those on their way. */
 export function usePendingArtifactComments(key: string | null): readonly PendingArtifactComment[] {
-	return useArtifactCommentsStore((state) => (key ? state.pending[key]?.comments : undefined) ?? NO_COMMENTS);
+	const comments = useArtifactCommentsStore((state) => (key ? state.pending[key]?.comments : undefined) ?? NO_COMMENTS);
+	const inFlight = useArtifactCommentsStore((state) => (key ? state.sending[key] : undefined) ?? NO_IDS);
+	return useMemo(() => (inFlight.length === 0 ? comments : comments.filter((comment) => !inFlight.includes(comment.id))), [comments, inFlight]);
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatArtifactCommentBatch, parseArtifactCommentBatch, type ArtifactCommentBatch } from "./artifact-comment-batch";
+import { formatArtifactCommentBatch, formatArtifactCommentBatches, parseArtifactCommentBatch, type ArtifactCommentBatch } from "./artifact-comment-batch";
+import { MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "./file-annotations";
 import { imageCommentAnchor, videoCommentAnchor } from "./artifact-comments";
 
 const batch: ArtifactCommentBatch = {
@@ -53,5 +54,23 @@ describe("artifact comment batch", () => {
 		expect(parseArtifactCommentBatch("Fix these, then publish.")).toBeNull();
 		// A count that does not match the comments is not this message.
 		expect(parseArtifactCommentBatch(formatArtifactCommentBatch(batch).replace("left 3 comments", "left 2 comments"))).toBeNull();
+	});
+
+	it("reads back feedback that itself has a line reading like a comment heading", () => {
+		const comments = [
+			{ place: { kind: "file" as const }, feedback: "First paragraph.\n\nComment 2:\nSecond paragraph." },
+			{ place: { kind: "line" as const, line: 3 }, feedback: "Typo." },
+		];
+		expect(parseArtifactCommentBatch(formatArtifactCommentBatch({ path: "a.md", name: "a.md", comments }))?.comments).toEqual(comments);
+	});
+
+	it("splits comments into whole messages within the send limit", () => {
+		const comments = ["a", "b", "c"].map((letter) => ({ place: { kind: "file" as const }, feedback: letter.repeat(1800) }));
+		const messages = formatArtifactCommentBatches({ path: "a.md", name: "a.md", comments });
+		expect(messages.map((message) => message.count)).toEqual([2, 1]);
+		for (const { message } of messages) {
+			expect(message.length).toBeLessThanOrEqual(MAX_FILE_ANNOTATION_MESSAGE_LENGTH);
+			expect(parseArtifactCommentBatch(message)).not.toBeNull();
+		}
 	});
 });

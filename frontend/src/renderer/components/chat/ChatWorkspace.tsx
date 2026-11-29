@@ -1645,6 +1645,7 @@ function ChatWorkspaceContent({
 	const steerEchoTarget = useStableCallback(() =>
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
+	const steerSessionId = useStableCallback(() => snapshot.sessionId);
 	const steer = useCallback(
 		async (
 			text: string,
@@ -1653,6 +1654,24 @@ function ChatWorkspaceContent({
 			recoverOnly?: boolean,
 			mentions?: ComposerMention[],
 		) => {
+			// The open artifact's unsent comments go into the turn first, so the steer arrives with them.
+			// A turn that refuses them refuses the steer too: the draft stays, and so do the comments.
+			const commentsSessionId = steerSessionId();
+			if (!recoverOnly && commentsSessionId) {
+				let refused: ChatSteerOutcome | undefined;
+				try {
+					await sendFocusedArtifactComments(commentsSessionId, async (message) => {
+						const outcome = await stableSteer(message, undefined, crypto.randomUUID());
+						if (outcome?.status === "not-accepted") {
+							refused = outcome;
+							throw new Error(outcome.reason);
+						}
+					});
+				} catch (error) {
+					if (!refused) throw error;
+				}
+				if (refused) return refused;
+			}
 			const id = clientMessageId ?? crypto.randomUUID();
 			tourAwaitedIds.current.add(id);
 			// A recovery re-asks about a steer sent before; the daemon may already have it.
@@ -1681,7 +1700,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[latestSequence, stableSteer, steerEchoTarget],
+		[latestSequence, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIds = useMemo(
 		() =>

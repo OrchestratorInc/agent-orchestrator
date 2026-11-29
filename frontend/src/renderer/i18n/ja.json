@@ -6106,7 +6106,7 @@
 	"artifactComments.local.send": "エージェントに送信",
 	"artifactComments.local.listLabel": "未送信のコメント",
 	"artifactComments.local.remove": "コメントを削除",
-	"artifactComments.local.buttonCount": "コメント: 未送信 {{n}} 件",
+	"artifactComments.local.buttonCount": "コメント: 未送信 {{count}} 件",
 	"artifactComments.local.buttonEmpty": "テキストや行を選択するか、画像や動画の上でドラッグしてコメント",
 	"artifactComments.local.cardTitle": "コメント",
 	"artifactComments.local.withMessage": "次のメッセージと一緒に送信",

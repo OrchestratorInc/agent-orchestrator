@@ -6297,7 +6297,7 @@
 	"artifactComments.local.send": "Enviar ao agente",
 	"artifactComments.local.listLabel": "Comentários ainda não enviados",
 	"artifactComments.local.remove": "Remover comentário",
-	"artifactComments.local.buttonCount": "Comentários: {{n}} não enviados",
+	"artifactComments.local.buttonCount": "Comentários: {{count}} não enviados",
 	"artifactComments.local.buttonEmpty": "Selecione um texto ou uma linha, ou arraste sobre uma imagem ou um vídeo, para comentar",
 	"artifactComments.local.cardTitle": "Comentário",
 	"artifactComments.local.withMessage": "enviados com sua próxima mensagem",

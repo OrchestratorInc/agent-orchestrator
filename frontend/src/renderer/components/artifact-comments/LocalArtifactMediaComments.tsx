@@ -20,7 +20,8 @@ import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
  */
 export const LocalMediaCommentsContext = createContext<ArtifactCommentQueue | null>(null);
 
-const CARD_CLASS = "absolute right-2 z-overlay w-[min(22rem,calc(100%-1rem))] overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in";
+// A bounded column: in a short stage the header stays and the form scrolls, so its buttons stay reachable.
+const CARD_CLASS = "absolute right-2 z-overlay flex w-[min(22rem,calc(100%-1rem))] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in";
 
 /** An unsent comment drawn as an open thread of one, so the media draws its pin, box or seek-bar badge. */
 function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null {
@@ -125,7 +126,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 					ref={cardRef}
 					style={placement ? { top: placement.top, maxHeight: placement.maxHeight } : { top: 8 }}
 				>
-					<div className="flex h-10 items-center gap-2 border-b border-border pl-3 pr-1.5">
+					<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pl-3 pr-1.5">
 						<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{t("artifactComments.local.cardTitle")}</span>
 						<Button aria-label={t("common.close")} onClick={close} size="icon-xs" type="button" variant="quiet">
 							<X aria-hidden="true" className="size-3.5" />
