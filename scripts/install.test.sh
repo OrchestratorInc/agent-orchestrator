@@ -67,6 +67,16 @@ pass "re-run installs side by side and keeps the running release"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "second re-install"
 [[ -d "$first" ]] || fail "a second upgrade removed the release the daemon still runs from"
 pass "two upgrades under a running daemon keep its release"
+# When lsof can't say which release the daemon runs (missing or failing), prune nothing.
+mkdir -p "$root/nolsof"
+printf '#!/bin/sh\nexit 1\n' > "$root/nolsof/lsof"
+chmod +x "$root/nolsof/lsof"
+out="$(PATH="$root/nolsof:$PATH" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "upgrade with a failing lsof"
+[[ -d "$first" ]] || fail "pruned the daemon's release when lsof could not identify it"
+if [[ "$(uname -s)" == Darwin ]]; then
+	[[ "$out" == *"Kept older releases"* ]] || fail "no note that pruning was skipped"
+fi
+pass "without a working lsof, nothing the daemon may use is pruned"
 ao stop >/dev/null
 # A service file that names a release keeps it, as `ao service install` on Linux records one.
 mkdir -p "$HOME/.config/systemd/user"
@@ -126,7 +136,15 @@ grep -q "another install (pid $holder) is running" "$root/lock.out" || { cat "$r
 kill "$holder"; wait "$holder" 2>/dev/null || true
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "did not reclaim a stale lock"
 [[ ! -e "$HOME/.ao/host/.cli-install.lock" && ! -L "$HOME/.ao/host/.cli-install.lock" ]] || fail "left its lock behind"
-pass "install lock: live holder blocks, stale lock reclaimed, released on exit"
+[[ ! -L "$HOME/.ao/host/.cli-install.lock.reclaim" ]] || fail "left its reclaim lock behind"
+# Another install already reclaiming a stale lock: fail closed, touch neither lock.
+ln -s 999999 "$HOME/.ao/host/.cli-install.lock"
+ln -s 999998 "$HOME/.ao/host/.cli-install.lock.reclaim"
+if sh "$installer" --bundle "$bundle" --sha256 "$digest" >"$root/reclaim.out" 2>&1; then fail "reclaimed a lock another install is reclaiming"; fi
+grep -q "another install is reclaiming the lock" "$root/reclaim.out" || { cat "$root/reclaim.out"; fail "reclaim message"; }
+[[ "$(readlink "$HOME/.ao/host/.cli-install.lock")" == 999999 ]] || fail "changed the lock while another install reclaims it"
+rm -f "$HOME/.ao/host/.cli-install.lock" "$HOME/.ao/host/.cli-install.lock.reclaim"
+pass "install lock: live holder blocks, stale lock reclaimed once, released on exit"
 
 # 9. A HOME with quotes, spaces and \$ still gets a working ~/.local/bin/ao.
 odd="$root/it's a \$x \"home\""

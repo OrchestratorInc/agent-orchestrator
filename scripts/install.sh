@@ -123,9 +123,20 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
 		''|*[!0-9]*) die "the install lock at $lock is not one this installer made; remove it if no install is running" ;;
 	esac
 	kill -0 "$holder" 2>/dev/null && die "another install (pid $holder) is running; wait for it to finish"
-	# Stale: its installer is gone. Remove that exact lock, then take it.
-	[ "$(readlink "$lock" 2>/dev/null || true)" = "$holder" ] && rm -f "$lock"
-	ln -s "$$" "$lock" 2>/dev/null || die "another install took the lock at $lock; wait for it to finish"
+	# Stale: its installer is gone. Only one install may reclaim it: take a
+	# second lock the same way, check the holder again under it, then replace.
+	reclaim="$lock.reclaim"
+	ln -s "$$" "$reclaim" 2>/dev/null || die "another install is reclaiming the lock at $lock; wait for it to finish (or, if none is running, remove $reclaim)"
+	holder="$(readlink "$lock" 2>/dev/null || true)"
+	if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+		rm -f "$reclaim"
+		die "another install (pid $holder) is running; wait for it to finish"
+	fi
+	rm -f "$lock"
+	taken=true
+	ln -s "$$" "$lock" 2>/dev/null || taken=false
+	rm -f "$reclaim"
+	"$taken" || die "another install took the lock at $lock; wait for it to finish"
 fi
 stage="$(mktemp -d "$HOST_ROOT/.install.XXXXXX")"
 cleanup() { rm -rf "$stage"; [ "$(readlink "$lock" 2>/dev/null || true)" != "$$" ] || rm -f "$lock"; }
@@ -227,6 +238,7 @@ real_release_of() {
 # The release a running daemon uses, read before `current` moves.
 running_exe=""
 running=""
+prune=true
 status_json="$("$resources/daemon/ao" status --json 2>/dev/null || true)"
 case "$status_json" in
 	*'"state":"ready"'*|*'"state": "ready"'*)
@@ -236,10 +248,12 @@ case "$status_json" in
 		running_pid="$(printf '%s' "$status_json" | tr ',{}' '\n\n\n' | sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
 		case "$running_exe" in
 			*/current/*)
+				opened=""
 				if [ -n "$running_pid" ] && command -v lsof >/dev/null 2>&1; then
-					opened="$(lsof -a -p "$running_pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/resources/daemon/ao$' | head -n 1)"
-					[ -z "$opened" ] || running_exe="$opened"
-				fi ;;
+					opened="$(lsof -a -p "$running_pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/resources/daemon/ao$' | head -n 1 || true)"
+				fi
+				# Not known for sure: prune nothing this time rather than guess.
+				if [ -n "$opened" ]; then running_exe="$opened"; else prune=false; fi ;;
 		esac
 		[ -z "$running_exe" ] || running="$(real_release_of "$running_exe")" ;;
 esac
@@ -261,7 +275,9 @@ for f in "$HOME"/Library/LaunchAgents/dev.agent-orchestrator.serve*.plist \
 	[ -f "$f" ] && service_files="$service_files
 $f"
 done
+"$prune" || say "Kept older releases: could not tell which one the running daemon uses"
 for old in "$HOST_ROOT"/releases/*; do
+	"$prune" || break
 	[ -d "$old" ] && [ ! -L "$old" ] || continue
 	name="${old##*/}"
 	case "$name" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*) ;; *) continue ;; esac

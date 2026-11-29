@@ -13,7 +13,7 @@ curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ao setup
 ```
 
-如果还找不到 `ao`，请运行 `~/.local/bin/ao setup`；安装脚本会打印把 `~/.local/bin` 加入 `PATH` 的那一行。
+如果还找不到 `ao`，请使用安装脚本打印的完整路径，默认是 `~/.local/bin/ao setup`。安装脚本也会打印把该目录加入 `PATH` 的那一行。
 
 <Callout type="info" title="开始之前">
 	安装 Orchestrator；如果你使用 GitHub 项目，请用 `gh` 登录。如果你选择外部编程代理，请安装它，并在 **Settings → Agents**（**Install** 和 **Login**）中或用代理自己的登录命令完成登录。Orchestrator 把这些工具称为 harness。Unreal Agent 内置于 Orchestrator，可在 macOS 和 Linux 上用于 Chat。请参阅[安装](/installation)。
