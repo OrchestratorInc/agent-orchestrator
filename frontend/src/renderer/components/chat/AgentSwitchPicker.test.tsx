@@ -31,6 +31,11 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 				? [{ id: "gpt-x", label: "GPT X", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" }, { id: "gpt-y", label: "GPT Y", efforts: ["low", "high"], defaultEffort: "high" }]
 				: agent === "cursor"
 					? ["claude-opus-4-8-high", "claude-opus-4-8-thinking-high"].map((id) => ({ id, label: id }))
+					: agent === "agy"
+						? [
+							{ id: "gemini-3-pro-high", label: "gemini-3-pro-high" },
+							{ id: "gemini-3-pro-low", label: "gemini-3-pro-low", unavailableReason: "Needs a newer AGY" },
+						]
 					: agent === "opencode"
 						? [
 							{ id: "fireworks/accounts/fireworks/models/kimi", label: "kimi" },
@@ -337,6 +342,19 @@ describe("AgentModelPicker", () => {
 		await user.clear(search);
 		await user.click(screen.getByRole("radio", { name: "Cursor" }));
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "cursor", model: "claude-opus-4-8-thinking-high", thinking: true }));
+	});
+
+	it("starts a switch on the agent's defaults when its remembered variant cannot run now", async () => {
+		const user = userEvent.setup();
+		rememberLastModel("agy", "gemini-3-pro-low");
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "gemini");
+		await screen.findByRole("menuitemradio", { name: /AGY$/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "AGY" }));
+		expect(onPendingChange).toHaveBeenCalledWith({ harness: "agy" });
 	});
 
 	it("starts a switch on the agent's defaults when its remembered model is no longer offered", async () => {

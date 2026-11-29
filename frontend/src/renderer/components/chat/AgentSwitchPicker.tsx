@@ -194,6 +194,8 @@ function variantSource(
 	t: TFunction,
 ): PickerSource {
 	const families = collapseModelVariants(models);
+	// Families drop each variant's availability, so the variants that cannot run now are kept apart.
+	const unavailable = new Set(models.filter((model) => model.unavailableReason).map((model) => model.id));
 	const selected = findModelVariant(families, selectedId);
 	const family = selected?.family;
 	const variant = selected?.variant;
@@ -201,10 +203,11 @@ function variantSource(
 		? (want: Partial<ModelVariant>) => onPick(pickModelVariant(family, { ...variant, ...want }), family.label)
 		: undefined;
 	return {
-		// A running agent lists its variants as they are, so a model remembered from one names its family.
+		// A running agent lists its variants as they are, so a model remembered from one names its family,
+		// unless that variant cannot run now.
 		models: families.map((entry) => ({
 			id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id,
-			aliases: entry.variants.map((candidate) => candidate.id),
+			aliases: entry.variants.map((candidate) => candidate.id).filter((id) => !unavailable.has(id)),
 		})),
 		modelId: family?.id,
 		sendId: variant?.id,
@@ -212,8 +215,8 @@ function variantSource(
 		onPickModel: onPick && ((id) => {
 			const next = families.find((entry) => entry.id === id);
 			if (next) return onPick(next.defaultVariant, next.label);
-			// A variant's own id picks that variant.
-			const found = findModelVariant(families, id);
+			// A variant's own id picks that variant, where it can run.
+			const found = unavailable.has(id) ? undefined : findModelVariant(families, id);
 			if (found) onPick(found.variant, found.family.label);
 		}),
 		efforts: (family?.efforts ?? []).map((value) => ({ value, label: formatEffortLabel(value, t) })),
