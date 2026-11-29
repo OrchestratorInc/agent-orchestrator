@@ -120,7 +120,9 @@ that worker with `ao session get <id>`.
   `<orchestrator-session>:tui-<unix ms>-<length>-<hash>`: the first turn that
   session recorded from when the brief was sent that carries this brief.
   Other work recorded after the send is never taken for the task, and session
-  activity alone never confirms it. `taskId` is empty when no task id could be reported. That
+  activity alone never confirms it. A very long brief is recorded shortened;
+  if two different shortened records match it, the task stays `starting`
+  rather than guess, so check the session. `taskId` is empty when no task id could be reported. That
   is not proof that no task exists: if the reason says the daemon accepted the
   task without a turn id, or that delivery could not be confirmed, the task may
   still run, so check the session (`ao session history <id>`) before starting it
