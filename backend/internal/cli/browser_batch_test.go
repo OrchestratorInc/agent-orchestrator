@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -770,5 +772,16 @@ func TestBrowserBatchStreamsApprovalHintWhileStepWaits(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "still waiting") {
 		t.Fatalf("the hint belongs on stderr, not in the step output:\n%s", out.String())
+	}
+}
+
+// "Did not respond" is decided by error type, not by the message wording.
+func TestBrowserBatchNoResponseMatchesTypedErrorsOnly(t *testing.T) {
+	typed := fmt.Errorf("step failed: %w", remoteBrowserUnreachableError{baseURL: "http://x", err: errors.New("dial tcp: refused")})
+	if !browserBatchNoResponse(typed) {
+		t.Fatalf("a wrapped unreachable error must count as no response: %v", typed)
+	}
+	if browserBatchNoResponse(errors.New("the page said the server is unreachable")) {
+		t.Fatal("an answered error must not be matched by its text")
 	}
 }

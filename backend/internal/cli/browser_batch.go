@@ -92,7 +92,8 @@ func newBrowserBatchCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comman
 			"Output is one status line per step, printed as each step finishes, with the\n" +
 			"summary line last. Read steps (get, snapshot, tabs, console,\n" +
 			"errors, screenshot, status, network, dialog) also print their output; the\n" +
-			"failed step prints its full output. With --snapshot auto (default) a failed\n" +
+			"failed step prints its full output. On a remote host every step prints its\n" +
+			"output, so an is/eval answer needs no extra get. With --snapshot auto (default) a failed\n" +
 			"batch ends with an interactive snapshot so you can recover without another call.\n\n" +
 			"A step that pays, sends, posts, or deletes waits for the user's approval in\n" +
 			"Orchestrator, one step at a time; while it waits, a hint prints on stderr.",
@@ -415,11 +416,12 @@ func validateBrowserBatchStep(step []string, checkTree bool) error {
 // answer that reported a failure.
 func browserBatchNoResponse(err error) bool {
 	var unavailable daemonUnavailableError
+	var unreachable remoteBrowserUnreachableError
 	var netErr net.Error
 	return errors.Is(err, context.DeadlineExceeded) ||
 		errors.As(err, &unavailable) ||
-		(errors.As(err, &netErr) && netErr.Timeout()) ||
-		strings.Contains(err.Error(), "is unreachable")
+		errors.As(err, &unreachable) ||
+		(errors.As(err, &netErr) && netErr.Timeout())
 }
 
 // browserBatchIsReadStep reports whether a step only returns page state, in
