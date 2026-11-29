@@ -71,7 +71,7 @@ keep polling until the task is `done`, `failed` or `needs_input`, or the timeout
 | `0` | `done`. The agent's final reply is printed after the status lines (`reply:`, or `reply: (the agent wrote no reply text)`), and `--json` sets `reply`. |
 | `1` | `failed`, including an orchestrator task whose only unfinished workers no longer exist (deleted sessions). |
 | `2` | Usage error (an unknown `--until` value, or `--until` on `start` without `--wait`). |
-| `3` | `needs_input`. When the agent (or one of its workers, or the orchestrator answering their reports) waits for an answer or approval, answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. When a terminal agent stopped without replying or recorded no turn for the task, waiting again cannot confirm it: check the session `fix` names and judge its work there. Never start the task again. |
+| `3` | `needs_input`. When the agent (or one of its workers, or the orchestrator answering their reports) waits for an answer or approval, answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. When the task's own terminal turn stopped without replying or recorded no turn, waiting again cannot confirm it: check the session `fix` names and judge its work there. When a tracked worker stopped without replying, follow that worker's recovery in `fix`, then keep waiting on the task. Never start the task again. |
 | `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. The task is still in progress: do not start it again; run `ao task wait <task-id> --until done` again. |
 
 With `--json` the object has three more fields, always present in this mode:
@@ -82,7 +82,8 @@ With `--json` the object has three more fields, always present in this mode:
   `[... N chars omitted; full entry: <command> ...]` marker that names the
   command printing the full text.
 - For a task sent to a Chat orchestrator, `reply` is its last answer on the
-  task, including turns that its workers' reports started after its own turn;
+  task, including turns that its workers' reports started after its own turn
+  (workers those turns start are followed too);
   while it is still answering those reports the task reads `running`. A turn
   a person starts afterwards is a new task and is not included.
   A report the daemon holds back (retrying a refused delivery, or keeping it

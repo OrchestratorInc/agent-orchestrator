@@ -923,3 +923,76 @@ func TestTaskStartUntilDoneFromADoneStartReading(t *testing.T) {
 		t.Fatalf("result = %v", res)
 	}
 }
+
+// Workers the orchestrator starts while answering its workers' reports are
+// part of the task: the wait follows them and their own reports.
+func TestTaskWaitUntilDoneFollowsWorkersOfReportAnswerTurns(t *testing.T) {
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	for _, w := range []string{"repo-3", "repo-4"} {
+		d.set("GET /api/v1/sessions/"+w, 200, chatSession(w, "waiting_input"))
+	}
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	d.setFunc("GET /api/v1/sessions/repo-4/conversation", func() (int, string) {
+		if deps.Now().Sub(start) < time.Minute {
+			return 200, `{"turns":[{"id":"w1","state":"running"}]}`
+		}
+		return 200, `{"turns":[{"id":"w1","state":"completed"}],"messages":[{"id":"y1","turnId":"w1","sequence":2,"role":"assistant","text":"docs updated"}]}`
+	})
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		turns := `{"id":"t2","state":"completed"},{"id":"t3","state":"completed"}`
+		msgs := `{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-3."},
+			{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [calc](ao://sessions/repo/repo-3)"},
+			{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"calc done; started repo-4 for the docs."}`
+		if deps.Now().Sub(start) >= time.Minute {
+			turns += `,{"id":"t4","state":"completed"}`
+			msgs += `,{"id":"m5","turnId":"t4","sequence":5,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [docs](ao://sessions/repo/repo-4)"},
+			{"id":"m6","turnId":"t4","sequence":6,"role":"assistant","origin":"provider","text":"FINAL: calc and docs are done."}`
+		}
+		return 200, `{"turns":[` + turns + `],"messages":[` + msgs + `],"activities":[
+			{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}},
+			{"id":"a2","turnId":"t3","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-4"}}]}`
+	})
+
+	// The default status is unchanged: the original turn and its worker are done.
+	out, _, err := executeCLI(t, deps, "task", "status", "repo-orchestrator:t2", "--json")
+	if ExitCode(err) != 0 || !strings.Contains(out, `"status": "done"`) {
+		t.Fatalf("status: exit %d, %s", ExitCode(err), out)
+	}
+	out, _, err = executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	if res["status"] != "done" || res["reply"] != "FINAL: calc and docs are done." ||
+		!reflect.DeepEqual(res["sessionIds"], []any{"repo-orchestrator", "repo-3", "repo-4"}) || len(res["workers"].([]any)) != 2 {
+		t.Fatalf("result = %v", res)
+	}
+	if deps.Now().Sub(start) < time.Minute {
+		t.Fatal("returned before the follow-up worker finished")
+	}
+}
+
+// A deleted worker from an attempt a retry superseded does not fail the task.
+func TestTaskWaitUntilDoneDeletedSupersededWorker(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t1","state":"failed"},{"id":"t2","state":"completed","retryOfTurnId":"t1"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Retried with new-worker."}],"activities":[
+		{"id":"a1","turnId":"t1","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"old-worker"}},
+		{"id":"a2","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"new-worker"}}]}`)
+	d.set("GET /api/v1/sessions/old-worker", 404, `{"error":{"code":"SESSION_NOT_FOUND","message":"session not found"}}`)
+	d.set("GET /api/v1/sessions/new-worker", 200, chatSession("new-worker", "waiting_input"))
+	d.set("GET /api/v1/sessions/new-worker/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t1", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	w := res["workers"].([]any)[0].(map[string]any)
+	if res["status"] != "done" || w["sessionId"] != "old-worker" || w["status"] != "failed" || !strings.Contains(w["reason"].(string), "superseded by a retry") {
+		t.Fatalf("result = %v", res)
+	}
+}

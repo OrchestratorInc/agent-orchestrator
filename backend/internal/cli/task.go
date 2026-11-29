@@ -360,6 +360,9 @@ type taskID struct {
 	// Used for the workers an orchestrator task started (never printed): an
 	// orchestrator can send a worker follow-up work after its first turn.
 	latest bool
+	// untilDone reads the task as `--until done` does (never printed): the
+	// workers its orchestrator's report-answer turns start count too.
+	untilDone bool
 }
 
 // terminalTaskTurnPrefix marks a task sent to a terminal (TUI) session, which
@@ -956,6 +959,8 @@ type taskFollowUp struct {
 	// asks names a running follow-up turn that waits on the user's answer or
 	// approval.
 	asks string
+	// spawned are the workers the follow-up turns started.
+	spawned []string
 }
 
 // workerReportsHeader starts the message the daemon sends an orchestrator
@@ -1018,6 +1023,13 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			break
 		}
 		accepted[turn.ID] = true
+		for _, act := range conv.Activities {
+			if act.TurnID == turn.ID && act.ActivityKind == "ao_action" && detailString(act.Detail, "action") == "session.spawned" {
+				if target := detailString(act.Detail, "targetSessionId"); target != "" && !slices.Contains(workers, target) && !slices.Contains(out.spawned, target) {
+					out.spawned = append(out.spawned, target)
+				}
+			}
+		}
 		switch turn.State {
 		case "queued", "running":
 			if out.pending == "" {
@@ -1303,9 +1315,23 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 	}
 	// An orchestrator task is only as finished as the workers its turn started.
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
-		res = c.foldTaskWorkers(ctx, res, eval.spawned, eval.spawnedNow)
+		workers, current := eval.spawned, eval.spawnedNow
+		if id.untilDone && conv != nil && eval.status == taskStatusDone {
+			// Workers the orchestrator started while answering its workers'
+			// reports are part of the task too (and may report in turn).
+			workers, current = slices.Clone(workers), slices.Clone(current)
+			for range 5 {
+				extra := conv.workerFollowUps(eval.turnID, workers).spawned
+				if len(extra) == 0 {
+					break
+				}
+				workers, current = append(workers, extra...), append(current, extra...)
+				res.SessionIDs = append(res.SessionIDs, extra...)
+			}
+		}
+		res = c.foldTaskWorkers(ctx, res, workers, current)
 		if conv != nil && res.Status == taskStatusDone {
-			res.followUp = conv.workerFollowUps(eval.turnID, eval.spawned)
+			res.followUp = conv.workerFollowUps(eval.turnID, workers)
 		}
 	}
 	res.phase = eval.phase
@@ -1388,6 +1414,13 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 			report.Reason += " (superseded by a retry)"
 		}
 		pass.reports = append(pass.reports, report)
+		if obs.readFailed && obs.missing && !slices.Contains(current, worker) {
+			// Deleted, and its attempt was superseded by a retry: like a
+			// failed worker of that attempt, it no longer counts.
+			report.Status, report.Reason = taskStatusFailed, "deleted: "+w.Reason+" (superseded by a retry)"
+			pass.reports[len(pass.reports)-1] = report
+			continue
+		}
 		if obs.readFailed {
 			// An unread worker may still be working, whichever attempt started
 			// it, so the task cannot be reported done or failed from it.

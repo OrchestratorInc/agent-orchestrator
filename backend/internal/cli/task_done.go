@@ -25,6 +25,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	if err != nil {
 		return res
 	}
+	id.untilDone = true
 	res = untilDoneView(res)
 	switch {
 	case res.Status == taskStatusDone && len(res.workers) > 0:
