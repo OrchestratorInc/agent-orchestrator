@@ -144,7 +144,7 @@ function splitAtSteers(group: ConversationGroup): ConversationGroup[] {
 		const items = group.items.slice(from, to);
 		const last = to === group.items.length;
 		const part: ConversationGroup = {
-			key: opens(from) ? group.key : `${group.key}:steer:${items[0].id}`,
+			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
@@ -177,6 +177,15 @@ function segmentTurn(turn: ConversationTurn, last: boolean, startedAt: string | 
 		views.set(key, view);
 	}
 	return view;
+}
+
+/**
+ * What a steer's part is keyed by: the send's own key when the steer carries
+ * one, so the part keeps its row when the timeline's early copy of a steer just
+ * sent (ChatTimeline's optimistic item) gives way to the real one.
+ */
+function steerKey(item: ConversationItem): string {
+	return item.kind === "activity" && typeof item.detail?.clientMessageId === "string" && item.detail.clientMessageId ? item.detail.clientMessageId : item.id;
 }
 
 /** A steer the person typed: not one another session or a labelled automation sent. */
