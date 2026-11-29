@@ -943,9 +943,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 								sourceHarness: snapshot.harness, target: pendingSwitch, state, readingBack: Boolean(readback),
 							};
 							setSentSwitch(sentChoice);
+							// The accepted switch landed after the snapshot held when sending.
+							const sentAfter = {
+								harness: targetHarness, conversationId: sentChoice.conversationId,
+								activeBranchId: snapshot.activeBranchId, latestSequence: snapshot.latestSequence,
+							};
 							void readback?.then((fresh) => setSentSwitch((current) => {
 								if (current !== sentChoice) return current;
-								return fresh?.conversationId === sentChoice.conversationId ? { ...sentChoice, state: fresh, readingBack: false } : undefined;
+								// A failed read says nothing about the accepted switch, so the picked agent stays
+								// on screen until a snapshot from after that send shows the chat's agent.
+								if (!fresh) return { ...sentChoice, state: sentAfter, readingBack: false };
+								return fresh.conversationId === sentChoice.conversationId ? { ...sentChoice, state: fresh, readingBack: false } : undefined;
 							}));
 						}
 						return sent;
