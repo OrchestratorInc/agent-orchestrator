@@ -7,6 +7,15 @@ export const PACKAGING_NODE_MAJOR = 24;
 
 const PACKAGING_COMMANDS = new Set(["package", "make", "publish"]);
 
+// The Forge CLI runs each command as its own script (electron-forge-package.js
+// and so on), so the child that loads forge.config.ts sees no bare "package"
+// argument, only that script's path.
+const FORGE_COMMAND_SCRIPT = /(?:^|[\\/])electron-forge-(package|make|publish)(?:\.[cm]?js)?$/;
+
+function isPackagingArg(arg) {
+	return PACKAGING_COMMANDS.has(arg) || FORGE_COMMAND_SCRIPT.test(String(arg));
+}
+
 /**
  * Returns an error message when this Node cannot package the desktop app, or
  * null when it can (or the command is not a packaging one, such as `start`).
@@ -14,7 +23,7 @@ const PACKAGING_COMMANDS = new Set(["package", "make", "publish"]);
  */
 export function packagingNodeError({ nodeVersion, argv, env }) {
 	if (env.AO_ALLOW_UNSUPPORTED_NODE === "1") return null;
-	if (!argv.some((arg) => PACKAGING_COMMANDS.has(arg))) return null;
+	if (!argv.some(isPackagingArg)) return null;
 	const major = Number.parseInt(String(nodeVersion).replace(/^v/, ""), 10);
 	if (!Number.isFinite(major) || major <= PACKAGING_NODE_MAJOR) return null;
 	return (

@@ -58,10 +58,12 @@ WHERE (
 ) = 'interrupted';
 
 -- Sessions in the batch whose latest Chat turn failed, with the provider's
--- error. Same conversation and latest-turn rules as ListInterruptedSessions, so
--- any newer turn (completed, working, queued) clears it.
+-- error. The conversation is the one SelectConversationBySession picks, and the
+-- latest turn is SelectLatestConversationTurn's: on the active branch lineage,
+-- not rolled back or promoted. A withdrawn queued turn never counts, so any
+-- newer real turn (completed, working, queued) clears the failure.
 -- name: ListFailedLatestTurns :many
-WITH wanted_session AS (
+WITH RECURSIVE wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
 ),
@@ -73,16 +75,44 @@ session_conversation AS (
         LIMIT 1
     ) AS conversation_id
     FROM wanted_session
+),
+active_path(conversation_id, branch_id, max_sequence) AS (
+    SELECT conversations.id, conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    JOIN session_conversation ON session_conversation.conversation_id = conversations.id
+    UNION ALL
+    SELECT path.conversation_id, branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
        conversation_turns.error_message
 FROM session_conversation
 JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
+    JOIN active_path AS path
+      ON path.conversation_id = latest.conversation_id AND path.branch_id = latest.branch_id
     WHERE latest.conversation_id = session_conversation.conversation_id
       AND latest.promoted_to_turn_id IS NULL
       AND latest.rolled_back_at IS NULL
       AND latest.state <> 'cancelled'
+      AND (path.max_sequence IS NULL OR EXISTS (
+          SELECT 1 FROM conversation_messages AS lineage_message
+          WHERE lineage_message.turn_id = latest.id
+            AND lineage_message.conversation_id = latest.conversation_id
+            AND lineage_message.sequence <= path.max_sequence
+          UNION ALL
+          SELECT 1 FROM conversation_activities AS lineage_activity
+          WHERE lineage_activity.turn_id = latest.id
+            AND lineage_activity.conversation_id = latest.conversation_id
+            AND lineage_activity.sequence <= path.max_sequence
+      ))
     ORDER BY latest.requested_at DESC, latest.rowid DESC
     LIMIT 1
 )

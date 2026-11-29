@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -147,5 +148,42 @@ func TestListFailedLatestTurnsReadsLatestTurnError(t *testing.T) {
 	appendBranchPrompt(t, s, session, conversation, "generation-root", "c", "C")
 	if _, ok := failed(); ok {
 		t.Fatal("a newer turn still reported the old failure")
+	}
+}
+
+// lastTurnError follows the active branch: a failed turn on a branch the
+// person has switched away from is not the session's latest turn.
+func TestListFailedLatestTurnsFollowsTheActiveBranch(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	rootBranch := conversation.ActiveBranchID
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "a", "A")
+	if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateCompleted, "", testNow); err != nil {
+		t.Fatal(err)
+	}
+	child := domain.ConversationBranch{
+		ID: "failed-child", ConversationID: conversation.ID, SessionID: session.ID,
+		ProviderConversationID: "thread-failed-child", ParentBranchID: rootBranch,
+		ForkAfterTurnID: "turn-a", ForkAfterSequence: 2,
+	}
+	if err := s.CreateConversationBranch(ctx, child, testNow); err != nil {
+		t.Fatal(err)
+	}
+	activateTestBranch(t, s, session, conversation, child.ID, child.ProviderConversationID, "generation-child")
+	appendBranchPrompt(t, s, session, conversation, "generation-child", "b", "B")
+	if err := s.SettleTurnByID(ctx, "turn-b", domain.TurnStateFailed, "model_not_found", testNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListFailedLatestTurns(ctx, []domain.SessionID{session.ID})
+	if err != nil || got[session.ID] != "model_not_found" {
+		t.Fatalf("failed turn on the active branch = %v, %v", got, err)
+	}
+	activateTestBranch(t, s, session, conversation, rootBranch, "thread-root", "generation-root-2")
+	got, err = s.ListFailedLatestTurns(ctx, []domain.SessionID{session.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message, ok := got[session.ID]; ok {
+		t.Fatalf("a failed turn on an inactive branch was reported: %q", message)
 	}
 }
