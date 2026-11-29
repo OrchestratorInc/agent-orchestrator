@@ -1,5 +1,6 @@
 import { Feather } from "../../lib/icons";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MenuView, type MenuAction, type MenuComponentRef, type NativeActionEvent } from "@expo/ui/community/menu";
@@ -40,6 +41,8 @@ const SOCKET_RETRY_MAX_MS = 30_000;
 const SCREEN_MASCOT = 112;
 /** How often a device waiting for room on the machine asks again. */
 const ROOM_RETRY_MS = 4_000;
+/** Lost stream connections in a row, without a frame, before the screen says so. */
+const STREAM_FAILURES_SHOWN = 3;
 
 /** The session's simulator or emulator: watch it and tap it from the phone. */
 export default function SessionDeviceScreen() {
@@ -59,16 +62,20 @@ function SessionDeviceContent() {
 	const [lease, setLease] = useState<SessionDeviceLease | null | undefined>(undefined);
 	const [error, setError] = useState<string>();
 	const foreground = useForeground();
+	// Bumped by a release: the poll starts over, so a read already on its way
+	// cannot bring the released (sleeping) lease back, which the screen would
+	// then wake.
+	const [pollEpoch, setPollEpoch] = useState(0);
 
 	// One read at a time (a slow relay never stacks them), and none in the background.
 	useEffect(() => {
 		if (!hostMatches || !config || !sessionID || !foreground) return;
 		const controller = new AbortController();
 		const stop = startSerialPoll(() => getSessionDevice(config, sessionID, { signal: controller.signal })
-			.then((next) => { setLease(next); setError(undefined); })
+			.then((next) => { if (controller.signal.aborted) return; setLease(next); setError(undefined); })
 			.catch((cause) => { if (!controller.signal.aborted) setError(userFacingError(cause)); }), LEASE_POLL_MS);
 		return () => { controller.abort(); stop(); };
-	}, [config, foreground, hostMatches, sessionID]);
+	}, [config, foreground, hostMatches, pollEpoch, sessionID]);
 
 	useLayoutEffect(() => {
 		navigation.setOptions({ title: lease?.device.name ?? "Device" });
@@ -82,7 +89,7 @@ function SessionDeviceContent() {
 		</View>;
 	}
 	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={setLease} />;
-	return <DeviceLive config={config} foreground={foreground} lease={lease} leaseError={error} onReleased={() => setLease(null)} sessionID={sessionID} />;
+	return <DeviceLive config={config} foreground={foreground} lease={lease} leaseError={error} onReleased={() => { setLease(null); setPollEpoch((epoch) => epoch + 1); }} sessionID={sessionID} />;
 }
 
 /**
@@ -184,7 +191,14 @@ function DeviceLive({ config, foreground, lease, leaseError, onReleased, session
 	// a build without the native view polls screenshots.
 	const NativeStream = DeviceStreamView;
 	const [streaming, setStreaming] = useState(false);
+	// Lost stream connections in a row without a frame (a rejected token, or a
+	// daemon without the stream route): said behind the info mark.
+	const [streamFailures, setStreamFailures] = useState(0);
 	const [actionError, setActionError] = useState<string>();
+	// On screen: the app in front and this screen the one shown, not one pushed
+	// over it. Only then is a sleeping device woken or a wait for room retried.
+	const focused = useIsFocused();
+	const shown = foreground && focused;
 	// A simulator streams as H.264 (~5 Mbit/s scrolling, against ~112 for
 	// MJPEG). A daemon without that route never starts it: MJPEG after 10 s.
 	const [avccFailed, setAvccFailed] = useState(false);
@@ -339,7 +353,7 @@ function DeviceLive({ config, foreground, lease, leaseError, onReleased, session
 	}, [off, startProblem]);
 	// Put to sleep for going unused: started again as soon as it is on screen,
 	// but not while it is being given back (a start then would lease it again).
-	useWakeOnShow(asleep, foreground, starting || releasing, start);
+	useWakeOnShow(asleep, shown, starting || releasing, start);
 	const subtitle = [device.version, off ? (asleep ? "Asleep" : "Off") : null].filter(Boolean).join(" · ");
 	// A failed release or button press, or a lease that does not load, is said
 	// below the device. Starting, connecting and retrying show inside the frame,
@@ -356,10 +370,15 @@ function DeviceLive({ config, foreground, lease, leaseError, onReleased, session
 	const resting = off && !loading && !waiting;
 	useEffect(() => {
 		// Not while the device is being given back: a start then would lease it again.
-		if (!waitingForRoom || !foreground || starting || releasing || !off || lease.starting) return;
+		if (!waitingForRoom || !shown || starting || releasing || !off || lease.starting) return;
 		const retry = setTimeout(() => startRef.current(), ROOM_RETRY_MS);
 		return () => clearTimeout(retry);
-	}, [foreground, lease.starting, off, releasing, starting, waitingForRoom]);
+	}, [lease.starting, off, releasing, shown, starting, waitingForRoom]);
+	// Counted per run of the device: closes while it was off say nothing.
+	useEffect(() => {
+		if (off) setStreamFailures(0);
+	}, [off]);
+	const streamTrouble = !off && streamFailures >= STREAM_FAILURES_SHOWN;
 
 	return <View style={styles.screen}>
 		<StatusBar hidden animated />
@@ -384,7 +403,12 @@ function DeviceLive({ config, foreground, lease, leaseError, onReleased, session
 					headers={device.platform === "android" ? deviceSocketHeaders(config) : authHeaders(config)}
 					mode={streamMode}
 					onSize={(event) => { const { width, height } = event.nativeEvent; if (width && height) setAspect(width / height); }}
-					onState={(event) => { setStreaming(event.nativeEvent.state === "streaming"); }}
+					onState={(event) => {
+						const state = event.nativeEvent.state;
+						setStreaming(state === "streaming");
+						if (state === "streaming") setStreamFailures(0);
+						else if (state === "closed") setStreamFailures((count) => count + 1);
+					}}
 					onStats={(event) => reportStream(event.nativeEvent)}
 					pointerEvents="none"
 					style={StyleSheet.absoluteFill}
@@ -395,8 +419,16 @@ function DeviceLive({ config, foreground, lease, leaseError, onReleased, session
 				    touch starting on it would be measured from its own corner), Ruto
 				    still while he waits, with Start only after a real failure. */}
 				{loading ? (
-					<View accessible accessibilityLabel={lease.starting ? `Starting ${device.name}` : `Connecting to ${device.name}`} pointerEvents="none" style={styles.screenCover}>
-						<UpdateMascot finale={false} shadowColor="rgba(255,255,255,0.08)" size={SCREEN_MASCOT} />
+					<View accessible={!streamTrouble} accessibilityLabel={lease.starting ? `Starting ${device.name}` : `Connecting to ${device.name}`} pointerEvents="box-none" style={styles.screenCover}>
+						<View pointerEvents="none">
+							<UpdateMascot finale={false} shadowColor="rgba(255,255,255,0.08)" size={SCREEN_MASCOT} />
+						</View>
+						{streamTrouble ? (
+							// Only the info mark takes touches here: the stream keeps retrying.
+							<Pressable accessibilityLabel={`Can't load ${device.name}'s screen. Retrying…`} accessibilityRole="button" hitSlop={10} onPress={() => Alert.alert(`Can't load ${device.name}'s screen`, "AO keeps trying to connect to it.")} style={({ pressed }) => [styles.startInfo, pressed && styles.dimmed]}>
+								<Feather color={t.textSecondary} name="info" size={iconSize.md} />
+							</Pressable>
+						) : null}
 					</View>
 				) : waiting || resting ? (
 					<View accessibilityLabel={waitingForRoom ? `${device.name} starts when there's room` : waiting ? `Starting ${device.name}` : `${device.name} is ${asleep ? "asleep" : "off"}`} style={styles.screenCover}>
