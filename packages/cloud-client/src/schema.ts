@@ -532,6 +532,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's custom model connections in this organization, with their models, and the harnesses whose new sessions use one by default (harnessDefaults). A connection is a model API the user runs or rents (a gateway, a self-hosted server, a router) at a base URL, with an optional key; it is personal: no one else, an organization admin included, reads or uses it. Present only when /me offering.features lists custom-model-endpoints; a client never probes for it. The answer comes from what the control plane stored and never waits on the endpoint: a list older than a few hours is refreshed in the background, and the stale one is returned with its listedAt. Both the New Task and the in-session model pickers read custom models from here, never from listUserAgentModels or sessionChatModels, which list only the harness's own models. A harness in a usable connection's harnesses can start a session on it (modelConnectionId) without a native login for that harness, so a client counts it as ready. A connection is usable when its listStatus is not blocked and it offers at least one model. */
+        get: operations["listCustomModelConnections"];
+        put?: never;
+        /** @description Saves a custom model connection, encrypting its key, then asks the endpoint for its models (bounded to a few seconds) and answers with what it found. The save succeeds even when listing fails: listStatus and listError say why, and the user can add model IDs by hand (manualModels). The control plane reaches only public https addresses; a host that resolves to a private, loopback, link-local or otherwise internal address is saved with listStatus blocked and is never contacted or proxied to. 400 INVALID_BASE_URL for a URL that is not https or carries a user name, password, query or fragment; 409 NAME_TAKEN for a name the caller already uses here. */
+        post: operations["createCustomModelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getCustomModelConnection"];
+        put?: never;
+        post?: never;
+        /** @description Removes the connection, its key and any harness default on it. Sessions running on it can no longer reach it: their next model request fails with a message saying the connection was removed. */
+        delete: operations["deleteCustomModelConnection"];
+        options?: never;
+        head?: never;
+        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked. Sessions running on the connection use the new key or address from their next model request. */
+        patch: operations["updateCustomModelConnection"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Lists the endpoint's models again now. A failed refresh keeps the models listed before and sets listStatus and listError. 409 REFRESH_TOO_SOON (details.retryAfterSeconds) within 30 seconds of the connection's last listing. */
+        post: operations["refreshCustomModelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}/models/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model, and with probe responses whether the endpoint serves the Responses API (capabilities.responses), which Codex needs. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
+        post: operations["verifyCustomModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/custom-model-defaults/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Makes new sessions of the agent in this organization run on one of the caller's connections, with its defaultModelId, instead of the agent's own login. It applies to a create, an orchestrator's spawn or an automation run that names neither model nor modelConnectionId and has no project model for the session's role; a worker an orchestrator spawns inherits the orchestrator's model first (CreateWorkerChildInput). A session that names a model runs as it asks. Sessions already running keep their model. 422 CUSTOM_MODEL_HARNESS_UNSUPPORTED when the connection cannot run the agent (its harnesses), 422 CUSTOM_MODEL_NO_DEFAULT when the connection has no defaultModelId. */
+        put: operations["setCustomModelHarnessDefault"];
+        post?: never;
+        /** @description New sessions of the agent run on its own login again. */
+        delete: operations["clearCustomModelHarnessDefault"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/github/user": {
         parameters: {
             query?: never;
@@ -1192,7 +1294,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getSessionAgentAccount"];
-        /** @description Moves the session's agent to another of its creator's accounts for the same agent, through the session's interface transition: the agent stops (after its turn with drain, at once with interrupt) and resumes the same conversation on the new account, or stays on the old one if that fails. Only the session's creator may move it. 409 AGENT_ACCOUNT_UNCHANGED for the account it runs on, 422 AGENT_ACCOUNT_UNUSABLE for an account that is not signed in or is another agent's. */
+        /** @description Moves the session's agent to another of its creator's accounts for the same agent, through the session's interface transition: the agent stops (after its turn with drain, at once with interrupt) and resumes the same conversation on the new account, or stays on the old one if that fails. Only the session's creator may move it. 409 AGENT_ACCOUNT_UNCHANGED for the account it runs on, 422 AGENT_ACCOUNT_UNUSABLE for an account that is not signed in or is another agent's. A claude-code or codex session running on a custom model connection (customModel) uses no account: 409 CUSTOM_MODEL_BOUND. */
         put: operations["switchSessionAgentAccount"];
         post?: never;
         delete?: never;
@@ -4186,7 +4288,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, and custom-model-endpoints when the organization's members may save their own model endpoints (listCustomModelConnections) and start sessions on them (modelConnectionId). Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -5407,8 +5509,13 @@ export interface components {
             sandboxProviderConnectionId?: string;
             /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
             branch?: string;
-            /** @description Coding-agent model the worker runs (harness-native id). One the account cannot run is refused with MODEL_UNAVAILABLE. Omitted, the worker runs the project's worker model; without one, a worker on the orchestrator's harness runs the orchestrator's current model, else the harness default. */
+            /** @description Coding-agent model the worker runs (harness-native id). One the account cannot run is refused with MODEL_UNAVAILABLE. Omitted, the worker runs the project's worker model; without one, a worker on the orchestrator's harness runs the orchestrator's current model, else the harness default. When the orchestrator runs on a custom model connection (customModel) and the worker's harness can run it, the worker inherits the connection with that model; when it cannot, or the connection was removed, the worker runs the project's worker model or the harness default instead. */
             model?: string;
+            /**
+             * Format: uuid
+             * @description One of the orchestrator's creator's custom model connections the worker runs on, with model one of its models, as modelConnectionId on a session create. A model given without it runs on the harness's own login.
+             */
+            modelConnectionId?: string;
             /**
              * @description Reasoning effort the worker's opening prompt runs with. Optional; empty uses the model's default.
              * @enum {string}
@@ -6134,6 +6241,8 @@ export interface components {
              * @enum {string}
              */
             currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-endpoints. */
+            customModel?: components["schemas"]["SessionCustomModel"] | null;
             deniedCommands: string[];
             interfaceMode: components["schemas"]["SessionInterfaceMode"];
             activityState: components["schemas"]["SessionActivityState"];
@@ -6812,6 +6921,11 @@ export interface components {
             /** @description Coding-agent model the session launches with (harness-native id, e.g. "anthropic/claude-opus-4-8"). Optional; empty uses the harness default. */
             model?: string;
             /**
+             * Format: uuid
+             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. Without it, and without model, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when /me offering.features lists custom-model-endpoints.
+             */
+            modelConnectionId?: string;
+            /**
              * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
              * @enum {string}
              */
@@ -6849,6 +6963,11 @@ export interface components {
             mode: components["schemas"]["SessionMode"];
             /** @description Coding-agent model the session launches with (harness-native id, e.g. "anthropic/claude-opus-4-8"). Optional; empty uses the harness default. */
             model?: string;
+            /**
+             * Format: uuid
+             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. Without it, and without model, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when /me offering.features lists custom-model-endpoints.
+             */
+            modelConnectionId?: string;
             /**
              * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
              * @enum {string}
@@ -7221,6 +7340,8 @@ export interface components {
         /** @description The settings a session's turns run with, set by its owner (its creator, or an organization owner or admin). Everyone else's messages run with them whatever they ask for. Empty fields mean the defaults. */
         SessionChatSettings: {
             model?: string;
+            /** @description The custom model connection model belongs to; null or absent for the harness's own models. Moving an opencode session onto, between or off connections takes effect from its next turn; a claude-code or codex session answers 409 CUSTOM_MODEL_RESTART_REQUIRED, and changes model only within the connection it runs on. Send it only when /me offering.features lists custom-model-endpoints. */
+            modelConnectionId?: string | null;
             /** @enum {string} */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             mode?: components["schemas"]["SessionMode"];
@@ -7939,6 +8060,137 @@ export interface components {
             accountId: string;
             policy?: components["schemas"]["SessionInterfaceTransitionPolicy"];
         };
+        /**
+         * @description The API the endpoint speaks: anthropic for the Messages API (/v1/messages), openai for Chat Completions (/v1/chat/completions) and, where it serves one, the Responses API (/v1/responses).
+         * @enum {string}
+         */
+        CustomModelProtocol: "anthropic" | "openai";
+        /**
+         * @description How the key is sent: an Authorization bearer token, an x-api-key header, or an api-key header (Azure OpenAI). auto uses the one the endpoint accepted when its models were listed, else the protocol's usual one.
+         * @enum {string}
+         */
+        CustomModelAuthStyle: "auto" | "bearer" | "x-api-key" | "api-key";
+        /**
+         * @description The outcome of the last listing: pending before the first one ends, ok when the endpoint listed its models, unsupported when it has no model list (add model IDs by hand), auth_failed when it refused the key, unreachable when it did not answer, blocked when its address is not a public one the control plane contacts, invalid_response when its answer was not a model list. A client treats a value it does not know as a failure.
+         * @enum {string}
+         */
+        CustomModelListStatus: "pending" | "ok" | "unsupported" | "auth_failed" | "unreachable" | "blocked" | "invalid_response";
+        /**
+         * @description Whether the endpoint ran the model: unchecked until a verify call or a session's request says, ok once it answered, failed when it said the model does not exist.
+         * @enum {string}
+         */
+        CustomModelCheck: "unchecked" | "ok" | "failed";
+        CustomManualModel: {
+            id: string;
+            displayName: string;
+            check: components["schemas"]["CustomModelCheck"];
+            /** Format: date-time */
+            checkedAt?: string;
+            checkError?: string;
+        };
+        CustomManualModelInput: {
+            id: string;
+            displayName?: string;
+        };
+        /** @description A model endpoint the caller saved. Its key is never returned. */
+        CustomModelConnection: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The base URL as saved, normalized. */
+            baseUrl: string;
+            /** @description The root the endpoint's model API answered under (baseUrl, or baseUrl with /v1). Absent until a listing found it. */
+            apiBase?: string;
+            protocol: components["schemas"]["CustomModelProtocol"];
+            authStyle: components["schemas"]["CustomModelAuthStyle"];
+            hasApiKey: boolean;
+            /** @description The model a session on this connection runs when it names none, and the one a harness default (setCustomModelHarnessDefault) runs. Absent when none was chosen. */
+            defaultModelId?: string;
+            listStatus: components["schemas"]["CustomModelListStatus"];
+            /** @description Why the last listing failed, in the control plane's words; never the endpoint's own text. */
+            listError?: string;
+            /**
+             * Format: date-time
+             * @description When the endpoint last listed its models. Absent before the first successful listing.
+             */
+            listedAt?: string;
+            /** @description The models the endpoint listed, at most 200. Each takes no reasoning effort. */
+            models: components["schemas"]["ChatModel"][];
+            /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
+            manualModels: components["schemas"]["CustomManualModel"][];
+            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai once the endpoint served the Responses API (capabilities.responses). Never cursor. */
+            harnesses: components["schemas"]["CloudAgentHarness"][];
+            capabilities: components["schemas"]["CustomModelCapabilities"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CustomModelCapabilities: {
+            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran. */
+            responses?: boolean | null;
+        };
+        CustomModelHarnessDefault: {
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** Format: uuid */
+            connectionId: string;
+        };
+        CustomModelConnectionList: {
+            connections: components["schemas"]["CustomModelConnection"][];
+            /** @description The agents whose new sessions run on one of these connections by default. */
+            harnessDefaults: components["schemas"]["CustomModelHarnessDefault"][];
+        };
+        CreateCustomModelConnectionInput: {
+            name: string;
+            /** @description An https URL, such as https://llm.example.com or https://openrouter.ai/api/v1. */
+            baseUrl: string;
+            protocol: components["schemas"]["CustomModelProtocol"];
+            /** @default auto */
+            authStyle: components["schemas"]["CustomModelAuthStyle"];
+            /** @description Optional; an endpoint that needs no key takes none. */
+            apiKey?: string;
+            defaultModelId?: string;
+            manualModels?: components["schemas"]["CustomManualModelInput"][];
+        };
+        UpdateCustomModelConnectionInput: {
+            name?: string;
+            baseUrl?: string;
+            protocol?: components["schemas"]["CustomModelProtocol"];
+            authStyle?: components["schemas"]["CustomModelAuthStyle"];
+            /** @description A new key; null removes the key. Omitted keeps it. */
+            apiKey?: string | null;
+            /** @description The connection's default model; null clears it, along with any harness default on the connection. */
+            defaultModelId?: string | null;
+            /** @description Replaces the whole list. A model kept from before keeps its check. */
+            manualModels?: components["schemas"]["CustomManualModelInput"][];
+        };
+        VerifyCustomModelInput: {
+            modelId: string;
+            /**
+             * @description chat calls the protocol's own API (messages or chat completions); responses calls the Responses API.
+             * @default chat
+             * @enum {string}
+             */
+            probe: "chat" | "responses";
+        };
+        CustomModelCheckResult: {
+            check: components["schemas"]["CustomModelCheck"];
+            message?: string;
+        };
+        SetCustomModelHarnessDefaultInput: {
+            /** Format: uuid */
+            connectionId: string;
+        };
+        /** @description The custom model connection a session's agent runs on. */
+        SessionCustomModel: {
+            /**
+             * Format: uuid
+             * @description Absent once the connection was removed.
+             */
+            connectionId?: string;
+            connectionName: string;
+            modelId: string;
+        };
         RedactedProviderConnection: {
             id: string;
             provider: components["schemas"]["ProviderName"];
@@ -8072,6 +8324,7 @@ export interface components {
         /** @description The comment thread's ID. */
         ArtifactShareThreadId: string;
         AgentAccountId: string;
+        CustomModelConnectionId: string;
         AutomationId: string;
         CueId: string;
         ReviewRunId: string;
@@ -9090,6 +9343,322 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCustomModelConnections: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ETag of the copy the client already has. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every custom model connection of the caller in this organization. */
+            200: {
+                headers: {
+                    /** @description Changes whenever any of the caller's connections or harness defaults here changes. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomModelConnectionList"];
+                };
+            };
+            /** @description Nothing changed since the If-None-Match ETag. */
+            304: {
+                headers: {
+                    /** @description The same ETag the client sent. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CUSTOM_MODELS_DISABLED. The organization does not offer custom model endpoints. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCustomModelConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The connection was saved. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            /** @description INVALID_BASE_URL, or invalid_request for another invalid field. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description CUSTOM_MODELS_DISABLED. The organization does not offer custom model endpoints. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description NAME_TAKEN. The caller already has a connection with this name here. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCustomModelConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description The updated connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshCustomModelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection after the refresh. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                    };
+                };
+            };
+            /** @description REFRESH_TOO_SOON. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description rate_limited. The caller refreshed or verified too many times in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyCustomModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                connectionId: components["parameters"]["CustomModelConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyCustomModelInput"];
+            };
+        };
+        responses: {
+            /** @description The outcome and the connection with it recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connection: components["schemas"]["CustomModelConnection"];
+                        result: components["schemas"]["CustomModelCheckResult"];
+                    };
+                };
+            };
+            /** @description rate_limited. The caller refreshed or verified too many times in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setCustomModelHarnessDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCustomModelHarnessDefaultInput"];
+            };
+        };
+        responses: {
+            /** @description The agent's default. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        harnessDefault: components["schemas"]["CustomModelHarnessDefault"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearCustomModelHarnessDefault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                agent: components["schemas"]["CloudAgentHarness"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent has no custom default. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
