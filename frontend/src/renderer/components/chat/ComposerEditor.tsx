@@ -885,6 +885,8 @@ const EditorBridge = forwardRef<
 	const [editor] = useLexicalComposerContext();
 	/** The dictated letters, after an empty anchor node, and when the last fade ends. */
 	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; prefix: string; settled: number } | null>(null);
+	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
+	const pendingLinkNodes = useRef(new Set<NodeKey>());
 
 	useEffect(() => editor.setEditable(!disabled), [disabled, editor]);
 
@@ -927,13 +929,23 @@ const EditorBridge = forwardRef<
 		}
 
 		const text = node.getTextContent();
-		if (!mayContainComposerUrl(text)) return;
-		if ($isNodeInCodeFence(node)) return;
+		if (!mayContainComposerUrl(text)) {
+			pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
+		if ($isNodeInCodeFence(node)) {
+			pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
 		const beforeInLine = $textBeforeInLine(node);
-		if (isInsideInlineCode(beforeInLine, beforeInLine.length)) return;
+		if (isInsideInlineCode(beforeInLine, beforeInLine.length)) {
+			pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
 
 		const segments = splitComposerLinks(text);
 		let converted = false;
+		let deferredForCaret = false;
 		const pieces: Array<{ kind: "text"; text: string; start: number; end: number } | { kind: "link"; href: string }> = [];
 		for (const segment of segments) {
 			const invalidLead = segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
@@ -942,6 +954,7 @@ const EditorBridge = forwardRef<
 				pieces.push({ kind: "link", href: segment.href });
 				converted = true;
 			} else {
+				if (segment.href && !invalidLead && caretTouching) deferredForCaret = true;
 				const last = pieces[pieces.length - 1];
 				if (last?.kind === "text") {
 					last.text += segment.text;
@@ -951,14 +964,20 @@ const EditorBridge = forwardRef<
 				}
 			}
 		}
-		if (!converted) return;
+		if (!converted) {
+			if (deferredForCaret) pendingLinkNodes.current.add(node.getKey());
+			else pendingLinkNodes.current.delete(node.getKey());
+			return;
+		}
 
+		pendingLinkNodes.current.delete(node.getKey());
 		let caretTarget: { node: TextNode; offset: number } | undefined;
 		const replacement: LexicalNode[] = pieces.map((piece) => {
 			if (piece.kind === "link") return $createComposerTokenNode("link", piece.href);
 			const textNode = $createTextNode(piece.text);
 			if (caretInNode !== undefined && caretInNode >= piece.start && caretInNode <= piece.end) {
 				caretTarget = { node: textNode, offset: caretInNode - piece.start };
+				if (deferredForCaret) pendingLinkNodes.current.add(textNode.getKey());
 			}
 			return textNode;
 		});
@@ -1048,6 +1067,7 @@ const EditorBridge = forwardRef<
 			event.preventDefault();
 			const editable = $createTextNode(prev.__wire);
 			prev.replace(editable);
+			pendingLinkNodes.current.add(editable.getKey());
 			const offset = Math.max(prev.__wire.length - 1, 0);
 			editable.select(offset, offset);
 			return true;
@@ -1073,6 +1093,7 @@ const EditorBridge = forwardRef<
 					event.preventDefault();
 					const editable = $createTextNode(afterBreak.__wire);
 					afterBreak.replace(editable);
+					pendingLinkNodes.current.add(editable.getKey());
 					editable.select(0, 0);
 					return true;
 				}
@@ -1082,14 +1103,56 @@ const EditorBridge = forwardRef<
 			event.preventDefault();
 			const editable = $createTextNode(next.__wire);
 			next.replace(editable);
+			pendingLinkNodes.current.add(editable.getKey());
 			const offset = Math.min(1, next.__wire.length);
 			editable.select(offset, offset);
 			return true;
 		}, COMMAND_PRIORITY_LOW);
 
+		// Selection-only moves (arrowing or clicking out of an editable URL) do not
+		// dirty the TextNode on their own; mark tracked nodes dirty once the caret
+		// leaves their URL so the TextNode transform restores the link chip.
+		const removeSelectionCheck = editor.registerUpdateListener(({ editorState }) => {
+			if (pendingLinkNodes.current.size === 0) return;
+			const dirtyKeys: NodeKey[] = [];
+			editorState.read(() => {
+				const selection = $getSelection();
+				const caret =
+					$isRangeSelection(selection) && selection.isCollapsed() && selection.anchor.type === "text"
+						? { node: selection.anchor.getNode(), offset: selection.anchor.offset }
+						: undefined;
+
+				for (const key of [...pendingLinkNodes.current]) {
+					const node = $getNodeByKey(key);
+					if (!$isTextNode(node) || !node.isAttached()) {
+						pendingLinkNodes.current.delete(key);
+						continue;
+					}
+					const text = node.getTextContent();
+					if (!mayContainComposerUrl(text)) {
+						pendingLinkNodes.current.delete(key);
+						continue;
+					}
+					const inThisNode = caret && caret.node.is(node) ? caret.offset : undefined;
+					const hasDetachedUrl = splitComposerLinks(text).some(
+						(segment) => segment.href && (inThisNode === undefined || inThisNode < segment.start || inThisNode > segment.end),
+					);
+					if (hasDetachedUrl) dirtyKeys.push(key);
+				}
+			});
+			if (dirtyKeys.length === 0) return;
+			editor.update(() => {
+				for (const key of dirtyKeys) {
+					const node = $getNodeByKey(key);
+					if ($isTextNode(node) && node.isAttached()) node.markDirty();
+				}
+			}, { tag: HISTORY_MERGE_TAG });
+		});
+
 		return () => {
 			removeLeft();
 			removeRight();
+			removeSelectionCheck();
 		};
 	}, [editor]);
 

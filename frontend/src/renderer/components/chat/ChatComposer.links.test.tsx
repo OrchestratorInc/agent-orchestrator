@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writeChatComposerText } from "../../lib/chat-drafts";
 import { useUiStore } from "../../stores/ui-store";
-import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
+import { lexicalEditorText, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { AppBrowserLinkContext } from "../AppLink";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatComposer } from "./ChatComposer";
@@ -161,5 +161,12 @@ describe("composer inline links", () => {
 			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "x");
 		});
 		expect(lexicalEditorText(field)).toBe("top line\nhttps://katagami.kevinliu.studiox/");
+
+		// Moving the caret away by selection alone (no text edit) restores the link chip.
+		await placeLexicalCaret(field, 0);
+		await waitFor(() => {
+			const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]');
+			expect(link?.getAttribute("href")).toBe("https://katagami.kevinliu.studiox/");
+		});
 	});
 });
