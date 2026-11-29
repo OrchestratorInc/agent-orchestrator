@@ -63,7 +63,8 @@ export type PendingSend = {
 	draftText: string;
 	text: string;
 	kind?: "send" | "steer";
-	state: "sending" | "failed";
+	/** "waiting": held until the machine's connection is checked (see waitForConnection); nothing is reserved yet. */
+	state: "waiting" | "sending" | "failed";
 	error?: string;
 	attachments?: ChatImage[];
 	resources?: ChatResource[];
@@ -162,7 +163,17 @@ export function useMobileConversation(
 	verified: ServerConfig | null,
 	machine: string,
 	sessionId: string,
-	options?: { reviewId?: string; eventSessionId?: string },
+	options?: {
+		reviewId?: string;
+		eventSessionId?: string;
+		/**
+		 * The machine's verified connection once its running check finds one
+		 * (useApp's waitForConnection). Actions taken while the connection is
+		 * being re-established wait for it instead of failing; without it they
+		 * are refused as reconnecting.
+		 */
+		waitForConnection?: () => Promise<ServerConfig>;
+	},
 ): MobileConversation {
 	const scope = options?.reviewId ? `review:${options.reviewId}` : sessionId;
 	const cacheKey = machine ? conversationPageCacheKey(machine, scope) : "";
@@ -173,6 +184,26 @@ export function useMobileConversation(
 	// connection is reconnecting, not unpaired: the screen stays up through an
 	// app switch and an endpoint race, so actions can be tried in that window.
 	const offline = cfg ? "" : machine ? RECONNECTING_ACTION_COPY : NOT_PAIRED_ACTION_COPY;
+	const waitForConnectionRef = useRef(options?.waitForConnection);
+	waitForConnectionRef.current = options?.waitForConnection;
+	const machineRef = useRef(machine);
+	machineRef.current = machine;
+	// The connection an action goes over: the verified one, or the one the
+	// machine's running check finds. Used to throw "Still reconnecting… try
+	// again" here, and a second tap a moment later worked.
+	const connection = useCallback(async (): Promise<ServerConfig> => {
+		if (cfg) return cfg;
+		const wait = waitForConnectionRef.current;
+		if (!machine || !wait) throw new Error(offline);
+		const found = await wait();
+		// Another machine was selected while this waited: not this conversation's.
+		if (machineIdentity(found) !== machineRef.current) throw new Error(RECONNECTING_ACTION_COPY);
+		return found;
+	}, [cfg, machine, offline]);
+	const withConnection = useCallback(
+		async <T,>(action: (cfg: ServerConfig) => Promise<T>): Promise<T> => action(await connection()),
+		[connection],
+	);
 	const [initialState] = useState(() => cacheKey
 		? cachedConversationState(conversationPageCache, cacheKey)
 		: { pages: [] as ConversationPage[], loading: true });
@@ -519,14 +550,26 @@ export function useMobileConversation(
 	);
 
 	const deliver = useCallback(
-		async (pending: PendingSend) => {
-			if (!cfg) throw new Error(offline);
+		async (pending: PendingSend, via?: ServerConfig) => {
+			let route = via ?? cfg;
+			if (!route) {
+				// A Retry while the connection is re-established: the record is
+				// already reserved, so it stays, waiting, and fails as before.
+				setPendingSends((old) => upsertPending(old, { ...pending, state: "waiting", error: undefined }));
+				try {
+					route = await connection();
+				} catch (cause) {
+					const message = conversationActionError(cause);
+					setPendingSends((old) => upsertPending(old, { ...pending, state: "failed", error: message }));
+					throw new Error(message);
+				}
+			}
 			setPendingSends((old) => upsertPending(old, { ...pending, state: "sending", error: undefined }));
 			try {
 				if (needsAttachmentRecovery(Boolean(pending.restored), pending.hasAttachments, Boolean(pending.attachments?.length || pending.resources?.length))) {
 					if (options?.reviewId) throw new Error("Check review history first. If the reply is absent, discard it here, then reattach the files and send again.");
 					try {
-						await recoverSentConversationMessage(cfg, sessionId, pending.id);
+						await recoverSentConversationMessage(route, sessionId, pending.id);
 					} catch (cause) {
 						if (conversationErrorCode(cause) === "CHAT_STEER_UNCERTAIN") {
 							throw new Error("This attachment message was not found. Discard it here, then reattach the files and send again.");
@@ -534,7 +577,7 @@ export function useMobileConversation(
 						throw cause;
 					}
 				} else if (pending.kind === "steer") {
-					await steerConversation(cfg, sessionId, pending.text, pending.id);
+					await steerConversation(route, sessionId, pending.text, pending.id);
 				} else {
 					const message = {
 						text: pending.text,
@@ -548,8 +591,8 @@ export function useMobileConversation(
 					const providerSwitch = !options?.reviewId && pending.providerSwitch?.targetHarness !== harnessRef.current
 						? pending.providerSwitch
 						: undefined;
-					if (providerSwitch) await switchProviderAndSend(cfg, sessionId, providerSwitch, message);
-					else await (options?.reviewId ? sendReviewerConversationMessage : sendConversationMessage)(cfg, options?.reviewId ?? sessionId, message);
+					if (providerSwitch) await switchProviderAndSend(route, sessionId, providerSwitch, message);
+					else await (options?.reviewId ? sendReviewerConversationMessage : sendConversationMessage)(route, options?.reviewId ?? sessionId, message);
 				}
 				setPendingSends((old) => old.filter((item) => item.id !== pending.id));
 				await refresh();
@@ -562,24 +605,40 @@ export function useMobileConversation(
 				throw Object.assign(new Error(message), { deliveryUncertain: true });
 			}
 		},
-		[cfg, offline, options?.reviewId, sessionId, refresh],
+		[cfg, connection, options?.reviewId, sessionId, refresh],
 	);
+
+	// The connection for a new send or steer, shown in the conversation as
+	// waiting while the machine's check runs. Nothing is reserved until there
+	// is somewhere to send it: a reserved record that never reached the machine
+	// would block the next send with "Resolve the previous message". A wait that
+	// fails takes the entry away, and the composer puts the text back.
+	const connectionForSend = useCallback(async (waiting: PendingSend): Promise<ServerConfig> => {
+		if (cfg) return cfg;
+		setPendingSends((old) => upsertPending(old, waiting));
+		try {
+			return await connection();
+		} finally {
+			setPendingSends((old) => old.filter((item) => !(item.id === waiting.id && item.state === "waiting")));
+		}
+	}, [cfg, connection]);
 
 	const send = useCallback(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
+			const id = requestedId ?? clientMessageId();
 			// Before anything is reserved: a record written here that never reaches
 			// `pendingSends` would block the next send with nothing to resolve.
-			if (!cfg) throw new Error(offline);
-			const id = requestedId ?? clientMessageId();
+			const cfg = await connectionForSend({
+				id, draftText: excerptDraftText(text, excerpts), text, excerpts, kind: "send", state: "waiting",
+				hasAttachments: Boolean(attachments?.length || resources?.length),
+			});
 			let message = text;
 			let nativeAttachments = attachments;
 			if (attachments?.length) {
 				if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
-				if (excerpts?.length && !options?.reviewId) {
-					await requireConfig(cfg, offline, (c) => requireConversationExcerptSupport(c, sessionId));
-				}
-				const paths = await requireConfig(cfg, offline, (c) => stageConversationAttachments(c, sessionId, attachments));
+				if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
+				const paths = await stageConversationAttachments(cfg, sessionId, attachments);
 				message = withAttachmentReferences(message, paths);
 				if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
 			}
@@ -591,10 +650,10 @@ export function useMobileConversation(
 				...saved, text: attachments?.length || resources?.length ? message : saved.text,
 				state: "sending", attachments: nativeAttachments, resources,
 				restored: saved.id !== id,
-			});
+			}, cfg);
 			return saved.id;
 		},
-		[cfg, offline, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
+		[connectionForSend, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
 
 	const retrySend = useCallback(
@@ -621,73 +680,73 @@ export function useMobileConversation(
 	}, [pendingKey]);
 	const steer = useCallback(async (text: string, requestedId?: string) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
-		if (!cfg) throw new Error(offline);
 		const id = requestedId ?? clientMessageId();
+		const cfg = await connectionForSend({ id, draftText: text, text, hasAttachments: false, kind: "steer", state: "waiting" });
 		const saved = await reservePendingSend(pendingKey, { id, draftText: text, text, hasAttachments: false, kind: "steer" });
-		await deliver({ ...saved, state: "sending", restored: saved.id !== id });
+		await deliver({ ...saved, state: "sending", restored: saved.id !== id }, cfg);
 		setActionCodes((old) => ({ ...old, steer: undefined }));
 		return saved.id;
-	}, [cfg, offline, pendingKey, deliver]);
+	}, [connectionForSend, pendingKey, deliver]);
 	const cancelQueuedTurn = useCallback(
-		(turnId: string) => runAction("queue", () => requireConfig(cfg, offline, (c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
-		[cfg, offline, runAction, sessionId],
+		(turnId: string) => runAction("queue", () => withConnection((c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
+		[withConnection, runAction, sessionId],
 	);
 	const promoteQueuedTurn = useCallback(
-		(turnId: string) => runAction("queue", () => requireConfig(cfg, offline, (c) => promoteQueuedConversationTurn(c, sessionId, turnId))),
-		[cfg, offline, runAction, sessionId],
+		(turnId: string) => runAction("queue", () => withConnection((c) => promoteQueuedConversationTurn(c, sessionId, turnId))),
+		[withConnection, runAction, sessionId],
 	);
 	const interrupt = useCallback(
-		() => runAction("interrupt", () => requireConfig(cfg, offline, (c) => options?.reviewId
+		() => runAction("interrupt", () => withConnection((c) => options?.reviewId
 			? interruptReviewerConversation(c, options.reviewId)
 			: interruptConversation(c, sessionId))),
-		[cfg, offline, options?.reviewId, runAction, sessionId],
+		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const resolveApprovalAction = useCallback(
 		(requestId: string, decisionId: string) =>
-			runAction("approval", () => ignoreStaleApproval(() => requireConfig(cfg, offline, (c) => options?.reviewId
+			runAction("approval", () => ignoreStaleApproval(() => withConnection((c) => options?.reviewId
 				? resolveReviewerApproval(c, options.reviewId, requestId, decisionId)
 				: resolveApproval(c, sessionId, requestId, decisionId)))),
-		[cfg, offline, options?.reviewId, runAction, sessionId],
+		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const resolveInputAction = useCallback(
 		(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) =>
-			runAction("input", () => requireConfig(cfg, offline, (c) => options?.reviewId
+			runAction("input", () => withConnection((c) => options?.reviewId
 				? resolveReviewerInput(c, options.reviewId, requestId, action, content)
 				: resolveInput(c, sessionId, requestId, action, content))),
-		[cfg, offline, options?.reviewId, runAction, sessionId],
+		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const compact = useCallback(
-		() => runAction("compact", () => requireConfig(cfg, offline, (c) => compactConversation(c, sessionId))),
-		[cfg, offline, runAction, sessionId],
+		() => runAction("compact", () => withConnection((c) => compactConversation(c, sessionId))),
+		[withConnection, runAction, sessionId],
 	);
 	const rollback = useCallback(
-		(turnId: string) => runAction("rollback", () => requireConfig(cfg, offline, (c) => rollbackConversation(c, sessionId, turnId)), true),
-		[cfg, offline, runAction, sessionId],
+		(turnId: string) => runAction("rollback", () => withConnection((c) => rollbackConversation(c, sessionId, turnId)), true),
+		[withConnection, runAction, sessionId],
 	);
 	// The usage-limit notice shows these failures in place, not in the banner.
 	const retryTurn = useCallback(
-		(turnId: string) => runAction("retry", () => requireConfig(cfg, offline, (c) => retryConversationTurn(c, sessionId, turnId)), false, false),
-		[cfg, offline, runAction, sessionId],
+		(turnId: string) => runAction("retry", () => withConnection((c) => retryConversationTurn(c, sessionId, turnId)), false, false),
+		[withConnection, runAction, sessionId],
 	);
 	const setTurnAutoResume = useCallback(
 		(turnId: string, enabled: boolean) =>
-			runAction("autoResume", () => requireConfig(cfg, offline, (c) => setConversationTurnAutoResume(c, sessionId, turnId, enabled)), false, false),
-		[cfg, offline, runAction, sessionId],
+			runAction("autoResume", () => withConnection((c) => setConversationTurnAutoResume(c, sessionId, turnId, enabled)), false, false),
+		[withConnection, runAction, sessionId],
 	);
 	const editMessage = useCallback(
 		(turnId: string, text: string, clientMessageId: string) =>
-			runAction("edit", () => requireConfig(cfg, offline, (c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId)), true, false),
-		[cfg, offline, runAction, sessionId],
+			runAction("edit", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId)), true, false),
+		[withConnection, runAction, sessionId],
 	);
 	const chooseSettings = useCallback(
-		(settings: TurnSettings) => runAction("settings", () => requireConfig(cfg, offline, (c) => setConversationSettings(c, sessionId, settings))),
-		[cfg, offline, runAction, sessionId],
+		(settings: TurnSettings) => runAction("settings", () => withConnection((c) => setConversationSettings(c, sessionId, settings))),
+		[withConnection, runAction, sessionId],
 	);
 	const setConfigOption = useCallback(
 		(optionId: string, value: { value: string } | { enabled: boolean }) =>
 			runAction("config", async () => {
 				const harness = harnessRef.current;
-				const options = await requireConfig(cfg, offline, (c) => setConversationConfigOption(c, sessionId, optionId, value));
+				const options = await withConnection((c) => setConversationConfigOption(c, sessionId, optionId, value));
 				// An agent switch during the request leaves these options the previous
 				// agent's: neither shown nor remembered for the new one.
 				if (harnessRef.current !== harness) return options;
@@ -699,19 +758,19 @@ export function useMobileConversation(
 				if (options.length) turnOptionsLoaded.current = true;
 				return options;
 			}),
-		[cacheKey, cfg, offline, models, runAction, sessionId],
+		[cacheKey, withConnection, models, runAction, sessionId],
 	);
 	const reloadMcp = useCallback(
 		async () => {
-			await runAction("mcp", () => requireConfig(cfg, offline, (c) => reloadMcpServers(c, sessionId)));
+			await runAction("mcp", () => withConnection((c) => reloadMcpServers(c, sessionId)));
 			skillsCache.delete(cacheKey);
 			setReportedSkills({ skills: NO_SKILLS });
 		},
-		[cacheKey, cfg, offline, runAction, sessionId],
+		[cacheKey, withConnection, runAction, sessionId],
 	);
 	const rename = useCallback(
-		(title: string) => runAction("rename", () => requireConfig(cfg, offline, (c) => setConversationTitle(c, sessionId, title))),
-		[cfg, offline, runAction, sessionId],
+		(title: string) => runAction("rename", () => withConnection((c) => setConversationTitle(c, sessionId, title))),
+		[withConnection, runAction, sessionId],
 	);
 
 	return {
@@ -756,11 +815,6 @@ export function useMobileConversation(
 		reloadMcp,
 		rename,
 	};
-}
-
-async function requireConfig<T>(cfg: ServerConfig | null, offline: string, action: (cfg: ServerConfig) => Promise<T>): Promise<T> {
-	if (!cfg) throw new Error(offline || NOT_PAIRED_ACTION_COPY);
-	return action(cfg);
 }
 
 export function clientMessageId(): string {

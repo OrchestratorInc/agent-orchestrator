@@ -27,15 +27,20 @@ const other = { hostId: "b", host: "192.168.1.20" } as ServerConfig;
 let renderer: ReactTestRenderer | undefined;
 const seen: Array<{ snapshot: boolean; loading: boolean }> = [];
 let conversation!: MobileConversation;
-function Harness({ cfg, machine, id = "resume" }: { cfg: ServerConfig | null; machine: string; id?: string }) {
-	conversation = useMobileConversation(cfg, machine, id);
+function Harness({ cfg, machine, id = "resume", waitForConnection }: { cfg: ServerConfig | null; machine: string; id?: string; waitForConnection?: () => Promise<ServerConfig> }) {
+	conversation = useMobileConversation(cfg, machine, id, waitForConnection ? { waitForConnection } : undefined);
 	seen.push({ snapshot: Boolean(conversation.snapshot), loading: conversation.loading });
 	return null;
+}
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((done) => { resolve = done; });
+	return { promise, resolve };
 }
 const reservedSends = () => [...fixture.stored.keys()].filter((key) => key.startsWith("ao.chat.pending."));
 const posted = (suffix: string) => fixture.request.mock.calls
 	.filter(([, path, init]) => String(path).endsWith(suffix) && (init as RequestInit | undefined)?.method === "POST")
-	.map(([cfg, , init]) => ({ host: (cfg as ServerConfig).host, body: JSON.parse(String((init as RequestInit).body)) as { text: string } }));
+	.map(([cfg, , init]) => ({ host: (cfg as ServerConfig).host, body: ((init as RequestInit).body ? JSON.parse(String((init as RequestInit).body)) : undefined) as { text: string } }));
 const conversationRequests = () => fixture.request.mock.calls.filter(([, path]) => /\/conversation(\?|$)/.test(String(path)));
 
 beforeEach(() => {
@@ -72,22 +77,60 @@ it("never shows one machine's conversation for another, or asks it through the w
 });
 
 // The screen stays up while the connection is re-established, so the composer
-// and controls can be used in that window. Nothing may be reserved for a send
-// that cannot go anywhere: the record would never reach `pendingSends`, block
-// the next send with "Resolve the previous message", and come back later as a
-// message that "may have been delivered".
-it("refuses actions while reconnecting without reserving a send, then sends once back", async () => {
-	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" id="gap" />); });
-	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="gap" />));
+// and controls can be used in that window. They used to be refused with "Still
+// reconnecting… try again", and a second tap a moment later worked. An action
+// now waits for the machine's connection, shown as waiting, and goes once the
+// connection is back.
+it("waits for the connection while reconnecting, then sends", async () => {
+	const connection = deferred<ServerConfig>();
+	const waitForConnection = vi.fn(() => connection.promise);
+	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" id="gap" waitForConnection={waitForConnection} />); });
+	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="gap" waitForConnection={waitForConnection} />));
 
-	await expect(conversation.send("Written while away")).rejects.toThrow(RECONNECTING_ACTION_COPY);
-	await expect(conversation.steer("Steer while away")).rejects.toThrow(RECONNECTING_ACTION_COPY);
-	await act(async () => { await expect(conversation.interrupt()).rejects.toThrow(RECONNECTING_ACTION_COPY); });
+	let sent: Promise<string> | undefined;
+	let steered: Promise<string> | undefined;
+	let interrupted: Promise<void> | undefined;
+	await act(async () => {
+		sent = conversation.send("Written while away");
+		steered = conversation.steer("Steer while away");
+		interrupted = conversation.interrupt();
+	});
+	expect(conversation.pendingSends.map((item) => [item.draftText, item.state])).toEqual([
+		["Written while away", "waiting"],
+		["Steer while away", "waiting"],
+	]);
+	// Nothing is reserved or posted until there is somewhere to send it.
+	expect(reservedSends()).toEqual([]);
+	expect(posted("/messages")).toEqual([]);
+
+	await act(async () => {
+		renderer!.update(<Harness cfg={tunnel} machine="host.a" id="gap" waitForConnection={waitForConnection} />);
+		connection.resolve(tunnel);
+		await Promise.all([sent, steered, interrupted]);
+	});
+	expect(posted("/messages")).toEqual([{ host: "a.trycloudflare.com", body: expect.objectContaining({ text: "Written while away" }) }]);
+	expect(posted("/steer")).toEqual([{ host: "a.trycloudflare.com", body: expect.objectContaining({ text: "Steer while away" }) }]);
+	expect(posted("/interrupt")).toHaveLength(1);
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+// A machine whose check settles without an answer fails the waiting send, and
+// leaves nothing reserved: the composer puts the text back, and a reserved
+// record would block the next send with "Resolve the previous message".
+it("fails a waiting send when the machine can't be reached, reserving nothing", async () => {
+	const waitForConnection = vi.fn(async () => { throw new Error("Can't reach A."); });
+	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" id="down" waitForConnection={waitForConnection} />); });
+	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="down" waitForConnection={waitForConnection} />));
+
+	await act(async () => { await expect(conversation.send("Written while away")).rejects.toThrow("Can't reach A."); });
 	expect(reservedSends()).toEqual([]);
 	expect(conversation.pendingSends).toEqual([]);
+	expect(posted("/messages")).toEqual([]);
+});
 
-	await act(async () => renderer!.update(<Harness cfg={tunnel} machine="host.a" id="gap" />));
-	await act(async () => { await conversation.send("Edited after reconnecting"); });
-	expect(posted("/messages")).toEqual([{ host: "a.trycloudflare.com", body: expect.objectContaining({ text: "Edited after reconnecting" }) }]);
-	expect(conversation.pendingSends).toEqual([]);
+it("still refuses at once where nothing can wait for a connection", async () => {
+	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" id="nowait" />); });
+	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="nowait" />));
+	await expect(conversation.send("Written while away")).rejects.toThrow(RECONNECTING_ACTION_COPY);
+	expect(reservedSends()).toEqual([]);
 });

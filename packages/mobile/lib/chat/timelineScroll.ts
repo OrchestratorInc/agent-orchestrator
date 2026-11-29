@@ -141,6 +141,8 @@ export type SendAnchor = {
 	 * for the keyboard closed, and its move waits for the keyboard to finish.
 	 */
 	closesKeyboard?: boolean;
+	/** The send is waiting for the machine's connection; the message says so. */
+	waiting?: boolean;
 };
 
 /** Whether `item` is what a send after `after` put in the conversation: the person's message, or their steer. */
@@ -179,5 +181,5 @@ export function optimisticSentItem(anchor: SendAnchor, newest: number): Conversa
 	if (anchor.kind === "steer") {
 		return { ...base, kind: "activity", turnId: anchor.turnId, activityKind: "system", status: "completed", summary: anchor.text, detail: { event: "steer", text: anchor.text, clientMessageId: anchor.clientMessageId } };
 	}
-	return { ...base, kind: "message", role: "user", origin: "human", text: anchor.text, streaming: false, clientMessageId: anchor.clientMessageId };
+	return { ...base, kind: "message", role: "user", origin: "human", text: anchor.text, streaming: false, clientMessageId: anchor.clientMessageId, ...(anchor.waiting ? { delivery: "waiting" as const } : {}) };
 }

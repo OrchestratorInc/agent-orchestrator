@@ -87,7 +87,8 @@ export type ConversationUsageLimit = {
 	resumeError?: string;
 };
 
-export type DeliveryState ="queued" | "sending" | "accepted" | "uncertain" | "failed";
+/** "waiting" is the phone's own: a send held until the machine's connection is checked. */
+export type DeliveryState ="waiting" | "queued" | "sending" | "accepted" | "uncertain" | "failed";
 export type ChatExcerpt = { conversationId: string; messageId: string; revision: number; text: string };
 export type ConversationContentSummary = { type: string; text?: string; sourceMessageId?: string; sourceRevision?: number };
 /** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */

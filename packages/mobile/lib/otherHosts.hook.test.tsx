@@ -204,8 +204,11 @@ describe("other host ownership handoff", () => {
 				renderer.update(<Harness selectedHostId="a" appActive={false} />);
 				await Promise.resolve();
 			});
-			expect(current.snapshots.b).toMatchObject({ config: null, connection: "closed", loading: false });
-			expect(current.snapshots.c).toMatchObject({ config: null, connection: "closed", loading: false });
+			// The credentials go; the machines stay connected (not loading, not
+			// offline) until the check on return says otherwise.
+			const suspended = { config: null, reach: { phase: "connected", attempting: false }, connection: "connecting", loading: false };
+			expect(current.snapshots.b).toMatchObject(suspended);
+			expect(current.snapshots.c).toMatchObject(suspended);
 
 			await act(async () => {
 				renderer.update(<Harness selectedHostId="a" appActive />);

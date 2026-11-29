@@ -1368,6 +1368,7 @@ function StagedAttachment({ name, source, tileSize }: { name: string; source?: A
 
 function deliveryCopy(state?: string): string | undefined {
 	switch (state) {
+		case "waiting": return "Waiting to send…";
 		case "queued": return "Queued — sends when the agent finishes";
 		case "sending": return "Sending…";
 		case "uncertain": return "Delivery unconfirmed — check the conversation before retrying";
