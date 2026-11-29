@@ -4620,14 +4620,14 @@ describe("channel downgrade safety", () => {
     expect(h.module.getUpdateStatus().state).toBe("not-available");
   });
 
-  it("turns on stable auto-updates on first run without asking", async () => {
-    const h = await importAutoUpdater(stable, { version: "0.12.10" });
+  it("silently saves Stable with automatic downloads on for a first-run stable install", async () => {
+    const h = await importAutoUpdater(stable, { version: "0.13.0" });
     await h.module.ensureUpdatePrefs(stateDir);
     expect(h.dialog.showMessageBox).not.toHaveBeenCalled();
     expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, { ...stable, enabled: true });
   });
 
-  it("keeps a first-run nightly install on nightly without asking", async () => {
+  it("silently keeps a first-run nightly install on Nightly with automatic downloads on", async () => {
     const h = await importAutoUpdater(stable, { version: running });
     await h.module.ensureUpdatePrefs(stateDir);
     expect(h.dialog.showMessageBox).not.toHaveBeenCalled();

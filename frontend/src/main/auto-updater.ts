@@ -3268,19 +3268,17 @@ async function prepareRememberedNonDarwinUpdate(): Promise<void> {
   }
 }
 
-// ensureUpdatePrefs sets first-run update preferences without asking: before
-// any settings file exists it turns automatic updates on, on the channel the
-// app was installed from (stable unless a nightly build was installed). A
-// person can turn updates off or switch to nightly later in Settings, which
-// keeps the nightly instability acknowledgement. Setup by an agent or a script
-// therefore never waits on a first-run dialog.
+// ensureUpdatePrefs writes the first-run defaults once, without asking, when no
+// settings file exists: automatic downloads on, Stable channel. Both are changed
+// in Settings > Updates. A Nightly build stays on Nightly so it is never offered
+// Stable behind the user's back (#4954). Saved settings are never touched.
 export async function ensureUpdatePrefs(stateDir: string): Promise<void> {
   if (existsSync(path.join(stateDir, UPDATE_SETTINGS_FILE_NAME))) return;
   const installedNightly = installedUpdateChannel() === "nightly";
-  await writeUpdateSettings(
-    stateDir,
-    installedNightly
-      ? { enabled: true, channel: "nightly", nightlyAck: true, feature: null }
-      : { enabled: true, channel: "latest", nightlyAck: false, feature: null },
-  );
+  await writeUpdateSettings(stateDir, {
+    enabled: true,
+    channel: installedNightly ? "nightly" : "latest",
+    nightlyAck: installedNightly,
+    feature: null,
+  });
 }

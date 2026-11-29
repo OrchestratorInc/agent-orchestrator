@@ -1008,6 +1008,7 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 		case "ao.renderer.cloud_checkout_completed": {
 			safe.plan = cloudPlan(properties?.plan);
 			if (typeof properties?.trial === "boolean") safe.trial = properties.trial;
+			if (properties?.interval === "month" || properties?.interval === "year") safe.interval = properties.interval;
 			const duration = nonNegativeNumber(properties?.duration_ms);
 			if (duration !== undefined && event === "ao.renderer.cloud_checkout_completed") safe.duration_ms = duration;
 			break;
@@ -1259,7 +1260,7 @@ export async function sanitizeRendererProperties(
 			break;
 		}
 		case "ao.notifications.opened":
-			if (properties?.target === "pr" || properties?.target === "session") safe.target = properties.target;
+			if (properties?.target === "pr" || properties?.target === "session" || properties?.target === "threads") safe.target = properties.target;
 			break;
 		case "ao.renderer.topbar_action_clicked":
 			if (typeof properties?.action === "string" && TOPBAR_ACTION_SET.has(properties.action)) safe.action = properties.action;

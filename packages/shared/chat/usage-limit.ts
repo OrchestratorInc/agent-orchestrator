@@ -22,12 +22,13 @@ const USAGE_LIMIT_MESSAGE = /^(?:usage limit (?:reached|exceeded)\b|(?:session|w
  * A local daemon recognises these itself and marks the turn. A cloud session's
  * turn arrives with only its error, often the transport's whole failure
  * (`ACP prompt: {"message":"Internal error: You've hit your…"}: stderr`), so the
- * sentence is read out of the JSON-RPC error before matching. Only known
- * refusals match, never a message that merely mentions a limit.
+ * sentence is read out of the JSON-RPC error (its message, or the details an
+ * error with only the generic "Internal error" carries) before matching. Only
+ * known refusals match, never a message that merely mentions a limit.
  */
 export function usageLimitSentence(error: string): string | undefined {
 	const raw = error.trim();
-	for (const candidate of [raw, jsonRpcMessage(raw)]) {
+	for (const candidate of [raw, jsonRpcString(raw, "message"), jsonRpcString(raw, "details")]) {
 		const sentence = candidate?.trim();
 		if (!sentence) continue;
 		const plain = sentence.replace(/’/g, "'");
@@ -42,10 +43,11 @@ export function sameSentence(a: string, b: string): boolean {
 	return Boolean(a) && norm(a) === norm(b);
 }
 
-// The first "message" string in the text, less the "Internal error: " a
-// JSON-RPC -32603 answer puts ahead of the provider's own words.
-function jsonRpcMessage(raw: string): string | undefined {
-	const match = /"message"\s*:\s*("(?:\\.|[^"\\])*")/.exec(raw);
+// The first `field` string in the text, less the "Internal error: " a JSON-RPC
+// -32603 answer puts ahead of the provider's own words. An agent that threw
+// gets only "Internal error", with its words in data.details.
+function jsonRpcString(raw: string, field: "message" | "details"): string | undefined {
+	const match = new RegExp(String.raw`"${field}"\s*:\s*("(?:\\.|[^"\\])*")`).exec(raw);
 	if (!match?.[1]) return undefined;
 	try {
 		const value = JSON.parse(match[1]) as unknown;

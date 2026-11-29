@@ -201,6 +201,36 @@ describe("cloud control-plane data retention", () => {
 	});
 });
 
+describe("cloud control-plane billing Checkout", () => {
+	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+	// A control plane decodes the Checkout body strictly: one without yearly billing refuses
+	// any interval field, so a monthly Checkout must send the plan alone, byte for byte.
+	it("sends the plan alone for monthly, and interval only for a yearly Checkout", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ url: "https://checkout.stripe.test/cs" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.createBillingCheckout("org-1", "starter");
+		await client.createBillingCheckout("org-1", "starter", { interval: "month" });
+		await client.createBillingCheckout("org-1", "pro", { interval: "year" });
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		for (const [url, init] of calls) {
+			expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/billing/checkout");
+			expect(init).toMatchObject({ method: "POST" });
+		}
+		expect(calls.map(([, init]) => init.body)).toEqual([
+			JSON.stringify({ plan: "starter" }),
+			JSON.stringify({ plan: "starter" }),
+			JSON.stringify({ plan: "pro", interval: "year" }),
+		]);
+	});
+
+	it("surfaces a refused yearly Checkout with its code", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ error: "Unprocessable Entity", code: "UNKNOWN_PLAN", message: "This plan isn't sold yearly. Choose monthly billing." }, 422));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.createBillingCheckout("org-1", "starter", { interval: "year" })).rejects.toMatchObject({ status: 422, code: "UNKNOWN_PLAN" });
+	});
+});
+
 describe("cloud control-plane new-task model catalogs", () => {
 	it("loads the agent's catalog from the encoded organization route", async () => {
 		const catalog = { models: [{ id: "claude-sonnet-test", displayName: "Sonnet", default: true }], source: "release", cliVersion: "2.1.287" };
@@ -718,6 +748,71 @@ describe("Cloud control-plane share links", () => {
 	it("reports a link already revoked as a 404", async () => {
 		const { client: cp } = client(() => new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404, headers: { "Content-Type": "application/json" } }));
 		await expect(cp.revokeShareLink(ORG, "project", LINK)).rejects.toMatchObject({ status: 404 });
+	});
+});
+
+describe("mentions and the personal inbox", () => {
+	function recording(body: unknown = {}, status = 200) {
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const calls = () => fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		return { client, calls };
+	}
+
+	it("reads and marks the caller's notifications across organizations", async () => {
+		const { client, calls } = recording({ items: [], page: { hasMore: false }, unreadCount: 0, latestSequence: 0, updated: 1 });
+		await client.listMyNotifications({ status: "unread", limit: 20 });
+		await client.changeMyNotificationState({ ids: ["n-1"], read: true });
+		await client.changeMyNotificationState({ orgId: "org", sessionId: "session", read: true });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications?status=unread&limit=20");
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications/state");
+		expect(JSON.parse(calls()[1][1].body as string)).toEqual({ ids: ["n-1"], read: true });
+		expect(JSON.parse(calls()[2][1].body as string)).toEqual({ orgId: "org", sessionId: "session", read: true });
+	});
+
+	it("reads and changes the mention and reply switches", async () => {
+		const before = { mentions: true, teamMentions: true, asideReplies: true };
+		const after = { mentions: true, teamMentions: false, asideReplies: true };
+		const fetchImpl = vi.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify(before), { status: 200, headers: { "Content-Type": "application/json" } }))
+			.mockResolvedValueOnce(new Response(JSON.stringify(after), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const calls = () => fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		await expect(client.getMyNotificationPreferences()).resolves.toEqual(before);
+		await expect(client.setMyNotificationPreferences({ teamMentions: false })).resolves.toEqual(after);
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notification-preferences");
+		expect(calls()[1][1].method).toBe("PUT");
+		expect(JSON.parse(calls()[1][1].body as string)).toEqual({ teamMentions: false });
+	});
+
+	it("does not treat a comment 403 as a stale organization", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ error: "forbidden", code: "prompt_forbidden", message: "No", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.replyToSessionAside("org", "s", "a", { text: "", clientMessageId: "c", sendToAgent: true, throughSequence: 1, seen: [] })).rejects.toMatchObject({ status: 403, code: "prompt_forbidden" });
+		await expect(client.editSessionAsideReply("org", "s", "a", "r", { text: "x" })).rejects.toMatchObject({ status: 403 });
+		await expect(client.deleteSessionAsideReply("org", "s", "a", "r")).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
+
+	it("sends an explicit zero limit for the threads view, and none when left out", async () => {
+		const { client, calls } = recording({ items: [] });
+		await client.listMyCommentThreads({ status: "open", limit: 0 });
+		await client.listMyCommentThreads({ status: "open" });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/me/comment-threads?status=open&limit=0");
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/comment-threads?status=open");
+	});
+
+	it("asks a session's @ menu by name", async () => {
+		const { client, calls } = recording({ people: [], teams: [] });
+		await client.listMentionCandidates("org", "session", { q: "pri", limit: 20 });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/mention-candidates?q=pri&limit=20");
+	});
+
+	it("keeps a validation error's details, so a refused mention says why", async () => {
+		const { client } = recording({ error: "validation_error", code: "validation_error", message: "mentions", requestId: "r", details: { field: "mentions", reason: "outside_session" } }, 422);
+		await expect(client.sendSessionMessage("org", "session", { text: "@Ana hi", mentions: [{ kind: "person", userId: "u-ana" }] }, { idempotencyKey: "k" }))
+			.rejects.toMatchObject({ status: 422, code: "validation_error", details: { field: "mentions", reason: "outside_session" } });
 	});
 });
 
