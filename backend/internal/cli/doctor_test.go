@@ -602,7 +602,21 @@ func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
 	setConfigEnv(t)
 	clearDoctorGitHubEnv(t)
 	clearDoctorGitLabEnv(t)
-	deps := func(withCodex bool) Deps {
+	// Any registered agent with a version probe stands in for "the one
+	// installed agent"; the test does not depend on which.
+	var agentID, agentBin string
+	for _, ha := range registry.Harnessed() {
+		id := string(ha.Harness)
+		if spec, ok := harnessProbeSpecs[id]; ok && spec.VersionArg != "" && spec.VersionCheck == nil && spec.ExpectedVersionPrefix == "" {
+			agentID, agentBin = id, spec.BinaryName
+			break
+		}
+	}
+	if agentID == "" {
+		t.Fatal("no registered agent with a plain version probe")
+	}
+	agentPath := "/bin/" + agentBin
+	deps := func(withAgent bool, versionErr error) Deps {
 		return Deps{
 			LookPath: func(name string) (string, error) {
 				switch {
@@ -610,8 +624,8 @@ func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
 					return "/bin/git", nil
 				case name == "tmux":
 					return "/bin/tmux", nil
-				case name == "codex" && withCodex:
-					return "/bin/codex", nil
+				case name == agentBin && withAgent:
+					return agentPath, nil
 				}
 				return "", errors.New("missing")
 			},
@@ -619,8 +633,11 @@ func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
 				switch name {
 				case "/bin/tmux":
 					return []byte("tmux 3.3a\n"), nil
-				case "/bin/codex":
-					return []byte("codex-cli 0.154.0\n"), nil
+				case agentPath:
+					if versionErr != nil {
+						return nil, versionErr
+					}
+					return []byte(agentBin + " 1.2.3\n"), nil
 				}
 				return []byte("git version 2.43.0\n"), nil
 			},
@@ -628,29 +645,38 @@ func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
 		}
 	}
 
-	out, errOut, err := executeCLI(t, deps(true), "doctor")
+	out, errOut, err := executeCLI(t, deps(true, nil), "doctor")
 	if err != nil {
 		t.Fatalf("doctor failed: %v\nstderr=%s\nstdout=%s", err, errOut, out)
 	}
-	if strings.Contains(out, "WARN aider:") || strings.Contains(out, "WARN claude-code:") {
-		t.Fatalf("default doctor output still lists not-installed agents one by one:\n%s", out)
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "WARN ") && strings.HasSuffix(line, " not found in PATH") {
+			t.Fatalf("a per-agent 'not found in PATH' line survived the collapse: %q\n%s", line, out)
+		}
 	}
-	if !strings.Contains(out, "PASS codex: codex resolves to /bin/codex") {
-		t.Fatalf("installed agent missing from default output:\n%s", out)
+	if want := fmt.Sprintf("PASS %s: %s resolves to %s", agentID, agentBin, agentPath); !strings.Contains(out, want) {
+		t.Fatalf("installed agent missing from default output (want %q):\n%s", want, out)
 	}
 	missing := len(registry.Harnessed()) - 1
 	wantSummary := fmt.Sprintf("INFO not-installed: %d agent CLIs not found in PATH (", missing)
-	if !strings.Contains(out, wantSummary) || !strings.Contains(out, "aider") || !strings.Contains(out, "ao doctor --verbose") {
+	if !strings.Contains(out, wantSummary) || !strings.Contains(out, "ao doctor --verbose") {
 		t.Fatalf("doctor output missing collapsed summary %q:\n%s", wantSummary, out)
-	}
-	if strings.Contains(out, " not found in PATH\n") {
-		t.Fatalf("a per-agent 'not found in PATH' line survived the collapse:\n%s", out)
 	}
 	if !strings.Contains(out, "GitHub:\nWARN github-token:") {
 		t.Fatalf("sections after the agent summary are missing:\n%s", out)
 	}
 
-	out, _, err = executeCLI(t, deps(false), "doctor")
+	// A found agent whose version probe fails is still installed: the summary
+	// must not claim no agent CLI was found.
+	out, _, err = executeCLI(t, deps(true, errors.New("exit status 1")), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v", err)
+	}
+	if want := fmt.Sprintf("WARN %s: %s resolves to %s, but", agentID, agentBin, agentPath); strings.Contains(out, "no agent CLI found") || !strings.Contains(out, "INFO not-installed:") || !strings.Contains(out, want) {
+		t.Fatalf("a found agent with a failing version probe was reported as absent:\n%s", out)
+	}
+
+	out, _, err = executeCLI(t, deps(false, nil), "doctor")
 	if err != nil {
 		t.Fatalf("doctor failed: %v", err)
 	}
@@ -658,31 +684,11 @@ func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
 		t.Fatalf("with no agent installed the summary should warn:\n%s", out)
 	}
 
-	// A found agent whose version probe fails is still installed: the summary
-	// must not claim no agent CLI was found.
-	brokenCodex := deps(true)
-	brokenCodex.CommandOutput = func(_ context.Context, name string, _ ...string) ([]byte, error) {
-		switch name {
-		case "/bin/tmux":
-			return []byte("tmux 3.3a\n"), nil
-		case "/bin/codex":
-			return nil, errors.New("exit status 1")
-		}
-		return []byte("git version 2.43.0\n"), nil
-	}
-	out, _, err = executeCLI(t, brokenCodex, "doctor")
-	if err != nil {
-		t.Fatalf("doctor failed: %v", err)
-	}
-	if strings.Contains(out, "no agent CLI found") || !strings.Contains(out, "INFO not-installed:") || !strings.Contains(out, "WARN codex: codex resolves to /bin/codex, but") {
-		t.Fatalf("a found agent with a failing version probe was reported as absent:\n%s", out)
-	}
-
-	out, _, err = executeCLI(t, deps(true), "doctor", "--json")
+	out, _, err = executeCLI(t, deps(true, nil), "doctor", "--json")
 	if err != nil {
 		t.Fatalf("doctor --json failed: %v", err)
 	}
-	if !strings.Contains(out, `"name": "aider"`) || strings.Contains(out, "not-installed") {
+	if strings.Count(out, `"section": "Agent harnesses"`) < len(registry.Harnessed()) || strings.Contains(out, "not-installed") {
 		t.Fatalf("--json should keep every agent check and no summary:\n%s", out)
 	}
 }

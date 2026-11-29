@@ -706,7 +706,7 @@ func TestSessionList_ShowsFailedStart(t *testing.T) {
 // "turn failed" and `session get` / --json carry the provider's error.
 func TestSessionListAndGet_ShowFailedLatestTurn(t *testing.T) {
 	cfg := setConfigEnv(t)
-	const sess = `{"id":"demo-1","projectId":"demo","kind":"worker","activity":{"state":"idle"},"isTerminated":false,"status":"idle","lastTurnError":"model_not_found: 'gpt-x' is not supported","prs":[]}`
+	const sess = `{"id":"demo-1","projectId":"demo","kind":"worker","activity":{"state":"idle"},"isTerminated":false,"status":"idle","lastTurnError":"model_not_found: 'model-x' is not supported","prs":[]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -729,11 +729,11 @@ func TestSessionListAndGet_ShowFailedLatestTurn(t *testing.T) {
 		t.Fatalf("session ls: err=%v stderr=%s out:\n%s", err, errOut, out)
 	}
 	out, _, err = executeCLI(t, deps, "session", "ls", "--json")
-	if err != nil || !strings.Contains(out, `"lastTurnError": "model_not_found: 'gpt-x' is not supported"`) {
+	if err != nil || !strings.Contains(out, `"lastTurnError": "model_not_found: 'model-x' is not supported"`) {
 		t.Fatalf("session ls --json: err=%v out:\n%s", err, out)
 	}
 	out, _, err = executeCLI(t, deps, "session", "get", "demo-1")
-	if err != nil || !strings.Contains(out, "last turn failed: model_not_found: 'gpt-x' is not supported") {
+	if err != nil || !strings.Contains(out, "last turn failed: model_not_found: 'model-x' is not supported") {
 		t.Fatalf("session get: err=%v out:\n%s", err, out)
 	}
 }

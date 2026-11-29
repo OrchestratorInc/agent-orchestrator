@@ -14,7 +14,7 @@ import (
 func TestChatHandoffTurnsReportAFailedTurnWithItsError(t *testing.T) {
 	turns := []domain.ConversationTurn{{
 		ID: "t1", State: domain.TurnStateFailed,
-		ErrorMessage: "The 'gpt-x' model is not supported when using Codex with a ChatGPT account.",
+		ErrorMessage: "The 'model-x' model is not available for this account.",
 	}}
 	messages := []domain.ConversationMessage{{
 		Sequence: 1, TurnID: "t1", Role: domain.MessageRoleUser,
@@ -27,7 +27,7 @@ func TestChatHandoffTurnsReportAFailedTurnWithItsError(t *testing.T) {
 	}
 	if got[0].UserRequest != "set up tests for ops.py" ||
 		!strings.HasPrefix(got[0].AgentResponse, "(turn failed: ") ||
-		!strings.Contains(got[0].AgentResponse, "model is not supported") {
+		!strings.Contains(got[0].AgentResponse, "is not available for this account") {
 		t.Fatalf("failed turn = %+v", got[0])
 	}
 

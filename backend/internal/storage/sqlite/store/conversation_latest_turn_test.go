@@ -129,10 +129,10 @@ func TestListFailedLatestTurnsReadsLatestTurnError(t *testing.T) {
 		t.Fatal("empty conversation reported a failed turn")
 	}
 	appendBranchPrompt(t, s, session, conversation, "generation-root", "a", "A")
-	if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "model_not_found: 'gpt-x' is not supported", testNow); err != nil {
+	if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "model_not_found: 'model-x' is not supported", testNow); err != nil {
 		t.Fatal(err)
 	}
-	if message, ok := failed(); !ok || message != "model_not_found: 'gpt-x' is not supported" {
+	if message, ok := failed(); !ok || message != "model_not_found: 'model-x' is not supported" {
 		t.Fatalf("failed latest turn = %q, %t", message, ok)
 	}
 	// A withdrawn queued prompt does not hide the failure.

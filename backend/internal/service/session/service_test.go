@@ -268,7 +268,7 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 		}
 	}
 	svc := &Service{store: failedTurnStore{fakeStore: st, failed: map[domain.SessionID]string{
-		"mer-1": "model_not_found: 'gpt-x' is not supported",
+		"mer-1": "model_not_found: 'model-x' is not supported",
 		"mer-3": "",
 	}}}
 
@@ -277,7 +277,7 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[domain.SessionID]string{
-		"mer-1": "model_not_found: 'gpt-x' is not supported",
+		"mer-1": "model_not_found: 'model-x' is not supported",
 		"mer-2": "",
 		"mer-3": "the agent's turn failed without an error message",
 	}

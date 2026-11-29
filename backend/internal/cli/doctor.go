@@ -213,7 +213,7 @@ func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
 	}
 	if installed == 0 {
 		summary.Level = doctorWarn
-		summary.Message = fmt.Sprintf("no agent CLI found in PATH (checked %d: %s); install one, such as claude or codex, then run `ao doctor` again", len(missing), strings.Join(missing, ", "))
+		summary.Message = fmt.Sprintf("no agent CLI found in PATH (checked %d: %s); install a coding agent (`ao agent ls` lists the supported ones), then run `ao doctor` again", len(missing), strings.Join(missing, ", "))
 	}
 	out := make([]doctorCheck, 0, len(checks)-len(missing)+1)
 	for i, check := range checks {
