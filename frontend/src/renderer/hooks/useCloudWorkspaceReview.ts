@@ -462,12 +462,15 @@ export async function invalidateCloudWorkspaceReviewEvent(
 		// A branch or PR read answered WORKER_UNAVAILABLE while the worker was
 		// away is not retried (a 4xx) and a history never goes stale, so read
 		// them again once the worker is back, in every repository of the session.
+		// A history that loaded is keyed by its tip and can't be stale, so only
+		// a failed one is read again: a big PR's git log is not rerun on every
+		// pause and resume.
 		await queryClient.invalidateQueries({
 			queryKey,
 			predicate: (query) => {
 				const rest = query.queryKey.slice(queryKey.length);
 				const part = typeof rest[0] === "string" && rest[0].startsWith("repository:") ? rest[1] : rest[0];
-				return part === "branches" || part === "history";
+				return part === "branches" || (part === "history" && query.state.status === "error");
 			},
 		});
 		return;

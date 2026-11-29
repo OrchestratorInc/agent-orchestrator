@@ -183,21 +183,40 @@ describe("Cloud workspace review queries", () => {
 		}
 	});
 
-	it("reads branches and histories again when the session's worker comes back, in every repository", async () => {
+	it("reads branches and failed histories again when the session's worker comes back, in every repository", async () => {
 		const queryClient = new QueryClient();
 		const key = cloudWorkspaceReviewQueryKey("b", "o", "s");
 		const keys = {
 			branches: [...key, "branches"],
 			history: [...key, "history", "branch", "feat", "t"],
 			siblingHistory: [...key, "repository:docs", "history", "pr", "#4", "t"],
+			loadedHistory: [...key, "history", "pr", "#5", "t"],
+			loadedSiblingHistory: [...key, "repository:docs", "history", "branch", "main", "t"],
 			summary: [...key, "summary"],
 			selection: [...key, "history-selection", "k", ""],
 			otherSession: [...cloudWorkspaceReviewQueryKey("b", "o", "other"), "branches"],
+			otherSessionHistory: [...cloudWorkspaceReviewQueryKey("b", "o", "other"), "history", "branch", "feat", "t"],
 		};
-		for (const queryKey of Object.values(keys)) queryClient.setQueryData(queryKey, {});
+		const failed = new Set([keys.history, keys.siblingHistory, keys.otherSessionHistory]);
+		for (const queryKey of Object.values(keys)) {
+			if (!failed.has(queryKey)) {
+				queryClient.setQueryData(queryKey, {});
+				continue;
+			}
+			// Answered WORKER_UNAVAILABLE while the worker was away.
+			await queryClient.fetchQuery({ queryKey, queryFn: () => Promise.reject(new Error("WORKER_UNAVAILABLE")), retry: false }).catch(() => undefined);
+		}
+		// A failed fetch already marks its query invalidated, so watch which
+		// queries the event invalidates rather than reading that flag.
+		const invalidate = Object.fromEntries(Object.entries(keys).map(([name, queryKey]) => [name, vi.spyOn(queryClient.getQueryCache().find({ queryKey, exact: true })!, "invalidate")]));
 		await invalidateCloudWorkspaceReviewEvent(queryClient, key, { sessionId: "s", sequence: 4, type: "worker.connected", payload: {}, createdAt: "2026-11-29T00:00:00Z" });
-		const invalidated = Object.fromEntries(Object.entries(keys).map(([name, queryKey]) => [name, queryClient.getQueryState(queryKey)?.isInvalidated]));
-		expect(invalidated).toEqual({ branches: true, history: true, siblingHistory: true, summary: false, selection: false, otherSession: false });
+		const invalidated = Object.fromEntries(Object.entries(invalidate).map(([name, spy]) => [name, spy.mock.calls.length > 0]));
+		// A history that loaded is keyed by its tip and can't be stale: a big
+		// PR's git log is not rerun on every pause and resume.
+		expect(invalidated).toEqual({
+			branches: true, history: true, siblingHistory: true, loadedHistory: false, loadedSiblingHistory: false,
+			summary: false, selection: false, otherSession: false, otherSessionHistory: false,
+		});
 	});
 
 	it("reads chips again after the workspace changes or the session's worker comes back", async () => {
