@@ -75,6 +75,11 @@ describe("active turn controls", () => {
 		expect(screenSource).toContain('title="Session failed to start" message={failedStart}');
 		// The setup checklist reports a failed start in place, with Retry; the banner covers the rest.
 		expect(screenSource).toContain('startFailure={startupShown ? undefined : failedStart}');
+		// A terminated session the daemon cannot restore keeps the failure, without a Retry or Shell that cannot work.
+		expect(screenSource).toContain("const recoverable = !terminated || restorable;");
+		expect(screenSource).toContain('action={recoverable ? <Button title="Retry"');
+		expect(screenSource).toContain("onRetry: recoverable ? retryStart : undefined");
+		expect(screenSource).toContain('action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"}');
 		// A starting session shows its checklist while the conversation loads, not a bare spinner.
 		expect(screenSource).toContain("const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;");
 		expect(screenSource).toContain("if (awaitingConversation && startupView && !startupView.failed) {");
@@ -103,7 +108,7 @@ describe("active turn controls", () => {
 describe("whole-screen states", () => {
 	it("shows loading, and failures as an alert with Retry", () => {
 		expect(screenSource).toContain('<EmptyState busy title="Loading conversation…" />');
-		expect(screenSource).toContain('onPress={() => void resume()} />}');
+		expect(screenSource).toContain('onPress={() => void resume()} /> : undefined}');
 		expect(screenSource).toContain('<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>{children}</View>');
 	});
 });
