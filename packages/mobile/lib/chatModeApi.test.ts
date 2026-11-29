@@ -423,15 +423,44 @@ describe("mobile Chat API boundaries", () => {
 		vi.useFakeTimers();
 		try {
 			let reply!: (res: Response) => void;
-			vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { reply = resolve; }));
+			// The machine keeps answering its liveness checks while Setup runs.
+			vi.mocked(fetch).mockImplementation(async (input) => String(input).endsWith("/api/v1/identity")
+				? response({ hostId: "h-1" })
+				: new Promise<Response>((resolve) => { reply = resolve; }));
 			const pending = request();
 			const [calledUrl, init] = vi.mocked(fetch).mock.calls[0];
 			expect(calledUrl).toBe(url);
 			// A one-step Setup such as a dependency install, well past the ordinary 12 s.
 			await vi.advanceTimersByTimeAsync(10 * 60_000);
 			expect(init?.signal?.aborted).toBe(false);
+			expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/api/v1/identity")).length).toBeGreaterThan(10);
 			reply(response({ ok: true, orchestrator: { id: "o-1" }, session: { id: "w-1", projectId: "p-1" } }, 200));
 			await pending;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([
+		["stops answering its checks", () => new Promise<Response>(() => {})],
+		["refuses its checks", () => Promise.reject(new TypeError("Network request failed"))],
+	])("gives up a Setup request within a minute when the machine %s, and lets a retry through", async (_name, identity) => {
+		vi.useFakeTimers();
+		try {
+			let hostUp = false;
+			vi.mocked(fetch).mockImplementation((input) => {
+				if (String(input).endsWith("/api/v1/identity")) return hostUp ? Promise.resolve(response({ hostId: "h-1" })) : identity();
+				// The restore's own socket never errors: a sleeping Mac or a dropped link.
+				return hostUp ? Promise.resolve(response({ ok: true })) : new Promise<Response>(() => {});
+			});
+			const stuck = restoreSession(cfg, "w-1");
+			const outcome = stuck.then(() => "resolved", (error: unknown) => error);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(await outcome).toBeInstanceOf(UnreachableError);
+			// The shared entry is gone, so the next tap reaches the machine again.
+			hostUp = true;
+			await expect(restoreSession(cfg, "w-1")).resolves.toBeUndefined();
+			expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/w-1/restore"))).toHaveLength(2);
 		} finally {
 			vi.useRealTimers();
 		}

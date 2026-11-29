@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { buildReviewBlocks } from "../../../shared/review/review-comments";
 import { sessionTitle, type DashboardSession, type SessionPRSummary, type SessionReviews } from "../../lib/api";
+import { canRestore } from "../../lib/sessionStatus";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { RECONNECTING_ACTION_COPY, userFacingError } from "../../lib/connectionError";
 import { AppSymbol } from "../../lib/AppSymbol";
@@ -449,7 +450,8 @@ function WorkerRow({ worker, restoring, disabled, onOpen, onRestore }: { worker:
 	// The row keeps clear of the button laid over its end.
 	const [trailingWidth, setTrailingWidth] = useState<number>();
 	const title = sessionTitle(worker);
-	const terminated = worker.isTerminated === true || worker.status === "terminated";
+	// A worker whose spawn failed before it had a workspace cannot be restored: it only opens.
+	const terminated = canRestore(worker);
 	const visual = statusVisual(t, worker.status);
 	// The daemon's phrase ("Fixing CI failures") when it says more than the status.
 	const phrase = worker.displayStatus?.trim();

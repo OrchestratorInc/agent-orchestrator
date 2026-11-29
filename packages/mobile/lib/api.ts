@@ -439,6 +439,53 @@ export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
 // kills the Setup step it was running. So the phone waits as long as the
 // daemon would for a one-step Setup, and leaves the real bound to the daemon.
 export const SETUP_REQUEST_TIMEOUT_MS = 32 * 60_000;
+// That long wait is only for a machine that is still there. While a Setup
+// request is pending the phone asks the machine who it is; a machine busy
+// running Setup still answers at once. A sleeping Mac or a dead link leaves the
+// request on a socket that never errors, so two unanswered checks give up on it
+// as unreachable instead of holding the screen (and any retry) for 32 minutes.
+export const SETUP_LIVENESS_INTERVAL_MS = 10_000;
+export const SETUP_LIVENESS_TIMEOUT_MS = 8_000;
+export const SETUP_LIVENESS_MISSES = 2;
+
+/** Ends when a liveness check is answered (any HTTP status) or fails. */
+async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
+	const probe = new AbortController();
+	const timer = setTimeout(() => probe.abort(), SETUP_LIVENESS_TIMEOUT_MS);
+	try {
+		await Promise.race([
+			fetch(`${httpBase(cfg)}${API}/identity`, { method: "GET", signal: probe.signal }),
+			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new Error("liveness timeout")))),
+		]);
+		return true;
+	} catch {
+		return false;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Watches the machine while a long request runs; calls lost() once it stops answering. Returns the stop function. */
+function watchHost(cfg: ServerConfig, lost: () => void): () => void {
+	let stopped = false;
+	let misses = 0;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const schedule = () => {
+		timer = setTimeout(() => {
+			void hostAnswers(cfg).then((answered) => {
+				if (stopped) return;
+				misses = answered ? 0 : misses + 1;
+				if (misses >= SETUP_LIVENESS_MISSES) lost();
+				else schedule();
+			});
+		}, SETUP_LIVENESS_INTERVAL_MS);
+	};
+	schedule();
+	return () => {
+		stopped = true;
+		if (timer) clearTimeout(timer);
+	};
+}
 
 // The server answered, but with an error status. Distinct from the errors fetch
 // itself throws (DNS/refused/timeout), which mean the server was never reached —
@@ -466,7 +513,7 @@ export class ApiError extends Error {
 	}
 }
 
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean }): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
 	// the call for the OS TCP timeout (~75-120s), freezing Kill/send and the poll.
@@ -481,6 +528,8 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		controller.signal.addEventListener("abort", rejectAbort);
 	});
 	const timer = setTimeout(cancel, timeoutMs);
+	// Losing the machine ends the request the way its timeout would: unreachable.
+	const stopWatching = options?.whileHostAnswers ? watchHost(cfg, cancel) : undefined;
 	let received: Response | undefined;
 	let bodyText = "";
 	// Time to the answer's headers, reported once the request's outcome is known.
@@ -527,6 +576,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		}
 	} finally {
 		clearTimeout(timer);
+		stopWatching?.();
 		init?.signal?.removeEventListener("abort", cancel);
 		controller.signal.removeEventListener("abort", rejectAbort);
 	}
@@ -564,6 +614,11 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 	return new Response([204, 205, 304].includes(res.status) ? null : bodyText, {
 		status: res.status, statusText: res.statusText, headers: res.headers,
 	});
+}
+
+/** A request that runs the project's Setup: waits as long as the daemon does, while the machine answers. */
+function setupReq(cfg: ServerConfig, path: string, init?: RequestInit): Promise<Response> {
+	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true });
 }
 
 /** Shared authenticated JSON request boundary for focused mobile feature modules. */
@@ -1661,7 +1716,7 @@ function alreadyThere(error: unknown, code: string): boolean {
 export function restoreSession(cfg: ServerConfig, id: string): Promise<void> {
 	return recoverOnce(cfg, "restore", id, async () => {
 		try {
-			await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/restore`, { method: "POST" }, SETUP_REQUEST_TIMEOUT_MS);
+			await setupReq(cfg, `${API}/sessions/${encodeURIComponent(id)}/restore`, { method: "POST" });
 		} catch (error) {
 			// The daemon refuses only a session that is not terminated, i.e. live.
 			if (!alreadyThere(error, "SESSION_NOT_RESTORABLE")) throw error;
@@ -1677,7 +1732,7 @@ export function resumeSessionAgent(cfg: ServerConfig, id: string): Promise<void>
 	return recoverOnce(cfg, "resume", id, async () => {
 		try {
 			// The first open of an imported chat runs Setup inside this request.
-			await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/resume-agent`, { method: "POST" }, SETUP_REQUEST_TIMEOUT_MS);
+			await setupReq(cfg, `${API}/sessions/${encodeURIComponent(id)}/resume-agent`, { method: "POST" });
 		} catch (error) {
 			// As on desktop: the agent is already running, which is what was asked for.
 			if (!alreadyThere(error, "AGENT_NOT_EXITED")) throw error;
@@ -1703,7 +1758,7 @@ export async function spawnSession(
 	cfg: ServerConfig,
 	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
-	const res = await req(cfg, `${API}/sessions`, {
+	const res = await setupReq(cfg, `${API}/sessions`, {
 		method: "POST",
 		headers: opts.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify({
@@ -1726,7 +1781,7 @@ export async function spawnSession(
 			attachments: opts.attachments?.length ? opts.attachments : undefined,
 			clientRequestId: opts.clientRequestId,
 		}),
-	}, SETUP_REQUEST_TIMEOUT_MS);
+	});
 	const data = await res.json();
 	return mapSession(data?.session ?? data);
 }
@@ -1746,7 +1801,7 @@ export async function delegateTask(
 	cfg: ServerConfig,
 	opts: { projectId: string; brief: string; agent?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
-	const res = await req(cfg, `${API}/orchestrators/delegate`, {
+	const res = await setupReq(cfg, `${API}/orchestrators/delegate`, {
 		method: "POST",
 		headers: opts.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify({
@@ -1761,7 +1816,7 @@ export async function delegateTask(
 			attachments: opts.attachments?.length ? opts.attachments : undefined,
 			clientRequestId: opts.clientRequestId,
 		}),
-	}, SETUP_REQUEST_TIMEOUT_MS);
+	});
 	const data = await res.json();
 	if (!data?.workerId) throw new Error("Your machine didn't return the new worker. Refresh the board to check whether it started.");
 	return getSession(cfg, data.workerId);
@@ -1780,10 +1835,10 @@ export async function launchOrchestrator(
 	clean = false,
 	mode?: SessionMode,
 ): Promise<OrchestratorLink> {
-	const res = await req(cfg, `${API}/orchestrators`, {
+	const res = await setupReq(cfg, `${API}/orchestrators`, {
 		method: "POST",
 		body: JSON.stringify({ projectId, clean, ...(mode ? { mode } : {}) }),
-	}, SETUP_REQUEST_TIMEOUT_MS);
+	});
 	const data = await res.json();
 	const o = data?.orchestrator ?? {};
 	return {
