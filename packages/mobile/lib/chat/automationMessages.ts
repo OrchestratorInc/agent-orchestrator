@@ -453,9 +453,13 @@ function feedbackOf(item: ConversationItem | undefined): PullRequestFeedback | n
 	return automation?.kind === "reviewComments" || automation?.kind === "ciFailing" ? automation : null;
 }
 
-/** The PR a message carries review comments or failing CI for, when it is AO's nudge. */
-export function pullRequestFeedbackNumber(item: ConversationItem | undefined): number | undefined {
-	return feedbackOf(item)?.pr.number;
+/**
+ * The PR a message carries review comments or failing CI for, when it is AO's
+ * nudge. Compare two with `samePullRequest`: the same number in another
+ * repository is another PR.
+ */
+export function pullRequestFeedbackOf(item: ConversationItem | undefined): PullRequestRef | undefined {
+	return feedbackOf(item)?.pr;
 }
 
 // The same check twice in one report (the daemon can list a check run twice) is

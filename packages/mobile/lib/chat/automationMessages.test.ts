@@ -16,7 +16,7 @@ import {
 	inlineRuns,
 	latestWorkerUpdateKeys,
 	piggybackedUpdates,
-	pullRequestFeedbackNumber,
+	pullRequestFeedbackOf,
 	pullRequestFeedbackSummary,
 	readAutomation,
 	sessionLink,
@@ -333,10 +333,10 @@ describe("a PR's review comments and failing CI as one line", () => {
 		.replace("frontend/src/ThisComputerAccess.tsx:97 (@illegalcall)", `${path}:${line} (@${author})`);
 
 	it("counts only AO's own nudges", () => {
-		expect(pullRequestFeedbackNumber(message(reviewComment))).toBe(6974);
-		expect(pullRequestFeedbackNumber(message(ciFailing))).toBe(6974);
-		expect(pullRequestFeedbackNumber(message(reviewComment, { origin: "human" }))).toBeUndefined();
-		expect(pullRequestFeedbackNumber(message(changesRequested))).toBeUndefined();
+		expect(pullRequestFeedbackOf(message(reviewComment))).toMatchObject({ number: 6974, url: URL });
+		expect(pullRequestFeedbackOf(message(ciFailing))).toMatchObject({ number: 6974 });
+		expect(pullRequestFeedbackOf(message(reviewComment, { origin: "human" }))).toBeUndefined();
+		expect(pullRequestFeedbackOf(message(changesRequested))).toBeUndefined();
 	});
 
 	it("gathers every comment file by file, people before bots, at the newest forge time", () => {

@@ -152,6 +152,26 @@ describe("mobile Chat timeline model", () => {
 		]);
 	});
 
+	it("keeps queued feedback for the same number in another repository apart", () => {
+		const nudge = (repo: string) => [
+			"The following 1 unresolved review comment(s) are on PR #12 as of just now.",
+			"\n1. a.ts:1 (@coderabbitai[bot]):\nRename this.",
+			"\nAddress each comment and push fixes.",
+			`PR: https://github.com/acme/${repo}/pull/12`,
+		].join("\n");
+		const value = snapshot();
+		const feedback = (id: string, turnId: string, sequence: number, repo: string): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role: "user", origin: "automation", text: nudge(repo), streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "t1", state: "running", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 5 },
+			{ id: "q2", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 6 },
+			{ id: "q3", state: "queued", requestedAt: "2026-08-05T00:00:03Z", anchorSequence: 7 },
+		];
+		value.items = [value.items[0]!, feedback("api1", "q1", 5, "api"), feedback("web1", "q2", 6, "web"), feedback("web2", "q3", 7, "web")];
+		expect(groupConversationByTurn(value).map((group) => group.items.map((item) => item.id))).toEqual([["u1"], ["api1"], ["web1", "web2"]]);
+	});
+
 	it("keeps a just-sent turn the newest live row when PR feedback queues behind it", () => {
 		const value = snapshot();
 		value.turns = [

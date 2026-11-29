@@ -7,7 +7,8 @@ import type {
 	ConversationPlan,
 	ConversationTurn,
 } from "./types";
-import { pullRequestFeedbackNumber } from "./automationMessages";
+import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
+import { pullRequestFeedbackOf } from "./automationMessages";
 
 export type ConversationGroup = {
 	key: string;
@@ -77,7 +78,7 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
 export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string): ConversationItem[] {
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackNumber(item) !== undefined).filter((item) => item.kind === "message" || (
+	return snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
@@ -146,18 +147,20 @@ export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGrou
  * line stays where it is.
  */
 function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): ConversationGroup[] {
+	// The PR every item of the group is feedback for; none when any is not, or
+	// is for another PR (the same number in another repository is another PR).
 	const pullRequestOf = (group: ConversationGroup) => {
 		if (group.turn?.state !== "queued" || group.items.length === 0) return undefined;
-		const numbers = new Set(group.items.map((item) => pullRequestFeedbackNumber(item)));
-		const [number] = numbers;
-		return numbers.size === 1 ? number : undefined;
+		const prs = group.items.map((item) => pullRequestFeedbackOf(item));
+		const [first] = prs;
+		return first && prs.every((pr) => pr && samePullRequest(pr, first)) ? first : undefined;
 	};
 	const merged: ConversationGroup[] = [];
-	let runPullRequest: number | undefined;
+	let runPullRequest: PullRequestRef | undefined;
 	for (const group of groups) {
 		const pullRequest = pullRequestOf(group);
 		const previous = merged.at(-1);
-		if (pullRequest !== undefined && pullRequest === runPullRequest && previous) {
+		if (pullRequest && runPullRequest && samePullRequest(pullRequest, runPullRequest) && previous) {
 			merged[merged.length - 1] = { ...previous, items: [...previous.items, ...group.items] };
 			continue;
 		}
