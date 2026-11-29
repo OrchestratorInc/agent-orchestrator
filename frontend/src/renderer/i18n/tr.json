@@ -6074,9 +6074,6 @@
 	"settings.passwords.resetDescription": "Bu bilgisayardaki tüm kayıtlı parolalar ve 2FA anahtarları silinir. Oturum açma etkinliği korunur.",
 	"settings.passwords.resetConfirm": "Sıfırla",
 	"settings.passwords.resetFailed": "Kayıtlı parolalar sıfırlanamadı.",
-	"artifactComments.local.shortcut": "↵ ekle · ⌘↵ şimdi gönder",
-	"artifactComments.local.sendNow": "Şimdi gönder",
-	"artifactComments.local.add": "Yorum ekle",
 	"artifactComments.local.line": "{{line}}. satır",
 	"artifactComments.local.wholeFile": "Tüm dosya",
 	"artifactComments.local.barLabel": "Gönderilecek yorumlar",
@@ -6101,5 +6098,8 @@
 	"artifactComments.local.above": "yukarıda",
 	"artifactComments.local.below": "aşağıda",
 	"artifactComments.local.pickOn": "Bu dosyanın bir bölümüne yorum yap",
-	"artifactComments.local.pickOff": "Yorum yapmayı bırak"
+	"artifactComments.local.pickOff": "Yorum yapmayı bırak",
+	"artifactComments.local.sendDescription_one": "Bu dosyayı oluşturan ajan bu yorumu mesaj olarak alır.",
+	"artifactComments.local.sendDescription_other": "Bu dosyayı oluşturan ajan bu {{count}} yorumu tek mesajda alır.",
+	"artifactComments.local.notSent": "Henüz gönderilmedi"
 }

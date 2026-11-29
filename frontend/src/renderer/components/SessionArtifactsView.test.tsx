@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -211,8 +211,12 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
 		await userEvent.click(screen.getByRole("menuitem", { name: "Add feedback" }));
 		await userEvent.type(screen.getByRole("textbox"), "make the chart wider");
-		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		// Enter keeps the comment; the file's bar sends its comments, after Send to agent's dialog.
+		await userEvent.keyboard("{Enter}");
+		await userEvent.click(within(await screen.findByTestId("artifact-comments-bar")).getByRole("button", { name: "Send to agent" }));
+		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Send" }));
 
+		await waitFor(() => expect(sendSessionMessageMock).toHaveBeenCalled());
 		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: expect.stringContaining("make the chart wider") });
 		expect(sendSessionMessageMock.mock.calls[0][2].text).toContain("report.html");
 	});

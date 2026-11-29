@@ -47,12 +47,12 @@ export function daemonArtifactCommentSender(sessionId: string, hostId: string | 
  * stops the rest and leaves its comments, and those after it, to send again;
  * a restart mid-send brings them back.
  */
-export async function sendArtifactComments(key: string, path: string, name: string, comments: readonly PendingArtifactComment[], send: ArtifactCommentSender): Promise<void> {
+export async function sendArtifactComments(key: string, path: string, name: string, comments: readonly PendingArtifactComment[], send: ArtifactCommentSender, note?: string): Promise<void> {
 	if (comments.length === 0) return;
 	const ids = comments.map((comment) => comment.id);
 	const store = useArtifactCommentsStore.getState();
 	store.markSending(key, ids);
-	const messages = formatArtifactCommentBatches({ path, name, comments: comments.map(({ place, feedback }) => ({ place, feedback })) });
+	const messages = formatArtifactCommentBatches({ path, name, note, comments: comments.map(({ place, feedback }) => ({ place, feedback })) });
 	let sent = 0;
 	try {
 		for (const { message, count } of messages) {
@@ -110,12 +110,13 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 		return () => useArtifactCommentsStore.getState().releaseFocus(sessionKey, focusToken);
 	}, [focusToken, focused, sessionKey]);
 
-	const run = useCallback(async (list: readonly PendingArtifactComment[]) => {
+	/** Sends `list`; resolves whether it went, the error kept in `error`. */
+	const run = useCallback(async (list: readonly PendingArtifactComment[], note?: string): Promise<boolean> => {
 		if (sentTimer.current !== null) window.clearTimeout(sentTimer.current);
 		setStatus("sending");
 		setError("");
 		try {
-			await sendArtifactComments(key, path, name, list, send);
+			await sendArtifactComments(key, path, name, list, send, note);
 			setSentCount(list.length);
 			setStatus("sent");
 			// Long enough to reach View in chat.
@@ -123,11 +124,15 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 				sentTimer.current = null;
 				setStatus("idle");
 			}, 5000);
+			return true;
 		} catch (sendError) {
 			setStatus("error");
 			setError(apiErrorMessage(sendError, fallbackError));
+			return false;
 		}
 	}, [fallbackError, key, name, path, send]);
+	/** Sends one saved comment, with the user's note: Send to agent from its popover. */
+	const sendOne = useCallback((id: string, note?: string) => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key).filter((comment) => comment.id === id), note), [key, run]);
 
 	/** Keeps a comment on `place` on the file's list, to send with the others. */
 	const addAt = useCallback((place: ArtifactCommentPlace, feedback: string) => {
@@ -137,16 +142,16 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 	}, [key, name]);
 	/** Sends one comment on `place` straight away, leaving the others where they are. */
 	const sendAt = useCallback((place: ArtifactCommentPlace, feedback: string) => {
-		if (!feedback.trim()) return Promise.resolve();
+		if (!feedback.trim()) return Promise.resolve(false);
 		return run([{ id: crypto.randomUUID(), createdAt: new Date().toISOString(), place, feedback: feedback.trim() }]);
 	}, [run]);
 	const add = useCallback((target: FileAnnotationTarget, feedback: string) => addAt(artifactCommentPlace(target), feedback), [addAt]);
 	const sendNow = useCallback((target: FileAnnotationTarget, feedback: string) => sendAt(artifactCommentPlace(target), feedback), [sendAt]);
-	const sendAll = useCallback(() => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key)), [key, run]);
+	const sendAll = useCallback((note?: string) => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key), note), [key, run]);
 	const remove = useCallback((id: string) => useArtifactCommentsStore.getState().remove(key, id), [key]);
 	const clear = useCallback(() => useArtifactCommentsStore.getState().clear(key), [key]);
 
-	return { key, comments, status, error, sentCount, add, addAt, sendNow, sendAt, sendAll, remove, clear };
+	return { key, comments, status, error, sentCount, add, addAt, sendNow, sendAt, sendOne, sendAll, remove, clear };
 }
 
 export type ArtifactCommentQueue = ReturnType<typeof useArtifactCommentQueue>;

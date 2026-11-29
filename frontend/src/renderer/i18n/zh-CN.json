@@ -6076,9 +6076,6 @@
 	"settings.passwords.resetDescription": "这将删除此电脑上所有已保存的密码及其 2FA 密钥。登录记录会保留。",
 	"settings.passwords.resetConfirm": "重置",
 	"settings.passwords.resetFailed": "无法重置已保存的密码。",
-	"artifactComments.local.shortcut": "↵ 添加 · ⌘↵ 立即发送",
-	"artifactComments.local.sendNow": "立即发送",
-	"artifactComments.local.add": "添加评论",
 	"artifactComments.local.line": "第 {{line}} 行",
 	"artifactComments.local.wholeFile": "整个文件",
 	"artifactComments.local.barLabel": "待发送的评论",
@@ -6103,5 +6100,8 @@
 	"artifactComments.local.above": "上方",
 	"artifactComments.local.below": "下方",
 	"artifactComments.local.pickOn": "评论此文件的某一部分",
-	"artifactComments.local.pickOff": "停止评论"
+	"artifactComments.local.pickOff": "停止评论",
+	"artifactComments.local.sendDescription_one": "创建此文件的代理会收到这条评论消息。",
+	"artifactComments.local.sendDescription_other": "创建此文件的代理会在一条消息中收到这 {{count}} 条评论。",
+	"artifactComments.local.notSent": "尚未发送"
 }

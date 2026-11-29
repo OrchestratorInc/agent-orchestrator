@@ -59,7 +59,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 	title: string;
 }) {
 	const { t } = useTranslation();
-	const { addAt, comments, key, sendAt, status } = queue;
+	const { addAt, comments, key } = queue;
 	const threads = useMemo(() => comments.flatMap((comment) => asThread(comment) ?? []), [comments]);
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
 	const [selection, setSelection] = useState<CommentsSelectionRect | null>(null);
@@ -90,15 +90,9 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 		setPicked(null);
 		setText("");
 	};
-	const sending = status === "sending";
 	const add = () => {
 		if (!picked || !text.trim()) return;
 		addAt({ kind: "media", anchor: picked }, text);
-		close();
-	};
-	const sendNow = () => {
-		if (!picked || !text.trim() || sending) return;
-		void sendAt({ kind: "media", anchor: picked }, text);
 		close();
 	};
 	return (
@@ -140,40 +134,32 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 							<X aria-hidden="true" className="size-3.5" />
 						</Button>
 					</div>
-					<form
-						className="flex flex-col gap-2 p-2.5"
-						onSubmit={(event) => {
-							event.preventDefault();
-							sendNow();
-						}}
-					>
-						<div className="rounded-lg border border-ring bg-background px-2.5 py-2">
+					{/* As a published artifact's new comment: one bordered field and Comment; Enter keeps it, Esc drops it. */}
+					<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
+						<div className="flex flex-col gap-1.5 rounded-md border border-logo-accent bg-background p-2">
 							<textarea
-								aria-label={t("artifactComments.local.cardTitle")}
-								className="block min-h-10 w-full resize-none border-0 bg-transparent text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+								aria-label={t("artifactComments.newPlaceholder")}
+								className="board-scrollbar max-h-40 min-h-10 w-full resize-none border-0 bg-transparent text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
 								onChange={(event) => setText(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.key === "Escape") {
 										event.preventDefault();
 										close();
-									} else if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
+									} else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
 										event.preventDefault();
-										if (event.metaKey || event.ctrlKey) sendNow();
-										else add();
+										add();
 									}
 								}}
-								placeholder={t("files.feedbackPlaceholder")}
+								placeholder={t("artifactComments.newPlaceholder")}
 								ref={textareaRef}
 								rows={2}
 								value={text}
 							/>
-							<div className="mt-1 flex items-center justify-end gap-1">
-								<span className="mr-auto min-w-0 truncate text-caption text-passive">{t("artifactComments.local.shortcut")}</span>
-								<Button className="px-2" disabled={!text.trim() || sending} size="sm" type="submit" variant="quiet">{t("artifactComments.local.sendNow")}</Button>
-								<Button className="px-2" disabled={!text.trim()} onClick={add} size="sm" type="button" variant="primary">{t("artifactComments.local.add")}</Button>
+							<div className="flex justify-end gap-1">
+								<Button disabled={!text.trim()} onClick={add} size="xs" type="button" variant="primary">{t("artifactComments.comment")}</Button>
 							</div>
 						</div>
-					</form>
+					</div>
 				</div>
 			) : shown ? (
 				<div
@@ -186,10 +172,12 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 						comment={shown}
 						number={shownIndex + 1}
 						onClose={() => setShown(null)}
+						name={title}
 						onRemove={() => {
 							queue.remove(shown.id);
 							setShown(null);
 						}}
+						onSend={(note) => queue.sendOne(shown.id, note)}
 					/>
 				</div>
 			) : null}

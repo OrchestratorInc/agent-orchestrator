@@ -76,6 +76,13 @@ function scrollContainer(): HTMLElement {
 	return element;
 }
 
+/** Keeps the open box's comment, then sends the file's comments from its bar's Send to agent. */
+async function commentAndSend() {
+	await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+	await userEvent.click(within(await screen.findByTestId("artifact-comments-bar")).getByRole("button", { name: "Send to agent" }));
+	await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Send" }));
+}
+
 describe("ArtifactFileView", () => {
 	beforeEach(() => {
 		vi.stubGlobal("fetch", fetchMock);
@@ -338,7 +345,7 @@ describe("ArtifactFileView", () => {
 		window.getSelection()?.addRange(range);
 		fireEvent.pointerUp(paragraph);
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(screen.queryByRole("textbox", { name: /Feedback for plan\.md/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("textbox", { name: "Add a comment…" })).not.toBeInTheDocument();
 	});
 
 	it("closes feedback already open when the artifact's session is archived, and sends nothing", async () => {
@@ -354,14 +361,14 @@ describe("ArtifactFileView", () => {
 		);
 
 		const { rerender } = render(view(false));
-		await userEvent.type(await screen.findByRole("textbox", { name: /Feedback for notes\.txt/ }), "Please tighten this.");
+		await userEvent.type(await screen.findByRole("textbox", { name: "Add a comment…" }), "Please tighten this.");
 		rerender(view(true));
 
-		await waitFor(() => expect(screen.queryByRole("textbox", { name: /Feedback for notes\.txt/ })).not.toBeInTheDocument());
+		await waitFor(() => expect(screen.queryByRole("textbox", { name: "Add a comment…" })).not.toBeInTheDocument());
 		expect(screen.queryByRole("button", { name: "Send feedback" })).not.toBeInTheDocument();
 		rerender(view(false));
 		await screen.findByText("content");
-		expect(screen.queryByRole("textbox", { name: /Feedback for notes\.txt/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("textbox", { name: "Add a comment…" })).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
@@ -388,9 +395,9 @@ describe("ArtifactFileView", () => {
 		window.getSelection()?.addRange(range);
 		fireEvent.pointerUp(paragraph);
 
-		const textbox = await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" });
+		const textbox = await screen.findByRole("textbox", { name: "Add a comment…" });
 		await userEvent.type(textbox, "Use a TTL");
-		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
+		await commentAndSend();
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 		const message = postMock.mock.calls[0][1].body.message as string;
@@ -414,22 +421,28 @@ describe("ArtifactFileView", () => {
 			window.getSelection()?.removeAllRanges();
 			window.getSelection()?.addRange(range);
 			fireEvent.pointerUp(paragraph);
-			const textbox = await screen.findByRole("textbox", { name: "Feedback for queued.md · selected text" });
+			const textbox = await screen.findByRole("textbox", { name: "Add a comment…" });
 			await userEvent.type(textbox, comment);
-			await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
-			await waitFor(() => expect(screen.queryByRole("textbox", { name: "Feedback for queued.md · selected text" })).not.toBeInTheDocument());
+			await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+			await waitFor(() => expect(screen.queryByRole("textbox", { name: "Add a comment…" })).not.toBeInTheDocument());
 		}
 
 		expect(postMock).not.toHaveBeenCalled();
 		const bar = screen.getByTestId("artifact-comments-bar");
 		expect(bar).toHaveTextContent("2 comments on this file");
 		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
+		// As a published thread's Send to agent: a dialog with the comments and an optional note.
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByTestId("local-send-comments")).toHaveTextContent("Say which Friday");
+		await userEvent.type(within(dialog).getByLabelText("Note (optional)"), "Before Monday");
+		await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 		const message = postMock.mock.calls[0][1].body.message as string;
 		expect(message).toContain("The user left 2 comments on the artifact \"queued.md\"");
 		expect(message).toContain("Where: selected text \"Cache the session list.\"\nFeedback:\nUse a TTL");
 		expect(message).toContain("Where: selected text \"Ship on Friday.\"\nFeedback:\nSay which Friday");
+		expect(message).toContain("Note from the user:\nBefore Monday");
 		await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("Sent 2 comments to the agent"));
 		expect(within(screen.getByTestId("artifact-comments-bar")).getByRole("button", { name: "View in chat" })).toBeInTheDocument();
 	});
@@ -443,11 +456,11 @@ describe("ArtifactFileView", () => {
 			renderWithQuery(<ArtifactFileView artifactName="pick.md" path="pick.md" rawUrl={RAW_URL} sessionId="sess-pick" />);
 
 			await userEvent.click(await screen.findByText("Ship on Friday."));
-			const textbox = await screen.findByRole("textbox", { name: "Feedback for pick.md · selected text" });
+			const textbox = await screen.findByRole("textbox", { name: "Add a comment…" });
 			// Esc cancels; there is no Cancel button.
 			expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
 			await userEvent.type(textbox, "Say which Friday");
-			await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+			await userEvent.click(screen.getByRole("button", { name: "Comment" }));
 
 			await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("1 comment on this file"));
 			const pending = useArtifactCommentsStore.getState().pending[queueKey]!.comments;
@@ -457,8 +470,17 @@ describe("ArtifactFileView", () => {
 			await userEvent.click(await screen.findByText("Say which Friday"));
 			const card = await screen.findByTestId("local-comment-card");
 			expect(card).toHaveTextContent("Say which Friday");
-			await userEvent.click(within(card).getByRole("button", { name: "Remove comment" }));
-			expect(useArtifactCommentsStore.getState().pending[queueKey]).toBeUndefined();
+			// Its popover sends just this comment, as a published thread's Send to agent does.
+			postMock.mockResolvedValue({ data: { status: "ok" } });
+			await userEvent.click(within(card).getByRole("button", { name: "Send to agent" }));
+			const dialog = await screen.findByRole("dialog");
+			await userEvent.type(within(dialog).getByLabelText("Note (optional)"), "Today");
+			await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+			const message = postMock.mock.calls[0][1].body.message as string;
+			expect(message).toContain("The user left 1 comment on the artifact \"pick.md\"");
+			expect(message).toContain("Note from the user:\nToday");
+			await waitFor(() => expect(useArtifactCommentsStore.getState().pending[queueKey]).toBeUndefined());
 		} finally {
 			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
 		}
@@ -477,7 +499,7 @@ describe("ArtifactFileView", () => {
 		window.getSelection()?.removeAllRanges();
 		window.getSelection()?.addRange(range);
 		fireEvent.pointerUp(paragraph);
-		const textbox = await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" });
+		const textbox = await screen.findByRole("textbox", { name: "Add a comment…" });
 
 		const setData = vi.fn();
 		fireEvent.copy(textbox, { clipboardData: { setData } });
@@ -513,7 +535,7 @@ describe("ArtifactFileView", () => {
 		window.getSelection()?.removeAllRanges();
 		window.getSelection()?.addRange(range);
 		fireEvent.pointerUp(paragraph);
-		await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" });
+		await screen.findByRole("textbox", { name: "Add a comment…" });
 
 		window.getSelection()?.removeAllRanges();
 		fireEvent.pointerDown(document.body);
@@ -543,9 +565,9 @@ describe("ArtifactFileView", () => {
 
 		renderWithQuery(<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-1" />);
 
-		const textbox = await screen.findByRole("textbox", { name: /Feedback for notes\.txt/ });
+		const textbox = await screen.findByRole("textbox", { name: "Add a comment…" });
 		await userEvent.type(textbox, "Please tighten this artifact.");
-		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
+		await commentAndSend();
 
 		await waitFor(() =>
 			expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/send", {
@@ -565,9 +587,9 @@ describe("ArtifactFileView", () => {
 
 		renderWithQuery(<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} hostId="host-2" path="notes.txt" rawUrl={RAW_URL} sessionId="sess-1" />);
 
-		const textbox = await screen.findByRole("textbox", { name: /Feedback for notes\.txt/ });
+		const textbox = await screen.findByRole("textbox", { name: "Add a comment…" });
 		await userEvent.type(textbox, "Remote feedback.");
-		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
+		await commentAndSend();
 
 		await waitFor(() => expect(remotePostMock).toHaveBeenCalled());
 		expect(postMock).not.toHaveBeenCalled();
@@ -609,9 +631,9 @@ describe("ArtifactFileView", () => {
 		window.getSelection()?.addRange(range);
 		fireEvent.pointerUp(text);
 
-		const textbox = await screen.findByRole("textbox", { name: "Feedback for report.pdf · selected text" });
+		const textbox = await screen.findByRole("textbox", { name: "Add a comment…" });
 		await userEvent.type(textbox, "Cite the source");
-		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
+		await commentAndSend();
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 		const message = postMock.mock.calls[0][1].body.message as string;
@@ -654,9 +676,9 @@ describe("ArtifactFileView", () => {
 		window.getSelection()?.addRange(range);
 		fireEvent.pointerUp(cell);
 
-		const textbox = await screen.findByRole("textbox", { name: "Feedback for usage.csv · selected text" });
+		const textbox = await screen.findByRole("textbox", { name: "Add a comment…" });
 		await userEvent.type(textbox, "Rename this");
-		await userEvent.click(screen.getByRole("button", { name: "Send now" }));
+		await commentAndSend();
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 		expect(postMock.mock.calls[0][1].body.message as string).toContain("Where: selected text \"alpha\"");

@@ -6094,9 +6094,6 @@
 	"settings.passwords.resetDescription": "このコンピューター上のすべての保存済みパスワードと 2FA キーが削除されます。サインイン履歴は残ります。",
 	"settings.passwords.resetConfirm": "リセット",
 	"settings.passwords.resetFailed": "保存済みパスワードをリセットできませんでした。",
-	"artifactComments.local.shortcut": "↵ 追加 · ⌘↵ 今すぐ送信",
-	"artifactComments.local.sendNow": "今すぐ送信",
-	"artifactComments.local.add": "コメントを追加",
 	"artifactComments.local.line": "{{line}} 行目",
 	"artifactComments.local.wholeFile": "ファイル全体",
 	"artifactComments.local.barLabel": "送信するコメント",
@@ -6121,5 +6118,8 @@
 	"artifactComments.local.above": "上",
 	"artifactComments.local.below": "下",
 	"artifactComments.local.pickOn": "このファイルの一部にコメント",
-	"artifactComments.local.pickOff": "コメントを終了"
+	"artifactComments.local.pickOff": "コメントを終了",
+	"artifactComments.local.sendDescription_one": "このファイルを作成したエージェントに、このコメントがメッセージとして届きます。",
+	"artifactComments.local.sendDescription_other": "このファイルを作成したエージェントに、{{count}} 件のコメントが 1 通のメッセージとして届きます。",
+	"artifactComments.local.notSent": "未送信"
 }

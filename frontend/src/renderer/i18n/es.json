@@ -6285,9 +6285,6 @@
 	"settings.passwords.resetDescription": "Se eliminarán todas las contraseñas guardadas y sus claves 2FA en este equipo. Se conserva la actividad de inicio de sesión.",
 	"settings.passwords.resetConfirm": "Restablecer",
 	"settings.passwords.resetFailed": "No se pudieron restablecer las contraseñas guardadas.",
-	"artifactComments.local.shortcut": "↵ añadir · ⌘↵ enviar ahora",
-	"artifactComments.local.sendNow": "Enviar ahora",
-	"artifactComments.local.add": "Añadir comentario",
 	"artifactComments.local.line": "Línea {{line}}",
 	"artifactComments.local.wholeFile": "Todo el archivo",
 	"artifactComments.local.barLabel": "Comentarios por enviar",
@@ -6314,5 +6311,9 @@
 	"artifactComments.local.above": "arriba",
 	"artifactComments.local.below": "abajo",
 	"artifactComments.local.pickOn": "Comentar una parte de este archivo",
-	"artifactComments.local.pickOff": "Dejar de comentar"
+	"artifactComments.local.pickOff": "Dejar de comentar",
+	"artifactComments.local.sendDescription_one": "El agente que creó este archivo recibirá este comentario como mensaje.",
+	"artifactComments.local.sendDescription_many": "El agente que creó este archivo recibirá estos {{count}} comentarios en un solo mensaje.",
+	"artifactComments.local.sendDescription_other": "El agente que creó este archivo recibirá estos {{count}} comentarios en un solo mensaje.",
+	"artifactComments.local.notSent": "Aún no enviado"
 }

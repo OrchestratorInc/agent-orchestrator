@@ -14,6 +14,7 @@ const MAX_NAME_LENGTH = 200;
 const MAX_QUOTE_LENGTH = 600;
 const MAX_CODE_LENGTH = 400;
 const MAX_FEEDBACK_LENGTH = 1800;
+const MAX_NOTE_LENGTH = 1000;
 
 /**
  * What a comment is on: text selected in the rendered file, one line of it,
@@ -36,6 +37,8 @@ export type ArtifactCommentBatch = {
 	/** The name the user sees for the file. */
 	name: string;
 	comments: ArtifactBatchComment[];
+	/** The user's note for the agent, from Send to agent, if any. */
+	note?: string;
 };
 
 const HEAD = /^The user left (\d+) comments? on the artifact "([^"\n]*)" in AO and asked for changes\.\n\nFile: ([^\n]+)/;
@@ -80,6 +83,7 @@ function batchMessage(batch: ArtifactCommentBatch): string {
 		`The user left ${count} ${count === 1 ? "comment" : "comments"} on the artifact "${name}" in AO and asked for changes.`,
 		"",
 		`File: ${compactText(batch.path, MAX_PATH_LENGTH)}`,
+		...(batch.note?.trim() ? ["", "Note from the user:", batch.note.trim().slice(0, MAX_NOTE_LENGTH)] : []),
 		...batch.comments.flatMap((comment, index) => [
 			"",
 			`Comment ${index + 1}:`,
@@ -105,18 +109,20 @@ export function formatArtifactCommentBatch(batch: ArtifactCommentBatch): string 
  * of the batch's comments a message carries, to settle them as each is sent.
  */
 export function formatArtifactCommentBatches(batch: ArtifactCommentBatch): Array<{ message: string; count: number }> {
+	// The note goes once, with the first message.
+	const withNote = (comments: ArtifactBatchComment[]) => ({ ...batch, comments, note: messages.length === 0 ? batch.note : undefined });
 	const messages: Array<{ message: string; count: number }> = [];
 	let group: ArtifactBatchComment[] = [];
 	let groupMessage = "";
 	for (const comment of batch.comments) {
-		const next = batchMessage({ ...batch, comments: [...group, comment] });
+		const next = batchMessage(withNote([...group, comment]));
 		if (group.length > 0 && next.length > MAX_FILE_ANNOTATION_MESSAGE_LENGTH) {
 			messages.push({ message: groupMessage, count: group.length });
 			group = [comment];
-			groupMessage = formatArtifactCommentBatch({ ...batch, comments: group });
+			groupMessage = formatArtifactCommentBatch(withNote(group));
 		} else {
 			group = [...group, comment];
-			groupMessage = group.length === 1 ? formatArtifactCommentBatch({ ...batch, comments: group }) : next;
+			groupMessage = group.length === 1 ? formatArtifactCommentBatch(withNote(group)) : next;
 		}
 	}
 	if (group.length > 0) messages.push({ message: groupMessage, count: group.length });
@@ -160,7 +166,17 @@ export function parseArtifactCommentBatch(text: string): ArtifactCommentBatch | 
 	const total = Number(head[1]);
 	if (!Number.isSafeInteger(total) || total < 1) return null;
 	const body = text.slice(head[0].length, text.length - CLOSING.length - 2);
-	if (!body.startsWith("\n\nComment 1:\n")) return null;
-	const comments = readComments(body.slice("\n\nComment 1:\n".length), 1, total);
-	return comments ? { name: head[2]!, path: head[3]!, comments } : null;
+	// A note from Send to agent comes before the comments.
+	let note: string | undefined;
+	let rest = body;
+	if (rest.startsWith("\n\nNote from the user:\n")) {
+		const end = rest.indexOf("\n\nComment 1:\n");
+		if (end < 0) return null;
+		note = rest.slice("\n\nNote from the user:\n".length, end);
+		rest = rest.slice(end);
+	}
+	if (!rest.startsWith("\n\nComment 1:\n")) return null;
+	const comments = readComments(rest.slice("\n\nComment 1:\n".length), 1, total);
+	if (!comments) return null;
+	return note === undefined ? { name: head[2]!, path: head[3]!, comments } : { name: head[2]!, path: head[3]!, comments, note };
 }

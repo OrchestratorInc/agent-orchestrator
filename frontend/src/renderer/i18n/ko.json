@@ -6094,9 +6094,6 @@
 	"settings.passwords.resetDescription": "이 컴퓨터에 저장된 모든 비밀번호와 2FA 키가 삭제됩니다. 로그인 활동은 유지됩니다.",
 	"settings.passwords.resetConfirm": "초기화",
 	"settings.passwords.resetFailed": "저장된 비밀번호를 초기화하지 못했습니다.",
-	"artifactComments.local.shortcut": "↵ 추가 · ⌘↵ 지금 보내기",
-	"artifactComments.local.sendNow": "지금 보내기",
-	"artifactComments.local.add": "댓글 추가",
 	"artifactComments.local.line": "{{line}}번째 줄",
 	"artifactComments.local.wholeFile": "파일 전체",
 	"artifactComments.local.barLabel": "보낼 댓글",
@@ -6121,5 +6118,8 @@
 	"artifactComments.local.above": "위",
 	"artifactComments.local.below": "아래",
 	"artifactComments.local.pickOn": "이 파일의 일부에 댓글 달기",
-	"artifactComments.local.pickOff": "댓글 달기 끝내기"
+	"artifactComments.local.pickOff": "댓글 달기 끝내기",
+	"artifactComments.local.sendDescription_one": "이 파일을 만든 에이전트가 이 댓글을 메시지로 받습니다.",
+	"artifactComments.local.sendDescription_other": "이 파일을 만든 에이전트가 댓글 {{count}}개를 하나의 메시지로 받습니다.",
+	"artifactComments.local.notSent": "아직 보내지 않음"
 }

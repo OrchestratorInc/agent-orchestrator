@@ -6094,9 +6094,6 @@
 	"settings.passwords.resetDescription": "Damit werden alle gespeicherten Passwörter und ihre 2FA-Schlüssel auf diesem Computer gelöscht. Die Anmeldeaktivität bleibt erhalten.",
 	"settings.passwords.resetConfirm": "Zurücksetzen",
 	"settings.passwords.resetFailed": "Gespeicherte Passwörter konnten nicht zurückgesetzt werden.",
-	"artifactComments.local.shortcut": "↵ hinzufügen · ⌘↵ jetzt senden",
-	"artifactComments.local.sendNow": "Jetzt senden",
-	"artifactComments.local.add": "Kommentar hinzufügen",
 	"artifactComments.local.line": "Zeile {{line}}",
 	"artifactComments.local.wholeFile": "Ganze Datei",
 	"artifactComments.local.barLabel": "Zu sendende Kommentare",
@@ -6121,5 +6118,8 @@
 	"artifactComments.local.above": "oben",
 	"artifactComments.local.below": "unten",
 	"artifactComments.local.pickOn": "Einen Teil dieser Datei kommentieren",
-	"artifactComments.local.pickOff": "Kommentieren beenden"
+	"artifactComments.local.pickOff": "Kommentieren beenden",
+	"artifactComments.local.sendDescription_one": "Der Agent, der diese Datei erstellt hat, erhält diesen Kommentar als Nachricht.",
+	"artifactComments.local.sendDescription_other": "Der Agent, der diese Datei erstellt hat, erhält diese {{count}} Kommentare als eine Nachricht.",
+	"artifactComments.local.notSent": "Noch nicht gesendet"
 }

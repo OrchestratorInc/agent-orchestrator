@@ -171,8 +171,8 @@ export function ArtifactFileView({
 			</div>
 			<div className="shrink-0" ref={setFooterHost} />
 			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} />}
-			{noFeedback ? null : <LocalArtifactCommentMarks containerRef={scrollRef} queueKey={queue.key} />}
-			{noFeedback ? null : <LocalArtifactCommentsBar containerRef={scrollRef} queue={queue} />}
+			{noFeedback ? null : <LocalArtifactCommentMarks containerRef={scrollRef} name={artifactName} queue={queue} />}
+			{noFeedback ? null : <LocalArtifactCommentsBar containerRef={scrollRef} name={artifactName} queue={queue} />}
 		</div>
 	);
 }

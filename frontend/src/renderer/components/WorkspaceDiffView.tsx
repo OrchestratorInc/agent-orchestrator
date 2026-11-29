@@ -55,9 +55,10 @@ export type FileAnnotationModel = {
 	/** Sends the comment on `target` (`text` is that box's local draft), or every written comment when no target is given. */
 	submit: (target?: ActiveFileAnnotationTarget, text?: string) => Promise<void>;
 	/**
-	 * Keeps the comment on `target` to send later with the others, and closes its
-	 * box. Present where comments wait to be sent together (an artifact's); the
-	 * box then offers Add comment, with Send now beside it.
+	 * Keeps the comment on `target` with the file's others and closes its box.
+	 * Present where comments wait to be sent together (a local artifact's): the
+	 * box is then the artifact comment box, with Comment, and the comments go
+	 * to the agent with Send to agent.
 	 */
 	add?: (target: ActiveFileAnnotationTarget, text: string) => void;
 };
@@ -697,7 +698,68 @@ export function LineFeedbackButtonControl({
 // adds a line, as the hint says), Esc cancels.
 const COMPOSER_MAX_HEIGHT_PX = 160;
 
+/** A comment box on a file: the artifact comment box where comments wait to be sent together, else the review composer. */
 export function FileAnnotationComposer({ annotation, target }: { annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
+	return annotation.add ? <ArtifactCommentBox add={annotation.add} annotation={annotation} target={target} /> : <ReviewAnnotationComposer annotation={annotation} target={target} />;
+}
+
+/**
+ * A local artifact's comment box, as a published artifact's new comment is
+ * written: one bordered field and Comment. Enter keeps the comment with the
+ * file's others (Shift+Enter adds a line); Esc drops it. The comments go to
+ * the agent from their popover or the file's bar, with Send to agent.
+ */
+function ArtifactCommentBox({ add, annotation, target }: { add: NonNullable<FileAnnotationModel["add"]>; annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
+	const { t } = useTranslation();
+	const [text, setText] = useState(() => annotation.draftFor(target));
+	const keep = () => {
+		if (text.trim()) add(target, text);
+	};
+	// Focusing the box clears the page selection it was opened on, so a copy with nothing selected in the box copies that text.
+	const quoteToCopy = (box: HTMLTextAreaElement) => (box.selectionStart === box.selectionEnd ? target.quote : undefined);
+	return (
+		<div className="rounded-lg border border-(--color-border-overlay) bg-overlay p-2 font-sans shadow-(--shadow-popover)" data-testid="artifact-comment-box">
+			<div className="flex flex-col gap-1.5 rounded-md border border-logo-accent bg-background p-2">
+				<textarea
+					aria-label={t("artifactComments.newPlaceholder")}
+					autoFocus
+					className="board-scrollbar max-h-40 min-h-10 w-full resize-none border-0 bg-transparent text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+					onBlur={() => annotation.setDraft(target, text)}
+					onChange={(event) => setText(event.target.value)}
+					onCopy={(event) => {
+						const quote = quoteToCopy(event.currentTarget);
+						if (quote === undefined) return;
+						event.preventDefault();
+						event.clipboardData.setData("text/plain", quote);
+					}}
+					onKeyDown={(event) => {
+						if (event.key === "Escape") {
+							event.preventDefault();
+							event.stopPropagation();
+							annotation.cancel(target);
+						} else if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+							event.preventDefault();
+							keep();
+						} else if (event.key.toLowerCase() === "c" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+							const quote = quoteToCopy(event.currentTarget);
+							if (quote === undefined) return;
+							event.preventDefault();
+							void aoBridge.clipboard.writeText(quote);
+						}
+					}}
+					placeholder={t("artifactComments.newPlaceholder")}
+					rows={2}
+					value={text}
+				/>
+				<div className="flex justify-end gap-1">
+					<Button disabled={!text.trim()} onClick={keep} size="xs" type="button" variant="primary">{t("artifactComments.comment")}</Button>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function ReviewAnnotationComposer({ annotation, target }: { annotation: FileAnnotationModel; target: ActiveFileAnnotationTarget }) {
 	const { t } = useTranslation();
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	// Typing stays local to the box, so the diffs that read the shared model
@@ -766,11 +828,6 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 		annotation.setDraft(target, text);
 		void annotation.submit();
 	};
-	const add = annotation.add;
-	const addComment = () => {
-		if (!add || !text.trim() || sending || sent) return;
-		add(target, text);
-	};
 
 	return (
 		<div className="p-2 font-sans">
@@ -811,11 +868,6 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						if (event.key === "Escape") {
 							event.preventDefault();
 							annotation.cancel(target);
-						} else if (add && event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
-							// Enter keeps the comment with the others; Cmd/Ctrl+Enter sends it now.
-							event.preventDefault();
-							if (event.metaKey || event.ctrlKey) submit();
-							else addComment();
 						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
 							event.preventDefault();
 							submitAll();
@@ -839,9 +891,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				) : null}
 				<div className="mt-1 flex items-center justify-end gap-1">
 					{/* Truncates rather than squeezing the buttons in a narrow split column. */}
-					<span className="mr-auto min-w-0 truncate text-caption text-passive">{add ? t("artifactComments.local.shortcut") : writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
-					{/* Where comments wait to be sent together, Esc cancels: no Cancel button. */}
-					{add ? null : (
+					<span className="mr-auto min-w-0 truncate text-caption text-passive">{writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
 					<Button
 						className="px-2"
 						disabled={sending}
@@ -852,29 +902,17 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					>
 						{t("files.cancelFeedback")}
 					</Button>
-					)}
-					{add ? (
-						<>
-							<Button className="px-2" disabled={!text.trim() || sending || sent} size="sm" type="submit" variant="quiet">
-								{t("artifactComments.local.sendNow")}
-							</Button>
-							<Button className="px-2" disabled={!text.trim() || sending || sent} onClick={addComment} size="sm" type="button" variant="primary">
-								{t("artifactComments.local.add")}
-							</Button>
-						</>
-					) : (
-						<Button
-							aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
-							className="disabled:opacity-100"
-							disabled={!text.trim() || sending || sent}
-							size="icon-sm"
-							title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
-							type="submit"
-							variant="quiet"
-						>
-							{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
-						</Button>
-					)}
+					<Button
+						aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+						className="disabled:opacity-100"
+						disabled={!text.trim() || sending || sent}
+						size="icon-sm"
+						title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+						type="submit"
+						variant="quiet"
+					>
+						{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
+					</Button>
 				</div>
 			</form>
 		</div>

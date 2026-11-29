@@ -6285,9 +6285,6 @@
 	"settings.passwords.resetDescription": "Isso exclui todas as senhas salvas e suas chaves 2FA neste computador. A atividade de login é mantida.",
 	"settings.passwords.resetConfirm": "Redefinir",
 	"settings.passwords.resetFailed": "Não foi possível redefinir as senhas salvas.",
-	"artifactComments.local.shortcut": "↵ adicionar · ⌘↵ enviar agora",
-	"artifactComments.local.sendNow": "Enviar agora",
-	"artifactComments.local.add": "Adicionar comentário",
 	"artifactComments.local.line": "Linha {{line}}",
 	"artifactComments.local.wholeFile": "Arquivo inteiro",
 	"artifactComments.local.barLabel": "Comentários a enviar",
@@ -6314,5 +6311,9 @@
 	"artifactComments.local.above": "acima",
 	"artifactComments.local.below": "abaixo",
 	"artifactComments.local.pickOn": "Comentar uma parte deste arquivo",
-	"artifactComments.local.pickOff": "Parar de comentar"
+	"artifactComments.local.pickOff": "Parar de comentar",
+	"artifactComments.local.sendDescription_one": "O agente que criou este arquivo receberá este comentário como mensagem.",
+	"artifactComments.local.sendDescription_many": "O agente que criou este arquivo receberá estes {{count}} comentários em uma única mensagem.",
+	"artifactComments.local.sendDescription_other": "O agente que criou este arquivo receberá estes {{count}} comentários em uma única mensagem.",
+	"artifactComments.local.notSent": "Ainda não enviado"
 }

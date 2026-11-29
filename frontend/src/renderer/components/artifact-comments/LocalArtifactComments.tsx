@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, MessageSquare, Trash2, X } from "@/components/app-icons";
+import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, MessageSquare, Send, Trash2, X } from "@/components/app-icons";
 import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
 import { formatArtifactCommentTime } from "../../../shared/artifact-comments";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { cn } from "../../lib/utils";
 import { useArtifactCommentsStore, usePendingArtifactComments, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { Button } from "../ui/button";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { Label } from "../ui/label";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -78,34 +80,152 @@ export function findQuoteRange(container: HTMLElement, quote: string): Range | n
 }
 
 /**
- * One unsent comment, as its popover shows it beside where it is: its number,
- * its place, what it says, and Remove. Esc or the cross closes it.
+ * Send to agent for a local artifact's comments, as a published thread's:
+ * the file, the comments that go, and an optional note. The comments leave
+ * the file's list only once the message went through; a failure keeps the
+ * dialog open with the error.
  */
-export function LocalCommentCard({ comment, number, onClose, onRemove }: { comment: PendingArtifactComment; number: number; onClose: () => void; onRemove: () => void }) {
+export function LocalSendToAgentDialog({ comments, name, numbers, onOpenChange, open, send }: {
+	comments: readonly PendingArtifactComment[];
+	name: string;
+	/** Each comment's number on the file, as its pin shows it. */
+	numbers: readonly number[];
+	onOpenChange: (open: boolean) => void;
+	open: boolean;
+	/** Sends with the note; resolves whether it went. */
+	send: (note: string) => Promise<boolean>;
+}) {
+	const { t } = useTranslation();
+	const placeLabel = useCommentPlaceLabel();
+	const [note, setNote] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	useEffect(() => {
+		if (!open) {
+			setNote("");
+			setError(null);
+		}
+	}, [open]);
+	const confirm = async () => {
+		setBusy(true);
+		setError(null);
+		const sent = await send(note);
+		setBusy(false);
+		if (sent) onOpenChange(false);
+		else setError(t("artifactComments.sendError"));
+	};
+	return (
+		<ConfirmDialog
+			busy={busy}
+			busyLabel={t("artifactComments.sending")}
+			confirmDisabled={comments.length === 0}
+			confirmLabel={t("artifactComments.send")}
+			description={t("artifactComments.local.sendDescription", { count: comments.length })}
+			error={error}
+			onConfirm={() => void confirm()}
+			onOpenChange={onOpenChange}
+			open={open}
+			title={t("artifactComments.sendToAgent")}
+		>
+			<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+				<dt className="text-muted-foreground">{t("artifactComments.sendFile")}</dt>
+				<dd className="min-w-0 truncate font-semibold text-foreground">{name}</dd>
+			</dl>
+			<ol aria-label={t("artifactComments.local.listLabel")} className="board-scrollbar flex max-h-40 flex-col gap-1.5 overflow-y-auto rounded-md border border-border p-2 text-xs" data-testid="local-send-comments">
+				{comments.map((comment, index) => {
+					const where = placeLabel(comment.place);
+					return (
+						<li className="flex min-w-0 gap-2" key={comment.id}>
+							<span aria-hidden="true" className="mt-px flex size-4 shrink-0 items-center justify-center rounded-full bg-logo-accent text-[9px] font-semibold text-logo-accent-foreground tabular-nums">{numbers[index] ?? index + 1}</span>
+							<span className="min-w-0 flex-1">
+								{where ? <span className="block truncate text-muted-foreground">{where}</span> : null}
+								<span className="block whitespace-pre-wrap break-words text-foreground">{comment.feedback}</span>
+							</span>
+						</li>
+					);
+				})}
+			</ol>
+			<div className="flex flex-col gap-1.5">
+				<Label htmlFor="local-send-note">{t("artifactComments.sendNote")}</Label>
+				<textarea
+					className="board-scrollbar min-h-16 w-full resize-none rounded-md border border-transparent bg-input/50 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60"
+					disabled={busy}
+					id="local-send-note"
+					maxLength={1000}
+					onChange={(event) => setNote(event.target.value)}
+					rows={3}
+					value={note}
+				/>
+			</div>
+		</ConfirmDialog>
+	);
+}
+
+/** A small icon action on a comment's first row, named by its tooltip, as a published thread's. */
+function CommentAction({ children, label, onClick }: { children: ReactNode; label: string; onClick: () => void }) {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button aria-label={label} onClick={onClick} size="icon-xs" type="button" variant="quiet">{children}</Button>
+			</TooltipTrigger>
+			<TooltipContent side="top">{label}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+/**
+ * One unsent comment, as its popover shows it beside where it is, laid out as
+ * a published thread: its number and place, what it says, and the thread's
+ * actions on its first row, Send to agent (with an optional note) and Remove.
+ * Esc or the cross closes it.
+ */
+export function LocalCommentCard({ comment, name, number, onClose, onRemove, onSend }: {
+	comment: PendingArtifactComment;
+	/** The file's name, for Send to agent. */
+	name: string;
+	number: number;
+	onClose: () => void;
+	onRemove: () => void;
+	/** Sends this comment with the note; resolves whether it went. */
+	onSend: (note: string) => Promise<boolean>;
+}) {
 	const { t } = useTranslation();
 	const placeLabel = useCommentPlaceLabel();
 	const where = placeLabel(comment.place);
+	const [sendOpen, setSendOpen] = useState(false);
 	return (
 		<div className="flex min-h-0 flex-col" data-testid="local-comment-card">
 			<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3">
-				<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{number}</span>
-				<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{t("artifactComments.local.cardTitle")}</span>
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button aria-label={t("artifactComments.local.remove")} onClick={onRemove} size="icon-xs" type="button" variant="quiet">
-							<Trash2 aria-hidden="true" className="size-3.5" />
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">{t("artifactComments.local.remove")}</TooltipContent>
-				</Tooltip>
+				<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{t("artifactComments.title")}</span>
 				<Button aria-label={t("common.close")} onClick={onClose} size="icon-xs" type="button" variant="quiet">
 					<X aria-hidden="true" className="size-3.5" />
 				</Button>
 			</div>
-			<div className="board-scrollbar min-h-0 overflow-y-auto px-3 py-2.5">
-				{where ? <p className="mb-1 truncate text-caption text-muted-foreground">{where}</p> : null}
-				<p className="whitespace-pre-wrap break-words text-sm text-foreground">{comment.feedback}</p>
+			<div className="board-scrollbar flex min-h-0 flex-col gap-1 overflow-y-auto px-3 py-2.5">
+				<div className="flex min-h-6 min-w-0 items-center gap-2">
+					<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{number}</span>
+					<span className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{where ?? t("artifactComments.local.notSent")}</span>
+					<CommentAction label={t("artifactComments.sendToAgent")} onClick={() => setSendOpen(true)}>
+						<Send aria-hidden="true" className="size-3.5" />
+					</CommentAction>
+					<CommentAction label={t("artifactComments.local.remove")} onClick={onRemove}>
+						<Trash2 aria-hidden="true" className="size-3.5" />
+					</CommentAction>
+				</div>
+				<p className="whitespace-pre-wrap break-words text-sm leading-5 text-foreground">{comment.feedback}</p>
 			</div>
+			<LocalSendToAgentDialog
+				comments={[comment]}
+				name={name}
+				numbers={[number]}
+				onOpenChange={setSendOpen}
+				open={sendOpen}
+				send={async (note) => {
+					const sent = await onSend(note);
+					if (sent) onClose();
+					return sent;
+				}}
+			/>
 		</div>
 	);
 }
@@ -115,14 +235,16 @@ export function useDismissShown(cardRef: RefObject<HTMLElement | null>, open: bo
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	useEffect(() => {
 		if (!open) return;
+		// Its Send to agent dialog is its own: Esc and presses there leave the popover open.
+		const inDialog = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest("[role='dialog'], [role='alertdialog']"));
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
+			if (event.key !== "Escape" || inDialog(event.target)) return;
 			event.preventDefault();
 			setShown(null);
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target as Element | null;
-			if (cardRef.current?.contains(target) || target?.closest?.("[data-artifact-comment-ui]")) return;
+			if (cardRef.current?.contains(target) || target?.closest?.("[data-artifact-comment-ui]") || inDialog(target)) return;
 			setShown(null);
 		};
 		document.addEventListener("keydown", onKeyDown, true);
@@ -137,7 +259,7 @@ export function useDismissShown(cardRef: RefObject<HTMLElement | null>, open: bo
 const SHOWN_GAP = 6;
 
 /** The popover of the comment shown on the rendered page: under its text, or above it without room, following it as the page scrolls. */
-function ShownCommentPopover({ comment, number, queueKey, range }: { comment: PendingArtifactComment; number: number; queueKey: string; range: Range }) {
+function ShownCommentPopover({ comment, name, number, queue, range }: { comment: PendingArtifactComment; name: string; number: number; queue: ArtifactCommentQueue; range: Range }) {
 	const cardRef = useRef<HTMLDivElement>(null);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	useDismissShown(cardRef, true);
@@ -167,12 +289,14 @@ function ShownCommentPopover({ comment, number, queueKey, range }: { comment: Pe
 		>
 			<LocalCommentCard
 				comment={comment}
+				name={name}
 				number={number}
 				onClose={() => setShown(null)}
 				onRemove={() => {
-					useArtifactCommentsStore.getState().remove(queueKey, comment.id);
+					queue.remove(comment.id);
 					setShown(null);
 				}}
+				onSend={(note) => queue.sendOne(comment.id, note)}
 			/>
 		</div>,
 		document.body,
@@ -184,7 +308,8 @@ function ShownCommentPopover({ comment, number, queueKey, range }: { comment: Pe
  * a light tint and a numbered pin sits in the right margin beside it, until
  * the comment is sent or removed.
  */
-export function LocalArtifactCommentMarks({ containerRef, queueKey }: { containerRef: RefObject<HTMLElement | null>; queueKey: string }) {
+export function LocalArtifactCommentMarks({ containerRef, name, queue }: { containerRef: RefObject<HTMLElement | null>; name: string; queue: ArtifactCommentQueue }) {
+	const queueKey = queue.key;
 	const comments = usePendingArtifactComments(queueKey);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === queueKey ? state.shown.id : null));
@@ -230,7 +355,7 @@ export function LocalArtifactCommentMarks({ containerRef, queueKey }: { containe
 	const container = containerRef.current;
 	const shownIndex = shownId ? comments.findIndex((comment) => comment.id === shownId) : -1;
 	const shownRange = shownId ? found.get(shownId) : undefined;
-	const popover = shownIndex >= 0 && shownRange ? <ShownCommentPopover comment={comments[shownIndex]!} number={shownIndex + 1} queueKey={queueKey} range={shownRange} /> : null;
+	const popover = shownIndex >= 0 && shownRange ? <ShownCommentPopover comment={comments[shownIndex]!} name={name} number={shownIndex + 1} queue={queue} range={shownRange} /> : null;
 	if (!container || pins.length === 0) return popover;
 	return createPortal(
 		<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
@@ -288,7 +413,7 @@ function offScreenComments(container: HTMLElement | null | undefined, comments: 
  * there are, a list to look over (and remove from), and one button that sends
  * them all to the agent as one message. Hidden while there are none.
  */
-export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef?: RefObject<HTMLElement | null>; queue: ArtifactCommentQueue }) {
+export function LocalArtifactCommentsBar({ containerRef, name, queue }: { containerRef?: RefObject<HTMLElement | null>; name: string; queue: ArtifactCommentQueue }) {
 	const { t } = useTranslation();
 	const placeLabel = useCommentPlaceLabel();
 	const { comments, error, key, remove, sendAll, sentCount, status } = queue;
@@ -296,6 +421,8 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const count = comments.length;
+	// Send to agent asks first, as a published thread's does, with an optional note.
+	const [sendOpen, setSendOpen] = useState(false);
 	useEffect(() => {
 		if (count === 0 && open) setReviewOpen(null);
 	}, [count, open, setReviewOpen]);
@@ -363,7 +490,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 										<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-180")} />
 									</Button>
 								) : null}
-								<Button className="px-2.5" disabled={sending || count === 0} onClick={() => void sendAll()} size="sm" type="button" variant="primary">
+								<Button className="px-2.5" disabled={sending || count === 0} onClick={() => setSendOpen(true)} size="sm" type="button" variant="primary">
 									{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
 									{status === "error" ? t("artifactComments.local.retry") : t("artifactComments.local.send")}
 								</Button>
@@ -401,6 +528,14 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 					</ol>
 				</PopoverContent>
 			</Popover>
+			<LocalSendToAgentDialog
+				comments={comments}
+				name={name}
+				numbers={comments.map((_, index) => index + 1)}
+				onOpenChange={setSendOpen}
+				open={sendOpen}
+				send={(note) => sendAll(note)}
+			/>
 		</div>
 	);
 }

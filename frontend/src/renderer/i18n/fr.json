@@ -6285,9 +6285,6 @@
 	"settings.passwords.resetDescription": "Tous les mots de passe enregistrés et leurs clés 2FA seront supprimés de cet ordinateur. L'activité de connexion est conservée.",
 	"settings.passwords.resetConfirm": "Réinitialiser",
 	"settings.passwords.resetFailed": "Impossible de réinitialiser les mots de passe enregistrés.",
-	"artifactComments.local.shortcut": "↵ ajouter · ⌘↵ envoyer",
-	"artifactComments.local.sendNow": "Envoyer maintenant",
-	"artifactComments.local.add": "Ajouter le commentaire",
 	"artifactComments.local.line": "Ligne {{line}}",
 	"artifactComments.local.wholeFile": "Tout le fichier",
 	"artifactComments.local.barLabel": "Commentaires à envoyer",
@@ -6314,5 +6311,9 @@
 	"artifactComments.local.above": "plus haut",
 	"artifactComments.local.below": "plus bas",
 	"artifactComments.local.pickOn": "Commenter une partie de ce fichier",
-	"artifactComments.local.pickOff": "Arrêter de commenter"
+	"artifactComments.local.pickOff": "Arrêter de commenter",
+	"artifactComments.local.sendDescription_one": "L’agent qui a créé ce fichier recevra ce commentaire sous forme de message.",
+	"artifactComments.local.sendDescription_many": "L’agent qui a créé ce fichier recevra ces {{count}} commentaires en un seul message.",
+	"artifactComments.local.sendDescription_other": "L’agent qui a créé ce fichier recevra ces {{count}} commentaires en un seul message.",
+	"artifactComments.local.notSent": "Pas encore envoyé"
 }

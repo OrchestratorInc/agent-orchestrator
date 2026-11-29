@@ -6074,9 +6074,6 @@
 	"settings.passwords.resetDescription": "This deletes every saved password and its 2FA key on this computer. Sign-in activity is kept.",
 	"settings.passwords.resetConfirm": "Reset",
 	"settings.passwords.resetFailed": "Could not reset saved passwords.",
-	"artifactComments.local.shortcut": "↵ add · ⌘↵ send now",
-	"artifactComments.local.sendNow": "Send now",
-	"artifactComments.local.add": "Add comment",
 	"artifactComments.local.line": "Line {{line}}",
 	"artifactComments.local.wholeFile": "Whole file",
 	"artifactComments.local.barLabel": "Comments to send",
@@ -6101,5 +6098,8 @@
 	"artifactComments.local.above": "above",
 	"artifactComments.local.below": "below",
 	"artifactComments.local.pickOn": "Comment on part of this file",
-	"artifactComments.local.pickOff": "Stop commenting"
+	"artifactComments.local.pickOff": "Stop commenting",
+	"artifactComments.local.sendDescription_one": "The agent that made this file will get this comment as a message.",
+	"artifactComments.local.sendDescription_other": "The agent that made this file will get these {{count}} comments as one message.",
+	"artifactComments.local.notSent": "Not sent yet"
 }

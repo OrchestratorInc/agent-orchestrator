@@ -6465,9 +6465,6 @@
 	"settings.passwords.resetDescription": "Будут удалены все сохранённые пароли и их ключи 2FA на этом компьютере. Активность входа сохранится.",
 	"settings.passwords.resetConfirm": "Сбросить",
 	"settings.passwords.resetFailed": "Не удалось сбросить сохранённые пароли.",
-	"artifactComments.local.shortcut": "↵ добавить · ⌘↵ отправить сейчас",
-	"artifactComments.local.sendNow": "Отправить сейчас",
-	"artifactComments.local.add": "Добавить комментарий",
 	"artifactComments.local.line": "Строка {{line}}",
 	"artifactComments.local.wholeFile": "Весь файл",
 	"artifactComments.local.barLabel": "Комментарии к отправке",
@@ -6496,5 +6493,10 @@
 	"artifactComments.local.above": "выше",
 	"artifactComments.local.below": "ниже",
 	"artifactComments.local.pickOn": "Прокомментировать часть файла",
-	"artifactComments.local.pickOff": "Закончить комментирование"
+	"artifactComments.local.pickOff": "Закончить комментирование",
+	"artifactComments.local.sendDescription_one": "Агент, создавший этот файл, получит комментарии ({{count}}) сообщением.",
+	"artifactComments.local.sendDescription_few": "Агент, создавший этот файл, получит эти комментарии ({{count}}) одним сообщением.",
+	"artifactComments.local.sendDescription_many": "Агент, создавший этот файл, получит эти комментарии ({{count}}) одним сообщением.",
+	"artifactComments.local.sendDescription_other": "Агент, создавший этот файл, получит эти комментарии ({{count}}) одним сообщением.",
+	"artifactComments.local.notSent": "Ещё не отправлено"
 }
