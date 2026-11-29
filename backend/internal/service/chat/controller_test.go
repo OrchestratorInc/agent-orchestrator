@@ -5950,8 +5950,16 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	if states["before stop"] != domain.TurnStateInterrupted {
 		t.Errorf("pre-stop message = %q, want interrupted", states["before stop"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "after stop" {
-		t.Fatalf("provider received %v, want the post-stop message delivered", got)
+	// The turn reads running once its dispatch starts, a moment before the
+	// provider has the message: wait for the delivery itself.
+	delivered := func() bool {
+		got := h.conv.sentTexts()
+		return len(got) == 2 && got[1] == "after stop"
+	}
+	for deadline := time.Now().Add(2 * time.Second); !delivered() && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	}
+	if !delivered() {
+		t.Fatalf("provider received %v, want the post-stop message delivered", h.conv.sentTexts())
 	}
 }
 
