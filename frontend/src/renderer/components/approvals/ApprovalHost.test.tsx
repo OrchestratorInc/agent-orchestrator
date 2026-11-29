@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PendingApproval } from "../../lib/approvals";
 
@@ -111,8 +111,13 @@ describe("approval hosts", () => {
 	it("shows other sessions' requests app-wide, named, and opens the session", () => {
 		state.pending = [request("a", "ao-1"), request("b", "ao-2")];
 		state.routedSessionId = "ao-1";
-		renderWith(<GlobalApprovalCard />);
-		expect(screen.getByTestId("approval-action")).toHaveTextContent("(b)");
+		renderWith(
+			<>
+				<GlobalApprovalCard />
+				<SessionApprovalDock sessionId="ao-1" />
+			</>,
+		);
+		expect(within(screen.getByTestId("global-approval-card")).getByTestId("approval-action")).toHaveTextContent("(b)");
 		fireEvent.click(screen.getByRole("button", { name: "Book flights" }));
 		expect(state.navigate).toHaveBeenCalledWith("proj", "ao-2", undefined);
 	});
@@ -190,8 +195,22 @@ describe("approval hosts", () => {
 	it("stays out of the way when the only request belongs to the open session", () => {
 		state.pending = [request("a", "ao-1")];
 		state.routedSessionId = "ao-1";
-		const { container } = renderWith(<GlobalApprovalCard />);
-		expect(container).toBeEmptyDOMElement();
+		renderWith(
+			<>
+				<GlobalApprovalCard />
+				<SessionApprovalDock sessionId="ao-1" />
+			</>,
+		);
+		expect(screen.queryByTestId("global-approval-card")).toBeNull();
+		expect(screen.getByTestId("session-approval-dock")).toBeInTheDocument();
+	});
+
+	it("shows the open session's request app-wide while nothing of the session is on the page", () => {
+		// The daemon's startup loader replaces the session view: no dock, no chat card.
+		state.cloud = [{ ...request("routed", "cloud-1"), cloud: { baseUrl: "https://cp.test", orgId: "org-1" } }];
+		state.routedSessionId = "cloud-1";
+		renderWith(<GlobalApprovalCard localReady={false} />);
+		expect(screen.getByTestId("approval-action")).toHaveTextContent("(routed)");
 	});
 
 	it("shows a cloud session's request in its dock and decides it through the cloud", async () => {

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { QueryClientContext, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { useContext, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { useCenterPanelBox } from "../../hooks/useCenterPanelBox";
 import { useHarnessUpdateNoticeRect } from "../../hooks/useHarnessUpdateNoticeClearance";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -52,6 +52,38 @@ function useDecide(request: PendingApproval | undefined) {
 	};
 }
 
+// Sessions whose own approval surface (the dock or the chat's card) is
+// mounted. The app-wide card leaves a routed session's request to that
+// surface only while one is there: during the daemon's startup loader the
+// session view is not rendered, and the request must still be answerable.
+const mountedSurfaces = new Map<string, number>();
+let surfaceKeys: ReadonlySet<string> = new Set();
+const surfaceListeners = new Set<() => void>();
+const subscribeSurfaces = (listener: () => void) => {
+	surfaceListeners.add(listener);
+	return () => {
+		surfaceListeners.delete(listener);
+	};
+};
+const getSurfaceKeys = () => surfaceKeys;
+function setSurface(key: string, delta: 1 | -1) {
+	const count = (mountedSurfaces.get(key) ?? 0) + delta;
+	if (count > 0) mountedSurfaces.set(key, count);
+	else mountedSurfaces.delete(key);
+	surfaceKeys = new Set(mountedSurfaces.keys());
+	for (const listener of surfaceListeners) listener();
+}
+const sessionKey = (sessionId: string, hostId: string | undefined) => `${hostId ?? ""}/${sessionId}`;
+
+/** Marks this session's approval surface as on the page while mounted. */
+function useApprovalSurface(sessionId: string, hostId: string | undefined) {
+	useEffect(() => {
+		const key = sessionKey(sessionId, hostId);
+		setSurface(key, 1);
+		return () => setSurface(key, -1);
+	}, [hostId, sessionId]);
+}
+
 /** The session's pending requests, oldest first. */
 function useSessionApprovals(sessionId: string, hostId: string | undefined) {
 	const local = usePendingApprovals();
@@ -72,6 +104,7 @@ function useSessionApprovals(sessionId: string, hostId: string | undefined) {
 export function SessionApprovalDock({ sessionId, hostId, cloudOrgId }: { sessionId: string; hostId?: string; cloudOrgId?: string }) {
 	// A cloud session on screen is read often, whatever the session lists say.
 	useWatchCloudApprovals(hostId ? undefined : cloudOrgId, sessionId);
+	useApprovalSurface(sessionId, hostId);
 	const mine = useSessionApprovals(sessionId, hostId);
 	const request = mine[0];
 	const { decide, busy, error } = useDecide(request);
@@ -90,6 +123,7 @@ export function SessionApprovalDock({ sessionId, hostId, cloudOrgId }: { session
  * decided: the agent's command was waiting on it and carries on from there.
  */
 export function SessionChatApprovalCard({ sessionId, hostId }: { sessionId: string; hostId?: string }) {
+	useApprovalSurface(sessionId, hostId);
 	const mine = useSessionApprovals(sessionId, hostId);
 	const request = mine[0];
 	const { decide, busy, error } = useDecide(request);
@@ -120,7 +154,7 @@ function useRoutedSessionKey(): string | undefined {
 	return settingsOpen ? undefined : routed;
 }
 
-const requestKey = (request: PendingApproval) => `${request.hostId ?? ""}/${request.sessionId}`;
+const requestKey = (request: PendingApproval) => sessionKey(request.sessionId, request.hostId);
 
 /**
  * Approval requests from sessions the user is not looking at, so one is never
@@ -170,9 +204,13 @@ function GlobalApprovalCardContent({ localReady }: { localReady: boolean }) {
 	// AO Cloud gates cloud sessions' agent browsers; CloudApprovalReader reads them.
 	const cloud = useCloudPendingApprovals();
 	const routed = useRoutedSessionKey();
+	const surfaces = useSyncExternalStore(subscribeSurfaces, getSurfaceKeys, getSurfaceKeys);
+	// The routed session's own surface shows its request; without one on the
+	// page (the startup loader in its place), this card does.
+	const shownInSession = routed !== undefined && surfaces.has(routed) ? routed : undefined;
 	const workspaces = useWorkspaceQuery();
 	const navigateToSession = useNavigateToSession();
-	const elsewhere = answerable([...pending, ...remote, ...cloud].filter((request) => requestKey(request) !== routed));
+	const elsewhere = answerable([...pending, ...remote, ...cloud].filter((request) => requestKey(request) !== shownInSession));
 	const request = elsewhere[0];
 	const { decide, busy, error } = useDecide(request);
 	const placement = useCornerPlacement();
