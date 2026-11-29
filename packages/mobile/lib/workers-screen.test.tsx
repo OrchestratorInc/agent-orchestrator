@@ -53,6 +53,8 @@ vi.mock("react-native", () => ({
 	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+// The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
+vi.mock("./AccountExpiredBanner", () => ({ AccountExpiredBanner: () => null }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: fixtures.select } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Rect: "Rect" }));

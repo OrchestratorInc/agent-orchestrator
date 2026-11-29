@@ -48,11 +48,13 @@ import { HeaderPillButton, PillHeaderRight } from "../../../../lib/headerPill";
 import { Button, EmptyState } from "../../../../lib/ui";
 import { useGlassBarInset } from "../../../../lib/useHeaderOverlap";
 import { useToast } from "../../../../lib/useToast";
+import { request } from "../../../../lib/request";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorBoundary";
 
 const loginDeps: LoginDeps = {
-	fetch: (input, init) => fetch(input, init),
+	// Bounded like every request (lib/request.ts): signing in a coding agent must not hang.
+	fetch: (input, init) => request(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, init ?? {}),
 	randomBytes: (count) => Crypto.getRandomBytes(count),
 	sha256Base64: (input) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, input, { encoding: Crypto.CryptoEncoding.BASE64 }),
 	sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

@@ -14,9 +14,11 @@ export type CloudPushResult = { ok: true } | { ok: false; reason: "unavailable" 
  * place. A control plane that predates push devices answers 404; that is not
  * an error the person can act on, so it is reported and otherwise ignored.
  */
-export async function registerCloudPush(client: Pick<CloudClient, "putPushDevice">, { ask }: { ask: boolean }): Promise<CloudPushResult> {
+export async function registerCloudPush(client: Pick<CloudClient, "putPushDevice">, { ask, cancelled }: { ask: boolean; cancelled?: () => boolean }): Promise<CloudPushResult> {
 	const token = await expoPushToken({ ask });
 	if (!token) return { ok: false, reason: "unavailable" };
+	// Signing out while the token was on its way: registering now would undo it.
+	if (cancelled?.()) return { ok: false, reason: "unavailable" };
 	try {
 		await client.putPushDevice(await getInstallId(), { token, platform: Platform.OS, deviceName: Device.deviceName ?? undefined });
 		return { ok: true };

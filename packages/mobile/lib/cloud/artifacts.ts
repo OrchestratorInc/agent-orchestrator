@@ -8,6 +8,9 @@ import { forgetOnCloudAccountChange } from "./accountCaches";
 import type { CloudClient } from "./client";
 import type { CloudArtifact, CloudArtifactShare } from "./types";
 import { cloudErrorMessage } from "./errors";
+import { request } from "../request";
+
+const ARTIFACT_FILE_TIMEOUT_MS = 30_000;
 
 // A cloud session's artifacts, as the desktop shows them (useCloudArtifacts,
 // CloudArtifactFrame): the control plane lists them, and their files load
@@ -180,10 +183,11 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 	const fetchFile = async (path: string, signal?: AbortSignal): Promise<Response> => {
 		const url = urlOf(path);
 		if (!url) throw new Error("This artifact's path can't be opened.");
-		let response = await fetch(url, { signal });
+		// Bounded to the answer's headers: callers read the body (a whole file) under their own signal.
+		let response = await request(url, { signal, timeoutMs: ARTIFACT_FILE_TIMEOUT_MS });
 		if (response.status === 401 || response.status === 403) {
 			const fresh = await cloudArtifactAccess(client, orgId, sessionId, { renew: true });
-			response = await fetch(urlOf(path, fresh.root)!, { signal });
+			response = await request(urlOf(path, fresh.root)!, { signal, timeoutMs: ARTIFACT_FILE_TIMEOUT_MS });
 		}
 		if (response.status === 404) throw new Error("That file is no longer in this session's artifacts.");
 		if (!response.ok) throw new Error(`Orchestrator Cloud couldn't send this file (${response.status}).`);

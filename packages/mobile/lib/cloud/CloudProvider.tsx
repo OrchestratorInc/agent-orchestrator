@@ -1,7 +1,7 @@
 import * as Crypto from "expo-crypto";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
-import { getAccountAccessToken, loadAccount, onAccountChange, signInToAccount, signOutOfAccount, type Account } from "../account";
+import { getAccountAccessToken, getAccountState, loadAccountState, onAccountChange, signInToAccount, signOutOfAccount, type Account } from "../account";
 import { clearAccountHosts, syncAccountHosts } from "../accountHosts";
 import { shouldPoll } from "../appStatePoll";
 import { fetch as expoFetch } from "expo/fetch";
@@ -16,6 +16,7 @@ import { resolveOrganization } from "./org";
 import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, unregisterCloudPush } from "./push";
+import { withDeadline } from "../request";
 import type { CloudMe, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession } from "./types";
 
 export type CloudStatus = "loading" | "signed-out" | "connecting" | "ready" | "error";
@@ -85,6 +86,9 @@ export function useCloud(): CloudState {
 // the unread badge and the sidebar honest without spending battery.
 const LIVE_POLL_MS = 5_000;
 const IDLE_POLL_MS = 30_000;
+// How long sign-out lets a push registration still out land before removing it.
+// Bounded: the token comes from FCM/APNs, and Sign out is the person's action.
+const PUSH_REGISTRATION_WAIT_MS = 5_000;
 // A control plane that doesn't say which harnesses run in Chat starts every
 // session in the terminal, as the desktop reads it.
 const NO_CHAT_HARNESSES: readonly string[] = [];
@@ -307,7 +311,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(null);
 			setStatus("ready");
 			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications()]);
-			if (!signingOut.current) pushRegistration.current = registerCloudPush(client, { ask: false }).catch(() => {});
+			if (!signingOut.current) pushRegistration.current = registerCloudPush(client, { ask: false, cancelled: () => signingOut.current }).catch(() => {});
 		} catch (cause) {
 			if (own !== generation.current) return;
 			setError(cloudErrorMessage(cause));
@@ -322,12 +326,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	// The last account's drafts going: the next one's workspace waits for it,
 	// so no composer (drawn only once Cloud is ready) reads one first.
 	const draftsCleared = useRef<Promise<void>>(Promise.resolve());
-	const adopt = useCallback((next: Account | null) => {
+	// An expired session is no account to use, but it is still the person: what
+	// they left goes only when someone else signs in, not when WorkOS ends it.
+	const adopt = useCallback((next: Account | null, expired?: Account) => {
 		const previous = adopted.current;
-		adopted.current = next;
+		const person = next ?? expired ?? null;
+		adopted.current = person;
 		// So does what the app kept across being closed while it was signed in
 		// (the New task draft, Cloud review comments, the last screen).
-		if (previous && previous.id !== next?.id) draftsCleared.current = Promise.all([forgetCloudDrafts(), forgetAccountState(previous.id)]).then(() => {}, () => {});
+		if (previous && previous.id !== person?.id) draftsCleared.current = Promise.all([forgetCloudDrafts(), forgetAccountState(previous.id)]).then(() => {}, () => {});
 		signingOut.current = false;
 		reset();
 		setAccount(next);
@@ -340,8 +347,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 
 	useEffect(() => {
 		let mounted = true;
-		void loadAccount().then((value) => { if (mounted) adopt(value); }).catch(() => { if (mounted) adopt(null); });
-		const off = onAccountChange((value) => { if (mounted) adopt(value); });
+		void loadAccountState().then((value) => {
+			if (!mounted) return;
+			if (value.kind === "expired") adopt(null, value.account);
+			else adopt(value.kind === "signed-in" || value.kind === "refreshing" ? value.account : null);
+		}).catch(() => { if (mounted) adopt(null); });
+		const off = onAccountChange((value, change) => { if (mounted) adopt(value, change?.expired ? adopted.current ?? undefined : undefined); });
 		return () => { mounted = false; off(); };
 	}, [adopt]);
 
@@ -400,8 +411,10 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	// whether or not one was resolved.
 	const signOut = useCallback(async ({ keepPush = false }: { keepPush?: boolean } = {}) => {
 		signingOut.current = true;
-		await pushRegistration.current;
-		const removed = await unregisterCloudPush(client);
+		await withDeadline(pushRegistration.current, PUSH_REGISTRATION_WAIT_MS).catch(() => {});
+		// An expired session has no token to remove the registration with: the
+		// phone stops hearing from that account when it next signs in.
+		const removed = getAccountState().kind === "expired" || await unregisterCloudPush(client);
 		if (!removed && !keepPush) {
 			// Still signed in: a later connect may register again.
 			signingOut.current = false;

@@ -11,7 +11,8 @@ const fixtures = vi.hoisted(() => ({
 	register: undefined as unknown as Fn,
 	forgetDrafts: undefined as unknown as Fn,
 	forgetAccountState: undefined as unknown as Fn,
-	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null) => void),
+	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
+	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
 	signOutOfAccount: undefined as unknown as Fn,
 }));
 
@@ -21,8 +22,9 @@ vi.mock("expo/fetch", () => ({ fetch: () => undefined }));
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));
 vi.mock("../account", () => ({
 	getAccountAccessToken: async () => "token",
-	loadAccount: async () => ({ id: "u1", email: "u@example.com" }),
-	onAccountChange: (listener: (account: { id: string; email: string } | null) => void) => {
+	loadAccountState: async () => fixtures.accountState,
+	getAccountState: () => fixtures.accountState,
+	onAccountChange: (listener: (account: { id: string; email: string } | null, change?: { expired?: true }) => void) => {
 		fixtures.accountChanged = listener;
 		return () => {};
 	},
@@ -71,6 +73,7 @@ beforeEach(() => {
 	fixtures.forgetDrafts = vi.fn(async () => {});
 	fixtures.forgetAccountState = vi.fn(async () => {});
 	fixtures.signOutOfAccount = vi.fn(async () => {});
+	fixtures.accountState = { kind: "signed-in", account: { id: "u1", email: "u@example.com" } };
 	fixtures.client = {
 		getMe: vi.fn(async () => me("a")),
 		listProjects: vi.fn(async (orgId: string) => page([project(`${orgId}-p`, orgId)])),
@@ -313,6 +316,37 @@ describe("CloudProvider", () => {
 		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(2);
 		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u2");
+	});
+
+	it("signs an expired session out without the push removal it has no token for", async () => {
+		await mount();
+		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+		await act(async () => { await latest!.signOut(); });
+		expect(fixtures.unregister).not.toHaveBeenCalled();
+		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
+	});
+
+	// WorkOS ending the session is not the person leaving: their drafts wait
+	// for them to sign in again, and go only if someone else signs in instead.
+	it("keeps Cloud drafts through an expired session, for the same person only", async () => {
+		await mount();
+		await act(async () => { fixtures.accountChanged?.(null, { expired: true }); await flush(); });
+		expect(latest?.status).toBe("signed-out");
+		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
+		await act(async () => { fixtures.accountChanged?.({ id: "u1", email: "u@example.com" }); await flush(); });
+		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
+		await act(async () => { fixtures.accountChanged?.(null, { expired: true }); await flush(); });
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(fixtures.forgetDrafts).toHaveBeenCalledOnce();
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
+	});
+
+	it("remembers whose session expired across a restart", async () => {
+		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+		await mount();
+		expect(latest?.status).toBe("signed-out");
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
 	});
 
 	// The clearing runs in the background: the next account's Cloud screens,
