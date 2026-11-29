@@ -71,6 +71,7 @@ import { discoverMacTerminalApps } from "./main/mac-terminal-apps";
 import { registerCliLinkIpc } from "./main/cli-link-ipc";
 import { registerCliShadowIpc } from "./main/cli-shadow-ipc";
 import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
+import { createLoginShellRunner } from "./main/login-shell-runner";
 import { cliShadowEnabled } from "./shared/cli-shadow";
 import { registerDictationIpc } from "./main/dictation";
 import { launchCommand } from "./main/launch-command";
@@ -131,6 +132,7 @@ import {
 	SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL,
 	SET_TERMINAL_FOCUSED_CHANNEL,
 	SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL,
+	SET_ARTIFACT_ESCAPE_ARMED_CHANNEL,
 	APP_MENU_ACTION_CHANNEL,
 	APP_MENU_COMMAND_IDS,
 	SET_APP_MENU_AVAILABILITY_CHANNEL,
@@ -659,6 +661,8 @@ let terminalFocused = false;
 let terminalFontSizeFocused = false;
 // An artifact viewer that can zoom is under the pointer or holds focus.
 let artifactZoomEngaged = false;
+// A full-screen artifact viewer or artifact preview is open.
+let artifactEscapeArmed = false;
 let chatDraftRisks: ChatDraftBoundaryKind[] = [];
 let chatDraftDialog: ChatDraftDialogCopy | undefined;
 let chatDraftQuitConfirmed = false;
@@ -1461,6 +1465,7 @@ async function createWindowInternal(): Promise<void> {
 		() => terminalFontSizeFocused,
 		() => artifactZoomEngaged,
 		(id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
+		() => artifactEscapeArmed,
 	);
 
 	browserViewHost = createBrowserViewHost({
@@ -1579,12 +1584,18 @@ async function createWindowInternal(): Promise<void> {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
+		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("did-start-loading", () => {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
 		trayLifecycle.clear();
+	});
+	// Main frame only: did-start-loading also fires when an artifact's iframe
+	// loads, which would disarm Escape while its viewer or preview is open.
+	shellWebContents.on("did-navigate", () => {
+		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("render-process-gone", () => {
 		trayLifecycle.clear();
@@ -1827,43 +1838,9 @@ function telemetryOverrides(): Record<string, string> {
 	};
 }
 
-// Run the user's login shell to dump its env. stdin is ignored so an rc that
-// reads input hits EOF instead of hanging; stderr is ignored to drop banner
-// noise. Never rejects: resolves null on spawn error, non-zero exit, or timeout
-// (SIGKILLed), so the caller degrades to the static PATH floor.
-const loginShellRunner = (timeoutMs: number): ShellRunner => (shellPath, args) =>
-	new Promise((resolve) => {
-		let settled = false;
-		const finish = (value: string | null) => {
-			if (settled) return;
-			settled = true;
-			resolve(value);
-		};
-		let child: ReturnType<typeof spawn>;
-		try {
-			child = spawn(shellPath, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-		} catch {
-			finish(null);
-			return;
-		}
-		const timer = setTimeout(() => {
-			child.kill("SIGKILL");
-			finish(null);
-		}, timeoutMs);
-		let stdout = "";
-		// stdout may be typed Readable | null under this stdio config; guard it.
-		child.stdout?.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString("utf8");
-		});
-		child.once("error", () => {
-			clearTimeout(timer);
-			finish(null);
-		});
-		child.once("exit", (code) => {
-			clearTimeout(timer);
-			finish(code === 0 ? stdout : null);
-		});
-	});
+// The login-shell env probe; see main/login-shell-runner.ts for why it runs
+// in its own process group.
+const loginShellRunner = (timeoutMs: number): ShellRunner => createLoginShellRunner(timeoutMs);
 
 const runLoginShell = loginShellRunner(SHELL_ENV_TIMEOUT_MS);
 
@@ -3772,6 +3749,11 @@ ipcMain.on(SET_TERMINAL_FOCUSED_CHANNEL, (event, focused: unknown, handlesFontSi
 ipcMain.on(SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL, (event, engaged: unknown) => {
 	if (event.sender !== getShellWebContents() || typeof engaged !== "boolean") return;
 	artifactZoomEngaged = engaged;
+});
+
+ipcMain.on(SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, (event, armed: unknown) => {
+	if (event.sender !== getShellWebContents() || typeof armed !== "boolean") return;
+	artifactEscapeArmed = armed;
 });
 
 ipcMain.on(SET_CHAT_DRAFT_RISK_CHANNEL, (event, risks: unknown, dialogCopy: unknown) => {

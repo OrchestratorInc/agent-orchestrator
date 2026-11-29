@@ -15,6 +15,7 @@ import type { ChatFileReference } from "../../shared/chat-file-reference";
 
 import type { ScriptRun } from "../lib/cloud-script-runs";
 import type { CloudAttachment } from "../lib/cloud-attachments";
+import type { PullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
 
 /** Which controller currently owns the AO session. */
 export type SessionMode = "chat" | "tui";
@@ -71,7 +72,7 @@ export type ActivityStatus =
  * into `failed`: the provider may have accepted the turn while AO lost the
  * connection, and silently retrying would run the work twice.
  */
-export type DeliveryState = "queued" | "sending" | "accepted" | "uncertain" | "failed";
+export type DeliveryState = "queued" | "held" | "sending" | "accepted" | "uncertain" | "failed";
 
 /**
  * Result of attempting to steer a running turn. A typed non-acceptance proves
@@ -117,9 +118,41 @@ export interface ConversationUsageLimit {
 	resumeError?: string;
 }
 
+/**
+ * Who ended a Cloud session whose end cut a turn off: its orchestrator (an
+ * `ao kill`), an automation (its run's time limit or next run), the viewer,
+ * another person (with their name when the control plane sent it), or nobody
+ * known (a system cleanup).
+ */
+export type SessionEndedBy =
+	| { kind: "orchestrator" }
+	| { kind: "automation" }
+	| { kind: "you" }
+	| { kind: "user"; name?: string }
+	| { kind: "unknown" };
+
+/**
+ * Who stopped a Cloud turn with Stop: the viewer, or another person (with their
+ * name when the control plane sent it).
+ */
+export type TurnStoppedBy = { kind: "you" } | { kind: "user"; name?: string };
+
 export interface ConversationTurn {
 	id: string;
 	state: TurnState;
+	/**
+	 * An interrupted Cloud turn its session's end cut off (chat.turn_interrupted of
+	 * reason session_ended), not a Stop: it reads as the session ending, with who
+	 * ended it, rather than as the viewer's interruption.
+	 */
+	sessionEnded?: SessionEndedBy;
+	/**
+	 * An interrupted Cloud turn a person stopped, when the control plane says who
+	 * (chat.turn_interrupted's stoppedBy): it reads as their Stop, so a teammate's
+	 * does not read as the viewer's. Absent from an older control plane, which
+	 * keeps today's line.
+	 */
+	stoppedBy?: TurnStoppedBy;
 	/**
 	 * An undo discarded this turn. Its messages and activities are absent from the
 	 * snapshot, because the agent no longer remembers them; the turn is still
@@ -290,6 +323,8 @@ export interface ConversationMessage {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
+	pullRequestEvent?: PullRequestAutomation;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
 	clientMessageId?: string;
 	/** Files a cloud message carries, read back from the control plane. */
@@ -615,6 +650,8 @@ export interface SystemEventDetail {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
+	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
