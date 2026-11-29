@@ -134,8 +134,9 @@ func (c *conversation) decorateStoredLaunch(tool *toolState, detail map[string]a
 }
 
 // observeStoredLaunch follows a launch from the turn that makes it, turnID as
-// processUpdate read it, and reads its children once its result names them.
-func (c *conversation) observeStoredLaunch(tool *toolState, turnID string) {
+// processUpdate read it, and reads its children once its result names them. sent
+// is the content the update itself carried, nil when it sent none.
+func (c *conversation) observeStoredLaunch(tool *toolState, turnID string, sent []acpsdk.ToolCallContent) {
 	if _, ok := c.storedLaunchShown(tool); !ok {
 		return
 	}
@@ -162,8 +163,11 @@ func (c *conversation) observeStoredLaunch(tool *toolState, turnID string) {
 		follower.launches[tool.id] = state
 	}
 	if toolTerminal(tool.status) {
+		// The result is what the terminal update itself says. The tool keeps an
+		// earlier update's content when the terminal one sends none, and that is the
+		// start text ("Delegating task: …"), not the dispatch.
 		state.pending = false
-		state.result = toolContentText(tool.content)
+		state.result = toolContentText(sent)
 		if state.result == "" {
 			state.result = toolOutputText(tool.rawOutput)
 		}

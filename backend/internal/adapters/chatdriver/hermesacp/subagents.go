@@ -195,7 +195,7 @@ func (r *stateReader) readChild(ctx context.Context, db *sql.DB, launch, subagen
 		Failure   string `json:"failure_reason"`
 	}
 	_ = json.Unmarshal([]byte(record), &info)
-	var updates []acpdriver.StoredUpdate
+	updates := make([]acpdriver.StoredUpdate, 0, 1)
 	caughtUp := true
 	if info.SessionID != "" {
 		updates, caughtUp = r.readMessages(ctx, db, launch, subagent, info.SessionID)

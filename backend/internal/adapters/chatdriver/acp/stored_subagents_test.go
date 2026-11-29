@@ -167,6 +167,11 @@ func storedTestConversation(store StoredSubagentReader) *conversation {
 	}
 }
 
+// observeDelegate observes tool as an update that sent the tool's content.
+func observeDelegate(conv *conversation, tool *toolState) {
+	conv.observeStoredLaunch(tool, "turn-1", tool.content)
+}
+
 func delegateTool(result string) *toolState {
 	tool := &toolState{id: "call_6", title: "delegate: List the files", status: acpsdk.ToolCallStatusInProgress}
 	if result != "" {
@@ -179,7 +184,7 @@ func delegateTool(result string) *toolState {
 func TestStoredLaunchKeepsTheTurnItsActivityFiledOn(t *testing.T) {
 	conv := storedTestConversation(&scriptedStore{script: func(int, []FollowedLaunch) ([]StoredUpdate, []string) { return nil, nil }})
 	// The turn ended between processUpdate reading it and the launch's note.
-	conv.observeStoredLaunch(delegateTool(""), "turn-1")
+	observeDelegate(conv, delegateTool(""))
 	if state := conv.stored.launches["call_6"]; state == nil || state.turn != "turn-1" {
 		t.Fatalf("launch = %+v; want it followed on turn-1", state)
 	}
@@ -193,12 +198,12 @@ func TestStoredLaunchWhoseResultChangedDuringAReadStaysFollowed(t *testing.T) {
 	store.script = func(n int, launches []FollowedLaunch) ([]StoredUpdate, []string) {
 		if n == 0 {
 			// The launch's result changes while Read looks at the old one.
-			conv.observeStoredLaunch(delegateTool("second"), "turn-1")
+			observeDelegate(conv, delegateTool("second"))
 		}
 		return nil, []string{"call_6"}
 	}
 	conv = storedTestConversation(store)
-	conv.observeStoredLaunch(delegateTool("first"), "turn-1")
+	observeDelegate(conv, delegateTool("first"))
 	deadline := time.After(2 * time.Second)
 	for {
 		conv.mu.Lock()
@@ -244,5 +249,35 @@ func TestStoredUpdatesNameTheirChild(t *testing.T) {
 		if detail["childId"] != want || detail["parentProviderItemId"] != conv.providerItemID("call_6") {
 			t.Fatalf("%s detail = %v; want childId %s under the launch", e.Summary, detail, want)
 		}
+	}
+}
+
+func TestStoredLaunchResultIsWhatTheTerminalUpdateSent(t *testing.T) {
+	conv := storedTestConversation(&scriptedStore{script: func(int, []FollowedLaunch) ([]StoredUpdate, []string) { return nil, nil }})
+	t.Cleanup(func() { close(conv.closing) })
+	// The start update's text stays on the tool; the terminal update sends its
+	// dispatch only as rawOutput.
+	tool := delegateTool("")
+	tool.content = []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("Delegating task: List the files"))}
+	conv.observeStoredLaunch(tool, "turn-1", tool.content)
+	tool.status = acpsdk.ToolCallStatusCompleted
+	tool.rawOutput = `{"status": "dispatched", "subagent_ids": ["sa-0-a"]}`
+	conv.observeStoredLaunch(tool, "turn-1", nil)
+	conv.mu.Lock()
+	got := conv.stored.launches["call_6"].result
+	conv.mu.Unlock()
+	if got != `{"status": "dispatched", "subagent_ids": ["sa-0-a"]}` {
+		t.Fatalf("result = %q; want the terminal rawOutput, not the retained start text", got)
+	}
+
+	// A terminal update that sends the dispatch as content keeps doing so.
+	other := delegateTool(`{"status": "dispatched", "subagent_ids": ["sa-0-b"]}`)
+	other.id = "call_7"
+	conv.observeStoredLaunch(other, "turn-1", other.content)
+	conv.mu.Lock()
+	got = conv.stored.launches["call_7"].result
+	conv.mu.Unlock()
+	if got != `{"status": "dispatched", "subagent_ids": ["sa-0-b"]}` {
+		t.Fatalf("result = %q; want the terminal content", got)
 	}
 }
