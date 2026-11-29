@@ -366,7 +366,8 @@ describe("mobile Chat API boundaries", () => {
 		vi.useFakeTimers();
 		try {
 			let reply!: (res: Response) => void;
-			vi.mocked(fetch).mockResolvedValue(response({ session: { id: "w-1", projectId: "p-1" } }));
+			// A fresh answer per call: the liveness check reads its own.
+			vi.mocked(fetch).mockImplementation(async () => response({ session: { id: "w-1", projectId: "p-1" } }));
 			vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { reply = resolve; }));
 			const pending = request();
 			const [, init] = vi.mocked(fetch).mock.calls[0];
@@ -444,6 +445,9 @@ describe("mobile Chat API boundaries", () => {
 	it.each([
 		["stops answering its checks", () => new Promise<Response>(() => {})],
 		["refuses its checks", () => Promise.reject(new TypeError("Network request failed"))],
+		// A tunnel that cannot reach the machine answers for itself.
+		["is behind a tunnel answering 502", () => Promise.resolve(new Response("Bad gateway", { status: 502 }))],
+		["is replaced by another machine at that address", () => Promise.resolve(response({ hostId: "h-other", apiVersion: 1 }))],
 	])("gives up a Setup request within a minute when the machine %s, and lets a retry through", async (_name, identity) => {
 		vi.useFakeTimers();
 		try {
@@ -453,13 +457,14 @@ describe("mobile Chat API boundaries", () => {
 				// The restore's own socket never errors: a sleeping Mac or a dropped link.
 				return hostUp ? Promise.resolve(response({ ok: true })) : new Promise<Response>(() => {});
 			});
-			const stuck = restoreSession(cfg, "w-1");
+			const known = { ...cfg, hostId: "h-1" };
+			const stuck = restoreSession(known, "w-1");
 			const outcome = stuck.then(() => "resolved", (error: unknown) => error);
 			await vi.advanceTimersByTimeAsync(60_000);
 			expect(await outcome).toBeInstanceOf(UnreachableError);
 			// The shared entry is gone, so the next tap reaches the machine again.
 			hostUp = true;
-			await expect(restoreSession(cfg, "w-1")).resolves.toBeUndefined();
+			await expect(restoreSession(known, "w-1")).resolves.toBeUndefined();
 			expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/w-1/restore"))).toHaveLength(2);
 		} finally {
 			vi.useRealTimers();

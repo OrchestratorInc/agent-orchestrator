@@ -448,16 +448,28 @@ export const SETUP_LIVENESS_INTERVAL_MS = 10_000;
 export const SETUP_LIVENESS_TIMEOUT_MS = 8_000;
 export const SETUP_LIVENESS_MISSES = 2;
 
-/** Ends when a liveness check is answered (any HTTP status) or fails. */
+/**
+ * Whether the daemon itself answered a liveness check. Only its identity
+ * counts: a tunnel's own 502/503/504 proves the tunnel is up, not the machine.
+ * Every daemon the phone connects to serves this (the endpoint race requires
+ * it), so a refusal here is never a supported daemon's "not found".
+ */
 async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
 	const probe = new AbortController();
 	const timer = setTimeout(() => probe.abort(), SETUP_LIVENESS_TIMEOUT_MS);
 	try {
-		await Promise.race([
+		const res = await Promise.race([
 			fetch(`${httpBase(cfg)}${API}/identity`, { method: "GET", signal: probe.signal }),
 			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new Error("liveness timeout")))),
 		]);
-		return true;
+		if (!res.ok) return false;
+		const body = await Promise.race([
+			res.json() as Promise<{ hostId?: unknown }>,
+			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new Error("liveness timeout")))),
+		]);
+		const hostId = typeof body?.hostId === "string" ? body.hostId : "";
+		// The same machine, when the phone knows which one it is talking to.
+		return hostId !== "" && (!cfg.hostId || hostId === cfg.hostId);
 	} catch {
 		return false;
 	} finally {
