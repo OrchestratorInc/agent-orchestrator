@@ -209,7 +209,8 @@ import {
 	WorkerUpdateRows,
 	workerUpdatesOf,
 } from "./WorkerUpdates";
-import { AutomationMessage, pullRequestBursts, pullRequestFeedbackNumber, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback } from "./AutomationMessage";
+import { AutomationMessage, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
+import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -7100,6 +7101,8 @@ const TurnGroup = memo(function TurnGroup({
 			{group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !loginNoteMessageId && !compactionToldOutcome ? (
 				<TurnOutcome
 					state={group.outcome.state}
+					sessionEnded={group.outcome.sessionEnded}
+					stoppedBy={group.outcome.stoppedBy}
 					error={group.outcome.error}
 					failureCode={group.outcome.failureCode}
 					onConfigure={harness === "deepseek-harness" && group.outcome.failureCode === "provider_key_missing"
@@ -7283,10 +7286,14 @@ function TimelineItem({
 		}
 		// An earlier message of its PR feedback burst draws this one.
 		if (pullRequestBurst === null) return null;
+		// The row is the message's focus target, so a search hit or a link to the
+		// message (a PR event, a notice) lands on it like any other message.
 		return (
-			<FromAgent item={item} queued={queued}>
-				<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} />} />
-			</FromAgent>
+			<div className="min-w-0" data-chat-focus-id={item.id}>
+				<FromAgent item={item} queued={queued}>
+					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} />} />
+				</FromAgent>
+			</div>
 		);
 	}
 	if (item.activityKind === "approval") {
@@ -7313,6 +7320,8 @@ function TimelineItem({
 			<FromAgent item={item}>
 				{annotations ? (
 					<SteeredBrowserFeedback annotations={annotations} />
+				) : item.detail?.pullRequestEvent && item.detail.origin === "automation" && !item.detail.senderSessionId ? (
+					<SteeredPullRequestEvent activity={item} />
 				) : (
 					<CommentTarget asideId={item.detail?.asideId} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
 						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} />
@@ -7796,6 +7805,10 @@ type TimelineGroup = {
 		 * `not_run`: it ended before the agent started on it (ConversationTurn.notRun).
 		 */
 		state: "completed" | "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
+		/** An interrupted Cloud turn its session's end cut off (ConversationTurn.sessionEnded). */
+		sessionEnded?: ConversationTurn["sessionEnded"];
+		/** An interrupted Cloud turn a person stopped, when known (ConversationTurn.stoppedBy). */
+		stoppedBy?: ConversationTurn["stoppedBy"];
 		durationMs?: number;
 		error?: string;
 		usageLimit?: ConversationUsageLimit;
@@ -8297,18 +8310,20 @@ function openingTurnSettled(snapshot: ConversationSnapshot, controllerStopped: b
  * turn's key and id, so the line stays where it is.
  */
 function mergeQueuedPullRequestFeedback(groups: TimelineGroup[], queued: ReadonlySet<string>): TimelineGroup[] {
+	// The PR every item of the group is feedback for; none when any is not, or
+	// is for another PR (the same number in another repository is another PR).
 	const pullRequestOf = (group: TimelineGroup) => {
 		if (!group.turnId || !queued.has(group.turnId) || group.items.length === 0) return undefined;
-		const numbers = new Set(group.items.map((item) => pullRequestFeedbackNumber(item)));
-		const [number] = numbers;
-		return numbers.size === 1 ? number : undefined;
+		const prs = group.items.map((item) => pullRequestFeedbackOf(item));
+		const [first] = prs;
+		return first && prs.every((pr) => pr && samePullRequest(pr, first)) ? first : undefined;
 	};
 	const merged: TimelineGroup[] = [];
-	let runPullRequest: number | undefined;
+	let runPullRequest: PullRequestRef | undefined;
 	for (const group of groups) {
 		const pullRequest = pullRequestOf(group);
 		const previous = merged.at(-1);
-		if (pullRequest !== undefined && pullRequest === runPullRequest && previous) {
+		if (pullRequest && runPullRequest && samePullRequest(pullRequest, runPullRequest) && previous) {
 			merged[merged.length - 1] = { ...previous, items: [...previous.items, ...group.items] };
 			continue;
 		}
@@ -8426,6 +8441,8 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.accountSwitched = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
 			state: turn.notRun ? "not_run" : turn.state,
+			sessionEnded: turn.state === "interrupted" ? turn.sessionEnded : undefined,
+			stoppedBy: turn.state === "interrupted" ? turn.stoppedBy : undefined,
 			usageLimit: turn.usageLimit,
 			// A turn that never started did no work to time: one refused, or a
 			// queued one a Stop or a switch ended before it was sent.

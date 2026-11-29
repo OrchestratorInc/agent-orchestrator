@@ -14,6 +14,7 @@ import type {
 	PlanStep,
 } from "../chat/types";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
+import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { cloudLifecycleStage } from "./lifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
@@ -241,6 +242,12 @@ export function showsConversation(items: readonly ConversationItem[]): boolean {
  * decision or when their turn ends. The first queued turn is shown as running
  * when nothing else is, because the worker may take a moment to claim it.
  */
+// Pull request feedback steered into the running turn draws as its event.
+function steeredPullRequestEvent(payload: Payload): { pullRequestEvent?: PullRequestAutomation } {
+	const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
+	return pullRequestEvent ? { pullRequestEvent } : {};
+}
+
 export function cloudConversationSnapshot(session: CloudSession, events: readonly CloudClientEvent[], options: CloudSnapshotOptions = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
 	const assistant = new Map<string, ConversationMessage>();
@@ -458,6 +465,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			// A desktop message with quotes reads as it was typed, the quotes beside
 			// it; the agent got them inlined in `text`.
 			const quotes = automation ? undefined : messageQuotes(payload.content);
+			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
 			items.push({
 				kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1, turnId,
 				role: "user", origin: automation ? "automation" : "human",
@@ -468,6 +476,8 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				senderSessionId: automation ? str(payload.senderSessionId) : undefined,
 				senderProjectId: automation ? str(payload.senderProjectId) : undefined,
 				senderDisplayName: automation ? str(payload.senderDisplayName) : undefined,
+				// A pull request event (failing CI, a review, merge conflicts) draws as that event.
+				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
 			});
 			continue;
@@ -481,7 +491,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				detail: {
 					event: "steer", text, clientMessageId: str(payload.clientMessageId),
 					// An orchestrator's message steered into a busy worker names only its label.
-					...(payload.origin === "automation" ? { origin: "automation", senderDisplayName: str(payload.senderLabel) } : { origin: "human" }),
+					...(payload.origin === "automation" ? { origin: "automation", senderDisplayName: str(payload.senderLabel), ...steeredPullRequestEvent(payload) } : { origin: "human" }),
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 				},
