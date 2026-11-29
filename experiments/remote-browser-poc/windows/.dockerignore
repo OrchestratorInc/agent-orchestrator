@@ -3,6 +3,7 @@
 !dist/
 dist/*
 !dist/rbhost.exe
+!dist/rbbridge.exe
 !dist/chrome-win64/
 !dist/chrome-win64/**
 !dist/agent-browser/

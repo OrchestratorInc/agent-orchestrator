@@ -15,7 +15,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 if (-not $IsWindows) { throw 'The Windows launcher requires a Windows host.' }
 if ($env:RB_TOKEN -notmatch '^\S{16,}$') { throw 'Set RB_TOKEN to a secret with at least 16 non-whitespace characters.' }
 
-# Only accept an engine on this machine: the relay connects to its private NAT address.
+# The browser and its profile use the local Windows Docker engine.
 $endpoint = if ($env:DOCKER_HOST -and -not $env:DOCKER_CONTEXT) {
     $env:DOCKER_HOST
 } else {
@@ -31,6 +31,14 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $build = @{ OutputPath = (Join-Path $dist 'rbhost.exe'); GoCommand = $GoCommand }
 if ($SourceArchive) { $build.SourceArchive = $SourceArchive }
 & (Join-Path $PSScriptRoot 'Build-Rbhost.ps1') @build
+# The stdlib-only bridge is independent of the caller's Go module and workspace.
+$previousModuleMode = $env:GO111MODULE
+try {
+    $env:GO111MODULE = 'off'
+    & $GoCommand build -trimpath -o (Join-Path $dist 'rbbridge.exe') (Join-Path $PSScriptRoot 'bridge/main.go')
+} finally {
+    $env:GO111MODULE = $previousModuleMode
+}
 & (Join-Path $PSScriptRoot 'Prepare-Chrome.ps1') -ChromeArchive $ChromeArchive
 Push-Location -LiteralPath $dist
 try {
@@ -44,8 +52,7 @@ if ($image -isnot [string] -or $image -cnotmatch '^sha256:[0-9a-f]{64}$') {
     throw 'Docker did not return the built image ID.'
 }
 
-# Windows NAT cannot bind a published port to one host IP. Leave the container
-# unpublished and relay only Windows loopback. The token is inherited by name.
+# Use NAT for browser egress. The host relay reaches rbhost through docker exec.
 $volume = & (Join-Path $PSScriptRoot 'Initialize-ProfileVolume.ps1') -Name $Name -Image $image
 $runArgs = @('create', '--name', $Name, '--user', 'ContainerUser', '--network', 'nat', '--restart', 'on-failure:3',
     '--label', 'ao.experiment=remote-browser-poc', '--env', 'RB_TOKEN',

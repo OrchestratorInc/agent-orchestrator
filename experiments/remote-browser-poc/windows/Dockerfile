@@ -8,8 +8,8 @@ RUN ["icacls.exe", "C:\\rbpoc\\chrome-win64", "/grant", `
      "*S-1-15-3-1024-2302894289-466761758-1166120688-1039016420-2430351297-4240214049-4028510897-3317428798:(OI)(CI)RX"]
 COPY dist/agent-browser/ C:/rbpoc/agent-browser/
 COPY dist/rbhost.exe C:/rbpoc/rbhost.exe
+COPY dist/rbbridge.exe C:/rbpoc/rbbridge.exe
 COPY Prepare-Profile.ps1 C:/rbpoc/Prepare-Profile.ps1
 USER ContainerUser
 WORKDIR C:/Users/ContainerUser
-EXPOSE 8080
-ENTRYPOINT ["C:\\rbpoc\\rbhost.exe", "-addr", ":8080", "-chrome", "C:\\rbpoc\\chrome-win64\\chrome.exe", "-ab", "C:\\rbpoc\\agent-browser\\agent-browser.exe", "-data", "C:\\Users\\ContainerUser\\AppData\\Local\\rbpoc\\state"]
+ENTRYPOINT ["C:\\rbpoc\\rbhost.exe", "-addr", "127.0.0.1:8080", "-chrome", "C:\\rbpoc\\chrome-win64\\chrome.exe", "-ab", "C:\\rbpoc\\agent-browser\\agent-browser.exe", "-data", "C:\\Users\\ContainerUser\\AppData\\Local\\rbpoc\\state"]
