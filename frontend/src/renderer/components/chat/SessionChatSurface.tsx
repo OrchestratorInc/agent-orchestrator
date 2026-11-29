@@ -1,5 +1,6 @@
 import { inlineStagedAttachments } from "../../lib/attachment-uploads";
 import { apiErrorException } from "../../lib/api-error-exception";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { SessionChatApprovalCard } from "../approvals/ApprovalHost";
 import { useSessionAccountSwitch } from "../SessionAccountSummary";
 import type { OpenFileAnnotation } from "../../../shared/chat-file-reference";
@@ -23,8 +24,10 @@ import { type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
+import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -60,7 +63,7 @@ import type { Theme } from "../../stores/ui-store";
 import { activeTurn, can } from "../../types/conversation";
 import type { ConversationSnapshot, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
-import { STANDALONE_WORKSPACE_ID, sessionIsActive, type WorkspaceSession } from "../../types/workspace";
+import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
@@ -225,6 +228,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const currentTurn = snapshot ? activeTurn(snapshot) : undefined;
 	const commands = useConversationCommands(session.id, hostId, !sessionIsActive(session), Boolean(currentTurn), currentTurn?.id);
 	const importBlock = useImportedAgentBlock(session, hostId ?? session.hostId).block;
+	// An orchestrator's empty chat asks for the project's first task, unless the
+	// project list (read from the shell's cache, never fetched here) shows it
+	// already has workers: a replaced orchestrator on a busy project gets the
+	// usual heading. Until the list is known it stays on "first task", so a
+	// project just added never switches heading as the list arrives.
+	const { data: cachedProjects } = useQuery<WorkspaceSummary[]>({ queryKey: workspaceQueryKeyForHost(hostId), enabled: false });
+	const orchestratorProject = session.kind === "orchestrator" ? cachedProjects?.find((project) => project.id === session.workspaceId) : undefined;
+	const orchestratorHeading = session.kind === "orchestrator" && !(orchestratorProject && workerSessions(orchestratorProject.sessions).length > 0)
+		? t("chat.welcome.orchestratorFirstHeading")
+		: undefined;
 	// Set only when this task was started from the new chat page.
 	const queryClient = useQueryClient();
 	// Whether the project has a setup script, so a start lists that step only when it
@@ -400,7 +413,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// An archived chat has no agent until a message restores it; meanwhile its bar
 	// shows the saved settings too, as a sleeping one does.
 	const archivedAgent = !sessionIsActive(session) && snapshot?.harness === session.provider && snapshot.controller?.state === "stopped";
-	const savedSettingsOnly = waking || archivedAgent;
+	// An account move restarts the agent under the other login; its bar keeps the saved settings meanwhile.
+	const savedSettingsOnly = waking || archivedAgent || Boolean(accountMoving);
 	const controllerCatalogsEnabled = !hostUnreachable && targetChatControllerReady && !controllerTransitioning && !newWorkDisabled;
 	const configOptions = useConversationConfigOptions(
 		session.id,
@@ -618,6 +632,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
+	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
+	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
+		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
+		: commands.send(input);
 	// A held search match is applied to the conversation the daemon holds. An
 	// orchestrator with nothing cached, and a switch from the terminal, first
 	// render a placeholder under another conversation id. Find opened on that
@@ -762,6 +780,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
 				onSessionLinkOpen={openSessionLink}
 				sessionTitle={session.title}
+				welcomeHeading={orchestratorHeading}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
@@ -806,6 +825,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// Only claim /btw where side chats can open. Elsewhere the
 					// text goes to the agent as typed (it may be the harness's own skill),
 					// so a failed side launch can never strand the main draft.
+					if (startupHold && sideEnabled && /^\/btw(?:\s+|$)/i.test(text)) {
+						throw new AoError("CHAT_SIDE_NOT_READY", "Side chats aren't ready yet. Try /btw again in a moment.");
+					}
 					const btw = sideCreationEnabled ? /^\/btw(?:\s+|$)/i.exec(text) : null;
      if (btw && fileReferences?.length) {
       throw Object.assign(new Error("File annotations cannot be sent to side chats yet. Send in the main chat or remove the file annotations."), { code: "CHAT_FILE_REFERENCES_SIDE_UNSUPPORTED" });
@@ -841,7 +863,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
-					if (!pendingSwitch) return commands.send(message);
+					if (!pendingSwitch) return sendWhenReady(message);
 					// The bar shows the mode the agent will start in only once its modes are known
 					// (Pi runs only with permissions bypassed); nothing goes before then.
 					if (!pendingPermissionModes) {
@@ -871,7 +893,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// The daemon switches and sends in one request, attachments included, so no other
 					// switch can take the message; it shows at once.
 					try {
-						const sent = await commands.send({ ...message, providerSwitch: switchRequest, switchDisplay });
+						const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
 						switched();
 						return sent;
 					} catch (error) {
@@ -909,7 +931,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					if (continueIntent.current?.turnId !== turnId) {
 						continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: renderSnapshot.latestSequence };
 					}
-					return commands.send({
+					return sendWhenReady({
 						text: CONTINUE_STOPPED_TURN_PROMPT,
 						continuation: true,
 						clientMessageId: continueIntent.current.clientMessageId,
@@ -975,12 +997,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// harness that cannot steer. The refusal check stays as a backstop: it
 				// covers the window before the controller reports, and it is the last word
 				// afterwards, since the capability is a property of the driver.
-				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported ? commands.steer : undefined}
+				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold ? commands.steer : undefined}
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}
 				onPromoteQueuedTurn={
-					can(renderSnapshot, "steer") && !commands.steerUnsupported
+					can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold
 						? commands.promoteQueuedTurn
 						: undefined
 				}
@@ -996,6 +1018,73 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		</>
 	);
 });
+
+const HOST_REFUSALS = new Set(["BAD_PASSWORD", "HOST_API_INCOMPATIBLE", "DEVICE_REVOKED", "DEVICE_CREDENTIAL_REQUIRED"]);
+
+function whenSessionRecovered(queryClient: QueryClient, held: WorkspaceSession, hostId?: string): Promise<void> {
+	const workspacesKey = workspaceQueryKeyForHost(hostId);
+	const directKey = ["session", held.id];
+	const resumeKey = ["resume-agent", hostId ?? "local", held.id];
+	let resumeSettled = false;
+	const listed = () => queryClient.getQueryData<WorkspaceSummary[]>(workspacesKey)
+		?.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === held.id);
+	const cached = () => listed() ?? (hostId ? undefined : queryClient.getQueryData<WorkspaceSession>(directKey));
+	const gone = () => {
+		if (listed()) return false;
+		const direct = hostId ? undefined : queryClient.getQueryState(directKey);
+		if (apiErrorCode(direct?.error) === "SESSION_NOT_FOUND") return true;
+		return queryClient.getQueryState(workspacesKey)?.status === "success" && direct?.data === undefined;
+	};
+	const refusal = () => {
+		const hostError = hostId ? queryClient.getQueryState(workspacesKey)?.error : undefined;
+		if (HOST_REFUSALS.has(apiErrorCode(hostError) ?? "")) {
+			return new AoError("CHAT_CONTROLLER_NOT_READY", apiErrorMessage(hostError, "The host no longer accepts this computer, so the message was not sent."));
+		}
+		const session = cached();
+		return gone() || (session && session.createdAt !== held.createdAt)
+			? new AoError("SESSION_NOT_FOUND", "This chat no longer exists, so the message was not sent.")
+			: undefined;
+	};
+	const recovered = () => {
+		const session = cached();
+		return Boolean(session) && session?.statusReadiness !== "checking" && queryClient.isMutating({ mutationKey: resumeKey }) === 0 &&
+			(resumeSettled || !canResumeAgent(session));
+	};
+	return new Promise((resolve, reject) => {
+		const refusedAtOnce = refusal();
+		if (refusedAtOnce) return reject(refusedAtOnce);
+		if (recovered()) return resolve();
+		const poll = setInterval(() => {
+			if (hostId) void queryClient.refetchQueries({ queryKey: workspacesKey, exact: true }, { cancelRefetch: false });
+			else if (!listed()) void queryClient.refetchQueries({ queryKey: directKey, exact: true }, { cancelRefetch: false });
+		}, 1_000);
+		const stop = () => {
+			clearInterval(poll);
+			stopQueries();
+			stopMutations();
+		};
+		const settle = () => {
+			const refused = refusal();
+			if (refused) {
+				stop();
+				return reject(refused);
+			}
+			const session = cached();
+			if (session && session.statusReadiness !== "checking") clearInterval(poll);
+			if (!recovered()) return;
+			stop();
+			resolve();
+		};
+		const stopQueries = queryClient.getQueryCache().subscribe((event) => {
+			if (event.query.queryHash === hashKey(workspacesKey) || event.query.queryHash === hashKey(directKey)) settle();
+		});
+		const stopMutations = queryClient.getMutationCache().subscribe((event) => {
+			if (!event.mutation || hashKey(event.mutation.options.mutationKey ?? []) !== hashKey(resumeKey)) return;
+			if (event.mutation.state.status === "success" || event.mutation.state.status === "error") resumeSettled = true;
+			settle();
+		});
+	});
+}
 
 function unavailableConversationSnapshot(session: WorkspaceSession): ConversationSnapshot {
 	return {
