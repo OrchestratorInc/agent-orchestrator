@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -338,7 +339,9 @@ func TestServiceSystemdUninstallKeepsUnitWhenStopFails(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &st); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = executeCLI(t, serviceTestDeps(&calls, map[string]bool{"systemctl --user disable": true}), "service", "uninstall")
+	deps := serviceTestDeps(&calls, map[string]bool{"systemctl --user disable": true})
+	deps.CommandOutput = answerFragmentPath(deps.CommandOutput, st.File)
+	_, _, err = executeCLI(t, deps, "service", "uninstall")
 	if err == nil || !strings.Contains(err.Error(), "stop the service") {
 		t.Fatalf("err = %v, want a stop failure", err)
 	}
@@ -669,7 +672,7 @@ func writeSelfHostedServiceWord(t *testing.T, agents, dataDirWord string) string
 		t.Fatal(err)
 	}
 	plist := filepath.Join(agents, "dev.aoagents.self-hosted.plist")
-	if err := os.WriteFile(plist, []byte("<plist><dict><key>ProgramArguments</key><array><string>"+runner+"</string></array></dict></plist>"), 0o600); err != nil {
+	if err := os.WriteFile(plist, []byte("<plist><dict><key>ProgramArguments</key><array><string>"+xmlEscape(runner)+"</string></array></dict></plist>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return plist
@@ -1696,5 +1699,113 @@ func TestServiceSystemdStopsWhenUnitQueryFails(t *testing.T) {
 	}
 	if _, err := os.Stat(spec.File); !os.IsNotExist(err) {
 		t.Fatalf("install wrote %s although it could not check the name", spec.File)
+	}
+}
+
+// answerFragmentPath makes a fake systemd user manager resolve every unit
+// name to frag.
+func answerFragmentPath(inner func(context.Context, string, ...string) ([]byte, error), frag string) func(context.Context, string, ...string) ([]byte, error) {
+	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "systemctl" && len(args) > 1 && args[1] == "show" && slices.Contains(args, "FragmentPath") {
+			return []byte(frag + "\n"), nil
+		}
+		return inner(ctx, name, args...)
+	}
+}
+
+func systemctlVerbs(calls []serviceCall) []string {
+	var verbs []string
+	for _, c := range calls {
+		if c.name == "systemctl" && len(c.args) > 1 {
+			verbs = append(verbs, c.args[1])
+		}
+	}
+	return verbs
+}
+
+// Our own unit file existing does not prove the user manager loads it: it
+// may read another XDG_CONFIG_HOME. Reinstall and uninstall then leave the
+// unit the manager resolves alone, since both change it by name.
+func TestServiceSystemdOwnFileButManagerResolvesElsewhere(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	out, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	const elsewhere = "/etc/systemd/user/other.service"
+	for _, cmd := range []string{"install", "uninstall"} {
+		calls = nil
+		deps := serviceTestDeps(&calls, nil)
+		deps.CommandOutput = answerFragmentPath(deps.CommandOutput, elsewhere)
+		args := []string{"service", cmd}
+		if cmd == "install" {
+			args = append(args, "--no-wait")
+		}
+		_, _, err := executeCLI(t, deps, args...)
+		if err == nil || !strings.Contains(err.Error(), "already exists at "+elsewhere) {
+			t.Fatalf("%s: err = %v, want a refusal naming the other unit", cmd, err)
+		}
+		for _, verb := range systemctlVerbs(calls) {
+			if verb != "show" {
+				t.Fatalf("%s ran systemctl %s on a unit that is not ours (calls %v)", cmd, verb, systemctlVerbs(calls))
+			}
+		}
+		if _, err := os.Stat(st.File); err != nil {
+			t.Fatalf("%s removed our unit file although nothing was stopped: %v", cmd, err)
+		}
+	}
+}
+
+// When the user manager knows no unit of that name, uninstall still removes
+// our file, without stopping anything by that name.
+func TestServiceSystemdUninstallWithNoUnitLoadedRemovesTheFile(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	out, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st serviceStatus
+	if err := json.Unmarshal([]byte(out), &st); err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+	deps := serviceTestDeps(&calls, nil)
+	deps.CommandOutput = answerFragmentPath(deps.CommandOutput, "")
+	if _, _, err := executeCLI(t, deps, "service", "uninstall"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(st.File); !os.IsNotExist(err) {
+		t.Fatalf("unit file kept: %v", err)
+	}
+	if verbs := strings.Join(systemctlVerbs(calls), " "); strings.Contains(verbs, "disable") {
+		t.Fatalf("systemctl %s: nothing should be disabled", verbs)
+	}
+
+	// The manager query failing keeps the file, so a retry can still stop it.
+	if _, _, err := executeCLI(t, serviceTestDeps(&calls, nil), "service", "install", "--no-wait"); err != nil {
+		t.Fatal(err)
+	}
+	deps = serviceTestDeps(&calls, map[string]bool{"systemctl --user show": true})
+	if _, _, err := executeCLI(t, deps, "service", "uninstall"); err == nil || !strings.Contains(err.Error(), "check which unit") {
+		t.Fatalf("err = %v, want the failed manager query reported", err)
+	}
+	if _, err := os.Stat(st.File); err != nil {
+		t.Fatalf("unit file removed although the manager could not be asked: %v", err)
 	}
 }
