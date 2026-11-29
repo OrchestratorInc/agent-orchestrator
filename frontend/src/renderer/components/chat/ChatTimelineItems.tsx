@@ -2245,7 +2245,7 @@ function GenericActivityRow({
 				) : (
 					// A provider that titles a command with the command line itself (agy and
 					// other ACP agents) puts the whole line here, so the label truncates and
-					// the line stays one hover away.
+					// the line stays one hover away. A step label shown whole gets no tooltip.
 					<strong
 						className={cn(
 							"min-w-0 truncate",
@@ -2259,7 +2259,11 @@ function GenericActivityRow({
 										? "font-normal text-muted-foreground"
 										: "text-foreground"),
 						)}
-						title={noticeLabel ?? label}
+						title={compactSummary ? undefined : noticeLabel ?? label}
+						onPointerEnter={compactSummary ? (event) => {
+							const node = event.currentTarget;
+							node.title = node.scrollWidth > node.clientWidth ? label : "";
+						} : undefined}
 					>
 						<ActivityTitle text={noticeLabel ?? label} />
 					</strong>

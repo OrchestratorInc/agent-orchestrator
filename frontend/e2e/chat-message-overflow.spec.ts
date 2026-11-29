@@ -222,5 +222,6 @@ test("a command row titled with a long command line truncates inside the chat co
 	expect(layout.labelRight).toBeLessThanOrEqual(layout.rowRight);
 	expect(layout.rowRight).toBeLessThanOrEqual(layout.viewportRight);
 	// The full command stays one hover away.
+	await label.hover();
 	await expect(label).toHaveAttribute("title", command);
 });
