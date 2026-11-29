@@ -7739,6 +7739,22 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 	box-shadow: none;
 }
 
+/* Top-bar tabs: no separators, so tabs sit one gap apart; inactive tabs keep
+ * full-strength text, and the selected one keeps its fill and adds a faint
+ * edge. */
+html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame] {
+	--floating-tab-separator: transparent;
+	margin-inline-end: var(--floating-tab-gap);
+}
+
+html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]:not([data-active]) {
+	color: var(--color-foreground);
+}
+
+html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
+	border-color: color-mix(in oklch, var(--color-foreground) 3%, transparent);
+}
+
 /* The selected tab is where you already are, so hovering it changes nothing. */
 html[data-new-desktop-ui] .session-inspector__tab-button[aria-selected="true"]:hover,
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]:hover::before {
