@@ -113,6 +113,9 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onKeyboardShortcutsHelp: unsubscribe,
 					onQuitConfirmRequest: unsubscribe,
 					resolveQuitConfirm: () => undefined,
+					onExitFeedbackRequest: () => () => undefined,
+					onExitFeedbackSecondClose: () => () => undefined,
+					reportExitFeedback: () => undefined,
 					onNewShellTerminalShortcut: unsubscribe,
 					onCloseShellTerminalShortcut: unsubscribe,
 					setCloseShellTerminalShortcutEnabled: () => undefined,
@@ -123,6 +126,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onPreviousTabShortcut: unsubscribe,
 					onNextTabShortcut: unsubscribe,
 					onShortcut: unsubscribe,
+					onShortcutPressed: unsubscribe,
 					reportSessionsShown: () => undefined,
 					setMenuAvailability: () => undefined,
 					onMenuAction: unsubscribe,
@@ -142,6 +146,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setEngaged: () => undefined,
 					onShortcut: () => () => undefined,
 				},
+				artifactEscape: {
+					setArmed: () => undefined,
+					onEscape: () => () => undefined,
+				},
 				window: {
 					getZoomFactor: async () => 1,
 					onZoomFactor: () => () => undefined,
@@ -156,6 +164,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					persistTerminal: async () => undefined,
 					setWindowBackground: async () => undefined,
 					setWindowTranslucent: async () => undefined,
+					setInterfaceV2: async () => undefined,
 				},
 				menu: { action: async () => undefined, notifyShellFocus: () => undefined },
 				clipboard: {
@@ -271,11 +280,14 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 					onAnalyticsOptOut: () => () => undefined,
 					setCloudUser: async () => false,
+					setPlan: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
 					takeLaunchStart: async () => null,
 					takeResourceSummary: async () => null,
+					launchSteps: async () => null,
 					claimFirstOpen: async () => "ineligible" as const,
+					sendExitFeedbackEvent: () => undefined,
 					getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 					setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 					onPolicy: () => () => false,
@@ -339,6 +351,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					muteTab: async ({ viewId }: { viewId: string; tabId: string; muted: boolean }) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					openTab: async ({ viewId }: { viewId: string; url?: string }) => ({
 						viewId,
 						activeTabId: "t1",
@@ -380,7 +397,18 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onDevToolsState: unsubscribe,
 					onProfileState: unsubscribe,
 					onProfileManage: unsubscribe,
+					onProfileSwitchConfirm: unsubscribe,
+					onProfileSwitchFailed: unsubscribe,
 					onPageFocus: unsubscribe,
+				},
+				vault: {
+					list: async () => ({ available: false, items: [] }),
+					save: async () => {
+						throw new Error("Saved passwords need the desktop app");
+					},
+					delete: async () => undefined,
+					audit: async () => [],
+					reset: async () => undefined,
 				},
 				browserProfiles: {
 					list: async () => ({ profiles: [], defaultProfileId: null }),
@@ -487,6 +515,14 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
+					loopbackReach: async () => false,
+					hostUpdate: async () => null,
+					checkHostUpdate: async (url: string) => {
+						throw new Error(`No fake remote for ${url}`);
+					},
+					startHostUpdate: async (url: string) => {
+						throw new Error(`No fake remote for ${url}`);
+					},
 				},
 				cloud: {
 					getSession: async () => null,
@@ -1136,6 +1172,9 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onKeyboardShortcutsHelp: unsubscribe,
 					onQuitConfirmRequest: unsubscribe,
 					resolveQuitConfirm: () => undefined,
+					onExitFeedbackRequest: () => () => undefined,
+					onExitFeedbackSecondClose: () => () => undefined,
+					reportExitFeedback: () => undefined,
 					onNewShellTerminalShortcut: unsubscribe,
 					onCloseShellTerminalShortcut: unsubscribe,
 					setCloseShellTerminalShortcutEnabled: () => undefined,
@@ -1146,6 +1185,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onPreviousTabShortcut: unsubscribe,
 					onNextTabShortcut: unsubscribe,
 					onShortcut: unsubscribe,
+					onShortcutPressed: unsubscribe,
 					reportSessionsShown: () => undefined,
 					setMenuAvailability: () => undefined,
 					onMenuAction: unsubscribe,
@@ -1165,6 +1205,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setEngaged: () => undefined,
 					onShortcut: () => () => undefined,
 				},
+				artifactEscape: {
+					setArmed: () => undefined,
+					onEscape: () => () => undefined,
+				},
 				window: {
 					getZoomFactor: async () => 1,
 					onZoomFactor: () => () => undefined,
@@ -1179,6 +1223,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					persistTerminal: async () => undefined,
 					setWindowBackground: async () => undefined,
 					setWindowTranslucent: async () => undefined,
+					setInterfaceV2: async () => undefined,
 				},
 				menu: { action: async () => undefined, notifyShellFocus: () => undefined },
 				clipboard: { writeText: async () => undefined, readText: async () => "", writeImage: async () => undefined },
@@ -1290,11 +1335,14 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 					onAnalyticsOptOut: () => () => undefined,
 					setCloudUser: async () => false,
+					setPlan: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
 					takeLaunchStart: async () => null,
 					takeResourceSummary: async () => null,
+					launchSteps: async () => null,
 					claimFirstOpen: async () => "ineligible" as const,
+					sendExitFeedbackEvent: () => undefined,
 					getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 					setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "e2e", updatedAt: new Date(0).toISOString(), acknowledged: false, consentRenewalRequired: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 					onPolicy: () => () => false,
@@ -1359,6 +1407,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					muteTab: async ({ viewId }: { viewId: string; tabId: string; muted: boolean }) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					openTab: async ({ viewId }: { viewId: string; url?: string }) => ({
 						viewId,
 						activeTabId: "t1",
@@ -1400,7 +1453,18 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onDevToolsState: unsubscribe,
 					onProfileState: unsubscribe,
 					onProfileManage: unsubscribe,
+					onProfileSwitchConfirm: unsubscribe,
+					onProfileSwitchFailed: unsubscribe,
 					onPageFocus: unsubscribe,
+				},
+				vault: {
+					list: async () => ({ available: false, items: [] }),
+					save: async () => {
+						throw new Error("Saved passwords need the desktop app");
+					},
+					delete: async () => undefined,
+					audit: async () => [],
+					reset: async () => undefined,
 				},
 				browserProfiles: {
 					list: async () => ({ profiles: [], defaultProfileId: null }),
@@ -1494,6 +1558,14 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
+					loopbackReach: async () => false,
+					hostUpdate: async () => null,
+					checkHostUpdate: async (url: string) => {
+						throw new Error(`No fake remote for ${url}`);
+					},
+					startHostUpdate: async (url: string) => {
+						throw new Error(`No fake remote for ${url}`);
+					},
 				},
 				cloud: {
 					getSession: async () => null,

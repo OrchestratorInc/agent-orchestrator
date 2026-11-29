@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_DAEMON_SENTRY_DSN, daemonSentryDsn, isPublishedSentryBuild, safeSentryExceptionType } from "./sentry-config";
+import { DEFAULT_DAEMON_SENTRY_DSN, daemonSentryDsn, isPublishedSentryBuild, safeSentryExceptionType, sentryEnvironment } from "./sentry-config";
 
-import { scrubSentryMessage, sentryExceptionValue } from "../../../packages/shared/telemetry/sentry-message";
+import { sentryExceptionValue } from "../../../packages/shared/telemetry/sentry-message";
 
 beforeEach(() => { vi.stubEnv("AO_PUBLISHED_BUILD", "1"); });
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -42,26 +42,44 @@ describe("published Sentry builds", () => {
 		vi.stubEnv("AO_PUBLISHED_BUILD", "");
 		expect(isPublishedSentryBuild("0.13.0", false)).toBe(false);
 	});
+
+	it("accepts release candidates alongside stable and nightly versions", () => {
+		for (const version of ["0.15.8", "0.15.8-nightly.202611281200", "0.15.8-rc.1", "0.15.8-rc.12"]) {
+			expect(isPublishedSentryBuild(version, false)).toBe(true);
+		}
+		expect(daemonSentryDsn(undefined, "0.15.8-rc.1", false)).toBe(DEFAULT_DAEMON_SENTRY_DSN);
+	});
+
+	it("rejects malformed release candidates and other suffixes", () => {
+		for (const version of ["0.15.8-rc", "0.15.8-rc.x", "0.15.8-rc.1.202611281200", "0.15.8-pr123.1", "0.15.8+fork.1"]) {
+			expect(isPublishedSentryBuild(version, false)).toBe(false);
+		}
+	});
+
+	it("gives a release candidate no DSN without the release marker or in dev", () => {
+		expect(isPublishedSentryBuild("0.15.8-rc.1", true)).toBe(false);
+		expect(daemonSentryDsn(undefined, "0.15.8-rc.1", true)).toBe("");
+		vi.stubEnv("AO_PUBLISHED_BUILD", "");
+		expect(isPublishedSentryBuild("0.15.8-rc.1", false)).toBe(false);
+		expect(daemonSentryDsn(undefined, "0.15.8-rc.1", false)).toBe("");
+	});
+});
+
+describe("Sentry environment", () => {
+	it("reports a release candidate as stable", () => {
+		expect(sentryEnvironment("0.15.8")).toBe("stable");
+		expect(sentryEnvironment("0.15.8-rc.1")).toBe("stable");
+		expect(sentryEnvironment("0.15.8-rc.12")).toBe("stable");
+		expect(sentryEnvironment("0.15.8-nightly.202611281200")).toBe("nightly");
+		expect(sentryEnvironment("0.15.8-pr123.1")).toBe("development");
+		expect(sentryEnvironment("")).toBe("unknown");
+	});
 });
 
 describe("Sentry exception fields", () => {
 	it("keeps registered names and rejects arbitrary custom names", () => {
 		expect(safeSentryExceptionType("WorkspaceRequestError")).toBe("WorkspaceRequestError");
 		expect(safeSentryExceptionType("PrivateProjectError")).toBe("Error");
-	});
-
-	it("rebuilds known error formats without copying paths, tokens or file contents", () => {
-		expect(scrubSentryMessage("ENOENT: no such file or directory, open '/var/private/token'")).toBe("ENOENT: no such file or directory, open [redacted]");
-		expect(scrubSentryMessage("Unexpected token 's', secret source file contents")).toBe("Unexpected token");
-		expect(scrubSentryMessage("Cannot read properties of undefined (reading 'private@example.test')")).toBe("Cannot read properties of undefined (reading '[redacted]')");
-		expect(scrubSentryMessage("Please summarize the following private prompt")).toBe("");
-		expect(scrubSentryMessage("token=private")).toBe("");
-	});
-
-	it("keeps chunk failures through repeated scrubbing", () => {
-		const message = scrubSentryMessage("Loading chunk 123 failed: http://localhost:8080/private");
-		expect(message).toBe("Loading chunk failed");
-		expect(scrubSentryMessage(message)).toBe(message);
 	});
 
 	it("caps the complete exception value including its location", () => {

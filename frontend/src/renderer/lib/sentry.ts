@@ -2,8 +2,8 @@
 // the latest main-owned generation before forwarding to Electron main.
 import { classifyError, type ClassifyInput, type Triage } from "../../shared/observability";
 import { SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName } from "../../shared/sentry-config";
-import { scrubSentryMessage } from "../../../../packages/shared/telemetry/sentry-message";
-import { onboardingFailureCode, ONBOARDING_SENTRY_REASONS, type OnboardingAction, type OnboardingFailureReason } from "../../shared/onboarding-failures";
+import { isExpectedSentryError, sentryErrorCode } from "../../../../packages/shared/telemetry/ao-error";
+import { onboardingFailureCode, ONBOARDING_SENTRY_REASONS, type OnboardingAction, type OnboardingFailureCause, type OnboardingFailureReason } from "../../shared/onboarding-failures";
 import { aoBridge } from "./bridge";
 import { onboardingSentryFlow } from "./onboarding-flow";
 import type { RendererTelemetryCaptureInput } from "../../shared/telemetry-policy";
@@ -82,35 +82,38 @@ function safeRendererFrames(error: unknown, event?: ErrorEvent): RendererFrame[]
 }
 
 export function captureExceptionToSentry(error: unknown, meta: CaptureMeta = {}, event?: ErrorEvent): void {
+	if (isExpectedSentryError(error)) return;
 	const triage = classifyError(meta);
+	const errorCode = sentryErrorCode(error);
 	const isError = error instanceof Error || error instanceof DOMException;
 	const message = isError ? error.message : event?.message ?? error;
 	const type = isError ? error.name : typeof message === "string" ? /^(?:Uncaught(?: \(in promise\))? )?(\w+): /.exec(message)?.[1] : undefined;
 	forwardCapture({
 		kind: triage.report ? "exception" : "breadcrumb",
-		message: scrubSentryMessage(message) || "Renderer error",
+		message: triage.report && typeof message === "string" && message.length <= 4096 ? message : "",
 		level: triage.level,
-		tags: tagsFor(meta, triage),
+		tags: { ...tagsFor(meta, triage), ...(errorCode ? { error_code: errorCode } : {}) },
 		...(triage.report ? { exception: { type: safeSentryExceptionType(type), frames: safeRendererFrames(error, event) } } : {}),
 	});
 }
-export function captureApiErrorToSentry(operation: string, category: string, status?: number, code?: string, requestId?: string): void {
+export function captureApiErrorToSentry(operation: string, category: string, status?: number, code?: string, requestId?: string, message?: string): void {
 	const meta: CaptureMeta = { operation, category, httpStatus: status, code, requestId, domain: domainOf(operation) };
 	const triage = classifyError(meta);
-	forwardCapture({ kind: triage.report ? "message" : "breadcrumb", message: `${operation} ${category}`, level: triage.level, tags: tagsFor(meta, triage) });
+	forwardCapture({ kind: triage.report ? "message" : "breadcrumb", message: typeof message === "string" && message.length <= 4096 ? message : "", level: triage.level, tags: tagsFor(meta, triage) });
 }
 
 /**
  * An onboarding install or sign-in that broke, as its own Sentry issue titled
- * and grouped by action and reason, tagged with what it was for (`target`,
- * which main checks against its list). Setup states (a login not finished, no
- * installer for this platform) are not sent. Electron main's consent gate and
- * daily caps decide whether it leaves the machine.
+ * and grouped by action and reason, tagged with what it was for (`target`) and,
+ * for a failed install, the daemon's closed-list cause (`cause`); main checks
+ * both against its lists. Setup states (a login not finished, no installer for
+ * this platform) are not sent. Electron main's consent gate and daily caps
+ * decide whether it leaves the machine.
  */
-export function captureOnboardingFailureToSentry(action: OnboardingAction, reason: OnboardingFailureReason, target?: string): void {
+export function captureOnboardingFailureToSentry(action: OnboardingAction, reason: OnboardingFailureReason, target?: string, cause?: OnboardingFailureCause): void {
 	if (!ONBOARDING_SENTRY_REASONS.has(reason)) return;
 	const meta: CaptureMeta = { category: "onboarding", code: onboardingFailureCode(action, reason) };
 	const triage = classifyError(meta);
-	const tags = { ...tagsFor(meta, triage), flow: "onboarding", ...(target ? { target } : {}) };
+	const tags = { ...tagsFor(meta, triage), flow: "onboarding", ...(target ? { target } : {}), ...(reason === "install_failed" && cause ? { cause } : {}) };
 	forwardCapture({ kind: "message", message: "Onboarding action failed", level: triage.level, tags });
 }
