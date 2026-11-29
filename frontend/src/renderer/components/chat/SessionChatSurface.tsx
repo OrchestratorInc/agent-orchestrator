@@ -926,12 +926,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						const state = sent?.providerSwitchState;
 						const readback = sent?.providerSwitchReadback;
 						// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
-						if (sent?.duplicate) {
+						const duplicate = Boolean(sent?.duplicate);
+						if (duplicate) {
 							if (state) restoreDuplicateUltracode(uiSessionId, pendingSwitch, state);
 							else void readback?.then((fresh) => restoreDuplicateUltracode(uiSessionId, pendingSwitch, fresh));
-							return sent;
+							// Without an acknowledgement nothing says the picked agent still runs.
+							if (!state) return sent;
+						} else {
+							ultracode.onChange(Boolean(pendingSwitch.ultracode));
 						}
-						ultracode.onChange(Boolean(pendingSwitch.ultracode));
+						// A duplicate whose acknowledgement still names the picked agent keeps it on
+						// screen until the chat shows it; one naming a later agent does not.
 						if (snapshot?.harness && (!state || state.harness === targetHarness)) {
 							const sentChoice = {
 								sessionId: uiSessionId, conversationId: state?.conversationId ?? snapshot.conversationId,

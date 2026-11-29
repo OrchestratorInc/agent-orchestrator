@@ -955,9 +955,17 @@ async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: s
 			// An already-running query could have started before the daemon accepted the switch.
 			void workspace.catch(() => {});
 			await queryClient.cancelQueries({ queryKey: key, exact: true });
+			const before = cachedLivePage(queryClient, key);
 			const page = toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId), AbortSignal.timeout(SEND_ANSWER_TIMEOUT_MS)));
-			applyLiveConversationPage(queryClient, key, page);
-			return { harness: page.harness, conversationId: page.conversationId, activeBranchId: page.activeBranchId, latestSequence: page.latestSequence };
+			// A branch switch, edit or rollback during the read already put its newer
+			// branch in the cache; this page shows the one it left.
+			const during = cachedLivePage(queryClient, key);
+			if (during?.conversationId === before?.conversationId && during?.activeBranchId === before?.activeBranchId) {
+				applyLiveConversationPage(queryClient, key, page);
+			}
+			// The answer describes the page the chat keeps, which can be newer than this read.
+			const kept = cachedLivePage(queryClient, key) ?? page;
+			return { harness: kept.harness, conversationId: kept.conversationId, activeBranchId: kept.activeBranchId, latestSequence: kept.latestSequence };
 		}
 		await workspace;
 		await queryClient.invalidateQueries({ queryKey: key });

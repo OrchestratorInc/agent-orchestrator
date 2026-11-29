@@ -633,6 +633,49 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(true);
 	});
 
+	it("keeps the picked agent visible when a duplicate retry confirms it still runs", async () => {
+		const orchestrator = { ...session, kind: "orchestrator", provider: "claude-code" } satisfies WorkspaceSession;
+		const claude = { ...snapshotFor(orchestrator.id), harness: "claude-code", settings: { model: "claude-opus-5-5" }, latestSequence: 1 };
+		conversationState.snapshot = claude;
+		configState.options = [{
+			id: "model", name: "Model", category: "model", type: "select", currentValue: "claude-opus-5-5",
+			choices: [{ value: "claude-opus-5-5", name: "Opus 5.5" }],
+		}];
+		configState.loaded = true;
+		const duplicate = {
+			duplicate: true,
+			providerSwitchState: { harness: "codex", conversationId: claude.conversationId, activeBranchId: "codex-branch", latestSequence: 4 },
+		};
+		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(duplicate).mockResolvedValue({});
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={orchestrator} /></Wrapper>);
+		const modelPicker = () => screen.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2-Sol", effort: "high" });
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
+		});
+		await act(async () => {
+			await expect(sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message")).resolves.toEqual(duplicate);
+		});
+		// The chat still shows the cached Claude snapshot while Codex runs the delivered message.
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+		expect(modelPicker()).toHaveTextContent("High");
+		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
+
+		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
+		expect(conversationCommandState.send).toHaveBeenCalledTimes(3);
+		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
+		expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+
+		// Once the chat shows Codex, the retained pick is released.
+		conversationState.snapshot = { ...claude, harness: "codex", activeBranchId: "codex-branch", latestSequence: 4, settings: { model: "gpt-6.2-sol" } };
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: "codex" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+	});
+
 	it.each([
 		{ earlierHarness: "claude-code", receipt: true },
 		{ earlierHarness: "codex", receipt: true },
@@ -695,9 +738,12 @@ describe("SessionChatSurface pending switch effort", () => {
 			await expect(sideMocks.workspaceSend?.("Start.", undefined, "switch-message")).rejects.toThrow("Failed to fetch");
 		});
 		await act(async () => { await sideMocks.workspaceSend?.("Start.", undefined, "switch-message"); });
-		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+		// A receipt naming Claude Code keeps it on screen until the chat shows it.
+		if (receipt) expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "claude-code" });
+		else expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 		conversationState.snapshot = { ...codex, harness: "claude-code", latestSequence: 4 };
 		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 		if (!receipt) await act(async () => { readback.resolve(state); });
 		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
 		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ultracode:\nFollow up." }));
