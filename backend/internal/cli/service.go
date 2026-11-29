@@ -478,16 +478,19 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 			return serviceStatus{}, fmt.Errorf("a launchd job named %s is already loaded, but not from %s; leaving it alone. If it is a leftover of ours, remove it with: launchctl bootout %s/%s", spec.Name, spec.File, launchdDomain(), spec.Name)
 		}
 	}
-	if !exists && spec.Manager == serviceManagerSystemd {
+	if spec.Manager == serviceManagerSystemd {
 		// systemd may already resolve this name to a unit elsewhere (such as
 		// /etc/systemd/user); writing ours would take it over on restart.
-		out, err := c.deps.CommandOutput(ctx, "systemctl", "--user", "show", "-p", "FragmentPath", "--value", spec.Name+".service")
+		// Our own file existing proves nothing either: the user manager may
+		// not read the XDG_CONFIG_HOME this shell has, so a reinstall would
+		// restart a unit that is not ours.
+		frag, err := c.systemdUnitFragment(ctx, spec)
 		if err != nil {
 			// Unknown is not "free": a local unit would take over the name.
-			return serviceStatus{}, fmt.Errorf("check for an existing %s.service: systemctl --user show: %w: %s (is a systemd user session running?)", spec.Name, err, strings.TrimSpace(string(out)))
+			return serviceStatus{}, fmt.Errorf("check for an existing %s.service: %w", spec.Name, err)
 		}
-		if frag := strings.TrimSpace(string(out)); frag != "" && canonicalPath(frag) != canonicalPath(spec.File) {
-			return serviceStatus{}, fmt.Errorf("a systemd user unit named %s.service already exists at %s; leaving it alone", spec.Name, frag)
+		if frag != "" && canonicalPath(frag) != canonicalPath(spec.File) {
+			return serviceStatus{}, fmt.Errorf("a systemd user unit named %s.service already exists at %s (the user manager does not load %s); leaving it alone", spec.Name, frag, spec.File)
 		}
 	}
 	before, err := c.inspectDaemon(ctx)
@@ -610,6 +613,13 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 	if _, err := c.waitServeReady(ctx, cfg, 0, nil, opts.timeout, false, nil); err != nil {
 		return serviceStatus{}, fmt.Errorf("service installed, but %w", err)
 	}
+	// Ready must mean supervised: the attached serve is still running after
+	// the readiness wait.
+	if _, err := os.Stat(serveAttachMarker(canonicalPath(cfg.RunFilePath), servePID)); err != nil || c.servicePID(ctx, spec) != servePID {
+		return serviceStatus{}, fmt.Errorf("service installed, but its ao serve (pid %d) exited after starting; check it with `ao service status`", servePID)
+	}
+	// The daemon is observed last, after the blocking manager query above,
+	// so the state reported is the latest one.
 	ds, err := c.inspectDaemon(ctx)
 	if err != nil {
 		return serviceStatus{}, err
@@ -618,12 +628,17 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 	if ds.State != stateReady || checkDaemonDataDir(ds, cfg.DataDir) != nil {
 		return st, fmt.Errorf("service installed, but the daemon is %s now; check it with `ao service status`", ds.State)
 	}
-	// Ready must mean supervised: checked last, after every blocking probe,
-	// that the attached serve is still running.
-	if _, err := os.Stat(serveAttachMarker(canonicalPath(cfg.RunFilePath), servePID)); err != nil || c.servicePID(ctx, spec) != servePID {
-		return serviceStatus{}, fmt.Errorf("service installed, but its ao serve (pid %d) exited after starting; check it with `ao service status`", servePID)
-	}
 	return st, nil
+}
+
+// systemdUnitFragment returns the file the systemd user manager loads for
+// spec's unit name, or "" when the manager knows no such unit.
+func (c *commandContext) systemdUnitFragment(ctx context.Context, spec serviceSpec) (string, error) {
+	out, err := c.deps.CommandOutput(ctx, "systemctl", "--user", "show", "-p", "FragmentPath", "--value", spec.Name+".service")
+	if err != nil {
+		return "", fmt.Errorf("systemctl --user show: %w: %s (is a systemd user session running?)", err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // waitServiceAttached waits until the service's serve has started running or
@@ -1127,11 +1142,26 @@ func (c *commandContext) serviceUninstall(ctx context.Context) (serviceStatus, e
 			}
 		}
 	case serviceManagerSystemd:
-		// disable --now also stops it. Keep the unit when that fails, so a
-		// retry can still stop the service.
-		if err := c.serviceCmd(ctx, "systemctl", "--user", "disable", "--now", spec.Name+".service"); err != nil {
-			return serviceStatus{}, fmt.Errorf("stop the service before removing %s: %w", spec.File, err)
+		// The unit is changed by name, so first make sure the manager
+		// resolves that name to our file: it may read another
+		// XDG_CONFIG_HOME than this shell, and stopping a unit elsewhere
+		// would stop something that isn't ours.
+		frag, err := c.systemdUnitFragment(ctx, spec)
+		if err != nil {
+			return serviceStatus{}, fmt.Errorf("check which unit %s.service is before removing %s: %w", spec.Name, spec.File, err)
 		}
+		if frag != "" && canonicalPath(frag) != canonicalPath(spec.File) {
+			return serviceStatus{}, fmt.Errorf("a systemd user unit named %s.service already exists at %s (the user manager does not load %s); leaving both alone", spec.Name, frag, spec.File)
+		}
+		if frag != "" {
+			// disable --now also stops it. Keep the unit when that fails, so
+			// a retry can still stop the service.
+			if err := c.serviceCmd(ctx, "systemctl", "--user", "disable", "--now", spec.Name+".service"); err != nil {
+				return serviceStatus{}, fmt.Errorf("stop the service before removing %s: %w", spec.File, err)
+			}
+		}
+		// frag == "": the manager has no such unit, so only our file is left
+		// to remove.
 	}
 	if err := os.Remove(spec.File); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return serviceStatus{}, err
