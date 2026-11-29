@@ -2737,6 +2737,7 @@
 	"shell.expandSidebar": "Развернуть боковую панель",
 	"shell.goHome": "На главную",
 	"shell.intakeIssue": "Issue из приёма задач: {{id}}",
+	"shell.issueLink": "Issue: {{id}}",
 	"shell.kanban": "Канбан",
 	"shell.kill": "Принудительно завершить",
 	"shell.archiveSession": "Архивировать сессию",

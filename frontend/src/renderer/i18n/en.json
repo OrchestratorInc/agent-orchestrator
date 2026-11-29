@@ -2698,6 +2698,7 @@
 	"shell.expandSidebar": "Expand sidebar",
 	"shell.goHome": "Go to home",
 	"shell.intakeIssue": "Intake issue: {{id}}",
+	"shell.issueLink": "Issue: {{id}}",
 	"shell.kanban": "Kanban",
 	"shell.kill": "Kill",
 	"shell.archiveSession": "Archive session",

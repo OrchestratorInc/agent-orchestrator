@@ -2323,6 +2323,7 @@
 	"shell.downloadUpdateVersion": "Télécharger la mise à jour v{{version}}",
 	"shell.expandSidebar": "Développer la barre latérale",
 	"shell.intakeIssue": "Issue d'intake : {{id}}",
+	"shell.issueLink": "Issue : {{id}}",
 	"shell.kanban": "Kanban",
 	"shell.kill": "Arrêter",
 	"shell.archiveSession": "Archiver la session",

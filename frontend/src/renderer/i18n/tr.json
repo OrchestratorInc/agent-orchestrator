@@ -2698,6 +2698,7 @@
 	"shell.expandSidebar": "Kenar çubuğunu genişlet",
 	"shell.goHome": "Başlangıca git",
 	"shell.intakeIssue": "Alım sorunu: {{id}}",
+	"shell.issueLink": "Sorun: {{id}}",
 	"shell.kanban": "Kanban",
 	"shell.kill": "Sonlandır",
 	"shell.archiveSession": "Oturumu arşivle",

@@ -2284,6 +2284,7 @@
 	"shell.downloadUpdateVersion": "アップデート v{{version}} をダウンロード",
 	"shell.expandSidebar": "サイドバーを展開",
 	"shell.intakeIssue": "インテーク Issue: {{id}}",
+	"shell.issueLink": "Issue: {{id}}",
 	"shell.kanban": "カンバン",
 	"shell.kill": "強制終了",
 	"shell.archiveSession": "セッションをアーカイブ",
