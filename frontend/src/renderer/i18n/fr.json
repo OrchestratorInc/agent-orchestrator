@@ -3907,6 +3907,7 @@
 	"settings.project.workersRequestReviewToggle": "Workers request a built-in review",
 	"settings.project.browser": "Navigateur",
 	"settings.project.browserStartDefault": "Profil par défaut",
+	"settings.project.browserStartDescription": "Un navigateur temporaire démarre déconnecté, sans cookies ni connexions enregistrés, et est effacé à la fin de la session. S'applique aux nouveaux navigateurs ; un navigateur déjà ouvert garde son profil.",
 	"settings.project.browserStartLabel": "Les sessions démarrent dans",
 	"settings.project.browserStartTemporary": "Navigateur temporaire",
 	"settings.project.autoReviewDescription": "When enabled, new worker sessions will automatically review their pull requests. This can still be toggled per session after spawn.",

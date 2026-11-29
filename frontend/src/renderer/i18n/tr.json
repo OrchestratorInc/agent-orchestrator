@@ -2451,6 +2451,7 @@
 	"settings.project.workersRequestReviewToggle": "Çalışanlar yerleşik inceleme istesin",
 	"settings.project.browser": "Tarayıcı",
 	"settings.project.browserStartDefault": "Varsayılan profil",
+	"settings.project.browserStartDescription": "Geçici tarayıcı, kayıtlı çerez veya oturum açma olmadan, oturumu kapalı başlar ve oturum bittiğinde temizlenir. Yeni tarayıcılara uygulanır; zaten açık olan profilini korur.",
 	"settings.project.browserStartLabel": "Oturumların başladığı yer",
 	"settings.project.browserStartTemporary": "Geçici tarayıcı",
 	"settings.project.autoReviewDescription": "Etkinleştirilirse yeni çalışan oturumları çekme isteklerini otomatik inceler. Oluşturmadan sonra oturum başına yine de değiştirilebilir.",

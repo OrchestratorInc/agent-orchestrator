@@ -245,6 +245,17 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 });
 
 describe("Browser start setting", () => {
+	it("explains what a temporary browser is and that open browsers are unchanged", () => {
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<ProjectSettingsEditor initialValues={initialValues} section="general"
+				capabilities={{ workflow: true, sessionPrefix: true, intake: false, reviewer: true, requiredAgents: true, browserTemporary: true }}
+				details={[]} modelScope={() => ""} renderAgent={() => null} save={vi.fn().mockResolvedValue({})} />
+		</TooltipProvider></QueryClientProvider>);
+		const row = screen.getByTestId("setting-browserTemporary");
+		expect(within(row).getByText(/signed out.*no saved cookies or sign-ins.*new browsers/i)).toBeInTheDocument();
+	});
+
 	it("shows a refused save inline next to the changed browser setting", async () => {
 		const save = vi.fn().mockRejectedValue(new Error("Could not save."));
 		const onSaveState = vi.fn();

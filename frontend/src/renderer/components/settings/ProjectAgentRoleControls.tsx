@@ -306,7 +306,7 @@ export function ProjectBrowserStartSelect({ temporary, onChange }: { temporary: 
 	const { t } = useTranslation();
 	const label = t("settings.project.browserStartLabel");
 	return (
-		<SettingsRow label={label}>
+		<SettingsRow label={label} description={t("settings.project.browserStartDescription")}>
 			<SettingsOptionMenu
 				aria-label={label}
 				value={temporary ? "temporary" : "default"}
