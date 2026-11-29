@@ -11,6 +11,8 @@ export type BrowserControl = "agent" | "human" | "none";
 export type FocusedEditable = {
 	kind: "text" | "password" | "email" | "number" | "url" | "search" | "tel" | "textarea" | "contenteditable";
 	value?: string;
+	/** An opaque name for the field, the same only while that field keeps focus. */
+	field?: string;
 } | null;
 export type BrowserViewState = BrowserLiveState & { control: BrowserControl; focusedEditable: FocusedEditable };
 export type BrowserFrame = BrowserLiveFrame & {
