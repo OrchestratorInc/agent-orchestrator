@@ -1,4 +1,4 @@
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, hashKey, useQueryClient } from "@tanstack/react-query";
 import type {
 	CloudCpClient,
 	CloudCpClientEvent,
@@ -26,6 +26,64 @@ function repositoryKey(client: CloudCpClient, baseUrl: string, orgId: string, se
 	return repository ? [...key, `repository:${repository}`] as const : key;
 }
 
+/** How often a visible summary is polled while it answers. */
+export const REVIEW_SUMMARY_POLL_MS = 5_000;
+/** The longest wait between polls of a summary that keeps failing. */
+export const REVIEW_SUMMARY_MAX_POLL_MS = 5 * 60_000;
+/**
+ * Failed polls in a row after which a summary stops polling: one session's
+ * failing review (a worker answer the control plane times out on) kept
+ * asking every few seconds for hours. It asks again when the person selects
+ * Retry, the window regains focus, or the workspace reports a change.
+ */
+export const REVIEW_SUMMARY_MAX_FAILED_POLLS = 6;
+
+/** Each summary's error count when it last answered, by query hash. */
+const reviewSummaryErrorsAtSuccess = new Map<string, number>();
+
+type ReviewSummaryState = { status: string; errorUpdateCount: number };
+
+/**
+ * How many polls of a summary have failed in a row: its errors since it last
+ * answered (TanStack Query counts every failed fetch in errorUpdateCount). A
+ * summary that never answered reads as pending again while it is refetched,
+ * so only an answer ends the streak.
+ */
+export function reviewSummaryFailedPolls(queryHash: string, state: ReviewSummaryState): number {
+	if (state.status === "success") {
+		reviewSummaryErrorsAtSuccess.set(queryHash, state.errorUpdateCount);
+		return 0;
+	}
+	return state.errorUpdateCount - (reviewSummaryErrorsAtSuccess.get(queryHash) ?? 0);
+}
+
+/**
+ * The summary's next poll: every 5 s while it answers; after a failure, 10 s
+ * doubling to 5 minutes; after {@link REVIEW_SUMMARY_MAX_FAILED_POLLS} failures
+ * in a row, none until the summary is asked for again.
+ */
+export function reviewSummaryPollInterval(failedPolls: number): number | false {
+	if (failedPolls <= 0) return REVIEW_SUMMARY_POLL_MS;
+	if (failedPolls >= REVIEW_SUMMARY_MAX_FAILED_POLLS) return false;
+	return Math.min(REVIEW_SUMMARY_POLL_MS * 2 ** failedPolls, REVIEW_SUMMARY_MAX_POLL_MS);
+}
+
+/** Whether a summary stopped polling after failing too many times in a row (the panel offers Retry). */
+export function reviewSummaryPollingStopped(queryKey: readonly unknown[], state: ReviewSummaryState): boolean {
+	return reviewSummaryPollInterval(reviewSummaryFailedPolls(hashKey(queryKey), state)) === false;
+}
+
+/**
+ * A timeout from the control plane waiting on the worker (504, WORKER_TIMEOUT,
+ * TRANSPORT_TIMEOUT) is not asked again within the same poll: each try waits
+ * out the control plane's whole timeout, and the poll's own backoff spaces
+ * the next one.
+ */
+export function cloudWorkspaceReviewSummaryRetry(failureCount: number, error: Error): boolean {
+	if (error instanceof CloudCpError && (error.status === 504 || error.code === "WORKER_TIMEOUT" || error.code === "TRANSPORT_TIMEOUT")) return false;
+	return cloudWorkspaceReviewRetry(failureCount, error);
+}
+
 export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 	client: CloudCpClient;
 	baseUrl: string;
@@ -41,12 +99,16 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 		// every other read whether the worker is still preparing the workspace.
 		queryFn: () => cloudWorkerRequest(orgId, sessionId, () => client.getWorkspaceReview(orgId, sessionId)),
 		enabled: args.enabled ?? true,
-		refetchInterval: args.visible === false ? false as const : 5_000,
+		// A summary that keeps failing backs off, then stops until it is asked
+		// for again (reviewSummaryPollInterval).
+		refetchInterval: args.visible === false
+			? false as const
+			: (query: { queryHash: string; state: ReviewSummaryState }) => reviewSummaryPollInterval(reviewSummaryFailedPolls(query.queryHash, query.state)),
 		// A worker still preparing its workspace is asked again after its
 		// Retry-After (or a growing wait) while the panel keeps loading, not
 		// every poll, for as long as the session's starting budget lasts
 		// (cloud-worker-starting).
-		...cloudWorkerReadRetry(orgId, sessionId, cloudWorkspaceReviewRetry),
+		...cloudWorkerReadRetry(orgId, sessionId, cloudWorkspaceReviewSummaryRetry),
 	};
 }
 

@@ -2735,6 +2735,30 @@ describe("SessionView", () => {
 		expect(document.querySelector("[data-cloud-lifecycle-stage=paused]")).not.toBeInTheDocument();
 	});
 
+	it("badges a waking Freestyle Chat session that is waiting on its sandbox provider", () => {
+		const session = workerSession("sess-2");
+		session.mode = "chat";
+		session.runtimeConnected = false;
+		session.cloud = {
+			orgId: "cloud-org",
+			sandboxProvider: "freestyle",
+			desiredState: "running",
+			observedState: "stopped",
+			runtimeState: "stopped",
+			startupError: { code: "provider_unavailable", message: "Waiting on the sandbox provider.", at: "2026-11-28T13:00:00Z" },
+		};
+
+		const view = render(<SessionView sessionId="sess-2" />);
+		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveAttribute("data-cloud-lifecycle-stage", "waiting_on_provider");
+		expect(screen.getByRole("status")).toHaveTextContent("Waiting on the sandbox provider");
+
+		// The provider answers and the session moves on: the badge goes.
+		session.cloud = { ...session.cloud, observedState: "bootstrapping", runtimeState: "bootstrapping", startupError: undefined };
+		view.rerender(<SessionView sessionId="sess-2" />);
+		expect(document.querySelector("[data-cloud-lifecycle-stage=waiting_on_provider]")).not.toBeInTheDocument();
+	});
+
 	it("keeps a restored Coder Chat session's loader while its workspace comes back", () => {
 		const session = workerSession("sess-2");
 		session.mode = "chat";
@@ -2948,6 +2972,30 @@ describe("SessionView", () => {
 				`${startupError.message} Orchestrator is still retrying.`,
 			);
 			expect(screen.queryByTestId("cloud-session-startup-error")).not.toBeInTheDocument();
+		});
+
+		// The control plane says it is waiting on the sandbox provider (an
+		// outage) and still retrying: the session says so in the app's words,
+		// with nothing that looks failed and no Retry to click again.
+		it("shows a provider outage as waiting on the sandbox provider, not as failed", () => {
+			const providerWait = { code: "provider_unavailable", message: "Waiting on the sandbox provider, which isn't responding right now.", at: "2026-11-28T13:00:00Z" };
+			failedCloudSession({ runtimeState: "restoring", observedState: "restoring", startupError: providerWait });
+			render(<SessionView sessionId="sess-2" />);
+			expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
+			expect(screen.getByTestId("cloud-session-startup-note")).toHaveTextContent(
+				"Waiting on the sandbox provider. Orchestrator is still retrying.",
+			);
+			expect(screen.queryByTestId("cloud-session-startup-error")).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+		});
+
+		it("names the provider when AO stopped waiting on it", () => {
+			const parked = { code: "provider_unavailable", message: "The sandbox provider didn't respond for 10 minutes.", at: "2026-11-28T13:10:00Z" };
+			failedCloudSession({ runtimeState: "terminated", startupError: parked });
+			render(<SessionView sessionId="sess-2" />);
+			const errorState = screen.getByTestId("cloud-session-startup-error");
+			expect(within(errorState).getByRole("heading", { name: "The sandbox provider didn't respond" })).toBeInTheDocument();
+			expect(within(errorState).getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		});
 
 		it("never leaves an ended cloud session blank without a startup reason", () => {

@@ -5,8 +5,10 @@ import {
 	cloudLifecycleStage,
 	cloudSessionStartRequestInFlight,
 	cloudStartupProblem,
+	cloudWaitingOnProvider,
 	cloudWorkerAnswering,
 	isCloudPausedStage,
+	PROVIDER_UNAVAILABLE_CODE,
 	requestCloudWorkspaceCheckout,
 	restoreCloudSession,
 	resumeCloudSession,
@@ -178,7 +180,21 @@ describe("cloudStartupProblem", () => {
 	});
 
 	it.each(["bootstrapping", "provisioning", "failed"])("keeps a startup error as a retrying note while AO is still trying (%s)", (runtimeState) => {
-		expect(cloudStartupProblem(withRuntime(runtimeState, { startupError }))).toEqual({ phase: "retrying", message: startupError.message });
+		expect(cloudStartupProblem(withRuntime(runtimeState, { startupError }))).toEqual({ phase: "retrying", message: startupError.message, code: startupError.code });
+	});
+
+	it("reads a provider wait as waiting on the provider while AO retries, and as failed once it stops", () => {
+		const providerWait = { code: PROVIDER_UNAVAILABLE_CODE, message: "Waiting on the sandbox provider, which isn't responding right now.", at: "2026-11-28T13:00:00Z" };
+		for (const runtimeState of ["stopped", "restoring", "provisioning", "failed"]) {
+			expect(cloudWaitingOnProvider(withRuntime(runtimeState, { startupError: providerWait }))).toBe(true);
+		}
+		// Not a wait for anything once the worker is back, or once AO stopped trying.
+		expect(cloudWaitingOnProvider(withRuntime("restoring", { startupError: providerWait }, true))).toBe(false);
+		expect(cloudWaitingOnProvider(withRuntime("terminated", { startupError: providerWait }))).toBe(false);
+		expect(cloudStartupProblem(withRuntime("terminated", { startupError: providerWait }))).toMatchObject({ phase: "failed", code: PROVIDER_UNAVAILABLE_CODE });
+		// Any other startup reason is not a provider wait.
+		expect(cloudWaitingOnProvider(withRuntime("provisioning", { startupError }))).toBe(false);
+		expect(cloudWaitingOnProvider(withRuntime("provisioning"))).toBe(false);
 	});
 
 	it("falls back to the runtime error when the runtime was parked without a startup reason", () => {

@@ -91,6 +91,9 @@ const FAILED_STARTUP_TITLES: Partial<Record<string, MessageKey>> = {
 	// A session that ran and whose compute then stopped responding did not
 	// fail to start: say what happened instead.
 	sandbox_unresponsive: "cloud.startupError.sandboxUnresponsiveTitle",
+	// AO waited on the sandbox provider until it stopped trying: the
+	// provider, not the session, is what failed.
+	provider_unavailable: "cloud.startupError.providerUnavailableTitle",
 };
 
 /**

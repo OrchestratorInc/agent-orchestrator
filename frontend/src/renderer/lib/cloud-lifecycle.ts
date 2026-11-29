@@ -83,13 +83,15 @@ export function cloudLifecycleStage(session?: WorkspaceSession): CloudLifecycleS
  *   explains why and the user can retry startup.
  * - "retrying": AO hit a startup problem but is still retrying in the
  *   background (any other runtime state, including the transient "failed");
- *   the lifecycle loader stays up with the reason as a note.
+ *   the lifecycle loader stays up with the reason as a note. Its code says
+ *   which: provider_unavailable is a wait for the sandbox provider
+ *   ({@link cloudWaitingOnProvider}).
  * - "unavailable": the runtime was parked without a recorded startup reason;
  *   the pane explains that instead of rendering blank.
  */
 export type CloudStartupProblem =
 	| { phase: "failed"; message: string; code?: string; detail?: string; /** When the failure was recorded. */ at?: string }
-	| { phase: "retrying"; message: string }
+	| { phase: "retrying"; message: string; code?: string }
 	| { phase: "unavailable"; message?: string };
 
 // Only "terminated" means AO stopped trying; "failed" is retried with backoff.
@@ -129,12 +131,31 @@ export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupPro
 	const final = runtimeState !== undefined && FINAL_RUNTIME_STATES.has(runtimeState);
 	const message = lifecycle.startupError?.message?.trim();
 	if (message) {
-		if (!final) return { phase: "retrying", message };
+		if (!final) return { phase: "retrying", message, code: lifecycle.startupError?.code };
 		const detail = lifecycle.startupError?.detail?.trim() || undefined;
 		return { phase: "failed", message, code: lifecycle.startupError?.code, detail };
 	}
 	if (final) return { phase: "unavailable", message: lifecycle.runtimeError?.trim() || undefined };
 	return undefined;
+}
+
+/**
+ * The startup error code of a session waiting for its sandbox provider to
+ * answer again (an outage, or calls that keep failing). The control plane
+ * keeps retrying and the session continues on its own; it is a wait, not a
+ * failure. An older control plane never sends it.
+ */
+export const PROVIDER_UNAVAILABLE_CODE = "provider_unavailable";
+
+/**
+ * Whether the control plane says the session is waiting on its sandbox
+ * provider while it keeps retrying: shown as that wait, not as a failure,
+ * and with nothing to click (a Resume or Retry would only ask the same
+ * provider again).
+ */
+export function cloudWaitingOnProvider(session?: WorkspaceSession): boolean {
+	const problem = cloudStartupProblem(session);
+	return problem?.phase === "retrying" && problem.code === PROVIDER_UNAVAILABLE_CODE;
 }
 
 /**
