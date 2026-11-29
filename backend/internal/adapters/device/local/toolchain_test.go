@@ -1188,6 +1188,12 @@ func TestDeviceInUseSeesToolsOutsideAO(t *testing.T) {
 		"500 1 node /ao/tools/agent-device/bin/agent-device.mjs daemon",
 		"501 500 adb -s emulator-5554 shell input tap 1 1",
 		fmt.Sprintf("600 %d xcrun simctl shutdown UDID-1", self),
+		"601 600 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/bin/simctl shutdown UDID-1",
+		// the agent's own processes sit under the daemon too, through its pty host
+		fmt.Sprintf("800 %d /ao/bin/ao pty-host --session ao-1", self),
+		"801 800 /bin/zsh -l",
+		"802 801 node /usr/local/bin/claude",
+		fmt.Sprintf("805 %d /bin/sh -c run-the-agent", self),
 	}
 	p := New(Config{DataDir: t.TempDir()})
 	p.run = table(background...)
@@ -1204,6 +1210,10 @@ func TestDeviceInUseSeesToolsOutsideAO(t *testing.T) {
 		{"expo run", iphone, "702 650 node /app/node_modules/.bin/expo run:ios --device UDID-1"},
 		{"adb logcat", pixel, "703 650 /sdk/platform-tools/adb -s emulator-5554 logcat"},
 		{"a tool that is a shell script", iphone, "704 650 /bin/bash /usr/local/bin/maestro test flow.yaml --udid UDID-1"},
+		// the normal case: a session the running daemon started
+		{"the agent's xcodebuild under its pty host", iphone, "803 802 xcodebuild test -destination id=UDID-1"},
+		{"the agent's adb under its pty host", pixel, "804 801 adb -s emulator-5554 logcat"},
+		{"a tool under a shell the daemon started", pixel, "806 805 adb -s emulator-5554 logcat"},
 	} {
 		p.run = table(append(slices.Clone(background), c.line)...)
 		if !p.DeviceInUse(context.Background(), c.device) {
