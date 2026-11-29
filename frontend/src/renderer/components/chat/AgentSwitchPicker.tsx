@@ -393,7 +393,9 @@ export function AgentModelPicker({
 		const picked: { next: PendingAgentSwitch } = { next: { harness } };
 		const bare = otherSource(harness, undefined, (next) => { picked.next = next; });
 		// A Cursor or Agy variant remembered by its own id is listed under its family.
-		if (model && bare.models.some((row) => (row.id === model || Boolean(row.aliases?.includes(model))) && !row.unavailableReason)) {
+		if (model) {
+			// A model it no longer offers starts it on its defaults, the effort too.
+			if (!bare.models.some((row) => (row.id === model || Boolean(row.aliases?.includes(model))) && !row.unavailableReason)) return picked.next;
 			bare.onPickModel?.(model);
 		}
 		return withRememberedEffort(picked.next);

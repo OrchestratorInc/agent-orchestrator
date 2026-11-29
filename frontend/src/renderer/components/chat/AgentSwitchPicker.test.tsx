@@ -360,7 +360,8 @@ describe("AgentModelPicker", () => {
 	it("starts a switch on the agent's defaults when its remembered model is no longer offered", async () => {
 		const user = userEvent.setup();
 		rememberLastModel("codex", "gpt-gone");
-		rememberLastEffort("codex", "ultra");
+		// Codex's default model offers this effort, but it was picked with the model that is gone.
+		rememberLastEffort("codex", "low");
 		const { onPendingChange } = open();
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		const search = screen.getByPlaceholderText("Search agents and models");
