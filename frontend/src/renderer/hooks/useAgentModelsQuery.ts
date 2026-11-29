@@ -84,6 +84,7 @@ async function requestAgentModels(
 	hostId?: string,
 	catalogOnly = false,
 	signal?: AbortSignal,
+	runnableOnly = false,
 ): Promise<AgentModelCatalog> {
 	const client = hostId ? clientForHost(hostId) : apiClient;
 	const path = { agent: agentId };
@@ -91,7 +92,7 @@ async function requestAgentModels(
 	const result =
 		mode === "cached"
 			? await client.GET("/api/v1/agents/{agent}/models", {
-					params: { path, query: { projectId: catalogScope || undefined, ...(catalogOnly ? { catalogOnly: true } : {}) } },
+					params: { path, query: { projectId: catalogScope || undefined, ...(catalogOnly ? { catalogOnly: true } : {}), ...(runnableOnly ? { runnableOnly: true } : {}) } },
 				})
 			: await client.POST("/api/v1/agents/{agent}/models/refresh", {
 					params: {
@@ -104,8 +105,9 @@ async function requestAgentModels(
 	const catalog = result.data as AgentModelCatalog;
 	const normalized = agentId === "claude-code"
 		? { ...catalog, models: foldClaudeAliasDefault(catalog.models) }
-		: isOpenCode(agentId) && !catalogOnly ? openCodePickerCatalog(catalog) : catalog;
-	if (mode !== "cached" || catalogOnly) {
+		: isOpenCode(agentId) && (!catalogOnly || runnableOnly) ? openCodePickerCatalog(catalog) : catalog;
+	// A first-paint read lacks recency and Settings metadata; the picker read saves its own.
+	if ((mode !== "cached" || catalogOnly) && !runnableOnly) {
 		const snapshot = catalogOnly ? withCachedModelUsage(normalized, readCachedAgentModels(agentId, catalogScope, hostId)) : normalized;
 		cacheAgentModels(snapshot, agentId, catalogScope, hostId, snapshotVariant(agentId, catalogOnly));
 	}
@@ -136,6 +138,8 @@ export function agentModelsQueryOptions(agentId: string, scope: string, hostId?:
 				const before = client.getQueryData<AgentModelCatalog>(key);
 				const requestKey = openCodeRequestPrefix(agentId, hostId) + catalogScope;
 				let result: AgentModelCatalog;
+				let firstPaint: AgentModelCatalog | undefined;
+				let firstPaintRequested = false;
 				for (;;) {
 					let pending = pendingOpenCodeCatalogs.get(requestKey);
 					if (!pending) {
@@ -147,6 +151,15 @@ export function agentModelsQueryOptions(agentId: string, scope: string, hostId?:
 							liveOpenCodeCatalogs.delete(active);
 							if (pendingOpenCodeCatalogs.get(requestKey) === active) pendingOpenCodeCatalogs.delete(requestKey);
 						}).catch(() => {});
+						if (!before && !firstPaintRequested) {
+							// Nothing saved or loaded to show: paint the runnable choices from a
+							// read without session-history recency while this one runs. It never
+							// counts as a newer catalog, so this read still replaces it.
+							firstPaintRequested = true;
+							void requestAgentModels(agentId, catalogScope, "cached", hostId, true, undefined, true).then((catalog) => {
+								if (!signal.aborted && !client.getQueryData(key)) firstPaint = client.setQueryData(key, catalog);
+							}, () => {});
+						}
 					}
 					const active = pending;
 					// CDC also invalidates inactive queries after their last observer
@@ -169,7 +182,7 @@ export function agentModelsQueryOptions(agentId: string, scope: string, hostId?:
 					if (!active.invalidated) break;
 				}
 				const current = client.getQueryData<AgentModelCatalog>(key);
-				const latest = current && current !== before ? current : result;
+				const latest = current && current !== before && current !== firstPaint ? current : result;
 				cacheAgentModels(latest, agentId, catalogScope, hostId, "picker");
 				return latest;
 			}

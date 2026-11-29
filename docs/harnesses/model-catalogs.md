@@ -60,9 +60,11 @@ the full list and those fields for Settings browsing. A credential-scoped
 catalog names no runnable models and keeps every model. The renderer saves
 picker responses in their own snapshot, apart from the full catalog Settings
 opens on, and paints a picker from Settings' saved catalog, narrowed the same
-way, until its first read returns. A first open with neither snapshot waits for
-that one read, including the daemon's local session-history recency lookup,
-rather than making a second catalog request.
+way, until its first read returns. A picker with nothing saved or loaded at all
+also sends `catalogOnly=true&runnableOnly=true`, the same small list without the
+session-history recency lookup, alongside its read and paints from whichever
+arrives first; the recency read always replaces it. That is the only case with
+a second catalog request, and its result is never saved.
 
 ## Cloud tasks
 

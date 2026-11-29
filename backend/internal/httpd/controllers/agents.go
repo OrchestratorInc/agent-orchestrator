@@ -139,7 +139,10 @@ func (c *AgentsController) writeModels(w http.ResponseWriter, r *http.Request, r
 		envelope.WriteError(w, r, err)
 		return
 	}
-	if (agentID == "opencode" || agentID == "opencode-v2") && !catalogOnly {
+	// runnableOnly lets a picker with nothing to show paint before the read
+	// that adds session-history recency returns.
+	runnableOnly := !refresh && catalogOnly && r.URL.Query().Get("runnableOnly") == "true"
+	if (agentID == "opencode" || agentID == "opencode-v2") && (!catalogOnly || runnableOnly) {
 		catalog = openCodePickerCatalog(catalog)
 	}
 	envelope.WriteJSON(w, http.StatusOK, catalog)

@@ -371,21 +371,24 @@ func TestOpenCodePickerPayloadKeepsRunnableModels(t *testing.T) {
 	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
 	defer client.CloseIdleConnections()
 	for _, tc := range []struct {
-		name, agentID, query string
-		runnable             int
-		browsing             bool
-		wantModels           int
+		name, agentID, query   string
+		runnable               int
+		browsing, withoutUsage bool
+		wantModels             int
 	}{
 		{name: "picker", agentID: "opencode", runnable: 200, wantModels: 200},
 		{name: "picker v2", agentID: "opencode-v2", runnable: 200, wantModels: 200},
 		{name: "refresh", agentID: "opencode", query: "/refresh", runnable: 200, wantModels: 200},
 		{name: "settings", agentID: "opencode", query: "?catalogOnly=true", runnable: 200, browsing: true, wantModels: 10000},
+		// A picker with nothing to show paints from this before recency arrives.
+		{name: "first paint", agentID: "opencode-v2", query: "?catalogOnly=true&runnableOnly=true", runnable: 200, withoutUsage: true, wantModels: 200},
 		// A credential-scoped catalog names no runnable models, so every model stays.
 		{name: "credential scope", agentID: "opencode", wantModels: 10000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			catalog := newCatalog(tc.agentID, tc.runnable)
-			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Agents: &fakeAgentCatalog{models: catalog}}, httpd.ControlDeps{}))
+			service := &fakeAgentCatalog{models: catalog}
+			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Agents: service}, httpd.ControlDeps{}))
 			defer srv.Close()
 			original, err := json.Marshal(catalog)
 			if err != nil {
@@ -445,6 +448,9 @@ func TestOpenCodePickerPayloadKeepsRunnableModels(t *testing.T) {
 			}
 			if catalog.Models[0].ContextWindow != 200000 || len(catalog.Models[0].Inputs) != 2 || len(catalog.Models) != 10000 {
 				t.Fatal("shared catalog mutated")
+			}
+			if tc.withoutUsage && (service.modelCalls != 0 || service.catalogCalls != 1) {
+				t.Fatalf("first paint read session-history recency: Models=%d ModelCatalog=%d", service.modelCalls, service.catalogCalls)
 			}
 			t.Logf("10000-model fixture, %d runnable: before JSON=%d after JSON=%d", tc.runnable, len(original), len(raw))
 		})
