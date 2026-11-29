@@ -384,21 +384,25 @@ test("agent editing validates required content and keeps a failed update editabl
 	expect(cues.updateCue).toHaveBeenLastCalledWith("cue-1", expect.objectContaining({ prompt: "  explain\n", type: "agent" }));
 });
 
-test("a remote host's cues load and save on that host, with command cues left to the host itself", async () => {
+test("a remote host's cues, command and agent alike, load and save on that host", async () => {
 	setup(<CuesSettings projectId="project" hostId="box-a" />);
 	await screen.findByText("Tests");
 	expect(cues.fetchProjectCues).toHaveBeenCalledWith("project", undefined, "box-a");
-	expect(screen.getByText("Command cues can only be added or changed on the host itself.")).toBeInTheDocument();
-	expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
 	expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
 
-	fireEvent.click(screen.getByRole("button", { name: "New cue" }));
-	expect(screen.queryByLabelText("Command")).toBeNull();
-	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Explain" } });
-	fireEvent.change(screen.getByLabelText("Agent instruction"), { target: { value: "explain" } });
+	fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+	fireEvent.change(screen.getByLabelText("Command"), { target: { value: "pnpm test" } });
+	fireEvent.click(screen.getByRole("button", { name: "Save" }));
+	await waitFor(() => expect(cues.updateCue).toHaveBeenCalledTimes(1));
+	expect(cues.updateCue).toHaveBeenLastCalledWith("cue-1", expect.objectContaining({ type: "command", command: "pnpm test" }), undefined, "box-a");
+
+	fireEvent.click(await screen.findByRole("button", { name: "New cue" }));
+	fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Build" } });
+	fireEvent.change(screen.getByLabelText("Command"), { target: { value: "npm run build" } });
 	fireEvent.click(screen.getByRole("button", { name: "Create" }));
 	await waitFor(() => expect(cues.createCue).toHaveBeenCalledTimes(1));
-	expect(cues.createCue).toHaveBeenLastCalledWith("project", expect.objectContaining({ type: "agent", prompt: "explain" }), undefined, "box-a");
+	expect(cues.createCue).toHaveBeenLastCalledWith("project", expect.objectContaining({ type: "command", command: "npm run build" }), undefined, "box-a");
 });
 
 test.each(["", "deleted-cue"])("clicking without a valid remembered cue (%s) opens the list", async (id) => {

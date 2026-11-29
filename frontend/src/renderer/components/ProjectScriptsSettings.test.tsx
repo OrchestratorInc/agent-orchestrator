@@ -36,7 +36,7 @@ function renderScripts(client = new QueryClient({ defaultOptions: { queries: { r
 	return render(<QueryClientProvider client={client}><ProjectScriptsSettings projectId="p" hostId={hostId} /></QueryClientProvider>);
 }
 
-it("shows a remote host's scripts read-only and retries cleanup on that host", async () => {
+it("edits a remote host's scripts and retries cleanup on that host", async () => {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	// A stale archive error on the remote host, and one for the same session id locally.
 	for (const variables of [{ id: "session-1", hostId: "box-a" }, { id: "session-1" }]) {
@@ -51,19 +51,19 @@ it("shows a remote host's scripts read-only and retries cleanup on that host", a
 	expect(await screen.findByLabelText("Step 1")).toHaveValue("echo first");
 	expect(remoteGetMock).toHaveBeenCalled();
 	expect(getMock).not.toHaveBeenCalled();
-	expect(screen.getByText("Setup and cleanup commands can only be changed on the host itself.")).toBeInTheDocument();
-	expect(screen.getByLabelText("Step 1")).toBeDisabled();
-	expect(screen.getByRole("button", { name: "Add step" })).toBeDisabled();
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	expect(screen.getByLabelText("Step 1")).toBeEnabled();
+	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "echo remote" } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	await waitFor(() => expect(remotePutMock).toHaveBeenCalledOnce());
+	expect(remotePutMock.mock.calls[0][1].body.config.postCreate).toEqual(["echo remote", "echo second"]);
+	expect(putMock).not.toHaveBeenCalled();
 
 	await userEvent.click(screen.getByRole("tab", { name: "Cleanup" }));
-	expect(screen.getByLabelText("Step 1")).toBeDisabled();
-	const retry = screen.getByRole("button", { name: "Retry cleanup" });
-	expect(retry).toBeEnabled();
+	const retry = await screen.findByRole("button", { name: "Retry cleanup" });
+	await waitFor(() => expect(retry).toBeEnabled());
 	await userEvent.click(retry);
 	await waitFor(() => expect(remotePostMock).toHaveBeenCalledWith("/api/v1/sessions/cleanup", { params: { query: { project: "p" } } }));
 	expect(postMock).not.toHaveBeenCalled();
-	expect(remotePutMock).not.toHaveBeenCalled();
 	await screen.findByText("Cleaned 1; skipped 0.");
 	// Only the remote host's archive error is cleared; the local one with the same id stays.
 	const remaining = client.getMutationCache().findAll({ mutationKey: terminateSessionMutationKey });
