@@ -188,3 +188,29 @@ it("reads through the new connection while a read on the old one is still out", 
 	expect(readsTo(lan.host)).toBe(stuck);
 	expect(shown.at(-1)).toBe(`words ${reads}`);
 });
+
+// A slow phone: showing each new read takes the JS thread 300 ms (render,
+// commit and layout of a long running turn). Reading every 250 ms kept it
+// busy half the time; reads are spaced by what showing one costs instead.
+function SlowHarness({ id }: { id: string }) {
+	conversation = useMobileConversation(lan, "host.a", id);
+	const text = conversation.snapshot?.items.at(-1);
+	const latest = text && text.kind === "message" ? text.text : "";
+	if (shown.at(-1) !== latest) {
+		shown.push(latest);
+		vi.setSystemTime(Date.now() + 300);
+	}
+	return null;
+}
+
+it("spaces reads out when showing each one is slow", async () => {
+	answerAfter(30);
+	await act(async () => { renderer = create(<SlowHarness id="slow-render" />); await vi.advanceTimersByTimeAsync(50); });
+	const before = reads;
+	await stream(6_000);
+	const during = reads - before;
+	// About 4 × 300 ms between reads, not REFRESH_INTERVAL_MS: 6 s is ~5 reads, not ~24.
+	expect(during).toBeLessThanOrEqual(8);
+	expect(during).toBeGreaterThanOrEqual(3);
+	expect(shown.at(-1)).toBe(`words ${reads}`);
+});
