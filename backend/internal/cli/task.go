@@ -1028,6 +1028,28 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != ""}
 }
 
+// waitingWorkersResult describes the workers that need a person: those with
+// a pending request are named as waiting for an answer, with the session to
+// answer in; each worker that stopped without a reply keeps its own reason
+// and recovery, since it has no request to answer.
+func waitingWorkersResult(pass taskWorkerPass, task string) (reason, fix string) {
+	var reasons, fixes []string
+	if len(pass.asks) > 0 {
+		reasons = append(reasons, fmt.Sprintf("worker %s is waiting for your answer or approval", strings.Join(pass.asks, ", ")))
+	}
+	for _, w := range pass.stopped {
+		reasons = append(reasons, fmt.Sprintf("worker %s: %s", w.worker, w.reason))
+		fixes = append(fixes, fmt.Sprintf("for worker %s, %s", w.worker, w.fix))
+	}
+	if len(pass.asks) > 0 {
+		// Name the worker, not the orchestrator, as the session to answer.
+		fixes = append(fixes, answerInSessionFix(pass.asks[0], task))
+	} else {
+		fixes = append(fixes, fmt.Sprintf("then keep following the task with `ao task status %s`", task))
+	}
+	return strings.Join(reasons, "; "), strings.Join(fixes, "; ")
+}
+
 // answerInSessionFix names the session whose pending request the user must
 // answer, so a caller opens the right one rather than the orchestrator.
 func answerInSessionFix(session, task string) string {
@@ -1038,10 +1060,18 @@ func answerInSessionFix(session, task string) string {
 type taskWorkerPass struct {
 	needs, active, failed []string
 	failReason, failFix   string
-	// needsReason and needsFix carry the first waiting worker's own
-	// recovery when it is not a pending request (a terminal worker that
-	// stopped without a reply); empty for an approval or question.
-	needsReason, needsFix string
+	// asks are the waiting workers with a pending request (an approval or
+	// question); stopped are the waiting workers with no request to answer
+	// (a terminal worker that stopped without a reply), each with its own
+	// recovery. needs holds both.
+	asks    []string
+	stopped []taskStoppedWorker
+}
+
+// taskStoppedWorker is a waiting worker whose own evaluation named the
+// recovery, so it is not told to answer a request it does not have.
+type taskStoppedWorker struct {
+	worker, reason, fix string
 }
 
 // readTaskWorkers reads each worker at its latest turn. Failures of workers
@@ -1060,8 +1090,10 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 		switch w.Status {
 		case taskStatusNeedsInput:
 			pass.needs = append(pass.needs, worker)
-			if len(pass.needs) == 1 && obs.ownFix {
-				pass.needsReason, pass.needsFix = fmt.Sprintf("worker %s: %s", worker, w.Reason), w.Fix
+			if obs.ownFix {
+				pass.stopped = append(pass.stopped, taskStoppedWorker{worker: worker, reason: w.Reason, fix: w.Fix})
+			} else {
+				pass.asks = append(pass.asks, worker)
 			}
 		case taskStatusFailed:
 			if !slices.Contains(current, worker) {
@@ -1101,19 +1133,7 @@ func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, wo
 	switch {
 	case len(pass.needs) > 0:
 		res.Status = taskStatusNeedsInput
-		if pass.needsReason != "" {
-			// No request to answer: keep the worker's own recovery, then
-			// point back at the parent task.
-			res.Reason = pass.needsReason
-			if len(pass.needs) > 1 {
-				res.Reason += "; also waiting: " + strings.Join(pass.needs[1:], ", ")
-			}
-			res.Fix = fmt.Sprintf("%s; then keep following the task with `ao task status %s`", pass.needsFix, res.TaskID)
-			break
-		}
-		res.Reason = fmt.Sprintf("worker %s is waiting for your answer or approval", strings.Join(pass.needs, ", "))
-		// Name the worker, not the orchestrator, as the session to answer.
-		res.Fix = answerInSessionFix(pass.needs[0], res.TaskID)
+		res.Reason, res.Fix = waitingWorkersResult(pass, res.TaskID)
 	case len(pass.failed) > 0 && turnDone:
 		res.Status, res.Reason, res.Fix = taskStatusFailed, pass.failReason, pass.failFix
 	case len(pass.active) > 0 || len(pass.failed) > 0:
@@ -1429,11 +1449,12 @@ func terminalTaskUnconfirmed(sess taskSession) taskEvaluation {
 // recorder shortened keeps only the brief's two ends, so a different brief
 // of the same length with the same ends would match too: when the shortened
 // records that match differ from each other, the brief's own turn cannot be
-// told apart and none is chosen (the task stays unconfirmed). The same brief
-// recorded twice is not ambiguous; its first turn is the task's.
+// told apart and none is chosen (the task stays unconfirmed). A complete
+// match takes precedence over shortened ones wherever it appears. The same
+// brief recorded twice is not ambiguous; its first turn is the task's.
 func selectTerminalTaskTurn(turns []domain.HandoffTurn, id taskID, since time.Time) int {
 	length, hash, fingerprinted := id.terminalBriefFingerprint()
-	found, first := -1, ""
+	found, first, ambiguous := -1, "", false
 	for i, turn := range turns {
 		if turn.At.Before(since) {
 			continue
@@ -1446,18 +1467,19 @@ func selectTerminalTaskTurn(turns []domain.HandoffTurn, id taskID, since time.Ti
 			continue
 		}
 		if len(text) == length {
-			// A complete record: its whole text matched the brief.
-			if found < 0 {
-				return i
-			}
-			continue
+			// A complete record: its whole text matched the brief, which
+			// outweighs any shortened match before it.
+			return i
 		}
 		switch {
 		case found < 0:
 			found, first = i, text
 		case text != first:
-			return -1
+			ambiguous = true
 		}
+	}
+	if ambiguous {
+		return -1
 	}
 	return found
 }
@@ -1506,7 +1528,7 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 		if terminalTask {
 			// Terminal history has no records of the workers the turn started,
 			// so this confirms the orchestrator's own turn only.
-			done.reason = "the orchestrator finished its turn (terminal session history); a terminal orchestrator does not report the workers it started, so check them with `ao session ls`"
+			done.reason = "the orchestrator finished its turn (terminal session history); a terminal orchestrator does not report the workers it started, so check them with `ao session ls --include-terminated`"
 		}
 		return done
 	}
@@ -1613,7 +1635,9 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 	}
 	deadline := c.deps.Now().Add(timeout)
 	last := res
-	harness, phase := "", ""
+	// A reading the start already made (such as an agent back at its prompt
+	// without a reply) keeps its phase until a later read replaces it.
+	harness, phase := "", res.phase
 	sawTerminalWork := res.phase == taskPhaseTerminalActive
 	// anyRead: a status read succeeded during this wait, or the start already
 	// read the task (a standalone wait begins with only the caller's id).

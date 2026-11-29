@@ -76,7 +76,8 @@ reading `needs_input` after the session records later work (for example a
 done, so check the session and decide.
 
 For a terminal orchestrator, `done` confirms its own turn only: its history
-has no records of the workers it started, so check those with `ao session ls`.
+has no records of the workers it started, so check those with `ao session ls
+--include-terminated` (finished workers are hidden without it).
 
 A terminal orchestrator that was just started gets about 15 seconds to boot
 before the brief is typed into it. If the brief still lands in its terminal
@@ -142,8 +143,11 @@ that worker with `ao session get <id>`.
   worker (followed by its session id) working and then back at its prompt, it
   reports `running` (started), because that work may predate the task; check
   the session with `ao session get <id>`. A terminal orchestrator's task is
-  never confirmed that way: without a matching recorded turn it stays
-  `starting`, and the wait can end with exit `4`.
+  never confirmed that way: activity cannot show that it took the brief.
+  Without a matching recorded turn the status follows the session: a blocked
+  session reads `needs_input` (check it for an approval prompt), an exited or
+  archived one reads `failed`, and otherwise it stays `starting`, so the wait
+  can end with exit `4`.
 - If the reason says delivery could not be confirmed, check `ao session ls` or
   `ao session history <id>` before starting the task again, so it does not run
   twice.
