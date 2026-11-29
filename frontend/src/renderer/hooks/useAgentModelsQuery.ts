@@ -41,6 +41,25 @@ export function discardPendingAgentModelReads(queryKey: QueryKey, { reread = fal
 	}
 }
 
+const isOpenCode = (agentId: string) => agentId === "opencode" || agentId === "opencode-v2";
+
+/**
+ * The models an OpenCode picker offers: the ACP choices the catalog names as
+ * runnable, plus its default. The rest is the native provider cache, which ACP
+ * rejects and only Settings browses. The daemon already sends pickers this
+ * list; this also narrows a Settings catalog reused as a picker's first paint,
+ * and responses from daemons that send every model.
+ */
+export function openCodePickerCatalog(catalog: AgentModelCatalog): AgentModelCatalog {
+	if (!catalog.runnableModels?.length) return catalog;
+	const runnable = new Set(catalog.runnableModels);
+	const models = catalog.models.filter((model) => runnable.has(model.id) || model.isDefault);
+	return models.length === catalog.models.length ? catalog : { ...catalog, models };
+}
+
+// OpenCode picker responses lack Settings metadata, so they are saved apart
+// from the full catalog Settings opens on.
+const snapshotVariant = (agentId: string, catalogOnly: boolean) => (!catalogOnly && isOpenCode(agentId) ? "picker" as const : undefined);
 
 /** Whether the daemon is still refreshing this catalog in the background. */
 export function isRefreshingCatalog(catalog: Pick<AgentModelCatalog, "refreshState"> | undefined): boolean {
@@ -83,10 +102,12 @@ async function requestAgentModels(
 	signal?.throwIfAborted();
 	if (result.error) throw apiErrorException(result.error);
 	const catalog = result.data as AgentModelCatalog;
-	const normalized = agentId === "claude-code" ? { ...catalog, models: foldClaudeAliasDefault(catalog.models) } : catalog;
+	const normalized = agentId === "claude-code"
+		? { ...catalog, models: foldClaudeAliasDefault(catalog.models) }
+		: isOpenCode(agentId) && !catalogOnly ? openCodePickerCatalog(catalog) : catalog;
 	if (mode !== "cached" || catalogOnly) {
 		const snapshot = catalogOnly ? withCachedModelUsage(normalized, readCachedAgentModels(agentId, catalogScope, hostId)) : normalized;
-		cacheAgentModels(snapshot, agentId, catalogScope, hostId);
+		cacheAgentModels(snapshot, agentId, catalogScope, hostId, snapshotVariant(agentId, catalogOnly));
 	}
 	return normalized;
 }
@@ -97,14 +118,21 @@ export function agentModelsQueryOptions(agentId: string, scope: string, hostId?:
 	return queryOptions<AgentModelCatalog>({
 		// Both read the shared daemon catalog; only task responses add recency.
 		queryKey: catalogOnly ? [...key, "catalog"] as const : key,
-		initialData: () => readCachedAgentModels(agentId, catalogScope, hostId),
+		initialData: () => {
+			const variant = snapshotVariant(agentId, catalogOnly);
+			if (!variant) return readCachedAgentModels(agentId, catalogScope, hostId);
+			// Paint at once when only Settings has saved this catalog, rather than
+			// waiting for the picker read and its session-history recency.
+			const browsing = readCachedAgentModels(agentId, catalogScope, hostId);
+			return readCachedAgentModels(agentId, catalogScope, hostId, variant) ?? (browsing && openCodePickerCatalog(browsing));
+		},
 		initialDataUpdatedAt: 0,
 		queryFn: async ({ client, signal }): Promise<AgentModelCatalog> => {
-			if (!catalogOnly && (agentId === "opencode" || agentId === "opencode-v2")) {
-				// One response contains all picker options and recency. Fetching the
+			if (!catalogOnly && isOpenCode(agentId)) {
+				// One response contains the picker's options and recency. Fetching the
 				// Settings browsing catalog first duplicates the largest catalog.
 				const browsing = client.getQueryData<AgentModelCatalog>([...key, "catalog"]);
-				if (!client.getQueryData(key) && browsing) client.setQueryData(key, browsing);
+				if (!client.getQueryData(key) && browsing) client.setQueryData(key, openCodePickerCatalog(browsing));
 				const before = client.getQueryData<AgentModelCatalog>(key);
 				const requestKey = openCodeRequestPrefix(agentId, hostId) + catalogScope;
 				let result: AgentModelCatalog;
@@ -142,7 +170,7 @@ export function agentModelsQueryOptions(agentId: string, scope: string, hostId?:
 				}
 				const current = client.getQueryData<AgentModelCatalog>(key);
 				const latest = current && current !== before ? current : result;
-				cacheAgentModels(latest, agentId, catalogScope, hostId);
+				cacheAgentModels(latest, agentId, catalogScope, hostId, "picker");
 				return latest;
 			}
 			if (catalogOnly) return requestAgentModels(agentId, catalogScope, "cached", hostId, true, signal);

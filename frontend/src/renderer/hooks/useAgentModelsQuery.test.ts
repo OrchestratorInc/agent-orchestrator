@@ -2,10 +2,10 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../lib/api-client";
 import { cacheAgentModels, readCachedAgentModels } from "../lib/agent-model-cache";
-import { agentModelsQueryOptions, discardPendingAgentModelReads, invalidateAgentModelCatalogs, modelCatalogAuthIssue, type AgentModelCatalog } from "./useAgentModelsQuery";
+import { agentModelsQueryOptions, discardPendingAgentModelReads, invalidateAgentModelCatalogs, modelCatalogAuthIssue, openCodePickerCatalog, refreshAgentModels, type AgentModelCatalog } from "./useAgentModelsQuery";
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: vi.fn() },
+	apiClient: { GET: vi.fn(), POST: vi.fn() },
 	apiErrorMessage: () => "Model request failed",
 }));
 
@@ -428,14 +428,14 @@ describe("OpenCode single-read catalogs", () => {
 			finishOld({ data: old });
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(client.getQueryData(options.queryKey)).toBeUndefined();
-			expect(readCachedAgentModels(agentId, "")).toBeUndefined();
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")).toBeUndefined();
 			// Settling the old GET must not remove the new pending entry.
 			unsubscribeSecond();
 			const third = new QueryObserver(client, options);
 			unsubscribeThird = third.subscribe(() => {});
 			finishNew({ data: fresh });
 			await vi.waitFor(() => expect(third.getCurrentResult().data).toEqual(fresh));
-			expect(readCachedAgentModels(agentId, "")?.models).toEqual(fresh.models);
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")?.models).toEqual(fresh.models);
 			expect(apiClient.GET).toHaveBeenCalledTimes(2);
 			expect(third.getCurrentResult().isStale).toBe(false);
 		} finally {
@@ -481,7 +481,7 @@ describe("OpenCode single-read catalogs", () => {
 			finish[0]({ data: first });
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(client.getQueryData(options.queryKey)).toBeUndefined();
-			expect(readCachedAgentModels(agentId, "")).toBeUndefined();
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")).toBeUndefined();
 			// An older read's cleanup must keep the replacement shared.
 			unsubscribes.pop()?.();
 			const last = mount();
@@ -491,7 +491,7 @@ describe("OpenCode single-read catalogs", () => {
 			finish[1]({ data: second });
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(last.getCurrentResult().data).toEqual(fresh);
-			expect(readCachedAgentModels(agentId, "")?.models).toEqual(fresh.models);
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")?.models).toEqual(fresh.models);
 			expect(apiClient.GET).toHaveBeenCalledTimes(3);
 			expect(last.getCurrentResult().isStale).toBe(false);
 		} finally {
@@ -529,10 +529,10 @@ describe("OpenCode single-read catalogs", () => {
 			finishOld({ data: old });
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(remounted.getCurrentResult().data).toBeUndefined();
-			expect(readCachedAgentModels(agentId, "")).toBeUndefined();
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")).toBeUndefined();
 			finishNew({ data: fresh });
 			await vi.waitFor(() => expect(remounted.getCurrentResult().data).toEqual(fresh));
-			expect(readCachedAgentModels(agentId, "")?.models).toEqual(fresh.models);
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")?.models).toEqual(fresh.models);
 		} finally {
 			finishOld?.({ data: old });
 			finishNew?.({ data: fresh });
@@ -573,7 +573,7 @@ describe("OpenCode single-read catalogs", () => {
 			finishNew({ data: fresh });
 			await prefetch;
 			expect(client.getQueryData(options.queryKey)).toEqual(fresh);
-			expect(readCachedAgentModels(agentId, "")?.models).toEqual(fresh.models);
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")?.models).toEqual(fresh.models);
 		} finally {
 			finishOld({ data: old });
 			finishNew({ data: fresh });
@@ -606,7 +606,7 @@ describe("OpenCode single-read catalogs", () => {
 			finish["opencode"][1]({ data: entry("opencode", "new") });
 			await prefetches;
 			expect(client.getQueryData(changed.queryKey)?.models).toEqual(entry("opencode", "new").models);
-			expect(readCachedAgentModels("opencode", "")?.models).toEqual(entry("opencode", "new").models);
+			expect(readCachedAgentModels("opencode", "", undefined, "picker")?.models).toEqual(entry("opencode", "new").models);
 			expect(client.getQueryData(other.queryKey)?.models).toEqual(entry("opencode-v2", "current").models);
 			expect(apiClient.GET).toHaveBeenCalledTimes(3);
 		} finally {
@@ -639,7 +639,7 @@ describe("OpenCode single-read catalogs", () => {
 			poll(); poll(); poll();
 			finish[1]({ data: catalog });
 			await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(catalog));
-			expect(readCachedAgentModels(agentId, "")?.models).toEqual(catalog.models);
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")?.models).toEqual(catalog.models);
 			expect(apiClient.GET).toHaveBeenCalledTimes(2);
 		} finally {
 			for (const resolve of finish) resolve({ data: catalog });
@@ -664,8 +664,8 @@ describe("OpenCode single-read catalogs", () => {
 			finish({ data: before });
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(observer.getCurrentResult().data).toEqual(after);
-			expect(readCachedAgentModels("opencode", "")?.models).toEqual(after.models);
-			expect(readCachedAgentModels("opencode", "")?.warning).toBeUndefined();
+			expect(readCachedAgentModels("opencode", "", undefined, "picker")?.models).toEqual(after.models);
+			expect(readCachedAgentModels("opencode", "", undefined, "picker")?.warning).toBeUndefined();
 			expect(apiClient.GET).toHaveBeenCalledTimes(2);
 		} finally { finish({ data: before }); unsubscribe(); client.clear(); }
 	});
@@ -683,7 +683,7 @@ describe("OpenCode single-read catalogs", () => {
 			client.setQueryData(options.queryKey, fresh);
 			finish({ data: old });
 			expect(await pending).toEqual(fresh);
-			expect(readCachedAgentModels("opencode", "")?.models).toEqual(fresh.models);
+			expect(readCachedAgentModels("opencode", "", undefined, "picker")?.models).toEqual(fresh.models);
 		} finally { finish({ data: old }); client.clear(); }
 	});
 
@@ -701,11 +701,113 @@ describe("OpenCode single-read catalogs", () => {
 			await client.fetchQuery(agentModelsQueryOptions(agentId, "project-c"));
 			expect(apiClient.GET).toHaveBeenCalledTimes(1);
 			expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/models", { params: { path: { agent: agentId }, query: { projectId: undefined } } });
-			expect(readCachedAgentModels(agentId, "")?.models).toEqual(catalog.models);
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")?.models).toEqual(catalog.models);
 			// Settings still explicitly requests every provider's browsing metadata.
 			await client.fetchQuery(agentModelsQueryOptions(agentId, "", undefined, true));
 			expect(apiClient.GET).toHaveBeenCalledTimes(2);
 			expect(apiClient.GET).toHaveBeenLastCalledWith("/api/v1/agents/{agent}/models", { params: { path: { agent: agentId }, query: { projectId: undefined, catalogOnly: true } } });
 		} finally { client.clear(); }
+	});
+
+	// A full catalog as Settings receives it: ACP choices plus the native
+	// provider cache, with the metadata only Settings shows.
+	const fullCatalog = (agentId: string): AgentModelCatalog => ({
+		agentId,
+		models: [
+			{ id: "acp/default", label: "Default", isDefault: true, contextWindow: 200_000, inputs: ["text", "image"] },
+			{ id: "acp/other", label: "Other", contextWindow: 128_000 },
+			{ id: "cache/unrunnable", label: "Unrunnable", contextWindow: 64_000 },
+		],
+		runnableModels: ["acp/default", "acp/other"],
+		selectionMode: "catalog", customModelEntry: "direct", allowCustom: true, source: "cli", stale: false, fetchedAt: "2026-10-18T00:00:00Z",
+	});
+	// What the daemon sends a picker for the same catalog.
+	const pickerCatalog = (agentId: string): AgentModelCatalog => ({
+		...fullCatalog(agentId),
+		models: [{ id: "acp/default", label: "Default", isDefault: true }, { id: "acp/other", label: "Other" }],
+	});
+
+	it.each(["opencode", "opencode-v2"])("keeps Settings' full %s snapshot when a picker saves its reduced catalog", async (agentId) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		cacheAgentModels(fullCatalog(agentId), agentId, "");
+		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: pickerCatalog(agentId) } as never).mockRejectedValueOnce(new Error("daemon unavailable"));
+		try {
+			expect(await client.fetchQuery(agentModelsQueryOptions(agentId, ""))).toEqual(pickerCatalog(agentId));
+			expect(readCachedAgentModels(agentId, "", undefined, "picker")?.models).toEqual(pickerCatalog(agentId).models);
+			expect(readCachedAgentModels(agentId, "")?.models).toEqual(fullCatalog(agentId).models);
+			// Settings opens on its own snapshot, context windows included, even
+			// when its read fails.
+			const settings = new QueryObserver(client, agentModelsQueryOptions(agentId, "", undefined, true));
+			const unsubscribe = settings.subscribe(() => {});
+			try {
+				await vi.waitFor(() => expect(settings.getCurrentResult().status).toBe("error"));
+				expect(settings.getCurrentResult().data?.models.map((model) => model.contextWindow)).toEqual([200_000, 128_000, 64_000]);
+			} finally { unsubscribe(); }
+		} finally { client.clear(); }
+	});
+
+	it("saves a picker refresh to the picker snapshot only", async () => {
+		vi.mocked(apiClient.POST).mockResolvedValueOnce({ data: fullCatalog("opencode") } as never);
+		cacheAgentModels(fullCatalog("opencode"), "opencode", "");
+		// An older daemon may still send every model; the picker keeps its choices.
+		expect((await refreshAgentModels("opencode", "")).models.map((model) => model.id)).toEqual(["acp/default", "acp/other"]);
+		expect(readCachedAgentModels("opencode", "", undefined, "picker")?.models.map((model) => model.id)).toEqual(["acp/default", "acp/other"]);
+		expect(readCachedAgentModels("opencode", "")?.models).toEqual(fullCatalog("opencode").models);
+	});
+
+	it.each(["opencode", "opencode-v2"])("narrows a full %s response to the runnable choices and default", async (agentId) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const full = { ...fullCatalog(agentId), runnableModels: ["acp/other"] };
+		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: full } as never);
+		try {
+			const catalog = await client.fetchQuery(agentModelsQueryOptions(agentId, ""));
+			expect(catalog.models.map((model) => model.id)).toEqual(["acp/default", "acp/other"]);
+		} finally { client.clear(); }
+	});
+
+	it("offers every model of a catalog that names no runnable models", () => {
+		const scoped = { ...fullCatalog("opencode"), runnableModels: undefined };
+		expect(openCodePickerCatalog(scoped)).toBe(scoped);
+	});
+
+	it.each(["opencode", "opencode-v2"])("paints %s picker choices from Settings' snapshot before the picker read returns", async (agentId) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		cacheAgentModels(fullCatalog(agentId), agentId, "");
+		let finish!: (value: { data: AgentModelCatalog }) => void;
+		vi.mocked(apiClient.GET).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }) as never);
+		const observer = new QueryObserver(client, agentModelsQueryOptions(agentId, ""));
+		const unsubscribe = observer.subscribe(() => {});
+		try {
+			// No picker snapshot exists yet, and the read (with session-history
+			// recency) is still pending.
+			expect(observer.getCurrentResult().data?.models.map((model) => model.id)).toEqual(["acp/default", "acp/other"]);
+			expect(observer.getCurrentResult().isPending).toBe(false);
+			await vi.waitFor(() => expect(apiClient.GET).toHaveBeenCalledTimes(1));
+			const used = pickerCatalog(agentId);
+			used.models[1] = { ...used.models[1], lastUsedAt: "2026-10-18T01:00:00Z" };
+			finish({ data: used });
+			await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(used));
+		} finally { finish?.({ data: pickerCatalog(agentId) }); unsubscribe(); client.clear(); }
+	});
+
+	it("prefers the saved picker snapshot over Settings' catalog", () => {
+		cacheAgentModels(fullCatalog("opencode"), "opencode", "");
+		const saved = { ...pickerCatalog("opencode"), models: [{ id: "acp/saved", label: "Saved" }] };
+		cacheAgentModels(saved, "opencode", "", undefined, "picker");
+		const initial = agentModelsQueryOptions("opencode", "").initialData;
+		expect(typeof initial === "function" ? initial() : initial).toMatchObject({ models: saved.models });
+	});
+
+	it("narrows Settings' loaded catalog used as the picker's first paint", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(agentModelsQueryOptions("opencode", "", undefined, true).queryKey, fullCatalog("opencode"));
+		let finish!: (value: { data: AgentModelCatalog }) => void;
+		vi.mocked(apiClient.GET).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }) as never);
+		const observer = new QueryObserver(client, agentModelsQueryOptions("opencode", ""));
+		const unsubscribe = observer.subscribe(() => {});
+		try {
+			await vi.waitFor(() => expect(observer.getCurrentResult().data?.models.map((model) => model.id)).toEqual(["acp/default", "acp/other"]));
+			expect(apiClient.GET).toHaveBeenCalledTimes(1);
+		} finally { finish({ data: pickerCatalog("opencode") }); unsubscribe(); client.clear(); }
 	});
 });

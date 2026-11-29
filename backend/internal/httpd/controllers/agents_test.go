@@ -352,36 +352,50 @@ func btoi(value bool) int {
 	return 0
 }
 
-// This credential-free fixture models the provider-cache expansion, not a
-// measurement of the unavailable configured perf-lab machine.
-func TestOpenCodeModelPayloadPreservesOptions(t *testing.T) {
+// This credential-free fixture models a native provider cache the size of a
+// real one (~10,000 models), of which ACP session/new offers a few hundred.
+func TestOpenCodePickerPayloadKeepsRunnableModels(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	usedAt := time.Date(2026, 10, 18, 1, 0, 0, 0, time.UTC)
-	catalog := ports.AgentModelCatalog{AgentID: "opencode", Providers: []string{"provider-0"}, BinaryVersion: "fixture-version", InputFingerprint: "fixture-fingerprint", Models: []ports.AgentModelInfo{}, RunnableModels: []string{"provider-0/model-0"}, Metadata: map[string]string{"source": "fixture"}}
-	for i := 0; i < 10000; i++ {
-		catalog.Models = append(catalog.Models, ports.AgentModelInfo{ID: fmt.Sprintf("provider-%d/model-%d", i%100, i), Label: fmt.Sprintf("Model %d", i), Provider: fmt.Sprintf("provider-%d", i%100), ContextWindow: 200000, Inputs: []string{"text", "image"}, Efforts: []string{"low", "high"}, DefaultEffort: "low", SupportsFast: true, LastUsedAt: &usedAt, IsDefault: i == 0})
+	newCatalog := func(agentID string, runnable int) ports.AgentModelCatalog {
+		catalog := ports.AgentModelCatalog{AgentID: agentID, Providers: []string{"provider-0"}, BinaryVersion: "fixture-version", InputFingerprint: "fixture-fingerprint", Models: []ports.AgentModelInfo{}, Metadata: map[string]string{"source": "fixture"}}
+		for i := 0; i < 10000; i++ {
+			id := fmt.Sprintf("provider-%d/model-%d", i%100, i)
+			catalog.Models = append(catalog.Models, ports.AgentModelInfo{ID: id, Label: fmt.Sprintf("Model %d", i), Provider: fmt.Sprintf("provider-%d", i%100), ContextWindow: 200000, Inputs: []string{"text", "image"}, Efforts: []string{"low", "high"}, DefaultEffort: "low", SupportsFast: true, LastUsedAt: &usedAt, IsDefault: i == 0})
+			if i < runnable {
+				catalog.RunnableModels = append(catalog.RunnableModels, id)
+			}
+		}
+		return catalog
 	}
-	service := &fakeAgentCatalog{models: catalog}
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Agents: service}, httpd.ControlDeps{}))
-	defer srv.Close()
 	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
 	defer client.CloseIdleConnections()
-	original, err := json.Marshal(catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
-		query    string
-		browsing bool
+		name, agentID, query string
+		runnable             int
+		browsing             bool
+		wantModels           int
 	}{
-		{"", false}, {"?catalogOnly=true", true}, {"/refresh", false},
+		{name: "picker", agentID: "opencode", runnable: 200, wantModels: 200},
+		{name: "picker v2", agentID: "opencode-v2", runnable: 200, wantModels: 200},
+		{name: "refresh", agentID: "opencode", query: "/refresh", runnable: 200, wantModels: 200},
+		{name: "settings", agentID: "opencode", query: "?catalogOnly=true", runnable: 200, browsing: true, wantModels: 10000},
+		// A credential-scoped catalog names no runnable models, so every model stays.
+		{name: "credential scope", agentID: "opencode", wantModels: 10000},
 	} {
-		t.Run(tc.query, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := newCatalog(tc.agentID, tc.runnable)
+			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Agents: &fakeAgentCatalog{models: catalog}}, httpd.ControlDeps{}))
+			defer srv.Close()
+			original, err := json.Marshal(catalog)
+			if err != nil {
+				t.Fatal(err)
+			}
 			method := http.MethodGet
 			if tc.query == "/refresh" {
 				method = http.MethodPost
 			}
-			req, err := http.NewRequest(method, srv.URL+"/api/v1/agents/opencode/models"+tc.query, nil)
+			req, err := http.NewRequest(method, srv.URL+"/api/v1/agents/"+tc.agentID+"/models"+tc.query, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -401,8 +415,8 @@ func TestOpenCodeModelPayloadPreservesOptions(t *testing.T) {
 			if err := json.Unmarshal(raw, &got); err != nil {
 				t.Fatal(err)
 			}
-			if len(got.Models) != len(catalog.Models) {
-				t.Fatalf("lost models: %d", len(got.Models))
+			if len(got.Models) != tc.wantModels {
+				t.Fatalf("models: got %d want %d", len(got.Models), tc.wantModels)
 			}
 			for i, model := range got.Models {
 				want := catalog.Models[i]
@@ -414,6 +428,9 @@ func TestOpenCodeModelPayloadPreservesOptions(t *testing.T) {
 					t.Fatalf("model %d changed: %#v want %#v", i, model, want)
 				}
 			}
+			if !got.Models[0].IsDefault {
+				t.Fatal("default model dropped")
+			}
 			if !reflect.DeepEqual(got.RunnableModels, catalog.RunnableModels) {
 				t.Fatal("runnable options changed")
 			}
@@ -423,10 +440,13 @@ func TestOpenCodeModelPayloadPreservesOptions(t *testing.T) {
 			if !tc.browsing && len(raw) >= len(original) {
 				t.Fatal("picker JSON did not shrink")
 			}
-			t.Logf("synthetic 10000-model fixture: before JSON=%d after JSON=%d browsing=%v", len(original), len(raw), tc.browsing)
+			if tc.runnable > 0 && !tc.browsing && len(raw) >= 100*1024 {
+				t.Fatalf("picker JSON is %d bytes, want under 100 KB", len(raw))
+			}
+			if catalog.Models[0].ContextWindow != 200000 || len(catalog.Models[0].Inputs) != 2 || len(catalog.Models) != 10000 {
+				t.Fatal("shared catalog mutated")
+			}
+			t.Logf("10000-model fixture, %d runnable: before JSON=%d after JSON=%d", tc.runnable, len(original), len(raw))
 		})
-	}
-	if catalog.Models[0].ContextWindow != 200000 || len(catalog.Models[0].Inputs) != 2 {
-		t.Fatal("shared catalog mutated")
 	}
 }
