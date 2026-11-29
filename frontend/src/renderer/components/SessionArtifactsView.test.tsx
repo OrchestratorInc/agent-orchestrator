@@ -213,6 +213,9 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.type(screen.getByRole("textbox"), "make the chart wider");
 		// Enter keeps the comment; the file's bar sends its comments, after Send to agent's dialog.
 		await userEvent.keyboard("{Enter}");
+		// The bar sits above the zoom controls, both at the bottom centre, so each stays clickable.
+		expect(screen.getByRole("group", { name: "Zoom" })).toHaveClass("bottom-3");
+		expect(await screen.findByTestId("artifact-comments-bar")).toHaveClass("bottom-14");
 		await userEvent.click(within(await screen.findByTestId("artifact-comments-bar")).getByRole("button", { name: "Send to agent" }));
 		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Send" }));
 

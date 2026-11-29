@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, MessageSquare, Se
 import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
 import { formatArtifactCommentTime } from "../../../shared/artifact-comments";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
+import { useArtifactZoomController, useArtifactZoomState } from "../../lib/artifact-zoom";
 import { cn } from "../../lib/utils";
 import { useArtifactCommentsStore, usePendingArtifactComments, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { Button } from "../ui/button";
@@ -421,6 +422,8 @@ export function LocalArtifactCommentsBar({ containerRef, name, queue }: { contai
 	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const count = comments.length;
+	// The viewer's zoom controls float at the bottom centre too; the bar sits above them while the file can zoom.
+	const { available: zoomable } = useArtifactZoomState(useArtifactZoomController());
 	// Send to agent asks first, as a published thread's does, with an optional note.
 	const [sendOpen, setSendOpen] = useState(false);
 	useEffect(() => {
@@ -461,7 +464,7 @@ export function LocalArtifactCommentsBar({ containerRef, name, queue }: { contai
 		container.scrollTo({ top: Math.max(0, range.getBoundingClientRect().top - box.top + container.scrollTop - container.clientHeight / 3), behavior: "smooth" });
 	};
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-3" data-artifact-comment-ui="" data-testid="artifact-comments-bar">
+		<div className={cn("pointer-events-none absolute inset-x-0 z-10 flex justify-center px-3", zoomable ? "bottom-14" : "bottom-4")} data-artifact-comment-ui="" data-testid="artifact-comments-bar">
 			<Popover open={open && count > 0} onOpenChange={(next) => setReviewOpen(next ? key : null)}>
 				<PopoverAnchor asChild>
 					<div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-(--color-border-overlay) bg-overlay py-1 pl-3 pr-1 text-sm shadow-(--shadow-popover)" role="toolbar" aria-label={t("artifactComments.local.barLabel")}>
