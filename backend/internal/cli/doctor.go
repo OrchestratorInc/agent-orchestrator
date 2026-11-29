@@ -46,7 +46,8 @@ type doctorCheck struct {
 	// summary line unless --verbose; --json keeps every check.
 	notInstalled bool
 	// pathOnly marks a not-installed check made without the daemon's agent
-	// list (daemon down), so agents only the daemon finds are not counted.
+	// list (daemon down or its list unreadable), so agents only the daemon
+	// finds are not counted.
 	pathOnly bool
 }
 
@@ -221,7 +222,7 @@ func collapseNotInstalledAgents(checks []doctorCheck) []doctorCheck {
 		if pathOnly {
 			// The daemon's list also finds agents outside this PATH and the
 			// app's built-in agent; without it the count may be short.
-			summary.Message += "; the daemon is not running, so agents only it can find (such as a built-in agent) are not counted: start it with `ao start` and run `ao doctor` again"
+			summary.Message += "; the daemon's agent list could not be read (is the daemon running? see `ao status`), so agents only it can find, such as a built-in agent, are not counted"
 		}
 	}
 	out := make([]doctorCheck, 0, len(checks)-len(missing)+1)
