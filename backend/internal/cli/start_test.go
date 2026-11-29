@@ -729,4 +729,20 @@ func TestRunStart_CancelledWaitPrintsNoDaemonVerdict(t *testing.T) {
 	if waited := clock.now.Sub(time.Unix(1000, 0)); waited >= startDaemonWait {
 		t.Fatalf("cancelled wait still ran the full budget (%s)", waited)
 	}
+
+	// --json leaves the daemon fields out too, instead of reporting the last
+	// probe of a wait nobody finished.
+	out.Reset()
+	cmd = NewRootCommand(Deps{
+		Out: &out, Err: &errOut,
+		CommandOutput: func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
+		Now:           clock.Now, Sleep: clock.Sleep,
+	})
+	cmd.SetArgs([]string{"start", "--json"})
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		t.Fatalf("start --json failed: %v\nstderr=%s", err, errOut.String())
+	}
+	if strings.Contains(out.String(), `"daemon"`) || strings.Contains(out.String(), `"daemonError"`) || !strings.Contains(out.String(), `"opened": true`) {
+		t.Fatalf("cancelled --json wait = %s", out.String())
+	}
 }

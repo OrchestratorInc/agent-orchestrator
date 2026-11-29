@@ -145,8 +145,11 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 		began := c.deps.Now()
 		daemon = c.waitForDaemonReady(ctx, startDaemonWait)
 		waitedFor = c.deps.Now().Sub(began).Round(time.Second)
-		res.Daemon = string(daemon.State)
-		res.DaemonError = daemon.Error
+		// A cancelled wait says nothing about the daemon, in JSON as in text.
+		if ctx.Err() == nil {
+			res.Daemon = string(daemon.State)
+			res.DaemonError = daemon.Error
+		}
 	}
 
 	if opts.json {
