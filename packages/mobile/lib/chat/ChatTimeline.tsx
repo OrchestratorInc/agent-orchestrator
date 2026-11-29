@@ -117,6 +117,7 @@ import {
 	canRollbackTurn,
 	conversationTimelineRenderPlan,
 	editableHumanTurns,
+	newestLiveGroupIndex,
 	sameEditableTurns,
 	countActivityNodes,
 	partitionTurnItems,
@@ -429,7 +430,8 @@ function Timeline({
 	// Only while the turn is the newest row: room above a later row would be a gap.
 	// The message's row is measured from its first frame (so it is not redrawn
 	// once the room comes); the room follows once the keyboard is known.
-	const roomKey = sent && sent.index === groups.length - 1 ? groups[sent.index].key : undefined;
+	// PR feedback queued behind the running turn draws below it, and below its room.
+	const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;
 	const roomItem = roomKey ? sent?.item.id : undefined;
 	const room = roomKey && listHeight && roomKeyboard?.at === sentAt
 		? sentTurnRoom({ listHeight, keyboard: roomKeyboard?.keyboard ?? 0, topClear: underHeader + topInset + space.md, endPad, share: SENT_ROOM_SHARE })

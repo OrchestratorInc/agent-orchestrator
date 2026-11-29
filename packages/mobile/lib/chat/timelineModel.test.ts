@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -150,6 +150,27 @@ describe("mobile Chat timeline model", () => {
 			["turn-q1", ["f1", "f2"]],
 			["turn-q3", ["f3"]],
 		]);
+	});
+
+	it("keeps a just-sent turn the newest live row when PR feedback queues behind it", () => {
+		const value = snapshot();
+		value.turns = [
+			{ id: "t1", state: "completed", providerTurnId: "p1", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "t2", state: "running", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 3 },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 5 },
+		];
+		value.items = [
+			value.items[0]!,
+			{ ...value.items[2]!, sequence: 2 },
+			{ kind: "message", id: "sent", turnId: "t2", sequence: 3, revision: 1, role: "user", origin: "human", text: "Also handle the keyboard", streaming: false, createdAt: "" },
+			{ kind: "message", id: "ci", turnId: "q1", sequence: 5, revision: 1, role: "user", origin: "automation", text: "CI is failing on PR #12.\n\nFailed: lint (failed)\n\nUse the included log tail and failure URL first.\nPR: https://github.com/o/r/pull/12", streaming: false, createdAt: "" },
+		];
+		const groups = groupConversationByTurn(value);
+		expect(groups.map((group) => group.key)).toEqual(["turn-t1", "turn-t2", "turn-q1"]);
+		// The sent turn keeps its room: the queued line draws below it.
+		expect(newestLiveGroupIndex(groups)).toBe(1);
+		expect(newestLiveGroupIndex(groups.slice(0, 2))).toBe(1);
+		expect(newestLiveGroupIndex([])).toBe(-1);
 	});
 
 	it("shows a starting session's opening brief as sent instead of queued", () => {

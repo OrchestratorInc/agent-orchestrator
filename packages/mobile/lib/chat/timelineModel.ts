@@ -125,6 +125,19 @@ export function groupConversationByTurn(
 }
 
 /**
+ * The newest group that is not a queued turn: where the conversation's live
+ * edge is. The only queued turns the timeline draws are PR feedback waiting
+ * behind the running turn ("after this turn"), and they sort after it; the
+ * turn a send started is still the newest row the person is reading.
+ */
+export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>): number {
+	for (let index = groups.length - 1; index >= 0; index--) {
+		if (groups[index]!.turn?.state !== "queued") return index;
+	}
+	return groups.length - 1;
+}
+
+/**
  * Queued turns that hold only one PR's review comments or failing CI, back to
  * back, as one group. The daemon queues each comment that arrives while the
  * agent works as its own turn, so a review round would stack one line per
