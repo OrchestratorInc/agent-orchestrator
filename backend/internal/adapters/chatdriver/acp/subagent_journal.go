@@ -73,13 +73,14 @@ func (c *conversation) launchToolName(tool *toolState) string {
 }
 
 // observeJournalLaunch starts reading the store once a turn launches a
-// subagent.
+// subagent. Once the turn is settling, drainSubagentJournal does the reading,
+// so a launch seen then starts no poll that would outlive the turn.
 func (c *conversation) observeJournalLaunch(tool *toolState) {
 	if c.launchToolName(tool) == "" {
 		return
 	}
 	c.mu.Lock()
-	if c.activeTurn == "" || c.sessionID == "" {
+	if c.activeTurn == "" || c.sessionID == "" || c.settlingTurn == c.activeTurn {
 		c.mu.Unlock()
 		return
 	}

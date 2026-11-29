@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,7 +98,8 @@ func TestChildWorkFilesUnderItsLaunch(t *testing.T) {
 	if len(second) != 3 {
 		t.Fatalf("second read = %d updates, want result, message, hand-back", len(second))
 	}
-	if result := second[0].ToolCallUpdate; result == nil || *result.Status != acpsdk.ToolCallStatusCompleted || result.RawOutput != "README.md\n" {
+	if result := second[0].ToolCallUpdate; result == nil || result.ToolCallId != call.ToolCallId || parentOf(t, result.Meta) != "0:call_2" ||
+		*result.Status != acpsdk.ToolCallStatusCompleted || result.RawOutput != "README.md\n" {
 		t.Fatalf("result = %+v", second[0])
 	}
 	message := second[1].AgentMessageChunk
@@ -184,4 +186,35 @@ type stubAugmenter struct{}
 
 func (stubAugmenter) AugmentRuntimeEnv(env map[string]string, dataDir string) {
 	env["KIMI_CODE_HOME"] = filepath.Join(dataDir, "kimi")
+}
+
+func TestResumedChildFirstSeenLateReadsItsFirstRun(t *testing.T) {
+	j := newJournal(t)
+	resumeLaunch := strings.ReplaceAll(strings.Replace(wireLaunch, `"call_2"`, `"call_3"`, 1), "%s", "0")
+	resumed := strings.Replace(wireSpawned, `"parentToolCallId":"call_2"`, `"parentToolCallId":"call_3"`, 1)
+	// The same child runs twice in this turn before the reader first looks.
+	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned, wireDone, resumeLaunch, resumed)
+	secondRun := strings.Replace(childCall, `"call_4"`, `"call_6"`, 1)
+	j.write("agent-0", childPrompt, childCall, childResult, childEnd, childPrompt, secondRun)
+	var ids []string
+	for _, update := range j.reader().Read(context.Background()) {
+		if update.ToolCall != nil {
+			ids = append(ids, string(update.ToolCall.ToolCallId))
+		}
+	}
+	if !slices.Contains(ids, "subagent-tool:agent-0:call_4") || !slices.Contains(ids, "subagent-tool:agent-0:call_6") {
+		t.Fatalf("tool calls = %v; want both runs, the first from its own prompt", ids)
+	}
+}
+
+func TestALineTooLongToReadDoesNotHideTheLastPrompt(t *testing.T) {
+	j := newJournal(t)
+	huge := `{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","part":{"type":"text","text":"` +
+		strings.Repeat("x", maxWireLine+1) + `"}}}`
+	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned, wireDone,
+		huge, strings.ReplaceAll(wirePrompt, "%s", "1"))
+	j.write("agent-0", childPrompt, childCall, childResult, childText, childEnd)
+	if got := j.reader().Read(context.Background()); len(got) != 0 {
+		t.Fatalf("got %d updates; an earlier turn's child must not replay past an oversized line", len(got))
+	}
 }

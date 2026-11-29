@@ -126,6 +126,27 @@ func TestJournaledChildFilesUnderItsLaunchBeforeTheTurnSettles(t *testing.T) {
 	}
 }
 
+func TestJournalPollNotStartedOnceTheTurnSettles(t *testing.T) {
+	conv := newTestConversation()
+	conv.activeTurn, conv.sessionID = "turn-1", "s"
+	conv.subagentJournal = &SubagentJournal{
+		Launch: func(title string, _ any) (string, bool) { return "Agent", title == "Agent" },
+		Open:   func(LaunchConfig, string) SubagentJournalReader { return &queuedJournal{} },
+	}
+	conv.settlingTurn = "turn-1"
+	conv.observeJournalLaunch(&toolState{id: "1", title: "Agent"})
+	if conv.journal != nil && conv.journal.stop != nil {
+		t.Fatal("a launch seen while the turn settles must not start a poll")
+	}
+	// The next turn polls again.
+	conv.activeTurn = "turn-2"
+	conv.observeJournalLaunch(&toolState{id: "2", title: "Agent"})
+	if conv.journal == nil || conv.journal.stop == nil {
+		t.Fatal("a launch on the next turn must start the poll")
+	}
+	conv.drainSubagentJournal()
+}
+
 func TestJournalNotReadWithoutALaunch(t *testing.T) {
 	conv := newTestConversation()
 	conv.activeTurn, conv.sessionID = "turn-1", "s"

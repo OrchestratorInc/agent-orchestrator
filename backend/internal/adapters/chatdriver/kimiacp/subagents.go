@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -108,7 +109,9 @@ type wireReader struct {
 	// them.
 	launches map[string]string
 	children map[string]*wireChild
-	started  bool
+	// priorRuns counts each subagent's spawns before the running turn, so a
+	// child first seen now starts at the prompt of its run in this turn.
+	priorRuns map[string]int
 }
 
 type wireChild struct {
@@ -131,9 +134,15 @@ func (r *wireReader) Read(context.Context) []acpsdk.SessionUpdate {
 	}
 	if r.main == nil {
 		r.main = &wireFile{path: filepath.Join(r.dir, "agents", "main", "wire.jsonl")}
-		r.launches, r.children = map[string]string{}, map[string]*wireChild{}
+		r.launches, r.children, r.priorRuns = map[string]string{}, map[string]*wireChild{}, map[string]int{}
 		// Only the turn running now: start at its prompt.
-		r.main.offset = lastPromptOffset(r.main.path)
+		scan := scanJournal(r.main.path)
+		r.main.offset = scan.lastPrompt()
+		for _, spawn := range scan.spawns {
+			if spawn.offset < r.main.offset {
+				r.priorRuns[spawn.subagent]++
+			}
+		}
 	}
 	var out []acpsdk.SessionUpdate
 	for _, line := range r.main.lines() {
@@ -228,7 +237,7 @@ func (r *wireReader) mainLine(line []byte) []acpsdk.SessionUpdate {
 			return nil
 		}
 		path := filepath.Join(r.dir, "agents", record.SubagentID, "wire.jsonl")
-		r.children[record.SubagentID] = &wireChild{launch: launch, file: &wireFile{path: path, offset: lastPromptOffset(path)}}
+		r.children[record.SubagentID] = &wireChild{launch: launch, file: &wireFile{path: path, offset: runPromptOffset(path, r.priorRuns[record.SubagentID])}}
 	case "subagent.completed", "subagent.failed", "subagent.cancelled":
 		child := r.children[record.SubagentID]
 		if child == nil {
@@ -297,7 +306,9 @@ func childLine(child, launch string, line []byte) []acpsdk.SessionUpdate {
 		if text, ok := event.Result.Output.(string); ok && text != "" {
 			options = append(options, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(text))}))
 		}
-		return []acpsdk.SessionUpdate{acpsdk.UpdateToolCall(id, options...)}
+		update := acpsdk.UpdateToolCall(id, options...)
+		update.ToolCallUpdate.Meta = meta("")
+		return []acpsdk.SessionUpdate{update}
 	case "content.part":
 		if event.Part.Type != "text" || event.Part.Text == "" {
 			return nil
@@ -379,23 +390,74 @@ func (f *wireFile) lines() [][]byte {
 	return out
 }
 
-// lastPromptOffset is where the journal's last turn.prompt line starts: the
-// running turn's work begins there. 0 when it has none.
-func lastPromptOffset(path string) int64 {
-	file, err := os.Open(path)
-	if err != nil {
+// journalScan is where a journal's turn.prompt lines start, and its
+// subagent.spawned records, in order.
+type journalScan struct {
+	prompts []int64
+	spawns  []journalSpawn
+}
+
+type journalSpawn struct {
+	offset   int64
+	subagent string
+}
+
+// lastPrompt is where the journal's last turn.prompt line starts: the running
+// turn's work begins there. 0 when it has none.
+func (s journalScan) lastPrompt() int64 {
+	if len(s.prompts) == 0 {
 		return 0
 	}
-	defer func() { _ = file.Close() }()
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64<<10), maxWireLine)
-	var offset, last int64
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if bytes.Contains(line, []byte(`"type":"turn.prompt"`)) {
-			last = offset
-		}
-		offset += int64(len(line)) + 1
+	return s.prompts[len(s.prompts)-1]
+}
+
+// runPromptOffset is where a child's journal starts the run after priorRuns
+// earlier ones, or its last prompt when it holds no such run.
+func runPromptOffset(path string, priorRuns int) int64 {
+	scan := scanJournal(path)
+	if priorRuns < len(scan.prompts) {
+		return scan.prompts[priorRuns]
 	}
-	return last
+	return scan.lastPrompt()
+}
+
+// scanJournalHead bounds how much of a line is read to tell its type; the type
+// comes first in every record. A longer line is stepped over, not read whole.
+const scanJournalHead = 64 << 10
+
+// scanJournal finds a journal's prompts and spawns. A line of any length is
+// stepped over, so one past maxWireLine never hides the prompts after it.
+func scanJournal(path string) journalScan {
+	var scan journalScan
+	file, err := os.Open(path)
+	if err != nil {
+		return scan
+	}
+	defer func() { _ = file.Close() }()
+	reader := bufio.NewReaderSize(file, scanJournalHead)
+	var offset int64
+	for {
+		start := offset
+		chunk, err := reader.ReadSlice('\n')
+		offset += int64(len(chunk))
+		head, whole := chunk, true
+		if errors.Is(err, bufio.ErrBufferFull) {
+			head, whole = append([]byte(nil), chunk...), false
+			for errors.Is(err, bufio.ErrBufferFull) {
+				chunk, err = reader.ReadSlice('\n')
+				offset += int64(len(chunk))
+			}
+		}
+		if bytes.Contains(head, []byte(`"type":"turn.prompt"`)) {
+			scan.prompts = append(scan.prompts, start)
+		} else if whole && bytes.Contains(head, []byte(`"type":"subagent.spawned"`)) {
+			var record wireRecord
+			if json.Unmarshal(head, &record) == nil && record.SubagentID != "" {
+				scan.spawns = append(scan.spawns, journalSpawn{offset: start, subagent: record.SubagentID})
+			}
+		}
+		if err != nil {
+			return scan
+		}
+	}
 }
