@@ -2268,6 +2268,7 @@
 	"shell.downloadUpdateVersion": "下载更新 v{{version}}",
 	"shell.expandSidebar": "展开侧边栏",
 	"shell.intakeIssue": "Intake 议题：{{id}}",
+	"shell.issueLink": "议题：{{id}}",
 	"shell.kanban": "看板",
 	"shell.kill": "结束",
 	"shell.archiveSession": "归档会话",

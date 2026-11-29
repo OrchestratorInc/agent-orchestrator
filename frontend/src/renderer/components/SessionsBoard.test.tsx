@@ -482,8 +482,7 @@ describe("SessionsBoard", () => {
 	it.each([
 		["acme/demo#42", "https://github.com/acme/demo/issues/42"],
 		["https://github.com/acme/demo/issues/42", "https://github.com/acme/demo/issues/42"],
-		["https://gitlab.local/group/sub/demo/-/issues/42", "https://gitlab.local/group/sub/demo/-/issues/42"],
-		["42", "https://github.com/acme/demo/issues/42"],
+		["https://gitlab.com/group/sub/demo/-/issues/42", "https://gitlab.com/group/sub/demo/-/issues/42"],
 	])("links manual issue %s on the board", async (issueId, url) => {
 		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "git@github.com:acme/demo.git" } } });
 		workspaceQueryMock.mockReturnValue({
@@ -491,9 +490,20 @@ describe("SessionsBoard", () => {
 			isSuccess: true, isError: false,
 		});
 		renderBoard("p1");
-		const issue = await screen.findByRole("link", { name: /Intake issue:/ });
+		const issue = await screen.findByRole("link", { name: /^Issue:/ });
 		expect(issue).toHaveAttribute("href", url);
 		expect(issue).toHaveAttribute("target", "_blank");
+	});
+
+	it.each(["42", "#42", "https://example.com/acme/demo/issues/42"])("leaves %s unlinked on the board", async (issueId) => {
+		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "git@github.com:acme/demo.git" } } });
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "issue-session", title: "Issue task", issueId, status: "idle" })])],
+			isSuccess: true, isError: false,
+		});
+		renderBoard("p1");
+		await screen.findByText("Issue task");
+		expect(screen.queryByRole("link", { name: /Issue/ })).not.toBeInTheDocument();
 	});
 
 	it("uses the last human message time rather than generic session updatedAt", () => {

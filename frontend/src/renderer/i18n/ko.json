@@ -2284,6 +2284,7 @@
 	"shell.downloadUpdateVersion": "업데이트 v{{version}} 다운로드",
 	"shell.expandSidebar": "사이드바 펼치기",
 	"shell.intakeIssue": "인테이크 이슈: {{id}}",
+	"shell.issueLink": "이슈: {{id}}",
 	"shell.kanban": "칸반",
 	"shell.kill": "강제 종료",
 	"shell.archiveSession": "세션 보관",

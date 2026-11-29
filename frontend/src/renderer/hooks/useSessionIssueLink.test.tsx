@@ -34,7 +34,7 @@ describe("useSessionIssueLink", () => {
 		["team/app#5", "https://code.example.com/team/app.git", undefined, undefined],
 		["team/app#5", undefined, undefined, undefined],
 		["team/app#5", "https://github.com/team/app.git", undefined, "https://github.com/team/app/issues/5"],
-		["#5", "https://github.com/team/app.git", undefined, "https://github.com/team/app/issues/5"],
+		["https://code.acme.test/team/app/-/issues/5", "https://code.acme.test/team/app.git", "gitlab", "https://code.acme.test/team/app/-/issues/5"],
 	] as const)("looks up the project remote for %s in %s", async (issueId, repo, provider, url) => {
 		getMock.mockResolvedValue({ data: { status: "ok", project: { repo, config: { trackerIntake: { provider } } } } });
 		const { result } = renderIssueLink({ issueId });
@@ -46,10 +46,23 @@ describe("useSessionIssueLink", () => {
 	it.each([
 		{ issueId: "github:team/app#5" },
 		{ issueId: "Fix the redirect" },
+		{ issueId: "42" },
+		{ issueId: "#5" },
 		{ issueId: "team/app#5", cloud: { orgId: "org-1" } },
 		{ issueId: "team/app#5", workspaceId: STANDALONE_WORKSPACE_ID },
 	])("does not query a project for %j", (overrides) => {
 		renderIssueLink(overrides);
 		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["team/app", "https://code.acme.test/team/app/-/issues/5"],
+		["Team/App/", "https://code.acme.test/team/app/-/issues/5"],
+		["other/app", undefined],
+	])("uses the intake provider when intake watches %s", async (intakeRepo, url) => {
+		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "https://code.acme.test/team/app.git", config: { trackerIntake: { provider: "gitlab", repo: intakeRepo } } } } });
+		const { result } = renderIssueLink({ issueId: "team/app#5" });
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+		await waitFor(() => expect(result.current?.url).toBe(url));
 	});
 });

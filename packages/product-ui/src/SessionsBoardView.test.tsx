@@ -495,6 +495,34 @@ describe("SessionsBoardView", () => {
 		expect(onOpen).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		[true, "Intake issue acme/demo#42"],
+		[false, "Typed issue acme/demo#42"],
+	])("labels an issue by where it came from (intake=%s)", (intake, name) => {
+		render(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={{
+					formatTime: () => "5m ago",
+					intakeIssue: (id) => `Intake issue ${id}`,
+					issue: (id) => `Typed issue ${id}`,
+					pr: {
+						short: "PR",
+						states: { closed: "closed", draft: "draft", merged: "merged", open: "open" },
+					},
+					updatedAt: (timestamp) => `Updated ${timestamp}`,
+				}}
+				onOpen={vi.fn()}
+				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
+				session={{
+					...baseSession,
+					trackerIssue: { number: 42, repo: "acme/demo", url: "https://github.com/acme/demo/issues/42", intake },
+				}}
+			/>,
+		);
+		expect(screen.getByRole("link", { name })).toHaveAttribute("href", "https://github.com/acme/demo/issues/42");
+	});
+
 	it("keeps a crowded PR row wrapping instead of crushing entries past the card edge", () => {
 		const { container } = render(
 			<SessionCardView

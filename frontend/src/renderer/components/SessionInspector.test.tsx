@@ -6679,8 +6679,7 @@ describe("SessionInspector branch summary", () => {
   it.each([
     ["acme/demo#42", "acme/demo#42", "https://gitlab.local:8443/acme/demo/-/issues/42"],
     ["https://github.com/acme/demo/issues/42", "acme/demo#42", "https://github.com/acme/demo/issues/42"],
-    ["https://gitlab.local/group/sub/demo/-/issues/7", "group/sub/demo#7", "https://gitlab.local/group/sub/demo/-/issues/7"],
-    ["#7", "group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
+    ["https://gitlab.local:8443/group/sub/demo/-/issues/7", "group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
   ])("links manual issue %s in the inspector", async (issueId, label, url) => {
     mockGitState({});
     const respond = getMock.getMockImplementation()!;
@@ -6688,14 +6687,25 @@ describe("SessionInspector branch summary", () => {
       ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
       : respond(path));
     renderWithQuery(<SessionInspector session={session([], { issueId })} />);
-    const issue = await screen.findByRole("link", { name: `Intake issue: ${label}` });
+    const issue = await screen.findByRole("link", { name: `Issue: ${label}` });
     expect(issue).toHaveAttribute("href", url);
     expect(issue).toHaveAttribute("target", "_blank");
   });
 
+  it.each(["#7", "7", "https://gitlab.local/group/sub/demo/-/issues/7"])("leaves %s unlinked in the inspector", async (issueId) => {
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    expect(await branch().findByText("feat/ns")).toBeInTheDocument();
+    expect(branch().queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it.each([
-    ["github:acme/demo#42", "acme/demo#42", "https://github.com/acme/demo/issues/42"],
-    ["#7", "group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
+    ["github:acme/demo#42", "Intake issue: acme/demo#42", "https://github.com/acme/demo/issues/42"],
+    ["group/sub/demo#7", "Issue: group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
   ])("links issue %s in the default inspector", async (issueId, label, url) => {
     useUiStore.setState({ developerMode: false, prView: false });
     mockGitState({});
@@ -6704,7 +6714,7 @@ describe("SessionInspector branch summary", () => {
       ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
       : respond(path));
     renderWithQuery(<SessionInspector session={session([], { issueId })} />);
-    const issue = await branch().findByRole("link", { name: `Intake issue: ${label}` });
+    const issue = await branch().findByRole("link", { name: label });
     expect(issue).toHaveAttribute("href", url);
   });
 

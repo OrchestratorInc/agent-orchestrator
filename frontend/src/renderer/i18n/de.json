@@ -2284,6 +2284,7 @@
 	"shell.downloadUpdateVersion": "Update v{{version}} herunterladen",
 	"shell.expandSidebar": "Seitenleiste ausklappen",
 	"shell.intakeIssue": "Intake-Issue: {{id}}",
+	"shell.issueLink": "Issue: {{id}}",
 	"shell.kanban": "Kanban",
 	"shell.kill": "Beenden",
 	"shell.archiveSession": "Sitzung archivieren",

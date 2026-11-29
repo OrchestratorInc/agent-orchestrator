@@ -115,6 +115,8 @@ export type BoardTrackerIssue = {
 	number: number;
 	repo: string;
 	url: string;
+	/** Stamped by tracker intake, rather than typed at spawn. */
+	intake?: boolean;
 };
 
 export type BoardPullRequestProgress = Record<BoardPullRequestState, number> & {
@@ -247,6 +249,8 @@ export type SessionCardViewProps = {
 	labels: {
 		formatTime: (timestamp: string) => string;
 		intakeIssue: (id: string) => string;
+		/** The label of an issue typed at spawn; falls back to intakeIssue. */
+		issue?: (id: string) => string;
 		pr: BoardPullRequestLabels;
 		updatedAt: (timestamp: string) => string;
 	};
@@ -408,7 +412,7 @@ export function SessionCardView({
 	const ExternalLink = externalLink;
 	const issueLink = session.trackerIssue ? (
 		<ExternalLink
-			ariaLabel={labels.intakeIssue(`${session.trackerIssue.repo}#${session.trackerIssue.number}`)}
+			ariaLabel={(session.trackerIssue.intake ? labels.intakeIssue : (labels.issue ?? labels.intakeIssue))(`${session.trackerIssue.repo}#${session.trackerIssue.number}`)}
 			className="inline-flex min-w-0 max-w-full items-center gap-x-2 self-start py-0.5 hover:underline"
 			href={session.trackerIssue.url}
 			stopPropagation

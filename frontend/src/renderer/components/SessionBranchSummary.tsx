@@ -259,7 +259,7 @@ export function SessionIssueLine({ issue }: { issue: BoardTrackerIssue }) {
 	return (
 		<div className="flex min-w-0 pb-1.5 last:pb-0">
 			<ProductExternalLink
-				ariaLabel={t("shell.intakeIssue", { id })}
+				ariaLabel={issue.intake ? t("shell.intakeIssue", { id }) : t("shell.issueLink", { id })}
 				className="inline-flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
 				href={issue.url}
 			>
