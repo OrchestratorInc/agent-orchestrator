@@ -176,6 +176,12 @@ describe("reading AO's automation messages", () => {
 		expect(automationOf(message("Cloud's own wording", { senderLabel: "GitHub" }))).toBeNull();
 	});
 
+	it("reads AO Cloud's feedback wording, for a session moved here from AO Cloud, and only from AO", () => {
+		const text = "There are merge conflicts on acme/app#9. Rebase onto the base branch and resolve them.\nPR: https://github.com/acme/app/pull/9";
+		expect(automationOf(message(text))).toEqual({ kind: "mergeConflict", pr: { number: 9, repository: "acme/app", url: "https://github.com/acme/app/pull/9" } });
+		expect(automationOf(message(text, { origin: "human" }))).toBeNull();
+	});
+
 	it("links only to the forges", () => {
 		expect(forgeURL(URL)).toBe(URL);
 		expect(forgeURL("https://evil.example/pull/1")).toBeUndefined();

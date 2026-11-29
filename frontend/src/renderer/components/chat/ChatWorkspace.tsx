@@ -209,7 +209,7 @@ import {
 	WorkerUpdateRows,
 	workerUpdatesOf,
 } from "./WorkerUpdates";
-import { AutomationMessage, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
+import { AutomationMessage, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
@@ -7227,10 +7227,14 @@ function TimelineItem({
 		}
 		// An earlier message of its PR feedback burst draws this one.
 		if (pullRequestBurst === null) return null;
+		// The row is the message's focus target, so a search hit or a link to the
+		// message (a PR event, a notice) lands on it like any other message.
 		return (
-			<FromAgent item={item} queued={queued}>
-				<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} />} />
-			</FromAgent>
+			<div className="min-w-0" data-chat-focus-id={item.id}>
+				<FromAgent item={item} queued={queued}>
+					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} />} />
+				</FromAgent>
+			</div>
 		);
 	}
 	if (item.activityKind === "approval") {
@@ -7257,6 +7261,8 @@ function TimelineItem({
 			<FromAgent item={item}>
 				{annotations ? (
 					<SteeredBrowserFeedback annotations={annotations} />
+				) : item.detail?.pullRequestEvent && item.detail.origin === "automation" && !item.detail.senderSessionId ? (
+					<SteeredPullRequestEvent activity={item} />
 				) : (
 					<CommentTarget asideId={item.detail?.asideId} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
 						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} />

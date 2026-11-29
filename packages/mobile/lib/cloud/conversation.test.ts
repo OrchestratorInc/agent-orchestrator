@@ -200,6 +200,21 @@ describe("cloud conversation projection", () => {
 		expect(snapshot.items).toEqual([expect.objectContaining({ origin: "automation", text: "CI failed on main", senderLabel: "Orchestrator" })]);
 	});
 
+	it("carries the pull request event of Cloud feedback steered into the running turn", () => {
+		sequence = 0;
+		const automation = { kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app" } };
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_steered", { turnId: "t1", text: "Cloud's own wording", origin: "automation", senderLabel: "GitHub", automation }),
+			event("chat.turn_steered", { turnId: "t1", text: "mine", authorUserId: "u1", automation }),
+		]);
+		const steers = snapshot.items.filter((item) => item.kind === "activity" && item.detail?.event === "steer");
+		expect(steers[0]).toMatchObject({ detail: { origin: "automation", senderDisplayName: "GitHub", pullRequestEvent: { kind: "mergeConflict", pr: { number: 8717 } } } });
+		expect(steers[1]).toMatchObject({ detail: { origin: "human" } });
+		expect(steers[1]!.kind === "activity" && steers[1]!.detail?.pullRequestEvent).toBeFalsy();
+	});
+
 	it("reads the pull request event an automation message reports, and only from automation", () => {
 		sequence = 0;
 		const automation = {

@@ -87,7 +87,7 @@ import { CloudAsidePane, CloudCommentDraftPane, CommentThreadListView, type Asid
 import { Button } from "../ui/button";
 import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
 import { sameSentence, usageLimitSentence } from "../../../../../packages/shared/chat/usage-limit";
-import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
+import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
 
 type EventPayload = {
@@ -332,9 +332,15 @@ function queuedSteerTurnID(event: CloudCpClientEvent): string | undefined {
 }
 
 /** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */
-function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string } {
+function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string; pullRequestEvent?: PullRequestAutomation } {
 	if (payload.origin === "automation") {
-		return { origin: "automation", ...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel } : {}) };
+		// Pull request feedback steered into the running turn draws as its event.
+		const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
+		return {
+			origin: "automation",
+			...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel } : {}),
+			...(pullRequestEvent ? { pullRequestEvent } : {}),
+		};
 	}
 	return { origin: "human" };
 }

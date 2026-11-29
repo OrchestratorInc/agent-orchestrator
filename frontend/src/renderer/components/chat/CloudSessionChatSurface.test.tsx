@@ -14,7 +14,7 @@ import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { sessionUiKey } from "../../lib/hosts";
-import type { ChatConfigOption, ChatModel, TurnSettings } from "../../types/conversation";
+import type { ChatConfigOption, ChatModel, ConversationActivity, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, toSnapshot } from "./CloudSessionChatSurface";
@@ -1232,6 +1232,23 @@ describe("CloudSessionChatSurface", () => {
 		// Each failure is said once, by its outcome; a reply that says more stays.
 		const replies = snapshot.items.filter((item) => item.kind === "message" && item.role === "assistant");
 		expect(replies).toEqual([expect.objectContaining({ turnId: "turn-3", text: "I tried, then: Codex turn failed: boom" })]);
+	});
+
+	it("carries the pull request event of Cloud feedback steered into the running turn", () => {
+		const automation = { kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app" } };
+		const steer = (sequence: number, payload: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.turn_steered", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId: "turn-1", text: "Cloud's own wording", clientMessageId: `steer-${sequence}`, queuedTurnId: `queued-${sequence}`, ...payload },
+		});
+		const items = toSnapshot(session, [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "go", turnId: "turn-1" }, createdAt: "2026-10-01T00:00:00Z" },
+			steer(2, { origin: "automation", senderLabel: "GitHub", automation }),
+			// A person's steer cannot claim one.
+			steer(3, { authorUserId: "me", automation }),
+		]).items.filter((item) => item.kind === "activity");
+		expect(items[0]).toMatchObject({ detail: { origin: "automation", senderDisplayName: "GitHub", pullRequestEvent: { kind: "mergeConflict", pr: { number: 8717 } } } });
+		expect(items[1]).toMatchObject({ detail: { origin: "human" } });
+		expect((items[1] as ConversationActivity).detail).not.toHaveProperty("pullRequestEvent");
 	});
 
 	it("reads the pull request event an automation message reports, and only from automation", () => {

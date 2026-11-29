@@ -618,6 +618,8 @@ export interface SystemEventDetail {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
+	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;

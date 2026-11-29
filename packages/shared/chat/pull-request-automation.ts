@@ -20,6 +20,9 @@ export type PullRequestAutomation =
 	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string; at?: string }
 	| { kind: "mergeConflict"; pr: PullRequestRef };
 
+/** The login AO names a reviewer by when the forge gives none (a deleted account). */
+export const UNKNOWN_REVIEWER = "unknown reviewer";
+
 type Fields = Record<string, unknown>;
 
 function fields(value: unknown): Fields | undefined {
@@ -105,10 +108,61 @@ export function cloudPullRequestAutomation(value: unknown): PullRequestAutomatio
 		case "changes_requested": {
 			const review = fields(automation.review);
 			if (!review || typeof review.body !== "string") return undefined;
-			const author = text(review.author);
-			return { kind: "changesRequested", pr, body: review.body, ...(author ? { author } : {}), ...(at ? { at } : {}) };
+			// A reviewer whose account is gone has no login. An event with no
+			// author reads as AO's own reviewer, so it names the stand-in the
+			// daemon and the control plane write for one.
+			const author = text(review.author) ?? UNKNOWN_REVIEWER;
+			return { kind: "changesRequested", pr, body: review.body, author, ...(at ? { at } : {}) };
 		}
 		default:
 			return undefined;
 	}
+}
+
+// AO Cloud's feedback prompts, whole, as the control plane writes them
+// (scmFeedbackCandidates, ciFailureMessage). A session moved from AO Cloud
+// brings them back in its agent's transcript, with no event beside them.
+const CLOUD_MERGE_CONFLICT = /^There are merge conflicts on ([^\s#]+)#(\d+)\. Rebase onto the base branch and resolve them\.\nPR: (\S+)$/;
+const CLOUD_CI_FAILURE = /^CI failure detected on ([^\s#]+)#(\d+)\. Inspect the failing checks, fix the cause, and push the correction\.((?:\n- [^\n]+)*)$/;
+const CLOUD_CHECK_LINE = /^- (.+?)(?:: (https?:\/\/\S+))?$/;
+const CLOUD_REVIEW_COMMENT = /^An unresolved review comment is on ([^\s#]+)#(\d+)\.\n\n([^\n]+):(\d+) \(@([^\n]+?)\):\n([\s\S]*?)(?:\n\nComment URL: (\S+))?\n\nAddress the feedback and push\.$/;
+const CLOUD_CHANGES_REQUESTED = /^A changes-requested review from @([^\n]+?) is on ([^\s#]+)#(\d+)\.(?:\n\nReview body:\n([\s\S]*?))?(?:\n\nReview URL: (\S+))?\n\nAddress the requested changes and push\.$/;
+
+/** A forge URL's pull request, without the review's or comment's fragment. */
+function pullRequestURL(url: string | undefined): string | undefined {
+	return url?.replace(/#.*$/, "") || undefined;
+}
+
+/**
+ * The event an AO Cloud feedback prompt reports, read from its text; undefined
+ * for any other text. Only for a message AO sent (an automation message): a
+ * person's words that look like one are theirs.
+ */
+export function readCloudFeedbackText(raw: string): PullRequestAutomation | undefined {
+	const text = raw.trim();
+	const ref = (repository: string, number: string, url?: string): PullRequestRef => ({
+		number: Number(number), repository, ...(url ? { url } : {}),
+	});
+	let match = CLOUD_MERGE_CONFLICT.exec(text);
+	if (match) return { kind: "mergeConflict", pr: ref(match[1]!, match[2]!, match[3]) };
+	match = CLOUD_CI_FAILURE.exec(text);
+	if (match) {
+		const checks = match[3]!.split("\n").filter(Boolean).flatMap((line): FailedCheck[] => {
+			const check = CLOUD_CHECK_LINE.exec(line);
+			return check ? [{ name: check[1]!, ...(check[2] ? { url: check[2] } : {}) }] : [];
+		});
+		return checks.length > 0 ? { kind: "ciFailing", pr: ref(match[1]!, match[2]!), checks } : undefined;
+	}
+	match = CLOUD_REVIEW_COMMENT.exec(text);
+	if (match) {
+		return {
+			kind: "reviewComments", pr: ref(match[1]!, match[2]!, pullRequestURL(match[7])),
+			comments: [{ path: match[3]!, line: Number(match[4]), author: match[5]!, body: match[6]!.trim() }],
+		};
+	}
+	match = CLOUD_CHANGES_REQUESTED.exec(text);
+	if (match) {
+		return { kind: "changesRequested", pr: ref(match[2]!, match[3]!, pullRequestURL(match[5])), author: match[1]!, body: (match[4] ?? "").trim() };
+	}
+	return undefined;
 }

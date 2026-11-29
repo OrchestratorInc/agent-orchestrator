@@ -384,6 +384,28 @@ describe("drawing AO's automation messages", () => {
 		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("2 review comments on #8717");
 	});
 
+	it("names a deleted reviewer as the daemon does, never as AO's own reviewer", () => {
+		const automation = cloudPullRequestAutomation({ kind: "changes_requested", pullRequest: { number: 8717 }, review: { body: "Split this." } });
+		expect(automation).toMatchObject({ kind: "changesRequested", author: "unknown reviewer" });
+		draw("Cloud's own wording", { senderLabel: "GitHub", pullRequestEvent: automation });
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("@unknown reviewer requested changes on #8717");
+		expect(screen.getByTestId("pull-request-event")).not.toHaveTextContent("Built-in reviewer");
+	});
+
+	it("reads AO Cloud's feedback wording, for a session moved here from AO Cloud, and only from AO", () => {
+		const url = "https://github.com/acme/app/pull/9";
+		expect(readAutomation(`There are merge conflicts on acme/app#9. Rebase onto the base branch and resolve them.\nPR: ${url}`))
+			.toEqual({ kind: "mergeConflict", pr: { number: 9, repository: "acme/app", url } });
+		expect(readAutomation("CI failure detected on acme/app#9. Inspect the failing checks, fix the cause, and push the correction.\n- lint: https://github.com/acme/app/actions/runs/1\n- unit"))
+			.toEqual({ kind: "ciFailing", pr: { number: 9, repository: "acme/app" }, checks: [{ name: "lint", url: "https://github.com/acme/app/actions/runs/1" }, { name: "unit" }] });
+		expect(readAutomation(`An unresolved review comment is on acme/app#9.\n\nmain.go:12 (@bob):\nrename this\n\nComment URL: ${url}#discussion_r1\n\nAddress the feedback and push.`))
+			.toEqual({ kind: "reviewComments", pr: { number: 9, repository: "acme/app", url }, comments: [{ path: "main.go", line: 12, author: "bob", body: "rename this" }] });
+		expect(readAutomation(`A changes-requested review from @alice is on acme/app#9.\n\nReview body:\nsplit this\n\nReview URL: ${url}#pullrequestreview-1\n\nAddress the requested changes and push.`))
+			.toEqual({ kind: "changesRequested", pr: { number: 9, repository: "acme/app", url }, author: "alice", body: "split this" });
+		// Not AO's wording whole: the card.
+		expect(readAutomation("There are merge conflicts on acme/app#9. Can you look?")).toBeNull();
+	});
+
 	it("keeps the card for a Cloud pull request event it cannot read", () => {
 		expect(cloudPullRequestAutomation({ kind: "deployment_failed", pullRequest: { number: 1 } })).toBeUndefined();
 		expect(cloudPullRequestAutomation({ kind: "merge_conflict", pullRequest: { number: 0 } })).toBeUndefined();

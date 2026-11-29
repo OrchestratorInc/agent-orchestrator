@@ -49,7 +49,7 @@ import type { ConversationActivity, ConversationItem, ConversationMessage } from
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
-import { samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
+import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
 
 export type { FailedCheck, PullRequestRef, ReviewComment };
 
@@ -278,7 +278,8 @@ function readNotice(text: string): Automation | null {
 /** What an automation message is, read from the text AO wrote for it; null when it is none of the known kinds. */
 export function readAutomation(text: string): Automation | null {
 	const trimmed = text.trim();
-	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readNotice(trimmed);
+	// AO Cloud's own wording, for its feedback brought back by a session moved here.
+	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
 }
 
 // A message an agent sent is the agent's, whatever its text says. A pull request
@@ -410,6 +411,26 @@ export function AutomationMessage({ message, queued, fallback, burst }: { messag
 		<YourAction queued={queued} createdAt={message.createdAt}>
 			<UserActionBody action={automation} />
 		</YourAction>
+	);
+}
+
+/**
+ * AO Cloud's pull request feedback, queued and then steered into the running
+ * turn: its event, as it read while queued, marked as steered. Null for any
+ * other steer.
+ */
+export function SteeredPullRequestEvent({ activity }: { activity: ConversationActivity }) {
+	const { t } = useTranslation();
+	const automation = activity.detail?.origin === "automation" && !activity.detail.senderSessionId ? activity.detail.pullRequestEvent : undefined;
+	if (!automation) return null;
+	return (
+		<div className="flex flex-col gap-1" data-testid="steered-pull-request-event">
+			<PullRequestEvent automation={automation} createdAt={activity.createdAt} />
+			<span className="flex items-center gap-1 text-xs text-muted-foreground">
+				<CornerDownRight aria-hidden="true" className="size-3" />
+				{t("chat.automation.steered")}
+			</span>
+		</div>
 	);
 }
 
