@@ -20,6 +20,7 @@ import {
 } from "./telemetry/runtime";
 import { surfaceForSegments } from "./telemetry/surfaces";
 import { createAppStateTelemetry } from "./telemetry/appStateTelemetry";
+import { observeLongTasks, type LongTaskObserverClass } from "./telemetry/longTasks";
 import { createStallProbe } from "./telemetry/stallProbe";
 import { uiUsage } from "./telemetry/uiUsageRegistry";
 
@@ -90,6 +91,11 @@ export function TelemetryManager() {
 			clearTimer: (handle) => clearTimeout(handle),
 			onLate: (lateMs) => uiUsage()?.stalled(lateMs),
 		});
+		// The JS thread alone; the tracker counts it only while in front, as stalls.
+		const stopLongTasks = observeLongTasks(
+			(globalThis as { PerformanceObserver?: LongTaskObserverClass }).PerformanceObserver,
+			(durationMs) => uiUsage()?.longTask(durationMs),
+		);
 		const appState = createAppStateTelemetry({
 			initial: AppState.currentState,
 			tracker: uiUsage,
@@ -102,6 +108,7 @@ export function TelemetryManager() {
 		const sub = AppState.addEventListener("change", onChange);
 		return () => {
 			cancelAnimationFrame(frame);
+			stopLongTasks();
 			appState.dispose();
 			sub.remove();
 		};
