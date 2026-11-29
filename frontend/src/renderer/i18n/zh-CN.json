@@ -6129,5 +6129,8 @@
 	"automations.hook.turnOnRemote": "设置",
 	"automations.hook.addressAfterCreate": "创建后显示。",
 	"automations.hook.copyAddress": "复制地址",
-	"automations.hook.copied": "已复制"
+	"automations.hook.copied": "已复制",
+	"createProject.cloudProjectExistsTitle": "项目已添加",
+	"createProject.cloudProjectExistsBody": "此仓库已有云端项目，已为你打开该项目。",
+	"createProject.cloudProjectExistsNotFound": "此仓库已有云端项目。请从侧边栏打开它。"
 }

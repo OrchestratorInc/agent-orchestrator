@@ -6127,5 +6127,8 @@
 	"automations.hook.turnOnRemote": "Set up",
 	"automations.hook.addressAfterCreate": "Shown after you create it.",
 	"automations.hook.copyAddress": "Copy address",
-	"automations.hook.copied": "Copied"
+	"automations.hook.copied": "Copied",
+	"createProject.cloudProjectExistsTitle": "Project already added",
+	"createProject.cloudProjectExistsBody": "This repository already has a cloud project, so it was opened instead.",
+	"createProject.cloudProjectExistsNotFound": "This repository already has a cloud project. Open it from the sidebar."
 }

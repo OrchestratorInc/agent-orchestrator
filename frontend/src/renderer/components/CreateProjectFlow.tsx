@@ -1439,6 +1439,7 @@ function CloudProjectCard({
 	const coderWorkspaceNamePrefixInvalid = coderSetup.workspaceNamePrefixInvalid;
 
 	const [submitError, setSubmitError] = useState<string | null>(null);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [isCreating, setIsCreating] = useState(false);
 	useReportBusy(isCreating, onBusyChange);
 	const finishCreate = useFinishCloudProjectCreate();
@@ -1518,10 +1519,9 @@ function CloudProjectCard({
 		} catch (err) {
 			// A repository backs at most one active project per workspace; the
 			// control plane rejects a duplicate with `project_repository_exists`.
-			// That is not a failure the user needs to act on (the project they
-			// asked for already exists), so open that project instead of showing
-			// a conflict error. If it cannot be located, close quietly rather
-			// than surface a message the user cannot act on.
+			// The project they asked for already exists, so open it and say so:
+			// opening it silently reads as if a new project was created. If it
+			// cannot be located, say where to find it instead.
 			if (
 				err instanceof CloudCpError &&
 				err.code === "project_repository_exists" &&
@@ -1550,14 +1550,15 @@ function CloudProjectCard({
 					}
 					await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 					if (existingId !== undefined) {
+						showGlobalToast(t("createProject.cloudProjectExistsTitle"), t("createProject.cloudProjectExistsBody"));
 						onCreated(existingId);
 						return;
 					}
 				} catch {
-					// Lookup failed: fall through to the quiet close below.
+					// Lookup failed: fall through to the message below.
 				}
+				setSubmitError(t("createProject.cloudProjectExistsNotFound"));
 				setIsCreating(false);
-				(onClose ?? onBack)();
 				return;
 			}
 			setSubmitError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));

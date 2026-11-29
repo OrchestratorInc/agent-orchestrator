@@ -6127,5 +6127,8 @@
 	"automations.hook.turnOnRemote": "Ayarla",
 	"automations.hook.addressAfterCreate": "Oluşturduktan sonra gösterilir.",
 	"automations.hook.copyAddress": "Adresi kopyala",
-	"automations.hook.copied": "Kopyalandı"
+	"automations.hook.copied": "Kopyalandı",
+	"createProject.cloudProjectExistsTitle": "Proje zaten eklendi",
+	"createProject.cloudProjectExistsBody": "Bu deponun zaten bir bulut projesi var, bu yüzden o açıldı.",
+	"createProject.cloudProjectExistsNotFound": "Bu deponun zaten bir bulut projesi var. Kenar çubuğundan açın."
 }

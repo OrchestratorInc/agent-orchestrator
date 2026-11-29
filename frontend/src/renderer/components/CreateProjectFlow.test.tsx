@@ -2440,13 +2440,59 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.click(await screen.findByRole("button", { name: "Create" }));
 
 		// Rather than surface the conflict as an error, the flow opens the project
-		// that already backs this repository.
+		// that already backs this repository, and says that is what happened.
 		await waitFor(() =>
 			expect(cloudMocks.listProjects).toHaveBeenCalledWith("org-1", expect.objectContaining({ limit: 100 })),
 		);
 		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-existing"));
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Project already added",
+			body: "This repository already has a cloud project, so it was opened instead.",
+		});
 		expect(screen.queryByText(/already exists/i)).not.toBeInTheDocument();
 		expect(screen.queryByText(/conflicts with an existing record/i)).not.toBeInTheDocument();
+	});
+
+	it("says where the existing cloud project is when the conflicting project cannot be found", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		cloudMocks.listGitHubInstallations.mockResolvedValue({
+			installations: [{
+				id: "inst-1", githubInstallationId: "100", accountLogin: "acme", accountType: "Organization",
+				status: "active", repositorySelection: "all", syncStatus: "ready", createdAt: "", updatedAt: "",
+			}],
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [{
+				githubRepositoryId: "555", name: "private-repo", fullName: "acme/private-repo",
+				htmlUrl: "https://github.com/acme/private-repo", defaultBranch: "main", visibility: "private",
+				isPrivate: true, isArchived: false, access: "write", grantedAt: "",
+			}],
+			page: { hasMore: false },
+		});
+		cloudMocks.createGitHubProject.mockRejectedValue(
+			new CloudCpError("a project already exists for this repository in this organization", {
+				status: 409,
+				code: "project_repository_exists",
+			}),
+		);
+		cloudMocks.listProjects.mockResolvedValue({ items: [], page: { hasMore: false } });
+		const user = userEvent.setup();
+		const openProject = vi.fn();
+		render(
+			<ShellProvider value={{ openProject } as unknown as ShellContextValue}>
+				<CreateProjectFlow embedded mode="choose" {...noop} />
+			</ShellProvider>,
+			{ wrapper: CloudTestProviders },
+		);
+
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
+		await user.click(await screen.findByRole("option", { name: /acme\/private-repo/ }));
+		await user.click(await screen.findByRole("button", { name: "Create" }));
+
+		expect(await screen.findByText("This repository already has a cloud project. Open it from the sidebar.")).toBeInTheDocument();
+		expect(openProject).not.toHaveBeenCalled();
 	});
 
 	it("resolves the conflicting project by exact repo path, not a substring of a sibling", async () => {

@@ -6147,5 +6147,8 @@
 	"automations.hook.turnOnRemote": "설정",
 	"automations.hook.addressAfterCreate": "만든 후에 표시됩니다.",
 	"automations.hook.copyAddress": "주소 복사",
-	"automations.hook.copied": "복사됨"
+	"automations.hook.copied": "복사됨",
+	"createProject.cloudProjectExistsTitle": "이미 추가된 프로젝트",
+	"createProject.cloudProjectExistsBody": "이 저장소에는 이미 클라우드 프로젝트가 있어서 그 프로젝트를 열었습니다.",
+	"createProject.cloudProjectExistsNotFound": "이 저장소에는 이미 클라우드 프로젝트가 있습니다. 사이드바에서 여세요."
 }

@@ -6522,5 +6522,8 @@
 	"artifactComments.local.notSent": "Ещё не отправлено",
 	"errorId.label": "ID ошибки",
 	"errorId.copy": "Скопировать ID ошибки",
-	"errorId.copied": "ID ошибки скопирован"
+	"errorId.copied": "ID ошибки скопирован",
+	"createProject.cloudProjectExistsTitle": "Проект уже добавлен",
+	"createProject.cloudProjectExistsBody": "У этого репозитория уже есть облачный проект, поэтому открыт он.",
+	"createProject.cloudProjectExistsNotFound": "У этого репозитория уже есть облачный проект. Откройте его на боковой панели."
 }
