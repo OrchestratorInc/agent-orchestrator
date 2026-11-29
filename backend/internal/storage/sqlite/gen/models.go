@@ -863,7 +863,6 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
-	AutoReviewExplicit               int64
 }
 
 type SessionAgentAccount struct {

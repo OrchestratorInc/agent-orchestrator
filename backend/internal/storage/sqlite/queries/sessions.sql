@@ -522,18 +522,7 @@ UPDATE sessions SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?;
 UPDATE sessions SET reviewer_harness = ?, reviewer_agent_config = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetSessionAutoReview :execrows
--- A toggle set for the session itself is kept when the project setting changes.
-UPDATE sessions SET auto_review_enabled = ?, auto_review_explicit = 1, updated_at = ? WHERE id = ?;
-
--- name: FollowProjectAutoReview :execrows
--- Live workers whose toggle was never set for the session itself follow the
--- project's "Auto review PRs" setting when it changes.
-UPDATE sessions SET auto_review_enabled = sqlc.arg(auto_review_enabled), updated_at = sqlc.arg(updated_at)
-WHERE project_id = sqlc.arg(project_id)
-  AND kind = 'worker'
-  AND is_terminated = 0
-  AND auto_review_explicit = 0
-  AND auto_review_enabled <> sqlc.arg(auto_review_enabled);
+UPDATE sessions SET auto_review_enabled = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetSessionProvisionedWorkspace :execrows
 -- Publish the worktree the moment it exists, rather than waiting for the

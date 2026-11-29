@@ -75,11 +75,11 @@ type ProjectConfig struct {
 	// drifting out of sync with a project-config list.
 	ContainerReap ContainerReapConfig `json:"containerReap,omitempty"`
 
-	// AutoReview controls whether this project's worker sessions have automatic
-	// PR review enabled. The default (false) leaves sessions with auto-review
-	// off; enabling it copies the setting into each new session at spawn time,
-	// and changing it updates the project's live workers whose own toggle was
-	// never set. A per-session toggle set after spawn keeps its value.
+	// AutoReview controls whether new worker sessions spawned for this project
+	// have automatic PR review enabled by default. The default (false) leaves
+	// sessions with auto-review off; enabling it copies the setting into each
+	// new session at spawn time. Users can still override the per-session toggle
+	// after spawn.
 	AutoReview bool `json:"autoReview,omitempty"`
 
 	// TerminateOnPRMerge controls whether new worker sessions spawned for this project

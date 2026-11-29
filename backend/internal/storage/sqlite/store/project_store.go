@@ -23,42 +23,6 @@ func (s *Store) UpsertProject(ctx context.Context, r domain.ProjectRecord) error
 	return upsertProject(ctx, s.qw, r, config)
 }
 
-// FollowProjectAutoReview applies a project's changed "Auto review PRs"
-// setting to its live workers whose own toggle was never set. A caller that
-// replaces the whole project row with UpsertProject calls it once the value
-// changed; UpdateProjectSettings does the same in its own transaction. New
-// sessions are seeded from the project when they are created.
-func (s *Store) FollowProjectAutoReview(ctx context.Context, id string, enabled bool) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return followProjectAutoReview(ctx, s.qw, id, enabled)
-}
-
-// storedProjectAutoReview reads the project's stored "Auto review PRs" value
-// before a write replaces its config.
-func storedProjectAutoReview(ctx context.Context, q *gen.Queries, id string) (bool, error) {
-	stored, err := q.GetProject(ctx, domain.ProjectID(id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return projectRowFromGen(stored).Config.AutoReview, nil
-}
-
-func followProjectAutoReview(ctx context.Context, q *gen.Queries, id string, enabled bool) error {
-	projectID := domain.ProjectID(id)
-	if _, err := q.FollowProjectAutoReview(ctx, gen.FollowProjectAutoReviewParams{
-		AutoReviewEnabled: enabled,
-		UpdatedAt:         time.Now().UTC(),
-		ProjectID:         &projectID,
-	}); err != nil {
-		return fmt.Errorf("apply project auto review to sessions of %s: %w", id, err)
-	}
-	return nil
-}
-
 // UpsertWorkspaceProject inserts or replaces a workspace project and its child
 // repository registry in one transaction. The child set is authoritative.
 func (s *Store) UpsertWorkspaceProject(ctx context.Context, r domain.ProjectRecord, repos []domain.WorkspaceRepoRecord) error {
@@ -243,10 +207,6 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 	defer s.writeMu.Unlock()
 	var updated bool
 	err := s.inTx(ctx, "update project settings", func(q *gen.Queries) error {
-		previous, err := storedProjectAutoReview(ctx, q, id)
-		if err != nil {
-			return err
-		}
 		if err := preserveChatOrchestratorSelection(ctx, q, domain.ProjectID(id), &config); err != nil {
 			return err
 		}
@@ -257,14 +217,8 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{
 			ID: domain.ProjectID(id), DisplayName: displayName, Config: encodedConfig,
 		})
-		if err != nil || rows == 0 {
-			return err
-		}
-		updated = true
-		if previous == config.AutoReview {
-			return nil
-		}
-		return followProjectAutoReview(ctx, q, id, config.AutoReview)
+		updated = rows > 0
+		return err
 	})
 	return updated, err
 }
