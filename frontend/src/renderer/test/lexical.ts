@@ -25,6 +25,27 @@ export async function typeInLexicalEditor(field: HTMLElement, text: string): Pro
 	});
 }
 
+/**
+ * Backspace at the end of the text: its last character goes. Lexical's own
+ * delete moves through the DOM selection, which JSDOM cannot, so the text
+ * node is changed directly.
+ */
+export async function deleteBackwardInLexicalEditor(field: HTMLElement): Promise<void> {
+	const editor = lexicalEditor(field);
+	await act(async () => {
+		field.focus();
+		editor.update(() => {
+			const last = $getRoot().getLastDescendant();
+			if ($isTextNode(last)) {
+				const text = last.getTextContent();
+				if (text.length <= 1) last.remove();
+				else last.setTextContent(text.slice(0, -1));
+			}
+			$getRoot().selectEnd();
+		}, { discrete: true });
+	});
+}
+
 /** Reproduce a key pressed before React paints Lexical's latest text update. */
 export async function typeAndPressInLexicalEditor(
 	field: HTMLElement,
@@ -84,4 +105,24 @@ export function lexicalEditorText(field: HTMLElement): string {
 	return lexicalEditor(field)
 		.getEditorState()
 		.read(() => $getRoot().getChildren().map((child) => child.getTextContent()).join("\n"));
+}
+
+/** Empties the editor the way deleting all of its text would. */
+export function clearLexicalEditor(field: HTMLElement): void {
+	lexicalEditor(field).update(() => $getRoot().clear(), { discrete: true });
+}
+
+/**
+ * What the chat composer's empty box actually draws, read from its placeholder
+ * nodes rather than its aria attribute: the next-message suggestion, the hint
+ * (marked while it fades out), or null while the box holds text.
+ */
+export function drawnComposerPlaceholder(field: HTMLElement): string | null {
+	const box = field.parentElement;
+	if (!box) return null;
+	const suggestion = box.querySelector('[data-testid="prompt-suggestion"]');
+	if (suggestion) return `suggestion: ${suggestion.textContent}`;
+	const hint = box.querySelector<HTMLElement>('span[aria-hidden="false"] > span');
+	if (!hint) return null;
+	return hint.style.opacity === "0" ? `fading: ${hint.textContent}` : hint.textContent;
 }

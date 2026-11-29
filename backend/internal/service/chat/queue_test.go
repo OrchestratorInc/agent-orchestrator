@@ -14,7 +14,7 @@ import (
 )
 
 func TestQueuedEditPreservesWorkerReports(t *testing.T) {
-	const suffix = "\n\n<ao-worker-reports>\n[checkpoint] worker one\n\n[done] worker two\npr_created: https://example.com/pr/1\n</ao-worker-reports>"
+	const suffix = "\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[checkpoint] worker one\n\n[done] worker two\npr_created: https://example.com/pr/1\n</ao-worker-reports>\u2003"
 	const example = "\n\n<ao-worker-reports>\nliteral user example\n</ao-worker-reports>"
 	const stagedFiles = "\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-added.png"
 	for _, tc := range []struct{ name, editedSuffix, humanSuffix string }{
@@ -74,7 +74,7 @@ func TestQueuedEditPreservesWorkerReports(t *testing.T) {
 }
 
 func TestQueuedReportEditRequiresHumanContent(t *testing.T) {
-	const suffix = "\n\n<ao-worker-reports>\n[checkpoint] worker\n</ao-worker-reports>"
+	const suffix = "\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[checkpoint] worker\n</ao-worker-reports>"
 	for _, text := range []string{"", suffix} {
 		h, _ := steerHarness(t)
 		ctx := context.Background()

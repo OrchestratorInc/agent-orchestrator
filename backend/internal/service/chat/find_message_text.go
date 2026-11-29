@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 var findAttachmentSuffix = regexp.MustCompile(`(?:\n\n|^)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$`)
@@ -70,11 +71,7 @@ func findMessageText(message domain.ConversationMessage) string {
 	if message.Role != domain.MessageRoleUser {
 		return source
 	}
-	if strings.HasSuffix(source, "</ao-worker-reports>") {
-		if index := strings.LastIndex(source, "\n\n<ao-worker-reports>\n"); index >= 0 {
-			source = source[:index]
-		}
-	}
+	source, _ = reportsvc.SplitUserMessage(source)
 	if index := stagedAttachmentFooterIndex(source); index >= 0 {
 		source = source[:index]
 	}

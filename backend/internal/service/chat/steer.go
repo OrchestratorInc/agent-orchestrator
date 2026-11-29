@@ -332,7 +332,8 @@ func (c *Controller) PromoteQueuedTurn(
 		Text: queued.Text, Content: content, Origin: queued.Origin,
 		AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
 	}
-	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(msg))
+	providerMessage := c.withSharedSkillInstructions(ctx, msg)
+	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
 	if err != nil {
 		classified := classify(err)
 		switch {
@@ -359,7 +360,7 @@ func (c *Controller) PromoteQueuedTurn(
 	}
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
-		Text: msg.Text, Content: msg.Content, SourceTurnIDs: []string{turnID},
+		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID},
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -494,7 +495,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	} else if err != nil {
 		return SteerResult{}, fmt.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
-	providerMessage := msg
+	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	if len(batch) > 0 {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
 		if err != nil {
@@ -533,7 +534,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		wrapped := classify(fmt.Errorf("steer turn %s: %w", turn, err))
 		if len(batch) > 0 {
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
-				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now()); failErr != nil {
+				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), false); failErr != nil {
 				c.log.Error("failed to settle uncertain steered batch", "error", failErr)
 			}
 		}
@@ -546,6 +547,9 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	landed := ref.ProviderTurnID
 	if landed == "" {
 		landed = turn
+	}
+	if err := c.store.MarkQueuedBatchStarted(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch), c.now()); err != nil {
+		c.log.Error("failed to record steered batch acceptance", "error", err)
 	}
 	providerInput := steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content,
@@ -560,7 +564,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		}
 		if err != nil {
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
-				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now()); failErr != nil {
+				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), true); failErr != nil {
 				c.log.Error("failed to settle steered batch with unrecorded provider input", "error", failErr)
 			}
 			return SteerResult{ProviderTurnID: landed}, fmt.Errorf("%w: record steered batch provider input: %w", ErrSteerDeliveryUncertain, err)
@@ -571,7 +575,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		if recordErr != nil {
 			if len(batch) > 0 {
 				_ = c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
-					queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now())
+					queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), true)
 			}
 			// The guidance IS with the agent; only AO's record of it failed. Reporting the
 			// error rather than swallowing it, because a steer the timeline never mentions
@@ -581,7 +585,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		if len(batch) > 0 {
 			if err := c.store.CompleteQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch), landed, activityID, c.now()); err != nil {
 				_ = c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
-					queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now())
+					queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), true)
 				return SteerResult{ProviderTurnID: landed, ActivityID: activityID}, fmt.Errorf("%w: complete pending messages: %w", ErrSteerDeliveryUncertain, err)
 			}
 		}
@@ -603,7 +607,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	if completeErr != nil {
 		if len(batch) > 0 {
 			_ = c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
-				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now())
+				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), true)
 		}
 		return SteerResult{}, fmt.Errorf("%w: %w", ErrSteerDeliveryUncertain, completeErr)
 	}
@@ -653,7 +657,7 @@ func (c *Controller) SteerOrSend(
 	if err != nil {
 		if len(batch) > 0 {
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
-				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now()); failErr != nil {
+				queuedBatchIDs(batch), ErrSteerDeliveryUncertain.Error(), c.now(), false); failErr != nil {
 				c.log.Error("failed to settle fallback batch", "error", failErr)
 			}
 		}

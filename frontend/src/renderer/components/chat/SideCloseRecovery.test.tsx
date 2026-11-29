@@ -112,7 +112,7 @@ it("keeps a literal report example in the queued side question editor and save p
  expect(editor).toHaveValue(literal);
  const updated = literal.replace("Literal example", "Updated literal example");
  fireEvent.change(editor, { target: { value: updated } });
- await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
  await waitFor(() => expect(patch).toHaveBeenCalledWith(
   "/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}",
   expect.objectContaining({ body: { text: updated, clientMessageId: "" } }),

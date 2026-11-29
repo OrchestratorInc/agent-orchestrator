@@ -118,6 +118,35 @@ func TestEmbeddedSessionGuidanceDocumentsCanonicalInAppLinks(t *testing.T) {
 	}
 }
 
+func TestEmbeddedSetupGuidanceStartsOrchestratorAndHandsOffInApp(t *testing.T) {
+	catalog, err := files.ReadFile("using-ao/SKILL.md")
+	if err != nil {
+		t.Fatalf("read embedded skill catalog: %v", err)
+	}
+	if !strings.Contains(string(catalog), "commands/setup.md") {
+		t.Fatal("skill catalog does not point to the setup guidance")
+	}
+	body, err := files.ReadFile("using-ao/commands/setup.md")
+	if err != nil {
+		t.Fatalf("read embedded setup guidance: %v", err)
+	}
+	text := strings.Join(strings.Fields(string(body)), " ")
+	for _, required := range []string{
+		"PATH_ALREADY_REGISTERED",
+		"ao project set-config <id> --worker-agent <agent> --orchestrator-agent <agent>",
+		"ao spawn --project <project-id> --kind orchestrator",
+		"Resume one marked `[exited]`",
+		"ao project set-config <project-id> --default-branch <branch>",
+		"ao session resume-agent <id>",
+		"do not give them `ao` commands to run",
+		"ao://sessions/{project-id}/{session-id}",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("setup guidance missing %q:\n%s", required, body)
+		}
+	}
+}
+
 func TestEmbeddedSpawnGuidanceListsOpenCodeV2(t *testing.T) {
 	body, err := files.ReadFile("using-ao/commands/spawn.md")
 	if err != nil {
@@ -126,6 +155,23 @@ func TestEmbeddedSpawnGuidanceListsOpenCodeV2(t *testing.T) {
 	text := string(body)
 	if !strings.Contains(text, "`opencode`, `opencode-v2`") {
 		t.Fatalf("spawn guidance does not distinguish OpenCode 1 and 2:\n%s", text)
+	}
+}
+
+// Workers claim each PR they open instead of waiting for branch attribution,
+// which runs on a poll and can miss a PR for a minute or more.
+func TestEmbeddedGuidanceClaimsPRsRightAfterCreation(t *testing.T) {
+	for _, path := range []string{"using-ao/commands/session.md", "using-ao/references.md"} {
+		body, err := files.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(body)), " ")
+		for _, want := range []string{"gh pr create", `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover`, "already shows on"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s missing %q", path, want)
+			}
+		}
 	}
 }
 
@@ -267,9 +313,34 @@ func TestEmbeddedRenderGuidanceSeparatesRendersFromArtifacts(t *testing.T) {
 		"attach it with `ao report --artifact <path>`",
 		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` also shows in the thread.",
 		"add `--artifact` to `ao render` (or set `artifact: true` in `html_render`). Do this only when the user asks to keep the page.",
+		"A before/after for one round of feedback is a review visual, not a deliverable: render it in the thread.",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("render guidance missing %q", want)
+		}
+	}
+}
+
+// Agents registered a new image for every feedback round, burying the real
+// deliverables, so the guide says a later round revises the existing artifact.
+func TestArtifactGuidanceTreatsIterationAsRevision(t *testing.T) {
+	body, err := files.ReadFile("using-ao/commands/artifact.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guidance := strings.Join(strings.Fields(string(body)), " ")
+	for _, want := range []string{
+		"## Iterating on a deliverable",
+		"A later round on the same thread or topic is a revision, not a new deliverable",
+		"rename it with `mv` to an unused name",
+		"When the user asks to keep before/after comparisons, keep one HTML page per thread",
+		"register it once, and add each round to it",
+		"A before/after the user asked to see but not keep goes in the chat thread",
+		"A terminal session has no thread, so it uses the one comparison page above.",
+		"Review visuals nobody asked to see go in the system temp directory",
+	} {
+		if !strings.Contains(guidance, want) {
+			t.Fatalf("artifact guidance missing %q", want)
 		}
 	}
 }

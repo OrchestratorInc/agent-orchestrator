@@ -8,7 +8,7 @@ for (const daemon of ["old", "updated"] as const) test(`queued edits retain hidd
 	const sessionId = "queued-worker-reports";
 	const now = "2026-11-17T10:00:00Z";
 	const human = "Review café changes 👋";
-	const suffix = "\n\n<ao-worker-reports>\n[checkpoint] [Worker one](ao://sessions/fake-proj/worker-1)\nInternal checkpoint: suite passed\n\n[done] [Worker two](ao://sessions/fake-proj/worker-2)\npr_created: https://example.com/pr/1044\n</ao-worker-reports>";
+	const suffix = "\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[checkpoint] [Worker one](ao://sessions/fake-proj/worker-1)\nInternal checkpoint: suite passed\n\n[done] [Worker two](ao://sessions/fake-proj/worker-2)\npr_created: https://example.com/pr/1044\n</ao-worker-reports>";
 	let text = human + suffix;
 	let revision = 0;
 	let steered = false;

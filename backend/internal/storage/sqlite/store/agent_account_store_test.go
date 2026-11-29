@@ -2,10 +2,15 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 // TestAgentAccountUsageFollowsBindingHistory pins the per-account statistics:
@@ -82,5 +87,103 @@ func TestInterfaceTransitionsAllowSameModeOnlyForAnAccountMove(t *testing.T) {
 	mustNoError(t, err)
 	if !found || active.TargetAccountID != "acct-b" {
 		t.Fatalf("active = %+v", active)
+	}
+}
+
+// An API key account keeps its kind, name and key hint; an account saved
+// without a kind is a subscription, and only an API key account takes a hint.
+func TestAgentAccountKindsRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
+	mustNoError(t, s.CreateAgentAccount(ctx, domain.AgentAccount{
+		ID: "acct-sub", Provider: domain.AgentAccountProviderClaude, Home: "/tmp/acct-sub", Email: "b@example.com", CreatedAt: t0,
+	}))
+	mustNoError(t, s.CreateAgentAccount(ctx, domain.AgentAccount{
+		ID: "acct-key", Provider: domain.AgentAccountProviderClaude, Home: "/tmp/acct-key", Kind: domain.AgentAccountKindAPIKey,
+		Name: "Work key", KeyHint: "a1b2", CreatedAt: t0.Add(time.Minute),
+	}))
+	mustNoError(t, s.UpdateAgentAccountKeyHint(ctx, "acct-key", "c3d4"))
+	if err := s.UpdateAgentAccountKeyHint(ctx, "acct-sub", "e5f6"); !errors.Is(err, ports.ErrAgentAccountUnknown) {
+		t.Fatalf("hint on a subscription account: err = %v, want ErrAgentAccountUnknown", err)
+	}
+
+	accounts, err := s.ListAgentAccounts(ctx)
+	mustNoError(t, err)
+	got := map[string]domain.AgentAccount{}
+	for _, account := range accounts {
+		got[account.ID] = account
+	}
+	if sub := got["acct-sub"]; sub.Kind != domain.AgentAccountKindSubscription || sub.APIKey() || sub.KeyHint != "" {
+		t.Fatalf("subscription account = %+v", sub)
+	}
+	if key := got["acct-key"]; !key.APIKey() || key.Name != "Work key" || key.KeyHint != "c3d4" {
+		t.Fatalf("API key account = %+v", key)
+	}
+}
+
+// An account's name and color round-trip, and an empty color clears to NULL.
+func TestAgentAccountIdentityRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, "ao.db")))
+	mustNoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	ctx := context.Background()
+	t0 := time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)
+	mustNoError(t, s.CreateAgentAccount(ctx, domain.AgentAccount{
+		ID: "acct-a", Provider: domain.AgentAccountProviderClaude, Home: "/tmp/acct-a", Email: "a@example.com", Color: "teal", CreatedAt: t0,
+	}))
+	read := func() domain.AgentAccount {
+		t.Helper()
+		accounts, err := s.ListAgentAccounts(ctx)
+		mustNoError(t, err)
+		if len(accounts) != 1 {
+			t.Fatalf("accounts = %+v", accounts)
+		}
+		return accounts[0]
+	}
+	if got := read(); got.Color != "teal" || got.Name != "" {
+		t.Fatalf("created = %+v", got)
+	}
+	mustNoError(t, s.UpdateAgentAccountIdentity(ctx, "acct-a", "Work", "violet"))
+	if got := read(); got.Name != "Work" || got.Color != "violet" {
+		t.Fatalf("updated = %+v", got)
+	}
+	mustNoError(t, s.UpdateAgentAccountIdentity(ctx, "acct-a", "Work", ""))
+	if got := read(); got.Color != "" {
+		t.Fatalf("cleared color = %q", got.Color)
+	}
+	var stored sql.NullString
+	mustNoError(t, raw.QueryRowContext(ctx, `SELECT color FROM agent_accounts WHERE id = 'acct-a'`).Scan(&stored))
+	if stored.Valid {
+		t.Fatalf("cleared color stored %q, want NULL", stored.String)
+	}
+	if err := s.UpdateAgentAccountIdentity(ctx, "missing", "x", ""); !errors.Is(err, ports.ErrAgentAccountUnknown) {
+		t.Fatalf("unknown id: err = %v", err)
+	}
+}
+
+// The computer's own accounts keep a name and color by account id; saving
+// again replaces both, and an empty color stores NULL.
+func TestDeviceAgentAccountIdentityRoundTrip(t *testing.T) {
+	s := sqlitetest.MustOpenAt(t, t.TempDir())
+	ctx := context.Background()
+	got, err := s.ListDeviceAgentAccountIdentities(ctx)
+	mustNoError(t, err)
+	if len(got) != 0 {
+		t.Fatalf("fresh store = %+v", got)
+	}
+	mustNoError(t, s.SetDeviceAgentAccountIdentity(ctx, "device-claude", "Personal", "blue"))
+	mustNoError(t, s.SetDeviceAgentAccountIdentity(ctx, "device-codex", "", "teal"))
+	mustNoError(t, s.SetDeviceAgentAccountIdentity(ctx, "device-claude", "Home", ""))
+	got, err = s.ListDeviceAgentAccountIdentities(ctx)
+	mustNoError(t, err)
+	want := map[string]domain.AgentAccountLabel{
+		"device-claude": {Name: "Home"},
+		"device-codex":  {Color: "teal"},
+	}
+	if len(got) != len(want) || got["device-claude"] != want["device-claude"] || got["device-codex"] != want["device-codex"] {
+		t.Fatalf("identities = %+v, want %+v", got, want)
 	}
 }
