@@ -205,7 +205,19 @@ printf 'not a program\n' > "$root/broken/resources/daemon/ao"
 tar -czf "$root/broken.tar.gz" -C "$root/broken" resources
 if sh "$installer" --bundle "$root/broken.tar.gz" >"$root/broken.out" 2>&1; then fail "installed a package whose ao cannot run"; fi
 grep -q "daemon/ao does not run on this machine" "$root/broken.out" || { cat "$root/broken.out"; fail "unrunnable-ao message"; }
-pass "bundled programs that cannot run here are refused with their error"
+printf '#!/bin/sh\necho "ao: Permission denied" >&2\nexit 126\n' > "$root/broken/resources/daemon/ao"
+tar -czf "$root/broken.tar.gz" -C "$root/broken" resources
+if sh "$installer" --bundle "$root/broken.tar.gz" >"$root/broken.out" 2>&1; then fail "installed a package whose ao is refused execution"; fi
+grep -q "mounted noexec" "$root/broken.out" || { cat "$root/broken.out"; fail "no noexec hint for Permission denied"; }
+if grep -q "glibc" "$root/broken.out"; then fail "glibc hint for a Permission denied error"; fi
+# A program printing warnings on stderr still reports its version from stdout.
+printf '#!/bin/sh\necho "warning: something" >&2\necho "9.9.9 commit x"\n' > "$root/broken/resources/daemon/ao"
+tar -czf "$root/broken.tar.gz" -C "$root/broken" resources
+tar -xzf "$bundle" -C "$root/broken" resources/acp-runtime/node/bin/node
+tar -czf "$root/broken.tar.gz" -C "$root/broken" resources
+out="$(sh "$installer" --bundle "$root/broken.tar.gz" 2>&1)" || { printf '%s\n' "$out"; fail "install with a warning on stderr"; }
+[[ "$out" == *"Installed ao 9.9.9 in"* ]] || { printf '%s\n' "$out"; fail "version read from stderr"; }
+pass "bundled programs that cannot run here are refused with their error and the right hint"
 
 # 13. The bin dir on PATH with a trailing slash still counts as on PATH.
 rm -f "$HOME/.local/bin/ao"   # section 6 left a foreign one there

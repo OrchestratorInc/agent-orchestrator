@@ -254,11 +254,16 @@ for required in daemon/ao daemon/ao-chat-host daemon/ao-mcp acp-runtime/node/bin
 done
 # Run each bundled program once: an install that cannot start them would only fail
 # later, at the first session.
-runs_here() { # file args...
-	if ! ran="$("$@" 2>&1)"; then
-		hint=""
-		[ "$os" = linux ] && hint=" It needs a glibc-based Linux as new as Ubuntu 22.04 or Debian 12; musl (Alpine) is not supported."
-		die "the downloaded ${1#"$resources"/} does not run on this machine ($target): $(printf '%s' "$ran" | head -n 1).$hint"
+runs_here() { # file args...  (its stdout is left in $ran)
+	if ! ran="$("$@" 2>"$stage/run.err")"; then
+		why="$(head -n 1 "$stage/run.err")"
+		[ -n "$why" ] || why="$(printf '%s' "$ran" | head -n 1)"
+		case "$why" in
+			*"ermission denied"*) hint=" Is $HOME/.ao on a filesystem mounted noexec?" ;;
+			*GLIBC*|*"not found"*|*"No such file"*|*ld-linux*) [ "$os" = linux ] && hint=" It needs a glibc-based Linux as new as Ubuntu 22.04 or Debian 12; musl (Alpine) is not supported." || hint="" ;;
+			*) hint="" ;;
+		esac
+		die "the downloaded ${1#"$resources"/} does not run on this machine ($target): ${why:-it printed nothing}.$hint"
 	fi
 }
 runs_here "$resources/daemon/ao" version
