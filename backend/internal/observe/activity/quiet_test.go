@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/droid"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/goose"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -101,6 +102,22 @@ func TestPollKeepsAnimatedTerminalWithoutDetectorActive(t *testing.T) {
 	})
 	if len(sink.signals) != 0 {
 		t.Fatalf("an animating turn left Working: %+v", sink.signals)
+	}
+}
+
+func TestPollKeepsStillTerminalActiveWithoutTurnAnimation(t *testing.T) {
+	start := time.Unix(500, 0).UTC()
+	clock := start
+	runtime := &quietRuntime{rendered: "( O)> explain the failing migration\n"}
+	sink := &fakeSink{}
+	observer := newQuietObserver(activeSession(start, domain.HarnessGoose), sink, runtime, goose.New(), &clock)
+
+	// Goose is not a TurnAnimatingTerminal, so its screen may sit still through
+	// a slow model reply and a quiet screen cannot tell that wait from a turn
+	// that ended without its hook.
+	pollEvery(t, observer, &clock, start, start.Add(3*quietAfter), nil)
+	if len(sink.signals) != 0 {
+		t.Fatalf("a still screen without turn animation left Working: %+v", sink.signals)
 	}
 }
 
@@ -200,7 +217,9 @@ func TestPollReadsRenderedSurfaceOfInspectorAdapters(t *testing.T) {
 		{"idle composer after Esc", &quietRuntime{rendered: idle}, domain.ActivityIdle, "terminal-idle", 0},
 		{"approval dialog", &quietRuntime{rendered: approval}, domain.ActivityWaitingInput, "terminal-waiting-input", 0},
 		{"working frame never goes quiet", &quietRuntime{rendered: working}, "", "", 0},
-		{"unrecognized frame falls back to the quiet screen", &quietRuntime{rendered: draft}, domain.ActivityWaitingInput, "terminal-quiet", quietAfter},
+		// agy is not a TurnAnimatingTerminal, so a frame its inspector cannot
+		// read is no evidence, however long it stays.
+		{"unrecognized frame never goes quiet", &quietRuntime{rendered: draft}, "", "", 0},
 		// Antigravity's raw stream never forms a composer, so it is not evidence,
 		// even unchanged with no command running.
 		{"raw output never moves the session", &quietRuntime{fakeRuntime: fakeRuntime{output: idle}, renderedErr: ports.ErrStyledTerminalOutputUnavailable}, "", "", 0},

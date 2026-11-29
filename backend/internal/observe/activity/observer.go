@@ -19,8 +19,8 @@ const (
 	DefaultOutputLines  = 40
 )
 
-// quietAfter is how long a stale active terminal without an activity detector
-// must show the same screen, with no command running, before it reads as
+// quietAfter is how long a stale active terminal without an activity detector,
+// whose TUI animates for the whole turn, must show the same screen, with no command running, before it reads as
 // waiting on the user.
 const quietAfter = 5 * time.Minute
 

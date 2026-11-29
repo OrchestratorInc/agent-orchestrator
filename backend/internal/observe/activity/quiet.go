@@ -32,15 +32,19 @@ type quietScreen struct {
 // An adapter's TerminalSurfaceInspector is authoritative and settles the state
 // from one rendered frame. Its idle frame also clears a stale waiting_input,
 // since no hook reports a dialog closing. Otherwise the evidence is the
-// terminal itself: an agent TUI animates a spinner or timer while a turn runs,
-// and a tool runs as a command under the agent. A screen unchanged for
-// quietAfter with no command running reads as waiting on the user. That
-// surfaces the stall as Needs input without claiming the turn ended, so nothing
-// gated on idle acts on a guess.
+// terminal itself, and only for an adapter that is a TurnAnimatingTerminal:
+// its TUI animates a spinner or timer for the whole turn, and a tool runs as a
+// command under the agent. A screen unchanged for quietAfter with no command
+// running then reads as waiting on the user. That surfaces the stall as Needs
+// input without claiming the turn ended, so nothing gated on idle acts on a
+// guess. Any other TUI may sit still through a slow model reply, so a quiet
+// screen proves nothing there and the session stays active.
 func (o *Observer) reconcileUndetected(ctx context.Context, session domain.SessionRecord, agent ports.Agent, now time.Time, previous quietScreen) {
 	inspector, inspects := agent.(ports.TerminalSurfaceInspector)
+	animator, ok := agent.(ports.TurnAnimatingTerminal)
+	animates := ok && animator.AnimatesTerminalDuringTurns()
 	waiting := inspects && session.Activity.State == domain.ActivityWaitingInput
-	if domain.NormalizeSessionMode(session.Mode) != domain.SessionModeTUI ||
+	if (!inspects && !animates) || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeTUI ||
 		(session.Activity.State != domain.ActivityActive && !waiting) || session.Activity.LastActivityAt.IsZero() ||
 		now.Sub(session.Activity.LastActivityAt) < o.staleAfter {
 		return
@@ -69,10 +73,10 @@ func (o *Observer) reconcileUndetected(ctx context.Context, session domain.Sessi
 		case ports.TerminalSurfaceWorkActive:
 			return
 		}
-		// The quiet check is for stale active sessions only.
-		if waiting {
-			return
-		}
+	}
+	// The quiet check is for stale active sessions of animating TUIs only.
+	if waiting || !animates {
+		return
 	}
 	if strings.TrimSpace(terminalEscape.ReplaceAllString(output, "")) == "" {
 		return
