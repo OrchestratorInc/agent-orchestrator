@@ -49,6 +49,13 @@ export async function resolveCanvasComments(sessionId: string, ids: string[]): P
 	return normalizeCanvas(data);
 }
 
+/** Records comments the chat sent to the agent, so the composer stops offering them. */
+export async function markCanvasCommentsSent(sessionId: string, ids: string[]): Promise<SessionCanvas> {
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments/sent", { params: { path: { sessionId } }, body: { ids } });
+	if (error || !data) throw apiErrorException(error, "couldn't mark the comments sent");
+	return normalizeCanvas(data);
+}
+
 /** Where a frame's page is served, versioned so a rewrite reloads it. */
 export function canvasFrameUrl(sessionId: string, frame: Pick<CanvasFrame, "id" | "revision">): string {
 	return `${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/canvas/frames/${encodeURIComponent(frame.id)}?v=${frame.revision}`;
@@ -74,6 +81,21 @@ export function useSessionCanvas(sessionId: string | undefined, enabled: boolean
 		// The stream invalidates on every change; nothing else needs a refetch.
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: 1,
+	});
+}
+
+/**
+ * The canvas as the chat composer needs it: the comments waiting to be sent.
+ * No live stream of its own: the Canvas tab writes each new comment into the
+ * same query, and a refocus catches anything else.
+ */
+export function useCanvasForComposer(sessionId: string | undefined, enabled: boolean) {
+	return useQuery({
+		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
+		queryFn: ({ signal }) => fetchCanvas(sessionId ?? "", signal),
+		enabled: enabled && Boolean(sessionId),
+		staleTime: 30_000,
+		retry: false,
 	});
 }
 

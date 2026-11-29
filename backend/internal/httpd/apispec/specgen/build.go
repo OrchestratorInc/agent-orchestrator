@@ -4086,6 +4086,19 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/canvas/comments/sent", id: "markSessionCanvasCommentsSent", tag: "sessions",
+			summary:    "Mark comments on a session's design canvas as sent to the agent",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ResolveCanvasCommentsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CanvasResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/canvas/events", id: "streamSessionCanvasChanges", tag: "sessions",
 			summary:    "Stream changes to a session's design canvas",
 			pathParams: []any{controllers.SessionIDParam{}},

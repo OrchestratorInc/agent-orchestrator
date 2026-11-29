@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeElement, formatCanvasComments, readPickedElement } from "./canvas-comments";
+import { canvasCommentTile, describeElement, formatCanvasComments, readPickedElement, splitCanvasComments } from "./canvas-comments";
 
 describe("readPickedElement", () => {
 	it("keeps a well-formed reply and lowercases its tag", () => {
@@ -38,5 +38,34 @@ describe("formatCanvasComments", () => {
 	it("shortens long element text", () => {
 		expect(describeElement({ tag: "p", text: "x".repeat(60) })).toBe(`<p> “${"x".repeat(40)}…”`);
 		expect(describeElement({ tag: "img" })).toBe("<img>");
+	});
+});
+
+describe("splitCanvasComments", () => {
+	const frames = [{ id: "home", title: "Home" }];
+	const comments = [
+		{ id: "c1", frameId: "home", x: 1, y: 2, text: "mono font: here", element: { selector: "h1 > em", tag: "em", text: "Friday." } },
+		{ id: "c2", frameId: "home", x: 10, y: 20, width: 30, height: 40, text: "too tight" },
+	];
+
+	it("takes the comments a message carried back out as tiles", () => {
+		const sent = `make these changes\n\n${formatCanvasComments(comments, frames)}`;
+		expect(splitCanvasComments(sent)).toEqual({
+			text: "make these changes",
+			comments: [
+				{ id: "c1", frame: "Home", target: "<em> “Friday.”", text: "mono font: here" },
+				{ id: "c2", frame: "Home", target: "area 30×40", text: "too tight" },
+			],
+		});
+		expect(splitCanvasComments(formatCanvasComments(comments, frames)).text).toBe("");
+	});
+
+	it("leaves other messages alone", () => {
+		expect(splitCanvasComments("hello")).toEqual({ text: "hello", comments: [] });
+	});
+
+	it("names a tile the way the split does", () => {
+		const tile = canvasCommentTile(comments[0], frames);
+		expect(tile).toEqual({ id: "c1", frame: "Home", target: "<em> “Friday.”", text: "mono font: here" });
 	});
 });

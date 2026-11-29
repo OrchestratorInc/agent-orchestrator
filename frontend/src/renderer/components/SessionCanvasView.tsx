@@ -17,8 +17,7 @@ import {
 	sessionCanvasQueryKey,
 } from "../hooks/useSessionCanvas";
 import { type CanvasSnapshot, useCanvasSnapshots } from "../hooks/useCanvasSnapshots";
-import { useAddTextToChat } from "../lib/chat-context-bus";
-import { describeElement, formatCanvasComments, type PickedElement, readPickedElement } from "../lib/canvas-comments";
+import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { wheelZoomFactor } from "../lib/artifact-zoom";
 import {
@@ -118,11 +117,10 @@ function frameAtPoint(clientX: number, clientY: number): { id: string | null; ti
  * Shift+0 zoom to fit, to the selection and to 100%. Frames never take the
  * pointer, so gestures over them move the board. Holding Cmd (Ctrl) outlines
  * the element under the pointer and Cmd+click selects it; C, or the toolbar,
- * drops comments the user can send to the agent.
+ * drops comments, which wait above the chat composer until a message sends them.
  */
 export const SessionCanvasView = memo(function SessionCanvasView({
 	sessionId,
-	hostId,
 	canvas,
 	onOpenArtifacts,
 }: {
@@ -133,7 +131,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const addTextToChat = useAddTextToChat(sessionId, hostId);
 	const frames = canvas?.frames ?? EMPTY_FRAMES;
 	const comments = canvas?.comments ?? EMPTY_COMMENTS;
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -477,12 +474,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			useUiStore.getState().showGlobalToast(t("canvas.resolveFailed"), cause instanceof Error ? cause.message : undefined, "error");
 		}
 	}, [queryClient, sessionId, t]);
-	const sendComments = useCallback(() => {
-		if (!addTextToChat || comments.length === 0) return;
-		if (!addTextToChat(formatCanvasComments(comments, framesRef.current))) {
-			useUiStore.getState().showGlobalToast(t("canvas.sendUnavailable"), undefined, "error");
-		}
-	}, [addTextToChat, comments, t]);
 	const contextPoint = useRef<{ clientX: number; clientY: number } | null>(null);
 	const commentAtMenuPoint = useCallback((frameId: string) => {
 		const at = contextPoint.current;
@@ -738,19 +729,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					>
 						<ToolButton active={!commenting} icon={<MousePointer2 />} keys="V" label={t("canvas.toolMove")} onClick={() => setTool(false)} />
 						<ToolButton active={commenting} icon={<MessageSquarePlus />} keys="C" label={t("canvas.toolAnnotate")} onClick={() => setTool(!commenting)} />
-						{comments.length > 0 ? (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									{/* A disabled button gets no hover, so the span carries the tooltip. */}
-									<span className="ml-auto">
-										<Button className="rounded-(--canvas-tool-radius)" disabled={!addTextToChat} onClick={sendComments} size="sm" variant="ghost">
-											{t("canvas.sendComments", { count: comments.length })}
-										</Button>
-									</span>
-								</TooltipTrigger>
-								<TooltipContent>{addTextToChat ? t("canvas.sendCommentsHint") : t("canvas.sendUnavailable")}</TooltipContent>
-							</Tooltip>
-						) : null}
 					</div>
 				) : null}
 				<div

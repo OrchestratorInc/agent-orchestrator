@@ -35,6 +35,7 @@ const (
 	canvasExportPath      = "/api/v1/sessions/{sessionId}/canvas/export"
 	canvasCommentsPath    = "/api/v1/sessions/{sessionId}/canvas/comments"
 	canvasResolvePath     = "/api/v1/sessions/{sessionId}/canvas/comments/resolve"
+	canvasSentPath        = "/api/v1/sessions/{sessionId}/canvas/comments/sent"
 	canvasEventsPath      = "/api/v1/sessions/{sessionId}/canvas/events"
 
 	// maxCanvasExportNames bounds the "Name (n).html" names an export tries.
@@ -50,6 +51,7 @@ func (c *SessionsController) registerCanvasRoutes(r chi.Router) {
 	r.Post("/sessions/{sessionId}/canvas/export", c.exportCanvasFrames)
 	r.Post("/sessions/{sessionId}/canvas/comments", c.addCanvasComment)
 	r.Post("/sessions/{sessionId}/canvas/comments/resolve", c.resolveCanvasComments)
+	r.Post("/sessions/{sessionId}/canvas/comments/sent", c.markCanvasCommentsSent)
 }
 
 // canvasSession checks the session exists before its canvas is touched, so a
@@ -93,7 +95,7 @@ func canvasResponse(doc canvas.Doc) CanvasResponse {
 }
 
 func canvasComment(c canvas.Comment) CanvasComment {
-	out := CanvasComment{ID: c.ID, FrameID: c.FrameID, X: c.X, Y: c.Y, Width: c.Width, Height: c.Height, Text: c.Text, CreatedAt: c.CreatedAt}
+	out := CanvasComment{ID: c.ID, FrameID: c.FrameID, X: c.X, Y: c.Y, Width: c.Width, Height: c.Height, Text: c.Text, CreatedAt: c.CreatedAt, Sent: c.Sent}
 	if c.Element != nil {
 		out.Element = &CanvasElementRef{Selector: c.Element.Selector, Tag: c.Element.Tag, Text: c.Element.Text}
 	}
@@ -131,6 +133,25 @@ func (c *SessionsController) resolveCanvasComments(w http.ResponseWriter, r *htt
 		return
 	}
 	doc, err := c.Canvas.ResolveComments(sessionID(r), in.IDs)
+	if err != nil {
+		writeCanvasError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, canvasResponse(doc))
+}
+
+// markCanvasCommentsSent records comments the chat sent to the agent, so the
+// composer stops offering them.
+func (c *SessionsController) markCanvasCommentsSent(w http.ResponseWriter, r *http.Request) {
+	if _, ok := c.canvasSession(w, r, http.MethodPost, canvasSentPath); !ok {
+		return
+	}
+	var in ResolveCanvasCommentsRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	doc, err := c.Canvas.MarkCommentsSent(sessionID(r), in.IDs)
 	if err != nil {
 		writeCanvasError(w, r, err)
 		return

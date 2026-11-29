@@ -5528,6 +5528,7 @@ type CanvasComment struct {
 	Element   *CanvasElementRef `json:"element,omitempty"`
 	Text      string            `json:"text"`
 	CreatedAt time.Time         `json:"createdAt"`
+	Sent      bool              `json:"sent,omitempty" description:"The comment went to the agent in a chat message; until then the composer offers it as an attachment."`
 }
 
 // AddCanvasCommentRequest pins a comment on a frame.

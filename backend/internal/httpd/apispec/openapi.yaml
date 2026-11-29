@@ -9571,6 +9571,57 @@ paths:
       summary: Resolve comments on a session's design canvas, removing them
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/canvas/comments/sent:
+    post:
+      operationId: markSessionCanvasCommentsSent
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveCanvasCommentsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CanvasResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Mark comments on a session's design canvas as sent to the agent
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/canvas/events:
     get:
       operationId: streamSessionCanvasChanges
@@ -20532,6 +20583,10 @@ components:
           type: integer
         id:
           type: string
+        sent:
+          description: The comment went to the agent in a chat message; until then
+            the composer offers it as an attachment.
+          type: boolean
         text:
           type: string
         width:

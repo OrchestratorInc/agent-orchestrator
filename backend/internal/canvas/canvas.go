@@ -92,6 +92,9 @@ type Comment struct {
 	Element   *ElementRef `json:"element,omitempty"`
 	Text      string      `json:"text"`
 	CreatedAt time.Time   `json:"createdAt"`
+	// Sent is set once the comment went to the agent in a chat message; until
+	// then the chat composer offers it as an attachment.
+	Sent bool `json:"sent,omitempty"`
 }
 
 // CommentInput creates a comment.
@@ -543,6 +546,40 @@ func (s *Store) ResolveComments(id domain.SessionID, commentIDs []string) (Doc, 
 		}
 	}
 	doc.Comments = slices.DeleteFunc(doc.Comments, func(c Comment) bool { return slices.Contains(commentIDs, c.ID) })
+	doc.Revision++
+	if err := s.write(dir, doc); err != nil {
+		return Doc{}, err
+	}
+	s.notify(id)
+	return doc, nil
+}
+
+// MarkCommentsSent records that comments went to the agent. Ids the canvas no
+// longer holds (resolved meanwhile) are skipped: there is nothing left to mark.
+func (s *Store) MarkCommentsSent(id domain.SessionID, commentIDs []string) (Doc, error) {
+	if len(commentIDs) == 0 {
+		return Doc{}, fmt.Errorf("%w: ids must list at least one comment", ErrInvalid)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir, err := s.Dir(id)
+	if err != nil {
+		return Doc{}, err
+	}
+	doc, err := s.read(id)
+	if err != nil {
+		return Doc{}, err
+	}
+	changed := false
+	for i := range doc.Comments {
+		if !doc.Comments[i].Sent && slices.Contains(commentIDs, doc.Comments[i].ID) {
+			doc.Comments[i].Sent = true
+			changed = true
+		}
+	}
+	if !changed {
+		return doc, nil
+	}
 	doc.Revision++
 	if err := s.write(dir, doc); err != nil {
 		return Doc{}, err

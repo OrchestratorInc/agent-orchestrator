@@ -287,3 +287,28 @@ func TestAreaCommentsStayInsideTheirFrame(t *testing.T) {
 		t.Fatalf("a comment without both sides is a spot: %+v, %v", spot, err)
 	}
 }
+
+func TestMarkCommentsSentKeepsThemOpen(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{newFrame("Home", 390, 844, "<p>home</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	_, comment, err := store.AddComment(session, CommentInput{FrameID: "home", Text: "bigger"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if comment.Sent {
+		t.Fatal("a new comment is already sent")
+	}
+	doc, err := store.MarkCommentsSent(session, []string{comment.ID, "gone"})
+	if err != nil || len(doc.Comments) != 1 || !doc.Comments[0].Sent {
+		t.Fatalf("mark sent = %+v, %v", doc.Comments, err)
+	}
+	again, err := store.MarkCommentsSent(session, []string{comment.ID})
+	if err != nil || again.Revision != doc.Revision {
+		t.Fatalf("marking twice changed the canvas: %d → %d, %v", doc.Revision, again.Revision, err)
+	}
+	if _, err := store.MarkCommentsSent(session, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("no ids = %v", err)
+	}
+}
