@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -85,5 +87,65 @@ func TestRewriteUpdatesRunsBeforeTheUpdateIsRead(t *testing.T) {
 	}
 	if details[conv.providerItemID("report")]["providerToolName"] != "SubagentHandback" {
 		t.Fatalf("report detail = %v", details[conv.providerItemID("report")])
+	}
+}
+
+func TestRewrittenUpdatesGiveEachEventItsOwnID(t *testing.T) {
+	rewrite := func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
+		report := acpsdk.StartToolCall("report", "SubagentHandback", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))
+		return []acpsdk.SessionUpdate{update, report}
+	}
+	ids := func() []string {
+		t.Helper()
+		conv := &conversation{
+			log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+			sessionID: "s", activeTurn: "turn-1", events: make(chan ports.ChatEvent, 32),
+			messages: map[string]string{}, thoughts: map[string]string{},
+			nestedMessages: map[string]nestedMessageState{}, tools: map[string]*toolState{},
+			rewriteUpdate: rewrite,
+		}
+		err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+			SessionId: "s", Meta: map[string]any{persistenthost.ACPEventIDMetaKey: "ev1"},
+			Update: acpsdk.StartToolCall("child", "Read", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for len(conv.events) > 0 {
+			if e := <-conv.events; e.ProviderEventID != "" {
+				out = append(out, e.ProviderEventID)
+			}
+		}
+		return out
+	}
+	first := ids()
+	if len(first) != 2 || first[0] != "ev1:0" || first[1] != "ev1:1" {
+		t.Fatalf("event ids = %v; want ev1:0 then ev1:1, one per update", first)
+	}
+	// The same notification again names its events the same way.
+	if again := ids(); !slices.Equal(again, first) {
+		t.Fatalf("again = %v, want %v", again, first)
+	}
+}
+
+func TestUpdatesWithoutAnEventIDCarryNone(t *testing.T) {
+	conv := &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "s", activeTurn: "turn-1", events: make(chan ports.ChatEvent, 32),
+		messages: map[string]string{}, thoughts: map[string]string{},
+		nestedMessages: map[string]nestedMessageState{}, tools: map[string]*toolState{},
+		rewriteUpdate: func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
+			return []acpsdk.SessionUpdate{update, update}
+		},
+	}
+	if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: "s",
+		Update: acpsdk.StartToolCall("child", "Read", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))}); err != nil {
+		t.Fatal(err)
+	}
+	for len(conv.events) > 0 {
+		if e := <-conv.events; e.ProviderEventID != "" {
+			t.Fatalf("event id = %q; an update without one must carry none", e.ProviderEventID)
+		}
 	}
 }
