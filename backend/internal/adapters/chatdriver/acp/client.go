@@ -612,6 +612,22 @@ func (c *conversation) discardPermission(requestID string) {
 }
 
 func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNotification) error {
+	if c.rewriteUpdate == nil {
+		return c.sessionUpdate(params)
+	}
+	// The binding's rewrite runs first, in wire order: it can tag, drop, or add
+	// updates (see Config.RewriteUpdates).
+	var err error
+	for _, update := range c.rewriteUpdate(params.Update) {
+		params.Update = update
+		if updateErr := c.sessionUpdate(params); updateErr != nil {
+			err = updateErr
+		}
+	}
+	return err
+}
+
+func (c *conversation) sessionUpdate(params acpsdk.SessionNotification) error {
 	// Keep replay normalization off the SDK's bounded notification queue.
 	if c.captureReplayUpdate(params) {
 		return nil
@@ -1071,6 +1087,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			detailMap["parentProviderItemId"] = c.providerItemID(parentID)
 		}
 		copyDetail(detailMap, claude, "subagent", "nestedAgent")
+		copyDetail(detailMap, claude, "background", "background")
 		copyDetail(detailMap, claude, "subagentType", "subagentType")
 		copyDetail(detailMap, claude, "subagentRetry", "subagentRetry")
 		if title, ok := claude["title"].(string); ok && strings.TrimSpace(title) != "" {

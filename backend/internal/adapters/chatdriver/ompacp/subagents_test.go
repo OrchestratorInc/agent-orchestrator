@@ -1,0 +1,113 @@
+package ompacp
+
+import (
+	"testing"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+)
+
+// The updates below follow what `omp acp` (@oh-my-pi/pi-coding-agent 19.3.0)
+// sends for its task tool, read from its bundled ACP translator and task types
+// (task/task-details.d.ts): the launch, then tool_call_updates whose rawOutput
+// is the tool's partial result {content, details}.
+
+func claudeOf(meta map[string]any) map[string]any {
+	claude, _ := meta["claudeCode"].(map[string]any)
+	return claude
+}
+
+func taskLaunch() acpsdk.SessionUpdate {
+	return acpsdk.StartToolCall("call_1", "List the files", acpsdk.WithStartStatus(acpsdk.ToolCallStatusPending),
+		acpsdk.WithStartRawInput(map[string]any{"agent": "explore", "name": "lister", "task": "List the files."}))
+}
+
+func taskProgress(details map[string]any, status acpsdk.ToolCallStatus) acpsdk.SessionUpdate {
+	return acpsdk.UpdateToolCall("call_1", acpsdk.WithUpdateStatus(status),
+		acpsdk.WithUpdateRawOutput(map[string]any{"content": []any{}, "details": details}))
+}
+
+func progressWith(tools ...map[string]any) map[string]any {
+	recent := make([]any, 0, len(tools))
+	for _, tool := range tools {
+		recent = append(recent, tool)
+	}
+	return map[string]any{"results": []any{}, "progress": []any{map[string]any{
+		"index": 0.0, "id": "lister", "agent": "explore", "status": "running", "task": "List the files.", "recentTools": recent,
+	}}}
+}
+
+func TestChildToolsAreStepsUnderTheLaunch(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	launch := rewrite(taskLaunch())[0].ToolCall
+	if claudeOf(launch.Meta)["toolName"] != "Task" {
+		t.Fatalf("launch meta = %v; want a Task launch", launch.Meta)
+	}
+	ls := map[string]any{"tool": "bash", "args": "ls", "endMs": 100.0}
+	out := rewrite(taskProgress(progressWith(ls), acpsdk.ToolCallStatusInProgress))
+	if len(out) != 2 || out[1].ToolCall == nil {
+		t.Fatalf("got %+v; want the update and one step", out)
+	}
+	step := out[1].ToolCall
+	if claudeOf(step.Meta)["parentToolUseId"] != "call_1" || step.Title != "bash: ls" || step.Kind != acpsdk.ToolKindExecute {
+		t.Fatalf("step = %+v", step)
+	}
+	// The window repeats what was filed; only the new call is a new step.
+	read := map[string]any{"tool": "read", "args": "README.md", "intent": "Reading the readme", "endMs": 200.0, "isError": true}
+	out = rewrite(taskProgress(progressWith(ls, read), acpsdk.ToolCallStatusInProgress))
+	if len(out) != 2 || out[1].ToolCall.Title != "Reading the readme" || out[1].ToolCall.Status != acpsdk.ToolCallStatusFailed {
+		t.Fatalf("got %+v; want only the new, failed read", out)
+	}
+	// The same command run again is a new step.
+	again := map[string]any{"tool": "bash", "args": "ls", "endMs": 300.0}
+	if out = rewrite(taskProgress(progressWith(ls, read, again), acpsdk.ToolCallStatusInProgress)); len(out) != 2 {
+		t.Fatalf("a repeated call is its own step, got %d updates", len(out))
+	}
+}
+
+func TestEachChildReportsOnce(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	rewrite(taskLaunch())
+	results := map[string]any{"results": []any{
+		map[string]any{"index": 0.0, "id": "lister", "agent": "explore", "task": "List the files.", "exitCode": 0.0, "output": "Only README.md."},
+		map[string]any{"index": 1.0, "id": "checker", "agent": "explore", "task": "Check.", "exitCode": 1.0, "output": "", "error": "Model refused."},
+	}}
+	out := rewrite(taskProgress(results, acpsdk.ToolCallStatusCompleted))
+	if len(out) != 3 {
+		t.Fatalf("got %d updates; want the result and two reports", len(out))
+	}
+	done, failed := out[1].ToolCall, out[2].ToolCall
+	doneInput, _ := done.RawInput.(map[string]any)
+	failedInput, _ := failed.RawInput.(map[string]any)
+	if claudeOf(done.Meta)["toolName"] != "SubagentHandback" || claudeOf(done.Meta)["parentToolUseId"] != "call_1" ||
+		done.Status != acpsdk.ToolCallStatusCompleted || doneInput["message"] != "Only README.md." {
+		t.Fatalf("report = %+v", done)
+	}
+	if failed.Status != acpsdk.ToolCallStatusFailed || failedInput["message"] != "Model refused." {
+		t.Fatalf("failed report = %+v", failed)
+	}
+	if again := rewrite(taskProgress(results, acpsdk.ToolCallStatusCompleted)); len(again) != 1 {
+		t.Fatalf("a child reports once, got %d updates", len(again))
+	}
+}
+
+func TestABackgroundRunIsMarked(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	rewrite(taskLaunch())
+	out := rewrite(taskProgress(map[string]any{"results": []any{}, "async": map[string]any{"state": "running", "jobId": "j1", "type": "task"}},
+		acpsdk.ToolCallStatusInProgress))
+	if claudeOf(out[0].ToolCallUpdate.Meta)["background"] != true {
+		t.Fatalf("meta = %v; want background", out[0].ToolCallUpdate.Meta)
+	}
+}
+
+func TestOtherToolsPassThrough(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	bash := acpsdk.StartToolCall("call_2", "ls", acpsdk.WithStartRawInput(map[string]any{"command": "ls"}))
+	if got := rewrite(bash)[0].ToolCall; got.Meta != nil {
+		t.Fatalf("an ordinary tool must pass through, got %v", got.Meta)
+	}
+	update := acpsdk.UpdateToolCall("call_2", acpsdk.WithUpdateRawOutput(map[string]any{"details": progressWith(map[string]any{"tool": "bash"})}))
+	if got := rewrite(update); len(got) != 1 {
+		t.Fatalf("progress-shaped output on a tool that is not a launch must pass through, got %d", len(got))
+	}
+}
