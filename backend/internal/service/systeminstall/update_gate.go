@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
+	"golang.org/x/sync/errgroup"
 )
 
 // UpdateWhileRunning is how safely an update can replace a harness binary that
@@ -152,9 +154,29 @@ func (s *Service) harnessInUse(ctx context.Context, target Target) (sessions, re
 		if err != nil {
 			return nil, nil, fmt.Errorf("systeminstall: list reviewers before harness operation: %w", err)
 		}
-		for _, handle := range handles {
-			if string(handle.Harness) == string(target) {
-				reviewers = append(reviewers, handle.SessionID)
+		// Runtime probes may perform IPC. Bound fan-out when years of
+		// reviewer handles have accumulated, then collect in input order.
+		blocking := make([]bool, len(handles))
+		var probes errgroup.Group
+		probes.SetLimit(8)
+		for i, h := range handles {
+			if string(h.Harness) != string(target) {
+				continue
+			}
+			if s.reviewerRuntime == nil || strings.HasPrefix(h.HandleID, domain.ReviewerChatHandlePrefix) {
+				blocking[i] = true
+				continue
+			}
+			probes.Go(func() error {
+				alive, err := terminal.Alive(ctx, s.reviewerRuntime, h.HandleID, h.LaunchID)
+				blocking[i] = err != nil || alive
+				return nil
+			})
+		}
+		_ = probes.Wait()
+		for i, block := range blocking {
+			if block {
+				reviewers = append(reviewers, handles[i].SessionID)
 			}
 		}
 		chats, err := s.reviewers.ListRecoverableChatReviews(ctx)

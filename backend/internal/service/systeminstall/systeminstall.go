@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
 )
 
 var (
@@ -397,7 +398,8 @@ type Deps struct {
 	Verifier HarnessVerifier
 	Sessions SessionLister
 	// Reviewers, when set, keeps maintenance away from live reviewers too.
-	Reviewers ReviewerLister
+	Reviewers       ReviewerLister
+	ReviewerRuntime terminal.Runtime
 	// DisableUpdateChecks stops update advisories from reaching the network
 	// (AO_HARNESS_UPDATE_CHECKS=off).
 	DisableUpdateChecks bool
@@ -446,6 +448,7 @@ type Service struct {
 	verifier              HarnessVerifier
 	sessions              SessionLister
 	reviewers             ReviewerLister
+	reviewerRuntime       terminal.Runtime
 	// goos selects the platform branch in planFor. Real use is always
 	// runtime.GOOS; tests override it to exercise every OS branch from one
 	// machine, the same seam lookPath provides for PATH probing.
@@ -572,6 +575,7 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 		verifier:                   deps.Verifier,
 		sessions:                   deps.Sessions,
 		reviewers:                  deps.Reviewers,
+		reviewerRuntime:            deps.ReviewerRuntime,
 		updateChecksDisabled:       deps.DisableUpdateChecks,
 		updateWhileRunningDisabled: deps.DisableUpdateWhileRunning,
 		updateWhenIdle:             deps.UpdateWhenIdle,
