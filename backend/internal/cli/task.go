@@ -909,6 +909,34 @@ type taskMessage struct {
 	Text            string `json:"text"`
 }
 
+type taskBatchedDelivery struct {
+	TurnID              string `json:"turnId"`
+	DeliveredWithTurnID string `json:"deliveredWithTurnId"`
+}
+
+// taskConversation is the part of GET /sessions/{id}/conversation a task
+// status needs.
+type taskConversation struct {
+	HasMoreBefore     bool                  `json:"hasMoreBefore"`
+	OldestSequence    int64                 `json:"oldestSequence"`
+	BatchedDeliveries []taskBatchedDelivery `json:"batchedDeliveries"`
+	Turns             []taskTurn            `json:"turns"`
+	Messages          []taskMessage         `json:"messages"`
+	Activities        []taskActivity        `json:"activities"`
+}
+
+// finalReply is the text and sequence of the last assistant message of a
+// turn (sequence -1 when there is none).
+func (conv *taskConversation) finalReply(turnID string) (string, int64) {
+	reply, seq := "", int64(-1)
+	for _, msg := range conv.Messages {
+		if msg.TurnID == turnID && msg.Role == "assistant" && strings.TrimSpace(msg.Text) != "" && msg.Sequence >= seq {
+			reply, seq = msg.Text, msg.Sequence
+		}
+	}
+	return reply, seq
+}
+
 // taskFollowUp describes the orchestrator turns that its workers' reports
 // started after the task's own turn.
 type taskFollowUp struct {
@@ -996,34 +1024,6 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 		}
 	}
 	return out
-}
-
-type taskBatchedDelivery struct {
-	TurnID              string `json:"turnId"`
-	DeliveredWithTurnID string `json:"deliveredWithTurnId"`
-}
-
-// taskConversation is the part of GET /sessions/{id}/conversation a task
-// status needs.
-type taskConversation struct {
-	HasMoreBefore     bool                  `json:"hasMoreBefore"`
-	OldestSequence    int64                 `json:"oldestSequence"`
-	BatchedDeliveries []taskBatchedDelivery `json:"batchedDeliveries"`
-	Turns             []taskTurn            `json:"turns"`
-	Messages          []taskMessage         `json:"messages"`
-	Activities        []taskActivity        `json:"activities"`
-}
-
-// finalReply is the text and sequence of the last assistant message of a
-// turn (sequence -1 when there is none).
-func (conv *taskConversation) finalReply(turnID string) (string, int64) {
-	reply, seq := "", int64(-1)
-	for _, msg := range conv.Messages {
-		if msg.TurnID == turnID && msg.Role == "assistant" && strings.TrimSpace(msg.Text) != "" && msg.Sequence >= seq {
-			reply, seq = msg.Text, msg.Sequence
-		}
-	}
-	return reply, seq
 }
 
 // taskHistoryPageLimit bounds how many older conversation pages a status read

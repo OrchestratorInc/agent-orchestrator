@@ -682,10 +682,10 @@ func TestTaskWaitUntilDoneConfirmsOrchestratorDone(t *testing.T) {
 	reads := 0
 	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
 		reads++
-		switch {
-		case reads == 1: // the worker finished; its report is not delivered yet
+		switch reads {
+		case 1: // the worker finished; its report is not delivered yet
 			return 200, fmt.Sprintf(conv, "", "")
-		case reads == 2:
+		case 2:
 			return 200, fmt.Sprintf(conv, `,{"id":"t3","state":"running"}`, reports)
 		default:
 			return 200, fmt.Sprintf(conv, `,{"id":"t3","state":"completed"}`, reports+`,{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: calc is fixed."}`)
