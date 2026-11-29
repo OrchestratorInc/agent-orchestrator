@@ -7877,7 +7877,52 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"];
+        /** @description A browser approval as its session events carry it: the request when it is made (decision pending), and its outcome when it is decided or expires. */
+        BrowserApprovalEventPayload: {
+            /** Format: uuid */
+            approvalId: string;
+            /** @description The agent-browser command (click, fill, press, eval, ...). Its arguments are never stored. */
+            action: string;
+            /** @enum {string} */
+            category: "pay" | "send" | "post" | "delete" | "account" | "script" | "unknown";
+            reason: string;
+            site: string;
+            summary: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** @enum {string} */
+            decision: "pending" | "allow-once" | "allow-site" | "deny" | "timeout";
+            /**
+             * Format: date-time
+             * @description When it was decided or expired; absent while pending.
+             */
+            decidedAt?: string;
+        };
+        /** @description A risky agent browser action now waits for approval (listBrowserApprovals lists it). */
+        BrowserApprovalRequestedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "browser.approval_requested";
+            payload: components["schemas"]["BrowserApprovalEventPayload"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description A browser approval was decided, or expired (decision timeout); it is no longer pending. */
+        BrowserApprovalDecidedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "browser.approval_decided";
+            payload: components["schemas"]["BrowserApprovalEventPayload"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ClientEvent: components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["BrowserApprovalRequestedEvent"] | components["schemas"]["BrowserApprovalDecidedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
