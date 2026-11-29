@@ -1,6 +1,7 @@
 package ompacp
 
 import (
+	"strconv"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -109,5 +110,56 @@ func TestOtherToolsPassThrough(t *testing.T) {
 	update := acpsdk.UpdateToolCall("call_2", acpsdk.WithUpdateRawOutput(map[string]any{"details": progressWith(map[string]any{"tool": "bash"})}))
 	if got := rewrite(update); len(got) != 1 {
 		t.Fatalf("progress-shaped output on a tool that is not a launch must pass through, got %d", len(got))
+	}
+}
+
+func TestOnlyARunningAsyncStateMarksBackground(t *testing.T) {
+	for _, state := range []string{"completed", "failed"} {
+		rewrite := newSubagentRewriter()
+		rewrite(taskLaunch())
+		out := rewrite(taskProgress(map[string]any{"results": []any{}, "async": map[string]any{"state": state, "jobId": "j1", "type": "task"}},
+			acpsdk.ToolCallStatusCompleted))
+		if background := claudeOf(out[0].ToolCallUpdate.Meta)["background"]; background != nil {
+			t.Errorf("async %s: background = %v; only a running state marks it", state, background)
+		}
+	}
+}
+
+func TestABatchIsOneLaunch(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	batch := acpsdk.StartToolCall("call_9", "2 tasks", acpsdk.WithStartRawInput(map[string]any{
+		"context": "The repo.", "tasks": []any{
+			map[string]any{"agent": "explore", "name": "a", "task": "Read A."},
+			map[string]any{"agent": "explore", "name": "b", "task": "Read B."},
+		},
+	}))
+	if launch := rewrite(batch)[0].ToolCall; claudeOf(launch.Meta)["toolName"] != "Task" {
+		t.Fatalf("batch meta = %v; want a Task launch", launch.Meta)
+	}
+	empty := acpsdk.StartToolCall("call_10", "task", acpsdk.WithStartRawInput(map[string]any{"context": "x", "tasks": []any{}}))
+	if launch := rewrite(empty)[0].ToolCall; launch.Meta != nil {
+		t.Fatalf("an empty batch is not a launch, got %v", launch.Meta)
+	}
+}
+
+func TestTheOldestLaunchIsForgottenPastTheCap(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	launch := func(id string) {
+		rewrite(acpsdk.StartToolCall(acpsdk.ToolCallId(id), "task", acpsdk.WithStartRawInput(map[string]any{"task": "Work."})))
+	}
+	for i := 0; i <= maxLaunches; i++ {
+		launch("call_" + strconv.Itoa(i))
+	}
+	results := func(id string) acpsdk.SessionUpdate {
+		return acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted),
+			acpsdk.WithUpdateRawOutput(map[string]any{"details": map[string]any{"results": []any{
+				map[string]any{"id": "c", "exitCode": 0.0, "output": "Done."},
+			}}}))
+	}
+	if got := rewrite(results("call_0")); len(got) != 1 {
+		t.Fatalf("the oldest launch past the cap is forgotten, but its result still reported: %d updates", len(got))
+	}
+	if got := rewrite(results("call_" + strconv.Itoa(maxLaunches))); len(got) != 2 {
+		t.Fatalf("the newest launch is still followed, got %d updates", len(got))
 	}
 }

@@ -225,7 +225,7 @@ func toolKind(name string) acpsdk.ToolKind {
 
 // withClaude merges fields into meta's claudeCode object, the annotations the
 // chat reads for nesting and launches.
-func withClaude(meta map[string]any, fields map[string]any) map[string]any {
+func withClaude(meta, fields map[string]any) map[string]any {
 	out := make(map[string]any, len(meta)+1)
 	for key, value := range meta {
 		out[key] = value
