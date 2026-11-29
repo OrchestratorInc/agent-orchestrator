@@ -6074,5 +6074,8 @@
 	"settings.passwords.resetTitle": "Kayıtlı parolalar sıfırlansın mı?",
 	"settings.passwords.resetDescription": "Bu bilgisayardaki tüm kayıtlı parolalar ve 2FA anahtarları silinir. Oturum açma etkinliği korunur.",
 	"settings.passwords.resetConfirm": "Sıfırla",
-	"settings.passwords.resetFailed": "Kayıtlı parolalar sıfırlanamadı."
+	"settings.passwords.resetFailed": "Kayıtlı parolalar sıfırlanamadı.",
+	"errorId.label": "Hata kimliği",
+	"errorId.copy": "Hata kimliğini kopyala",
+	"errorId.copied": "Hata kimliği kopyalandı"
 }

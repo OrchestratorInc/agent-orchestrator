@@ -6465,5 +6465,8 @@
 	"settings.passwords.resetTitle": "Сбросить сохранённые пароли?",
 	"settings.passwords.resetDescription": "Будут удалены все сохранённые пароли и их ключи 2FA на этом компьютере. Активность входа сохранится.",
 	"settings.passwords.resetConfirm": "Сбросить",
-	"settings.passwords.resetFailed": "Не удалось сбросить сохранённые пароли."
+	"settings.passwords.resetFailed": "Не удалось сбросить сохранённые пароли.",
+	"errorId.label": "ID ошибки",
+	"errorId.copy": "Скопировать ID ошибки",
+	"errorId.copied": "ID ошибки скопирован"
 }

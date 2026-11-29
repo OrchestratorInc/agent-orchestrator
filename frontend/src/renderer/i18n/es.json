@@ -6285,5 +6285,8 @@
 	"settings.passwords.resetTitle": "¿Restablecer las contraseñas guardadas?",
 	"settings.passwords.resetDescription": "Se eliminarán todas las contraseñas guardadas y sus claves 2FA en este equipo. Se conserva la actividad de inicio de sesión.",
 	"settings.passwords.resetConfirm": "Restablecer",
-	"settings.passwords.resetFailed": "No se pudieron restablecer las contraseñas guardadas."
+	"settings.passwords.resetFailed": "No se pudieron restablecer las contraseñas guardadas.",
+	"errorId.label": "ID de error",
+	"errorId.copy": "Copiar ID de error",
+	"errorId.copied": "ID de error copiado"
 }

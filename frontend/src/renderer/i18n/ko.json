@@ -6094,5 +6094,8 @@
 	"settings.passwords.resetTitle": "저장된 비밀번호를 초기화할까요?",
 	"settings.passwords.resetDescription": "이 컴퓨터에 저장된 모든 비밀번호와 2FA 키가 삭제됩니다. 로그인 활동은 유지됩니다.",
 	"settings.passwords.resetConfirm": "초기화",
-	"settings.passwords.resetFailed": "저장된 비밀번호를 초기화하지 못했습니다."
+	"settings.passwords.resetFailed": "저장된 비밀번호를 초기화하지 못했습니다.",
+	"errorId.label": "오류 ID",
+	"errorId.copy": "오류 ID 복사",
+	"errorId.copied": "오류 ID 복사됨"
 }

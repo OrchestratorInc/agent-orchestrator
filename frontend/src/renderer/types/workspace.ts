@@ -208,6 +208,8 @@ export type WorkspaceSession = {
 	provisionState?: "provisioning" | "ready" | "failed";
 	/** Why a failed start stopped, in the daemon's words. */
 	provisionError?: string;
+	/** The error ID of that failed start, when the daemon knows it: ten digits. */
+	provisionErrorId?: string;
 	/**
 	 * The checklist an asynchronous start works through, in order. A step still
 	 * "running" on a failed session is the step that failed.

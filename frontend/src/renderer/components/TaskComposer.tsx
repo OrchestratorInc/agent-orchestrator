@@ -15,6 +15,7 @@ import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { errorIdOf, type ErrorId } from "../../../../packages/shared/telemetry/error-id";
 import { clientForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -186,6 +187,8 @@ class TaskCreateError extends Error {
 		readonly details?: components["schemas"]["APIError"]["details"],
 		/** The control plane's HTTP status for a Cloud create: a 5xx says nothing about whether it went through. */
 		readonly status?: number,
+		/** The daemon's error ID for this refusal, kept when the error is rebuilt with a new message. */
+		readonly errorId?: ErrorId,
 	) {
 		super(message);
 		this.name = "TaskCreateError";
@@ -467,6 +470,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 						apiErrorMessage(error, t("newTask.unableToStart")),
 						apiErrorCode(error),
 						error.details,
+						undefined,
+						errorIdOf(error),
 					);
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
@@ -517,7 +522,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				},
 			});
 			if (error) {
-				throw new TaskCreateError(apiErrorMessage(error, t("newTask.unableToStart")), apiErrorCode(error), error.details);
+				throw new TaskCreateError(apiErrorMessage(error, t("newTask.unableToStart")), apiErrorCode(error), error.details, undefined, errorIdOf(error));
 			}
 			if (!data?.session.id) throw new Error(t("newTask.noSession"));
 			void captureRendererEvent("ao.tasks.created", { scope: "standalone" });
@@ -1353,6 +1358,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 						retryErr.code,
 						undefined,
 						retryErr.status,
+						retryErr.errorId,
 					);
 				}
 			}
@@ -1418,7 +1424,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			setError(message);
 			throw err instanceof TaskCreateError
-				? new TaskCreateError(message, err.code, err.details, err.status)
+				? new TaskCreateError(message, err.code, err.details, err.status, err.errorId)
 				: err instanceof Error ? err : new Error(message);
 		} finally {
 			launchingPreparationRef.current = "";

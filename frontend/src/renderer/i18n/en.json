@@ -6074,5 +6074,8 @@
 	"settings.passwords.resetTitle": "Reset saved passwords?",
 	"settings.passwords.resetDescription": "This deletes every saved password and its 2FA key on this computer. Sign-in activity is kept.",
 	"settings.passwords.resetConfirm": "Reset",
-	"settings.passwords.resetFailed": "Could not reset saved passwords."
+	"settings.passwords.resetFailed": "Could not reset saved passwords.",
+	"errorId.label": "Error ID",
+	"errorId.copy": "Copy error ID",
+	"errorId.copied": "Error ID copied"
 }

@@ -6285,5 +6285,8 @@
 	"settings.passwords.resetTitle": "Réinitialiser les mots de passe enregistrés ?",
 	"settings.passwords.resetDescription": "Tous les mots de passe enregistrés et leurs clés 2FA seront supprimés de cet ordinateur. L'activité de connexion est conservée.",
 	"settings.passwords.resetConfirm": "Réinitialiser",
-	"settings.passwords.resetFailed": "Impossible de réinitialiser les mots de passe enregistrés."
+	"settings.passwords.resetFailed": "Impossible de réinitialiser les mots de passe enregistrés.",
+	"errorId.label": "ID d'erreur",
+	"errorId.copy": "Copier l'ID d'erreur",
+	"errorId.copied": "ID d'erreur copié"
 }

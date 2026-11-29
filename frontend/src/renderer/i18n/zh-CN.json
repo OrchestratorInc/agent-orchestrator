@@ -6076,5 +6076,8 @@
 	"settings.passwords.resetTitle": "重置已保存的密码？",
 	"settings.passwords.resetDescription": "这将删除此电脑上所有已保存的密码及其 2FA 密钥。登录记录会保留。",
 	"settings.passwords.resetConfirm": "重置",
-	"settings.passwords.resetFailed": "无法重置已保存的密码。"
+	"settings.passwords.resetFailed": "无法重置已保存的密码。",
+	"errorId.label": "错误 ID",
+	"errorId.copy": "复制错误 ID",
+	"errorId.copied": "已复制错误 ID"
 }

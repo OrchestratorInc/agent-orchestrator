@@ -6285,5 +6285,8 @@
 	"settings.passwords.resetTitle": "Redefinir as senhas salvas?",
 	"settings.passwords.resetDescription": "Isso exclui todas as senhas salvas e suas chaves 2FA neste computador. A atividade de login é mantida.",
 	"settings.passwords.resetConfirm": "Redefinir",
-	"settings.passwords.resetFailed": "Não foi possível redefinir as senhas salvas."
+	"settings.passwords.resetFailed": "Não foi possível redefinir as senhas salvas.",
+	"errorId.label": "ID do erro",
+	"errorId.copy": "Copiar ID do erro",
+	"errorId.copied": "ID do erro copiado"
 }

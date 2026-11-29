@@ -6094,5 +6094,8 @@
 	"settings.passwords.resetTitle": "保存済みパスワードをリセットしますか？",
 	"settings.passwords.resetDescription": "このコンピューター上のすべての保存済みパスワードと 2FA キーが削除されます。サインイン履歴は残ります。",
 	"settings.passwords.resetConfirm": "リセット",
-	"settings.passwords.resetFailed": "保存済みパスワードをリセットできませんでした。"
+	"settings.passwords.resetFailed": "保存済みパスワードをリセットできませんでした。",
+	"errorId.label": "エラー ID",
+	"errorId.copy": "エラー ID をコピー",
+	"errorId.copied": "エラー ID をコピーしました"
 }
