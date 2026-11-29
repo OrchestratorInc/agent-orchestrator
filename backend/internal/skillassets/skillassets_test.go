@@ -167,7 +167,7 @@ func TestEmbeddedGuidanceClaimsPRsRightAfterCreation(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := strings.Join(strings.Fields(string(body)), " ")
-		for _, want := range []string{"gh pr create", `ao session claim-pr "$AO_SESSION_ID" <pr-url>`, "already shows on"} {
+		for _, want := range []string{"gh pr create", `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover`, "already shows on"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("%s missing %q", path, want)
 			}
