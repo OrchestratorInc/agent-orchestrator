@@ -476,7 +476,7 @@ function uniqueChecks(checks: readonly FailedCheck[]): FailedCheck[] {
 }
 
 // Comments read file by file, in line order; general comments come last.
-function byFile(comments: readonly ReviewComment[]): ReviewComment[] {
+function byFile<T extends ReviewComment>(comments: readonly T[]): T[] {
 	return [...comments].sort((a, b) => {
 		if (!a.path || !b.path) return a.path ? -1 : b.path ? 1 : 0;
 		return a.path.localeCompare(b.path) || (a.line ?? 0) - (b.line ?? 0);
@@ -486,13 +486,19 @@ function byFile(comments: readonly ReviewComment[]): ReviewComment[] {
 export const isBotLogin = (login: string) => login.endsWith("[bot]");
 export const loginName = (login: string) => login.replace(/\[bot\]$/, "");
 
+/**
+ * A comment in a feedback line, with a key that stays its own as more comments
+ * arrive and sort in around it: its message's id and its place in that message.
+ */
+export type FeedbackComment = ReviewComment & { key: string };
+
 export type PullRequestFeedbackSummary = {
 	/** The newest message's PR: it carries the current title and link. */
 	pr: PullRequestRef;
 	/** The newest instant the feedback came in: the forge time when AO wrote one, else delivery. */
 	at: string;
 	/** Every comment, file by file. */
-	comments: ReviewComment[];
+	comments: FeedbackComment[];
 	/** The newest CI report's failing checks: an older report's check may pass since. */
 	checks: FailedCheck[];
 	/** Who commented, people before bots. */
@@ -509,13 +515,15 @@ export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]
 		if (!feedback || message.kind !== "message") return [];
 		// When it happened on the forge, not when AO delivered it: AO holds PR
 		// nudges while the agent works, so delivery can lag by a lot.
-		return [{ feedback, at: (feedback.kind === "reviewComments" && feedback.at) || message.createdAt }];
+		return [{ id: message.id, feedback, at: (feedback.kind === "reviewComments" && feedback.at) || message.createdAt }];
 	});
 	const last = each.at(-1);
 	if (!last) return null;
 	// A forge time and a delivery time differ in their fractional seconds, so compare instants, not strings.
 	const at = each.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
-	const comments = each.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.comments : []));
+	const comments = each.flatMap(({ id, feedback }) => (feedback.kind === "reviewComments"
+		? feedback.comments.map((comment, index): FeedbackComment => ({ ...comment, key: `${id}:${index}` }))
+		: []));
 	const report = [...each].reverse().find(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
 	const authors = [...new Set(comments.map((comment) => comment.author))].sort((a, b) => Number(isBotLogin(a)) - Number(isBotLogin(b)));
 	return {

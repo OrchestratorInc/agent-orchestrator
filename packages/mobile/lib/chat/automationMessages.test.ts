@@ -352,6 +352,8 @@ describe("a PR's review comments and failing CI as one line", () => {
 			checks: [],
 		});
 		expect(summary!.comments.map((entry) => `${entry.path}:${entry.line}`)).toEqual(["a.ts:2", "a.ts:9", "b.ts:4"]);
+		// Each comment keeps its own key, its message's, wherever sorting puts it.
+		expect(summary!.comments.map((entry) => entry.key)).toEqual(["3:0", "2:0", "1:0"]);
 	});
 
 	it("lists the newest CI report's checks once each", () => {

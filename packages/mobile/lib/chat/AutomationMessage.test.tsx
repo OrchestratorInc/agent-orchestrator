@@ -207,6 +207,25 @@ it("opens onto every comment, file by file, then the failing checks", async () =
 	expect(fixtures.openGitHub).toHaveBeenCalledWith(`${PR_URL}/files`);
 });
 
+it("keeps an expanded comment expanded when a new comment sorts in above it", async () => {
+	const b = nudge("1", "coderabbitai[bot]", "b.ts:4", "2026-11-29T09:00:00Z");
+	await drawLine([b], true);
+	await act(async () => line().findAll((node) => (node.type as unknown) === "Pressable")[0]!.props.onPress());
+	const row = (file: string) => renderer!.root.findAll((node) => node.props.testID === "pull-request-feedback-comment" && (node.type as unknown) === "View" && textOf(node).includes(file))[0]!;
+	// Lay the comment out taller than its fold, then open the fold.
+	const [outer, inner] = row("b.ts:4").findAll((node) => (node.type as unknown) === "View" && typeof node.props.onLayout === "function");
+	await act(async () => outer!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 100 } } }));
+	await act(async () => inner!.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 600 } } }));
+	const fold = () => row("b.ts:4").findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityState?.expanded !== undefined)[0]!;
+	await act(async () => fold().props.onPress());
+	expect(textOf(row("b.ts:4"))).toContain("Show less");
+	await act(async () => renderer!.update(<PullRequestFeedbackLine messages={[b, nudge("2", "Prasad-D-Ware", "a.ts:2", "2026-11-29T09:05:00Z")]} queued />));
+	// a.ts now sorts first; the fold that was opened is still b.ts's.
+	expect(textOf(line()).indexOf("a.ts:2")).toBeLessThan(textOf(line()).indexOf("b.ts:4"));
+	expect(textOf(row("b.ts:4"))).toContain("Show less");
+	expect(textOf(row("a.ts:2"))).not.toContain("Show");
+});
+
 it("drops the dot before the time when the time wraps onto its own line", async () => {
 	await drawLine([nudge("1", "coderabbitai[bot]", "a.ts:1", "2026-11-29T09:00:00Z")], true);
 	const parts = line().findAll((node) => (node.type as unknown) === "View" && typeof node.props.onLayout === "function");

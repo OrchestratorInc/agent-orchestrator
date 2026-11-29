@@ -533,7 +533,7 @@ export function PullRequestFeedbackLine({ messages, queued }: { messages: readon
 			{open ? (
 				// One surface under the line: a comment per row, the failing checks last.
 				<View style={styles.feedbackSurface}>
-					{comments.map((comment, index) => <FeedbackComment key={index} comment={comment} prUrl={pr.url} first={index === 0} />)}
+					{comments.map((comment, index) => <FeedbackComment key={comment.key} comment={comment} prUrl={pr.url} first={index === 0} />)}
 					{checks.length > 0 ? (
 						<View style={[styles.feedbackChecks, comments.length > 0 && styles.feedbackDivider]}>
 							{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
