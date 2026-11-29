@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -653,5 +654,47 @@ func TestChildReplyChunkDoesNotWaitOnAStalledReader(t *testing.T) {
 	c.emitRouted(r, out[1:])
 	if waited := time.Since(start); waited > time.Second {
 		t.Fatalf("a child's reply chunk waited %s on a stalled reader", waited)
+	}
+}
+
+// Several children can recover their chains at once after a reattach, each under
+// the root. They share one read of the root's history instead of each reading it.
+func TestReconnectRecoveriesShareOneReadOfAParent(t *testing.T) {
+	_, srv, opened := reconnectedTestDriver(t)
+	conv := opened.(*conversation)
+	first := `{"type":"collabAgentToolCall","id":"call-a","tool":"spawnAgent","status":"completed","receiverThreadIds":["child-a"],"agentsStates":{}}`
+	again := `{"type":"collabAgentToolCall","id":"call-a2","tool":"spawnAgent","status":"completed","receiverThreadIds":["child-a"],"agentsStates":{}}`
+	second := `{"type":"collabAgentToolCall","id":"call-b","tool":"spawnAgent","status":"completed","receiverThreadIds":["child-b"],"agentsStates":{}}`
+	srv.reply("thread/read", `{"thread":{"id":"thread-1","turns":[{"id":"t1","status":"completed","items":[`+first+`]},{"id":"t2","status":"inProgress","items":[`+second+`,`+again+`]}]}}`)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	launches := make([]string, 3)
+	var wg sync.WaitGroup
+	for i, child := range []string{"child-a", "child-b", "child-c"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			launch, err := conv.launchNaming(ctx, "thread-1", child)
+			if err != nil {
+				t.Errorf("launchNaming(%s): %v", child, err)
+			}
+			launches[i] = launch
+		}()
+	}
+	wg.Wait()
+	if launches[0] != "call-a2" || launches[1] != "call-b" || launches[2] != "" {
+		t.Fatalf("launches = %v; want the newest launch naming each child, none for an unnamed one", launches)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	reads := 0
+	for _, f := range srv.seen {
+		if f.Method == "thread/read" {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("the root's history was read %d times; want once, shared", reads)
 	}
 }

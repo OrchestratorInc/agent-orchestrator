@@ -3,8 +3,8 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
@@ -318,8 +318,44 @@ func (c *conversation) parentThread(ctx context.Context, thread string) (string,
 	return deref(resp.Thread.ParentThreadID), nil
 }
 
-// launchNaming is the newest launch on parent that names child.
+// launchIndex is the newest launch on one parent thread naming each child, read
+// once. mu is held across the read, so recoveries that need the same parent wait
+// for that one read rather than each reading its whole history.
+type launchIndex struct {
+	mu       sync.Mutex
+	launches map[string]string
+}
+
+// launchNaming is the newest launch on parent that names child. The parent's
+// history is read once per reattach and shared by every child recovering under it;
+// a read that fails is not kept, so a later recovery reads again.
 func (c *conversation) launchNaming(ctx context.Context, parent, child string) (string, error) {
+	c.launchIndexMu.Lock()
+	if c.launchIndexes == nil {
+		c.launchIndexes = map[string]*launchIndex{}
+	}
+	index := c.launchIndexes[parent]
+	if index == nil {
+		index = &launchIndex{}
+		c.launchIndexes[parent] = index
+	}
+	c.launchIndexMu.Unlock()
+
+	index.mu.Lock()
+	defer index.mu.Unlock()
+	if index.launches == nil {
+		launches, err := c.readLaunches(ctx, parent)
+		if err != nil {
+			return "", err
+		}
+		index.launches = launches
+	}
+	return index.launches[child], nil
+}
+
+// readLaunches reads parent's history and indexes, for each child a launch named,
+// the newest launch that named it.
+func (c *conversation) readLaunches(ctx context.Context, parent string) (map[string]string, error) {
 	includeTurns := true
 	var resp struct {
 		Thread struct {
@@ -330,18 +366,18 @@ func (c *conversation) launchNaming(ctx context.Context, parent, child string) (
 	}
 	if err := c.conn.request(ctx, codexproto.MethodThreadRead,
 		codexproto.ThreadReadParams{ThreadID: parent, IncludeTurns: &includeTurns}, &resp); err != nil {
-		return "", err
+		return nil, err
 	}
-	turns := resp.Thread.Turns
-	for t := len(turns) - 1; t >= 0; t-- {
-		for i := len(turns[t].Items) - 1; i >= 0; i-- {
-			it := turns[t].Items[i]
-			if slices.Contains(namedChildren(it), child) {
-				return it.itemID(), nil
+	launches := map[string]string{}
+	// Oldest first, so a later launch naming the same child replaces an earlier one.
+	for _, turn := range resp.Thread.Turns {
+		for _, it := range turn.Items {
+			for _, child := range namedChildren(it) {
+				launches[child] = it.itemID()
 			}
 		}
 	}
-	return "", nil
+	return launches, nil
 }
 
 // route returns what to emit for one event from thread.
@@ -470,7 +506,7 @@ func (r *subagentRouter) adopt(thread string, ev ports.ChatEvent) []ports.ChatEv
 		// A plan, a fatal error or a compaction is a step too: on the child's turn it
 		// can never replace the parent's plan or fail the parent's turn, and its row
 		// reads as the child's rather than as the parent's history shrinking.
-		ev.Detail = withParent(ev.Detail, parent, false)
+		ev.Detail = withParent(ev.Detail, parent, false, nil)
 		return []ports.ChatEvent{ev}
 
 	case ports.ChatEventMessageDelta:
@@ -482,7 +518,7 @@ func (r *subagentRouter) adopt(thread string, ev ports.ChatEvent) []ports.ChatEv
 				Kind: ports.ChatEventActivityStarted, ProviderTurnID: ev.ProviderTurnID,
 				ProviderConversationID: ev.ProviderConversationID, ProviderItemID: ev.ProviderItemID,
 				ActivityKind: domain.ActivityKindMCPTool, ActivityStatus: domain.ActivityStatusRunning,
-				Summary: "Subagent response", Detail: withParent(nil, parent, true),
+				Summary: "Subagent response", Detail: withParent(nil, parent, true, nil),
 			})
 		}
 		return append(out, ports.ChatEvent{
@@ -495,10 +531,11 @@ func (r *subagentRouter) adopt(thread string, ev ports.ChatEvent) []ports.ChatEv
 		if text := strings.TrimSpace(ev.Text); text != "" {
 			r.lastSaid[thread] = text
 		}
-		detail := withParent(nil, parent, true)
+		var extra map[string]any
 		if text := strings.TrimSpace(ev.Text); text != "" {
-			detail = withField(detail, "text", text)
+			extra = map[string]any{"text": text}
 		}
+		detail := withParent(nil, parent, true, extra)
 		return []ports.ChatEvent{{
 			Kind: ports.ChatEventActivityCompleted, ProviderTurnID: ev.ProviderTurnID,
 			ProviderConversationID: ev.ProviderConversationID, ProviderItemID: ev.ProviderItemID,
@@ -529,11 +566,11 @@ func (r *subagentRouter) handback(thread, parent string, ev ports.ChatEvent) por
 	case ev.TurnState == domain.TurnStateInterrupted || ev.TurnState == domain.TurnStateCancelled:
 		status = domain.ActivityStatusCancelled
 	}
-	detail := withParent(nil, parent, false)
-	detail = withField(detail, "providerToolName", subagentHandbackTool)
+	extra := map[string]any{"providerToolName": subagentHandbackTool}
 	if message != "" {
-		detail = withField(detail, "input", map[string]any{"message": message})
+		extra["input"] = map[string]any{"message": message}
 	}
+	detail := withParent(nil, parent, false, extra)
 	return ports.ChatEvent{
 		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: ev.ProviderTurnID,
 		ProviderConversationID: ev.ProviderConversationID,
@@ -546,21 +583,21 @@ func (r *subagentRouter) handback(thread, parent string, ev ports.ChatEvent) por
 // withParent stamps a detail payload with the launch it belongs to. childTurn says
 // the step sits on the child's own turn, which the renderer then leaves out of the
 // timeline: that turn's progress and outcome show on the subagent instead.
-func withParent(detail []byte, parent string, message bool) []byte {
-	detail = withField(detail, "parentProviderItemId", parent)
-	detail = withField(detail, "childTurn", true)
-	if message {
-		detail = withField(detail, "nestedAgent", true)
-	}
-	return detail
-}
-
-func withField(detail []byte, key string, value any) []byte {
+// Any extra fields are set in the same pass: a child command's detail carries its
+// output, so it is decoded and encoded once.
+func withParent(detail []byte, parent string, message bool, extra map[string]any) []byte {
 	fields := map[string]any{}
 	if len(detail) > 0 && json.Unmarshal(detail, &fields) != nil {
 		// Not an object: keep the payload rather than lose it to a stamp.
 		return detail
 	}
-	fields[key] = value
+	for key, value := range extra {
+		fields[key] = value
+	}
+	fields["parentProviderItemId"] = parent
+	fields["childTurn"] = true
+	if message {
+		fields["nestedAgent"] = true
+	}
 	return encodeDetail(fields)
 }

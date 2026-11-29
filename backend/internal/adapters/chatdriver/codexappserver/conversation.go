@@ -56,6 +56,10 @@ type conversation struct {
 
 	threadID        string
 	historyParentID string
+	// launchIndexes are the launches read back from each parent thread after a
+	// reattach, shared by every child recovering its chain. See launchNaming.
+	launchIndexMu   sync.Mutex
+	launchIndexes   map[string]*launchIndex
 	providerScopeID string
 	// codexHome is the CODEX_HOME the app-server runs under, naming the Codex
 	// account its refusals belong to. Empty is the computer's own.
