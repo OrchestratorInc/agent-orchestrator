@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleContentRequest } from "./content";
 import { RefRegistry } from "./snapshot";
 
@@ -164,5 +164,53 @@ describe("content operations", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	describe("approved release guard", () => {
+		// jsdom has no layout: each test says what is stacked under the pointer,
+		// topmost first, as a browser's hit test would.
+		const stack = (root: Document | ShadowRoot, elements: Element[]) => {
+			Object.defineProperty(root, "elementsFromPoint", { configurable: true, value: () => elements });
+			Object.defineProperty(root, "elementFromPoint", { configurable: true, value: () => elements[0] ?? null });
+		};
+		afterEach(() => {
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		});
+		const arm = (ref: string) => {
+			const { documentId } = handleContentRequest(document, registry, request("ping")) as { documentId: string };
+			handleContentRequest(document, registry, request("arm-release", { expectDocument: documentId, ref }));
+		};
+		// Returns whether the guard held the release back.
+		const release = (target: Element) => {
+			const event = new MouseEvent("mouseup", { bubbles: true, cancelable: true, composed: true, clientX: 5, clientY: 5 });
+			target.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+
+		it("holds back a release that an overlay covering the approved target would receive", () => {
+			const save = document.getElementById("save")!;
+			const overlay = document.createElement("div");
+			document.body.append(overlay);
+			arm(refFor("Save"));
+			stack(document, [overlay, save, document.body]);
+			expect(release(overlay)).toBe(true);
+			expect(handleContentRequest(document, registry, request("disarm-release"))).toEqual({ mismatch: true });
+		});
+
+		it("lets a release reach an approved target inside an open shadow root", () => {
+			const host = document.createElement("div");
+			document.body.append(host);
+			const root = host.attachShadow({ mode: "open" });
+			root.innerHTML = `<button>Inside</button>`;
+			refs = (handleContentRequest(document, registry, request("snapshot", { interactive: true })) as { refs: typeof refs }).refs;
+			const inside = root.querySelector("button")!;
+			arm(refFor("Inside"));
+			// The document's hit test stops at the shadow host.
+			stack(document, [host, document.body]);
+			stack(root, [inside]);
+			expect(release(inside)).toBe(false);
+			expect(handleContentRequest(document, registry, request("disarm-release"))).toEqual({ mismatch: false });
+		});
 	});
 });

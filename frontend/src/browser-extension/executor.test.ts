@@ -682,9 +682,11 @@ describe("Executor", () => {
 		beforeEach(() => {
 			under = [];
 			Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => under });
+			Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under[0] ?? null });
 		});
 		afterEach(() => {
 			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
 		});
 		// Chrome delivers the trusted press and release to whatever is under
 		// the pointer, then the click.

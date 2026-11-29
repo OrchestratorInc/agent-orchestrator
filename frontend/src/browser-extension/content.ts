@@ -105,12 +105,24 @@ function armPressGuard(document: Document, expectFocus: string): void {
 // A trusted release (a drag's drop, a click's up) lands on whatever is under
 // the pointer then, and page script can replace the approved target in place
 // after any check. The guard checks each release, and for a click each press,
-// as it is dispatched. It looks at what is under the pointer, not at the event
-// target, which pointer capture can pin to another element. An event with the
-// approved target not there is cancelled, along with the clicks that would
-// follow it. The guard covers every such event until it is disarmed, so a
+// as it is dispatched. It looks at the topmost element under the pointer, which
+// is what the browser delivers to (an overlay over the target counts as
+// missing it), not at the event target, which pointer capture can pin to
+// another element. An event that would not reach the approved target is
+// cancelled, along with the clicks that would follow it. The guard covers every such event until it is disarmed, so a
 // page event cannot end it early, and it ends on its own after a short time.
 let releaseGuard: { stop: () => void; mismatch: boolean } | undefined;
+// The topmost element at (x, y), followed into open shadow roots, where
+// snapshot refs can live: the document's own hit test stops at the host.
+function hitAt(document: Document, x: number, y: number): Element | null {
+	let hit = document.elementFromPoint?.(x, y) ?? null;
+	for (let root = hit?.shadowRoot; hit && root; root = hit.shadowRoot) {
+		const inner = root.elementFromPoint(x, y);
+		if (!inner || inner === hit) break;
+		hit = inner;
+	}
+	return hit;
+}
 const RELEASE_GUARD_TTL_MS = 5000;
 const RELEASE_EVENTS = ["pointerup", "mouseup", "drop"];
 const PRESS_EVENTS = ["pointerdown", "mousedown"];
@@ -133,8 +145,8 @@ function armReleaseGuard(document: Document, target: Element, presses: boolean):
 	function check(event: Event) {
 		if (checked.includes(event.type)) {
 			const { clientX, clientY } = event as MouseEvent;
-			const under = document.elementsFromPoint?.(clientX, clientY) ?? [];
-			if (under.some((element) => target.contains(element))) return;
+			const hit = hitAt(document, clientX, clientY);
+			if (hit && target.contains(hit)) return;
 			guard.mismatch = true;
 		} else if (!guard.mismatch) {
 			return;
