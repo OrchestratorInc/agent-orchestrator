@@ -720,7 +720,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					// The tools, as in Figma's toolbar: Move pans and selects; Annotate
 					// outlines elements on hover, comments on a click and on a dragged area.
 					<div
-						className="flex h-10 shrink-0 items-center gap-px border-b border-border bg-background px-2"
+						className="flex shrink-0 items-center gap-0.5 border-b border-border bg-background p-(--canvas-tool-inset)"
 						data-canvas-chrome=""
 						role="toolbar"
 						aria-label={t("canvas.tools")}
@@ -732,7 +732,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								<TooltipTrigger asChild>
 									{/* A disabled button gets no hover, so the span carries the tooltip. */}
 									<span className="ml-auto">
-										<Button disabled={!addTextToChat} onClick={sendComments} size="xs" variant="ghost">
+										<Button className="rounded-(--canvas-tool-radius)" disabled={!addTextToChat} onClick={sendComments} size="sm" variant="ghost">
 											{t("canvas.sendComments", { count: comments.length })}
 										</Button>
 									</span>
@@ -836,13 +836,13 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 
 					{frames.length > 0 ? (
 						<div
-							className="absolute bottom-3 right-3 flex items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 shadow-(--shadow-popover)"
+							className="absolute bottom-3 right-3 flex items-center gap-px rounded-[calc(var(--canvas-tool-radius)+2px)] border border-(--color-border-overlay) bg-overlay p-0.5 shadow-(--shadow-popover)"
 							data-canvas-chrome=""
 							onDoubleClick={(event) => event.stopPropagation()}
 						>
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button aria-label={t("canvas.zoomOut")} onClick={() => zoomStep(-1)} size="icon-xs" variant="ghost">
+									<Button aria-label={t("canvas.zoomOut")} className="rounded-(--canvas-tool-radius)" onClick={() => zoomStep(-1)} size="icon-xs" variant="ghost">
 										<Minus />
 									</Button>
 								</TooltipTrigger>
@@ -850,7 +850,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 							</Tooltip>
 							<DropdownMenu>
 								<DropdownMenuTrigger asChild>
-									<Button aria-label={t("canvas.zoomMenu")} className="min-w-12 px-1.5 tabular-nums" size="xs" variant="ghost">
+									<Button aria-label={t("canvas.zoomMenu")} className="min-w-12 rounded-(--canvas-tool-radius) px-1.5 tabular-nums" size="xs" variant="ghost">
 										<span ref={zoomLabelRef}>{`${Math.round(cameraRef.current.zoom * 100)}%`}</span>
 									</Button>
 								</DropdownMenuTrigger>
@@ -865,7 +865,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 							</DropdownMenu>
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button aria-label={t("canvas.zoomIn")} onClick={() => zoomStep(1)} size="icon-xs" variant="ghost">
+									<Button aria-label={t("canvas.zoomIn")} className="rounded-(--canvas-tool-radius)" onClick={() => zoomStep(1)} size="icon-xs" variant="ghost">
 										<Plus />
 									</Button>
 								</TooltipTrigger>
@@ -879,7 +879,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	);
 });
 
-/** A tool in the top toolbar: blue while it is the one in use. */
+/** A tool in the top toolbar: pressed while it is the one in use. */
 function ToolButton({ active, icon, keys, label, onClick }: { active: boolean; icon: ReactNode; keys: string; label: string; onClick: () => void }) {
 	return (
 		<Tooltip>
@@ -887,9 +887,9 @@ function ToolButton({ active, icon, keys, label, onClick }: { active: boolean; i
 				<Button
 					aria-label={label}
 					aria-pressed={active}
-					className={cn(active && "bg-(--color-brand-logo) text-(--color-brand-logo-foreground) hover:bg-(--color-brand-logo) hover:text-(--color-brand-logo-foreground)")}
+					className="rounded-(--canvas-tool-radius)"
 					onClick={onClick}
-					size="icon-xs"
+					size="icon-sm"
 					variant="ghost"
 				>
 					{icon}

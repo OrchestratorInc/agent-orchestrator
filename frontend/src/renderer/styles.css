@@ -9097,6 +9097,14 @@ html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector
 	}
 }
 
+/* Canvas controls nest concentrically: a control's radius is the radius
+ * around it less the gap between them, so its corners run parallel. */
+.session-canvas__pane {
+	--canvas-pane-radius: 0px;
+	--canvas-tool-inset: 4px;
+	--canvas-tool-radius: max(5px, calc(var(--canvas-pane-radius) - var(--canvas-tool-inset)));
+}
+
 /* The design canvas fills the rail panel, whose top edge runs just under the
  * tab bar: inside its 1px edge on every side, with corners at the panel's
  * radius less that edge, so the two run parallel and the board clips to it. */
@@ -9106,5 +9114,6 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 }
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas__pane {
-	border-radius: calc(var(--floating-panel-radius) - 1px);
+	--canvas-pane-radius: calc(var(--floating-panel-radius) - 1px);
+	border-radius: var(--canvas-pane-radius);
 }
