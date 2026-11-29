@@ -65,6 +65,7 @@ func (c AgentConfig) MarshalJSON() ([]byte, error) {
 	}{plain: plain(c), Model: model})
 }
 
+// UnmarshalJSON retains explicit provider defaults and rejects unknown settings.
 func (c *AgentConfig) UnmarshalJSON(data []byte) error {
 	type plain AgentConfig
 	var wire struct {
