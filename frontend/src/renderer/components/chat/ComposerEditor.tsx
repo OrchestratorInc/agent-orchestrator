@@ -1151,7 +1151,12 @@ const EditorBridge = forwardRef<
 						continue;
 					}
 					const text = node.getTextContent();
-					if (!mayContainComposerUrl(text)) {
+					if (!mayContainComposerUrl(text) || $isNodeInCodeFence(node)) {
+						pendingLinkNodes.current.delete(key);
+						continue;
+					}
+					const beforeInLine = $textBeforeInLine(node);
+					if (isInsideInlineCode(beforeInLine, beforeInLine.length)) {
 						pendingLinkNodes.current.delete(key);
 						continue;
 					}
@@ -1159,6 +1164,7 @@ const EditorBridge = forwardRef<
 					const hasDetachedUrl = splitComposerLinks(text).some(
 						(segment) =>
 							segment.href &&
+							!(segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine)) &&
 							(inThisNode === undefined || inThisNode[1] < segment.start || inThisNode[0] > segment.end),
 					);
 					if (hasDetachedUrl) dirtyKeys.push(key);
