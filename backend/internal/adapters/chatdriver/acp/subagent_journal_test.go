@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -162,5 +163,88 @@ func TestJournalNotReadWithoutALaunch(t *testing.T) {
 	conv.drainSubagentJournal()
 	if opened || conv.journal != nil {
 		t.Fatal("a turn that launches nothing must not read the store")
+	}
+}
+
+// countingJournal counts its reads; block makes each wait for its context.
+type countingJournal struct {
+	mu      sync.Mutex
+	reads   int
+	block   bool
+	started chan struct{}
+	ended   chan error
+}
+
+func (j *countingJournal) Read(ctx context.Context) []acpsdk.SessionUpdate {
+	j.mu.Lock()
+	j.reads++
+	block := j.block
+	j.mu.Unlock()
+	if block {
+		j.started <- struct{}{}
+		<-ctx.Done()
+		j.ended <- ctx.Err()
+	}
+	return nil
+}
+
+func journalTestConversation(reader SubagentJournalReader) *conversation {
+	conv := newTestConversation()
+	conv.sessionID = "s"
+	conv.closing = make(chan struct{})
+	conv.subagentJournal = &SubagentJournal{
+		Launch: func(title string, _ any) (string, bool) { return "Agent", title == "Agent" },
+		Open:   func(LaunchConfig, string) SubagentJournalReader { return reader },
+	}
+	return conv
+}
+
+func TestJournalDrainSkipsATurnThatLaunchedNothing(t *testing.T) {
+	journal := &countingJournal{}
+	conv := journalTestConversation(journal)
+	conv.activeTurn = "turn-1"
+	conv.observeJournalLaunch(&toolState{id: "1", title: "Agent"})
+	conv.drainSubagentJournal()
+	journal.mu.Lock()
+	launchedReads := journal.reads
+	journal.reads = 0
+	journal.mu.Unlock()
+	if launchedReads == 0 {
+		t.Fatal("the turn that launched a child must drain the store")
+	}
+	follower := conv.journal
+	// The next turn launches nothing: its end neither reads nor waits.
+	conv.activeTurn = "turn-2"
+	began := time.Now()
+	conv.drainSubagentJournal()
+	if journal.reads != 0 || time.Since(began) > 100*time.Millisecond {
+		t.Fatalf("a turn that launched nothing read %d times in %v", journal.reads, time.Since(began))
+	}
+	if conv.journal != follower {
+		t.Fatal("the follower, and its reader's offsets, must outlive the turn")
+	}
+}
+
+func TestJournalDrainDeadlineCoversThePollsReadInFlight(t *testing.T) {
+	saved, savedPoll := subagentJournalDrainFor, subagentJournalPollEvery
+	subagentJournalDrainFor, subagentJournalPollEvery = 200*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { subagentJournalDrainFor, subagentJournalPollEvery = saved, savedPoll })
+	journal := &countingJournal{block: true, started: make(chan struct{}, 8), ended: make(chan error, 8)}
+	conv := journalTestConversation(journal)
+	conv.activeTurn = "turn-1"
+	conv.observeJournalLaunch(&toolState{id: "1", title: "Agent"})
+	<-journal.started // the poll's read is in flight, and never returns on its own
+	began := time.Now()
+	go func() {
+		for range journal.started {
+		}
+	}()
+	conv.drainSubagentJournal()
+	// One bound covers both: the poll's read and the drain after it.
+	if took := time.Since(began); took > subagentJournalDrainFor*3/2 {
+		t.Fatalf("drain took %v; the deadline must bound the poll's read too", took)
+	}
+	if err := <-journal.ended; err == nil {
+		t.Fatal("the poll's read must see its context end")
 	}
 }

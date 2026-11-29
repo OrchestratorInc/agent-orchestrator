@@ -42,10 +42,13 @@ type SubagentJournalReader interface {
 	Read(ctx context.Context) []acpsdk.SessionUpdate
 }
 
-const (
+// Variables so tests can shorten them.
+var (
 	subagentJournalPollEvery = 300 * time.Millisecond
-	subagentJournalDrainFor  = 2 * time.Second
-	subagentJournalSettle    = 150 * time.Millisecond
+	// subagentJournalDrainFor bounds the drain from the moment the turn starts
+	// settling, the running poll's last read included.
+	subagentJournalDrainFor = 2 * time.Second
+	subagentJournalSettle   = 150 * time.Millisecond
 )
 
 // journalFollower is the conversation's reading of its agent's store, created
@@ -54,9 +57,15 @@ type journalFollower struct {
 	reader SubagentJournalReader
 	// readMu serializes reads and the updates they file.
 	readMu sync.Mutex
-	// stop ends the running poll; nil when none runs. Guarded by conversation.mu.
-	stop chan struct{}
-	done chan struct{}
+	// stop ends the running poll and cancelPoll its read in flight; nil when
+	// none runs. Guarded by conversation.mu.
+	stop       chan struct{}
+	done       chan struct{}
+	cancelPoll context.CancelFunc
+	// turn is the last turn that launched a child, the only one whose end
+	// drains the store. The follower and its reader's offsets outlive it, for
+	// the next turn that launches. Guarded by conversation.mu.
+	turn string
 }
 
 // launchToolName is the chat's launch name for a tool call that starts a
@@ -80,7 +89,7 @@ func (c *conversation) observeJournalLaunch(tool *toolState) {
 		return
 	}
 	c.mu.Lock()
-	if c.activeTurn == "" || c.sessionID == "" || c.settlingTurn == c.activeTurn {
+	if c.activeTurn == "" || c.sessionID == "" {
 		c.mu.Unlock()
 		return
 	}
@@ -88,15 +97,19 @@ func (c *conversation) observeJournalLaunch(tool *toolState) {
 		c.journal = &journalFollower{reader: c.subagentJournal.Open(c.journalLaunch, c.sessionID)}
 	}
 	follower := c.journal
-	if follower.reader == nil || follower.stop != nil {
+	// The turn's end drains the store, even for a launch seen while it settles.
+	follower.turn = c.activeTurn
+	if follower.reader == nil || follower.stop != nil || c.settlingTurn == c.activeTurn {
 		c.mu.Unlock()
 		return
 	}
 	stop, done := make(chan struct{}), make(chan struct{})
-	follower.stop, follower.done = stop, done
+	ctx, cancel := context.WithCancel(context.Background())
+	follower.stop, follower.done, follower.cancelPoll = stop, done, cancel
 	c.mu.Unlock()
 	go func() {
 		defer close(done)
+		defer cancel()
 		ticker := time.NewTicker(subagentJournalPollEvery)
 		defer ticker.Stop()
 		for {
@@ -106,45 +119,56 @@ func (c *conversation) observeJournalLaunch(tool *toolState) {
 			case <-c.closing:
 				return
 			case <-ticker.C:
-				c.readSubagentJournal(follower)
+				c.readSubagentJournal(ctx, follower)
 			}
 		}
 	}()
 }
 
 // drainSubagentJournal stops the poll and reads the store until it has nothing
-// new, so the turn settles with its children's last steps and reports.
+// new, so the turn settles with its children's last steps and reports. A turn
+// that launched no child skips it. One deadline bounds it all, starting before
+// the poll is stopped, so the poll's read in flight counts against it.
 func (c *conversation) drainSubagentJournal() {
+	ctx, cancel := context.WithTimeout(context.Background(), subagentJournalDrainFor)
+	defer cancel()
 	c.mu.Lock()
 	follower := c.journal
 	if follower == nil || follower.reader == nil {
 		c.mu.Unlock()
 		return
 	}
-	stop, done := follower.stop, follower.done
-	follower.stop, follower.done = nil, nil
+	stop, done, cancelPoll := follower.stop, follower.done, follower.cancelPoll
+	follower.stop, follower.done, follower.cancelPoll = nil, nil, nil
+	launched := follower.turn != "" && follower.turn == c.activeTurn
 	c.mu.Unlock()
 	if stop != nil {
 		close(stop)
+		cancelPoll()
 		<-done
 	}
+	if !launched {
+		return
+	}
 	// The agent writes its store as it goes; a child's last records can land
-	// just after the prompt returns. Read until it is quiet, within a bound.
-	deadline := time.Now().Add(subagentJournalDrainFor)
+	// just after the prompt returns. Read until it is quiet, within the bound.
 	quiet := 0
-	for quiet < 2 && time.Now().Before(deadline) {
-		if c.readSubagentJournal(follower) {
+	for quiet < 2 && ctx.Err() == nil {
+		if c.readSubagentJournal(ctx, follower) {
 			quiet = 0
 		} else {
 			quiet++
 		}
-		time.Sleep(subagentJournalSettle)
+		select {
+		case <-ctx.Done():
+		case <-time.After(subagentJournalSettle):
+		}
 	}
 }
 
 // readSubagentJournal files what is new in the store on the running turn, and
-// reports whether there was anything.
-func (c *conversation) readSubagentJournal(follower *journalFollower) bool {
+// reports whether there was anything. The read stops when ctx ends.
+func (c *conversation) readSubagentJournal(ctx context.Context, follower *journalFollower) bool {
 	follower.readMu.Lock()
 	defer follower.readMu.Unlock()
 	c.mu.Lock()
@@ -153,7 +177,7 @@ func (c *conversation) readSubagentJournal(follower *journalFollower) bool {
 	if turn == "" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), subagentJournalDrainFor)
+	ctx, cancel := context.WithTimeout(ctx, subagentJournalDrainFor)
 	defer cancel()
 	updates := follower.reader.Read(ctx)
 	for _, update := range updates {

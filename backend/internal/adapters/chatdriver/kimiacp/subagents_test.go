@@ -218,3 +218,54 @@ func TestALineTooLongToReadDoesNotHideTheLastPrompt(t *testing.T) {
 		t.Fatalf("got %d updates; an earlier turn's child must not replay past an oversized line", len(got))
 	}
 }
+
+func TestReadStopsWhenItsContextEnds(t *testing.T) {
+	j := newJournal(t)
+	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned)
+	j.write("agent-0", childPrompt, childCall)
+	reader := j.reader()
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := reader.Read(ended); len(got) != 0 {
+		t.Fatalf("an ended read = %+v; want nothing read", got)
+	}
+	// Nothing was taken: the next read finds it all.
+	if got := reader.Read(context.Background()); len(got) != 1 || got[0].ToolCall == nil {
+		t.Fatalf("next read = %+v; want the child's tool call", got)
+	}
+}
+
+func TestABackgroundResumeIsNotFiledUnderTheEarlierLaunch(t *testing.T) {
+	j := newJournal(t)
+	launch := func(call string) string {
+		return strings.Replace(strings.ReplaceAll(wireLaunch, "%s", "0"), `"call_2"`, `"`+call+`"`, 1)
+	}
+	spawned := func(call string, background bool) string {
+		line := strings.Replace(wireSpawned, `"parentToolCallId":"call_2"`, `"parentToolCallId":"`+call+`"`, 1)
+		if background {
+			line = strings.Replace(line, `"runInBackground":false`, `"runInBackground":true`, 1)
+		}
+		return line
+	}
+	call := func(id string) string { return strings.Replace(childCall, `"call_4"`, `"`+id+`"`, 1) }
+	// A foreground run under call_2 ends.
+	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), launch("call_2"), spawned("call_2", false))
+	j.write("agent-0", childPrompt, call("c1"))
+	j.write("main", wireDone)
+	reader := j.reader()
+	reader.Read(context.Background())
+	// The same child resumes in the background under call_3.
+	j.write("main", launch("call_3"), spawned("call_3", true))
+	j.write("agent-0", childPrompt, call("c2"))
+	j.write("main", wireDone)
+	if got := reader.Read(context.Background()); len(got) != 0 {
+		t.Fatalf("background run = %+v; want none of it filed", got)
+	}
+	// A foreground resume under call_4 starts after the background run's lines.
+	j.write("main", launch("call_4"), spawned("call_4", false))
+	j.write("agent-0", childPrompt, call("c3"))
+	got := reader.Read(context.Background())
+	if len(got) != 1 || got[0].ToolCall == nil || got[0].ToolCall.ToolCallId != "subagent-tool:agent-0:c3" || parentOf(t, got[0].ToolCall.Meta) != "0:call_4" {
+		t.Fatalf("foreground resume = %+v; want only its own step, under call_4", got)
+	}
+}

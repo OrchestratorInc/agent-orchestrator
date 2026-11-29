@@ -115,8 +115,14 @@ type wireReader struct {
 }
 
 type wireChild struct {
+	// launch is the launch the child's current run files under; empty while a
+	// background run, which is not followed, holds it. Its lines are still read
+	// past, so a later foreground resume starts after them.
 	launch string
 	file   *wireFile
+	// runs is the prior runs the child's file skips, while its offset is still
+	// to be found (file nil): a scan the read's deadline cut short.
+	runs int
 	// reports counts the child's ends, naming each report.
 	reports int
 }
@@ -128,16 +134,22 @@ type wireFile struct {
 	partial []byte
 }
 
-func (r *wireReader) Read(context.Context) []acpsdk.SessionUpdate {
-	if r.dir == "" && !r.locate() {
+// Read stops when ctx ends: between files, and inside a scan of a journal's
+// history. Lines it has taken from a file are always turned into updates, so
+// nothing read is lost; a file it did not reach is read next time.
+func (r *wireReader) Read(ctx context.Context) []acpsdk.SessionUpdate {
+	if ctx.Err() != nil || (r.dir == "" && !r.locate()) {
 		return nil
 	}
 	if r.main == nil {
-		r.main = &wireFile{path: filepath.Join(r.dir, "agents", "main", "wire.jsonl")}
-		r.launches, r.children, r.priorRuns = map[string]string{}, map[string]*wireChild{}, map[string]int{}
+		path := filepath.Join(r.dir, "agents", "main", "wire.jsonl")
 		// Only the turn running now: start at its prompt.
-		scan := scanJournal(r.main.path)
-		r.main.offset = scan.lastPrompt()
+		scan, ok := scanJournal(ctx, path)
+		if !ok {
+			return nil
+		}
+		r.main = &wireFile{path: path, offset: scan.lastPrompt()}
+		r.launches, r.children, r.priorRuns = map[string]string{}, map[string]*wireChild{}, map[string]int{}
 		for _, spawn := range scan.spawns {
 			if spawn.offset < r.main.offset {
 				r.priorRuns[spawn.subagent]++
@@ -146,17 +158,35 @@ func (r *wireReader) Read(context.Context) []acpsdk.SessionUpdate {
 	}
 	var out []acpsdk.SessionUpdate
 	for _, line := range r.main.lines() {
-		out = append(out, r.mainLine(line)...)
+		out = append(out, r.mainLine(ctx, line)...)
 	}
 	for id, child := range r.children {
-		if child.file == nil {
+		if ctx.Err() != nil {
+			break
+		}
+		file := r.childFile(ctx, id, child)
+		if file == nil {
 			continue
 		}
-		for _, line := range child.file.lines() {
-			out = append(out, childLine(id, child.launch, line)...)
+		for _, line := range file.lines() {
+			if child.launch != "" {
+				out = append(out, childLine(id, child.launch, line)...)
+			}
 		}
 	}
 	return out
+}
+
+// childFile is the child's journal, found at the prompt of its run once a
+// scan finishes within ctx; nil until then.
+func (r *wireReader) childFile(ctx context.Context, id string, child *wireChild) *wireFile {
+	if child.file == nil {
+		path := filepath.Join(r.dir, "agents", id, "wire.jsonl")
+		if offset, ok := runPromptOffset(ctx, path, child.runs); ok {
+			child.file = &wireFile{path: path, offset: offset}
+		}
+	}
+	return child.file
 }
 
 // locate finds the session's folder under any workdir bucket.
@@ -204,7 +234,7 @@ type loopEvent struct {
 }
 
 // mainLine follows launches and children in the main agent's journal.
-func (r *wireReader) mainLine(line []byte) []acpsdk.SessionUpdate {
+func (r *wireReader) mainLine(ctx context.Context, line []byte) []acpsdk.SessionUpdate {
 	var record wireRecord
 	if json.Unmarshal(line, &record) != nil {
 		return nil
@@ -216,9 +246,16 @@ func (r *wireReader) mainLine(line []byte) []acpsdk.SessionUpdate {
 			r.launches[event.ToolCallID] = event.TurnID + ":" + event.ToolCallID
 		}
 	case "subagent.spawned":
-		if record.SubagentID == "" || strings.ContainsAny(record.SubagentID, `/\.`) || record.RunInBackground {
+		if record.SubagentID == "" || strings.ContainsAny(record.SubagentID, `/\.`) {
+			return nil
+		}
+		if record.RunInBackground {
 			// A background child outlives the turn that launched it; its work is
-			// not followed.
+			// not followed. One already followed gives up its launch, so this
+			// run's work and end are not filed under its earlier one.
+			if child := r.children[record.SubagentID]; child != nil {
+				child.launch = ""
+			}
 			return nil
 		}
 		launch := ""
@@ -236,17 +273,26 @@ func (r *wireReader) mainLine(line []byte) []acpsdk.SessionUpdate {
 			child.launch = launch
 			return nil
 		}
-		path := filepath.Join(r.dir, "agents", record.SubagentID, "wire.jsonl")
-		r.children[record.SubagentID] = &wireChild{launch: launch, file: &wireFile{path: path, offset: runPromptOffset(path, r.priorRuns[record.SubagentID])}}
+		child := &wireChild{launch: launch, runs: r.priorRuns[record.SubagentID]}
+		r.children[record.SubagentID] = child
+		r.childFile(ctx, record.SubagentID, child)
 	case "subagent.completed", "subagent.failed", "subagent.cancelled":
 		child := r.children[record.SubagentID]
 		if child == nil {
 			return nil
 		}
+		file := r.childFile(ctx, record.SubagentID, child)
+		if child.launch == "" {
+			// A background run ended: read past its lines, report nothing.
+			if file != nil {
+				file.lines()
+			}
+			return nil
+		}
 		var updates []acpsdk.SessionUpdate
 		// Its last steps come first: the end is written after them.
-		if child.file != nil {
-			for _, line := range child.file.lines() {
+		if file != nil {
+			for _, line := range file.lines() {
 				updates = append(updates, childLine(record.SubagentID, child.launch, line)...)
 			}
 		}
@@ -412,31 +458,39 @@ func (s journalScan) lastPrompt() int64 {
 }
 
 // runPromptOffset is where a child's journal starts the run after priorRuns
-// earlier ones, or its last prompt when it holds no such run.
-func runPromptOffset(path string, priorRuns int) int64 {
-	scan := scanJournal(path)
-	if priorRuns < len(scan.prompts) {
-		return scan.prompts[priorRuns]
+// earlier ones, or its last prompt when it holds no such run; false when ctx
+// ended before the scan did.
+func runPromptOffset(ctx context.Context, path string, priorRuns int) (int64, bool) {
+	scan, ok := scanJournal(ctx, path)
+	if !ok {
+		return 0, false
 	}
-	return scan.lastPrompt()
+	if priorRuns < len(scan.prompts) {
+		return scan.prompts[priorRuns], true
+	}
+	return scan.lastPrompt(), true
 }
 
 // scanJournalHead bounds how much of a line is read to tell its type; the type
 // comes first in every record. A longer line is stepped over, not read whole.
 const scanJournalHead = 64 << 10
 
-// scanJournal finds a journal's prompts and spawns. A line of any length is
-// stepped over, so one past maxWireLine never hides the prompts after it.
-func scanJournal(path string) journalScan {
+// scanJournal finds a journal's prompts and spawns, and reports whether it
+// finished before ctx ended. A line of any length is stepped over, so one past
+// maxWireLine never hides the prompts after it. A missing file has none.
+func scanJournal(ctx context.Context, path string) (journalScan, bool) {
 	var scan journalScan
 	file, err := os.Open(path)
 	if err != nil {
-		return scan
+		return scan, true
 	}
 	defer func() { _ = file.Close() }()
 	reader := bufio.NewReaderSize(file, scanJournalHead)
 	var offset int64
 	for {
+		if ctx.Err() != nil {
+			return scan, false
+		}
 		start := offset
 		chunk, err := reader.ReadSlice('\n')
 		offset += int64(len(chunk))
@@ -457,7 +511,7 @@ func scanJournal(path string) journalScan {
 			}
 		}
 		if err != nil {
-			return scan
+			return scan, true
 		}
 	}
 }
