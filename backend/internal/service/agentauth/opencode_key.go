@@ -112,24 +112,28 @@ func saveModelsDevAuth(ctx context.Context, root, harness, provider, key string)
 }
 
 // openCodeV2Credential is the one-entry credential list `opencode auth import
-// --standalone` reads on stdin into OpenCode 2's own store.
-func openCodeV2Credential(provider, key string) []byte {
+// --standalone` reads on stdin into OpenCode 2's own store, and its new ID.
+func openCodeV2Credential(provider, key string) (payload []byte, id string) {
 	type value struct {
 		Type string `json:"type"`
 		Key  string `json:"key"`
 	}
+	id = uuid.NewString()
 	credential, _ := json.Marshal([]struct {
 		ID            string `json:"id"`
 		IntegrationID string `json:"integrationID"`
 		Label         string `json:"label"`
 		Active        bool   `json:"active"`
 		Value         value  `json:"value"`
-	}{{ID: uuid.NewString(), IntegrationID: provider, Label: "AO", Active: true, Value: value{Type: "key", Key: key}}})
-	return append(credential, '\n')
+	}{{ID: id, IntegrationID: provider, Label: "AO", Active: true, Value: value{Type: "key", Key: key}}})
+	return append(credential, '\n'), id
 }
 
-// saveOpenCodeV2ProviderKey imports a catalog provider's key through OpenCode
-// 2's own CLI, in the isolated data home its sessions run with.
+// saveOpenCodeV2ProviderKey saves a provider's key through OpenCode 2's own
+// CLI, in the isolated data home its sessions run with. `auth import` keeps a
+// provider's existing credential selected, so the new one is then selected
+// with `auth switch`; if that fails, the earlier credential stays in use and
+// the save reports failure.
 func saveOpenCodeV2ProviderKey(ctx context.Context, harness catalogHarness, providerID, key string) error {
 	if harness.binary == "" || harness.command == nil {
 		return apierr.Unavailable("AGENT_AUTH_UNAVAILABLE", "opencode was not found on PATH.")
@@ -138,28 +142,42 @@ func saveOpenCodeV2ProviderKey(ctx context.Context, harness catalogHarness, prov
 	if err != nil {
 		return apierr.Unavailable("AGENT_AUTH_DATA_HOME_UNAVAILABLE", "OpenCode 2's credential home is unavailable.")
 	}
+	payload, id := openCodeV2Credential(providerID, key)
+	if reason, err := runOpenCodeV2Auth(ctx, harness, dataHome, key, payload, "import", "--standalone"); err != nil {
+		return apierr.Unavailable("AGENT_AUTH_IMPORT_FAILED", withReason("OpenCode 2 could not save the key.", reason))
+	}
+	if reason, err := runOpenCodeV2Auth(ctx, harness, dataHome, key, nil, "switch", providerID, id, "--standalone"); err != nil {
+		return apierr.Unavailable("AGENT_AUTH_IMPORT_FAILED", withReason("OpenCode 2 saved the key but could not switch to it.", reason))
+	}
+	return nil
+}
+
+// runOpenCodeV2Auth runs one `opencode auth` command and, when it fails,
+// returns the first line it printed with key redacted.
+func runOpenCodeV2Auth(ctx context.Context, harness catalogHarness, dataHome, key string, stdin []byte, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := harness.command(ctx, harness.binary, "auth", "import", "--standalone")
+	cmd := harness.command(ctx, harness.binary, append([]string{"auth"}, args...)...)
 	process.ConfigureTreeCancellation(cmd)
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Dir = harness.workDir
-	// AO's copy of a key that would override this one stays out of the import.
+	// AO's copy of a key that would override this one stays out of the CLI.
 	cmd.Env = append(providerkeys.EnvList(append(os.Environ(), "NO_COLOR=1", "TERM=dumb"), providerkeys.WithheldForSignIn("opencode-v2")), "XDG_DATA_HOME="+dataHome)
-	cmd.Stdin = bytes.NewReader(openCodeV2Credential(providerID, key))
+	cmd.Stdin = bytes.NewReader(stdin)
 	var output bytes.Buffer
 	cmd.Stdout = io.Discard
 	cmd.Stderr = &limitedWriter{buf: &output, limit: 2048}
 	if err := cmd.Run(); err != nil {
 		reason := strings.TrimSpace(strings.ReplaceAll(output.String(), key, "[redacted]"))
-		if line, _, ok := strings.Cut(reason, "\n"); ok {
-			reason = line
-		}
-		message := "OpenCode 2 could not save the key."
-		if reason != "" {
-			message += " " + reason
-		}
-		return apierr.Unavailable("AGENT_AUTH_IMPORT_FAILED", message)
+		reason, _, _ = strings.Cut(reason, "\n")
+		return reason, err
 	}
-	return nil
+	return "", nil
+}
+
+func withReason(message, reason string) string {
+	if reason == "" {
+		return message
+	}
+	return message + " " + reason
 }

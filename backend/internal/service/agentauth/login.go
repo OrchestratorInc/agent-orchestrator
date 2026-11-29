@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -359,20 +358,8 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		overrides[key] = value
 	}
 	cmd.Env = providerkeys.EnvList(append(os.Environ(), "NO_COLOR=1", "TERM=dumb"), overrides)
-	if agentID == "opencode-v2" {
-		dataHome, err := opencodev2.DataHome(ctx)
-		if err != nil {
-			cancel()
-			return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_DATA_HOME_UNAVAILABLE", "OpenCode 2's credential home is unavailable.")
-		}
-		cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+dataHome)
-	}
 	if needsSecret {
-		if agentID == "opencode-v2" {
-			cmd.Stdin = strings.NewReader(string(openCodeV2Credential(strings.TrimSuffix(method, "_key"), secret)))
-		} else {
-			cmd.Stdin = strings.NewReader(secret + "\n")
-		}
+		cmd.Stdin = strings.NewReader(secret + "\n")
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	} else {
 		if agentID == "claude-code" {
@@ -1332,9 +1319,7 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 	if agentID == "opencode" || agentID == "opencode-v2" {
 		switch method {
 		case "anthropic_key", "openai_key", "openrouter_key":
-			if agentID == "opencode-v2" {
-				return []string{"auth", "import", "--standalone"}, true, nil
-			}
+			// Saved by saveLoginKey, not a native command.
 			return nil, true, nil
 		}
 	}
@@ -1408,6 +1393,14 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 	agentID := plan.AgentID
 	if method == catalogKeyMethod {
 		return true, s.saveCatalogKey(ctx, plan, opts.Provider, secret)
+	}
+	if agentID == "opencode-v2" && !strings.HasPrefix(method, "env_") {
+		// loginArgs admits only OpenCode 2's fixed provider key methods here.
+		harness, err := s.keyHarness(plan)
+		if err != nil {
+			return true, err
+		}
+		return true, saveOpenCodeV2ProviderKey(ctx, harness, strings.TrimSuffix(method, "_key"), secret)
 	}
 	if writer, ok := directKeyWriter(agentID); ok && !strings.HasPrefix(method, "env_") {
 		if err := writer(ctx, method, secret); err != nil {

@@ -83,20 +83,55 @@ var (
 
 const maxCatalogBytes = 64 << 20
 
-type catalogCacheEntry struct {
+// catalogStamp identifies one version of a catalog's source.
+type catalogStamp struct {
 	modTime time.Time
 	size    int64
 	// walModTime and walSize stamp a database catalog's write-ahead log,
 	// where its newest writes land before reaching the database file.
 	walModTime time.Time
 	walSize    int64
-	entries    []catalogEntry
+}
+
+func (a catalogStamp) same(b catalogStamp) bool {
+	return a.modTime.Equal(b.modTime) && a.size == b.size && a.walModTime.Equal(b.walModTime) && a.walSize == b.walSize
+}
+
+// catalogCacheEntry holds what stamp's source parsed to; no entries when it
+// could not be read, so callers do not retry it until the source changes.
+type catalogCacheEntry struct {
+	stamp   catalogStamp
+	entries []catalogEntry
 }
 
 var (
+	// catalogCacheMu guards only the two maps; a load runs under its own
+	// path's lock, so a slow database never holds up another catalog.
 	catalogCacheMu sync.Mutex
 	catalogCache   = map[string]catalogCacheEntry{}
+	catalogLoads   = map[string]*sync.Mutex{}
 )
+
+func cachedCatalog(path string, stamp catalogStamp) ([]catalogEntry, bool) {
+	catalogCacheMu.Lock()
+	defer catalogCacheMu.Unlock()
+	cached, ok := catalogCache[path]
+	if !ok || !cached.stamp.same(stamp) {
+		return nil, false
+	}
+	return cached.entries, true
+}
+
+func catalogLoadLock(path string) *sync.Mutex {
+	catalogCacheMu.Lock()
+	defer catalogCacheMu.Unlock()
+	lock, ok := catalogLoads[path]
+	if !ok {
+		lock = &sync.Mutex{}
+		catalogLoads[path] = lock
+	}
+	return lock
+}
 
 // catalogProviders returns agentID's key-only providers sorted by name, or
 // ok=false when the harness has no readable catalog on this machine.
@@ -121,37 +156,50 @@ func catalogProviders(agentID string) ([]catalogEntry, bool) {
 	if err != nil || !info.Mode().IsRegular() || (catalog.load == nil && info.Size() > maxCatalogBytes) {
 		return nil, false
 	}
-	var walModTime time.Time
-	var walSize int64
+	stamp := catalogStamp{modTime: info.ModTime(), size: info.Size()}
 	if catalog.load != nil {
 		if wal, err := os.Lstat(path + "-wal"); err == nil {
-			walModTime, walSize = wal.ModTime(), wal.Size()
+			stamp.walModTime, stamp.walSize = wal.ModTime(), wal.Size()
 		}
 	}
-	catalogCacheMu.Lock()
-	defer catalogCacheMu.Unlock()
-	if cached, ok := catalogCache[path]; ok && cached.modTime.Equal(info.ModTime()) && cached.size == info.Size() &&
-		cached.walModTime.Equal(walModTime) && cached.walSize == walSize {
-		return cached.entries, len(cached.entries) > 0
+	if entries, ok := cachedCatalog(path, stamp); ok {
+		return entries, len(entries) > 0
 	}
+	lock := catalogLoadLock(path)
+	lock.Lock()
+	defer lock.Unlock()
+	// Another caller may have loaded this version while this one waited.
+	if entries, ok := cachedCatalog(path, stamp); ok {
+		return entries, len(entries) > 0
+	}
+	entries := loadCatalog(catalog, path)
+	catalogCacheMu.Lock()
+	catalogCache[path] = catalogCacheEntry{stamp: stamp, entries: entries}
+	catalogCacheMu.Unlock()
+	return entries, len(entries) > 0
+}
+
+// loadCatalog reads and parses catalog's providers at path, sorted by name,
+// or none when it cannot be read.
+func loadCatalog(catalog providerCatalog, path string) []catalogEntry {
 	var data []byte
+	var err error
 	if catalog.load != nil {
 		data, err = catalog.load(path)
 	} else {
 		data, err = readCatalogFile(path)
 	}
 	if err != nil || len(data) > maxCatalogBytes {
-		return nil, false
+		return nil
 	}
 	entries, err := catalog.read(data)
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
-	catalogCache[path] = catalogCacheEntry{modTime: info.ModTime(), size: info.Size(), walModTime: walModTime, walSize: walSize, entries: entries}
-	return entries, len(entries) > 0
+	return entries
 }
 
 func readCatalogFile(path string) ([]byte, error) {
@@ -312,6 +360,15 @@ func (s *Service) saveCatalogKey(ctx context.Context, plan Plan, providerID, key
 	if _, err := catalogProvider(agentID, providerID); err != nil {
 		return err
 	}
+	harness, err := s.keyHarness(plan)
+	if err != nil {
+		return err
+	}
+	return providerCatalogs[agentID].save(ctx, harness, providerID, key)
+}
+
+// keyHarness is what a key save needs to run plan's installed CLI.
+func (s *Service) keyHarness(plan Plan) (catalogHarness, error) {
 	harness := catalogHarness{command: s.commandContext}
 	if len(plan.command) > 0 {
 		harness.binary = plan.command[0]
@@ -319,10 +376,10 @@ func (s *Service) saveCatalogKey(ctx context.Context, plan Plan, providerID, key
 	if s.dataDir != "" {
 		// A neutral directory, so a harness that reads .env files from its
 		// working directory never picks up a project's.
-		harness.workDir = filepath.Join(s.dataDir, authWorkspaceRootName, "ui-"+agentID)
+		harness.workDir = filepath.Join(s.dataDir, authWorkspaceRootName, "ui-"+plan.AgentID)
 		if err := os.MkdirAll(harness.workDir, 0o700); err != nil {
-			return apierr.Unavailable("AGENT_AUTH_WORKSPACE_UNAVAILABLE", "The login workspace could not be prepared.")
+			return catalogHarness{}, apierr.Unavailable("AGENT_AUTH_WORKSPACE_UNAVAILABLE", "The login workspace could not be prepared.")
 		}
 	}
-	return providerCatalogs[agentID].save(ctx, harness, providerID, key)
+	return harness, nil
 }

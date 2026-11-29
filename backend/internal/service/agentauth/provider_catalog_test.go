@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -109,6 +111,10 @@ func TestOpenCodeV2CatalogKeyIsImportedThroughItsCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	// Like OpenCode's own, so each write lands in the write-ahead log.
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(`CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, time_created INTEGER, time_updated INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
@@ -127,19 +133,37 @@ func TestOpenCodeV2CatalogKeyIsImportedThroughItsCLI(t *testing.T) {
 	if providers, ok := catalogProviders("opencode-v2"); !ok || len(providers) != 2 || providers[0].ID != "google" || providers[1].ID != "zeta" {
 		t.Fatalf("OpenCode 2 catalog = %+v, %v", providers, ok)
 	}
-	capture := t.TempDir()
-	var argv []string
 	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, t.TempDir())
-	svc.commandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		argv = append([]string{name}, args...)
-		return exec.CommandContext(ctx, "/bin/sh", "-c", `cat > "$0/import.json" && printf %s "$XDG_DATA_HOME" > "$0/home"`, capture)
-	}
+	calls, capture := fakeOpenCodeV2Auth(t, svc, 0)
 	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", catalogKeyMethod, "zeta-secret", LoginOptions{Provider: "zeta"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(argv) != 4 || argv[1] != "auth" || argv[2] != "import" || argv[3] != "--standalone" {
-		t.Fatalf("argv = %v", argv)
+	checkOpenCodeV2Import(t, *calls, capture, "zeta", "zeta-secret")
+	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", catalogKeyMethod, "secret", LoginOptions{Provider: "azure"}); err == nil {
+		t.Fatal("accepted a provider that needs more than a key")
 	}
+}
+
+// fakeOpenCodeV2Auth stands in for OpenCode 2's `auth import` and `auth
+// switch`. It records each call's arguments, and the import's stdin and
+// XDG_DATA_HOME in capture; switch exits with switchExit.
+func fakeOpenCodeV2Auth(t *testing.T, svc *Service, switchExit int) (calls *[][]string, capture string) {
+	t.Helper()
+	calls, capture = &[][]string{}, t.TempDir()
+	svc.commandContext = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+		*calls = append(*calls, args)
+		if len(args) > 1 && args[1] == "switch" {
+			return exec.CommandContext(ctx, "/bin/sh", "-c", `echo "no such credential" >&2; exit "$0"`, strconv.Itoa(switchExit))
+		}
+		return exec.CommandContext(ctx, "/bin/sh", "-c", `cat > "$0/import.json" && printf %s "$XDG_DATA_HOME" > "$0/home"`, capture)
+	}
+	return calls, capture
+}
+
+// checkOpenCodeV2Import checks that key was imported for provider in OpenCode
+// 2's data home, then selected by the imported credential's ID.
+func checkOpenCodeV2Import(t *testing.T, calls [][]string, capture, provider, key string) {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join(capture, "import.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -150,14 +174,15 @@ func TestOpenCodeV2CatalogKeyIsImportedThroughItsCLI(t *testing.T) {
 		Value         struct{ Type, Key string }
 	}
 	if err := json.Unmarshal(data, &credentials); err != nil || len(credentials) != 1 || credentials[0].ID == "" ||
-		credentials[0].IntegrationID != "zeta" || credentials[0].Value.Type != "key" || credentials[0].Value.Key != "zeta-secret" {
+		credentials[0].IntegrationID != provider || credentials[0].Value.Type != "key" || credentials[0].Value.Key != key {
 		t.Fatalf("import payload = %s, %v", data, err)
+	}
+	want := [][]string{{"auth", "import", "--standalone"}, {"auth", "switch", provider, credentials[0].ID, "--standalone"}}
+	if len(calls) != len(want) || !slices.Equal(calls[0], want[0]) || !slices.Equal(calls[1], want[1]) {
+		t.Fatalf("calls = %v, want %v", calls, want)
 	}
 	if home, err := os.ReadFile(filepath.Join(capture, "home")); err != nil || filepath.Base(string(home)) != "opencode-v2-home" {
 		t.Fatalf("XDG_DATA_HOME = %q, %v", home, err)
-	}
-	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", catalogKeyMethod, "secret", LoginOptions{Provider: "azure"}); err == nil {
-		t.Fatal("accepted a provider that needs more than a key")
 	}
 }
 
