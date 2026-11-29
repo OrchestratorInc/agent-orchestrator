@@ -22,6 +22,7 @@ type fakeReviewer struct {
 	gotInv           ports.ReviewInvocation
 	workingDirectory string
 	env              map[string]string
+	argv             []string
 }
 
 type recordingReviewChatStop struct {
@@ -70,7 +71,11 @@ func TestCancelReviewerChatPreservesInterruptFailure(t *testing.T) {
 
 func (f *fakeReviewer) ReviewCommand(_ context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
 	f.gotInv = inv
-	return ports.ReviewCommandSpec{Argv: []string{"greptile", "review"}, Env: f.env, WorkingDirectory: f.workingDirectory}, nil
+	argv := f.argv
+	if argv == nil {
+		argv = []string{"greptile", "review"}
+	}
+	return ports.ReviewCommandSpec{Argv: argv, Env: f.env, WorkingDirectory: f.workingDirectory}, nil
 }
 func (f *fakeReviewer) ReviewMessage(_ context.Context, inv ports.ReviewInvocation) (string, error) {
 	f.gotInv = inv
@@ -1028,6 +1033,27 @@ func TestLauncherSupervisesReviewerLaunch(t *testing.T) {
 	}
 	if rt.createCfg.Env[sessionmanager.EnvSupervisedProcess] != "1" || rt.createCfg.Env[sessionmanager.EnvRuntimeLaunchID] != "launch-1" {
 		t.Fatalf("supervisor env = %#v", rt.createCfg.Env)
+	}
+}
+
+// Windows applies an env prefix only when it leads the runtime argv, so the
+// supervisor must not sit in front of it.
+func TestLauncherSupervisorKeepsReviewerEnvPrefixInFront(t *testing.T) {
+	rt := &fakeRuntime{}
+	l := NewLauncher(
+		fakeReviewerResolver{reviewer: &fakeReviewer{argv: []string{"env", "OPENCODE_CONFIG_CONTENT={}", "opencode", "--standalone"}}, ok: true},
+		rt,
+		t.TempDir(),
+		WithExecutable(func() (string, error) { return "/usr/local/bin/ao", nil }),
+	)
+	spec := launchSpec()
+	spec.LaunchID = "launch-1"
+	if _, err := l.Spawn(context.Background(), spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	want := "env OPENCODE_CONFIG_CONTENT={} /usr/local/bin/ao agent-process supervise --session review-mer-1 --activity-review review-1 --launch launch-1 -- opencode --standalone"
+	if got := strings.Join(rt.createCfg.Argv, " "); got != want {
+		t.Fatalf("runtime argv = %q, want %q", got, want)
 	}
 }
 

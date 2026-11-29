@@ -8560,3 +8560,23 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"]::before {
 	left: var(--split-panel-gap);
 }
+
+/* The context ring drew at 20px (17.5px of ink) beside 14px icons, so it
+ * looked heavy and crowded the model logo. At 16px its ink is 14px, the same as
+ * the row's icons, and it sits centred in its 28px slot. */
+html[data-new-desktop-ui] .cursor-chat-composer [data-context-meter] > svg {
+	width: 16px;
+	height: 16px;
+}
+
+/* The design canvas fills the rail panel, whose top edge runs just under the
+ * tab bar: inside its 1px edge on every side, with corners at the panel's
+ * radius less that edge, so the two run parallel and the board clips to it. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas {
+	/* The inspector body already starts below the panel's top edge. */
+	padding: 0 1px 1px;
+}
+
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas__board {
+	border-radius: calc(var(--floating-panel-radius) - 1px);
+}
