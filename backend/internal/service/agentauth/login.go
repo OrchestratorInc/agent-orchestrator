@@ -2,7 +2,6 @@ package agentauth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -370,20 +369,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	}
 	if needsSecret {
 		if agentID == "opencode-v2" {
-			credential, _ := json.Marshal([]struct {
-				ID            string `json:"id"`
-				IntegrationID string `json:"integrationID"`
-				Label         string `json:"label"`
-				Active        bool   `json:"active"`
-				Value         struct {
-					Type string `json:"type"`
-					Key  string `json:"key"`
-				} `json:"value"`
-			}{{ID: uuid.NewString(), IntegrationID: strings.TrimSuffix(method, "_key"), Label: "AO", Active: true, Value: struct {
-				Type string `json:"type"`
-				Key  string `json:"key"`
-			}{Type: "key", Key: secret}}})
-			cmd.Stdin = strings.NewReader(string(credential) + "\n")
+			cmd.Stdin = strings.NewReader(string(openCodeV2Credential(strings.TrimSuffix(method, "_key"), secret)))
 		} else {
 			cmd.Stdin = strings.NewReader(secret + "\n")
 		}
