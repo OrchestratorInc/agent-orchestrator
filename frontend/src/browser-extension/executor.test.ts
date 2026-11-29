@@ -233,10 +233,13 @@ class FakeChrome {
 				onRemoved: self.events.windowsRemoved,
 			},
 			scripting: {
-				executeScript: async ({ target }) => {
+				executeScript: async ({ target, args }) => {
 					const url = self.tabs.get(target.tabId)?.url ?? "";
 					if (url.startsWith("chrome://")) throw new Error("Cannot access a chrome:// URL");
 					self.injected.add(target.tabId);
+					// Mouse capture cleanup: one tracked pointer that releases cleanly.
+					if (args?.[0] === "observed") return [{ result: 1 }];
+					if (args?.[0] === "release") return [{ result: true }];
 					return [];
 				},
 			},
@@ -667,6 +670,8 @@ describe("Executor", () => {
 		expect(mouse.some((params) => params.type === "mousePressed")).toBe(true);
 		// The press is not completed into a click on the new document.
 		expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
+		// The held button is released outside the viewport instead.
+		expect(mouse.some((params) => params.type === "mouseReleased" && params.x === -1 && params.y === -1)).toBe(true);
 	});
 
 	it("refuses an approved action once the page, tab, or element is not the one approved", async () => {
