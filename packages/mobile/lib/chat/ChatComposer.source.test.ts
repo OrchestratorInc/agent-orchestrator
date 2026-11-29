@@ -71,13 +71,47 @@ describe("chat composer pill", () => {
 	});
 
 	it("does not clear a newer draft when an earlier send completes", () => {
-		expect(composer).toContain('const unchanged = current === text && currentQuotes === quotes;');
-		expect(composer).toContain('unchanged ? AsyncStorage.removeItem(draftKey)');
-		expect(composer).toContain('if (latestText.current === text && latestQuotes.current === quotes) {');
+		expect(composer).toContain('const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;');
+		expect(composer).toContain('if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes));');
+		expect(composer).toContain('if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {');
+	});
+
+	// The conversation shows a plain message the moment it is sent, so the field
+	// empties then too; a failed send puts the text back unless more was typed.
+	it("empties the field at send for a plain message and restores it if the send fails", () => {
+		expect(composer).toContain("const clearedAtSend = attachments.length === 0 && quotes.length === 0 && (route === \"steer\" || !sendWaits);");
+		// A send that waits in the queue has no early copy, so its text stays until it lands.
+		expect(composer).toContain("const sendWaits = sendWaitsInQueue(snapshot);");
+		// The emptied field is not saved as the draft while the send is in flight.
+		expect(composer).toContain("if (sendsInFlight.has(draftKey) && !text && quotes.length === 0 && !heldSinceSend.current) return;");
+		// A draft typed after the send and then cleared is saved as cleared.
+		expect(composer).toContain("heldSinceSend.current = false;");
+	});
+
+	// A composer opened while a send is in flight (the person left and came back)
+	// must not load its text as a draft, and a send that fails restores into it;
+	// success removes only the sent copy, not a draft saved since.
+	it("keeps a send in flight out of composers opened meanwhile", () => {
+		expect(composer).toContain('const text = draft.text === sendsInFlight.get(draftKey) ? "" : draft.text;');
+		expect(composer).toContain("if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);");
+		expect(composer).toContain("listeners.add(restore);");
+		expect(composer).toContain("if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);\n\t\t\t\tsendFailed(draftKey, text);");
+	});
+
+	// The banner's Retry resends it under the same key; the field offering it too
+	// meant a send after Discard could arrive twice. Discard gives the text back.
+	it("leaves a send the daemon may have to its banner", () => {
+		expect(composer).toContain("if (clearedAtSend && deliveryUncertain(cause)) {");
+		expect(composer).toContain("if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);");
+		expect(composer).toContain("latestText.current = discardedSend.text;\n\t\tsetText(discardedSend.text);");
+	});
+
+	it("tells the screen whether a send closes the keyboard", () => {
+		expect(composer).toContain("else Keyboard.dismiss();\n\t\tonSendStart?.(from !== \"keyboard\");");
 	});
 
 	it("uses the latest native text when a pasted draft grows before React renders", () => {
-		expect(composer).toContain("onChangeText={(value) => { latestText.current = value; setText(value); }}");
+		expect(composer).toContain("onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}");
 		expect(composer).toContain('latestText.current = "";\n\t\t\tsetText("");');
 	});
 
@@ -128,7 +162,14 @@ describe("chat composer pill", () => {
 	// inset too low and then jumped into place at the end.
 	it("rides the keyboard's own progress instead of switching inset on a flag", () => {
 		expect(composer).toContain("useReanimatedKeyboardAnimation()");
-		expect(composer).toContain("(restingInset - KEYBOARD_DOCK_GAP) * (dockRiseOverride ?? keyboard.progress.value)");
+		expect(composer).toContain("const inset = restingInset - KEYBOARD_DOCK_GAP;");
+		expect(composer).toContain("if (dockRiseOverride !== undefined) return { transform: [{ translateY: inset * dockRiseOverride }] };");
+		expect(composer).toContain("return { transform: [{ translateY: inset * keyboard.progress.value }] };");
+	});
+	// On Android the keyboard's last stretch passes behind the navigation bar;
+	// riding it there left the dock drifting down after the keys had gone.
+	it("rests on Android as soon as the keyboard passes behind the navigation bar", () => {
+		expect(composer).toContain('if (Platform.OS === "android") return { transform: [{ translateY: Math.min(-keyboard.height.value, inset) }] };');
 		expect(composer).toContain("{ paddingBottom: restingInset }");
 		expect(composer).not.toContain("dockInset(");
 	});
@@ -181,12 +222,13 @@ describe("collapsed and expanded composer", () => {
 });
 
 describe("composer chips", () => {
-	// The session's PR, what it changed, the context meter and the account's
+	// The session's PR, what it changed, its device, the context meter and the account's
 	// quota sit over the composer, open or not.
 	it("shows the session's state as chips that say where they lead", () => {
-		expect(composer).toContain("const chips = activeReviewPR || changes || contextMeter || quotaChip ?");
-		expect(composer).toContain('accessibilityHint="Opens the pull request review" onPress={onOpenReview}');
+		expect(composer).toContain("const chips = prChip || changes || device || contextMeter || quotaChip ?");
+		expect(composer).toContain(`accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}`);
 		expect(composer).toContain('accessibilityHint="Opens the changed files" onPress={changes.onOpen}');
+		expect(composer).toContain('accessibilityHint="Opens the device screen" onPress={device.onOpen}');
 		expect(composer).toContain('accessibilityHint="Opens context and usage" onPress={onOpenUsage}');
 	});
 
@@ -199,7 +241,7 @@ describe("composer chips", () => {
 			return index;
 		};
 		const quota = at("{quotaChip ? <ComposerChip");
-		expect(quota).toBeLessThan(at("{activeReviewPR ? <ComposerChip"));
+		expect(quota).toBeLessThan(at("{prChip ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{changes ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));
 	});

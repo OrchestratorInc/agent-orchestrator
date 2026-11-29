@@ -1,5 +1,5 @@
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -11,6 +11,10 @@ import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import { useConversationConfigOptions, useConversationModels, useConversationSkills } from "../../hooks/useConversation";
+
+// Background-task queries have their own hook/component and browser coverage.
+// Keep model-picker API fixtures scoped to the model-picker behavior here.
+vi.mock("../BackgroundTasks", () => ({ SessionBackgroundTasks: () => null }));
 
 const LINK = "http://localhost:5173";
 const REPORT_LINK = "reports/new-report.html";
@@ -55,6 +59,7 @@ const {
 	workspacePathsState: { paths: [] as string[] },
 	conversationCommandState: {
 		busy: false,
+		resumingAgent: false,
 		send: vi.fn(),
 		chooseSettings: vi.fn(),
 		pendingAcceptedTurnId: undefined as string | undefined,
@@ -93,14 +98,22 @@ const sideMocks = vi.hoisted(() => ({
 	show: vi.fn(),
 	addReference: vi.fn(),
 	sides: [] as { id: string; hasWork: boolean }[],
+	loaded: false,
+	pending: false,
 	activeId: "existing-side" as string | undefined,
 	attach: undefined as undefined | ((excerpt: ChatDraftExcerptReference) => Promise<void>),
 	agentSwitch: undefined as AgentSwitchProps | undefined,
+	stageAttachments: undefined as unknown,
+	settingsReady: undefined as boolean | undefined,
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
 	sentOutsideTranscript: Symbol("chat.sentOutsideTranscript"),
 }));
+const stageAttachmentsMock = vi.hoisted(() => vi.fn());
+// A plain function, not a vi.fn(): mock resets must not leave the lease
+// renewal without a promise to chain on.
+const updateAttachmentLeasesMock = vi.hoisted(() => async (): Promise<string[]> => []);
 vi.mock("./IndependentSideChats", () => ({
 	useIndependentSideChats: () => ({ ...sideMocks, panel: null }),
 }));
@@ -149,7 +162,8 @@ vi.mock("../../hooks/useConversation", () => ({
 	}),
 	useConversationModels: vi.fn(() => ({ models: [], loaded: true })),
 	useConversationSkills: vi.fn(() => ({ skills: [] })),
-	useStageAttachments: () => undefined,
+	useStageAttachments: () => stageAttachmentsMock,
+	useAttachmentLeases: () => updateAttachmentLeasesMock,
 	useWorkspaceFilePaths: () => ({ paths: workspacePathsState.paths, truncated: false }),
 }));
 
@@ -179,13 +193,19 @@ vi.mock("./ChatWorkspace", async () => {
 			shellTarget,
 			onAddToSideChat,
 			onSend,
+			onStageAttachments,
+			settingsReady,
 			composerNotice,
 			importBlock,
 			findRequest,
 			onFindRequestHandled,
+			welcomeHeading,
 		}: {
+			welcomeHeading?: string;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
+			onStageAttachments?: unknown;
+			settingsReady?: boolean;
 			onAddToSideChat?: typeof sideMocks.attach;
 			composerNotice?: ReactNode;
 			findRequest?: { id: string; query: string; messageId?: string };
@@ -208,6 +228,8 @@ vi.mock("./ChatWorkspace", async () => {
 			shellTarget?: { handleId: string };
 		}) => {
 			sideMocks.workspaceSend = onSend;
+			sideMocks.stageAttachments = onStageAttachments;
+			sideMocks.settingsReady = settingsReady;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
 			const [mountedSessionId] = useState(snapshot.sessionId);
@@ -235,6 +257,7 @@ vi.mock("./ChatWorkspace", async () => {
 					))}
 					{snapshot.harness === "claude-code" && <TurnSettingsBar models={models} settings={snapshot.settings} harness={snapshot.harness} configOptions={configOptions} onChangeConfigOption={() => {}} />}
 					<div data-testid="prompt-suggestion">{promptSuggestion?.text}</div>
+					<div data-testid="welcome-heading">{welcomeHeading}</div>
 					<div data-testid="conversation-id">{snapshot.conversationId}</div>
 					<div data-testid="find-request" data-request-id={findRequest?.id ?? ""}>{findRequest ? `${findRequest.query}@${findRequest.messageId ?? ""}` : ""}</div>
 					<button type="button" onClick={() => { if (findRequest) onFindRequestHandled?.(findRequest.id); }}>Apply find request</button>
@@ -256,7 +279,9 @@ vi.mock("./ChatWorkspace", async () => {
 	};
 });
 
+import { sessionUiKey } from "../../lib/hosts";
 import { SessionChatSurface } from "./SessionChatSurface";
+import { rememberLaunchSettings } from "./LaunchSettingsBar";
 import {
 	peekSessionSearchReveal,
 	requestSessionSearchReveal,
@@ -297,6 +322,8 @@ beforeEach(() => {
 	sideMocks.agentSwitch = undefined;
 	sideMocks.activeId = "existing-side";
 	sideMocks.attach = undefined;
+	sideMocks.stageAttachments = undefined;
+	sideMocks.settingsReady = undefined;
 	clearCatalogsMock.mockReset();
 	invalidateCatalogsMock.mockReset();
 	conversationState.snapshot = { capabilities: [] };
@@ -308,6 +335,7 @@ beforeEach(() => {
 	conversationState.loadOlder = vi.fn();
 	conversationCommandState.send = vi.fn().mockResolvedValue({});
 	conversationCommandState.busy = false;
+	conversationCommandState.resumingAgent = false;
 	conversationCommandState.pendingAcceptedTurnId = undefined;
 	conversationCommandState.acknowledgeAcceptedTurn.mockReset();
 	conversationCommandState.echoBeforeSend.mockReset();
@@ -321,6 +349,9 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
+// The skills hook also takes the remembered list; these tests are about gating.
+const catalogCall = (hook: unknown) => (hook as ReturnType<typeof vi.fn>).mock.lastCall?.slice(0, 3);
+
 describe("SessionChatSurface recovery", () => {
 	it.each<[string, WorkspaceSession, boolean]>([
 		["a live session", session, false],
@@ -328,7 +359,59 @@ describe("SessionChatSurface recovery", () => {
 		["a session read as terminated", { ...session, status: "terminated" }, true],
 	])("tells the commands whether %s can only be restored", (_name, target, terminated) => {
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={target} /></Wrapper>);
-		expect(conversationCommandArgs.at(-1)).toEqual([target.id, undefined, terminated]);
+		expect(conversationCommandArgs.at(-1)).toEqual([target.id, undefined, terminated, false, undefined]);
+	});
+
+	it("takes files in an archived session once the restore its message runs is under way", () => {
+		const client = new QueryClient();
+		const archived = { ...session, isTerminated: true };
+		const view = render(<Wrapper client={client}><SessionChatSurface session={archived} /></Wrapper>);
+		expect(sideMocks.stageAttachments).toBeUndefined();
+		conversationCommandState.resumingAgent = true;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...archived }} /></Wrapper>);
+		expect(sideMocks.stageAttachments).toEqual(expect.any(Function));
+		conversationCommandState.resumingAgent = false;
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.stageAttachments).toEqual(expect.any(Function));
+	});
+
+	it("shows an archived chat's saved settings before a message restores it", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" }, settings: { model: "gpt-5" } };
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		// A live session's stopped agent has no settings to show.
+		expect(sideMocks.settingsReady).toBe(false);
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, isTerminated: true }} /></Wrapper>);
+		expect(sideMocks.settingsReady).toBe(true);
+	});
+
+	it("tells the commands which turn is active", () => {
+		conversationState.snapshot = {
+			capabilities: [],
+			turns: [{ id: "turn-1", state: "running", requestedAt: "2026-11-16T00:00:00Z" }],
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(conversationCommandArgs.at(-1)).toEqual([session.id, undefined, false, true, "turn-1"]);
+	});
+});
+
+describe("SessionChatSurface Ultracode", () => {
+	it("stays on for a task started with it on the new chat page", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		const client = new QueryClient();
+		rememberLaunchSettings(client, session.id, undefined, { harness: "claude-code", projectId: "p", models: [], settings: {}, ultracode: true });
+		render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(true);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("And the tests.", undefined, "next-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ text: "Ultracode:\nAnd the tests." }));
+	});
+
+	it("starts off otherwise", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(false);
 	});
 });
 
@@ -472,6 +555,173 @@ describe("SessionChatSurface pending switch effort", () => {
 	});
 });
 
+describe("SessionChatSurface startup check", () => {
+	const listed = (client: QueryClient, target: WorkspaceSession) =>
+		client.setQueryData(["workspaces"], [{ id: target.workspaceId, sessions: [target] }]);
+	const checking = { ...session, statusReadiness: "checking" } satisfies WorkspaceSession;
+	function RemoteSessionView({ read }: { read: () => Promise<unknown> }) {
+		useQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read, refetchOnMount: false });
+		return <SessionChatSurface session={checking} hostId="h_air" />;
+	}
+	const sendDuringCheck = async (target: WorkspaceSession, cached: WorkspaceSession = target, seed?: (client: QueryClient) => void) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+		conversationCommandState.send = vi.fn().mockResolvedValue({});
+		const client = new QueryClient();
+		listed(client, cached);
+		seed?.(client);
+		const view = render(<Wrapper client={client}><SessionChatSurface session={target} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+		});
+		const whenReady = conversationCommandState.send.mock.calls[0]?.[1] as Promise<void> | undefined;
+		let released = false;
+		void whenReady?.then(() => { released = true; }, () => {});
+		await act(async () => {});
+		return { client, view, whenReady, released: () => released };
+	};
+
+	it("holds a message sent during the check until the check is over", async () => {
+		const { client, whenReady, released } = await sendDuringCheck(checking);
+		expect(whenReady).toBeInstanceOf(Promise);
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("keeps holding after the chat view goes away, until that session's check is over", async () => {
+		const { client, view, released } = await sendDuringCheck(checking);
+		view.unmount();
+		await act(async () => {});
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("waits for the resume when the check finds the agent exited", async () => {
+		const { client, released } = await sendDuringCheck(checking);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", activity: { state: "exited", lastActivityAt: "2026-08-08T00:00:00Z" } }); });
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", activity: { state: "idle", lastActivityAt: "2026-08-08T00:00:00Z" } }); });
+		expect(released()).toBe(true);
+	});
+
+	it("waits on the session's own lookup when the list has no row for it", async () => {
+		const { client, released } = await sendDuringCheck(checking, { ...session, id: "another" }, (seeded) => seeded.setQueryData(["session", session.id], checking));
+		expect(released()).toBe(false);
+		await act(async () => { client.setQueryData(["session", session.id], { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("hands the message back when a new chat takes over the session's id", async () => {
+		const held = { ...checking, createdAt: "2026-11-28T00:00:00Z" };
+		const { client, whenReady } = await sendDuringCheck(held);
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", createdAt: "2026-11-28T01:00:00Z" }); });
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("hands the message back when the session is deleted during the check", async () => {
+		const { client, whenReady } = await sendDuringCheck(checking);
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => { client.setQueryData(["workspaces"], [{ id: session.workspaceId, sessions: [] }]); });
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("hands the message back when the session's own lookup finds it gone while the list is failing", async () => {
+		const { client, whenReady } = await sendDuringCheck(checking, { ...session, id: "another" }, (seeded) => seeded.setQueryData(["session", session.id], checking));
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => {
+			await client.prefetchQuery({ queryKey: ["workspaces"], retry: false, queryFn: () => Promise.reject({ code: "PROJECTS_FAILED" }) });
+		});
+		expect(client.getQueryState(["workspaces"])?.status).toBe("error");
+		await act(async () => {
+			await client.prefetchQuery({ queryKey: ["session", session.id], retry: false, queryFn: () => Promise.reject({ code: "SESSION_NOT_FOUND" }) });
+		});
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("sends at once when the check is already over", async () => {
+		const { released } = await sendDuringCheck(checking, { ...session, statusReadiness: "ready" });
+		expect(released()).toBe(true);
+	});
+
+	it("restores an archived chat instead of holding its message", async () => {
+		const { whenReady } = await sendDuringCheck({ ...session, isTerminated: true, statusReadiness: "checking" });
+		expect(whenReady).toBeUndefined();
+	});
+
+	it("hands /btw back during the check instead of sending it to the main chat", async () => {
+		await sendDuringCheck(checking);
+		conversationCommandState.send.mockClear();
+		sideMocks.create.mockReset();
+		await expect(sideMocks.workspaceSend!("/btw what is this?", undefined, "side-1")).rejects.toMatchObject({ code: "CHAT_SIDE_NOT_READY" });
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		expect(sideMocks.create).not.toHaveBeenCalled();
+	});
+
+	it("holds Continue during the check", async () => {
+		await sendDuringCheck(checking);
+		conversationCommandState.send.mockClear();
+		await userEvent.click(screen.getByRole("button", { name: "Continue test turn" }));
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ continuation: true }), expect.any(Promise));
+	});
+
+	it.each(["BAD_PASSWORD", "DEVICE_REVOKED"])("hands the message back when the remote host refuses this device with %s", async (code) => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+			conversationCommandState.send = vi.fn().mockResolvedValue({});
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			let refused = false;
+			const read = vi.fn(async () => {
+				if (refused) throw { code, message: "This computer is no longer paired." };
+				return [{ id: session.workspaceId, sessions: [checking] }];
+			});
+			await client.prefetchQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read });
+			render(<Wrapper client={client}><RemoteSessionView read={read} /></Wrapper>);
+			await act(async () => {
+				await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+			});
+			const outcome = (conversationCommandState.send.mock.calls[0]?.[1] as Promise<void>).catch((error: unknown) => error);
+			refused = true;
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			await expect(outcome).resolves.toMatchObject({ code: "CHAT_CONTROLLER_NOT_READY" });
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(read).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes a remote host's sessions only while its check runs", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+			conversationCommandState.send = vi.fn().mockResolvedValue({});
+			const client = new QueryClient();
+			let readiness: WorkspaceSession["statusReadiness"] = "checking";
+			const read = vi.fn(async () => [{ id: session.workspaceId, sessions: [{ ...session, statusReadiness: readiness }] }]);
+			await client.prefetchQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read });
+			render(<Wrapper client={client}><RemoteSessionView read={read} /></Wrapper>);
+			await act(async () => {
+				await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+			});
+			const whenReady = conversationCommandState.send.mock.calls[0]?.[1] as Promise<void>;
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			expect(read).toHaveBeenCalledTimes(2);
+			readiness = "ready";
+			await act(async () => {
+				vi.advanceTimersByTime(1_000);
+				await whenReady;
+			});
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(read).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
 describe("SessionChatSurface search reveal", () => {
 	it("forwards a search result's matched message to the timeline", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -510,6 +760,30 @@ describe("SessionChatSurface search reveal", () => {
 		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-2"));
 		expect(screen.getByTestId("annotation-text")).toHaveTextContent("timeout");
 		expect(peekSessionSearchReveal("sess-1")).toBeUndefined();
+	});
+
+	// A match on another machine is keyed by host and id. This machine's open
+	// session with the same id must not take it, and that machine's session must.
+	it("takes only its own machine's search target", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const remoteKey = sessionUiKey("sess-1", "h_air");
+		requestSessionSearchReveal(remoteKey, { messageId: "msg-remote", text: "flaky", find: true });
+		const local = render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} />
+			</Wrapper>,
+		);
+		expect(screen.getByTestId("annotation-request")).not.toHaveTextContent("msg-remote");
+		expect(peekSessionSearchReveal(remoteKey)).toMatchObject({ messageId: "msg-remote" });
+		local.unmount();
+
+		render(
+			<Wrapper client={client}>
+				<SessionChatSurface session={session} hostId="h_air" />
+			</Wrapper>,
+		);
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("msg-remote"));
+		expect(peekSessionSearchReveal(remoteKey)).toBeUndefined();
 	});
 
 	// Main's find in chat (useChatFind) searches the whole history; a result
@@ -709,6 +983,27 @@ describe("SessionChatSurface link routing", () => {
 		view.rerender(tree("ready"));
 		expect(screen.getByText(`Mounted ${session.id}`)).toBe(mounted);
 		expect(useUiStore.getState().provisioningProjectIds.has(session.workspaceId)).toBe(false);
+	});
+
+	it("asks an orchestrator for the project's first task until the project shows a worker", () => {
+		const orchestrator = { ...session, id: "proj-1-orchestrator", kind: "orchestrator" as const };
+		const project = (sessions: WorkspaceSession[]) => [{ id: session.workspaceId, name: "proj", kind: "single_repo", path: "/tmp/proj", type: "main", sessions }];
+		const headingWith = (projects: ReturnType<typeof project> | undefined, chat: WorkspaceSession = orchestrator) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			if (projects) queryClient.setQueryData(workspaceQueryKey, projects);
+			conversationState.snapshot = snapshotFor(chat.id);
+			const view = render(<Wrapper client={queryClient}><SessionChatSurface session={chat} /></Wrapper>);
+			const text = screen.getByTestId("welcome-heading").textContent;
+			view.unmount();
+			return text;
+		};
+		// The project list hasn't loaded: "first task", so a new project never switches heading.
+		expect(headingWith(undefined)).toBe("Give your orchestrator its first task");
+		expect(headingWith(project([orchestrator]))).toBe("Give your orchestrator its first task");
+		// Once the project has a worker, the chat's usual orchestrator heading.
+		expect(headingWith(project([orchestrator, session]))).toBe("");
+		// A worker's chat keeps the chat's own heading.
+		expect(headingWith(project([orchestrator, session]), session)).toBe("");
 	});
 
 	it("releases project loading to show a failed orchestrator's retry UI", () => {
@@ -1246,13 +1541,13 @@ describe("controller catalogs during an interface handoff", () => {
 		const client = new QueryClient();
 		const { rerender } = render(<Wrapper client={client}><SessionChatSurface session={session} controllerTransitioning /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, false, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, false, undefined]);
 		}
 
 		conversationState.snapshot = { capabilities: ["config_options"], controller: { state: "ready" } };
 		rerender(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, true, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, true, undefined]);
 		}
 	});
 
@@ -1268,18 +1563,18 @@ describe("controller catalogs during an interface handoff", () => {
 		const client = new QueryClient();
 		const { rerender } = render(<Wrapper client={client}><SessionChatSurface session={session} agentResuming /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, false, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, false, undefined]);
 		}
 
 		rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, needsResume: true }} agentResuming /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, false, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, false, undefined]);
 		}
 
 		conversationState.snapshot = { capabilities: ["config_options"], controller: { state: "ready" } };
 		rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, needsResume: true }} agentResuming /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, true, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, true, undefined]);
 		}
 	});
 
@@ -1287,7 +1582,7 @@ describe("controller catalogs during an interface handoff", () => {
 		conversationState.snapshot = { capabilities: ["config_options"], controller: { state: "stopped" } };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		for (const hook of [useConversationConfigOptions, useConversationModels, useConversationSkills]) {
-			expect(hook).toHaveBeenLastCalledWith(session.id, false, undefined);
+			expect(catalogCall(hook)).toEqual([session.id, false, undefined]);
 		}
 	});
 });
@@ -1352,24 +1647,22 @@ describe("SessionChatSurface continuation identity", () => {
 
 describe("side command routing", () => {
 	beforeEach(() => {
-		useUiStore.setState({ developerMode: true, sideChats: true });
+		// Developer mode stays off: side chats do not depend on it.
+		useUiStore.setState({ developerMode: false });
 		conversationState.snapshot = { ...conversationState.snapshot, capabilities: ["resume"] };
-	});
-	afterEach(() => {
-		useUiStore.setState({ developerMode: false, sideChats: false });
 	});
 
 	it.each([
-		["side chats are off", { developerMode: true, sideChats: false }, "codex"],
-		["Developer mode is off", { developerMode: false, sideChats: true }, "codex"],
-	] as const)("sends /btw to the main chat when %s", async (_case, flags, provider) => {
-		useUiStore.setState(flags);
+		["the harness cannot resume", [], undefined],
+		["the session is on another machine", ["resume"], "h_air"],
+	] as const)("sends /btw to the main chat when %s", async (_case, capabilities, hostId) => {
+		conversationState.snapshot = { ...conversationState.snapshot, capabilities: [...capabilities] };
 		sideMocks.create.mockReset();
 		const mainSend = conversationCommandState.send;
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(
 			<Wrapper client={queryClient}>
-				<SessionChatSurface session={{ ...session, provider }} />
+				<SessionChatSurface session={{ ...session, provider: "codex" }} hostId={hostId} />
 			</Wrapper>,
 		);
 		await act(async () => {
@@ -1377,6 +1670,35 @@ describe("side command routing", () => {
 		});
 		expect(sideMocks.create).not.toHaveBeenCalled();
 		expect(mainSend).toHaveBeenCalledWith(expect.objectContaining({ text: "/btw what is this?", clientMessageId: "submission-main" }));
+	});
+
+	it("reports whether the session has side chats, and is creating one, only once their list has loaded", () => {
+		const onSideChatsChange = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const surface = () => (
+			<Wrapper client={queryClient}>
+				{/* A fresh session object rerenders the memoized surface. */}
+				<SessionChatSurface session={{ ...session }} onSideChatsChange={onSideChatsChange} />
+			</Wrapper>
+		);
+		try {
+			const view = render(surface());
+			expect(onSideChatsChange).not.toHaveBeenCalled();
+			sideMocks.loaded = true;
+			view.rerender(surface());
+			expect(onSideChatsChange).toHaveBeenLastCalledWith({ present: false, creating: false });
+			sideMocks.pending = true;
+			view.rerender(surface());
+			expect(onSideChatsChange).toHaveBeenLastCalledWith({ present: false, creating: true });
+			sideMocks.pending = false;
+			sideMocks.sides = [{ id: "side-1", hasWork: false }];
+			view.rerender(surface());
+			expect(onSideChatsChange).toHaveBeenLastCalledWith({ present: true, creating: false });
+		} finally {
+			sideMocks.loaded = false;
+			sideMocks.pending = false;
+			sideMocks.sides = [];
+		}
 	});
 
 	it(
@@ -1481,7 +1803,6 @@ describe("SessionChatSurface startup recovery", () => {
 describe("selection side-chat operation ownership", () => {
 	const excerpt: ChatDraftExcerptReference = { id: "selection-operation", conversationId: "conv-sess-1", messageId: "message", revision: 1, text: "selected text", role: "assistant" };
 	function mount() {
-		useUiStore.setState({ developerMode:true, sideChats:true });
 		conversationState.snapshot = { ...snapshotFor(session.id), capabilities:["resume"] };
 		sideMocks.create.mockReset(); sideMocks.addReference.mockReset(); sideMocks.show.mockReset();
 		sideMocks.activeId = undefined; sideMocks.sides = [];

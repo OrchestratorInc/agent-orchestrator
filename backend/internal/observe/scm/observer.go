@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,13 +44,14 @@ const (
 	DefaultPRMaxAge = 5 * time.Minute
 	// BatchSize is the maximum number of PRs in one provider batch fetch.
 	BatchSize = 25
-	// DefaultLifecycleTimeout bounds one open PR's lifecycle reaction.
-	// Reactions write into agent panes and chat hosts, and Poll runs them one
-	// after another, so a single wedged session would otherwise stall every
-	// later session's PR status, indefinitely. A timed-out reaction takes the
-	// ordinary lifecycle-failure path: its hashes stay unacknowledged and the
-	// next poll retries it. It only cuts work that honors cancellation; a wake
-	// or a teardown runs on its own budget. Merged and closed PRs are exempt.
+	// DefaultLifecycleTimeout bounds a poll's open-PR lifecycle reactions.
+	// Reactions write into agent panes and chat hosts. Poll runs each session's
+	// reactions on its own goroutine and gives them all this one budget, so
+	// wedged sessions cost a poll one budget however many there are. A
+	// timed-out reaction takes the ordinary lifecycle-failure path: its hashes
+	// stay unacknowledged and the next poll retries it. It only cuts work that
+	// honors cancellation; a wake or a teardown runs on its own budget. Merged
+	// and closed PRs are exempt.
 	DefaultLifecycleTimeout = 30 * time.Second
 )
 
@@ -288,7 +290,7 @@ type Observer struct {
 	sessionRefreshDebounce time.Duration
 	// trigger wakes the poll loop for a forced refresh.
 	trigger chan struct{}
-	// lifecycleTimeout bounds each lifecycle notification.
+	// lifecycleTimeout bounds a poll's open-PR lifecycle notifications.
 	lifecycleTimeout time.Duration
 }
 
@@ -398,6 +400,17 @@ func (o *Observer) RequestReviewRefresh(prURL string) {
 	case o.trigger <- struct{}{}:
 	default:
 	}
+}
+
+// ReviewThreads re-reads obs's review threads from its provider. Lifecycle
+// calls it right before relaying review feedback, so a thread resolved after
+// the poll's snapshot is not relayed as unresolved.
+func (o *Observer) ReviewThreads(ctx context.Context, obs ports.SCMObservation) (ports.SCMReviewObservation, error) {
+	repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
+	started := time.Now()
+	review, err := o.provider.FetchReviewThreads(ctx, ports.SCMPRRef{Repo: repo, Number: obs.PR.Number, URL: obs.PR.URL})
+	o.logProviderRequest("fetch_review_threads", repoFullName(repo), started, err)
+	return review, err
 }
 
 // RequestSessionRefresh asks the poll loop to re-fetch sessionID's open PRs
@@ -676,10 +689,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		return err
 	}
 
-	for _, key := range dispatchOrder(observations, selection.subjectsByPR) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	apply := func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome {
 		obs := observations[key]
 		// Nil out transient per-observation failure metadata before persistence.
 		// obs.Error is routing-only metadata (review Item 7): it carries a
@@ -687,11 +697,6 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		// must never reach the storage layer or lifecycle so durable state is
 		// not corrupted by transient failures (cross-cutting rule, finding 1).
 		obs.Error = nil
-		observations[key] = obs
-		subj, ok := selection.subjectsByPR[key]
-		if !ok {
-			continue
-		}
 		local := subj.known
 		reviewMode := reviewModes[key]
 		opts := persistenceOptions{
@@ -710,16 +715,14 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			// is nothing new for lifecycle.
 			// Details still owed (a failed read or write) keep the refresh
 			// incomplete, so the repository cursor waits and they are retried.
-			refreshed := !prepared.PR.DetailsPending
 			if prepared.PR.Details != nil {
 				pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 				if err := o.store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 					o.logger.Warn("scm observer: PR details write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
-					refreshed = false
+					return dispatchIncomplete
 				}
 			}
-			prRefreshOK[key] = refreshed
-			continue
+			return dispatchUnchanged
 		}
 		finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 		pr, checks, reviews, threads, comments := finalPR, finalChecks, finalReviews, finalThreads, finalComments
@@ -744,40 +747,52 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		if err := o.store.WriteSCMObservation(ctx, pr, checks, reviews, threads, comments, reviewMode); err != nil {
 			o.logger.Error("scm observer: DB write failed", "session", subj.session.ID, "pr", pr.URL, "err", err)
 			sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
-			markRepoRefreshFailed(subj.repo)
-			continue
+			return dispatchFailed
 		}
 		if o.lifecycle != nil {
 			// A merged or closed PR is not selected again after a failed
 			// reaction, so its one reaction (teardown, final notifications)
 			// runs unbounded. An open PR is retried on the next poll.
-			lifecycleCtx, cancel := ctx, context.CancelFunc(func() {})
+			reactionCtx := ctx
 			if !prepared.PR.Merged && !prepared.PR.Closed {
-				lifecycleCtx, cancel = context.WithTimeout(ctx, o.lifecycleTimeout)
+				reactionCtx = lifecycleCtx
 			}
-			err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared)
-			cancel()
-			if err != nil {
+			if err := o.lifecycle.ApplySCMObservation(reactionCtx, subj.session.ID, prepared); err != nil {
 				o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
 				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "notify"})
-				markRepoRefreshFailed(subj.repo)
-				continue
+				return dispatchFailed
 			}
 			if err := o.store.WriteSCMObservation(ctx, finalPR, finalChecks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				o.logger.Error("scm observer: DB lifecycle acknowledgement failed", "session", subj.session.ID, "pr", finalPR.URL, "err", err)
 				sentryobs.CaptureBackground(ctx, err, "scm", "scm_persist", map[string]string{"reason": "db_write"})
-				markRepoRefreshFailed(subj.repo)
-				continue
+				return dispatchFailed
 			}
 		}
-		// If this observation came from terminal reconciliation, a successful
-		// terminal persistence (merged/closed transition observed and
-		// persisted) un-marks the repo refresh-incomplete so the repo
-		// ETag/cursor may advance. A "still open" no-op result never reaches
-		// this branch (it returns at the unchanged-hashes check above), so
-		// its repo stays refresh-incomplete and the ETag/cursor stay pinned.
-		markRepoRefreshOK(subj.repo)
-		prRefreshOK[key] = !prepared.PR.DetailsPending
+		return dispatchApplied
+	}
+	keys := dispatchOrder(observations, selection.subjectsByPR)
+	outcomes := o.dispatchObservations(ctx, keys, selection.subjectsByPR, apply)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for i, key := range keys {
+		switch outcomes[i] {
+		case dispatchUnchanged:
+			prRefreshOK[key] = !observations[key].PR.DetailsPending
+		case dispatchIncomplete:
+			prRefreshOK[key] = false
+		case dispatchFailed:
+			markRepoRefreshFailed(selection.subjectsByPR[key].repo)
+		case dispatchApplied:
+			// If this observation came from terminal reconciliation, a
+			// successful terminal persistence (merged/closed transition
+			// observed and persisted) un-marks the repo refresh-incomplete so
+			// the repo ETag/cursor may advance. A "still open" no-op result
+			// never reaches this branch (it ends dispatchUnchanged), so its
+			// repo stays refresh-incomplete and the ETag/cursor stay pinned.
+			markRepoRefreshOK(selection.subjectsByPR[key].repo)
+			prRefreshOK[key] = !observations[key].PR.DetailsPending
+		}
 	}
 	for key, ok := range prRefreshOK {
 		if !ok {
@@ -789,7 +804,11 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		if reviewModes[key] != ports.ReviewWritePreserve {
 			o.cacheSetTime(o.Cache.LastReviewPollAt, &o.Cache.lastReviewPollOrder, key, now)
 		}
-		o.cacheSetTime(o.Cache.LastPRFetchAt, &o.Cache.lastPRFetchOrder, key, now)
+		// A review-only refresh rebuilt the PR from stored data; only a real
+		// metadata fetch restarts the max-age clock, which queued PRs rely on.
+		if !localOnlyObservations[key] {
+			o.cacheSetTime(o.Cache.LastPRFetchAt, &o.Cache.lastPRFetchOrder, key, now)
+		}
 	}
 	// Per-ref monotonicity (finding #1): build a map of repoKey → candidate
 	// PR keys so the final cursor-advance loop can verify that every ref in
@@ -862,6 +881,55 @@ func dispatchOrder(observations map[string]ports.SCMObservation, subjectsByPR ma
 	})
 	return keys
 }
+
+// dispatchOutcome is how one observation left the persist → lifecycle →
+// acknowledge pipeline. The zero value means it never entered: no subject owns
+// the key, or the poll was cancelled first.
+type dispatchOutcome int
+
+const (
+	// dispatchUnchanged: the observation matched the local hashes.
+	dispatchUnchanged dispatchOutcome = iota + 1
+	// dispatchFailed: a write or the lifecycle reaction failed, so the next
+	// poll must fetch and deliver it again.
+	dispatchFailed
+	// dispatchApplied: persisted and, with a lifecycle, delivered and
+	// acknowledged.
+	dispatchApplied
+	// dispatchIncomplete: unchanged, but owed PR details could not be stored,
+	// so the PR's refresh stays incomplete and is retried.
+	dispatchIncomplete
+)
+
+// dispatchObservations runs apply for each key and returns the outcomes
+// aligned with keys. Each session's keys run in order on their own goroutine,
+// so a session wedged in a reaction delays only its own later PRs. All open-PR
+// reactions share one lifecycleCtx budget.
+func (o *Observer) dispatchObservations(ctx context.Context, keys []string, subjectsByPR map[string]*subject, apply func(lifecycleCtx context.Context, key string, subj *subject) dispatchOutcome) []dispatchOutcome {
+	lifecycleCtx, cancel := context.WithTimeout(ctx, o.lifecycleTimeout)
+	defer cancel()
+	bySession := map[domain.SessionID][]int{}
+	for i, key := range keys {
+		if subj, ok := subjectsByPR[key]; ok {
+			bySession[subj.session.ID] = append(bySession[subj.session.ID], i)
+		}
+	}
+	outcomes := make([]dispatchOutcome, len(keys))
+	var wg sync.WaitGroup
+	for _, indexes := range bySession {
+		wg.Go(func() {
+			for _, i := range indexes {
+				if ctx.Err() != nil {
+					return
+				}
+				outcomes[i] = apply(lifecycleCtx, keys[i], subjectsByPR[keys[i]])
+			}
+		})
+	}
+	wg.Wait()
+	return outcomes
+}
+
 func (o *Observer) checkCredentials(ctx context.Context) (bool, error) {
 	var probe observe.CredentialProbe
 	if checker, ok := o.provider.(credentialChecker); ok {
@@ -1200,7 +1268,8 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 		}
 		// Incremental discovery: request only MRs updated since the last
 		// successful cursor minus an overlap window. Zero cursor (first poll)
-		// requests a full listing
+		// requests a full listing. GitHub has no such filter and always lists
+		// every open PR, which terminal reconciliation below relies on.
 		repoKey := prKey(repo, 0)
 		cursor := o.Cache.LastSyncCursor[repoKey]
 		updatedAfter := time.Time{}
@@ -1291,6 +1360,12 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 				headRepo = repoFullName(repo)
 			}
 			eligible := candidatesForHeadRepo(byRepo[repoKey], headRepo)
+			// Session IDs repeat across installations. GitHub reports whole seconds.
+			if !pr.CreatedAtProvider.IsZero() {
+				eligible = slices.DeleteFunc(eligible, func(sr sessionRepo) bool {
+					return pr.CreatedAtProvider.Before(sr.session.CreatedAt.Truncate(time.Second))
+				})
+			}
 			sr, ok := matchSession(eligible, pr.SourceBranch)
 			if !ok {
 				continue
@@ -1426,19 +1501,24 @@ func workspaceHyphenBranch(sr sessionRepo, branch string) bool {
 	if !sr.workspace || sr.session.ID == "" {
 		return false
 	}
-	base := "ao/" + string(sr.session.ID)
-	if branch == base {
-		return true
+	// New sessions use "orchestrator/"; sessions created before the rename
+	// still own their "ao/" branches.
+	for _, prefix := range domain.SessionBranchPrefixes {
+		base := prefix + "/" + string(sr.session.ID)
+		if branch == base {
+			return true
+		}
+		suffix, ok := strings.CutPrefix(branch, base+"-")
+		if !ok {
+			continue
+		}
+		// workspaceProjectBranch appends -2, -3, ... when a ref already exists.
+		// Do not treat arbitrary topics, another session ID, or padded numbers as
+		// a generated branch and broaden their ownership.
+		n, err := strconv.Atoi(suffix)
+		return err == nil && n >= 2 && strconv.Itoa(n) == suffix
 	}
-	suffix, ok := strings.CutPrefix(branch, base+"-")
-	if !ok {
-		return false
-	}
-	// workspaceProjectBranch appends -2, -3, ... when a ref already exists.
-	// Do not treat arbitrary topics, another session ID, or padded numbers as
-	// a generated branch and broaden their ownership.
-	n, err := strconv.Atoi(suffix)
-	return err == nil && n >= 2 && strconv.Itoa(n) == suffix
+	return false
 }
 
 func sessionBranchPrefixes(branch string) []string {
@@ -1543,7 +1623,11 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// updated set are left to the terminal-reconciliation pass — do not
 			// promote them here or reconciliation will skip them (it checks
 			// candidateKeys to avoid double-fetching).
-			if !hasCursor || listedPRs == nil || listedPRs[key] {
+			// A queued PR is the exception: its place moves as other entries
+			// land or leave, which changes neither the PR listing nor its head
+			// checks, so it gets the same bounded refresh here.
+			queued := s.known.MergeQueue != nil && !s.known.Merged && !s.known.Closed
+			if !hasCursor || listedPRs == nil || listedPRs[key] || queued {
 				last := o.Cache.LastPRFetchAt[key]
 				if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
 					candidate = true
@@ -1761,7 +1845,11 @@ func (o *Observer) enrichFailureLogs(ctx context.Context, obs *ports.SCMObservat
 	}
 	for i := range obs.CI.FailedChecks {
 		tail := obs.CI.FailedChecks[i].LogTail
-		if tail == "" && obs.CI.FailedChecks[i].ProviderID != "" {
+		// A current cancellation is listed for its link, not its log: it is
+		// never sent to the agent, and a job cancelled before it started has
+		// no log, so fetching one only costs a request and a fetch-failed tail.
+		cancelled := obs.CI.FailedChecks[i].Status == string(domain.PRCheckCancelled)
+		if tail == "" && obs.CI.FailedChecks[i].ProviderID != "" && !cancelled {
 			var err error
 			repo := ports.SCMRepo{Provider: obs.Provider, Host: obs.Host, Repo: obs.Repo, Owner: ownerOf(obs.Repo), Name: nameOf(obs.Repo)}
 			started := time.Now()
@@ -1926,9 +2014,30 @@ func (o *Observer) prepareForPersistence(obs ports.SCMObservation, local domain.
 	if opts.reviewFetched && obs.Review.Partial != local.ReviewPartial {
 		obs.Changed.Review = true
 	}
+	// Local queue actions write the queue entry but keep the last provider
+	// metadata hash, so a fresh read that undoes that write (GitHub ejected the
+	// PR, or the position moved back) can match the hash and be skipped.
+	if !opts.preserveLocalMetadataHash && mergeQueueChanged(obs.PR, local) {
+		obs.Changed.Metadata = true
+	}
 	obs.PR.State = firstNonEmpty(obs.PR.State, normalizePRState(obs.PR.Draft, obs.PR.Merged, obs.PR.Closed))
 	obs.ObservedAt = firstTime(obs.ObservedAt, now)
 	return obs
+}
+
+// mergeQueueChanged reports whether an observation's merge queue membership or
+// position differs from the stored PR's. The time estimate is left to the hash.
+func mergeQueueChanged(obs ports.SCMPRObservation, local domain.PullRequest) bool {
+	if obs.MergeQueueRequired != local.MergeQueueRequired {
+		return true
+	}
+	if (obs.MergeQueue == nil) != (local.MergeQueue == nil) {
+		return true
+	}
+	if obs.MergeQueue == nil {
+		return false
+	}
+	return obs.MergeQueue.State != local.MergeQueue.State || obs.MergeQueue.Position != local.MergeQueue.Position
 }
 
 func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.SessionRecord, obs ports.SCMObservation, local domain.PullRequest, opts persistenceOptions, now time.Time) (domain.PullRequest, []domain.PullRequestCheck, []domain.PullRequestReview, []domain.PullRequestReviewThread, []domain.PullRequestComment) {
@@ -1991,6 +2100,8 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		ProviderID:               obs.PR.ProviderID,
 		SourceBranch:             obs.PR.SourceBranch,
 		TargetBranch:             obs.PR.TargetBranch,
+		HeadFromFork:             obs.PR.HeadFromFork,
+		HeadIsDefaultBranch:      obs.PR.HeadIsDefaultBranch,
 		HeadSHA:                  obs.PR.HeadSHA,
 		Title:                    obs.PR.Title,
 		Additions:                obs.PR.Additions,
@@ -2004,6 +2115,8 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		ProviderMergeable:        obs.PR.ProviderMergeable,
 		ProviderMergeStateStatus: obs.PR.ProviderMergeStateStatus,
 		HTMLURL:                  obs.PR.HTMLURL,
+		MergeQueueRequired:       obs.PR.MergeQueueRequired,
+		MergeQueue:               obs.PR.MergeQueue,
 		CreatedAtProvider:        obs.PR.CreatedAtProvider,
 		UpdatedAtProvider:        obs.PR.UpdatedAtProvider,
 		MergedAtProvider:         obs.PR.MergedAtProvider,
@@ -2060,7 +2173,7 @@ func observationFromLocal(repo ports.SCMRepo, pr domain.PullRequest, checks []do
 		Provider:     firstNonEmpty(pr.Provider, repo.Provider),
 		Host:         firstNonEmpty(pr.Host, repo.Host),
 		Repo:         firstNonEmpty(pr.Repo, repoFullName(repo)),
-		PR:           ports.SCMPRObservation{URL: pr.URL, Number: pr.Number, State: normalizePRState(pr.Draft, pr.Merged, pr.Closed), Draft: pr.Draft, Merged: pr.Merged, Closed: pr.Closed, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, HeadSHA: pr.HeadSHA, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles, Author: pr.Author, AuthorAvatarURL: pr.AuthorAvatarURL, BaseSHA: pr.BaseSHA, MergeCommitSHA: pr.MergeCommitSHA, ProviderState: pr.ProviderState, ProviderMergeable: pr.ProviderMergeable, ProviderMergeStateStatus: pr.ProviderMergeStateStatus, HTMLURL: pr.HTMLURL, CreatedAtProvider: pr.CreatedAtProvider, UpdatedAtProvider: pr.UpdatedAtProvider, MergedAtProvider: pr.MergedAtProvider, ClosedAtProvider: pr.ClosedAtProvider},
+		PR:           ports.SCMPRObservation{URL: pr.URL, Number: pr.Number, State: normalizePRState(pr.Draft, pr.Merged, pr.Closed), Draft: pr.Draft, Merged: pr.Merged, Closed: pr.Closed, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, HeadFromFork: pr.HeadFromFork, HeadIsDefaultBranch: pr.HeadIsDefaultBranch, HeadSHA: pr.HeadSHA, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles, Author: pr.Author, AuthorAvatarURL: pr.AuthorAvatarURL, BaseSHA: pr.BaseSHA, MergeCommitSHA: pr.MergeCommitSHA, ProviderState: pr.ProviderState, ProviderMergeable: pr.ProviderMergeable, ProviderMergeStateStatus: pr.ProviderMergeStateStatus, HTMLURL: pr.HTMLURL, MergeQueueRequired: pr.MergeQueueRequired, MergeQueue: pr.MergeQueue, CreatedAtProvider: pr.CreatedAtProvider, UpdatedAtProvider: pr.UpdatedAtProvider, MergedAtProvider: pr.MergedAtProvider, ClosedAtProvider: pr.ClosedAtProvider},
 		CI:           ciObservationFromLocal(pr, checks),
 		Review:       ports.SCMReviewObservation{Decision: string(pr.Review)},
 		Mergeability: mergeabilityObservationFromLocal(pr),

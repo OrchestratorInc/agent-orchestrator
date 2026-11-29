@@ -1,11 +1,13 @@
 import {
 	Fragment,
 	forwardRef,
+	useState,
 	type HTMLAttributes,
 	type ReactNode,
 } from "react";
 import type { ExternalLinkComponent } from "./external-link";
 import {
+	CircleDotIcon,
 	GitBranchIcon,
 	GitPullRequestIcon,
 	LoaderCircleIcon,
@@ -48,6 +50,14 @@ export type BoardSessionPresentation = {
 	 * send one falls back to the translated {@link status} label.
 	 */
 	displayStatus?: string;
+	/**
+	 * How a multi-PR session's live PRs stand when they do not all agree with
+	 * the one {@link displayStatus} speaks for: `lead`, when several PRs share
+	 * that state, replaces the phrase with its count ("2 awaiting review"), and
+	 * `detail` follows it, muted ("1 waiting on #8277"). Absent for a single PR
+	 * or when every live PR is in one state.
+	 */
+	prMix?: { lead?: string; detail: string };
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * Daemon-confirmed termination fact. `status` can already read "merged"
@@ -62,7 +72,7 @@ export type BoardSessionPresentation = {
 	/** Paint the plain card surface instead of the status's own tint, such as the terminated red. */
 	plainSurface?: boolean;
 	title: string;
-	trackerIssueId?: string;
+	trackerIssue?: BoardTrackerIssue;
 	updatedAt: string;
 	lastUserMessageAt?: string;
 };
@@ -101,6 +111,14 @@ export type BoardPullRequestPresentation = {
 	url: string;
 };
 
+export type BoardTrackerIssue = {
+	number: number;
+	repo: string;
+	url: string;
+	/** Stamped by tracker intake, rather than typed at spawn. */
+	intake?: boolean;
+};
+
 export type BoardPullRequestProgress = Record<BoardPullRequestState, number> & {
 	total: number;
 };
@@ -111,8 +129,10 @@ export type BoardUsagePresentation = {
 };
 
 export type BoardPullRequestLabels = {
+	more?: (count: number) => string;
 	progress?: (progress: BoardPullRequestProgress) => string;
 	short: string;
+	showLess?: string;
 	states: Record<BoardPullRequestState, string>;
 };
 
@@ -145,7 +165,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 
 	return (
 		<div
-			className="board-horizontal-scrollbar h-full overflow-x-auto overflow-y-hidden"
+			className="board-horizontal-scrollbar scrollbar-none h-full overflow-x-auto overflow-y-hidden"
 			data-testid="board-horizontal-scroll"
 		>
 			<div className="relative grid h-full min-w-[64rem] grid-cols-4 divide-x divide-border-strong xl:min-w-0">
@@ -201,7 +221,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 				</span>
 				<span className="ml-auto tabular-nums text-xs leading-none text-passive">{ordered.length}</span>
 			</div>
-			<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto pl-3 pr-2 pb-3 pt-3">
+			<div className="scrollbar-none min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
 						<Fragment key={session.id}>{renderSessionCard(session)}</Fragment>
@@ -229,6 +249,8 @@ export type SessionCardViewProps = {
 	labels: {
 		formatTime: (timestamp: string) => string;
 		intakeIssue: (id: string) => string;
+		/** The label of an issue typed at spawn; falls back to intakeIssue. */
+		issue?: (id: string) => string;
 		pr: BoardPullRequestLabels;
 		updatedAt: (timestamp: string) => string;
 	};
@@ -289,7 +311,10 @@ export function SessionCardView({
 			? "text-status-exited"
 			: session.displayStatus === "Merged"
 				? "text-status-merged"
-				: session.status === "mergeable" || session.displayStatus === "Mergeable"
+				// The daemon's phrase decides; `status` only speaks for a daemon too old
+				// to send one (a PR stacked on another session's PR can still read
+				// "mergeable" there while the phrase says it waits on its parent).
+				: (session.displayStatus ? session.displayStatus === "Mergeable" : session.status === "mergeable")
 				? "text-success"
 				: (session.statusPresentation?.className ?? column.titleClassName);
 	const branch = session.branch ?? "";
@@ -301,7 +326,12 @@ export function SessionCardView({
 			: session.statusReadiness === "unavailable"
 				? translateStatus("session.statusUnavailable")
 				: (statusPresentation?.label ??
+					session.prMix?.lead ??
 					(session.displayStatus ? getDisplayStatusLabel(session.displayStatus, translate) : badge.label));
+	const statusDetail =
+		session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation
+			? session.prMix?.detail
+			: undefined;
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
 	// ("terminated", or "merged" with isTerminated true -- a live session can
@@ -336,7 +366,10 @@ export function SessionCardView({
 			data-testid="session-status"
 		>
 			{showStatusLoader ? <LoaderCircleIcon aria-hidden="true" className="mr-1 size-icon-2xs animate-spin" /> : null}
-			<span className="min-w-0 truncate">{renderedStatusLabel}</span>
+			<span className="min-w-0 truncate" title={statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined}>
+				{renderedStatusLabel}
+				{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
+			</span>
 		</span>
 	);
 	const metrics = (
@@ -357,7 +390,11 @@ export function SessionCardView({
 			</span>
 		</>
 	);
-	const prGroups = groupBoardPullRequests(prs).flatMap((group) => {
+	const [prsExpanded, setPrsExpanded] = useState(false);
+	const limitedPrs = limitBoardPullRequests(prs);
+	const hasOverflowPrs = limitedPrs.hiddenCount > 0;
+	const visiblePrs = prsExpanded || !hasOverflowPrs ? prs : limitedPrs.visible;
+	const prGroups = groupBoardPullRequests(visiblePrs).flatMap((group) => {
 		const compactGroup = group.prs.filter((pr) => (pr.commentCount ?? 0) === 0);
 		const commented = group.prs.filter((pr) => (pr.commentCount ?? 0) > 0);
 		return [
@@ -372,6 +409,34 @@ export function SessionCardView({
 			labels={labels.pr}
 		/>
 	));
+	const ExternalLink = externalLink;
+	const issueLink = session.trackerIssue ? (
+		<ExternalLink
+			ariaLabel={(session.trackerIssue.intake ? labels.intakeIssue : (labels.issue ?? labels.intakeIssue))(`${session.trackerIssue.repo}#${session.trackerIssue.number}`)}
+			className="inline-flex min-w-0 max-w-full items-center gap-x-2 self-start py-0.5 hover:underline"
+			href={session.trackerIssue.url}
+			stopPropagation
+		>
+			<CircleDotIcon className="size-icon-sm shrink-0" />
+			<span className="truncate text-xs font-medium text-foreground">#{session.trackerIssue.number}</span>
+		</ExternalLink>
+	) : null;
+	const prOverflowToggle = hasOverflowPrs ? (
+		<button
+			aria-expanded={prsExpanded}
+			className="self-start rounded-sm py-0.5 text-2xs text-muted-foreground hover:text-foreground hover:underline"
+			data-testid="session-pr-overflow-toggle"
+			onClick={(event) => {
+				event.stopPropagation();
+				setPrsExpanded((current) => !current);
+			}}
+			type="button"
+		>
+			{prsExpanded
+				? (labels.pr.showLess ?? "Show less")
+				: (labels.pr.more ? labels.pr.more(limitedPrs.hiddenCount) : `+${limitedPrs.hiddenCount} more`)}
+		</button>
+	) : null;
 	const branchRow = showBranch ? (
 		<>
 			{branchIcon ?? <GitBranchIcon aria-hidden="true" className="size-icon-2xs shrink-0" />}
@@ -383,6 +448,7 @@ export function SessionCardView({
 	return (
 		<div
 			onClick={interactive ? onOpen : undefined}
+			data-telemetry-id={interactive ? "board.card" : undefined}
 			role={interactive || still ? undefined : "listitem"}
 			className={cn(
 				still
@@ -441,6 +507,7 @@ export function SessionCardView({
 					// Every compact card has the same shape: branch and time on one
 					// line, then the PRs on their own.
 					<div className="mt-1 flex min-w-0 flex-col gap-1 text-2xs text-muted-foreground" data-testid="session-card-meta">
+						{issueLink}
 						<div className="flex min-h-5 min-w-0 items-center gap-2">
 							<div className="flex min-w-0 flex-1 items-center gap-1.5 font-sans">{branchRow}</div>
 							{/* A long status truncates rather than squeezing out the branch;
@@ -451,7 +518,10 @@ export function SessionCardView({
 							</div>
 						</div>
 						{prGroups.length > 0 ? (
-							<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">{prGroups}</div>
+							<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+								{prGroups}
+								{prOverflowToggle}
+							</div>
 						) : null}
 					</div>
 				) : showBranch ? (
@@ -469,10 +539,12 @@ export function SessionCardView({
 					</div>
 				) : null}
 			</div>
-			{!compact && prs.length > 0 && (
+			{!compact && (issueLink || prs.length > 0) && (
 				<div className={cn("flex min-w-0 flex-col gap-1.5 pb-1", still ? "px-3" : "px-3.5")}>
 					<div className="flex min-w-0 flex-col gap-y-1 font-sans text-2xs text-muted-foreground">
+						{issueLink}
 						{prGroups}
+						{prOverflowToggle}
 					</div>
 				</div>
 			)}
@@ -630,6 +702,74 @@ function BoardPullRequestGroup({
 function PullRequestLifecycleIcon({ state }: { state: BoardPullRequestState }) {
 	const className = cn("size-icon-sm shrink-0", lifecycleClassName(state));
 	return <GitPullRequestIcon aria-hidden="true" className={className} />;
+}
+
+export const BOARD_MERGED_PR_LIMIT = 3;
+export const BOARD_TOTAL_PR_LIMIT = 6;
+
+export type LimitedBoardPullRequests<T extends { state: BoardPullRequestState }> = {
+	hiddenCount: number;
+	visible: T[];
+};
+
+/**
+ * Caps how many pull requests a session card shows at once so long-lived
+ * sessions with many merged or stacked PRs do not take over the card.
+ * Actionable PRs (open, draft) keep priority; settled PRs (merged, closed)
+ * are capped independently and keep their most recent entries.
+ */
+export function limitBoardPullRequests<T extends { state: BoardPullRequestState }>(
+	prs: readonly T[],
+	options: { mergedLimit?: number; totalLimit?: number } = {},
+): LimitedBoardPullRequests<T> {
+	const mergedLimit = Math.max(0, options.mergedLimit ?? BOARD_MERGED_PR_LIMIT);
+	const totalLimit = Math.max(0, options.totalLimit ?? BOARD_TOTAL_PR_LIMIT);
+
+	const open: T[] = [];
+	const draft: T[] = [];
+	const merged: T[] = [];
+	const closed: T[] = [];
+	for (const pr of prs) {
+		switch (pr.state) {
+			case "open":
+				open.push(pr);
+				break;
+			case "draft":
+				draft.push(pr);
+				break;
+			case "merged":
+				merged.push(pr);
+				break;
+			case "closed":
+				closed.push(pr);
+				break;
+		}
+	}
+
+	if (prs.length <= totalLimit && merged.length + closed.length <= mergedLimit) {
+		return { hiddenCount: 0, visible: [...prs] };
+	}
+
+	let remaining = totalLimit;
+	const visibleOpen = open.slice(0, remaining);
+	remaining -= visibleOpen.length;
+
+	const visibleDraft = draft.slice(0, remaining);
+	remaining -= visibleDraft.length;
+
+	let settledBudget = Math.min(mergedLimit, remaining);
+	const mergedTake = Math.min(merged.length, settledBudget);
+	const visibleMerged = mergedTake > 0 ? merged.slice(-mergedTake) : [];
+	settledBudget -= visibleMerged.length;
+
+	const closedTake = Math.min(closed.length, settledBudget);
+	const visibleClosed = closedTake > 0 ? closed.slice(-closedTake) : [];
+
+	const visible = [...visibleOpen, ...visibleDraft, ...visibleMerged, ...visibleClosed];
+	return {
+		hiddenCount: prs.length - visible.length,
+		visible,
+	};
 }
 
 export function groupBoardPullRequests(

@@ -36,7 +36,7 @@ describe("chat turn summary styling", () => {
 
 	it("folds a settled turn's work behind the Worked for row and keeps its state above the list", () => {
 		expect(source).toContain("partitionTurnItems(items, group.turn)");
-		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft }), [editDraft, edits, openWorked]);");
+		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);");
 		expect(source).toContain("extraData={rowState}");
 		expect(turnSummarySource).toContain("accessibilityState={foldable ? { expanded: open } : undefined}");
 	});
@@ -45,6 +45,11 @@ describe("chat turn summary styling", () => {
 		expect(turnSummarySource).toContain("<LatticeLoader color={t.textTertiary} />");
 		expect(turnSummarySource).not.toContain('<Feather name="loader"');
 		expect(turnSummarySource).not.toContain("<ActivityIndicator");
+		// Chat's lattice laps on the UI thread, so it keeps moving while the JS
+		// thread streams the reply; the board's stepped comet is its own loader.
+		const loader = readFileSync(new URL("./LatticeLoader.tsx", import.meta.url), "utf8");
+		expect(loader).toContain("withRepeat(withTiming(1, { duration: LATTICE_LAP_MS");
+		expect(loader).not.toContain("setInterval");
 	});
 
 	it("shows only the ticking timer while running, like the desktop, and still says Working to screen readers", () => {
@@ -63,15 +68,137 @@ describe("chat under the clear header", () => {
 });
 
 describe("streaming response layout", () => {
-	it("keeps the live cursor inside the response instead of adding a new block", () => {
-		expect(source).toContain('showCursor ? `${item.text || ""} ▍`');
+	it("draws a streaming reply as its text alone, with no cursor or extra block", () => {
+		expect(source).not.toContain("▍");
+		expect(source).not.toContain("showCursor");
 		expect(source).not.toContain("styles.streamingDot");
 	});
 
-	it("draws the cursor on the turn's newest reply only", () => {
-		expect(source).toContain("streamingCursorMessageId(items)");
-		expect(source).toContain("showCursor={row.items[0].id === cursorMessageId}");
-		expect(source).not.toContain('item.streaming ? `${item.text || ""} ▍`');
+	// Snapshots land in bursts; the reply's text is paced (replyPacer) and stays
+	// a streaming, unselectable render until the paced text has caught up. Text
+	// newer than the conversation's (liveReplies) reaches the reply alone.
+	it("paces a live reply and treats it as streaming until it has caught up", () => {
+		const reply = source.slice(source.indexOf("function AssistantReply"), source.indexOf("const TimelineItem"));
+		expect(reply).toContain("const written = useLiveReplyText(message);");
+		expect(reply).toContain("const text = usePacedReply(message.id, written, message.streaming);");
+		expect(reply).toContain("const revealing = text.length < written.length;");
+		expect(reply).toContain("streaming={message.streaming || revealing}");
+		expect(reply).toContain("const quotable = completed && !message.streaming && !revealing;");
+		// The quote source is memoized, so the selection handler and the memoized
+		// text and code blocks below it hold while the reply holds still.
+		expect(reply).toContain("const selectionSource = useMemo(() => quotable ?");
+		expect(source).toContain("<AssistantReply message={item} conversationId={conversationId} completed={completed} />");
+	});
+
+	// A session switch reuses the timeline: the new conversation's pacing starts clean.
+	it("keeps reply pacing per conversation", () => {
+		expect(source).toContain("<ReplyPacingContext.Provider value={pacing}>");
+		expect(source).toContain("}, [conversationId, pacing]);");
+		expect(source).toContain("pacing.progress.clear();");
+	});
+});
+
+describe("a sent message", () => {
+	// Its turn holds the rest of the screen open below it, in the same layout,
+	// so what fills it in (Thinking, Working, tools, the reply, its fold) moves
+	// nothing; only a reply that outgrows the room scrolls the list.
+	it("holds room below its turn while it is the newest row", () => {
+		expect(source).toContain("const roomKey = sent && sent.index === groups.length - 1 ? groups[sent.index].key : undefined;");
+		expect(source).toContain("room={group.key === roomKey ? room : undefined}");
+		expect(source).toContain("return room ? { minHeight: roomOffset + room } : undefined;");
+		// Three quarters of the way up, not all the way.
+		expect(source).toContain("share: SENT_ROOM_SHARE");
+		expect(source.match(/<View style=\{roomStyle\}>/g)).toHaveLength(3);
+	});
+
+	it("is brought to the top once, never out from under the person's finger", () => {
+		expect(source).toContain("if (sentAt === undefined || broughtUp.current === sentAt) return;");
+		expect(source).toContain("if (dragging.current || (!followsTail.current && Date.now() - sentAt > SEND_INTENT_MS)) return;");
+	});
+
+	// Sending closes the keyboard, which moves the list itself, and iOS drops
+	// some of its scroll events: a glide could start from a stale place and
+	// jump, and the old follow once the keyboard stopped snapped. The move is
+	// one native animated scroll from where the list really is, made once the
+	// keyboard has closed, and follows wait for it to end.
+	// Shown the moment it is sent, drawn from the send, until the conversation
+	// has it; a steer joins the running turn and its room starts at the steer.
+	it("shows at once, and a steer gets room below it inside the running turn", () => {
+		expect(source).toContain("const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));");
+		expect(source).toContain("if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;");
+		expect(source).toContain("? <View key={row.key} onLayout={placeRoom}>{renderItem(row.items[0])}</View>");
+		expect(source).toContain("if (room && roomSend !== undefined && placedSend === roomSend) onRoomPlaced?.();");
+		// Kept per send: the real steer replacing its early copy keeps the measured place.
+		expect(source).toContain("setPlaced((current) => current?.send === roomSend && current.y === y ? current : { send: roomSend, y });");
+	});
+
+	// The send button closes the keyboard: the room is laid out for none.
+	// A steer folded behind "Worked for" (or drawn inside the fold) gives no
+	// offset: the room it measured earlier would leave a gap below the turn.
+	it("starts the room at the message only while its row is drawn in the turn", () => {
+		expect(source).toContain("const roomOffset = drawn && placed ? placed.y : 0;");
+		expect(source).toContain("const roomStyle = roomStyleFor(drawsRoomItem([partition.prompt, partition.settled ? [] : partition.work, partition.notices, partition.final]));");
+		expect(source).toContain("{renderRows(partition.work, false)}</FoldBody>");
+	});
+
+	// The last turn's room goes and this one's comes in the same painted frame,
+	// so the content never shrinks under the list in between.
+	it("lays the room out before paint", () => {
+		expect(source).toContain("useLayoutEffect(() => {\n\t\tif (sentAt === undefined || roomKeyboard?.at === sentAt) return;");
+	});
+
+	// A button send came before the keyboard reported moving, and the open
+	// keyboard taken out of the room rested the message halfway down.
+	it("lays the room out for the keyboard left after the send", () => {
+		expect(source).toContain("const closing = sentClosesKeyboard || (keyboardMoving.value && !keyboardOpening.value);");
+		expect(source).toContain("keyboard: closing ? 0 : keyboardInset.current");
+	});
+
+	// Started before the keyboard reported closing, the move stopped short of an end the keyboard then moved.
+	it("moves a send that closes the keyboard once it has closed", () => {
+		expect(source).toContain("sendScroll.current.closesKeyboard = closesKeyboardRef.current;\n\t\tsendScroll.current.keyboardWaited = false;");
+		expect(source).toContain("if (send.closesKeyboard && !send.keyboardWaited && keyboardOffset !== undefined && keyboardInset.current > 0) {\n\t\t\t\tsend.keyboardWaited = true;\n\t\t\t\tfollowAfterKeyboard.current = true;");
+		expect(source).toContain("setTimeout(() => { if (send.pending === at) latestFollow.current(); }, KEYBOARD_CLOSE_CAP_MS);");
+	});
+
+	// Its own key tells it from a message another device or agent sends meanwhile.
+	it("is found by the send's own key first", () => {
+		expect(source).toContain("if (anchor.clientMessageId && sentItemId(item) === anchor.clientMessageId) return { index, item };");
+	});
+
+	// A cap left by an earlier send must not end a newer send's scroll.
+	it("ends only its own send scroll when the cap runs out", () => {
+		expect(source).toContain("setTimeout(() => { if (send.scroll === scroll && endSendScroll()) latestFollowTail.current(); }, SEND_SCROLL_MS);");
+	});
+
+	// iOS reports each glide step as a finished scroll; settling them restarted the follow.
+	it("does not settle a glide's own steps", () => {
+		expect(source).toContain("if (glide.active()) return;");
+	});
+
+	it("moves to it in one native animated scroll after the keyboard closes", () => {
+		expect(source).toContain("sendScroll.current.awaiting = sentAt;");
+		// A failed send must not leave the follow waiting for a move that never comes.
+		expect(source).toContain("if (held) send.awaiting = undefined;\n\t\t\tif (send.pending === sentAt) send.pending = undefined;\n\t\t\tif (held) requestAnimationFrame(() => latestFollowTail.current());");
+		expect(source).toContain("send.pending = send.awaiting;\n\t\tsend.awaiting = undefined;");
+		expect(source).toContain("scrollToLatest(true, true);");
+		expect(source).toContain("if (viewportHeight.current && !native) glide.place(endOffset());");
+		expect(source).toContain("if (sendScroll.current.awaiting !== undefined) return;\n\t\t// A send that waited for the keyboard to close makes its move now.\n\t\tif (sendScroll.current.pending !== undefined) followToLatest();\n\t\telse scrollToLatest(false);");
+		expect(source).toContain("if (Date.now() < send.until) {\n\t\t\tsend.owed = true;");
+	});
+});
+
+describe("following a growing reply", () => {
+	// One glide on the UI thread, retargeted as the end moves, rather than a
+	// jump per update; the opening list and reduced motion snap instead.
+	it("glides to the end while following, and snaps while opening or with reduced motion", () => {
+		expect(source).toContain("const glides = () => keyboardOffset !== undefined && opened && !reduceMotion && viewportHeight.current > 0;");
+		expect(source).toContain("if (glides()) glide.glideTo(endOffset(), viewportHeight.current);");
+		expect(source).toContain("const animated = requestedAnimated && !reduceMotion;");
+	});
+
+	it("starts the next glide where a drag left the list", () => {
+		expect(source).toContain("const offset = event.nativeEvent.contentOffset.y;\n\t\tglide.place(offset);");
 	});
 });
 
@@ -110,16 +237,47 @@ describe("sent human message actions", () => {
 	});
 });
 
-describe("response copy control", () => {
-	const control = source.slice(source.indexOf("function CopyResponseButton"), source.indexOf("function SystemSignal"));
+// A comfortable gap over a floating composer, of which the keyboard takes back
+// a little in step with its own animation (the list's keyboard offset).
+describe("the conversation's end over the composer", () => {
+	it("ends a comfortable gap above the composer's height", () => {
+		expect(source).toContain("const endPad = bottomInset ? bottomInset + CONVERSATION_END_GAP : space.xxxl;");
+		expect(source).toContain("paddingTop: space.md + headerPad + topInset, paddingBottom: endPad }");
+	});
+	it("gives up only part of that gap while the keyboard is up", async () => {
+		const inset = await import("../session/keyboardInset");
+		expect(inset.KEYBOARD_END_GAP_TUCK).toBeGreaterThan(0);
+		expect(inset.KEYBOARD_END_GAP_TUCK).toBeLessThan(inset.CONVERSATION_END_GAP);
+	});
+});
 
-	// A 12pt faint glyph in a 28pt box was nearly invisible and under the
-	// minimum target on both platforms.
-	it("is a visible system glyph in a touch-target-sized button", () => {
-		expect(control).toContain('accessibilityLabel="Copy response"');
-		expect(control).toContain('<AppSymbol name={copied ? "checkmark" : "copy"} size={iconSize.md} color={copied ? t.green : t.textTertiary} />');
-		expect(source).toMatch(/copy: \{[^}]*width: touchTarget, height: touchTarget/);
-		expect(control).not.toContain("t.textFaint");
+// One row closes a turn, under its reply, as on the desktop: copy, roll back,
+// and the time. It must never move the conversation: the copy row that came
+// and went under every reply was a band the composer and keyboard jumped over.
+describe("a turn's action row", () => {
+	const actions = source.slice(source.indexOf("function TurnActions"), source.indexOf("function SystemSignal"));
+	it("copies the reply, rolls the turn back, and says when it was written", () => {
+		expect(actions).toContain('accessibilityLabel="Copy response"');
+		expect(actions).toContain("<TurnRollbackButton turnId={turn.id} onRollback={onRollback} compact />");
+		expect(actions).toContain("formatReplyTime(reply?.createdAt ?? turn.completedAt)");
+	});
+	it("holds its height from the turn's start and takes its touch out by slop", () => {
+		expect(source).toContain("turnActions: { height: TURN_ACTION_SIZE + 2 * TURN_ACTION_SLOP, marginVertical: -TURN_ACTION_SLOP,");
+		expect(actions).toContain("<View style={styles.turnActions}>");
+		expect(actions).toContain("hitSlop={TURN_ACTION_SLOP}");
+	});
+	// The row's height is fixed, so the time cannot grow past it: uncapped, the
+	// largest text sizes drew its line taller than the row and cut it off. At
+	// the chrome cap (1.3) the footnote's 17pt line is 22pt, inside the 28pt
+	// control the row is built around.
+	it("caps the time's text size where its line still fits the row", () => {
+		expect(actions).toContain("maxFontSizeMultiplier={fontScaleCap.chrome}");
+	});
+	it("is drawn once per turn, under the final reply, and the summary no longer rolls back", () => {
+		expect(source).toContain("{renderRows(partition.final)}{actions}{summary}");
+		expect(source).not.toContain("styles.responseActions");
+		const summary = source.slice(source.indexOf("function TurnSummary"), source.indexOf("function ChangedFiles"));
+		expect(summary).not.toContain("TurnRollbackButton");
 	});
 });
 
@@ -131,7 +289,47 @@ describe("jump to latest", () => {
 	});
 	// iOS ends the list's own scrolls with onMomentumScrollEnd; that must not stop the follow.
 	it("lets only a drag stop following the newest message", () => {
-		expect(source).toContain("if (followsTail.current && !atTail(event.nativeEvent)) requestAnimationFrame(() => scrollToLatest(false));");
+		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);");
+	});
+	// A follow is queued a frame ahead. Output that arrived just before a drag
+	// queued one that then ran mid-fling, carried the list back to its end, and
+	// that end restarted the follow: the reader could never scroll away.
+	it("never follows new output while the person scrolls", () => {
+		expect(source).toContain("if (!followsTail.current || dragging.current) return;");
+		expect(source).toContain("if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);");
+	});
+	it("follows again only once the person comes to rest right at the end", () => {
+		expect(source).toContain("const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);");
+	});
+	// Android reports momentum after every touch-up, even a still one, so output
+	// that lands between letting go at the end and the momentum's end is not
+	// followed. It must not count against coming to rest at the end, and a
+	// follow that resumes catches up on it.
+	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
+		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
+		// Only momentum after the person's drag is theirs: Android's for the list's
+		// own send scroll stopped the follow and offered the jump unasked.
+		expect(source).toContain("onMomentumScrollBegin={() => { if (releasedAt.current) dragging.current = true; }}");
+		expect(source).toContain("followsTail.current = released ? resting : followsAfterRest(releasedAt.current, offset, resting);");
+		expect(source).toContain("if (followsTail.current) requestAnimationFrame(followTail);\n\t};");
+		expect(source).not.toContain("grewWhileDragging");
+	});
+	// The jump shows whenever the list is not following, on every path: a drag
+	// resting between RESUME_SLOP and TAIL_SLOP neither followed nor offered it,
+	// and with different slops per path it showed on settle and hid on the next
+	// scroll event.
+	it("offers the jump to the newest message whenever the list is not following", () => {
+		expect(source).toContain("const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);");
+		expect(source).toContain("if (!dragging.current && resting) followsTail.current = true;");
+		expect(source).toContain("setShowJump(!followsTail.current && !resting);");
+		expect(source).toContain("releasedAt.current = released ? { offset, atEnd: resting } : undefined;\n\t\tsetShowJump(!followsTail.current);");
+	});
+	// Under a floating composer the list keeps its size and moves its content with the keyboard.
+	it("moves its own content with the keyboard under a floating composer", () => {
+		expect(source).toContain('keyboardLiftBehavior="always"');
+		expect(source).toContain("return { transform: [{ translateY: hold - growth }] };");
+		expect(source).toContain("const overflow = contentHeight.current - (viewportHeight.current - keyboardInset.current);");
 	});
 	// The keyboard shrinks the list while the composer rides up by a transform.
 	it("keeps the newest message in view when the list shrinks at its end", () => {
@@ -143,36 +341,29 @@ describe("jump to latest", () => {
 		expect(source).toContain("const jumpToLatest = () => { followsTail.current = true; setShowJump(false); scrollToLatest(true); };");
 		// Floating above what sits over the list's end, so it never moves the
 		// composer or the conversation, and fading rather than popping.
-		// It steps aside while the composer is open.
-		expect(source).toContain('{showJump && !jumpHidden ? <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} pointerEvents="box-none" style={[StyleSheet.absoluteFill, { bottom: bottomInset }]}>');
+		// It steps aside while the composer is open; only the jump re-renders for it.
+		expect(source).toContain("{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} onPress={jumpToLatest} /> : null}");
 		const screen = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta.url), "utf8");
-		expect(screen).toContain("jumpHidden={composerOpen}");
-		expect(screen).toContain("onExpandedChange={setComposerOpen}");
-		expect(source).toContain("<JumpToLatest onPress={jumpToLatest} />");
+		expect(screen).toContain("onExpandedChange={composerOpen.set}");
+		expect(source).toContain("<JumpToLatest onPress={onPress} />");
 		expect(source).not.toContain("styles.jump");
 	});
 });
 
 // TurnRollbackButton.test and ElicitationInputField.test render these controls.
 describe("turn rollback", () => {
-	const actions = source.slice(source.indexOf("function turnActionButtons"), source.indexOf("function TurnPlan"));
+	const actions = source.slice(source.indexOf("function TurnActions"), source.indexOf("function SystemSignal"));
 
 	// Forgetting a turn cannot be undone, so the control asks through the
 	// system's destructive alert rather than a card drawn into the timeline.
 	it("offers the confirming control on a settled turn the provider knows", () => {
-		expect(actions).toContain("const canRollBack = Boolean(onRollback) && settled && Boolean(turn.providerTurnId) && !turn.rolledBack;");
-		expect(actions).toContain("{canRollBack && onRollback ? <TurnRollbackButton turnId={turn.id} onRollback={onRollback} /> : null}");
+		expect(actions).toContain("const canRollBack = settled && Boolean(onRollback) && Boolean(turn.providerTurnId) && !turn.rolledBack;");
+		expect(actions).toContain("{canRollBack && onRollback ? <TurnRollbackButton turnId={turn.id} onRollback={onRollback} compact /> : null}");
 		// Fork shares the row: it shows on a turn a fork can copy, beside Roll back.
-		expect(actions).toContain("{canFork && onFork ? <TurnForkButton turnId={turn.id} onFork={onFork} /> : null}");
+		expect(actions).toContain("const canFork = Boolean(onFork) && forkableTurn(turn);");
+		expect(actions).toContain("{canFork && onFork ? <TurnForkButton turnId={turn.id} onFork={onFork} compact /> : null}");
 		expect(actions).not.toContain("rollbackConfirm");
 		expect(actions).not.toContain("setConfirming");
-	});
-
-	// Copy, Fork and Roll back are one row under the reply, as on the desktop.
-	it("puts the turn's actions beside Copy on its final reply", () => {
-		expect(source).toContain("<CopyResponseButton text={item.text} />\n\t\t\t\t\t{turnActions}");
-		expect(source).toContain("renderRows(partition.final, actionsHost, actions)");
-		expect(source).toContain("actions={actionsHost ? null : actions}");
 	});
 });
 
@@ -195,7 +386,7 @@ describe("request cards in the timeline", () => {
 	it("buzz once, when an answer lands or fails", () => {
 		expect(approval).toMatch(/onDecide\(activity\.requestId \?\? "", decision\.id\)\s*\.then\(\(\) => haptics\.success\(\)\)/);
 		expect(approval).toMatch(/setSubmitError\(userFacingError\(cause\)\);\s*haptics\.error\(\);/);
-		expect(approval).toContain("primary={index === 0} reportsOutcome");
+		expect(approval).toContain("primary: decision.id === primaryId,");
 		expect(input).toMatch(/await onResolve\(activity\.requestId, action, content\);\s*haptics\.success\(\);/);
 		expect(input).toMatch(/setSubmitError\(userFacingError\(cause\)\);\s*haptics\.error\(\);/);
 		for (const label of ['label="Cancel" reportsOutcome', '"Decline" : "Skip"} reportsOutcome', '"Open link"} primary reportsOutcome', "step.primaryLabel} primary reportsOutcome"]) {
@@ -207,6 +398,21 @@ describe("request cards in the timeline", () => {
 	it("step between questions without a haptic either way", () => {
 		expect(input).toContain('label="Back" reportsOutcome');
 		expect(input).toMatch(/if \(hasNextQuestion\) \{\s*setActiveQuestion\(\(current\) => current \+ 1\);\s*return;\s*\}/);
+	});
+
+	// As on desktop, Allow Once is the prominent action and Deny a secondary one.
+	// The first decision used to be prominent, and Claude lists Deny first.
+	it("make the approval's primary action the one desktop does", () => {
+		expect(approval).toContain("const primaryId = primaryDecisionId(activity.decisions);");
+		expect(approval).not.toContain("index === 0");
+	});
+
+	// Deny, Allow Once and Always Allow stay on one line, whatever their labels
+	// or the text size: one native row lays them out, instead of a wrapping view.
+	it("keep the approval's decisions on one line", () => {
+		expect(approval).toContain("<ElicitationActionRow reportsOutcome actions={activity.decisions.map((decision) => ({");
+		expect(approval).not.toContain("<ElicitationAction ");
+		expect(source).not.toMatch(/approvalActions: \{[^}]*flexWrap/);
 	});
 
 	// The button sizes itself to its label; a width guessed from the label's
@@ -234,7 +440,7 @@ describe("letter case", () => {
 	// Neither HIG nor Material sets labels in tracked capitals; they read as shouting.
 	it("labels in sentence case", () => {
 		for (const label of ["STEERED", "AGENT TYPED", "SUBAGENT", "HISTORY COMPACTED", "STILL CHANGING", "GROWING", "PROGRESS", "FULL"]) expect(source).not.toContain(label);
-		for (const label of [">Steered<", ">Agent typed<", "Subagent · {count}", "History compacted{", ">Growing<", ">Progress<"]) expect(source).toContain(label);
+		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", ">Progress<"]) expect(source).toContain(label);
 		expect(source).not.toContain("{label.toUpperCase()}");
 		expect(source).not.toContain('textTransform: "uppercase"');
 		expect(source).not.toContain("letterSpacing");
@@ -320,7 +526,7 @@ describe("state in words", () => {
 describe("message edit list identity", () => {
 	it("keeps the editable sets' identity while their contents are unchanged", () => {
 		expect(source).toContain("if (!sameEditableTurns(editsRef.current, nextEdits)) editsRef.current = nextEdits;");
-		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft }), [editDraft, edits, openWorked]);");
+		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);");
 	});
 });
 
@@ -342,14 +548,42 @@ describe("following the newest message", () => {
 	});
 
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; }}");
-		expect(source).toContain("onScrollEndDrag={settle}");
+		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
-		expect(source).toContain("if (tail && !dragging.current) followsTail.current = true;");
+		expect(source).toContain("if (!dragging.current && resting) followsTail.current = true;");
 		// A scroll event alone never turns the follow off: rows drawn above change
 		// the content's size mid-drag without the person having left the end.
 		expect(source).not.toMatch(/followsTail\.current = contentSize\.height/);
-		expect(source).toContain("if (followsTail.current) requestAnimationFrame(() => scrollToLatest(false));");
+		expect(source).toContain("if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);");
+	});
+	// A follow from JS mid-keyboard jumped the list to the keyboard's end and back.
+	// A tap on a reply gives its selectable text focus; the list scrolled that
+	// text into view just as the keyboard began to close.
+	it("does not scroll to text a tap has focused", () => {
+		expect(source).toContain("scrollsChildToFocus={false}");
+		// Through the list's stable forwarders, so the memoized turn keeps its render.
+		expect(source).toContain("onEditFocus={rowHandlers.revealEdit}");
+		expect(source).toContain("rowHandlers = useStableFunctionProps({ onDecide, onResolveInput, onRollback, onFork, startEdit, cancelEdit, submitEdit, revealEdit, toggleWorked })");
+	});
+
+	// With focus scrolling off, a request form's field reveals itself when it
+	// takes focus, after the keyboard opens, and only when it is hidden. Only the
+	// newest focus scrolls (createFieldReveals, tested in fieldReveal.test.ts).
+	it("reveals a focused request field above the keyboard and the composer", () => {
+		expect(source).toContain("<RevealFocusedField.Provider value={revealField}>");
+		expect(source).toContain("const [fieldReveals] = useState(() => createFieldReveals(Keyboard, FIELD_REVEAL_WAIT_MS));");
+		expect(source).toContain("useEffect(() => fieldReveals.cancel, [fieldReveals]);");
+		expect(source).toContain("if (target === undefined || !isCurrent()) return;");
+		expect(source).toContain("visibleBottom: Math.min(listBottom, keyboardTop ?? listBottom) - bottomInset - space.md,");
+		expect(source).toContain("if (fieldRevealOffset({ ...spans, offset: 0 }) === undefined) return;");
+	});
+
+	it("holds a follow to the end while the keyboard moves, and makes it once it stops", () => {
+		expect(source).toContain("if (keyboardOffset !== undefined && keyboardMoving.value) {");
+		expect(source).toContain("useEffect(() => onKeyboardEnd(() => latestFollow.current()), [onKeyboardEnd]);");
+		// One keyboard handler for the screen (see KeyboardMotionScope), not one of its own.
+		expect(source).not.toContain("useKeyboardHandler(");
 	});
 });
 
@@ -361,5 +595,45 @@ describe("plan activity row", () => {
 		// row's status is "running" while any step is unfinished, not while the turn runs.
 		expect(planActivity).toContain("<TurnPlan plan={{ explanation: activity.detail?.explanation, steps }} />");
 		expect(planActivity).not.toMatch(/<TurnPlan[^>]*\b(title|live)=/);
+	});
+});
+
+// Each keyboard frame committed the keyboard's transforms through React's
+// shadow tree, and every Compose host re-measured for the keyboard's insets.
+describe("keyboard frames on Android", () => {
+	const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+	it("applies Reanimated's non-layout props without a shadow tree commit", () => {
+		const pkg = JSON.parse(read("../../package.json")) as { reanimated?: { staticFeatureFlags?: Record<string, boolean> } };
+		expect(pkg.reanimated?.staticFeatureFlags?.ANDROID_SYNCHRONOUSLY_UPDATE_UI_PROPS).toBe(true);
+	});
+
+	it("keeps the keyboard from Compose hosts that ignore it", () => {
+		const patch = read("../../patches/@expo+ui+57.0.26.patch");
+		expect(patch).toContain("+    if (previous != null && previous != insets && sameButKeyboard(previous, insets)) {");
+		expect(patch).toContain("+    return super.dispatchApplyWindowInsets(withoutKeyboard(insets))");
+		expect(patch).toContain("+    if (heldInsetsAnimations.remove(animation)) return");
+		expect(patch).toContain("restProps.ignoreSafeAreaKeyboardInsets ?? !restProps.useViewportSizeMeasurement");
+	});
+});
+
+describe("conversation list row motion", () => {
+	// Reanimated 4.5 holds a moved view at its old frame and steps it over on the
+	// UI thread. A stall longer than the move leaves only the last frame, which
+	// 4.5 drops, so the view stays put while the rows around it move: a settled
+	// turn's reply was drawn over the next turn. List rows jump instead.
+	const rowFiles = ["ChatTimeline.tsx", "TurnFoldMotion.tsx", "SessionStartup.tsx", "TurnPlan.tsx", "ChatMarkdown.tsx", "AutomationMessage.tsx", "RenderFrame.tsx"];
+	it.each(rowFiles)("%s gives no list row a layout transition", (file) => {
+		const rowSource = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+		expect(rowSource).not.toMatch(/\blayout=\{/);
+		expect(rowSource).not.toMatch(/\b(Linear|Curved|Entering|Sequenced|Fading|Jumping)Transition\b/);
+	});
+
+	// With the rows below jumping into its place, a fading-out fold body would
+	// sit under them until the fade ends.
+	it("opens a fold with a fade and closes it at once", () => {
+		const motion = readFileSync(new URL("./TurnFoldMotion.tsx", import.meta.url), "utf8");
+		expect(motion).toContain("entering={FadeIn.duration(CROSSFADE_MS)}");
+		expect(motion).not.toContain("exiting=");
 	});
 });
