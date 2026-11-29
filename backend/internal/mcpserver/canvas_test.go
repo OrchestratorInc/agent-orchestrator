@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type canvasHit struct{ method, path, body string }
@@ -137,6 +139,25 @@ func TestCanvasExportListsTheKeptFiles(t *testing.T) {
 func TestCanvasToolsNeedASession(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	reply := runMCP(t, mcpCall("canvas_read", map[string]any{}))[0]
+	if !reply.Result.IsError || !strings.Contains(reply.Result.Content[0].Text, "AO_SESSION_ID") {
+		t.Fatalf("result = %+v", reply.Result)
+	}
+}
+
+// A full batch of large frames is bigger than the SDK's default message
+// limit; it must still reach the handler.
+func TestCanvasPutFramesAcceptsAFullBatchOfLargeFrames(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	frames := make([]map[string]any, maxCanvasFramesPerCall)
+	page := strings.Repeat("é", MaxRenderFileBytes/2)
+	for i := range frames {
+		frames[i] = map[string]any{"title": "Big", "width": 390, "height": 844, "html": page}
+	}
+	call := mcpCall("canvas_put_frames", map[string]any{"frames": frames})
+	if len(call) <= mcp.DefaultMaxLineLength {
+		t.Fatalf("call is only %d bytes", len(call))
+	}
+	reply := runMCP(t, call)[0]
 	if !reply.Result.IsError || !strings.Contains(reply.Result.Content[0].Text, "AO_SESSION_ID") {
 		t.Fatalf("result = %+v", reply.Result)
 	}

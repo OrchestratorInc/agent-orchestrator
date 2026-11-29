@@ -27,6 +27,11 @@ import (
 const (
 	// maxMCPHTMLChars caps a tool's html argument.
 	maxMCPHTMLChars = 512_000
+
+	// maxMCPMessageBytes bounds one inbound JSON-RPC message. The SDK's 16 MiB
+	// default is too small for a full canvas_put_frames batch: 20 frames of up
+	// to MaxRenderFileBytes each, which JSON escaping can roughly double.
+	maxMCPMessageBytes = 2*maxCanvasFramesPerCall*MaxRenderFileBytes + 1<<20
 )
 
 // Version is the ao-mcp build's version, set at link time.
@@ -51,7 +56,7 @@ type server struct {
 // Serve answers MCP messages from in on out until in ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
 	s := newServer(daemon, version)
-	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}}
+	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}, MaxLineLength: maxMCPMessageBytes}
 	return s.mcp.Run(ctx, transport)
 }
 
