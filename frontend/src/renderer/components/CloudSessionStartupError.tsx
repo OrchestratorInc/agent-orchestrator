@@ -172,6 +172,9 @@ export function CloudSessionStartupError({
 	const failed = problem.phase === "failed";
 	const failureDetail = problem.phase === "failed" ? problem.detail : undefined;
 	const projectSetupFailed = problem.phase === "failed" && problem.code === "project_setup_failed";
+	// A failed checkout's message points at what git printed (the lock file,
+	// the interrupted rebase, the commits not on origin), so it shows at once.
+	const checkoutFailed = problem.phase === "failed" && problem.code === "repository_checkout_failed";
 	// A retried agent start runs no Setup, so it says what it does instead.
 	const agentStartFailed = problem.phase === "failed" && problem.code === "agent_start_failed";
 	const title = rerunning
@@ -183,9 +186,10 @@ export function CloudSessionStartupError({
 	const latestSetup = projectSetupFailed || rerunning ? latestRun : undefined;
 	const setupRun = latestSetup && (latestSetup.status === "failed" || (rerunning && latestSetup.status === "running")) ? latestSetup : undefined;
 	// A failed Setup step's output is what the user needs to fix the script, so
-	// it starts expanded, unless the step log below already shows it.
+	// it starts expanded, unless the step log below already shows it; so does
+	// git's output for a failed checkout.
 	const [detailToggled, setShowDetail] = useState<boolean>();
-	const showDetail = detailToggled ?? (projectSetupFailed && !setupRun);
+	const showDetail = detailToggled ?? ((projectSetupFailed && !setupRun) || checkoutFailed);
 	const [copied, setCopied] = useState(false);
 	// "Copied" confirms one click; it never carries over to another session or failure.
 	const copiedFor = `${sessionId}\n${problem.phase === "failed" ? problem.message : ""}`;

@@ -337,6 +337,16 @@ describe("CloudSessionStartupError", () => {
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
 
+	it("shows a failed checkout's git output at once, since its message points at it", async () => {
+		const detail = "fatal: Unable to create '/workspace/repository/.git/index.lock': File exists.\n\nRepository state:\n/workspace/repository: on main at abc1234";
+		mount({ phase: "failed", code: "repository_checkout_failed", at: "2026-11-28T10:00:00Z",
+			message: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it. Reopen this session to retry; if it fails again, the file is named below.", detail });
+		const output = screen.getByTestId("cloud-session-startup-detail");
+		expect(output.textContent).toBe(detail);
+		await userEvent.click(screen.getByRole("button", { name: "Hide details" }));
+		expect(screen.queryByTestId("cloud-session-startup-detail")).toBeNull();
+	});
+
 	it("reveals and copies bring-your-own diagnostics", async () => {
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		Object.assign(navigator, { clipboard: { writeText } });
