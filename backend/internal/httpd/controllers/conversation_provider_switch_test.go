@@ -160,15 +160,16 @@ func TestProviderSwitchRouteSendsTheMessageAfterTheSwitch(t *testing.T) {
 	}
 	withMessage := `{"targetHarness":"codex","message":{"text":"Recall the word.","clientMessageId":"m1"}}`
 
-	svc := &fakeConversationService{}
+	state := domain.ProviderSwitchState{Harness: domain.HarnessCodex, ConversationID: "chat-1", ActiveBranchID: "branch-2", LatestSequence: 8}
+	svc := &fakeConversationService{switchState: &state}
 	rec := route(svc, withMessage)
 	if rec.Code != http.StatusOK || svc.sent.Text != "Recall the word." || svc.sent.ClientMessageID != "m1" ||
 		svc.sent.Origin != domain.MessageOriginHuman {
 		t.Fatalf("switch with message = %d %s, sent %+v", rec.Code, rec.Body, svc.sent)
 	}
 	var got controllers.ProviderSwitchResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Message == nil || got.Message.TurnID != "turn-1" {
-		t.Fatalf("response = %s, want the send's turn", rec.Body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Message == nil || got.Message.TurnID != "turn-1" || got.State == nil || *got.State != state {
+		t.Fatalf("response = %s, want the send's turn and switch state", rec.Body)
 	}
 
 	// Attachments go with the switch too, so no other switch can come between

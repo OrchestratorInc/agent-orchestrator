@@ -926,7 +926,7 @@ func TestSwitchWithAMessageKeepsOtherSwitchesOutUntilItIsSent(t *testing.T) {
 
 	first := make(chan error, 1)
 	go func() {
-		_, _, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		_, err := h.svc.SwitchProviderAndSend(ctx, testSession,
 			domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"},
 			ports.ChatUserMessage{Text: "Only Claude should receive this", ClientMessageID: "first-message"})
 		first <- err
@@ -966,11 +966,11 @@ func TestNewMessageToAnAlreadyActiveTargetRunsWithItsPicks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// This window still shows the source; it picks Claude with Accept edits and sends a new message.
-	if _, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
+	if result, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "new-pick",
 		Model: "model-picked", PermissionMode: domain.PermissionModeAcceptEdits,
-	}, ports.ChatUserMessage{Text: "Use the selected permissions", ClientMessageID: "new-message"}); err != nil || !switched {
-		t.Fatalf("switch and send: switched %v, %v", switched, err)
+	}, ports.ChatUserMessage{Text: "Use the selected permissions", ClientMessageID: "new-message"}); err != nil || !result.Switched {
+		t.Fatalf("switch and send: switched %v, %v", result.Switched, err)
 	}
 	driver.mu.Lock()
 	claude := driver.fresh
@@ -985,8 +985,12 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 	message := ports.ChatUserMessage{Text: "First message already delivered", ClientMessageID: "replayed-message"}
-	if _, _, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"}, message); err != nil {
+	first, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"}, message)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if first.State == nil || first.State.Harness != domain.HarnessClaudeCode || first.State.ActiveBranchID == "" || first.State.LatestSequence <= 0 {
+		t.Fatalf("first send state = %+v, want Claude and its committed transcript position", first.State)
 	}
 	driver.mu.Lock()
 	claude := driver.fresh
@@ -1005,9 +1009,13 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The renderer sends a fresh switch key with each attempt, and the same delivery id.
-	turn, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "retry"}, message)
-	if err != nil || !switched || turn.ID != "" {
-		t.Fatalf("retry = %+v, switched %v, %v; want a duplicate", turn, switched, err)
+	retry, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "retry"}, message)
+	if err != nil || !retry.Switched || retry.Turn.ID != "" {
+		t.Fatalf("retry = %+v, %v; want a duplicate", retry, err)
+	}
+	if retry.State == nil || retry.State.Harness != domain.HarnessOpenCode || retry.State.ConversationID != first.State.ConversationID ||
+		retry.State.ActiveBranchID == first.State.ActiveBranchID || retry.State.LatestSequence <= first.State.LatestSequence {
+		t.Fatalf("retry state = %+v, want the later OpenCode state after %+v", retry.State, first.State)
 	}
 	if rec, _, _ := h.st.GetSession(ctx, testSession); rec.Harness != domain.HarnessOpenCode {
 		t.Fatalf("harness after the retry = %q, want the later switch's opencode", rec.Harness)

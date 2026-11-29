@@ -91,6 +91,10 @@ export interface ConversationSendInput {
 	switchDisplay?: ConversationSwitchDisplay;
 }
 
+type ConversationSendResponse = components["schemas"]["SendConversationMessageResponse"] & {
+	providerSwitchState?: components["schemas"]["ProviderSwitchState"];
+};
+
 /** The two sides of a switch as the transcript names them, known before the daemon answers. */
 export interface ConversationSwitchDisplay {
 	sourceHarness: string;
@@ -1071,7 +1075,7 @@ export function useConversationCommands(
 			targetSessionId,
 			clientMessageId,
 			input,
-		}: ConversationSendMutationInput) => {
+		}: ConversationSendMutationInput): Promise<ConversationSendResponse> => {
 			const { providerSwitch, switchDisplay: _switchDisplay, ...message } = input;
 			if (providerSwitch) {
 				// One request: the daemon switches, then sends, without waiting on a refetch here.
@@ -1089,8 +1093,8 @@ export function useConversationCommands(
 				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error);
 				if (!refused) refresh();
 				if (error) throw refused ? new ProviderSwitchFailed(error) : error;
-				const accepted: components["schemas"]["SendConversationMessageResponse"] = data.message ?? { duplicate: true };
-				return accepted;
+				const accepted = data.message ?? { duplicate: true };
+				return data.state ? { ...accepted, providerSwitchState: data.state } : accepted;
 			}
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/messages",

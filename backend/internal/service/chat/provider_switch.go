@@ -84,22 +84,28 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	return result, nil
 }
 
+type ProviderSwitchSendResult struct {
+	Turn     domain.ConversationTurn
+	Switched bool // A failure after this point is a send failure.
+	State    *domain.ProviderSwitchState
+}
+
 // SwitchProviderAndSend switches, then sends msg to the agent it switched to:
 // no other switch runs between the two. A message already delivered is not
 // switched for again, so its retry cannot take the chat back from a later
-// switch. switched says the chat is on the target, so a failure is the send's.
-func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (turn domain.ConversationTurn, switched bool, err error) {
+// switch.
+func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (ProviderSwitchSendResult, error) {
 	if err := validateFileReferenceContent(msg, string(id)); err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	defer unlock()
 	delivered, err := s.messageDelivered(ctx, id, msg.ClientMessageID)
 	if err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	if !delivered {
 		// A retry after the switch went through finds the target already active,
@@ -107,14 +113,30 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		// in. Either way the message runs with what its sender picked.
 		if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
 			if _, err := s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{}); err != nil {
-				return turn, false, err
+				return ProviderSwitchSendResult{}, err
 			}
 		} else if err != nil {
-			return turn, false, err
+			return ProviderSwitchSendResult{}, err
 		}
 	}
-	turn, err = s.Send(ctx, id, msg)
-	return turn, true, err
+	turn, err := s.Send(ctx, id, msg)
+	result := ProviderSwitchSendResult{Turn: turn, Switched: true}
+	if err != nil {
+		return result, err
+	}
+	// Read the position before another switch can commit. A metadata read failure
+	// cannot change the outcome of a message the daemon has already accepted.
+	record, sessionErr := s.requireChatSession(ctx, id)
+	conversation, conversationErr := s.store.ConversationForSession(ctx, id)
+	if err := errors.Join(sessionErr, conversationErr); err != nil {
+		s.log.Warn("read accepted provider switch state", "session", id, "error", err)
+	} else {
+		result.State = &domain.ProviderSwitchState{
+			Harness: record.Harness, ConversationID: conversation.ID,
+			ActiveBranchID: conversation.ActiveBranchID, LatestSequence: conversation.LatestSequence,
+		}
+	}
+	return result, nil
 }
 
 // applyPicksToActiveTarget gives the agent already running the model, effort

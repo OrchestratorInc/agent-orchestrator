@@ -9108,9 +9108,17 @@ export interface components {
             failedPendingApprovals?: boolean;
             message?: components["schemas"]["SendConversationMessageResponse"];
             settingsUpdated?: boolean;
+            state?: components["schemas"]["ProviderSwitchState"];
             status: string;
             stoppedTurn?: boolean;
             warnings?: string[];
+        };
+        ProviderSwitchState: {
+            activeBranchId?: string;
+            conversationId: string;
+            harness: string;
+            /** Format: int64 */
+            latestSequence: number;
         };
         PublishRenderRequest: {
             /** @description Also keep the page as a session artifact, a deliverable the user keeps. */

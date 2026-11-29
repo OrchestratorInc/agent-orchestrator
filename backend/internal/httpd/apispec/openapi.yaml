@@ -26023,6 +26023,8 @@ components:
           $ref: '#/components/schemas/SendConversationMessageResponse'
         settingsUpdated:
           type: boolean
+        state:
+          $ref: '#/components/schemas/ProviderSwitchState'
         status:
           type: string
         stoppedTurn:
@@ -26033,6 +26035,22 @@ components:
           type: array
       required:
       - status
+      type: object
+    ProviderSwitchState:
+      properties:
+        activeBranchId:
+          type: string
+        conversationId:
+          type: string
+        harness:
+          type: string
+        latestSequence:
+          format: int64
+          type: integer
+      required:
+      - harness
+      - conversationId
+      - latestSequence
       type: object
     PublishRenderRequest:
       properties:

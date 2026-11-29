@@ -201,8 +201,8 @@ func (f *fakeChatService) SwitchProviderReport(context.Context, domain.SessionID
 	return domain.ProviderSwitchResult{}, nil
 }
 
-func (f *fakeChatService) SwitchProviderAndSend(context.Context, domain.SessionID, domain.ProviderSwitchRequest, ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
-	return domain.ConversationTurn{}, true, nil
+func (f *fakeChatService) SwitchProviderAndSend(context.Context, domain.SessionID, domain.ProviderSwitchRequest, ports.ChatUserMessage) (chatsvc.ProviderSwitchSendResult, error) {
+	return chatsvc.ProviderSwitchSendResult{Switched: true}, nil
 }
 
 func (f *fakeChatService) SessionHistory(context.Context, domain.SessionID, int, int) ([]domain.HandoffTurn, int, error) {

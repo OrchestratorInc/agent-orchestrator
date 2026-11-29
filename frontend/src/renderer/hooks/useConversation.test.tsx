@@ -1131,8 +1131,9 @@ describe("conversation branching commands", () => {
 
 	it("sends a message with its agent switch in one request", async () => {
 		const switched = new Headers({ "X-AO-Provider-Switched": "1" });
+		const state = { harness: "codex", conversationId: "chat-1", activeBranchId: "branch-2", latestSequence: 8 };
 		postMock
-			.mockResolvedValueOnce({ data: { status: "ok", message: { turnId: "turn-9", state: "running", duplicate: false } }, error: undefined, response: new Response() })
+			.mockResolvedValueOnce({ data: { status: "ok", message: { turnId: "turn-9", state: "running", duplicate: false }, state }, error: undefined, response: new Response() })
 			.mockResolvedValueOnce({ data: undefined, error: { code: "PROVIDER_SWITCH_busy" }, response: new Response(null, { status: 409 }) })
 			.mockResolvedValueOnce({ data: undefined, error: { code: "SESSION_NOT_FOUND" }, response: new Response(null, { status: 404, headers: switched }) });
 		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
@@ -1140,7 +1141,7 @@ describe("conversation branching commands", () => {
 
 		await act(async () => {
 			await expect(result.current.send({ text: "first turn", clientMessageId: "m1", providerSwitch })).resolves
-				.toMatchObject({ turnId: "turn-9" });
+				.toMatchObject({ turnId: "turn-9", providerSwitchState: state });
 		});
 		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/provider-switch", expect.objectContaining({
 			body: expect.objectContaining({ ...providerSwitch, message: { text: "first turn", clientMessageId: "m1" } }),

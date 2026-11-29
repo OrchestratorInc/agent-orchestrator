@@ -1,4 +1,5 @@
 import { apiErrorException } from "../../lib/api-error-exception";
+import type { components } from "../../../api/schema";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { SessionChatApprovalCard } from "../approvals/ApprovalHost";
 import { useSessionAccountSwitch } from "../SessionAccountSummary";
@@ -277,7 +278,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
-	const [sentSwitch, setSentSwitch] = useState<{ sessionId: string; sourceHarness: string; afterSequence: number; target: PendingAgentSwitch }>();
+	const [sentSwitch, setSentSwitch] = useState<{
+		sessionId: string; conversationId: string; sourceHarness: string; afterSequence: number; target: PendingAgentSwitch;
+		state?: components["schemas"]["ProviderSwitchState"];
+	}>();
 	// The chat is the tab in front: not a file, terminal or reviewer tab.
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
 	// Sending is the switch, so a pick is dropped once another tab comes forward: a message
@@ -307,12 +311,22 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => snapshot?.items.findLast((item) => item.kind === "activity" && item.detail?.event === "provider_switch"),
 		[snapshot?.items],
 	);
-	// Another window can switch back before this one ever sees the target agent.
-	const switchReversed = sentSwitch && providerSwitchMarker?.kind === "activity" &&
-		providerSwitchMarker.sequence > sentSwitch.afterSequence && providerSwitchMarker.detail?.targetHarness === sentSwitch.sourceHarness;
+	const acknowledgedSwitch = sentSwitch?.state;
+	const afterSequence = acknowledgedSwitch?.latestSequence ?? sentSwitch?.afterSequence ?? 0;
+	// Another window can switch again before this one ever sees the acknowledged agent.
+	const laterSwitch = providerSwitchMarker?.kind === "activity" &&
+		providerSwitchMarker.sequence > afterSequence && providerSwitchMarker.detail?.targetHarness === currentHarness;
+	// A newer branch can page its switch record out of the snapshot.
+	const switchOutsidePage = acknowledgedSwitch?.activeBranchId && snapshot?.activeBranchId &&
+		snapshot.activeBranchId !== acknowledgedSwitch.activeBranchId && snapshot.oldestSequence > afterSequence;
+	const snapshotPredatesSwitch = acknowledgedSwitch && snapshot && snapshot.latestSequence < afterSequence;
+	const targetObserved = acknowledgedSwitch
+		? currentHarness === acknowledgedSwitch.harness && !snapshotPredatesSwitch
+		: currentHarness !== sentSwitch?.sourceHarness;
 	// The send can finish before the conversation refetch. Keep the sent choice on screen
-	// while the snapshot still shows the outgoing agent, without sending the switch again.
-	const switchAwaitingSnapshot = sentSwitch?.sessionId === uiSessionId && sentSwitch.sourceHarness === currentHarness && !switchReversed
+	// until a snapshot reflects that send or a later switch, without sending the switch again.
+	const switchAwaitingSnapshot = sentSwitch?.sessionId === uiSessionId && sentSwitch.conversationId === snapshot?.conversationId &&
+		!targetObserved && !laterSwitch && !switchOutsidePage
 		? sentSwitch.target : undefined;
 	const displayedSwitch = switchAwaitingSnapshot ?? pendingSwitch;
 	useEffect(() => {
@@ -903,13 +917,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					try {
 						const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
 						setChosenSwitch(undefined);
+						const state = sent?.providerSwitchState;
+						// Ultracode picked with the switch stays on while the acknowledged agent is active.
+						if (!sent?.duplicate || (state?.harness === targetHarness && state.conversationId === snapshot?.conversationId)) {
+							ultracode.onChange(Boolean(pendingSwitch.ultracode));
+						}
 						// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
 						if (sent?.duplicate) return sent;
-						if (snapshot?.harness) setSentSwitch({
-							sessionId: uiSessionId, sourceHarness: snapshot.harness, afterSequence: snapshot.latestSequence, target: pendingSwitch,
+						if (snapshot?.harness && (!state || state.harness === targetHarness)) setSentSwitch({
+							sessionId: uiSessionId, conversationId: state?.conversationId ?? snapshot.conversationId,
+							sourceHarness: snapshot.harness, afterSequence: snapshot.latestSequence, target: pendingSwitch, state,
 						});
-						// Ultracode picked with the switch stays on for the messages after it.
-						ultracode.onChange(Boolean(pendingSwitch.ultracode));
 						return sent;
 					} catch (error) {
 						if (error instanceof ProviderSwitchFailed) {
