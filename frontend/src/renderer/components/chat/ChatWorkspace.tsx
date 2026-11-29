@@ -533,6 +533,8 @@ export interface ChatWorkspaceProps {
 	reviewerChatSelected?: boolean;
 	/** The parent surface owns the shared session tab strip. */
 	hideHeader?: boolean;
+	/** Reviewer and other secondary chats must not add a page-level heading. */
+	primarySessionSurface?: boolean;
 	inlineHeader?: boolean;
 	/** Older durable history is available but not loaded into the DOM yet. */
 	hasOlder?: boolean;
@@ -947,6 +949,7 @@ function ChatWorkspaceContent({
 	onOpenReviewerChat,
 	reviewerChatSelected = false,
 	hideHeader = false,
+	primarySessionSurface = true,
 	inlineHeader = false,
 	session,
 	onSessionRenamed,
@@ -2368,6 +2371,7 @@ function ChatWorkspaceContent({
 				} as CSSProperties
 			}
 		>
+			{!conversationEmpty && !hideHeader && primarySessionSurface ? <h1 className="sr-only">{sessionRole === "orchestrator" ? t("shell.orchestrator") : (sessionTitle || session?.title || snapshot.title || snapshot.sessionId)}</h1> : null}
 			{hideHeader ? null : <ChatHeader
 				snapshot={snapshot}
 				sessionTitle={sessionTitle}
@@ -2629,6 +2633,7 @@ function ChatWorkspaceContent({
 									{conversationEmpty ? (
 										<WelcomeStack
 											heading={emptyChatHeading}
+											pageHeading={!hideHeader && primarySessionSurface}
 											// While an orchestrator starts the prompts stay put, disabled, so they don't
 											// pop in at the handoff. Other fenced chats keep them hidden.
 											promptsOpen={composerEmpty && (!newWorkDisabled || pendingInPlaceStart || orchestratorStarting)}
@@ -3245,12 +3250,13 @@ function ChatHeader({
 			tabsTrailing={tabStripAction}
 			tabs={
 					<div
-						aria-label="Chat tabs"
+						data-tab-strip=""
 						className="flex h-full min-w-0 items-stretch"
 						onKeyDown={onTabsKeyDown ?? handleTerminalTabListKeyDown}
 						ref={tabListRef}
-						role="tablist"
 					>
+						{/* Own only the selection tabs, not their adjacent menu/close controls. */}
+						<div aria-label="Chat tabs" className="sr-only" data-tablist-owner="" role="tablist" />
 						<div className="relative min-w-0 flex-1 self-stretch overflow-hidden">
 							<motion.div ref={tabsOverflowRef} className="edge-fade edge-fade-x scrollbar-none flex h-full min-w-flex-min min-w-0 items-stretch overflow-x-auto" data-tab-scroll-region layoutScroll>
 								{/* The macOS header is a window drag region outside its controls; the
@@ -8850,8 +8856,10 @@ const WELCOME_SETTLE = { duration: 0.34, ease: [0.32, 0.72, 0, 1] } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick, onRoom }: { heading: string; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, pageHeading, promptsOpen, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
 	const { t } = useTranslation();
+	// A side or reviewer chat beside the main one must not add a second level-one heading.
+	const Heading = pageHeading ? motion.h1 : motion.h2;
 	const reducedMotion = useReducedMotion();
 	const { label, prompts } = WELCOME_PROMPTS[kind];
 	// The prompts sit out of the flow, pinned to the composer's top edge, and this
@@ -8899,7 +8907,7 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 	));
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
-			<motion.h1
+			<Heading
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}
 				// Glide only when the prompts come or go. The first measurement fills the
@@ -8913,7 +8921,7 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-150 ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0 sm:text-3xl"
 			>
 				{heading}
-			</motion.h1>
+			</Heading>
 			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? promptsHeight : 0 }} />
 			<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">
 				{chips()}

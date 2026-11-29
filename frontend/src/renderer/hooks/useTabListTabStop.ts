@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 
 const FALLBACK_ATTR = "data-tab-stop-fallback";
 
@@ -12,11 +12,29 @@ const FALLBACK_ATTR = "data-tab-stop-fallback";
  */
 export function useTabListTabStop<T extends HTMLElement>() {
 	const ref = useRef<T | null>(null);
+	const tabIdPrefix = useId();
+	const nextTabId = useRef(0);
 	const lastSelected = useRef<Element | null>(null);
 	const scrollFrame = useRef<number | null>(null);
 	useEffect(() => () => {
 		if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
 	}, []);
+	// A separate semantic owner lets visually adjacent menu/close controls stay
+	// outside the tablist. Observe child updates too (for example inline rename).
+	useEffect(() => {
+		const list = ref.current;
+		const owner = list?.querySelector<HTMLElement>("[data-tablist-owner]");
+		if (!list || !owner) return;
+		const syncOwnership = () => {
+			const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+			tabs.forEach((tab) => { if (!tab.id) tab.id = `${tabIdPrefix}-tab-${nextTabId.current++}`; });
+			owner.setAttribute("aria-owns", tabs.map((tab) => tab.id).join(" "));
+		};
+		syncOwnership();
+		const observer = new MutationObserver(syncOwnership);
+		observer.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["role", "id"] });
+		return () => observer.disconnect();
+	});
 	useEffect(() => {
 		const list = ref.current;
 		if (!list) return;

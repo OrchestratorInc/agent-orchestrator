@@ -146,7 +146,7 @@ export function TitlebarNav({
   }, [showBrand, newDesktopUi]);
 
   return (
-    <div
+    <nav
       className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
       data-slot="titlebar-nav"
     >
@@ -218,7 +218,7 @@ export function TitlebarNav({
           </div>
         </motion.div>
       </div>
-    </div>
+    </nav>
   );
 }
 

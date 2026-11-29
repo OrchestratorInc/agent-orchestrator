@@ -1647,6 +1647,20 @@ describe("send keys", () => {
 		expect(screen.getByText("raw request: req-1")).toBeInTheDocument();
 	});
 
+	it("hides the drawn placeholder while describing the editor", () => {
+		const { field } = renderComposer({ emptyPlaceholder: "Write a message", promptSuggestion: { id: "a11y", text: "Explain the fix." } });
+		expect(field).toHaveAttribute("aria-description", "Write a message");
+		expect(field).toHaveAccessibleDescription(expect.stringContaining("Explain the fix."));
+		expect(field).toHaveAccessibleDescription(expect.stringContaining("Write a message"));
+		expect(screen.getByTestId("prompt-suggestion").closest('[aria-hidden="true"]')).not.toBeNull();
+	});
+
+	it("keeps the placeholder description when there is no suggestion", () => {
+		const { field } = renderComposer({ emptyPlaceholder: "Write a message" });
+		expect(field).toHaveAttribute("aria-description", "Write a message");
+		expect(field).not.toHaveAttribute("aria-describedby");
+	});
+
 	it("renders command failures from the live surface", () => {
 		render(<ChatComposer onSend={vi.fn()} commandError="The approval could not be submitted" />);
 		expect(screen.getByRole("alert")).toHaveTextContent("The approval could not be submitted");
@@ -3597,7 +3611,7 @@ describe("unavailable states", () => {
 
 	it("explains a stopped controller and refuses to send", async () => {
 		const { onSend, field } = renderComposer({ disabled: true, skills: SKILLS });
-		expect(field).toHaveAttribute("aria-placeholder", expect.stringContaining("not connected"));
+		expect(field).toHaveAccessibleDescription(expect.stringContaining("not connected"));
 		expect(field).toHaveAttribute("contenteditable", "false");
 		expect(field).toHaveAttribute("aria-readonly", "true");
 		expect(field).toHaveAttribute("tabindex", "-1");
@@ -3621,10 +3635,7 @@ describe("unavailable states", () => {
 
 	it("says a mid-turn message will be held", () => {
 		const { field } = renderComposer({ willQueue: true });
-		expect(field).toHaveAttribute(
-			"aria-placeholder",
-			"Next message you send will be queued",
-		);
+		expect(field).toHaveAccessibleDescription("Next message you send will be queued");
 	});
 
 	it("turns the primary composer action into stop while the agent is working and the draft is empty", async () => {
@@ -4291,7 +4302,7 @@ describe("queue hint while a send waits for its turn", () => {
 		// and has no turn to queue behind.
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe(QUEUED));
 		expect(field.textContent).toBe("");
-		expect(field).toHaveAttribute("aria-placeholder", QUEUED);
+		expect(field).toHaveAccessibleDescription(QUEUED);
 
 		// A task later the surface is busy with the send and has its echo.
 		view.rerender(<ChatComposer {...props} busy sendPending willQueue />);
@@ -4311,7 +4322,7 @@ describe("queue hint while a send waits for its turn", () => {
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Open a PR"));
 		view.rerender(<ChatComposer {...props} />);
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("Message the agent"));
-		expect(field).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(field).toHaveAccessibleDescription("Message the agent");
 	});
 
 	it("draws the queue hint from the frame a memory-only send clears the box", async () => {
@@ -4349,7 +4360,7 @@ describe("queue hint while a send waits for its turn", () => {
 
 		await waitFor(() => expect(field).toHaveTextContent("Ship it"));
 		expect(stop()).toEqual([null, QUEUED, null]);
-		expect(field).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(field).toHaveAccessibleDescription("Message the agent");
 		// Nothing was sent, so emptying the box offers the earlier suggestion again.
 		act(() => clearLexicalEditor(field));
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Run the tests"));
