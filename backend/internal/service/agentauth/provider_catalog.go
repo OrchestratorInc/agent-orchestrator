@@ -97,11 +97,17 @@ func (a catalogStamp) same(b catalogStamp) bool {
 	return a.modTime.Equal(b.modTime) && a.size == b.size && a.walModTime.Equal(b.walModTime) && a.walSize == b.walSize
 }
 
-// catalogCacheEntry holds what stamp's source parsed to; no entries when it
-// could not be read, so callers do not retry it until the source changes.
+// catalogRetryDelay is how long a failed load stands before the next caller
+// reads the unchanged source again, so a lock that clears without a write
+// does not keep the catalog unavailable, and queued callers do not each wait.
+const catalogRetryDelay = 10 * time.Second
+
+// catalogCacheEntry holds what stamp's source parsed to. A load that failed
+// has no entries and a retryAt, after which the entry no longer counts.
 type catalogCacheEntry struct {
 	stamp   catalogStamp
 	entries []catalogEntry
+	retryAt time.Time
 }
 
 var (
@@ -116,7 +122,7 @@ func cachedCatalog(path string, stamp catalogStamp) ([]catalogEntry, bool) {
 	catalogCacheMu.Lock()
 	defer catalogCacheMu.Unlock()
 	cached, ok := catalogCache[path]
-	if !ok || !cached.stamp.same(stamp) {
+	if !ok || !cached.stamp.same(stamp) || (!cached.retryAt.IsZero() && !time.Now().Before(cached.retryAt)) {
 		return nil, false
 	}
 	return cached.entries, true
@@ -172,16 +178,19 @@ func catalogProviders(agentID string) ([]catalogEntry, bool) {
 	if entries, ok := cachedCatalog(path, stamp); ok {
 		return entries, len(entries) > 0
 	}
-	entries := loadCatalog(catalog, path)
+	entries, err := loadCatalog(catalog, path)
+	cached := catalogCacheEntry{stamp: stamp, entries: entries}
+	if err != nil {
+		cached.retryAt = time.Now().Add(catalogRetryDelay)
+	}
 	catalogCacheMu.Lock()
-	catalogCache[path] = catalogCacheEntry{stamp: stamp, entries: entries}
+	catalogCache[path] = cached
 	catalogCacheMu.Unlock()
 	return entries, len(entries) > 0
 }
 
-// loadCatalog reads and parses catalog's providers at path, sorted by name,
-// or none when it cannot be read.
-func loadCatalog(catalog providerCatalog, path string) []catalogEntry {
+// loadCatalog reads and parses catalog's providers at path, sorted by name.
+func loadCatalog(catalog providerCatalog, path string) ([]catalogEntry, error) {
 	var data []byte
 	var err error
 	if catalog.load != nil {
@@ -189,17 +198,20 @@ func loadCatalog(catalog providerCatalog, path string) []catalogEntry {
 	} else {
 		data, err = readCatalogFile(path)
 	}
-	if err != nil || len(data) > maxCatalogBytes {
-		return nil
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxCatalogBytes {
+		return nil, errors.New("catalog is too large")
 	}
 	entries, err := catalog.read(data)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
-	return entries
+	return entries, nil
 }
 
 func readCatalogFile(path string) ([]byte, error) {

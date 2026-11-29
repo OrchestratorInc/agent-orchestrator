@@ -293,3 +293,32 @@ func TestOMPCatalogKeyIsImportedThroughItsCLI(t *testing.T) {
 		t.Fatal("accepted a key OMP would run as a shell command")
 	}
 }
+
+func TestFailedCatalogLoadIsRetriedAfterADelay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	stamp := catalogStamp{modTime: time.Unix(1, 0), size: 1}
+	set := func(entry catalogCacheEntry) {
+		catalogCacheMu.Lock()
+		catalogCache[path] = entry
+		catalogCacheMu.Unlock()
+	}
+	t.Cleanup(func() {
+		catalogCacheMu.Lock()
+		delete(catalogCache, path)
+		catalogCacheMu.Unlock()
+	})
+	// A catalog that loaded with no providers stays loaded.
+	set(catalogCacheEntry{stamp: stamp})
+	if _, ok := cachedCatalog(path, stamp); !ok {
+		t.Fatal("an empty catalog that loaded was not cached")
+	}
+	// A failed load stands until its retry time, even with the same stamp.
+	set(catalogCacheEntry{stamp: stamp, retryAt: time.Now().Add(time.Hour)})
+	if _, ok := cachedCatalog(path, stamp); !ok {
+		t.Fatal("a failed load was retried before its delay")
+	}
+	set(catalogCacheEntry{stamp: stamp, retryAt: time.Now().Add(-time.Second)})
+	if _, ok := cachedCatalog(path, stamp); ok {
+		t.Fatal("a failed load was not retried after its delay")
+	}
+}
