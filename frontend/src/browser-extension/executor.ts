@@ -16,7 +16,7 @@ import { BridgeError, isRecord, stringArg } from "./protocol";
 import { annotatePng, base64ToBytes, bytesToBase64, cropPng, MAX_SCREENSHOT_BYTES, pngSize } from "./screenshot";
 import { groupTitle, type ActiveTab, type SessionTabRegistry, type SessionTabs } from "./sessions";
 import type { RefInfo } from "./snapshot";
-import type { TrustedInput } from "./trusted-input";
+import type { InputBinding, TrustedInput } from "./trusted-input";
 import { normalizeAgentURL, originOf } from "./urls";
 
 const ACT_VERBS = new Set(["click", "dblclick", "focus", "hover", "fill", "type", "check", "uncheck"]);
@@ -62,6 +62,8 @@ export class Executor {
 	/** One activate-and-capture at a time per Chrome window, across sessions. */
 	private readonly captureLocks = new Map<number, Promise<unknown>>();
 	private readonly navigationCounts = new Map<number, number>();
+	/** Committed documents per frame, keyed `${tabId}:${frameId}`. */
+	private readonly frameCommits = new Map<string, number>();
 	/** Tabs whose approved trusted Enter opened a dialog before its key guard could report. */
 	private readonly pendingPressChecks = new Set<number>();
 
@@ -70,6 +72,8 @@ export class Executor {
 	start(): void {
 		const count = (tabId: number, frameId: number) => {
 			if (frameId === 0) this.navigationCounts.set(tabId, (this.navigationCounts.get(tabId) ?? 0) + 1);
+			const key = `${tabId}:${frameId}`;
+			this.frameCommits.set(key, (this.frameCommits.get(key) ?? 0) + 1);
 		};
 		this.deps.chrome.webNavigation.onCommitted.addListener((details) => count(details.tabId, details.frameId));
 	}
@@ -688,12 +692,29 @@ export class Executor {
 			bound.document !== current.documentId ||
 			(typeof bound.focus === "string" && bound.focus !== "" && bound.focus !== current.focusId) ||
 			(typeof bound.ref === "string" && bound.ref !== "" && ref !== undefined && bound.ref.replace(/^@/, "") !== ref.replace(/^@/, ""));
-		if (changed) {
-			throw new BridgeError(
-				"BROWSER_TARGET_CHANGED",
-				"The page changed while the action waited for approval, so it no longer acts on what the user approved. Take a new snapshot and try again.",
-			);
-		}
+		if (changed) throw bindingChanged();
+	}
+
+	/**
+	 * Holds approved trusted input to the approved document past the first
+	 * binding check, which policy, geometry, and the wait for the tab's
+	 * debugger all follow. The binding is checked again once the debugger is
+	 * the gesture's, and the gesture stops at the first commit Chrome reports
+	 * in the page or a frame on the way to the selected one.
+	 */
+	private inputBinding(ctx: Context, page: ActiveTab, binding: unknown, ref: string): InputBinding {
+		const frame = ctx.extras.frame;
+		const frames = [0, ...(frame && frame.logicalTabId === page.logicalId ? frame.chain.map((link) => link.frameId) : [])];
+		const commits = () => frames.map((frameId) => this.frameCommits.get(`${page.tabId}:${frameId}`) ?? 0).join();
+		const before = commits();
+		const intact = () => commits() === before;
+		return {
+			verify: async () => {
+				await this.assertApprovalBinding(ctx, page, binding, ref);
+				if (!intact()) throw bindingChanged();
+			},
+			intact,
+		};
 	}
 
 	private async elementAction(ctx: Context, action: string, ref: string, args: Record<string, unknown>): Promise<unknown> {
@@ -789,6 +810,7 @@ export class Executor {
 
 	private async drag(ctx: Context, ref: string, targetRef: string, human: boolean, approvalBinding?: unknown): Promise<unknown> {
 		return this.withPage(ctx, async (page) => {
+			const binding = approvalBinding === undefined ? undefined : this.inputBinding(ctx, page, approvalBinding, targetRef);
 			// An approved drag must drop onto the target the user approved.
 			await this.assertApprovalBinding(ctx, page, approvalBinding, targetRef);
 			if (!(await this.useTrustedInput(ctx, page))) {
@@ -796,7 +818,7 @@ export class Executor {
 			}
 			const from = await this.point(ctx, page, ref);
 			const to = await this.point(ctx, page, targetRef);
-			const input = await this.deps.trusted.drag(page.tabId, from, to, human, ctx.signal);
+			const input = await this.deps.trusted.drag(page.tabId, from, to, human, ctx.signal, binding);
 			return { dragged: true, ...input, ...this.result(await this.refreshed(page)) };
 		});
 	}
@@ -1085,6 +1107,13 @@ function parsePostcondition(raw: unknown): Postcondition | undefined {
 		throw new BridgeError("INVALID_ARGUMENT", "postcondition.timeoutMs must be an integer between 1 and 55000");
 	}
 	return { kind, ...(value !== undefined ? { value } : {}), timeoutMs };
+}
+
+function bindingChanged(): BridgeError {
+	return new BridgeError(
+		"BROWSER_TARGET_CHANGED",
+		"The page changed while the action waited for approval, so it no longer acts on what the user approved. Take a new snapshot and try again.",
+	);
 }
 
 function inheritsParentOrigin(url: string): boolean {

@@ -90,6 +90,8 @@ class FakeChrome {
 	duringCapture?: () => void;
 	// Runs just before a CDP key event reaches the page, as a page could.
 	beforeKey?: () => void;
+	// Runs as a CDP mouse event reaches the page.
+	onMouse?: (params: Record<string, unknown>) => void;
 
 	activate(tabId: number) {
 		const tab = this.tabs.get(tabId)!;
@@ -243,6 +245,7 @@ class FakeChrome {
 				detach: async () => undefined,
 				sendCommand: async (target, method, params) => {
 					self.debuggerCalls.push({ method, params, tabId: target.tabId });
+					if (method === "Input.dispatchMouseEvent") self.onMouse?.(params as Record<string, unknown>);
 					if (method === "Input.dispatchKeyEvent") {
 						// Like Chrome, a CDP key event goes to whatever has focus.
 						const key = params as { type?: string; key?: string };
@@ -631,6 +634,50 @@ describe("Executor", () => {
 		expect(moves()).toBe(before);
 		await run("drag", { ref: help, targetRef: buy, approvalBinding: binding });
 		expect(moves()).toBeGreaterThan(before);
+	});
+
+	it("refuses an approved drag whose page is replaced after the first binding check, before any input", async () => {
+		const { fake, chrome, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+		const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+		// The page navigates while the drag reads geometry; Chrome has not
+		// reported the commit yet.
+		let replaced = false;
+		fake.frameResponder = (_frameId, message) => (replaced && message.op === "ping" ? { documentId: "replacement-document" } : undefined);
+		const original = chrome.tabs.sendMessage;
+		vi.spyOn(chrome.tabs, "sendMessage").mockImplementation(async (tabId, message, options) => {
+			const result = await original(tabId, message, options);
+			if ((message as { op?: string }).op === "geometry") replaced = true;
+			return result;
+		});
+		const before = fake.debuggerCalls.length;
+
+		await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(fake.debuggerCalls.slice(before).some((call) => call.method.startsWith("Input."))).toBe(false);
+	});
+
+	it("stops an approved drag before the drop once the page commits another document mid-gesture", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+		const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/")!.id!;
+		let held = 0;
+		fake.onMouse = (params) => {
+			if (params.type === "mouseMoved" && params.buttons === 1 && ++held === 3) fake.events.navCommitted.fire({ tabId, frameId: 0, url: "https://shop.test/done" });
+		};
+		const before = fake.debuggerCalls.length;
+
+		await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
+		expect(mouse.filter((params) => params.type === "mouseMoved" && params.buttons === 1)).toHaveLength(3);
+		// Nothing is released over the page: no drop reaches the new document.
+		expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
 	});
 
 	it("describes a drag's drop target for the approval gate", async () => {
