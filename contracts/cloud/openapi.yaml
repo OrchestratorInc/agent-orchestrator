@@ -15990,6 +15990,80 @@ components:
         createdAt:
           type: string
           format: date-time
+    BrowserApprovalEventPayload:
+      type: object
+      additionalProperties: false
+      description: >-
+        A browser approval as its session events carry it: the request when it
+        is made (decision pending), and its outcome when it is decided or expires.
+      required: [approvalId, action, category, reason, site, summary, createdAt, expiresAt, decision]
+      properties:
+        approvalId:
+          type: string
+          format: uuid
+        action:
+          type: string
+          description: The agent-browser command (click, fill, press, eval, ...). Its arguments are never stored.
+        category:
+          type: string
+          enum: [pay, send, post, delete, account, script, unknown]
+        reason:
+          type: string
+        site:
+          type: string
+        summary:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        decision:
+          type: string
+          enum: [pending, allow-once, allow-site, deny, timeout]
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was decided or expired; absent while pending.
+    BrowserApprovalRequestedEvent:
+      type: object
+      additionalProperties: false
+      description: A risky agent browser action now waits for approval (listBrowserApprovals lists it).
+      required: [sessionId, sequence, type, payload, createdAt]
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: browser.approval_requested
+        payload:
+          $ref: "#/components/schemas/BrowserApprovalEventPayload"
+        createdAt:
+          type: string
+          format: date-time
+    BrowserApprovalDecidedEvent:
+      type: object
+      additionalProperties: false
+      description: A browser approval was decided, or expired (decision timeout); it is no longer pending.
+      required: [sessionId, sequence, type, payload, createdAt]
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: browser.approval_decided
+        payload:
+          $ref: "#/components/schemas/BrowserApprovalEventPayload"
+        createdAt:
+          type: string
+          format: date-time
     ClientEvent:
       oneOf:
         - $ref: "#/components/schemas/UserMessageEvent"
@@ -16012,6 +16086,8 @@ components:
         - $ref: "#/components/schemas/AsideReplyEditedEvent"
         - $ref: "#/components/schemas/AsideReplyDeletedEvent"
         - $ref: "#/components/schemas/AsideDeletedEvent"
+        - $ref: "#/components/schemas/BrowserApprovalRequestedEvent"
+        - $ref: "#/components/schemas/BrowserApprovalDecidedEvent"
     ClientEventPage:
       type: object
       additionalProperties: false
