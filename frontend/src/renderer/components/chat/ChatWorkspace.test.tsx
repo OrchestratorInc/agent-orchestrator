@@ -2208,9 +2208,9 @@ describe("ChatWorkspace timeline", () => {
 					},
 				],
 			};
-			const { artifactFiles: _listed, ...withoutArtifacts } = chatSession;
+			// chatSession has no artifactFiles, as the daemon sends a session with none.
 			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} session={withoutArtifacts} sessionRole="worker" /></QueryClientProvider>);
+			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} session={chatSession} sessionRole="worker" /></QueryClientProvider>);
 
 			const row = screen.getByTestId("reported-artifact-row");
 			expect(row).toHaveTextContent("report.html");
