@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,18 +16,6 @@ import (
 )
 
 const configContentPrefix = "OPENCODE_CONFIG_CONTENT="
-
-// cliConfigEnv carries OpenCode 2's terminal (TUI) settings, merged over the
-// user's global cli.json. The reviewer turns off release highlights, keeping
-// the user's other keys: after an OpenCode update, the first TUI to start
-// opens a "What's new" dialog that hides the reviewer agent marker and
-// swallows the typed task, so the review would never start.
-const cliConfigEnv = "OPENCODE_CLI_CONFIG_CONTENT"
-
-// noProviderSelected is the TUI footer's model label before any provider has
-// loaded. The footer can already name the reviewer agent then, but Enter opens
-// the connect dialog instead of sending, so the task would be lost.
-const noProviderSelected = "No provider selected"
 
 // Reviewer is the OpenCode 2 code-review adapter.
 type Reviewer struct {
@@ -45,10 +32,10 @@ var _ ports.ReviewerCanceller = (*Reviewer)(nil)
 var _ ports.ReviewerRestorer = (*Reviewer)(nil)
 var _ ports.ReviewerPromptReadinessProvider = (*Reviewer)(nil)
 
-// reviewerAgentMarker is how the OpenCode 2 TUI renders AO's reviewer agent
-// (ao-review-<worker>) once the inline config has loaded. Before that, the TUI
-// shows its built-in default agent and model.
-const reviewerAgentMarker = "Ao-Review-"
+// reviewerAgentMarker is how the OpenCode 2 TUI footer names AO's reviewer
+// agent (ao-review-<worker>) once the inline config has loaded. Before that,
+// the footer names OpenCode's built-in default agent.
+var reviewerAgentMarker = workeragent.AgentLabel("ao-review-")
 
 // reviewerReadinessTimeout bounds the wait for the reviewer agent. A busy
 // machine can take tens of seconds to start OpenCode 2; the launcher caps the
@@ -86,6 +73,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		SystemPrompt:     inv.SystemPrompt,
 		SystemPromptFile: inv.SystemPromptFile,
 		Permissions:      ports.PermissionModeAcceptEdits,
+		Env:              inv.ProjectEnv,
 	})
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
@@ -94,7 +82,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
-	env, err := reviewerEnv(content)
+	env, err := reviewerEnv(content, inv.ProjectEnv)
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
@@ -115,7 +103,7 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 	return ports.PromptReadinessHints{
 		InitialDelay:     500 * time.Millisecond,
 		Patterns:         []string{reviewerAgentMarker},
-		BlockingPatterns: []string{noProviderSelected},
+		BlockingPatterns: []string{workeragent.NoProviderSelected},
 		PollInterval:     250 * time.Millisecond,
 		Timeout:          reviewerReadinessTimeout,
 		Lines:            200,
@@ -148,39 +136,27 @@ func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInv
 	if err != nil {
 		return ports.ReviewCommandSpec{}, false, err
 	}
-	cmd.Env, err = reviewerEnv(content)
+	cmd.Env, err = reviewerEnv(content, inv.ProjectEnv)
 	if err != nil {
 		return ports.ReviewCommandSpec{}, false, err
 	}
 	return cmd, true, nil
 }
 
-func reviewerEnv(configContent string) (map[string]string, error) {
-	cliContent, err := reviewerCLIConfig(os.Getenv(cliConfigEnv))
+// reviewerEnv selects the reviewer agent and turns OpenCode's release
+// highlights off, as the worker does when AO types its task: after an OpenCode
+// update the first TUI opens a "What's new" dialog that hides the agent marker
+// and swallows the typed task. A restored reviewer also gets the setting,
+// because its task is typed too.
+func reviewerEnv(configContent string, projectEnv map[string]string) (map[string]string, error) {
+	cliContent, err := workeragent.CLIConfigContent(projectEnv)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]string{
 		"OPENCODE_CONFIG_CONTENT": configContent,
-		cliConfigEnv:              cliContent,
+		workeragent.CLIConfigEnv:  cliContent,
 	}, nil
-}
-
-// reviewerCLIConfig turns release highlights off over the user's own
-// OPENCODE_CLI_CONFIG_CONTENT, keeping their other TUI settings.
-func reviewerCLIConfig(existing string) (string, error) {
-	config := map[string]json.RawMessage{}
-	if strings.TrimSpace(existing) != "" {
-		if err := json.Unmarshal([]byte(existing), &config); err != nil || config == nil {
-			return "", fmt.Errorf("opencode-v2 reviewer: %s must be a JSON object", cliConfigEnv)
-		}
-	}
-	config["highlights"] = json.RawMessage("false")
-	data, err := json.Marshal(config)
-	if err != nil {
-		return "", fmt.Errorf("opencode-v2 reviewer: encode %s: %w", cliConfigEnv, err)
-	}
-	return string(data), nil
 }
 
 // ReviewCancel stops the active OpenCode turn while preserving its pane.
