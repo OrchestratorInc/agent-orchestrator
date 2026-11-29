@@ -426,6 +426,30 @@ describe("ArtifactFileView", () => {
 		expect(screen.queryByTestId("artifact-comments-bar")).not.toHaveTextContent("comment on this file");
 	});
 
+	it("leaves a published file's feedback as it was: sent straight to the agent, with no local comments", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
+		postMock.mockResolvedValue({ data: { status: "ok" } });
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+
+		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" published rawUrl={RAW_URL} sessionId="sess-1" />);
+
+		const paragraph = await screen.findByText("Cache the session list.");
+		const range = document.createRange();
+		range.selectNodeContents(paragraph);
+		window.getSelection()?.removeAllRanges();
+		window.getSelection()?.addRange(range);
+		fireEvent.pointerUp(paragraph);
+
+		const textbox = await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" });
+		expect(screen.queryByRole("button", { name: "Add comment" })).not.toBeInTheDocument();
+		await userEvent.type(textbox, "Use a TTL");
+		await userEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+		expect(postMock.mock.calls[0][1].body.message as string).toContain("Use a TTL");
+		expect(screen.queryByTestId("artifact-comments-bar")).not.toBeInTheDocument();
+	});
+
 	it("keeps added comments on the file and sends them all as one message from its bar", async () => {
 		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.\n\nShip on Friday.", { status: 200 }));
 		postMock.mockResolvedValue({ data: { status: "ok" } });

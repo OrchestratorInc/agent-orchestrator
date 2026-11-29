@@ -81,8 +81,8 @@ vi.mock("./ArtifactSnapshotThumbnail", async () => {
 	return { ArtifactSnapshotThumbnail: ArtifactThumbnail };
 });
 vi.mock("./ArtifactFileView", () => ({
-	ArtifactFileView: ({ active = true, cloud, feedbackRequestKey, initialEditing, onEditingChange, path, rawUrl, readOnly, save, sendMessage }: { active?: boolean; cloud?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
-		<div data-active={active ? "true" : "false"} data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-artifact-scroll="" data-testid="artifact-view">
+	ArtifactFileView: ({ active = true, cloud, feedbackRequestKey, initialEditing, onEditingChange, path, published, rawUrl, readOnly, save, sendMessage }: { active?: boolean; cloud?: boolean; published?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
+		<div data-active={active ? "true" : "false"} data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-published={published ? "true" : "false"} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-artifact-scroll="" data-testid="artifact-view">
 			{`viewer:${path}`}
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
@@ -1280,6 +1280,9 @@ describe("SessionArtifactsView comments", () => {
 		expect(after(comments, screen.getByRole("button", { name: "Maximize" }))).toBe(true);
 		expect(within(comments).getByTestId("artifact-comments-count")).toHaveTextContent("2");
 		expect(client.list).toHaveBeenCalledWith("notes-md", expect.anything());
+		// A published file keeps the published comment flow: no local comments on it.
+		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-published", "true");
+		expect(screen.queryByRole("button", { name: "Comment on part of this file" })).not.toBeInTheDocument();
 	});
 
 	it.each([
@@ -1292,6 +1295,8 @@ describe("SessionArtifactsView comments", () => {
 		await screen.findByRole("button", { name: path.split("/").pop()! });
 		expect(screen.queryByRole("button", { name: /^Comments/ })).not.toBeInTheDocument();
 		expect(client.list).not.toHaveBeenCalled();
+		// Without the published flow, the file takes local comments.
+		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-published", "false");
 	});
 
 	it("shows Comments for the owner's published cloud file", async () => {

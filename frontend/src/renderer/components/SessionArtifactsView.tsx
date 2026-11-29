@@ -481,6 +481,7 @@ function ArtifactViewerBody({
 	previewVersion,
 	readOnly,
 	noFeedback = false,
+	published = false,
 	save,
 	sendMessage,
 	sessionId,
@@ -512,6 +513,8 @@ function ArtifactViewerBody({
 	readOnly: boolean;
 	/** Offers no feedback to the worker, as for an archived session's files. */
 	noFeedback?: boolean;
+	/** The file has a published link: its comments are the published ones, so the local comments are off. */
+	published?: boolean;
 	/** Sends feedback to a cloud session's worker. */
 	sendMessage?: (message: string) => Promise<void>;
 	sessionId: string;
@@ -559,6 +562,7 @@ function ArtifactViewerBody({
 						rawUrl={artifact.rawUrl}
 						readOnly={readOnly}
 						noFeedback={noFeedback}
+						published={published}
 						save={save}
 						sendMessage={sendMessage}
 						sessionId={sessionId}
@@ -585,6 +589,7 @@ function ArtifactViewerBody({
 							name={artifact.name}
 							onFeedbackRequestConsumed={onFeedbackRequestConsumed}
 							path={artifact.path}
+							published={published}
 							sendMessage={sendMessage}
 							sessionId={sessionId}
 						>
@@ -632,6 +637,7 @@ function ArtifactPageFeedback({
 	name,
 	onFeedbackRequestConsumed,
 	path,
+	published = false,
 	sendMessage,
 	sessionId,
 }: {
@@ -643,6 +649,8 @@ function ArtifactPageFeedback({
 	name: string;
 	onFeedbackRequestConsumed?: (key: number) => void;
 	path: string;
+	/** The page has a published link: its comments are the published ones, and feedback here goes straight to the agent. */
+	published?: boolean;
 	/** Sends feedback to the worker; without it feedback goes through the daemon. */
 	sendMessage?: (message: string) => Promise<void>;
 	sessionId: string;
@@ -650,8 +658,8 @@ function ArtifactPageFeedback({
 	const { t } = useTranslation();
 	const boxes = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
 	// A page's comments, on its elements or the whole file, wait with the file's others until sent.
-	const queue = useArtifactCommentQueue({ hostId, name, path, sendMessage, sessionId });
-	const annotation = useQueuedArtifactAnnotation(boxes, queue);
+	const queue = useArtifactCommentQueue({ focused: !published, hostId, name, path, sendMessage, sessionId });
+	const annotation = useQueuedArtifactAnnotation(boxes, queue, !published);
 	const pageRef = useRef<HTMLDivElement>(null);
 	// Comment mode ends with the page.
 	const queueKey = queue.key;
@@ -674,8 +682,8 @@ function ArtifactPageFeedback({
 		<div className="relative flex h-full min-h-0 flex-col">
 			{target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
-			<LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} />
-			<LocalArtifactCommentsBar name={name} queue={queue} />
+			{published ? null : <LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} />}
+			{published ? null : <LocalArtifactCommentsBar name={name} queue={queue} />}
 		</div>
 	);
 }
@@ -697,6 +705,7 @@ function CloudHtmlArtifactView({
 	onAccessRefused,
 	onFeedbackRequestConsumed,
 	onNavigate,
+	published = false,
 	sendMessage,
 	sessionId,
 	url,
@@ -709,6 +718,8 @@ function CloudHtmlArtifactView({
 	onFeedbackRequestConsumed?: (key: number) => void;
 	/** Called with the path of another file the page opened. */
 	onNavigate: (path: string) => void;
+	/** The page has a published link, so its comments are the published ones. */
+	published?: boolean;
 	sendMessage: (message: string) => Promise<void>;
 	sessionId: string;
 	url: string;
@@ -723,6 +734,7 @@ function CloudHtmlArtifactView({
 			name={artifact.name}
 			onFeedbackRequestConsumed={onFeedbackRequestConsumed}
 			path={artifact.path}
+			published={published}
 			sendMessage={sendMessage}
 			sessionId={sessionId}
 		>
@@ -1158,6 +1170,7 @@ export function SessionArtifactsView({
 								onAccessRefused={accessRefused}
 								onFeedbackRequestConsumed={onRequestConsumed}
 								onNavigate={followFrame}
+								published={commentsSlug !== null}
 								sendMessage={sendCloudFeedback}
 								sessionId={session.id}
 								url={selected.rawUrl!}
@@ -1181,6 +1194,7 @@ export function SessionArtifactsView({
 							previewVersion={previewVersion}
 							readOnly={!owner || archived}
 							noFeedback={archived}
+							published={commentsSlug !== null}
 							save={cloud && owner && !archived ? saveCloudArtifact : undefined}
 							sendMessage={cloud ? sendCloudFeedback : undefined}
 							sessionId={session.id}

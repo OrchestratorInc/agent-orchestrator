@@ -48,6 +48,7 @@ export function ArtifactFileView({
 	rawUrl,
 	readOnly = false,
 	noFeedback = false,
+	published = false,
 	cloud = false,
 	artifactRoot,
 	onAccessRefused,
@@ -71,6 +72,8 @@ export function ArtifactFileView({
 	readOnly?: boolean;
 	/** Offers no feedback to the worker, as for an archived session's files. */
 	noFeedback?: boolean;
+	/** The file has a published link: its comments are the published ones, so feedback here goes straight to the agent, as before local comments. */
+	published?: boolean;
 	/** Told whenever the file enters or leaves edit mode. */
 	onEditingChange?: (editing: boolean) => void;
 	/** Fetches rawUrl through the cloud control-plane bridge. */
@@ -90,11 +93,12 @@ export function ArtifactFileView({
 	menuActions?: ArtifactMenuActions;
 }) {
 	const boxes = useFileAnnotation(sessionId, { hostId, source: artifactName, sendMessage });
-	// Comments wait on the file's list until sent together (or one, with Send now).
-	const queue = useArtifactCommentQueue({ focused: active && !noFeedback, hostId, name: artifactName, path, sendMessage, sessionId });
-	const annotation = useQueuedArtifactAnnotation(boxes, queue, !noFeedback);
+	// An unpublished file's comments wait on its list until sent together (or one, with Send to agent).
+	const local = !noFeedback && !published;
+	const queue = useArtifactCommentQueue({ focused: active && local, hostId, name: artifactName, path, sendMessage, sessionId });
+	const annotation = useQueuedArtifactAnnotation(boxes, queue, local);
 	// Comment mode, from the header's Comments button: a click picks a block of the page.
-	const picking = useArtifactCommentsStore((state) => state.pickingFor === queue.key) && !noFeedback;
+	const picking = useArtifactCommentsStore((state) => state.pickingFor === queue.key) && local;
 	const stopPicking = useCallback(() => useArtifactCommentsStore.getState().setPicking(null), []);
 	// Comment mode ends with the file.
 	const queueKey = queue.key;
@@ -163,16 +167,16 @@ export function ArtifactFileView({
 			{/* Its scroll is remembered for a return to the file; media files scroll in their own viewers (a PDF marks its own). */}
 			<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={fileMediaKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
 				{/* Room under the end of the file, so the comments bar never covers its last lines. */}
-				<div className={cn("h-full origin-top-left", queue.comments.length > 0 && "pb-16")} ref={contentRef}>
-					<LocalMediaCommentsContext.Provider value={noFeedback ? null : queue}>
+				<div className={cn("h-full origin-top-left", local && queue.comments.length > 0 && "pb-16")} ref={contentRef}>
+					<LocalMediaCommentsContext.Provider value={local ? queue : null}>
 					<FileContentPane active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} />
 					</LocalMediaCommentsContext.Provider>
 				</div>
 			</div>
 			<div className="shrink-0" ref={setFooterHost} />
 			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} />}
-			{noFeedback ? null : <LocalArtifactCommentMarks containerRef={scrollRef} name={artifactName} queue={queue} />}
-			{noFeedback ? null : <LocalArtifactCommentsBar containerRef={scrollRef} name={artifactName} queue={queue} />}
+			{local ? <LocalArtifactCommentMarks containerRef={scrollRef} name={artifactName} queue={queue} /> : null}
+			{local ? <LocalArtifactCommentsBar containerRef={scrollRef} name={artifactName} queue={queue} /> : null}
 		</div>
 	);
 }
