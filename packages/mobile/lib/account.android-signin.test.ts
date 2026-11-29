@@ -10,7 +10,11 @@ const secure = vi.hoisted(() => new Map<string, string>());
 const platform = vi.hoisted(() => ({ OS: "android" }));
 const browser = vi.hoisted(() => ({ openAuthSessionAsync: vi.fn(), openBrowserAsync: vi.fn(), dismissBrowser: vi.fn() }));
 
-vi.mock("react-native", () => ({ Platform: platform, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
+const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
+vi.mock("react-native", () => ({ Platform: platform, AppState: { currentState: "active", addEventListener: (_event: string, listener: (state: string) => void) => {
+	appState.listeners.add(listener);
+	return { remove: () => appState.listeners.delete(listener) };
+} } }));
 vi.mock("expo-crypto", () => {
 	let n = 0;
 	return {
@@ -30,7 +34,7 @@ vi.mock("expo-secure-store", () => ({
 vi.mock("./telemetry/uiUsageRegistry", () => ({ reportOpenedBy: vi.fn(), sessionTargetInPath: () => undefined }));
 
 const PERSON = { id: "user_1", email: "person@example.com", name: "Ada Lovelace" };
-const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
 /** WorkOS: every code exchanges for the person; records what was sent. */
 const exchanges: { code: string; code_verifier: string }[] = [];
@@ -192,4 +196,34 @@ it("leaves nothing pending when the iOS auth session is cancelled", async () => 
 	await flush();
 	expect(exchanges).toHaveLength(0);
 	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
+});
+
+// Back in the app without the callback: not failed and not spinning. The
+// screens offer to continue the sign-in (or cancel it); the callback still finishes it.
+it("says the sign-in is waiting for the browser once the person is back without it", async () => {
+	const { account, redirectSystemPath } = await load();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	for (const listener of appState.listeners) listener("active");
+	await new Promise((resolve) => setTimeout(resolve, 1_600));
+	expect(account.getAccountState()).toEqual({ kind: "signing-in", waitingForBrowser: true });
+	expect(signingIn.state).toBe("pending");
+	// Continuing reopens the same sign-in rather than starting another.
+	void account.signInToAccount({ resume: true });
+	await flush();
+	expect(opened().map((url) => url.searchParams.get("state"))).toEqual([opened()[0]!.searchParams.get("state"), opened()[0]!.searchParams.get("state")]);
+	redirectSystemPath({ path: callback(opened()[0]!.searchParams.get("state")!), initial: false });
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: PERSON });
+});
+
+it("reopens as waiting for the browser after a restart with a sign-in still open", async () => {
+	{
+		const { account } = await load();
+		void account.signInToAccount();
+		await flush();
+	}
+	vi.resetModules();
+	const { account } = await load();
+	await expect(account.loadAccountState()).resolves.toEqual({ kind: "signing-in", waitingForBrowser: true });
 });

@@ -2,6 +2,7 @@ import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useSyncExternalStore } from "react";
+import { AppState, Platform } from "react-native";
 import { isTimeoutError, request, TimeoutError } from "./request";
 import { AoError } from "../../shared/telemetry/ao-error";
 
@@ -16,6 +17,10 @@ const AUTH_URL = "https://api.workos.com/user_management/authorize";
 const TOKEN_URL = "https://api.workos.com/user_management/authenticate";
 const STORE_KEY = "ao.account.session";
 const PREVIOUS_KEY = "ao.account.previous";
+// Sign-ins started on this phone and not finished yet (see "Sign-in attempts").
+const ATTEMPTS_KEY = "ao.account.signInAttempts";
+const ATTEMPT_TTL_MS = 15 * 60_000;
+const MAX_ATTEMPTS = 3;
 const SESSION_EXPIRED = "Session expired. Sign in again.";
 
 /** `name` and `avatarUrl` are the person's own, from the sign-in provider, when it has them. */
@@ -41,7 +46,10 @@ type TokenResponse = {
 export type AccountState =
 	| { kind: "loading" }
 	| { kind: "signed-out" }
-	| { kind: "signing-in"; account?: Account }
+	// waitingForBrowser: the person came back to the app while the sign-in was
+	// still open in the browser (Android); it finishes when the browser returns.
+	| { kind: "signing-in"; account?: Account; waitingForBrowser?: true }
+	| { kind: "sign-in-failed"; account?: Account; message: string }
 	| { kind: "signed-in"; account: Account }
 	| { kind: "refreshing"; account: Account }
 	| { kind: "expired"; account: Account };
@@ -210,8 +218,12 @@ export function subscribeAccountState(listener: () => void): () => void {
 export function loadAccountState(): Promise<AccountState> {
 	const load = (async () => {
 		const generation = accountGeneration;
-		const next = stateFrom(await readStored());
-		if (generation === accountGeneration && state.kind !== "signing-in") setState(next);
+		const stored = await readStored();
+		// A sign-in still open in the browser when the app was closed or
+		// reclaimed: its callback can still arrive, so it is still signing in.
+		const waiting = (!stored || stored.expired) && (await readAttempts()).length > 0;
+		const next: AccountState = waiting ? { kind: "signing-in", ...(stored ? { account: person(stored) } : {}), waitingForBrowser: true } : stateFrom(stored);
+		if (generation === accountGeneration && state.kind !== "signing-in" && state.kind !== "sign-in-failed") setState(next);
 		return state;
 	})();
 	stateLoad = load;
@@ -252,49 +264,191 @@ export function clearPreviousAccount(id: string): Promise<void> {
 	});
 }
 
-export async function signInToAccount(): Promise<Account | null> {
-	const generation = ++accountGeneration;
-	refreshing = null;
-	const before = state;
-	const shown = before.kind === "signed-in" || before.kind === "refreshing" || before.kind === "expired" ? before.account : before.kind === "signing-in" ? before.account : undefined;
-	setState({ kind: "signing-in", ...(shown ? { account: shown } : {}) });
-	// A sign-in that did not finish leaves the account as it was.
-	const restore = () => { if (generation === accountGeneration && state.kind === "signing-in") setState(before.kind === "signing-in" || before.kind === "loading" ? stateFrom(null) : before); };
+// ---- Sign-in attempts ----------------------------------------------------------
+//
+// A sign-in is finished by its callback, ao-app://callback?code&state, which
+// reaches the app however the browser hands it back: straight to iOS's auth
+// session, or as a deep link on Android, where the Custom Tab is outside the
+// app and the person may leave for their mail app and come back any way they
+// like, or Android may reclaim the app meanwhile. So each attempt's state and
+// PKCE verifier are kept in SecureStore until its callback arrives, and any
+// recent attempt's callback finishes the sign-in: one whose tab was left open
+// from an earlier try included. Whichever arrives first wins; every attempt
+// is consumed with it, so the same callback twice does nothing.
+
+type Attempt = { state: string; verifier: string; url: string; createdAt: number };
+
+async function readAttempts(now = Date.now()): Promise<Attempt[]> {
 	try {
-		const verifier = randomHex();
-		const sessionState = randomHex();
-		const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, { encoding: Crypto.CryptoEncoding.BASE64 });
-		const challenge = digest.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-		const url = new URL(AUTH_URL);
-		for (const [key, value] of Object.entries({
-			response_type: "code", client_id: CLIENT_ID, redirect_uri: REDIRECT_URI,
-			provider: "authkit", prompt: "login", max_age: "0", state: sessionState,
-			code_challenge_method: "S256", code_challenge: challenge,
-		})) url.searchParams.set(key, value);
-		const result = await WebBrowser.openAuthSessionAsync(url.toString(), APP_CALLBACK);
-		if (result.type !== "success") {
-			restore();
-			emit({ type: "sign-in", result: "cancelled" });
-			return null;
+		const raw = await SecureStore.getItemAsync(ATTEMPTS_KEY);
+		const attempts = raw ? JSON.parse(raw) as Attempt[] : [];
+		return Array.isArray(attempts) ? attempts.filter((item) => item?.state && item.verifier && now - item.createdAt < ATTEMPT_TTL_MS) : [];
+	} catch {
+		return [];
+	}
+}
+
+function clearAttempts(): Promise<void> {
+	return SecureStore.deleteItemAsync(ATTEMPTS_KEY);
+}
+
+/** The sign-in under way in this runtime: everyone who asked to sign in hears how it ends. */
+let waiter: { promise: Promise<Account | null>; resolve(account: Account | null): void; reject(error: unknown): void } | null = null;
+let stopWaitingForBrowser: (() => void) | null = null;
+
+function currentWaiter() {
+	if (!waiter) {
+		let resolve!: (account: Account | null) => void;
+		let reject!: (error: unknown) => void;
+		const promise = new Promise<Account | null>((ok, fail) => { resolve = ok; reject = fail; });
+		waiter = { promise, resolve, reject };
+	}
+	return waiter;
+}
+
+function settleSignIn(outcome: { account: Account | null } | { error: unknown }): void {
+	stopWaitingForBrowser?.();
+	stopWaitingForBrowser = null;
+	const pending = waiter;
+	waiter = null;
+	if (!pending) return;
+	if ("error" in outcome) pending.reject(outcome.error);
+	else pending.resolve(outcome.account);
+}
+
+function shownPerson(from: AccountState): Account | undefined {
+	return "account" in from ? from.account : undefined;
+}
+
+/** What the account is when a sign-in ends without signing in: what storage says. */
+async function restoreAfterSignIn(): Promise<void> {
+	setState(stateFrom(await readStored().catch(() => null)));
+}
+
+// Android: back in the app with the sign-in still open in the browser. Not an
+// end: the callback may still come (the person went to read an email code).
+// Said once the app has been in front a moment, so the callback that brought
+// it there wins.
+function watchForReturn(): () => void {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const sub = AppState.addEventListener("change", (next) => {
+		if (next !== "active") return;
+		clearTimeout(timer);
+		timer = setTimeout(() => {
+			if (state.kind === "signing-in" && !state.waitingForBrowser) setState({ ...state, waitingForBrowser: true });
+		}, 1_500);
+	});
+	return () => { clearTimeout(timer); sub.remove(); };
+}
+
+async function startAttempt(): Promise<Attempt> {
+	const verifier = randomHex();
+	const attemptState = randomHex();
+	const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, { encoding: Crypto.CryptoEncoding.BASE64 });
+	const challenge = digest.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+	const url = new URL(AUTH_URL);
+	for (const [key, value] of Object.entries({
+		response_type: "code", client_id: CLIENT_ID, redirect_uri: REDIRECT_URI,
+		provider: "authkit", prompt: "login", max_age: "0", state: attemptState,
+		code_challenge_method: "S256", code_challenge: challenge,
+	})) url.searchParams.set(key, value);
+	const attempt = { state: attemptState, verifier, url: url.toString(), createdAt: Date.now() };
+	// Kept before the browser opens: the callback may come to a runtime that
+	// has never seen this one.
+	await mutateCredentials(async () => {
+		const kept = [...(await readAttempts()), attempt].slice(-MAX_ATTEMPTS);
+		await SecureStore.setItemAsync(ATTEMPTS_KEY, JSON.stringify(kept));
+	});
+	return attempt;
+}
+
+/**
+ * Sign in to the Orchestrator account. Resolves with the account once the
+ * sign-in finishes (in this runtime), with null when it is cancelled, and
+ * rejects when it fails; the account state says the same to every screen.
+ * `resume` reopens the sign-in still open in the browser instead of starting
+ * another (Android).
+ */
+export async function signInToAccount({ resume = false }: { resume?: boolean } = {}): Promise<Account | null> {
+	const ending = currentWaiter();
+	refreshing = null;
+	accountGeneration++;
+	const before = state;
+	setState({ kind: "signing-in", ...(shownPerson(before) ? { account: shownPerson(before)! } : {}) });
+	try {
+		const latest = resume ? (await readAttempts()).at(-1) : undefined;
+		const attempt = latest ?? await startAttempt();
+		if (Platform.OS === "android") {
+			stopWaitingForBrowser?.();
+			stopWaitingForBrowser = watchForReturn();
+			await WebBrowser.openBrowserAsync(attempt.url);
+		} else {
+			// iOS's auth session hands the callback straight back.
+			const result = await WebBrowser.openAuthSessionAsync(attempt.url, APP_CALLBACK);
+			if (result.type === "success") await completeSignInFromCallback(result.url);
+			else if (waiter === ending) await cancelSignIn();
 		}
-		const callback = new URL(result.url);
-		if (callback.protocol !== "ao-app:" || callback.hostname !== "callback" || callback.searchParams.get("state") !== sessionState) {
-			throw new AoError("ACCOUNT_SIGN_IN_UNVERIFIED", "Orchestrator sign-in response could not be verified.");
-		}
-		if (callback.searchParams.has("error")) throw new AoError("ACCOUNT_SIGN_IN_INCOMPLETE", "Orchestrator sign-in was not completed.");
+	} catch (error) {
+		await failSignIn(error);
+	}
+	return ending.promise;
+}
+
+/** Stop the sign-in under way; a callback for it that arrives later changes nothing. */
+export async function cancelSignIn(): Promise<void> {
+	await mutateCredentials(clearAttempts);
+	await restoreAfterSignIn();
+	emit({ type: "sign-in", result: "cancelled" });
+	settleSignIn({ account: null });
+}
+
+async function failSignIn(error: unknown): Promise<void> {
+	await mutateCredentials(clearAttempts).catch(() => {});
+	const shown = shownPerson(state);
+	const message = error instanceof Error ? error.message : "Orchestrator sign-in failed. Try again.";
+	setState({ kind: "sign-in-failed", ...(shown ? { account: shown } : {}), message });
+	emit({ type: "sign-in", result: isTimeoutError(error) ? "timed-out" : "failed" });
+	settleSignIn({ error });
+}
+
+/**
+ * Finish a sign-in from its callback, wherever the callback came from (the
+ * auth session, a deep link into the running app, or one that cold-started
+ * it). A callback no attempt of this phone's knows does nothing, unless a
+ * sign-in is under way: then that sign-in cannot finish, and it says so.
+ */
+export async function completeSignInFromCallback(url: string): Promise<Account | null> {
+	let callback: URL;
+	try { callback = new URL(url); } catch { return null; }
+	if (callback.protocol !== "ao-app:" || callback.hostname !== "callback") return null;
+	const match = await mutateCredentials(async () => {
+		const found = (await readAttempts()).find((attempt) => attempt.state === callback.searchParams.get("state"));
+		// Consumed together: one sign-in per callback, and no second one from a duplicate.
+		if (found) await clearAttempts();
+		return found;
+	});
+	if (!match) {
+		if (state.kind === "signing-in" || waiter) await failSignIn(new Error("This sign-in couldn't be verified. Try again."));
+		return null;
+	}
+	if (state.kind !== "signing-in") setState({ kind: "signing-in", ...(shownPerson(state) ? { account: shownPerson(state)! } : {}) });
+	try {
+		if (callback.searchParams.has("error")) throw new Error("Orchestrator sign-in was not completed. Try again.");
 		const code = callback.searchParams.get("code");
-		if (!code) throw new AoError("ACCOUNT_SIGN_IN_NO_CODE", "Orchestrator sign-in did not return a code.");
-		const session = await authenticate({ grant_type: "authorization_code", code, code_verifier: verifier });
+		if (!code) throw new Error("Orchestrator sign-in did not return a code. Try again.");
+		const generation = ++accountGeneration;
+		refreshing = null;
+		const session = await authenticate({ grant_type: "authorization_code", code, code_verifier: match.verifier });
 		const account = await mutateCredentials(async () => generation === accountGeneration ? saveAccount(session, generation) : null);
 		if (!account) return null;
 		setState({ kind: "signed-in", account });
 		emit({ type: "sign-in", result: "succeeded" });
 		notifyAccountChange(account);
+		settleSignIn({ account });
 		return account;
 	} catch (error) {
-		restore();
-		emit({ type: "sign-in", result: isTimeoutError(error) ? "timed-out" : "failed" });
-		throw error;
+		await failSignIn(error);
+		return null;
 	}
 }
 
@@ -304,8 +458,9 @@ export async function signOutOfAccount(): Promise<void> {
 	accessToken = null;
 	accessTokenExpiresAt = 0;
 	const wasSignedIn = state.kind !== "signed-out" && state.kind !== "loading";
-	await mutateCredentials(() => SecureStore.deleteItemAsync(STORE_KEY));
+	await mutateCredentials(async () => { await SecureStore.deleteItemAsync(STORE_KEY); await clearAttempts(); });
 	setState({ kind: "signed-out" });
+	settleSignIn({ account: null });
 	if (wasSignedIn) emit({ type: "signed-out", reason: "user" });
 	notifyAccountChange(null);
 }

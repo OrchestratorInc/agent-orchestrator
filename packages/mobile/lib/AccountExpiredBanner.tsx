@@ -1,5 +1,5 @@
 import { Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { useAccountState } from "./account";
+import { cancelSignIn, useAccountState } from "./account";
 import { AppSymbol } from "./AppSymbol";
 import { useCloud } from "./cloud/CloudProvider";
 import { cloudErrorMessage } from "./cloud/errors";
@@ -12,11 +12,14 @@ import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { font, iconSize, radius, space, touchTarget, type } from "./tokens";
 
 const EXPIRED_SYMBOL: PlatformSymbol = { ios: "person.crop.circle.badge.exclamationmark", android: "account_circle" };
+const BROWSER_SYMBOL: PlatformSymbol = { ios: "safari", android: "open_in_new" };
+const FAILED_SYMBOL: PlatformSymbol = { ios: "exclamationmark.circle", android: "error" };
 
 /**
  * WorkOS ended this phone's session. Its machines are still here, so nothing
  * else on the board would say so: Cloud workers just stop showing. One quiet
- * line under the title says it, with the way back at its end.
+ * line under the title says it, with the way back at its end, and follows
+ * that sign-in through: still open in the browser, or not finished.
  *
  * Drawn the way each platform draws an inset notice: on iOS a grouped surface
  * with continuous corners and a tinted text action that dims while pressed;
@@ -25,9 +28,24 @@ const EXPIRED_SYMBOL: PlatformSymbol = { ios: "person.crop.circle.badge.exclamat
 export function AccountExpiredBanner() {
 	const state = useAccountState();
 	const { signIn } = useCloud();
-	const signingInAgain = state.kind === "signing-in" && !!state.account;
-	if (state.kind !== "expired" && !signingInAgain) return null;
-	const start = () => { void signIn().catch((error: unknown) => Alert.alert("Couldn't sign in", cloudErrorMessage(error))); };
+	const start = (resume?: boolean) => { void signIn(resume ? { resume } : undefined).catch((error: unknown) => Alert.alert("Couldn't sign in", cloudErrorMessage(error))); };
+	// Only for a person whose session ended; a first sign-in has its own screens.
+	if (!("account" in state) || !state.account) return null;
+	if (state.kind === "signing-in" && state.waitingForBrowser) {
+		return (
+			<AccountNotice
+				icon={BROWSER_SYMBOL}
+				label="Finish signing in in the browser"
+				secondary={{ label: "Cancel", onPress: () => { void cancelSignIn(); } }}
+				action={{ label: "Continue", onPress: () => start(true) }}
+			/>
+		);
+	}
+	if (state.kind === "sign-in-failed") {
+		return <AccountNotice icon={FAILED_SYMBOL} tone="bad" label="Sign-in didn't finish" hint={state.message} action={{ label: "Try again", onPress: () => start() }} />;
+	}
+	if (state.kind !== "expired" && state.kind !== "signing-in") return null;
+	const signingInAgain = state.kind === "signing-in";
 	return (
 		<AccountNotice
 			icon={EXPIRED_SYMBOL}
@@ -40,9 +58,11 @@ export function AccountExpiredBanner() {
 
 type NoticeAction = { label: string; onPress(): void };
 
-export function AccountNotice({ icon, label, tone = "default", action, secondary, busy = false }: {
+export function AccountNotice({ icon, label, hint, tone = "default", action, secondary, busy = false }: {
 	icon: PlatformSymbol;
 	label: string;
+	/** Why, read by screen readers; the line itself stays one line. */
+	hint?: string;
 	tone?: "default" | "bad";
 	action?: NoticeAction;
 	secondary?: NoticeAction;
@@ -52,7 +72,7 @@ export function AccountNotice({ icon, label, tone = "default", action, secondary
 	const styles = useThemedStyles(makeStyles);
 	const glyph = tone === "bad" ? t.red : t.textSecondary;
 	return (
-		<View style={styles.notice} accessibilityRole="alert">
+		<View style={styles.notice} accessibilityRole="alert" accessibilityHint={hint}>
 			<AppSymbol name={icon} size={iconSize.md} color={glyph} />
 			<Text style={styles.label} numberOfLines={1}>{label}</Text>
 			{busy ? <Spinner size={iconSize.md} color={t.textSecondary} accessibilityLabel="Signing in" /> : null}
