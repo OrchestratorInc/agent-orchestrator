@@ -658,7 +658,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 			return LaunchResult{}, err
 		}
 	} else if cmd.InitialMessage != "" {
-		if err := l.deliverInitialMessage(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID), cmd.InitialMessage); err != nil {
+		if err := l.deliverInitialMessage(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID), strings.TrimSpace(spec.PRURL), cmd.InitialMessage); err != nil {
 			return LaunchResult{}, err
 		}
 	}
@@ -685,7 +685,7 @@ func (l *agentLauncher) gateDeferredTask(ctx context.Context, reviewer ports.Rev
 	if len(hints.Patterns) == 0 || hints.Timeout <= 0 {
 		return nil
 	}
-	pendingCtx, delivery := l.pending.start(context.WithoutCancel(ctx), handle.ID, "")
+	pendingCtx, delivery := l.pending.start(context.WithoutCancel(ctx), handle.ID, "", "")
 	go l.deliverWhenReady(pendingCtx, delivery, handle, hints, hints.InitialDelay, hints.Timeout, workerID, launchID)
 	return nil
 }
@@ -695,7 +695,7 @@ func (l *agentLauncher) gateDeferredTask(ctx context.Context, reviewer ports.Rev
 // expires, the task is sent anyway. When the caller's deadline would end the
 // wait first, the launch returns and the wait continues in the background:
 // a task typed into a TUI that has not finished starting is silently lost.
-func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle, workerID domain.SessionID, launchID, message string) error {
+func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle, workerID domain.SessionID, launchID, prURL, message string) error {
 	hints := ports.PromptReadinessHints{InitialDelay: defaultReviewerInitialDelay}
 	if provider, ok := reviewer.(ports.ReviewerPromptReadinessProvider); ok {
 		provided, err := provider.ReviewPromptReadinessHints(ctx)
@@ -721,7 +721,7 @@ func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer port
 			return fmt.Errorf("reviewer prompt readiness: %w", err)
 		}
 		if !ready && capped {
-			pendingCtx, delivery := l.pending.start(context.WithoutCancel(ctx), handle.ID, message)
+			pendingCtx, delivery := l.pending.start(context.WithoutCancel(ctx), handle.ID, prURL, message)
 			go l.deliverWhenReady(pendingCtx, delivery, handle, hints, 0, hints.Timeout-time.Since(started), workerID, launchID)
 			return nil
 		}
@@ -781,9 +781,17 @@ type pendingDeliveries struct {
 type pendingDelivery struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	// message is the task to type once the reviewer is ready; Notify may
-	// replace it, and a deferred launch's gate starts empty. Guarded by
+	// tasks are typed in order once the reviewer is ready. Notify queues
+	// behind them, and a deferred launch's gate starts empty. Guarded by
 	// pendingDeliveries.mu.
+	tasks []pendingTask
+}
+
+// pendingTask is one review task waiting for its reviewer. key names the PR
+// it reviews: a newer task for the same PR supersedes the queued one, while a
+// task for another PR waits behind it.
+type pendingTask struct {
+	key     string
 	message string
 }
 
@@ -796,9 +804,12 @@ func reviewerHandleName(handleID string) string {
 	return handleID
 }
 
-func (p *pendingDeliveries) start(parent context.Context, handleID, message string) (context.Context, *pendingDelivery) {
+func (p *pendingDeliveries) start(parent context.Context, handleID, key, message string) (context.Context, *pendingDelivery) {
 	ctx, cancel := context.WithCancel(parent)
-	delivery := &pendingDelivery{ctx: ctx, cancel: cancel, message: message}
+	delivery := &pendingDelivery{ctx: ctx, cancel: cancel}
+	if message != "" {
+		delivery.tasks = []pendingTask{{key: key, message: message}}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.deliveries == nil {
@@ -835,26 +846,40 @@ func (p *pendingDeliveries) dropReviewer(name string) {
 	}
 }
 
-// replace swaps the task a pending delivery will type, so a superseding task
-// also waits for readiness. It reports false when nothing is pending, so the
-// caller sends directly to a reviewer that already finished starting.
-func (p *pendingDeliveries) replace(handleID, message string) bool {
+// enqueue adds a task to a pending delivery, so it also waits for readiness.
+// A task for a PR already queued replaces that entry in place (a newer head
+// supersedes the older run); any other task waits behind the queued ones, so
+// every run's task is typed in order. It reports false when nothing is
+// pending, so the caller sends directly to a reviewer that already finished
+// starting.
+func (p *pendingDeliveries) enqueue(handleID, key, message string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delivery := p.deliveries[handleID]
 	if delivery == nil || delivery.ctx.Err() != nil {
 		return false
 	}
-	delivery.message = message
+	if message == "" {
+		return true
+	}
+	if key != "" {
+		for i := range delivery.tasks {
+			if delivery.tasks[i].key == key {
+				delivery.tasks[i].message = message
+				return true
+			}
+		}
+	}
+	delivery.tasks = append(delivery.tasks, pendingTask{key: key, message: message})
 	return true
 }
 
-// deliver sends the current task only while delivery is still the handle's
-// current one, and retires it before unlocking so a later replace sends
-// directly. An empty gate retires without sending. The send stays under the
-// lock so drop and replace cannot interleave with it; runtimes bound their
-// writes, so a stalled terminal host fails the send instead of holding the
-// lock.
+// deliver types the queued tasks in order only while delivery is still the
+// handle's current one, and retires it before unlocking so a later enqueue
+// sends directly. An empty gate retires without sending. The sends stay under
+// the lock so drop and enqueue cannot interleave with them; runtimes bound
+// their writes, so a stalled terminal host fails the send instead of holding
+// the lock. A failed send stops the rest.
 func (p *pendingDeliveries) deliver(handleID string, delivery *pendingDelivery, send func(string) error) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -862,10 +887,15 @@ func (p *pendingDeliveries) deliver(handleID string, delivery *pendingDelivery, 
 		return false, nil
 	}
 	delete(p.deliveries, handleID)
-	if delivery.message == "" {
+	if len(delivery.tasks) == 0 {
 		return false, nil
 	}
-	return true, send(delivery.message)
+	for _, task := range delivery.tasks {
+		if err := send(task.message); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
 }
 
 // abandon retires delivery without sending while it is still the handle's
@@ -877,7 +907,7 @@ func (p *pendingDeliveries) abandon(handleID string, delivery *pendingDelivery) 
 		return false
 	}
 	delete(p.deliveries, handleID)
-	return delivery.message != ""
+	return len(delivery.tasks) > 0
 }
 
 func (p *pendingDeliveries) finish(handleID string, delivery *pendingDelivery) {
@@ -1128,8 +1158,9 @@ func (l *agentLauncher) Notify(ctx context.Context, handleID string, spec Launch
 		return l.chat.SendReviewChat(ctx, reviewID, msg, spec.BatchID)
 	}
 	// A reviewer still starting would run the task before its configuration
-	// loads; the pending delivery types the newest task once it is ready.
-	if l.pending.replace(handleID, msg) {
+	// loads; the pending delivery types it, behind any earlier run's task,
+	// once the reviewer is ready.
+	if l.pending.enqueue(handleID, strings.TrimSpace(spec.PRURL), msg) {
 		return nil
 	}
 	if err := l.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, msg); err != nil {

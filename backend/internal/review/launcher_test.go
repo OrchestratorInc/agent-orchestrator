@@ -1413,6 +1413,51 @@ func TestLauncherNotifyWaitsForReviewerStillStarting(t *testing.T) {
 	}
 }
 
+// A task for another PR arriving while the first is still pending queues
+// behind it: each run has its own task file, so typing only the newest task
+// would leave the first run running with no task.
+func TestLauncherNotifyQueuesOtherPRBehindPendingTask(t *testing.T) {
+	reviewer := &fakeReviewerWithLaunchSpec{
+		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}, InitialMessage: "task ref"},
+		hints: ports.PromptReadinessHints{
+			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
+		},
+	}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	l := newTestLauncher(t, reviewer, rt)
+	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
+	defer cancel()
+	launch, err := l.Spawn(ctx, launchSpec())
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	stacked := launchSpec()
+	stacked.RunID = "run-2"
+	stacked.PRURL = "https://github.com/o/r/pull/2"
+	if err := l.Notify(context.Background(), launch.HandleID, stacked); err != nil {
+		t.Fatalf("Notify PR 2: %v", err)
+	}
+	newerHead := launchSpec()
+	newerHead.RunID = "run-3"
+	newerHead.PRURL = "https://github.com/o/r/pull/2"
+	if err := l.Notify(context.Background(), launch.HandleID, newerHead); err != nil {
+		t.Fatalf("Notify PR 2 newer head: %v", err)
+	}
+	if sent := rt.messages(); len(sent) != 0 {
+		t.Fatalf("sent %q before the reviewer was ready", sent)
+	}
+	rt.setReady()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(rt.messages()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	sent := rt.messages()
+	if len(sent) != 2 || sent[0] != "task ref" || !strings.Contains(sent[1], "run-3") {
+		t.Fatalf("sent = %q, want PR 1's task, then PR 2's newest task", sent)
+	}
+}
+
 func TestLauncherDeferredReplacementTaskWaitsForReadiness(t *testing.T) {
 	reviewer := &fakeReviewerWithLaunchSpec{
 		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}},
@@ -1465,7 +1510,7 @@ func TestLauncherDeferredReplacementReadyBeforeTaskSendsDirectly(t *testing.T) {
 	// The gate retires once the reviewer is ready and holds no task.
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if !l.(*agentLauncher).pending.replace(launch.HandleID, "") {
+		if !l.(*agentLauncher).pending.enqueue(launch.HandleID, "", "") {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
