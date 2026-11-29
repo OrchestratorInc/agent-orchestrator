@@ -128,6 +128,10 @@ export function ArtifactSelectionAsk({
 			// The page's own links and controls don't act in comment mode.
 			event.preventDefault();
 			event.stopPropagation();
+			// The click that ends a drag-select inside a block: the comment is on the selected
+			// text (the selection's own handler opens it), not on the whole block.
+			const selection = window.getSelection();
+			if (selection && !selection.isCollapsed && selection.rangeCount > 0 && container.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
 			const quote = (block.textContent ?? "").replace(/\s+/g, " ").trim() || (block.getAttribute("alt") ?? "").trim();
 			if (!quote) return;
 			const blockRange = document.createRange();

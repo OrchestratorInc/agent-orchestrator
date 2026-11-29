@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
@@ -61,5 +61,18 @@ describe("LocalArtifactMediaComments", () => {
 
 		await userEvent.keyboard("{Escape}");
 		expect(useArtifactCommentsStore.getState().pickingFor).toBeNull();
+	});
+
+	it("keeps a comment whose Send to agent failed on the file's list, to send again", async () => {
+		send.mockRejectedValueOnce(new Error("Host is offline"));
+		render(<TooltipProvider><View /></TooltipProvider>);
+		fireEvent.load(screen.getByRole("img"));
+		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
+		click();
+		await userEvent.type(await screen.findByRole("textbox"), "Crop this");
+		await userEvent.click(screen.getByRole("button", { name: "Send to agent" }));
+		await waitFor(() => expect(send).toHaveBeenCalled());
+		await waitFor(() => expect(useArtifactCommentsStore.getState().pending[KEY]?.comments.map((comment) => comment.feedback)).toEqual(["Crop this"]));
+		expect(useArtifactCommentsStore.getState().sending[KEY] ?? []).toEqual([]);
 	});
 });

@@ -435,6 +435,14 @@ describe("ArtifactFileView", () => {
 			await userEvent.click(screen.getByRole("button", { name: "Send to agent" }));
 			await waitFor(() => expect(postMock).toHaveBeenCalled());
 			await waitFor(() => expect(useArtifactCommentsStore.getState().pending[artifactCommentsKey("sess-fail", "notes.txt")]?.comments.map((comment) => comment.feedback)).toEqual(["Tighten it"]));
+			// The bar's Try again has the comment to send again.
+			const retry = within(await screen.findByTestId("artifact-comments-bar")).getByRole("button", { name: "Try again" });
+			expect(retry).toBeEnabled();
+			postMock.mockResolvedValue({ data: { status: "ok" } });
+			await userEvent.click(retry);
+			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+			expect(postMock.mock.calls[1][1].body.message as string).toContain("Tighten it");
+			await waitFor(() => expect(useArtifactCommentsStore.getState().pending[artifactCommentsKey("sess-fail", "notes.txt")]).toBeUndefined());
 		} finally {
 			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
 		}
@@ -563,6 +571,30 @@ describe("ArtifactFileView", () => {
 		expect(message).not.toContain("Note from the user");
 		await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("Sent 2 comments to the agent"));
 		expect(within(screen.getByTestId("artifact-comments-bar")).getByRole("button", { name: "View in chat" })).toBeInTheDocument();
+	});
+
+	it("in comment mode, comments on a phrase selected inside a paragraph, not the whole paragraph", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list for an hour.", { status: 200 }));
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+		renderWithQuery(<ArtifactFileView artifactName="phrase.md" path="phrase.md" rawUrl={RAW_URL} sessionId="sess-phrase" />);
+		commentMode("sess-phrase", "phrase.md");
+
+		const paragraph = await screen.findByText("Cache the session list for an hour.");
+		const text = paragraph.firstChild!;
+		const range = document.createRange();
+		range.setStart(text, 6);
+		range.setEnd(text, 22);
+		window.getSelection()?.removeAllRanges();
+		window.getSelection()?.addRange(range);
+		// A drag ends with a pointer up and then a click on the paragraph it was in.
+		fireEvent.pointerUp(paragraph);
+		fireEvent.click(paragraph);
+
+		const textbox = await screen.findByRole("textbox", { name: "Feedback for phrase.md · selected text" });
+		await userEvent.type(textbox, "Only the list");
+		await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+		const pending = useArtifactCommentsStore.getState().pending[artifactCommentsKey("sess-phrase", "phrase.md")]!.comments;
+		expect(pending.map((comment) => comment.place)).toEqual([{ kind: "selection", quote: "the session list" }]);
 	});
 
 	it("picks a block of a markdown artifact in comment mode and opens the added comment from its pin", async () => {
