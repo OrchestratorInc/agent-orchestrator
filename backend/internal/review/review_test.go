@@ -2143,6 +2143,58 @@ func TestTriggerConfigOverrideRestartsAliveReviewerPane(t *testing.T) {
 	}
 }
 
+// A live pane or resumed native session keeps the model it started with, so a
+// reviewer model that changed since the last launch (here the worker's own
+// reviewer config, with no trigger override) relaunches without resuming.
+func TestTriggerChangedReviewerModelStartsFreshReviewer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		lastModel string
+		wantFresh bool
+	}{
+		{name: "changed", lastModel: "model-a", wantFresh: true},
+		{name: "unchanged", lastModel: "model-b", wantFresh: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{
+				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
+				runs: []domain.ReviewRun{{
+					ID: "run-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0",
+					Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: tc.lastModel,
+					Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved,
+				}},
+			}
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerClaudeCode
+			worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+			launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+			if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+				t.Fatalf("Trigger: %v", err)
+			}
+			if !tc.wantFresh {
+				if launcher.spawned || !launcher.notified {
+					t.Fatalf("unchanged model should notify the live pane: %+v", launcher)
+				}
+				return
+			}
+			if !launcher.spawned || launcher.notified {
+				t.Fatalf("changed model should relaunch, not notify the live pane: %+v", launcher)
+			}
+			if got := launcher.gotSpec.AgentSessionID; got != "" {
+				t.Fatalf("changed model resumed native session %q", got)
+			}
+			if got := launcher.gotSpec.AgentConfig.Model; got != "model-b" {
+				t.Fatalf("spawn model = %q, want model-b", got)
+			}
+			if store.review.AgentSessionID != "" {
+				t.Fatalf("stale native session id kept: %q", store.review.AgentSessionID)
+			}
+		})
+	}
+}
+
 func TestTriggerConfigOverrideRollbackUpsertFailureKeepsReplacementHandleTracked(t *testing.T) {
 	store := &fakeStore{
 		review:        &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1"},

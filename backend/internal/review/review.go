@@ -699,12 +699,17 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	queueRuns = append(queueRuns, created...)
 	queue := reviewQueue(queueRuns)
 	launchRun := queueRuns[0]
+	// A live pane or a resumed native session keeps the model it started with
+	// (OpenCode 2 stores it on the session), so a pass that wants another model
+	// needs a fresh reviewer even when no override was passed, for example after
+	// the project's reviewer model changed.
+	freshReviewer := hasConfigOverride || reviewerModelChanged(runs, harness, config.Model)
 	launchAgentSessionID := reviewRow.AgentSessionID
-	if hasConfigOverride || selectedMode == domain.ReviewerInterfaceChat {
+	if freshReviewer || selectedMode == domain.ReviewerInterfaceChat {
 		launchAgentSessionID = ""
 	}
 	persistedAgentSessionID := launchAgentSessionID
-	if !hasConfigOverride && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
+	if !freshReviewer && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
 		alive, err := e.launcher.Alive(ctx, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
 		if err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
@@ -801,7 +806,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 		}
 	}
-	if hasConfigOverride && persistedAgentSessionID == "" && reviewRow.ID != "" {
+	if freshReviewer && persistedAgentSessionID == "" && reviewRow.ID != "" {
 		if _, err := e.store.UpdateReviewAgentSessionID(ctx, reviewRow.ID, ""); err != nil {
 			if previousReview.IsArchived || modeChanging {
 				return TriggerResult{}, rollbackReplacement(err)
@@ -1053,6 +1058,22 @@ func (e *Engine) SwitchReviewer(
 		return SessionReviews{}, err
 	}
 	return e.listLocked(ctx, workerID, selected)
+}
+
+// reviewerModelChanged reports whether model differs from the one the harness's
+// reviewer last launched with. Runs that never launched carry no evidence.
+func reviewerModelChanged(runs []domain.ReviewRun, harness domain.ReviewerHarness, model string) bool {
+	var last *domain.ReviewRun
+	for i := range runs {
+		run := &runs[i]
+		if run.Harness != harness || strings.TrimSpace(run.LaunchID) == "" {
+			continue
+		}
+		if last == nil || run.CreatedAt.After(last.CreatedAt) {
+			last = run
+		}
+	}
+	return last != nil && strings.TrimSpace(last.ReviewerModel) != strings.TrimSpace(model)
 }
 
 func reviewerPaneReusable(reviewRow domain.Review, hadRunningReviewer bool) bool {
