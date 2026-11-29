@@ -215,6 +215,20 @@ describe("content operations", () => {
 			expect(disarm(token)).toEqual({ mismatch: false });
 		});
 
+		it("lets a release reach an element inside a shadow root within the approved target", () => {
+			const save = document.getElementById("save")!;
+			const icon = document.createElement("x-icon");
+			save.append(icon);
+			const root = icon.attachShadow({ mode: "open" });
+			root.innerHTML = `<span>icon</span>`;
+			const glyph = root.querySelector("span")!;
+			const token = arm(refFor("Save"));
+			stack(document, [icon, save, document.body]);
+			stack(root, [glyph]);
+			expect(release(glyph)).toBe(false);
+			expect(disarm(token)).toEqual({ mismatch: false });
+		});
+
 		it("keeps holding back once a press has missed, even if the target is back under the pointer", () => {
 			const save = document.getElementById("save")!;
 			const cover = document.createElement("div");

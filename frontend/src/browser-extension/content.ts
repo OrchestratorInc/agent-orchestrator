@@ -132,6 +132,16 @@ function hitAt(document: Document, x: number, y: number): Element | null {
 	}
 	return hit;
 }
+// Whether an element is the target or inside it, counting an element inside a
+// shadow root as inside its host (contains() stops at shadow boundaries).
+function within(target: Element, element: Element | null): boolean {
+	for (let node = element; node; ) {
+		if (target.contains(node)) return true;
+		const root = node.getRootNode();
+		node = "host" in root ? (root as ShadowRoot).host : null;
+	}
+	return false;
+}
 // Longer than the executor's own window for a guarded gesture.
 const RELEASE_GUARD_TTL_MS = 10_000;
 const RELEASE_EVENTS = ["pointerup", "mouseup", "drop"];
@@ -157,8 +167,7 @@ function armReleaseGuard(document: Document, target: Element | null, presses: bo
 		if (checked.includes(event.type)) {
 			if (!guard.mismatch && target) {
 				const { clientX, clientY } = event as MouseEvent;
-				const hit = hitAt(document, clientX, clientY);
-				if (hit && target.contains(hit)) return;
+				if (within(target, hitAt(document, clientX, clientY))) return;
 			}
 			guard.mismatch = true;
 		} else if (!guard.mismatch) {
