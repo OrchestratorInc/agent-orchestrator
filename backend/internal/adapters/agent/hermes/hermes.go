@@ -102,10 +102,30 @@ func (*Plugin) Manifest() adapters.Manifest {
 	return adapters.Manifest{ID: "hermes", Name: "Hermes Agent", Description: "Official Nous Research Hermes Agent interactive terminal; native approvals and exact session restore.", Version: "0.0.1", Capabilities: []adapters.Capability{adapters.CapabilityAgent}}
 }
 
-// ResolveBinary implements the scoped native adapter contract.
-func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
+// ResolveBinary implements the scoped native adapter contract. It returns a
+// launcher on a release line newer than the qualified ones when no qualified
+// launcher exists: Chat runs it, and sessionCommand refuses it a terminal.
+func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
+	launcher, err := p.resolveRelease(ctx)
+	return launcher.path, err
+}
+
+// resolvedLauncher is a resolved Hermes launcher and how far AO has checked
+// its release. note says why a releaseNewer launcher is not qualified.
+type resolvedLauncher struct {
+	path    string
+	support releaseSupport
+	note    string
+}
+
+// resolveRelease resolves the launcher and reports how far AO has checked its
+// release. A qualified launcher wins over a newer-line one wherever each sits
+// in the search order, so installing a newer Hermes beside a qualified one
+// never moves existing terminal sessions onto it.
+func (*Plugin) resolveRelease(ctx context.Context) (resolvedLauncher, error) {
 	timedOut := false
 	var unconfirmed []string
+	var newer []resolvedLauncher
 	validate := func(ctx context.Context, path string) bool {
 		if identityConfirmed(ctx, path) {
 			return true
@@ -113,10 +133,15 @@ func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
 		// Retry once: a probe can fail transiently on a loaded machine.
 		var reason string
 		for range 2 {
-			ok, why, timeout := probeNativeVersion(ctx, path)
-			if ok {
+			support, why, timeout := probeNativeVersion(ctx, path)
+			if support == releaseQualified {
 				rememberIdentity(path)
 				return true
+			}
+			if support == releaseNewer {
+				forgetIdentity(path)
+				newer = append(newer, resolvedLauncher{path: path, support: releaseNewer, note: why})
+				return false
 			}
 			if timeout {
 				timedOut = true
@@ -135,10 +160,10 @@ func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	// The official installers publish launchers under a custom HERMES_HOME.
 	for _, candidate := range customHomeCandidates() {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return resolvedLauncher{}, err
 		}
 		if st, err := os.Stat(candidate); err == nil && !st.IsDir() && validate(ctx, candidate) {
-			return candidate, nil
+			return resolvedLauncher{path: candidate, support: releaseQualified}, nil
 		}
 	}
 	// Probe only the official installers' locations. A PATH-first --version probe
@@ -152,17 +177,24 @@ func (*Plugin) ResolveBinary(ctx context.Context) (string, error) {
 		{Base: binaryutil.WinLocalAppData, Parts: []string{"hermes", "bin", "hermes.cmd"}},
 		{Base: binaryutil.WinLocalAppData, Parts: []string{"hermes", "hermes-agent", "venv", "Scripts", "hermes.exe"}},
 	}, ValidateIdentity: validate})
+	if err == nil {
+		return resolvedLauncher{path: path, support: releaseQualified}, nil
+	}
 	// A slow probe is not proof of absence: report the timeout so readiness
-	// retries instead of recording Hermes as not installed.
-	if err != nil && timedOut {
-		return "", fmt.Errorf("hermes: native identity check timed out: %w", context.DeadlineExceeded)
+	// retries instead of recording Hermes as not installed, and so a qualified
+	// launcher that was merely slow is not passed over for a newer-line one.
+	if timedOut {
+		return resolvedLauncher{}, fmt.Errorf("hermes: native identity check timed out: %w", context.DeadlineExceeded)
+	}
+	if errors.Is(err, ports.ErrAgentBinaryNotFound) && len(newer) > 0 {
+		return newer[0], nil
 	}
 	// An executable at an official install location that will not confirm its
 	// version is present but unverified, not absent.
 	if errors.Is(err, ports.ErrAgentBinaryNotFound) && len(unconfirmed) > 0 {
-		return "", fmt.Errorf("hermes: %s: %w", strings.Join(unconfirmed, "; "), ports.ErrAgentBinaryIdentityUnknown)
+		return resolvedLauncher{}, fmt.Errorf("hermes: %s: %w", strings.Join(unconfirmed, "; "), ports.ErrAgentBinaryIdentityUnknown)
 	}
-	return path, err
+	return resolvedLauncher{}, err
 }
 
 // customHomeCandidates are the launchers the official installers publish when
@@ -470,9 +502,10 @@ func rememberIdentity(path string) {
 
 func forgetIdentity(path string) { confirmedIdentities.Delete(path) }
 
-// probeNativeVersion runs `hermes --version` and checks its banner. It reports
-// why a probe that ran was rejected, and whether it hit its own deadline.
-func probeNativeVersion(ctx context.Context, path string) (ok bool, reason string, timedOut bool) {
+// probeNativeVersion runs `hermes --version` and classifies its banner. It
+// reports why a probe that ran was not qualified, and whether it hit its own
+// deadline.
+func probeNativeVersion(ctx context.Context, path string) (support releaseSupport, reason string, timedOut bool) {
 	// A fresh install's first launch compiles Hermes's Python bytecode, which
 	// can take far longer than a warm run; the probe must outlast it.
 	probeCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -482,32 +515,40 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 	cmd.WaitDelay = 100 * time.Millisecond
 	b, err := cmd.CombinedOutput()
 	if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-		return false, "", true
+		return releaseUnsupported, "", true
 	}
 	firstLine, _, _ := strings.Cut(string(b), "\n")
 	firstLine = strings.TrimSuffix(firstLine, "\r")
-	if err == nil && supportedNativeVersion(firstLine) {
-		// Hermes's release banner carries no dirty marker, so a source
-		// checkout with edited tracked files (locales, chrome) still prints
-		// it. Refuse when git reports such edits.
-		if root := launcherSourceRoot(path); root != "" && !sourceUnmodified(ctx, root) {
-			return false, fmt.Sprintf("source checkout %s is modified or its state could not be verified with git; Orchestrator qualifies only unmodified releases", root), false
+	support = releaseUnsupported
+	if err == nil {
+		support = nativeReleaseSupport(firstLine)
+		if support != releaseUnsupported {
+			// Hermes's release banner carries no dirty marker, so a source
+			// checkout with edited tracked files (locales, chrome) still prints
+			// it. Refuse when git reports such edits.
+			if root := launcherSourceRoot(path); root != "" && !sourceUnmodified(ctx, root) {
+				return releaseUnsupported, fmt.Sprintf("source checkout %s is modified or its state could not be verified with git; Orchestrator qualifies only unmodified releases", root), false
+			}
 		}
-		return true, "", false
-	}
-	if err == nil && qualifiedSourceCheckout(ctx, path, firstLine) {
-		return true, "", false
-	}
-	if err == nil && qualifiedHomebrewKeg(path, firstLine) {
-		return true, "", false
+		if support == releaseUnsupported {
+			support = sourceCheckoutSupport(ctx, path, firstLine)
+		}
+		if support == releaseUnsupported {
+			support = homebrewKegSupport(path, firstLine)
+		}
 	}
 	if len(firstLine) > 120 {
 		firstLine = firstLine[:120]
 	}
-	if err != nil {
-		return false, fmt.Sprintf("version probe failed (%v): %q", err, firstLine), false
+	switch {
+	case support == releaseQualified:
+		return support, "", false
+	case support == releaseNewer:
+		return support, fmt.Sprintf("version banner %q is newer than the Hermes release lines Orchestrator's terminal view has been checked against (%s)", firstLine, qualifiedLinesText()), false
+	case err != nil:
+		return support, fmt.Sprintf("version probe failed (%v): %q", err, firstLine), false
 	}
-	return false, fmt.Sprintf("version banner %q is not a Hermes release line Orchestrator has qualified", firstLine), false
+	return support, fmt.Sprintf("version banner %q is not a Hermes release line Orchestrator has qualified", firstLine), false
 }
 
 // qualifiedReleaseLines are the major.minor release lines whose composer,
@@ -516,31 +557,97 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 // and v0.23.2 live through AO's pty-host).
 // The modern layout, the default on 0.22 and 0.23, echoes submitted messages
 // with its prompt glyph, which committedMessageEchoes accepts alongside ●.
-// A newer line stays installed but unverified until its markers are
-// revalidated. Only major.minor is
-// compared: Hermes derives its banner from git tags, so the same build can
-// report v0.21.6 or v0.21.5+N.g<sha> depending on a checkout under HERMES_HOME.
+// A newer minor line on the same major is installed and runs in Chat, whose
+// ACP protocol AO does not read from the screen; its terminal stays refused
+// until its markers are revalidated and the line is added here. Only
+// major.minor is compared: Hermes derives its banner from git tags, so the
+// same build can report v0.21.6 or v0.21.5+N.g<sha> depending on a checkout
+// under HERMES_HOME. Keep the list in ascending order.
 var qualifiedReleaseLines = [][2]int{{0, 21}, {0, 22}, {0, 23}}
 
-// qualifiedSourceCheckout accepts the banner Hermes prints when its own git
-// lookup finds no release tag (`vgit.<sha>`, e.g. after a shallow or cold
-// checkout) if the launcher's source checkout is exactly a qualified release.
-func qualifiedSourceCheckout(ctx context.Context, launcher, line string) bool {
-	tag := SourceReleaseTag(ctx, launcher, line)
-	return tag != "" && supportedNativeVersion("Hermes Agent "+tag)
+// releaseSupport is how far AO has checked a Hermes release.
+type releaseSupport int
+
+const (
+	// releaseUnsupported is not a Hermes release AO runs: an older or
+	// unrecognized line, a new major, or a banner that names no release.
+	releaseUnsupported releaseSupport = iota
+	// releaseQualified is on a line in qualifiedReleaseLines: Chat and the
+	// terminal both run it.
+	releaseQualified
+	// releaseNewer is a later minor line on the newest qualified major. Hermes
+	// ships one every few weeks; Chat runs it, the terminal does not.
+	releaseNewer
+)
+
+// nativeReleaseSupport classifies a Hermes --version first line.
+func nativeReleaseSupport(line string) releaseSupport {
+	m := nativeVersionLine.FindStringSubmatch(line)
+	if m == nil {
+		return releaseUnsupported
+	}
+	major, errMajor := strconv.Atoi(m[1])
+	minor, errMinor := strconv.Atoi(m[2])
+	if errMajor != nil || errMinor != nil {
+		return releaseUnsupported
+	}
+	for _, release := range qualifiedReleaseLines {
+		if release == [2]int{major, minor} {
+			return releaseQualified
+		}
+	}
+	newest := qualifiedReleaseLines[len(qualifiedReleaseLines)-1]
+	if major == newest[0] && minor > newest[1] {
+		return releaseNewer
+	}
+	return releaseUnsupported
 }
 
-// qualifiedHomebrewKeg accepts the `vunknown` banner a Homebrew bottle prints
-// when the launcher resolves into a hermes-agent keg on a qualified line. The
-// banner names no release, so Homebrew's own record must: the keg directory
-// and its INSTALL_RECEIPT.json have to agree on it. installedVersionText in
+// qualifiedLinesText names the qualified lines for messages, e.g. "v0.21, v0.22, v0.23".
+func qualifiedLinesText() string {
+	lines := make([]string, 0, len(qualifiedReleaseLines))
+	for _, release := range qualifiedReleaseLines {
+		lines = append(lines, fmt.Sprintf("v%d.%d", release[0], release[1]))
+	}
+	return strings.Join(lines, ", ")
+}
+
+// sourceCheckoutSupport classifies the banner Hermes prints when its own git
+// lookup finds no release tag (`vgit.<sha>`, e.g. after a shallow or cold
+// checkout) by the release the launcher's source checkout is exactly at.
+func sourceCheckoutSupport(ctx context.Context, launcher, line string) releaseSupport {
+	tag := SourceReleaseTag(ctx, launcher, line)
+	if tag == "" {
+		return releaseUnsupported
+	}
+	return nativeReleaseSupport("Hermes Agent " + tag)
+}
+
+// qualifiedSourceCheckout accepts a `vgit.<sha>` banner whose source checkout
+// is exactly a qualified release.
+func qualifiedSourceCheckout(ctx context.Context, launcher, line string) bool {
+	return sourceCheckoutSupport(ctx, launcher, line) == releaseQualified
+}
+
+// homebrewKegSupport classifies the `vunknown` banner a Homebrew bottle prints
+// by the hermes-agent keg its launcher resolves into. The banner names no
+// release, so Homebrew's own record must: the keg directory and its
+// INSTALL_RECEIPT.json have to agree on it. installedVersionText in
 // systeminstall already takes a Homebrew install's version from the same keg.
-func qualifiedHomebrewKeg(launcher, banner string) bool {
+func homebrewKegSupport(launcher, banner string) releaseSupport {
 	if !nativeUnknownVersionLine.MatchString(banner) {
-		return false
+		return releaseUnsupported
 	}
 	version := homebrewKegVersion(launcher)
-	return version != "" && supportedNativeVersion("Hermes Agent v"+version)
+	if version == "" {
+		return releaseUnsupported
+	}
+	return nativeReleaseSupport("Hermes Agent v" + version)
+}
+
+// qualifiedHomebrewKeg accepts a `vunknown` banner from a keg on a qualified line.
+func qualifiedHomebrewKeg(launcher, banner string) bool {
+	return homebrewKegSupport(launcher, banner) == releaseQualified
 }
 
 // homebrewKegVersion returns the release of the hermes-agent keg a launcher
@@ -757,21 +864,7 @@ func runGitOutput(ctx context.Context, root string, args ...string) (string, boo
 // supportedNativeVersion accepts a Hermes --version first line from a
 // qualified release line.
 func supportedNativeVersion(line string) bool {
-	m := nativeVersionLine.FindStringSubmatch(line)
-	if m == nil {
-		return false
-	}
-	major, errMajor := strconv.Atoi(m[1])
-	minor, errMinor := strconv.Atoi(m[2])
-	if errMajor != nil || errMinor != nil {
-		return false
-	}
-	for _, release := range qualifiedReleaseLines {
-		if release == [2]int{major, minor} {
-			return true
-		}
-	}
-	return false
+	return nativeReleaseSupport(line) == releaseQualified
 }
 
 // GetConfigSpec implements the scoped native adapter contract.
@@ -836,10 +929,18 @@ func sessionDir(data, id string) string { return filepath.Join(data, "agents", "
 // Hermes prefers the newest "<title> #N" row over an exact title match, and it
 // gives an unrelated conversation that suffix when auto-titling collides.
 func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, conversation string, create bool) ([]string, error) {
-	binary, err := p.ResolveBinary(ctx)
+	launcher, err := p.resolveRelease(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// AO reads the terminal's composer, busy state and message echo from the
+	// screen, and a new line can change them (0.23 changed the echo). Chat
+	// speaks ACP and does not depend on them.
+	if launcher.support != releaseQualified {
+		newest := qualifiedReleaseLines[len(qualifiedReleaseLines)-1]
+		return nil, fmt.Errorf("hermes: %s: %s; use Chat for this session, or install a v%d.%d release to use the terminal", launcher.path, launcher.note, newest[0], newest[1])
+	}
+	binary := launcher.path
 	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath, "--continue", conversation}
 	// Creation overrides ride only fresh launches. Hermes rejects them on
 	// resume — "Resume retains gateway session policy; creation overrides are
