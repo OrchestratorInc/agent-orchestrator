@@ -11,6 +11,7 @@ import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatDiffSelectionMessage } from "../../../shared/diff-selection";
 import { formatFileAnnotationMessage, formatFileAnnotationMessages } from "../../../shared/file-annotations";
+import { formatArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
 import { TooltipProvider } from "../ui/tooltip";
@@ -705,5 +706,44 @@ describe("drawing PR feedback in Developer Mode", () => {
 		expect(details).toHaveAttribute("open");
 		await userEvent.click(await within(event).findByRole("button", { name: "Show less" }));
 		expect(details).not.toHaveAttribute("open");
+	});
+});
+
+describe("artifact comments", () => {
+	afterEach(cleanup);
+	const sent = formatArtifactCommentBatch({
+		path: "docs/rca-template.html",
+		name: "rca-template.html",
+		comments: [
+			{ place: { kind: "selection", quote: "What happened" }, feedback: "Rename to Impact." },
+			{ place: { kind: "line", line: 4 }, feedback: "Add the recovery time." },
+		],
+	});
+
+	it("draws comments sent on one artifact as one line that opens onto them", async () => {
+		draw(sent, { role: "user", origin: undefined });
+		const line = screen.getByTestId("artifact-comments-line");
+		expect(line).toHaveTextContent("2 comments on rca-template.html");
+		expect(screen.queryByText("Rename to Impact.")).toBeNull();
+		await userEvent.click(within(line).getAllByRole("button")[0]!);
+		expect(screen.getByText("Rename to Impact.")).toBeInTheDocument();
+		expect(screen.getByText("“What happened”")).toBeInTheDocument();
+		expect(screen.getByText("Line 4")).toBeInTheDocument();
+	});
+
+	it("names a single video comment's moment on the line, and no place for an image's", () => {
+		draw(formatArtifactCommentBatch({
+			path: "concept.mp4",
+			name: "concept.mp4",
+			comments: [{ place: { kind: "described", where: "at 00:12 in the video, a region near the center (x 40%, y 40%, 20% × 20%)" }, feedback: "Hold longer." }],
+		}), { role: "user", origin: undefined });
+		expect(screen.getByTestId("artifact-comments-line")).toHaveTextContent("1 comment on concept.mp4·00:12·");
+		cleanup();
+		draw(formatArtifactCommentBatch({
+			path: "templates-hero.png",
+			name: "templates-hero.png",
+			comments: [{ place: { kind: "described", where: "a region near the right of the image (x 70%, y 40%, 20% × 20%)" }, feedback: "Crop the empty sidebar." }],
+		}), { role: "user", origin: undefined });
+		expect(screen.getByTestId("artifact-comments-line").textContent).not.toMatch(/region/i);
 	});
 });
