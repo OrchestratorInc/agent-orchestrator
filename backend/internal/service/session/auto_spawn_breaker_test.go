@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -136,28 +137,87 @@ func TestAsyncScheduledStartFailuresCount(t *testing.T) {
 	}
 }
 
-func TestAutoSpawnTransientFailuresNeverPauseAndBreakTheStreak(t *testing.T) {
-	for _, failure := range []error{context.DeadlineExceeded, errors.New("disk stall"), sessionmanager.ErrChatController, sessionmanager.ErrWorkspaceCreate} {
-		t.Run(failure.Error(), func(t *testing.T) {
-			svc, _, fc, attempts := newBreakerService(t)
-			fc.spawnErr = sessionmanager.ErrUnsupportedModel
-			for i := 0; i < 2; i++ {
-				_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
-			}
-			fc.spawnErr = failure
-			for i := 0; i < 5; i++ {
-				if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
-					t.Fatal("transient failure paused automatic starts")
+// Schedules retried RUNTIME_CREATE_FAILED (internal kind) and
+// WORKSPACE_CREATE_FAILED (outside the old config-failure list) every tick all
+// day. Any failure repeated identically three times now pauses.
+func TestAutoSpawnAnyRepeatedFailurePauses(t *testing.T) {
+	for _, tc := range []struct {
+		failure error
+		code    string
+	}{
+		{fmt.Errorf("spawn: %w: agent exited", sessionmanager.ErrRuntimeCreate), "RUNTIME_CREATE_FAILED"},
+		{fmt.Errorf("spawn: %w", sessionmanager.ErrWorkspaceCreate), "WORKSPACE_CREATE_FAILED"},
+		{context.DeadlineExceeded, "SPAWN_TIMEOUT"},
+		{errors.New("disk stall"), "SPAWN_INTERNAL"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			svc, st, fc, attempts := newBreakerService(t)
+			fc.spawnErr = tc.failure
+			for i := 0; i < autoSpawnFailureLimit; i++ {
+				if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != tc.code {
+					t.Fatalf("attempt %d = %v, want %s", i+1, err, tc.code)
 				}
 			}
-			fc.spawnErr = sessionmanager.ErrUnsupportedModel
-			for i := 0; i < 2; i++ {
-				_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+			_, _, _, err := svc.Spawn(t.Context(), intakeStart)
+			if spawnCode(err) != "AUTO_SPAWN_PAUSED" || *attempts != autoSpawnFailureLimit {
+				t.Fatalf("fourth start = %v after %d attempts, want AUTO_SPAWN_PAUSED", err, *attempts)
 			}
-			if *attempts != 9 {
-				t.Fatalf("attempts = %d, want all 9 to run", *attempts)
+			if !strings.Contains(err.Error(), "after 3 failed starts") {
+				t.Fatalf("pause reason = %q, want the failure count", err.Error())
+			}
+			pauses := svc.AutoSpawnPauses(t.Context(), st.projects["mer"])
+			if len(pauses) != 1 || pauses[0].ErrorCode != tc.code || pauses[0].Message == "" {
+				t.Fatalf("pauses = %+v, want one readable %s pause", pauses, tc.code)
+			}
+			// A manual start in the same project still runs.
+			if _, _, _, err := svc.Spawn(t.Context(), manualStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" || *attempts != autoSpawnFailureLimit+1 {
+				t.Fatalf("manual start = %v, want it attempted", err)
 			}
 		})
+	}
+}
+
+func TestAutoSpawnInternalPauseHidesRawCause(t *testing.T) {
+	svc, st, fc, _ := newBreakerService(t)
+	fc.spawnErr = fmt.Errorf("spawn: %w: /Users/someone/secret exited 1", sessionmanager.ErrRuntimeCreate)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+	}
+	pauses := svc.AutoSpawnPauses(t.Context(), st.projects["mer"])
+	if len(pauses) != 1 || pauses[0].Message != "The agent could not be started (RUNTIME_CREATE_FAILED)." {
+		t.Fatalf("pauses = %+v", pauses)
+	}
+}
+
+func TestAutoSpawnDifferentFailureOrSuccessBreaksTheStreak(t *testing.T) {
+	svc, _, fc, attempts := newBreakerService(t)
+	runtime := fmt.Errorf("spawn: %w", sessionmanager.ErrRuntimeCreate)
+	for _, failure := range []error{runtime, runtime, context.DeadlineExceeded, runtime, runtime, nil, runtime, runtime} {
+		fc.spawnErr = failure
+		if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatal("a broken streak paused automatic starts")
+		}
+	}
+	if *attempts != 8 {
+		t.Fatalf("attempts = %d, want all 8 to run", *attempts)
+	}
+	fc.spawnErr = runtime
+	_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("third identical failure after the success = %v, want a pause", err)
+	}
+}
+
+func TestAutoSpawnCancelledStartsNeverCount(t *testing.T) {
+	svc, _, fc, attempts := newBreakerService(t)
+	fc.spawnErr = context.Canceled
+	for i := 0; i < 5; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatal("cancelled starts paused automatic starts")
+		}
+	}
+	if *attempts != 5 {
+		t.Fatalf("attempts = %d, want 5", *attempts)
 	}
 }
 
@@ -213,7 +273,7 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Go(func() {
-			if _, paused := svc.autoSpawns.begin(autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}, autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}), true, now); !paused {
+			if _, pause := svc.autoSpawns.begin(autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}, autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}), true, now); pause == nil {
 				admitted.Add(1)
 			}
 		})
@@ -225,7 +285,7 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 	// A slow probe remains the only probe even beyond another cooldown.
 	key := autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}
 	settings := autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}})
-	if _, paused := svc.autoSpawns.begin(key, settings, true, now.Add(time.Hour)); !paused {
+	if _, pause := svc.autoSpawns.begin(key, settings, true, now.Add(time.Hour)); pause == nil {
 		t.Fatal("an in-flight probe admitted another automatic start")
 	}
 }

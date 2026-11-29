@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,8 +18,9 @@ import (
 
 // autoSpawnFailureLimit is how many automatic starts in a row may fail with
 // the same error code for one launch configuration before automatic starts
-// stop. A bad saved model or a missing login fails identically every time,
-// and tracker intake and schedules used to retry it hundreds of times.
+// stop. A bad saved model, a missing login or an agent that exits at once
+// fails identically every time, and tracker intake and schedules used to
+// retry it every 15 seconds until the next occurrence.
 const autoSpawnFailureLimit = 3
 
 // A paused key admits one automatic probe after this cooldown.
@@ -80,7 +83,8 @@ func autoSpawnAttemptFrom(ctx context.Context) *autoSpawnAttempt {
 	return attempt
 }
 
-func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bool, now time.Time) (*autoSpawnAttempt, bool) {
+// begin admits an attempt, or refuses an automatic one with the pause in force.
+func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bool, now time.Time) (*autoSpawnAttempt, *domain.AutoSpawnPause) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.streaks == nil {
@@ -89,18 +93,19 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 	streak := b.current(key, settings)
 	if streak == nil {
 		if !automatic {
-			return nil, false
+			return nil, nil
 		}
 		streak = &autoSpawnStreak{settings: settings}
 		b.streaks[key] = streak
 	}
 	if automatic && !streak.pausedAt.IsZero() {
 		if streak.probing || now.Before(streak.pausedAt.Add(autoSpawnCooldown)) {
-			return nil, true
+			pause := streak.pause(key)
+			return nil, &pause
 		}
 		streak.probing, streak.pausedAt = true, now
 	}
-	return &autoSpawnAttempt{key: key, state: streak, automatic: automatic}, false
+	return &autoSpawnAttempt{key: key, state: streak, automatic: automatic}, nil
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
@@ -196,12 +201,17 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			launch.Harness = harness
 			tuning := sessionmanager.EffectiveSpawnAgentConfig(launch, project.Config)
 			key := autoSpawnKey{project: cfg.ProjectID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind}
-			var paused bool
-			attempt, paused = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg), s.now())
-			if paused {
+			var pause *domain.AutoSpawnPause
+			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg), s.now())
+			if pause != nil {
+				// This message is the failed automation run's reason, so it says why.
+				reason := strings.TrimSpace(pause.Message)
+				if !strings.HasSuffix(reason, ".") {
+					reason += "."
+				}
 				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
-					"Automatic starts for this launch configuration are paused. A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.",
-					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort})
+					fmt.Sprintf("Automatic starts for this launch configuration are paused after %d failed starts: %s A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.", pause.Failures, reason),
+					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort, "errorCode": pause.ErrorCode})
 			}
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
 		}
@@ -227,32 +237,28 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 		return
 	}
 	mapped := toSpawnAPIError(err)
-	kind, code := telemetrymeta.ErrorKindAndCode(mapped)
+	_, code := telemetrymeta.ErrorKindAndCode(mapped)
+	// A refused start is not a new failure, and a cancelled one (client left,
+	// session killed mid-start, daemon shutdown) is not a launch failure.
 	if code == "AUTO_SPAWN_PAUSED" {
 		return
 	}
-	if kind == "internal" || errors.Is(err, context.Canceled) || !autoSpawnConfigFailure(code) {
+	if code == "SPAWN_CANCELLED" || errors.Is(err, context.Canceled) {
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return
 	}
-	message := code
+	// Every other failure counts, whatever its kind or code: a start that fails
+	// the same way three times in a row is not going to start on the next
+	// tick, and schedules retried RUNTIME_CREATE_FAILED every 15s all day.
+	// A different code or a success breaks the streak, so a short blip that
+	// does not repeat identically three times never pauses.
+	// Internal messages wrap raw causes, so the pause names only the code.
+	message := fmt.Sprintf("The agent could not be started (%s).", code)
 	var apiErr *apierr.Error
 	if errors.As(mapped, &apiErr) && apiErr.Kind != apierr.KindInternal {
 		message = apiErr.Message
 	}
 	if s.autoSpawns.finish(attempt, code, message, s.now()) && s.logger != nil {
 		s.logger.Warn("session: automatic launch configuration paused", "project", attempt.key.project, "harness", attempt.key.harness, "code", code)
-	}
-}
-
-func autoSpawnConfigFailure(code string) bool {
-	switch code {
-	case "UNSUPPORTED_MODEL", "UNSUPPORTED_EFFORT", "UNKNOWN_HARNESS", "AGENT_REQUIRED",
-		"AGENT_BINARY_NOT_FOUND", "RUNTIME_PREREQUISITE_MISSING", "CHAT_PERMISSION_MODE_UNSUPPORTED",
-		"SESSION_MODE_UNSUPPORTED", "CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED", "TARGET_AGENT_UNAUTHORIZED",
-		"CODEX_ACCOUNT_AUTH_UNVERIFIED", "AGENT_ACCOUNT_DEFAULT_UNUSABLE", "CHAT_DRIVER_INCOMPATIBLE":
-		return true
-	default:
-		return false
 	}
 }
