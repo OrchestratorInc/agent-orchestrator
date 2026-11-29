@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	agentregistry "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
@@ -644,18 +646,58 @@ type fixedBinaryAgent struct {
 
 func (a fixedBinaryAgent) ResolveBinary(context.Context) (string, error) { return a.binary, nil }
 
-// TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd exercises the reported path
-// through every real layer: the service's discovery budget, modelcatalog's
-// OpenCode 2 data-home preparation, the legacy-store copy, and `opencode
-// models`. The legacy database stays locked for longer than the CLI discovery
-// timeout, so the catalog only succeeds when the migration is allowed to
-// outlive that timeout.
-func TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake opencode CLI is a POSIX shell script")
+// The migration test launches this test binary as the OpenCode ACP provider.
+func TestMain(m *testing.M) {
+	if wantHome := os.Getenv("AO_TEST_OPENCODE_CATALOG_HOME"); wantHome != "" {
+		if len(os.Args) != 2 || os.Args[1] != "acp" || os.Getenv("XDG_DATA_HOME") != wantHome {
+			fmt.Fprintln(os.Stderr, "expected an ACP probe in the migrated data home")
+			os.Exit(1)
+		}
+		if err := serveCatalogProbe(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
+	os.Exit(m.Run())
+}
+
+func serveCatalogProbe() error {
+	in := json.NewDecoder(os.Stdin)
+	for {
+		var request struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if err := in.Decode(&request); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		var result string
+		switch request.Method {
+		case "initialize":
+			result = `{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"delete":{}}},"authMethods":[]}`
+		case "session/new":
+			result = `{"sessionId":"probe","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"anthropic/claude-opus-5-5","options":[{"value":"anthropic/claude-opus-5-5","name":"Opus"}]}]}`
+		case "session/delete":
+			result = `{}`
+		default:
+			return fmt.Errorf("unexpected ACP method %q", request.Method)
+		}
+		if _, err := fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n", request.ID, result); err != nil {
+			return err
+		}
+	}
+}
+
+// Keep the legacy database locked beyond the CLI timeout so only the extended
+// migration budget lets the service migrate the store and discover the model.
+func TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd(t *testing.T) {
 	parent := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", parent)
+	t.Setenv("AO_TEST_OPENCODE_CATALOG_HOME", filepath.Join(parent, "opencode-v2-home"))
 	legacy := filepath.Join(parent, "opencode")
 	if err := os.MkdirAll(legacy, 0o700); err != nil {
 		t.Fatal(err)
@@ -672,13 +714,16 @@ func TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`INSERT INTO sessions VALUES ('legacy-session')`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(`BEGIN EXCLUSIVE`); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _, _ = db.Exec(`ROLLBACK`) }()
 
-	binary := filepath.Join(t.TempDir(), "opencode")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf 'anthropic/claude-opus-5-5\\n'\n"), 0o755); err != nil {
+	binary, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -690,7 +735,12 @@ func TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd(t *testing.T) {
 		Harness:  domain.HarnessOpenCodeV2,
 		Manifest: adapters.Manifest{ID: "opencode-v2", Name: "OpenCode 2"},
 		Agent:    fixedBinaryAgent{binary: binary},
-	}}, &fakeModelCache{}, modelcatalog.Discoverer{})
+	}}, &fakeModelCache{}, modelcatalog.Discoverer{ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
+		"opencode-v2": func(ctx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+			return opencodev2acp.DiscoverConfigOptions(ctx, request, slog.New(slog.DiscardHandler))
+		},
+	}})
+	svc.modelDiscoveryDir = t.TempDir()
 
 	// Release the legacy database after the CLI timeout but well inside the
 	// migration budget.
@@ -702,6 +752,15 @@ func TestOpenCodeV2CatalogMigratesLegacyStoreEndToEnd(t *testing.T) {
 	}
 	if len(catalog.Models) == 0 || catalog.Models[0].ID != "anthropic/claude-opus-5-5" {
 		t.Fatalf("catalog = %#v, want models from the migrated data store", catalog)
+	}
+	migrated, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(parent, "opencode-v2-home", "opencode", "opencode.db"))+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrated.Close()
+	var id string
+	if err := migrated.QueryRow(`SELECT id FROM sessions`).Scan(&id); err != nil || id != "legacy-session" {
+		t.Fatalf("migrated session = %q, err = %v", id, err)
 	}
 }
 
