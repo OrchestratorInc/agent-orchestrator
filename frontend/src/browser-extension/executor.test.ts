@@ -653,7 +653,9 @@ describe("Executor", () => {
 		let replaced = false;
 		fake.frameResponder = (_frameId, message) => (replaced && message.op === "ping" ? { documentId: "replacement-document" } : undefined);
 		const original = chrome.tabs.sendMessage;
+		const ops: string[] = [];
 		vi.spyOn(chrome.tabs, "sendMessage").mockImplementation(async (tabId, message, options) => {
+			ops.push(String((message as { op?: string }).op));
 			const result = await original(tabId, message, options);
 			if ((message as { op?: string }).op === "geometry") replaced = true;
 			return result;
@@ -662,6 +664,8 @@ describe("Executor", () => {
 
 		await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		expect(fake.debuggerCalls.slice(before).some((call) => call.method.startsWith("Input."))).toBe(false);
+		// Refused before arming a guard, so it has none to disarm.
+		expect(ops.filter((op) => op.endsWith("-release"))).toEqual([]);
 	});
 
 	it("stops an approved drag before the drop once the page commits another document mid-gesture", async () => {
@@ -725,6 +729,30 @@ describe("Executor", () => {
 
 			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 			expect(dropped).toBe(0);
+		});
+
+		it("drops nothing onto the page once an approved drag's guards could have run out", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			const start = Date.now();
+			let elapsed = 0;
+			const clock = vi.spyOn(Date, "now").mockImplementation(() => start + elapsed);
+			// The page holds the drag for longer than the guards' window.
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") elapsed = 9_000;
+			};
+			const before = fake.debuggerCalls.length;
+			try {
+				await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+			} finally {
+				clock.mockRestore();
+			}
+			const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
+			expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
 		});
 
 		it("completes an approved drag onto an unchanged target, even when the dragged element captures the pointer", async () => {
@@ -1038,6 +1066,46 @@ describe("Executor", () => {
 			message.op === "geometry" && frameId === 0 ? { x: 10, y: 15, width: 4, height: 4, inViewport: true } : message.op === "ping" ? { visibility: "visible" } : undefined;
 		await run("click", { ref: "eButton" });
 		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 10, y: 15 });
+	});
+
+	it("guards the documents around a selected frame, and refuses an approved drag that drops in one", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 2, parentFrameId: 1, url: "https://shop.test/inner" },
+		];
+		const guards: { frameId: number; message: Record<string, unknown> }[] = [];
+		fake.frameResponder = (frameId, message) => {
+			if (String(message.op).endsWith("-release")) guards.push({ frameId, message });
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "frameOffset" && frameId === 1 && message.ref === "eInner") return { x: 20, y: 30, src: "https://shop.test/inner", name: "Inner" };
+			if (message.op === "geometry" && frameId === 2) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping") return { visibility: "visible", documentId: `doc-${frameId}` };
+			if (message.op === "arm-release") return { token: `token-${frameId}` };
+			// The page moved the frame: the drop landed in its own document.
+			if (message.op === "disarm-release") return { mismatch: frameId === 0 };
+			return undefined;
+		};
+		await run("frame", { target: "eOuter" });
+		await run("frame", { target: "eInner" });
+
+		await expect(
+			run("drag", { ref: "eSource", targetRef: "eTarget", approvalBinding: { tabId: "t1", document: "doc-2", ref: "eTarget" } }),
+		).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(guards.filter((guard) => guard.message.op === "arm-release").map((guard) => [guard.frameId, guard.message.outside === true])).toEqual([
+			[2, false],
+			[0, true],
+			[1, true],
+		]);
+		// Each guard is disarmed by its own token.
+		expect(guards.filter((guard) => guard.message.op === "disarm-release").map((guard) => [guard.frameId, guard.message.token])).toEqual([
+			[2, "token-2"],
+			[0, "token-0"],
+			[1, "token-1"],
+		]);
 	});
 
 	it("never returns another session's tab when sessions capture the same window at once", async () => {

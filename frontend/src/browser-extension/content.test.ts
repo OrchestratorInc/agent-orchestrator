@@ -177,13 +177,15 @@ describe("content operations", () => {
 			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
 			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
 		});
-		const arm = (ref: string) => {
+		// Arms a guard and returns its owner's token.
+		const arm = (ref: string, extra: Record<string, unknown> = {}) => {
 			const { documentId } = handleContentRequest(document, registry, request("ping")) as { documentId: string };
-			handleContentRequest(document, registry, request("arm-release", { expectDocument: documentId, ref }));
+			return (handleContentRequest(document, registry, request("arm-release", { expectDocument: documentId, ref, ...extra })) as { token: string }).token;
 		};
-		// Returns whether the guard held the release back.
-		const release = (target: Element) => {
-			const event = new MouseEvent("mouseup", { bubbles: true, cancelable: true, composed: true, clientX: 5, clientY: 5 });
+		const disarm = (token: string) => handleContentRequest(document, registry, request("disarm-release", { token }));
+		// Returns whether the guard held the event back.
+		const release = (target: Element, type = "mouseup") => {
+			const event = new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: 5, clientY: 5 });
 			target.dispatchEvent(event);
 			return event.defaultPrevented;
 		};
@@ -192,10 +194,10 @@ describe("content operations", () => {
 			const save = document.getElementById("save")!;
 			const overlay = document.createElement("div");
 			document.body.append(overlay);
-			arm(refFor("Save"));
+			const token = arm(refFor("Save"));
 			stack(document, [overlay, save, document.body]);
 			expect(release(overlay)).toBe(true);
-			expect(handleContentRequest(document, registry, request("disarm-release"))).toEqual({ mismatch: true });
+			expect(disarm(token)).toEqual({ mismatch: true });
 		});
 
 		it("lets a release reach an approved target inside an open shadow root", () => {
@@ -205,12 +207,60 @@ describe("content operations", () => {
 			root.innerHTML = `<button>Inside</button>`;
 			refs = (handleContentRequest(document, registry, request("snapshot", { interactive: true })) as { refs: typeof refs }).refs;
 			const inside = root.querySelector("button")!;
-			arm(refFor("Inside"));
+			const token = arm(refFor("Inside"));
 			// The document's hit test stops at the shadow host.
 			stack(document, [host, document.body]);
 			stack(root, [inside]);
 			expect(release(inside)).toBe(false);
-			expect(handleContentRequest(document, registry, request("disarm-release"))).toEqual({ mismatch: false });
+			expect(disarm(token)).toEqual({ mismatch: false });
+		});
+
+		it("keeps holding back once a press has missed, even if the target is back under the pointer", () => {
+			const save = document.getElementById("save")!;
+			const cover = document.createElement("div");
+			document.body.append(cover);
+			const token = arm(refFor("Save"), { presses: true });
+			stack(document, [cover, save]);
+			expect(release(cover, "pointerdown")).toBe(true);
+			stack(document, [save]);
+			expect(release(save, "pointerup")).toBe(true);
+			expect(release(save, "click")).toBe(true);
+			expect(disarm(token)).toEqual({ mismatch: true });
+		});
+
+		it("treats a guard that outlives its time as missed, and holds back what follows", () => {
+			vi.useFakeTimers();
+			try {
+				const save = document.getElementById("save")!;
+				const token = arm(refFor("Save"));
+				vi.advanceTimersByTime(10_000);
+				stack(document, [save]);
+				expect(disarm(token)).toEqual({ mismatch: true });
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("lets only the gesture that armed a guard disarm it", () => {
+			const save = document.getElementById("save")!;
+			const cover = document.createElement("div");
+			document.body.append(cover);
+			const token = arm(refFor("Save"));
+			// Someone else's disarm leaves the guard in force.
+			expect(disarm("another-gesture")).toEqual({ mismatch: true });
+			stack(document, [cover, save]);
+			expect(release(cover)).toBe(true);
+			expect(disarm(token)).toEqual({ mismatch: true });
+			// Nothing left: a fresh document's answer.
+			expect(disarm(token)).toEqual({ mismatch: false });
+		});
+
+		it("holds back any release in a document that encloses the approved frame", () => {
+			const save = document.getElementById("save")!;
+			const token = (handleContentRequest(document, registry, request("arm-release", { outside: true })) as { token: string }).token;
+			stack(document, [save]);
+			expect(release(save)).toBe(true);
+			expect(disarm(token)).toEqual({ mismatch: true });
 		});
 	});
 });

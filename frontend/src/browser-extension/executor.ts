@@ -28,6 +28,9 @@ const CONTENT_TIMEOUT_MS = 15_000;
 // The element crop in an approval prompt is optional: a tab Chrome is not
 // painting (hidden behind another tab) must not hold the prompt back.
 const APPROVAL_CAPTURE_TIMEOUT_MS = 2_000;
+// How long an approved gesture may keep sending once its page-side guards
+// are armed; they last longer (RELEASE_GUARD_TTL_MS in content.ts).
+const RELEASE_GUARD_WINDOW_MS = 8_000;
 export const POLICY_KEY = "aoSitePolicy";
 
 type FrameLink = { frameId: number; parentFrameId: number; ref: string };
@@ -718,10 +721,14 @@ export class Executor {
 	}
 
 	/**
-	 * The page can replace an approved target in place after any check. Once
-	 * the debugger is the gesture's, a page-side guard is armed on the approved
-	 * element: it holds back a release (and with presses, a press) that lands
-	 * anywhere else, and the gesture then fails.
+	 * The page can replace an approved target in place, and an enclosing page
+	 * can move the selected frame so the point lands outside it, after any
+	 * check. Once the debugger is the gesture's, page-side guards are armed: on
+	 * the approved element in its frame, and in every document enclosing that
+	 * frame. Each holds back a release (and with presses, a press) that misses
+	 * the approved element, and the gesture then fails. The gesture disarms
+	 * its own guards before it gives up the debugger, and sends nothing once
+	 * they could have run out.
 	 */
 	private async guardedRelease<T>(
 		ctx: Context,
@@ -733,20 +740,38 @@ export class Executor {
 		gesture: (binding: InputBinding | undefined) => Promise<T>,
 	): Promise<T> {
 		if (!binding) return gesture(undefined);
-		let result: T;
+		const selected = ctx.extras.frame;
+		const enclosing = selected && selected.logicalTabId === page.logicalId ? selected.chain.map((link) => link.parentFrameId) : [];
+		const armed: { frameId: number; token: unknown }[] = [];
+		let deadline = 0;
 		let mismatch = false;
-		try {
-			result = await gesture({
-				...binding,
-				verify: async () => {
-					await binding.verify();
-					await this.content(page, ctx, { op: "arm-release", expectDocument: (approvalBinding as Record<string, unknown>).document, ref, presses });
-				},
-			});
-		} finally {
-			// A page that is gone was most likely navigated by the release itself.
-			mismatch = ((await this.content(page, ctx, { op: "disarm-release" }).catch(() => ({ mismatch: false }))) as { mismatch?: boolean }).mismatch === true;
-		}
+		const arm = async (frameId: number, request: Record<string, unknown>) => {
+			const { token } = (await this.content(page, ctx, { op: "arm-release", presses, ...request }, frameId)) as { token?: unknown };
+			armed.push({ frameId, token });
+		};
+		const disarm = async () => {
+			for (const { frameId, token } of armed.splice(0)) {
+				// A page that is gone was most likely navigated by the release itself.
+				const result = (await this.content(page, ctx, { op: "disarm-release", token }, frameId).catch(() => ({ mismatch: false }))) as { mismatch?: boolean };
+				if (result.mismatch === true) mismatch = true;
+			}
+		};
+		const result = await gesture({
+			verify: async () => {
+				await binding.verify();
+				// Before arming: the page-side guards last longer than this.
+				deadline = Date.now() + RELEASE_GUARD_WINDOW_MS;
+				try {
+					await arm(this.frameFor(ctx, page), { expectDocument: (approvalBinding as Record<string, unknown>).document, ref });
+					for (const frameId of enclosing) await arm(frameId, { outside: true });
+				} catch (error) {
+					await disarm();
+					throw error;
+				}
+			},
+			intact: () => binding.intact() && Date.now() < deadline,
+			settle: disarm,
+		});
 		if (mismatch) {
 			throw new BridgeError(
 				"BROWSER_TARGET_CHANGED",

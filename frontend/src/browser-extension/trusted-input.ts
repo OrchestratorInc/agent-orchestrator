@@ -14,7 +14,7 @@
 // cancelled command). Cancellation is checked after waiting for the tab's
 // queue, before attaching, and before every event; a gesture cancelled
 // midway releases whatever it still holds (mouse button, keys). An approved
-// gesture stops the same way once its approved document is replaced.
+// gesture stops the same way once its approved target may have changed.
 
 import type { ChromeApi, DebuggeeTarget } from "./chrome-api";
 import { humanPath, type Point } from "./human-path";
@@ -40,8 +40,10 @@ export type InputResult = { dialogOpened?: boolean; dialog?: DialogInfo };
 export type InputBinding = {
 	/** Runs once the tab's debugger is this gesture's, before any event; throws to refuse it. */
 	verify: () => Promise<void>;
-	/** False once the approved document may have been replaced; checked before every event. */
+	/** False once the approved target may have changed; checked before every event. */
 	intact: () => boolean;
+	/** Runs once a verified gesture's events are sent or stopped, still holding the tab's debugger. */
+	settle?: () => Promise<void>;
 };
 
 const DIALOG_OPENED = Symbol("dialog-opened");
@@ -140,8 +142,8 @@ export class TrustedInput {
 	 * Send input events in order, but stop at the moment one of them opens a
 	 * JavaScript dialog: Chrome does not finish dispatching that event until
 	 * the dialog is answered. Stop too when the command is cancelled, or the
-	 * approved document may have been replaced (intact), after releasing any
-	 * mouse button or key this gesture still holds.
+	 * approved target may have changed (intact), after releasing any mouse
+	 * button or key this gesture still holds.
 	 */
 	private async dispatch(tabId: number, send: Send, events: InputEvent[], paceMs = 0, signal?: AbortSignal, intact?: () => boolean): Promise<InputResult> {
 		const waiters = this.dialogWaiters.get(tabId) ?? new Set();
@@ -223,14 +225,18 @@ export class TrustedInput {
 		this.assertNoDialog(tabId);
 		return this.withDebugger(tabId, async (send) => {
 			await binding?.verify();
-			const events = this.moveEvents(tabId, from, human);
-			events.push(["Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 }]);
-			for (const point of human ? humanPath(from, to) : linearPath(from, to, 12)) {
-				events.push(["Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "left", buttons: 1 }]);
+			try {
+				const events = this.moveEvents(tabId, from, human);
+				events.push(["Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 }]);
+				for (const point of human ? humanPath(from, to) : linearPath(from, to, 12)) {
+					events.push(["Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "left", buttons: 1 }]);
+				}
+				events.push(["Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 }]);
+				this.lastPointer.set(tabId, to);
+				return await this.dispatch(tabId, send, events, human ? 8 : 0, signal, binding?.intact);
+			} finally {
+				await binding?.settle?.();
 			}
-			events.push(["Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 }]);
-			this.lastPointer.set(tabId, to);
-			return this.dispatch(tabId, send, events, human ? 8 : 0, signal, binding?.intact);
 		}, signal);
 	}
 
@@ -389,7 +395,7 @@ function canceled(): BridgeError {
 function documentReplaced(): BridgeError {
 	return new BridgeError(
 		"BROWSER_TARGET_CHANGED",
-		"The page loaded another document while the approved action was being sent, so the rest of it was held back. Take a new snapshot and try again.",
+		"The page changed while the approved action was being sent, so the rest of it was held back. Take a new snapshot and try again.",
 	);
 }
 
