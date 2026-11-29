@@ -597,11 +597,6 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		if err := c.serviceCmd(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 			return rollback(fmt.Errorf("%w (is a systemd user session running?)", err))
 		}
-		// enable can create its link and then fail (on systemd 255, in its
-		// implicit reload): treat it as possibly done before calling it, so
-		// a rollback always removes the link. The reload above covers
-		// --no-reload.
-		enabled = true
 		// Ask the manager whether it found our file after the reload. If not
 		// (its unit search path differs from this shell's XDG_CONFIG_HOME),
 		// enable it by path so systemd links it in, then reload so restart
@@ -618,6 +613,12 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 		if byPath {
 			unit = spec.File
 		}
+		// enable can create its link and then fail (on systemd 255, in its
+		// implicit reload): treat it as possibly done before calling it, so
+		// a rollback always removes the link. Set only here, after the
+		// identity checks, so a conflict's rollback never disables a unit
+		// that is not ours. The reload above covers --no-reload.
+		enabled = true
 		if err := c.serviceCmd(ctx, "systemctl", "--user", "enable", "--no-reload", unit); err != nil {
 			return rollback(err)
 		}

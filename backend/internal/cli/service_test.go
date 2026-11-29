@@ -2039,3 +2039,39 @@ func TestServiceInstallFailsWhenAttachedServeExitsDuringFinalProbe(t *testing.T)
 		t.Fatalf("only %d print→probe transitions; the test did not reach the final probe", transitions)
 	}
 }
+
+// A fresh install that finds, after its reload, that the manager loads the
+// name from another file rolls back without disabling that unit: this
+// attempt never enabled anything.
+func TestServiceSystemdConflictAfterReloadLeavesForeignUnitEnabled(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	deps := serviceTestDeps(&calls, nil)
+	inner := deps.CommandOutput
+	shows := 0
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "systemctl" && len(args) > 1 && args[1] == "show" && slices.Contains(args, "FragmentPath") {
+			calls = append(calls, serviceCall{name, args})
+			shows++
+			if shows == 1 {
+				return []byte("\n"), nil // preflight: no unit yet
+			}
+			return []byte("/etc/systemd/user/other.service\n"), nil
+		}
+		return inner(ctx, name, args...)
+	}
+	_, _, err := executeCLI(t, deps, "service", "install", "--no-wait")
+	if err == nil || !strings.Contains(err.Error(), "already exists at /etc/systemd/user/other.service") {
+		t.Fatalf("err = %v, want the conflict reported", err)
+	}
+	for _, verb := range systemctlVerbs(calls) {
+		if verb == "disable" || verb == "enable" || verb == "restart" || verb == "stop" {
+			t.Fatalf("systemctl %s ran on a unit this install never enabled (calls %v)", verb, systemctlVerbs(calls))
+		}
+	}
+}
