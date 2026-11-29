@@ -97,6 +97,10 @@ or a file path replaces stdin. At most 50 steps.
   (printed once, at the end). The summary line comes last, and the exit status
   is non-zero when a step failed. A batch run with no `--steps`, file, or piped
   input refuses to wait on a terminal.
+- A step that pays, sends, posts, or deletes waits for the user's approval,
+  one step at a time, and a batch can hold several such steps. While a step
+  waits, the "still waiting" hint prints on stderr straight away. If your tool
+  call has a time limit, keep gated steps in a batch of their own.
 - Text typed into the page (`fill` and `type` values, every `--value`, and on a
   remote host `keyboard type`, `keyboard inserttext`, `find ... fill|type`, and
   `set credentials`) is

@@ -93,7 +93,9 @@ func newBrowserBatchCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comman
 			"summary line last. Read steps (get, snapshot, tabs, console,\n" +
 			"errors, screenshot, status, network, dialog) also print their output; the\n" +
 			"failed step prints its full output. With --snapshot auto (default) a failed\n" +
-			"batch ends with an interactive snapshot so you can recover without another call.",
+			"batch ends with an interactive snapshot so you can recover without another call.\n\n" +
+			"A step that pays, sends, posts, or deletes waits for the user's approval in\n" +
+			"Orchestrator, one step at a time; while it waits, a hint prints on stderr.",
 		Example: "  # after a snapshot of the login page showed button \"Sign in\" [ref=e2]\n" +
 			"  ao browser batch <<'EOF'\n" +
 			"  act \"Email\" --action fill --value ada@example.test\n" +
@@ -501,6 +503,28 @@ func (c *commandContext) runBrowserBatch(ctx context.Context, steps [][]string, 
 	return result, nil
 }
 
+// browserBatchHintWriter passes a step's "ao browser: still waiting ..."
+// approval hint straight to the batch's stderr as it is written, so a gated
+// step is visible while it waits rather than after it ends. Anything else a
+// step writes to stderr is an error that the step also returns.
+type browserBatchHintWriter struct{ w io.Writer }
+
+func (h browserBatchHintWriter) Write(p []byte) (int, error) {
+	if bytes.HasPrefix(p, []byte("ao browser: ")) {
+		if _, err := h.w.Write(p); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
+func (c *commandContext) batchStderr() io.Writer {
+	if c.deps.Err != nil {
+		return c.deps.Err
+	}
+	return io.Discard
+}
+
 func (c *commandContext) batchNow() time.Time {
 	if c.deps.Now != nil {
 		return c.deps.Now()
@@ -522,8 +546,9 @@ func (c *commandContext) runBrowserBatchStep(ctx context.Context, step []string)
 	}
 	if remote != nil {
 		deps := c.deps
-		// The service's error is returned as well as written to Err; keep one copy.
-		deps.Out, deps.Err = &out, io.Discard
+		// The service's error is returned as well as written to Err, so only
+		// the approval hint passes through to the batch's stderr.
+		deps.Out, deps.Err = &out, browserBatchHintWriter{c.batchStderr()}
 		err := runRemoteBrowserCommand(ctx, deps, *remote, rest)
 		return out.String(), nil, err
 	}
@@ -539,7 +564,7 @@ func (c *commandContext) runBrowserBatchStep(ctx context.Context, step []string)
 	tree.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	tree.SetArgs(step)
 	tree.SetOut(&out)
-	tree.SetErr(&out)
+	tree.SetErr(browserBatchHintWriter{c.batchStderr()})
 	tree.SetIn(strings.NewReader(""))
 	err = tree.ExecuteContext(ctx)
 	return out.String(), observations, err
