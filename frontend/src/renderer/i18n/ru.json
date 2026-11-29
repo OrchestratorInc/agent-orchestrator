@@ -4345,6 +4345,7 @@
 	"chat.dictation.placeholder": "Начните говорить",
 	"chat.edit.abandonRecovery": "Отказаться от восстановления изменения",
 	"chat.welcome.heading": "Над чем вы хотите поработать?",
+	"chat.welcome.cloudPlaceholder": "Спросите что угодно, / для команд, @ для контекста",
 	"chat.welcome.artifactHeading": "Что вы хотите создать?",
 	"chat.welcome.orchestratorFirstHeading": "Дайте оркестратору первую задачу",
 	"chat.welcome.orchestratorHeading": "Над чем должны работать ваши агенты?",

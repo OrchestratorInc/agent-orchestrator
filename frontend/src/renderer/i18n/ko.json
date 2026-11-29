@@ -4189,6 +4189,7 @@
 	"chat.dictation.placeholder": "말씀하세요",
 	"chat.edit.abandonRecovery": "편집 복구 포기",
 	"chat.welcome.heading": "무엇을 작업하고 싶으신가요?",
+	"chat.welcome.cloudPlaceholder": "무엇이든 물어보세요. /로 명령, @로 컨텍스트 추가",
 	"chat.welcome.artifactHeading": "What do you want to create?",
 	"chat.welcome.orchestratorFirstHeading": "오케스트레이터에게 첫 작업을 맡겨 보세요",
 	"chat.welcome.orchestratorHeading": "에이전트에게 어떤 작업을 맡길까요?",

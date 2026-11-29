@@ -4299,6 +4299,7 @@
 	"chat.dictation.placeholder": "Empieza a hablar",
 	"chat.edit.abandonRecovery": "Abandonar recuperación de edición",
 	"chat.welcome.heading": "¿En qué quieres trabajar?",
+	"chat.welcome.cloudPlaceholder": "Pregunta lo que quieras, / para comandos, @ para contexto",
 	"chat.welcome.artifactHeading": "What do you want to create?",
 	"chat.welcome.orchestratorFirstHeading": "Dale a tu orquestador su primera tarea",
 	"chat.welcome.orchestratorHeading": "¿En qué deberían trabajar tus agentes?",

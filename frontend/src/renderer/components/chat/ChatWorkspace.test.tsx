@@ -5377,6 +5377,14 @@ describe("ChatWorkspace timeline", () => {
 		).not.toBeNull();
 	});
 
+	it("shows the Cloud commands hint instead of promising unavailable skills", () => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} skills={[]} emptyComposerPlaceholder="Ask anything, / for commands, @ for context" />);
+		expect(screen.getByLabelText("Message the agent")).toHaveAttribute(
+			"aria-description",
+			"Ask anything, / for commands, @ for context",
+		);
+	});
+
 	it("hangs the welcome heading and sample prompts from the composer so they never move it", () => {
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} />);
 		const composerBox = screen.getByLabelText("Message the agent").closest("[data-chat-composer-box]");

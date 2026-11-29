@@ -4171,6 +4171,7 @@
 	"chat.dictation.placeholder": "Start speaking",
 	"chat.edit.abandonRecovery": "Abandon edit recovery",
 	"chat.welcome.heading": "What do you want to work on?",
+	"chat.welcome.cloudPlaceholder": "Ask anything, / for commands, @ for context",
 	"chat.welcome.artifactHeading": "What do you want to create?",
 	"chat.welcome.orchestratorFirstHeading": "Give your orchestrator its first task",
 	"chat.welcome.orchestratorHeading": "What should your agents work on?",

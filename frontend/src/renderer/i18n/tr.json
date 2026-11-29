@@ -4171,6 +4171,7 @@
 	"chat.dictation.placeholder": "Konuşmaya başlayın",
 	"chat.edit.abandonRecovery": "Düzenleme kurtarmasından vazgeç",
 	"chat.welcome.heading": "Ne üzerinde çalışmak istiyorsunuz?",
+	"chat.welcome.cloudPlaceholder": "İstediğinizi sorun, komutlar için /, bağlam için @",
 	"chat.welcome.artifactHeading": "Ne oluşturmak istiyorsunuz?",
 	"chat.welcome.orchestratorFirstHeading": "Orchestrator'a ilk görevini verin",
 	"chat.welcome.orchestratorHeading": "Aracılarınız ne üzerinde çalışsın?",

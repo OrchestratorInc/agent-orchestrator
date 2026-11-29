@@ -4189,6 +4189,7 @@
 	"chat.dictation.placeholder": "話してください",
 	"chat.edit.abandonRecovery": "編集の復旧を中止",
 	"chat.welcome.heading": "何に取り組みますか？",
+	"chat.welcome.cloudPlaceholder": "何でも聞いてください。/ でコマンド、@ でコンテキストを追加",
 	"chat.welcome.artifactHeading": "What do you want to create?",
 	"chat.welcome.orchestratorFirstHeading": "オーケストレーターに最初のタスクを任せましょう",
 	"chat.welcome.orchestratorHeading": "エージェントに何を任せますか？",

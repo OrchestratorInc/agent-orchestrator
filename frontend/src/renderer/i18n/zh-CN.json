@@ -4171,6 +4171,7 @@
 	"chat.dictation.placeholder": "请开始说话",
 	"chat.edit.abandonRecovery": "放弃编辑恢复",
 	"chat.welcome.heading": "你想做什么？",
+	"chat.welcome.cloudPlaceholder": "尽管提问，/ 打开命令，@ 添加上下文",
 	"chat.welcome.artifactHeading": "What do you want to create?",
 	"chat.welcome.orchestratorFirstHeading": "给编排器布置第一个任务",
 	"chat.welcome.orchestratorHeading": "你想让智能体做什么？",

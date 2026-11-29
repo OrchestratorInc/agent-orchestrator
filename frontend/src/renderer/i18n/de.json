@@ -4189,6 +4189,7 @@
 	"chat.dictation.placeholder": "Sprich jetzt",
 	"chat.edit.abandonRecovery": "Bearbeitungswiederherstellung aufgeben",
 	"chat.welcome.heading": "Woran möchten Sie arbeiten?",
+	"chat.welcome.cloudPlaceholder": "Fragen Sie etwas, / für Befehle, @ für Kontext",
 	"chat.welcome.artifactHeading": "What do you want to create?",
 	"chat.welcome.orchestratorFirstHeading": "Geben Sie Ihrem Orchestrator seine erste Aufgabe",
 	"chat.welcome.orchestratorHeading": "Woran sollen Ihre Agenten arbeiten?",

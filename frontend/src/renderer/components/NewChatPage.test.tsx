@@ -153,6 +153,17 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
+	it("uses a commands hint for Cloud tasks and leaves the local skills hint unchanged", () => {
+		h.isCloudProject = true;
+		const page = renderPage();
+		expect(h.workspace?.skills).toEqual([]);
+		expect(h.workspace?.emptyComposerPlaceholder).toBe("Ask anything, / for commands, @ for context");
+
+		h.isCloudProject = false;
+		page.refresh();
+		expect(h.workspace?.emptyComposerPlaceholder).toBeUndefined();
+	});
+
 	it("moves off a Cloud standalone agent's project once it knows it: a shared one to the Scratchpad, the person's own to a new agent", () => {
 		h.workspaces = [
 			{ id: "proj-1", name: "Project", kind: "project", sessions: [] },
