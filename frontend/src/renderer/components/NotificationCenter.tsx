@@ -79,10 +79,27 @@ const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
-function notificationTimestamp(value: string): bigint {
+function notificationTimestamp(value: string): bigint | undefined {
+	const millis = Date.parse(value);
+	// BigInt(NaN) throws; an unparsable remote timestamp must not break the runtime.
+	if (Number.isNaN(millis)) return undefined;
 	// The daemon cursor retains nanoseconds; Date.parse alone truncates them.
 	const fraction = (value.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
-	return BigInt(Date.parse(value)) * 1_000_000n + BigInt(fraction.slice(3));
+	return BigInt(millis) * 1_000_000n + BigInt(fraction.slice(3, 9));
+}
+
+type NotificationPageBoundary = { createdAt: bigint; id: string };
+
+function oldestNotificationBoundary(notifications: NotificationDTO[]): NotificationPageBoundary | undefined {
+	let oldest: NotificationPageBoundary | undefined;
+	for (const item of notifications) {
+		const createdAt = notificationTimestamp(item.createdAt);
+		if (createdAt === undefined) return undefined;
+		if (!oldest || createdAt < oldest.createdAt || (createdAt === oldest.createdAt && item.id < oldest.id)) {
+			oldest = { createdAt, id: item.id };
+		}
+	}
+	return oldest;
 }
 
 function useNotificationTargetNavigation() {
@@ -257,15 +274,9 @@ export function NotificationRuntime() {
 			const currentIds = new Set(host.data.notifications.map((item) => item.id));
 			const previousIds = seenRemoteIds.current.get(host.hostId);
 			const previousBoundary = remoteUnreadPageBoundary.current.get(host.hostId);
-			if (host.data.nextCursor && host.data.notifications.length > 0) {
-				const first = host.data.notifications[0];
-				remoteUnreadPageBoundary.current.set(host.hostId, host.data.notifications.reduce(
-					(oldest, item) => {
-						const createdAt = notificationTimestamp(item.createdAt);
-						return createdAt < oldest.createdAt || (createdAt === oldest.createdAt && item.id < oldest.id)
-							? { createdAt, id: item.id } : oldest;
-					}, { createdAt: notificationTimestamp(first.createdAt), id: first.id },
-				));
+			const boundary = host.data.nextCursor ? oldestNotificationBoundary(host.data.notifications) : undefined;
+			if (boundary) {
+				remoteUnreadPageBoundary.current.set(host.hostId, boundary);
 			} else {
 				remoteUnreadPageBoundary.current.delete(host.hostId);
 			}
@@ -278,7 +289,7 @@ export function NotificationRuntime() {
 				// Only a paginated result can hide older history behind a read.
 				// New rows inside the previous page can arrive out of timestamp order.
 				const createdAt = notificationTimestamp(notification.createdAt);
-				if (previousBoundary !== undefined && (createdAt < previousBoundary.createdAt ||
+				if (previousBoundary !== undefined && createdAt !== undefined && (createdAt < previousBoundary.createdAt ||
 					(createdAt === previousBoundary.createdAt && notification.id <= previousBoundary.id))) continue;
 				const id = `${REMOTE_NOTIFICATION_PREFIX}${notificationKey(host.hostId, notification.id)}`;
 				shownRemoteNotifications.current.set(id, notification);

@@ -385,3 +385,21 @@ it.each([false, true])("alerts on out-of-order new rows inside the observed page
 	await waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: "remote-notification:host-a:out-of-order" })));
 	expect(shown).toHaveBeenCalledTimes(1);
 });
+
+it("keeps alerting when a paginated remote host sends an unparsable timestamp", async () => {
+	const shown = vi.spyOn(aoBridge.notifications, "show").mockResolvedValue(undefined);
+	remoteA = [
+		{ ...hostA, id: "newest", createdAt: "2026-09-30T10:00:30Z" },
+		{ ...hostA, id: "malformed", createdAt: "not-a-timestamp" },
+	];
+	unreadNextCursorA = "older-unread";
+	remoteB = [];
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const runtime = () => <QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>;
+	const view = render(runtime());
+	const arrived = { ...hostA, id: "also-malformed", createdAt: "" };
+	remoteA = [arrived, ...remoteA];
+	view.rerender(runtime());
+	await waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: "remote-notification:host-a:also-malformed" })));
+	expect(shown).toHaveBeenCalledTimes(1);
+});
