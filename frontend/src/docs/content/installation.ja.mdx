@@ -10,7 +10,25 @@ translatedFrom: e613300aa514
 
 スマートフォンには、[iPhone・iPad 用の Orchestrator Mobile](https://apps.apple.com/app/ao-mobile/id6792552173) または [Android 用の Orchestrator Mobile](https://play.google.com/store/apps/details?id=aoagents.dev) をインストールします。その後、デスクトップアプリの [Connect Mobile](/configuration/remote-access) でペアリングします。
 
-正式なインストール方法はデスクトップアプリです。デスクトップアプリはローカルのデーモンを管理し、グローバルな `ao` コマンドを必要とせず、起動後と実行中に更新を確認します。
+UI を使いたい人向けのインストール方法はデスクトップアプリです。デスクトップアプリはローカルのデーモンを管理し、グローバルな `ao` コマンドを必要とせず、起動後と実行中に更新を確認します。
+
+<span id="install-the-cli" />
+<span id="install-the-cli-only-coding-agents-and-servers" />
+## CLI だけをインストールする（コーディングエージェントとサーバー向け）
+
+コーディングエージェント、スクリプト、サーバーに必要なのは `ao` コマンドとそのデーモンだけで、アプリは要りません。macOS または Linux（arm64 または x64）では、`sudo` なしの 1 コマンドでインストールできます。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+このマシン用の CLI パッケージを最新リリースからダウンロードし（約 90 MB。アプリは約 250 MB）、SHA-256 を確認して `~/.ao/host` にインストールし、`ao` を `~/.local/bin` に置きます。そのフォルダーが `PATH` にない場合は、追加する行を表示します。次に、リポジトリで実行します。
+
+```bash
+ao setup
+```
+
+`ao setup` はデーモンを起動し、コーディングエージェントと GitHub のサインインを確認して、リポジトリを登録します。アップグレードするにはインストーラーをもう一度実行します。最新のナイトリーにするには `sh` の後に `-s -- --nightly` を付けます。再起動後もデーモンを動かし続けるには `ao service install` を実行します。続きは[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。CLI とアプリは `~/.ao` を共有するので、後からアプリを追加できます。
 
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />
@@ -59,6 +77,7 @@ brew install --cask agent-orchestrator
 | ディスクイメージまたは zip（macOS） | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
 | Windows のインストーラーまたは winget | アプリのインストールフォルダー内の `resources\daemon\ao.exe` |
 | Linux の `.deb` または `.rpm` | アプリのインストールフォルダー内の `resources/daemon/ao` |
+| CLI インストーラー（`install.sh`） | `~/.local/bin/ao`（`~/.ao/host/current/resources/daemon/ao` を実行します） |
 
 cask を使わない場合は、`ao` をフルパスで実行するか、シェルのプロファイルにエイリアスを追加します。エイリアスは対話シェルでのみ有効で、スクリプトからは見えません。スクリプトではフルパスか、リンクした `ao` を使ってください。
 
@@ -68,7 +87,7 @@ alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 
 cask を使わずに、macOS または `.deb`・`.rpm` でインストールした Linux で短い `ao` の名前を使うには、**Settings → General** で **Developer mode** をオンにし、**Global ao command** の横の **Link** を選びます。[CLI を実行する](/cli#run-the-cli)を参照してください。AppImage のインストールはリンクできません。
 
-`ao status` を実行して、動作することを確認します。プロジェクトやセッションを操作するコマンドは、デスクトップアプリが開いている必要があります。これらのコマンドが通信するデーモンをアプリが実行しているためです。コーディングエージェントから Orchestrator を操作するには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+`ao status` を実行して、動作することを確認します。プロジェクトやセッションを操作するコマンドには、実行中のデーモンが必要です。デスクトップアプリがデーモンを実行します。アプリがない場合は `ao serve`（または `ao setup`）で起動します。コーディングエージェントから Orchestrator を操作するには、[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
 
 <span id="prerequisites" />
 ## 前提条件

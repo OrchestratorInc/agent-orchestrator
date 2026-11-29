@@ -2,6 +2,16 @@
 
 Use this when the user asks you to set up Orchestrator, add their first project, or get them started. Run the steps yourself. Ask the user only for what you cannot find out, and offer choices instead of asking for a path.
 
+## Install `ao` if it is missing
+
+If `ao` is not on `PATH` (check `command -v ao`, then `~/.local/bin/ao version`), install the CLI. On macOS and Linux this needs no desktop app and no `sudo`:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+It installs under `~/.ao/host` and writes `~/.local/bin/ao`. When `~/.local/bin` is not on `PATH`, use the full path it prints, such as `~/.local/bin/ao setup`. Running it again upgrades. Install the desktop app instead only when the user wants its UI, or on Windows.
+
 ## One command: `ao setup`
 
 Choose the repository first, as in manual step 3. `ao project ls` needs a running daemon, so start one with `ao serve` (it reuses a running one, and `ao setup` reuses it too), then run `ao project ls`; if the user named no repository, offer a few recent ones. Then run `ao setup --path <repo> --json`. It does manual steps 1, 2 and 4 for you (daemon, agent, registration) and lists what needs a person. Without `--path` it uses `AO_PROJECT_ID`'s project when you run inside an Orchestrator session, and otherwise the git repository around the current directory, so pass `--path` whenever you mean a different repository. If `ao setup` isn't available, follow the manual steps.

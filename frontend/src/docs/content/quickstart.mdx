@@ -5,6 +5,13 @@ description: Add a project, start one worker, and follow it from task to pull re
 
 This guide walks through a first task in the desktop app: add a repository, start a worker, follow its work, and review the result.
 
+Setting Orchestrator up from a coding agent or a terminal, without the app? Install the CLI and set up the repository in two commands, then see [Use Orchestrator from your coding agent](/agent-setup):
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+ao setup
+```
+
 <Callout type="info" title="Before you start">
 	Install Orchestrator and sign in with `gh` if you use a GitHub project. If you choose an external coding agent, install it and sign in from **Settings → Agents** (**Install** and **Login**), or with the agent's own login command. Orchestrator calls these tools harnesses. Unreal Agent is built in for Chat on macOS and Linux. See [Installation](/installation).
 </Callout>
@@ -93,7 +100,7 @@ If offered, **Finish work, then switch** waits for accepted work. **Stop now and
 
 ## Optional CLI
 
-The CLI is a thin client for the app-owned daemon. It is useful for scripting and terminal-first workflows, but is not required for normal desktop use. The app bundles `ao`; the Homebrew cask puts it on your `PATH`, and [Installation](/installation#where-ao-is) shows where it is otherwise. To let a coding agent set up and drive Orchestrator, see [Use Orchestrator from your coding agent](/agent-setup).
+The CLI is a thin client for the daemon. It is useful for scripting and terminal-first workflows, but is not required for normal desktop use. The app bundles `ao`; the Homebrew cask puts it on your `PATH`, and [Installation](/installation#where-ao-is) shows where it is otherwise. Without the app, [install the CLI only](/installation#install-the-cli). To let a coding agent set up and drive Orchestrator, see [Use Orchestrator from your coding agent](/agent-setup).
 
 ```bash
 ao status

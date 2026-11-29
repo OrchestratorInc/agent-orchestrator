@@ -9,7 +9,24 @@ For the latest stable desktop build, start at the [official Orchestrator downloa
 
 On your phone, install [Orchestrator Mobile for iPhone or iPad](https://apps.apple.com/app/ao-mobile/id6792552173) or [Orchestrator Mobile for Android](https://play.google.com/store/apps/details?id=aoagents.dev). Then use [Connect Mobile](/configuration/remote-access) in the desktop app to pair it.
 
-The desktop app is the canonical install path. It owns the local daemon, requires no global `ao` command, and checks for updates after launch and while it is running.
+The desktop app is the install path for people who want the UI. It owns the local daemon, requires no global `ao` command, and checks for updates after launch and while it is running.
+
+<span id="install-the-cli" />
+## Install the CLI only (coding agents and servers)
+
+A coding agent, a script or a server needs only the `ao` command and its daemon, not the app. On macOS or Linux (arm64 or x64), install them with one command, no `sudo`:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+It downloads the CLI package for this machine from the latest release (about 90 MB, against about 250 MB for the app), checks its SHA-256, installs it under `~/.ao/host`, and puts `ao` in `~/.local/bin`. If that folder isn't on your `PATH`, it prints the line to add. Then, in a repository:
+
+```bash
+ao setup
+```
+
+`ao setup` starts the daemon, checks your coding agent and GitHub sign-ins, and registers the repository. Run the installer again to upgrade, or add `-s -- --nightly` after `sh` for the newest nightly. To keep the daemon running across reboots, run `ao service install`. [Use Orchestrator from your coding agent](/agent-setup) walks through the rest. The CLI and the app share `~/.ao`, so you can add the app later.
 
 <span id="optional-macos-install-with-homebrew" />
 ## Install with a package manager
@@ -56,6 +73,7 @@ The desktop app bundles the `ao` CLI. You don't need it for normal desktop use, 
 | Disk image or zip (macOS) | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
 | Windows installer or winget | `resources\daemon\ao.exe` inside the app's install folder |
 | Linux `.deb` or `.rpm` | `resources/daemon/ao` inside the app's install folder |
+| CLI installer (`install.sh`) | `~/.local/bin/ao`, which runs `~/.ao/host/current/resources/daemon/ao` |
 
 Without the cask, call `ao` by its full path, or add an alias to your shell profile. An alias works only in your interactive shell; scripts don't see it, so they should use the full path or a linked `ao`:
 
@@ -65,7 +83,7 @@ alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 
 To use the short `ao` name without the cask on macOS, or on Linux with a `.deb` or `.rpm` install, turn on **Developer mode** in **Settings → General** and choose **Link** beside **Global ao command**. AppImage installs cannot be linked. See [Run the CLI](/cli#run-the-cli).
 
-Run `ao status` to confirm it works. Commands that act on projects and sessions need the desktop app open, because the app runs the daemon they talk to. To drive Orchestrator from a coding agent, see [Use Orchestrator from your coding agent](/agent-setup).
+Run `ao status` to confirm it works. Commands that act on projects and sessions need a running daemon: the desktop app runs one, and without the app `ao serve` (or `ao setup`) starts one. To drive Orchestrator from a coding agent, see [Use Orchestrator from your coding agent](/agent-setup).
 
 ## Prerequisites
 

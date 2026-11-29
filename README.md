@@ -188,7 +188,15 @@ Open Orchestrator.inc and point it at the repository you want it to manage. The 
 
 ### Install with your coding agent
 
-Ask your coding agent to "set up Orchestrator" and point it at [orchestrator.inc/install.md](https://orchestrator.inc/install.md), or at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup) in the docs. Both walk through the install, adding a repository, and starting a worker with the `ao` CLI.
+A coding agent can set Orchestrator up without the desktop app, on macOS or Linux:
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+ao setup
+ao task start "Fix the flaky login test" --worker --wait
+```
+
+Or ask your agent to "set up Orchestrator" and point it at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup), which walks through each step.
 
 Install from a terminal:
 

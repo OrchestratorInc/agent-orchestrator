@@ -45,7 +45,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 
 ## Conventions
 
-- When the user asks you to set up Orchestrator, add their first project, or get them started, read [commands/setup.md](commands/setup.md) first and follow it: run `ao setup` when it is available.
+- When the user asks you to set up Orchestrator, add their first project, or get them started, read [commands/setup.md](commands/setup.md) first and follow it: install the CLI with `curl -fsSL https://orchestrator.inc/cli/install.sh | sh` if `ao` is missing, then run `ao setup`.
 - For importing existing agent conversations from outside Orchestrator, read [commands/import.md](commands/import.md). This includes Claude Code and Codex terminal sessions.
 - Most read commands accept `--json` for machine-readable output.
 - `-p / --project` scopes session subcommand lookups to one project.
