@@ -87,6 +87,8 @@ import { CloudAsidePane, CloudCommentDraftPane, CommentThreadListView, type Asid
 import { Button } from "../ui/button";
 import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
 import { sameSentence, usageLimitSentence } from "../../../../../packages/shared/chat/usage-limit";
+import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
+import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
 
 type EventPayload = {
 	attempt?: unknown;
@@ -145,6 +147,8 @@ type EventPayload = {
 	senderProjectId?: unknown;
 	senderDisplayName?: unknown;
 	displayText?: unknown;
+	/** chat.user_message with origin automation: the pull request event it reports. */
+	automation?: unknown;
 	turnId?: unknown;
 	activity?: unknown;
 	itemId?: unknown;
@@ -328,9 +332,15 @@ function queuedSteerTurnID(event: CloudCpClientEvent): string | undefined {
 }
 
 /** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */
-function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string } {
+function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string; senderDisplayName?: string; pullRequestEvent?: PullRequestAutomation } {
 	if (payload.origin === "automation") {
-		return { origin: "automation", ...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel } : {}) };
+		// Pull request feedback steered into the running turn draws as its event.
+		const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
+		return {
+			origin: "automation",
+			...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel } : {}),
+			...(pullRequestEvent ? { pullRequestEvent } : {}),
+		};
 	}
 	return { origin: "human" };
 }
@@ -1239,6 +1249,10 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			if (limit) {
 				turn.errorMessage = limit;
 				turn.usageLimit = { autoResume: false };
+			} else if (turn.state === "failed" && turn.errorMessage) {
+				// Any other failed ACP prompt shows the agent's own words, never the
+				// worker's JSON-RPC envelope or the adapter's stderr.
+				turn.errorMessage = cloudTurnFailureMessage(turn.errorMessage) || undefined;
 			}
 			// No agent started on it: its prompt is loaded with no start after it
 			// (a turn starts after its prompt), or it ended at attempt 0, never
@@ -1439,6 +1453,8 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const senderSessionId = automation && typeof payload.senderSessionId === "string" ? payload.senderSessionId : undefined;
 			const senderProjectId = automation && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
 			const senderDisplayName = automation && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
+			// A pull request event (failing CI, a review, merge conflicts) draws as that event.
+			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
 			const message: ConversationMessage = {
 				kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1,
 				turnId: turnID, role: "user", origin: automation ? "automation" : "human",
@@ -1452,6 +1468,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				senderSessionId, senderProjectId, senderDisplayName,
 				...(automation ? {} : mentionsOf(payload)),
 				...(automation ? {} : fromAsideItem(payload)),
+				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
 			};
@@ -1570,13 +1587,14 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	}
 	const hasRunningTurn = orderedTurns.some((turn) => turn.state === "running");
 	const activeTurn = orderedTurns.find((turn) => turn.state === "running");
-	// A cloud Claude worker also sends its quota refusal as the turn's reply. A
-	// local turn has no reply there, only the usage-limit outcome carrying the
-	// sentence, so the echo is dropped and the two read the same.
+	// A cloud Claude worker also sends its quota refusal, or the API error that
+	// failed the turn, as the turn's reply. A local turn has no reply there, only
+	// the outcome carrying the sentence, so the echo is dropped and the two read
+	// the same. A reply that says more than the failure stays.
 	const echoesLimit = (item: ConversationItem) => {
 		if (item.kind !== "message" || item.role !== "assistant" || !item.turnId) return false;
 		const turn = turns.get(item.turnId);
-		return Boolean(turn?.usageLimit && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
+		return Boolean(turn && (turn.usageLimit || turn.state === "failed") && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
 	};
 	return {
 		conversationId: `cloud:${session.id}`, sessionId: session.id, harness: session.provider, mode: "chat",
