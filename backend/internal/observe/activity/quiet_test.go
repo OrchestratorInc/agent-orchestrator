@@ -57,35 +57,25 @@ func pollEvery(t *testing.T, observer *Observer, clock *time.Time, start, end ti
 }
 
 func TestPollMovesFrozenTerminalWithoutDetectorToWaitingInput(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		runtime *quietRuntime
-	}{
-		{"rendered viewport", &quietRuntime{rendered: frozenScreen}},
-		{"detached host without rendered capture", &quietRuntime{fakeRuntime: fakeRuntime{output: frozenScreen}, renderedErr: ports.ErrStyledTerminalOutputUnavailable}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			start := time.Unix(500, 0).UTC()
-			clock := start
-			session := activeSession(start, domain.HarnessDroid)
-			session.Revision = 7
-			sink := &fakeSink{}
-			observer := newQuietObserver(session, sink, tc.runtime, droid.New(), &clock)
+	start := time.Unix(500, 0).UTC()
+	clock := start
+	session := activeSession(start, domain.HarnessDroid)
+	session.Revision = 7
+	sink := &fakeSink{}
+	observer := newQuietObserver(session, sink, &quietRuntime{rendered: frozenScreen}, droid.New(), &clock)
 
-			pollEvery(t, observer, &clock, start, start.Add(quietAfter-DefaultTickInterval), nil)
-			if len(sink.signals) != 0 {
-				t.Fatalf("moved before the screen was quiet for %s: %+v", quietAfter, sink.signals)
-			}
-			pollEvery(t, observer, &clock, start.Add(quietAfter), start.Add(quietAfter), nil)
-			if len(sink.signals) != 1 {
-				t.Fatalf("signals = %+v, want one", sink.signals)
-			}
-			got := sink.signals[0]
-			if !got.Valid || got.State != domain.ActivityWaitingInput || got.Event != "terminal-quiet" || !got.Timestamp.Equal(start.Add(quietAfter)) ||
-				got.ExpectedRevision == nil || *got.ExpectedRevision != 7 || got.LaunchID != "launch-1" {
-				t.Fatalf("signal = %+v", got)
-			}
-		})
+	pollEvery(t, observer, &clock, start, start.Add(quietAfter-DefaultTickInterval), nil)
+	if len(sink.signals) != 0 {
+		t.Fatalf("moved before the screen was quiet for %s: %+v", quietAfter, sink.signals)
+	}
+	pollEvery(t, observer, &clock, start.Add(quietAfter), start.Add(quietAfter), nil)
+	if len(sink.signals) != 1 {
+		t.Fatalf("signals = %+v, want one", sink.signals)
+	}
+	got := sink.signals[0]
+	if !got.Valid || got.State != domain.ActivityWaitingInput || got.Event != "terminal-quiet" || !got.Timestamp.Equal(start.Add(quietAfter)) ||
+		got.ExpectedRevision == nil || *got.ExpectedRevision != 7 || got.LaunchID != "launch-1" {
+		t.Fatalf("signal = %+v", got)
 	}
 }
 
@@ -170,10 +160,12 @@ func TestPollNeverMovesTerminalWithoutDetectorOnMissingEvidence(t *testing.T) {
 		runtime outputReader
 	}{
 		{"running commands unknown", nil, &quietRuntime{rendered: frozenScreen, commandsErr: errors.New("exact supervisor is not running")}},
-		{"runtime cannot count commands", nil, &fakeRuntime{output: frozenScreen}},
+		{"runtime cannot count commands", nil, &renderedRuntime{rendered: frozenScreen}},
 		{"blank screen", nil, &quietRuntime{rendered: " \n\n"}},
 		{"styled blank screen", nil, &quietRuntime{rendered: "\x1b[0m   \n\x1b[2K\x1b]0;droid\x07"}},
 		{"rendered capture failed", nil, &quietRuntime{fakeRuntime: fakeRuntime{output: frozenScreen}, renderedErr: errors.New("capture failed")}},
+		// Its raw tail leaves out the unterminated line a spinner redraws on.
+		{"detached host without rendered capture", nil, &quietRuntime{fakeRuntime: fakeRuntime{output: frozenScreen}, renderedErr: ports.ErrStyledTerminalOutputUnavailable}},
 		{"chat session", func(s *domain.SessionRecord) { s.Mode = domain.SessionModeChat }, &quietRuntime{rendered: frozenScreen}},
 		{"already waiting on the user", func(s *domain.SessionRecord) { s.Activity.State = domain.ActivityWaitingInput }, &quietRuntime{rendered: frozenScreen}},
 	} {

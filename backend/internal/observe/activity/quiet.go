@@ -50,17 +50,19 @@ func (o *Observer) reconcileUndetected(ctx context.Context, session domain.Sessi
 		return
 	}
 	handle := ports.RuntimeHandle{ID: session.Metadata.RuntimeHandleID}
-	output, rendered, err := o.currentScreen(ctx, handle)
+	output, rendered, err := o.renderedScreen(ctx, handle)
 	if err != nil {
 		o.logger.Debug("activity observer: terminal output unavailable", "session", session.ID, "err", err)
 		return
 	}
+	// Raw output is no evidence either way: an inspected TUI's redraws never
+	// form its screen, and a detached host's raw tail leaves out the
+	// unterminated line where a spinner redraws, so it can sit still through a
+	// live turn. Without a rendered viewport the session stays active.
+	if !rendered {
+		return
+	}
 	if inspects {
-		// These TUIs' raw redraws never form their screen, so raw output is no
-		// evidence either way.
-		if !rendered {
-			return
-		}
 		switch inspector.InspectTerminalSurface(output).Work {
 		case ports.TerminalSurfaceWorkIdle:
 			o.apply(ctx, session, agent, domain.ActivityIdle, "terminal-idle", now)
@@ -106,16 +108,16 @@ func (o *Observer) reconcileUndetected(ctx context.Context, session domain.Sessi
 	}
 }
 
-// currentScreen reads the rendered viewport where the runtime has one, and
-// reports whether it did. A detached host from before rendered capture falls
-// back to its output.
-func (o *Observer) currentScreen(ctx context.Context, handle ports.RuntimeHandle) (string, bool, error) {
-	if styled, ok := o.runtime.(ports.StyledTerminalOutputReader); ok {
-		output, err := styled.GetStyledOutput(ctx, handle, o.outputLines)
-		if !errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {
-			return output, err == nil, err
-		}
+// renderedScreen reads the rendered viewport, and reports whether the runtime
+// has one. A detached host from before rendered capture has none.
+func (o *Observer) renderedScreen(ctx context.Context, handle ports.RuntimeHandle) (string, bool, error) {
+	styled, ok := o.runtime.(ports.StyledTerminalOutputReader)
+	if !ok {
+		return "", false, nil
 	}
-	output, err := o.runtime.GetOutput(ctx, handle, o.outputLines)
-	return output, false, err
+	output, err := styled.GetStyledOutput(ctx, handle, o.outputLines)
+	if errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {
+		return "", false, nil
+	}
+	return output, err == nil, err
 }
