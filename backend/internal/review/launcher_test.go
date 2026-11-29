@@ -1458,6 +1458,32 @@ func TestLauncherNotifyQueuesOtherPRBehindPendingTask(t *testing.T) {
 	}
 }
 
+// A send failing midway through the queue reports only the runs whose tasks
+// were not typed, so the runs the reviewer already received keep going.
+func TestPendingDeliveryReportsOnlyUnsentRuns(t *testing.T) {
+	var p pendingDeliveries
+	_, delivery := p.start(context.Background(), "review-mer-1", "pr-1", "task 1", []string{"run-1"})
+	p.enqueue("review-mer-1", "pr-2", "task 2", []string{"run-2"})
+	p.enqueue("review-mer-1", "pr-3", "task 3", []string{"run-3"})
+	var typed []string
+	sent, unsent, err := p.deliver("review-mer-1", delivery, func(message string) error {
+		if message == "task 2" {
+			return errors.New("terminal host stopped reading")
+		}
+		typed = append(typed, message)
+		return nil
+	})
+	if !sent || err == nil {
+		t.Fatalf("deliver = %v, %v; want a reported send failure", sent, err)
+	}
+	if len(typed) != 1 || typed[0] != "task 1" {
+		t.Fatalf("typed = %q, want only the first task", typed)
+	}
+	if len(unsent) != 2 || unsent[0] != "run-2" || unsent[1] != "run-3" {
+		t.Fatalf("unsent = %q, want run-2 and run-3", unsent)
+	}
+}
+
 func TestLauncherDeferredReplacementTaskWaitsForReadiness(t *testing.T) {
 	reviewer := &fakeReviewerWithLaunchSpec{
 		spec: ports.ReviewCommandSpec{Argv: []string{"agent"}},
@@ -1510,7 +1536,7 @@ func TestLauncherDeferredReplacementReadyBeforeTaskSendsDirectly(t *testing.T) {
 	// The gate retires once the reviewer is ready and holds no task.
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if !l.(*agentLauncher).pending.enqueue(launch.HandleID, "", "") {
+		if !l.(*agentLauncher).pending.enqueue(launch.HandleID, "", "", nil) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -1567,7 +1593,7 @@ func TestLauncherReportsBackgroundTaskStillBlocked(t *testing.T) {
 	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
 	l := newTestLauncher(t, blockingReviewer(reviewerReadinessDeadlineReserve+300*time.Millisecond), rt)
 	failures := make(chan string, 1)
-	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, _ domain.SessionID, launchID string, _ error) {
+	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, _ domain.SessionID, launchID string, _ []string, _ error) {
 		failures <- launchID
 	})
 	spec := launchSpec()
@@ -1606,7 +1632,7 @@ func TestLauncherReportsFailedBackgroundDelivery(t *testing.T) {
 		launch string
 	}
 	failures := make(chan failure, 1)
-	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, workerID domain.SessionID, launchID string, _ error) {
+	l.(*agentLauncher).OnDeliveryFailure(func(_ context.Context, workerID domain.SessionID, launchID string, _ []string, _ error) {
 		failures <- failure{workerID, launchID}
 	})
 	spec := launchSpec()
