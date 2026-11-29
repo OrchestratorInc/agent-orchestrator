@@ -2,27 +2,30 @@
 
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudWorkspaceReviewQueryKey } from "../../hooks/useCloudWorkspaceReview";
 import type { CloudCpWorkspaceReviewFileSummary, CloudCpWorkspaceReviewResponse } from "../../lib/cloud-cp";
+import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { noteCloudWorkerStarting, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../../lib/cloud-worker-starting";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
 import { CloudWorkspaceExplorer } from "./CloudWorkspaceExplorer";
 
-const { getWorkspaceReview, getWorkspaceReviewDiffs, getWorkspaceReviewTree, resumeSession, searchWorkspaceReview } = vi.hoisted(() => ({
+const { getWorkspaceReview, getWorkspaceReviewDiffs, getWorkspaceReviewTree, resumeSession, retrySessionStartup, searchWorkspaceReview } = vi.hoisted(() => ({
 	getWorkspaceReview: vi.fn(),
 	resumeSession: vi.fn(),
+	retrySessionStartup: vi.fn(),
 	getWorkspaceReviewDiffs: vi.fn(),
 	getWorkspaceReviewTree: vi.fn(),
 	searchWorkspaceReview: vi.fn(),
 }));
 
 vi.mock("../../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ baseUrl: "https://cloud.test", ready: true, client: { getWorkspaceReview, getWorkspaceReviewDiffs, getWorkspaceReviewTree, resumeSession, searchWorkspaceReview } }),
+	useCloudCp: () => ({ baseUrl: "https://cloud.test", ready: true, client: { getWorkspaceReview, getWorkspaceReviewDiffs, getWorkspaceReviewTree, resumeSession, retrySessionStartup, searchWorkspaceReview } }),
 }));
 vi.mock("../../hooks/useCloudWorkspaceReview", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudWorkspaceReview")>();
@@ -33,6 +36,8 @@ const session: WorkspaceSession = {
 	provider: "codex", status: "working", title: "Cloud", updatedAt: "2026-09-20T00:00:00Z",
 	workspaceId: "workspace-1", workspaceName: "Cloud workspace", runtimeConnected: true,
 };
+
+const startingAnswer = () => new CloudCpError("The session's workspace is still starting.", { status: 503, code: WORKER_STARTING_CODE, retryAfterMs: 1_000 });
 
 const changed = (path: string, status: CloudCpWorkspaceReviewFileSummary["status"] = "modified"): CloudCpWorkspaceReviewFileSummary => ({
 	path, status, additions: 1, deletions: 0, size: 10, binary: false, editable: true, fileFingerprint: `fp:${path}`,
@@ -122,8 +127,91 @@ describe("CloudWorkspaceExplorer", () => {
 		expect(getWorkspaceReview).toHaveBeenCalledTimes(calls);
 	});
 
+	it("does not ask a worker still preparing its workspace for its files, and asks once it is ready", async () => {
+		resetCloudWorkerStartingForTests();
+		getWorkspaceReview.mockReset().mockResolvedValue(mixedReview());
+		noteCloudWorkerStarting("org-1", session.id, startingAnswer());
+		renderExplorer();
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+		expect(getWorkspaceReview).not.toHaveBeenCalled();
+		expect(await screen.findByText("src/App.tsx", undefined, { timeout: 3_000 })).toBeInTheDocument();
+		expect(getWorkspaceReview).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps loading while the worker answers that it is still starting, and asks again only after its Retry-After", async () => {
+		resetCloudWorkerStartingForTests();
+		getWorkspaceReview.mockReset().mockRejectedValueOnce(startingAnswer()).mockResolvedValue(mixedReview());
+		renderExplorer();
+		await waitFor(() => expect(getWorkspaceReview).toHaveBeenCalledTimes(1));
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		// Still starting is not an error, and the 5 second poll does not ask again meanwhile.
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+		expect(getWorkspaceReview).toHaveBeenCalledTimes(1);
+		expect(await screen.findByText("src/App.tsx", undefined, { timeout: 3_000 })).toBeInTheDocument();
+		expect(getWorkspaceReview).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps loading the file tree while the worker answers that it is still starting, and asks again after its Retry-After", async () => {
+		resetCloudWorkerStartingForTests();
+		getWorkspaceReview.mockReset().mockResolvedValue(mixedReview());
+		getWorkspaceReviewDiffs.mockResolvedValue({ workspaceVersion: "v1", groups: [] });
+		getWorkspaceReviewTree.mockRejectedValueOnce(startingAnswer())
+			.mockResolvedValue({ path: "", truncated: false, entries: [{ name: "notes.txt", path: "notes.txt", type: "file", status: "untracked", size: 5 }] });
+		renderExplorer();
+		await userEvent.click(await screen.findByRole("tab", { name: "Files" }));
+		await waitFor(() => expect(getWorkspaceReviewTree).toHaveBeenCalledTimes(1));
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		// Still starting is not an error: no 409 message, no Retry.
+		expect(screen.getByText("Loading files...")).toBeInTheDocument();
+		expect(screen.queryByText("The session's workspace is still starting.")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+		expect(getWorkspaceReviewTree).toHaveBeenCalledTimes(1);
+		expect(await screen.findByRole("treeitem", { name: /notes\.txt/ }, { timeout: 3_000 })).toBeInTheDocument();
+		expect(getWorkspaceReviewTree).toHaveBeenCalledTimes(2);
+		resetCloudWorkerStartingForTests();
+	});
+
+	it("keeps the file tree read before on screen while the session's reads wait, and reads it again once they may", async () => {
+		resetCloudWorkerStartingForTests();
+		getWorkspaceReview.mockReset().mockResolvedValue(mixedReview());
+		getWorkspaceReviewDiffs.mockResolvedValue({ workspaceVersion: "v1", groups: [] });
+		getWorkspaceReviewTree.mockResolvedValue({ path: "", truncated: false, entries: [{ name: "notes.txt", path: "notes.txt", type: "file", status: "untracked", size: 5 }] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderExplorer(session, queryClient);
+		await userEvent.click(await screen.findByRole("tab", { name: "Files" }));
+		expect(await screen.findByRole("treeitem", { name: /notes\.txt/ })).toBeInTheDocument();
+		const calls = getWorkspaceReviewTree.mock.calls.length;
+		act(() => { noteCloudWorkerStarting("org-1", session.id, startingAnswer()); });
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewQueryKey("https://cloud.test", "org-1", session.id) }); });
+		// The worker is not asked meanwhile, and what it answered before stays.
+		expect(screen.getByRole("treeitem", { name: /notes\.txt/ })).toBeInTheDocument();
+		expect(getWorkspaceReviewTree).toHaveBeenCalledTimes(calls);
+		await waitFor(() => expect(getWorkspaceReviewTree.mock.calls.length).toBeGreaterThan(calls), { timeout: 3_000 });
+		expect(screen.getByRole("treeitem", { name: /notes\.txt/ })).toBeInTheDocument();
+		resetCloudWorkerStartingForTests();
+	});
+
+	it("sends one startup retry for a double Retry while it is in flight", async () => {
+		let answer: (value: unknown) => void = () => undefined;
+		retrySessionStartup.mockReset().mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+		const gaveUp: WorkspaceSession = {
+			...session, runtimeConnected: false,
+			cloud: { orgId: "org-1", sandboxProvider: "nodeops", runtimeState: "terminated", startupError: { code: "sandbox_start_failed", message: "The sandbox could not start.", at: "2026-10-31T00:00:00Z" } },
+		};
+		renderExplorer(gaveUp);
+		const retry = screen.getByRole("button", { name: "Retry" });
+		await userEvent.click(retry);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled());
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(retrySessionStartup).toHaveBeenCalledTimes(1);
+		await act(async () => answer({}));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+	});
+
 	it("says a session whose worker will not come back has no files, instead of loading forever", async () => {
 		resumeSession.mockReset().mockResolvedValue({});
+		retrySessionStartup.mockReset().mockResolvedValue({});
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const gaveUp: WorkspaceSession = {
 			...session, runtimeConnected: false,
@@ -137,9 +225,12 @@ describe("CloudWorkspaceExplorer", () => {
 		expect(screen.getByText("The sandbox could not start.")).toBeInTheDocument();
 		expect(screen.queryByText("Loading files...")).not.toBeInTheDocument();
 		expect(getWorkspaceReview).not.toHaveBeenCalled();
-		// Retry asks AO to start the session again.
+		// Retry asks AO to retry the failed startup. A resume would leave a
+		// session AO parked after a failed start parked (prod: five resumes
+		// that each answered and started nothing).
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-		expect(resumeSession).toHaveBeenCalledWith("org-1", "session-1");
+		expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "session-1");
+		expect(resumeSession).not.toHaveBeenCalled();
 		// A deleted session's worker is gone for good: no Retry.
 		view.rerender(
 			<QueryClientProvider client={queryClient}>
@@ -148,6 +239,56 @@ describe("CloudWorkspaceExplorer", () => {
 		);
 		expect(screen.getByText("Files are not available for this session.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+	});
+
+	it("wakes a session whose worker could not prepare its workspace, which prepares it again as it starts", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		retrySessionStartup.mockReset().mockResolvedValue({});
+		renderExplorer({
+			...session, runtimeConnected: false,
+			cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "stopped", startupError: { code: "repository_checkout_failed", message: "The repository checkout failed.", at: "2026-10-31T00:00:00Z" } },
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(resumeSession).toHaveBeenCalledWith("org-1", "session-1");
+		expect(retrySessionStartup).not.toHaveBeenCalled();
+	});
+
+	it("wakes a runtime that ended without a startup reason, which AO did not park", async () => {
+		resumeSession.mockReset().mockResolvedValue({});
+		retrySessionStartup.mockReset().mockResolvedValue({});
+		renderExplorer({ ...session, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "terminated" } });
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(resumeSession).toHaveBeenCalledWith("org-1", "session-1");
+		expect(retrySessionStartup).not.toHaveBeenCalled();
+	});
+
+	it("offers no Retry for a parked session that was then deleted", () => {
+		renderExplorer({
+			...session, runtimeConnected: false, isTerminated: true,
+			cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "terminated", startupError: { code: "sandbox_unresponsive", message: "The sandbox stopped responding.", at: "2026-11-26T00:00:00Z" } },
+		});
+		expect(screen.getByText("The sandbox stopped responding.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["a session no longer waiting on a failed startup", new CloudCpError("This session is not waiting on a failed startup, so there is nothing to retry.", { status: 409, code: "startup_retry_unavailable" }), "This session can't be retried right now."],
+		["any other refusal", new CloudCpError("Your plan's usage limit is reached.", { status: 402, code: "plan_required" }), "Couldn't retry: Your plan's usage limit is reached."],
+	])("says why a startup retry failed (%s) as the failure card does, and sends the next Retry as a startup retry", async (_name, failure, said) => {
+		resumeSession.mockReset().mockResolvedValue({});
+		retrySessionStartup.mockReset().mockRejectedValueOnce(failure).mockResolvedValue({});
+		renderExplorer({
+			...session, runtimeConnected: false,
+			cloud: { orgId: "org-1", sandboxProvider: "freestyle", runtimeState: "terminated", startupError: { code: "sandbox_unresponsive", message: "The sandbox stopped responding.", at: "2026-11-26T00:00:00Z" } },
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText(said)).toBeInTheDocument();
+		// A retry that fails again can be sent again.
+		await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(screen.queryByText(said)).not.toBeInTheDocument());
+		expect(retrySessionStartup).toHaveBeenCalledTimes(2);
+		expect(resumeSession).not.toHaveBeenCalled();
 	});
 
 	it("switches from categorized changes to the complete repository tree", async () => {

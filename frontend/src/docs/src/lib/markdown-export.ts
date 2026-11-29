@@ -2,9 +2,9 @@ import type { BlockContent, DefinitionContent, ListItem, Nodes, Paragraph, Paren
 import type { MdxJsxAttribute, MdxJsxExpressionAttribute, MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx";
 import type { Info, State } from "mdast-util-to-markdown";
 import { toString } from "mdast-util-to-string";
-import { withTrailingSlash } from "../i18n/paths";
 import { COMPANY } from "./constants";
-import { DOWNLOADS } from "./downloads";
+import { DESKTOP_DOWNLOADS, downloadUrl } from "./downloads";
+import { STATUS_LABEL, type PlatformStatus } from "./platform-status";
 
 // The Markdown copies of the docs (llms.txt, llms-full.txt and each `.md`
 // page) are read by tools that do not run MDX, so every JSX element is
@@ -18,15 +18,17 @@ type Block = BlockContent | DefinitionContent;
 export const JSX_TAG = /<[A-Z][A-Za-z]*[\s/>]/;
 
 /**
- * An absolute docs URL for a site link such as `/quickstart#install`. Article
- * paths get the trailing slash their pages have; files such as `/llms.txt`
- * and links with a query keep their path. Other links are returned unchanged.
+ * An absolute URL for a site link such as `/quickstart#install`. Article
+ * links point at the article's Markdown copy (`/quickstart.md#install`), so a
+ * reader of the copies can keep following them; files such as `/llms.txt` and
+ * links with a query keep their path. Other links are returned unchanged.
  */
 export function absoluteDocsUrl(href: string): string {
   if (!href.startsWith("/") || href.startsWith("//")) return href;
   const [, path = "", rest = ""] = href.match(/^([^?#]*)(.*)$/) ?? [];
-  const isArticle = !rest.startsWith("?") && !/\.[A-Za-z0-9]+$/.test(path);
-  return `${COMPANY.DOCS_URL}${isArticle ? withTrailingSlash(path) : path}${rest}`;
+  if (rest.startsWith("?") || /\.[A-Za-z0-9]+$/.test(path)) return `${COMPANY.DOCS_URL}${path}${rest}`;
+  const trimmed = path.replace(/\/+$/, "");
+  return `${COMPANY.DOCS_URL}${trimmed || "/index"}.md${rest}`;
 }
 
 function attribute(node: JsxElement, name: string): string | undefined {
@@ -111,27 +113,39 @@ function listOf(node: JsxElement, name: string, ordered: boolean, item: (child: 
   return [{ type: "list", ordered, spread: ordered, children: items }, ...rest];
 }
 
-function downloadsTable(): RootContent {
-  const cell = (children: PhrasingContent[]) => ({ type: "tableCell" as const, children });
-  return {
-    type: "table",
-    align: [null, null],
-    children: [
-      { type: "tableRow", children: [cell([text("Platform")]), cell([text("Download")])] },
-      ...DOWNLOADS.map(({ platform, assets }) => ({
-        type: "tableRow" as const,
-        children: [
-          cell([text(platform)]),
-          cell(
-            assets.flatMap(({ label, url }, index): PhrasingContent[] => [
-              ...(index > 0 ? [text(" · ")] : []),
-              { type: "link", url, children: [text(label)] },
-            ]),
-          ),
-        ],
-      })),
-    ],
-  };
+function bulletList(items: PhrasingContent[][]): RootContent {
+  return { type: "list", ordered: false, spread: false, children: items.map((line) => listItem([{ type: "paragraph", children: line }])) };
+}
+
+/** `<InstallDownloads />`: a list of direct release download links. */
+function downloads(): RootContent[] {
+  return [
+    { type: "paragraph", children: [text("Download the latest Orchestrator desktop release:")] },
+    bulletList(
+      DESKTOP_DOWNLOADS.map(({ platform, assets }) => [
+        text(`${platform}: `),
+        ...assets.flatMap(([label, asset], index): PhrasingContent[] => [
+          ...(index > 0 ? [text(" · ")] : []),
+          { type: "link", url: downloadUrl(asset), children: [text(label)] },
+        ]),
+      ]),
+    ),
+  ];
+}
+
+/** `<PlatformSupport />`: each platform's status, then its note. */
+function platformSupport(node: JsxElement): RootContent[] {
+  const status = (name: string) => STATUS_LABEL[(attribute(node, name) as PlatformStatus | undefined) ?? "full"] ?? STATUS_LABEL.full;
+  const note = attribute(node, "note");
+  return [
+    { type: "paragraph", children: [text("Platform support:")] },
+    bulletList([
+      [text(`macOS: ${status("macos")}`)],
+      [text(`Linux: ${status("linux")}`)],
+      [text(`Windows: ${status("windows")}`)],
+    ]),
+    ...(note ? [{ type: "paragraph" as const, children: [text(note)] }] : []),
+  ];
 }
 
 /** The plain Markdown that stands in for a docs component. */
@@ -157,17 +171,9 @@ function replacement(node: JsxElement): RootContent[] {
       return [...(value ? [{ type: "paragraph" as const, children: [strong(value)] }] : []), ...blocks(node)];
     }
     case "InstallDownloads":
-      return [downloadsTable()];
-    case "PlatformSupport": {
-      const label: Record<string, string> = { full: "supported", partial: "limited", none: "not supported" };
-      const platforms = [
-        ["macOS", attribute(node, "macos")],
-        ["Linux", attribute(node, "linux")],
-        ["Windows", attribute(node, "windows")],
-      ].map(([name, status]) => `${name}: ${label[status ?? "full"] ?? status}`);
-      const note = attribute(node, "note");
-      return [{ type: "paragraph", children: [text(`${platforms.join(". ")}.${note ? ` ${note}` : ""}`)] }];
-    }
+      return downloads();
+    case "PlatformSupport":
+      return platformSupport(node);
     case "PluginCard": {
       const name = attribute(node, "name") ?? "";
       const href = attribute(node, "href");
@@ -197,7 +203,7 @@ function plain(nodes: RootContent[]): RootContent[] {
 }
 
 /** The options of the processed Markdown, set in `source.config.ts` and used by the tests. */
-export const PROCESSED_MARKDOWN = { headingIds: false, stringify: stringifyForExport };
+export const PROCESSED_MARKDOWN = { headingIds: false, bullet: "-" as const, stringify: stringifyForExport };
 
 /**
  * The `stringify` hook of the processed Markdown: writes the whole article

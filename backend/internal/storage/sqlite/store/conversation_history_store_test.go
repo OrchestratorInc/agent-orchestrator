@@ -119,7 +119,7 @@ func TestConversationFailureCodeSurvivesSnapshotReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.SettleTurnWithFailureCode(ctx, conversation, "provider-key-turn", domain.TurnStateFailed,
-		"ACP internal detail", domain.ConversationFailureProviderKeyMissing, histClock); err != nil {
+		"ACP internal detail", domain.ConversationFailureProviderKeyMissing, time.Time{}, histClock); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 0)
@@ -128,6 +128,35 @@ func TestConversationFailureCodeSurvivesSnapshotReload(t *testing.T) {
 	}
 	if len(snapshot.Turns) != 1 || snapshot.Turns[0].FailureCode != domain.ConversationFailureProviderKeyMissing || snapshot.Turns[0].ErrorMessage != "ACP internal detail" {
 		t.Fatalf("turns = %+v", snapshot.Turns)
+	}
+}
+
+func TestLateProviderBindDoesNotReopenASettledTurn(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	if _, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+		domain.ConversationMessage{ID: "late-prompt", Text: "hello", Origin: domain.MessageOriginHuman},
+		"late-turn", histClock); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkTurnDispatching(ctx, "late-turn"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleTurnByID(ctx, "late-turn", domain.TurnStateInterrupted, "", histClock); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindTurnToProvider(ctx, "late-turn", "provider-late-turn", histClock); !errors.Is(err, store.ErrTurnSettled) {
+		t.Fatalf("late bind = %v, want ErrTurnSettled", err)
+	}
+	if err := s.MarkTurnDispatching(ctx, "late-turn"); !errors.Is(err, store.ErrTurnSettled) {
+		t.Fatalf("late dispatch mark = %v, want ErrTurnSettled", err)
+	}
+	snapshot, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Turns) != 1 || snapshot.Turns[0].State != domain.TurnStateInterrupted || snapshot.Turns[0].ProviderTurnID != "" {
+		t.Fatalf("turns = %+v, want the interrupted turn unchanged", snapshot.Turns)
 	}
 }
 
@@ -928,6 +957,9 @@ func TestConversationSnapshotKeepsHumanPromptFactOutsidePage(t *testing.T) {
 			wantHuman, ok := want[turn.ID]
 			if !ok || turn.State != domain.TurnStateFailed || turn.HasHumanPrompt != wantHuman {
 				t.Errorf("%s turn=%s state=%s hasHumanPrompt=%v, want failed/%v", name, turn.ID, turn.State, turn.HasHumanPrompt, wantHuman)
+			}
+			if turn.HasEventPrompt == wantHuman {
+				t.Errorf("%s turn=%s hasEventPrompt=%v, want %v", name, turn.ID, turn.HasEventPrompt, !wantHuman)
 			}
 		}
 	}
@@ -1867,6 +1899,41 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	assertCleanupState(domain.TurnStateFailed, domain.ActivityStatusFailed)
 }
 
+func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	for _, activity := range []domain.ConversationActivity{
+		{ID: "cycle-compaction", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusRunning,
+			Summary: "Compacting conversation", Detail: []byte(`{"event":"compaction"}`), ProviderItemID: "cycle-compaction-item"},
+		{ID: "cycle-tool", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusRunning,
+			Summary: "Run", ProviderItemID: "cycle-tool-item"},
+	} {
+		if err := s.UpsertActivity(ctx, conversation, "", activity, histClock); err != nil {
+			t.Fatalf("UpsertActivity(%s): %v", activity.ID, err)
+		}
+	}
+
+	if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("SettleOrphanedTurns: %v", err)
+	}
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	states := map[string]domain.ActivityStatus{}
+	for _, activity := range snapshot.Activities {
+		states[activity.ID] = activity.Status
+	}
+	// Nothing settles a compaction row with no turn once its controller is gone.
+	if states["cycle-compaction"] != domain.ActivityStatusFailed {
+		t.Errorf("turn-less compaction = %q, want failed", states["cycle-compaction"])
+	}
+	// Other turn-less rows settle by their own updates, as before.
+	if states["cycle-tool"] != domain.ActivityStatusRunning {
+		t.Errorf("turn-less tool = %q, want running", states["cycle-tool"])
+	}
+}
+
 func TestCleanupOwnedControllerWorkOnlySettlesReboundSessionWork(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -1995,5 +2062,105 @@ func TestAppendUserMessagePersistsContinuation(t *testing.T) {
 	}
 	if continuation["asked"] || !continuation["continued"] {
 		t.Fatalf("continuation by message = %v, want only the continue marked", continuation)
+	}
+}
+
+// The chat host replays a pending question after a reconnect, and a question
+// reaches the store with only its request id. The replay must land on the row
+// AO already stored rather than tripping the (conversation_id, request_id)
+// index and stopping the whole projection with the turn still running (#7944).
+func TestUpsertActivityReplayRefreshesTheStoredQuestionInsteadOfColliding(t *testing.T) {
+	s, _, conversation := conversationFixture(t)
+	ctx := context.Background()
+	activity := domain.ConversationActivity{
+		ID: "question", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending,
+		Summary: "Questions", RequestID: "replayed-request",
+		Detail: []byte(`{"inputMode":"form","message":"Questions"}`),
+	}
+	if err := s.UpsertActivity(ctx, conversation, "", activity, histClock); err != nil {
+		t.Fatalf("UpsertActivity: %v", err)
+	}
+
+	replay := activity
+	replay.ID = "question-replay"
+	if err := s.UpsertActivity(ctx, conversation, "", replay, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("replayed UpsertActivity: %v", err)
+	}
+
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	rows, status := questionRowsByRequest(snapshot, "replayed-request")
+	if rows != 1 || status != domain.ActivityStatusPending {
+		t.Fatalf("after replay: rows=%d status=%q, want one pending row", rows, status)
+	}
+
+	// A question the user answered is not reopened by a late replay.
+	if err := s.ResolveApproval(ctx, conversation, "replayed-request",
+		`{"resolvedBy":"user"}`, histClock.Add(2*time.Minute)); err != nil {
+		t.Fatalf("ResolveApproval: %v", err)
+	}
+	late := activity
+	late.ID = "question-late-replay"
+	if err := s.UpsertActivity(ctx, conversation, "", late, histClock.Add(3*time.Minute)); err != nil {
+		t.Fatalf("late replayed UpsertActivity: %v", err)
+	}
+	snapshot, err = s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot after late replay: %v", err)
+	}
+	rows, status = questionRowsByRequest(snapshot, "replayed-request")
+	if rows != 1 || status != domain.ActivityStatusResolved {
+		t.Fatalf("after late replay: rows=%d status=%q, want the one resolved row kept", rows, status)
+	}
+}
+
+func questionRowsByRequest(
+	snapshot store.ConversationSnapshot, requestID string,
+) (int, domain.ActivityStatus) {
+	rows := 0
+	status := domain.ActivityStatus("")
+	for _, activity := range snapshot.Activities {
+		if activity.RequestID == requestID {
+			rows++
+			status = activity.Status
+		}
+	}
+	return rows, status
+}
+
+// settleOrphanedWork fails a pending question and its turn in the same pass,
+// so a replay that reopened it would leave a pending question on a failed
+// turn — one the dock never shows, because latestPendingInteraction only
+// docks a question linked to the running turn. A failed row stays failed.
+func TestUpsertActivityReplayDoesNotReopenAFailedQuestion(t *testing.T) {
+	s, _, conversation := conversationFixture(t)
+	ctx := context.Background()
+	activity := domain.ConversationActivity{
+		ID: "question", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending,
+		Summary: "Questions", RequestID: "replayed-request",
+		Detail: []byte(`{"inputMode":"form","message":"Questions"}`),
+	}
+	if err := s.UpsertActivity(ctx, conversation, "", activity, histClock); err != nil {
+		t.Fatalf("UpsertActivity: %v", err)
+	}
+	if err := s.FailPendingInputs(ctx, conversation, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("FailPendingInputs: %v", err)
+	}
+
+	replay := activity
+	replay.ID = "question-replay"
+	if err := s.UpsertActivity(ctx, conversation, "", replay, histClock.Add(2*time.Minute)); err != nil {
+		t.Fatalf("replayed UpsertActivity: %v", err)
+	}
+
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	rows, status := questionRowsByRequest(snapshot, "replayed-request")
+	if rows != 1 || status != domain.ActivityStatusFailed {
+		t.Fatalf("after replay: rows=%d status=%q, want the one failed row kept", rows, status)
 	}
 }

@@ -3,9 +3,10 @@ import defaultMdxComponents from "fumadocs-ui/mdx";
 import { Children, cloneElement, isValidElement, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import type { MDXComponents } from "mdx/types";
 import type { CodeBlockProps } from "fumadocs-ui/components/codeblock";
-import { DOWNLOADS } from "@/lib/downloads";
 import { LocalizedCodeBlock } from "./code-block";
+import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
 import { Tab, Tabs } from "./docs-tabs";
+import { DESKTOP_DOWNLOADS, downloadUrl } from "@/lib/downloads";
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -189,13 +190,7 @@ export function PluginCard({
   );
 }
 
-type Status = "full" | "partial" | "none";
-
-const STATUS_LABEL: Record<Status, string> = {
-  full: "Supported",
-  partial: "Limited",
-  none: "Not supported",
-};
+type Status = PlatformStatus;
 
 const STATUS_DOT: Record<Status, string> = {
   full: "bg-green-400",
@@ -245,6 +240,8 @@ export function PlatformSupport({
 }
 
 export function InstallDownloads() {
+  const downloads = DESKTOP_DOWNLOADS;
+
   return (
     <div style={{ marginBlock: "1.25rem", overflowX: "auto" }}>
       <table>
@@ -253,15 +250,15 @@ export function InstallDownloads() {
           <tr><th scope="col">Platform</th><th scope="col">Download</th></tr>
         </thead>
         <tbody>
-          {DOWNLOADS.map(({ platform, assets }) => (
+          {downloads.map(({ platform, assets }) => (
             <tr key={platform}>
               <th scope="row">{platform}</th>
               <td>
                 <div style={{ display: "flex", flexWrap: "wrap", columnGap: "0.4rem", rowGap: "0.25rem" }}>
-                  {assets.map(({ label, url }, index) => (
-                    <span key={url}>
+                  {assets.map(([label, asset], index) => (
+                    <span key={asset}>
                       {index > 0 && <span aria-hidden="true"> · </span>}
-                      <a href={url}>{label}</a>
+                      <a href={downloadUrl(asset)}>{label}</a>
                     </span>
                   ))}
                 </div>

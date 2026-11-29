@@ -1,10 +1,10 @@
-import { Check, X } from "lucide-react";
+import { Check, X } from "@/components/app-icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import type { SessionProvisionStep } from "../../types/workspace";
 import { Button } from "../ui/button";
-import { ResponseSpinner } from "./ChatTimelineItems";
+import { ResponseSpinner, STEP_MARK_SLOT_CLASS } from "./ChatTimelineItems";
 
 type StepStatus = SessionProvisionStep["status"] | "failed";
 
@@ -17,20 +17,25 @@ export function SessionStartup({
 	failed,
 	steps,
 	error,
+	errorDetail,
 	agentName,
 	onRetry,
 	retrying,
 	retryError,
+	retryLabel,
 }: {
 	failed: boolean;
 	steps: readonly SessionProvisionStep[];
 	error?: string;
+	/** What the failed step printed (git's output for a failed checkout), shown as is under the error. */
+	errorDetail?: string;
 	agentName: string;
 	branch?: string;
 	namingBranch?: boolean;
 	onRetry?: () => void;
 	retrying?: boolean;
 	retryError?: string;
+	retryLabel?: string;
 }) {
 	const { t } = useTranslation();
 	// A start that has just begun reveals its steps one by one; reopening a session
@@ -58,9 +63,10 @@ export function SessionStartup({
 							className={cn("flex min-h-7 items-center gap-2 text-xs", stagger && "session-startup-step-in")}
 							style={stagger ? { animationDelay: `${index * 90}ms` } : undefined}
 						>
-							{/* The same 20px slot and gap as the live row's mark above, so every
-							    mark sits on one centre line and the labels start together. */}
-							<span className="flex size-5 shrink-0 items-center justify-center">
+							{/* The same slot and gap as the live row's mark above and the step
+							    rows' icons, so every mark starts on one left edge and the
+							    labels start together. */}
+							<span className={STEP_MARK_SLOT_CLASS}>
 								<StepIcon status={status} />
 							</span>
 							<span className="sr-only">{t(`chat.startup.status.${status}`)}:</span>
@@ -80,18 +86,38 @@ export function SessionStartup({
 				})}
 			</ol>
 			{failed ? (
-				<div className="mt-1 flex flex-col items-start gap-2 pl-7">
+				<div className="mt-1 flex flex-col items-start gap-2 pl-5">
 					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
+					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
 					<p className="text-xs leading-snug text-muted-foreground">{t("chat.startup.saved")}</p>
 					{onRetry ? (
-						<Button type="button" size="sm" variant="outline" onClick={onRetry} disabled={retrying}>
-							{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}
+						<Button type="button" size="sm" variant="secondary" onClick={onRetry} disabled={retrying}>
+							{retrying ? t("chat.startup.retrying") : retryLabel ?? t("chat.startup.retry")}
 						</Button>
 					) : null}
 					{retryError ? <p role="alert" className="text-xs leading-snug text-destructive">{retryError}</p> : null}
 				</div>
 			) : null}
 		</section>
+	);
+}
+
+/**
+ * A failed start's output as printed (git's error and each repository's state
+ * for a failed checkout), which the error above it names: scrollable and
+ * selectable so it can be read and copied.
+ */
+export function StartupErrorDetail({ detail, className }: { detail: string; className?: string }) {
+	return (
+		<pre
+			className={cn(
+				"max-h-48 w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-left font-mono text-xs text-muted-foreground select-text",
+				className,
+			)}
+			data-testid="session-startup-detail"
+		>
+			{detail}
+		</pre>
 	);
 }
 

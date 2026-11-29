@@ -8,6 +8,7 @@ import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
+import { DESKTOP_DOWNLOADS, downloadUrl } from "./downloads";
 import { absoluteDocsUrl, JSX_TAG, PROCESSED_MARKDOWN } from "./markdown-export";
 
 const contentDir = fileURLToPath(new URL("../../content/", import.meta.url));
@@ -59,7 +60,7 @@ describe("Markdown export", () => {
     const markdown = await exported(
       '<Cards>\n  <Card title="Quickstart" description="Run one worker." href="/quickstart" />\n</Cards>\n',
     );
-    expect(markdown.trim()).toBe("* [Quickstart](https://docs.orchestrator.inc/quickstart/): Run one worker.");
+    expect(markdown.trim()).toBe("- [Quickstart](https://docs.orchestrator.inc/quickstart.md): Run one worker.");
   });
 
   it("writes steps as a numbered list and callouts as quotes", async () => {
@@ -69,12 +70,12 @@ describe("Markdown export", () => {
     expect(markdown).toContain("1. Install.");
     expect(markdown).toContain("2. Run.");
     expect(markdown).toContain("> **Note**");
-    expect(markdown).toContain("> Read [this](https://docs.orchestrator.inc/faq/#cost).");
+    expect(markdown).toContain("> Read [this](https://docs.orchestrator.inc/faq.md#cost).");
   });
 
   it("keeps content placed between cards", async () => {
     const markdown = await exported('<Cards>\n  <Card title="A" href="/a" />\n\n  Some note.\n</Cards>\n');
-    expect(markdown).toContain("[A](https://docs.orchestrator.inc/a/)");
+    expect(markdown).toContain("[A](https://docs.orchestrator.inc/a.md)");
     expect(markdown).toContain("Some note.");
   });
 
@@ -87,19 +88,56 @@ describe("Markdown export", () => {
 
   it("keeps inline content next to blocks in one paragraph", async () => {
     const markdown = await exported("<div>\nSee <code>ao</code> here.\n\n- item\n</div>\n");
-    expect(markdown).toBe("See `ao` here.\n\n* item\n");
+    expect(markdown).toBe("See `ao` here.\n\n- item\n");
   });
 
-  it("writes the downloads as a table", async () => {
-    const markdown = await exported("<InstallDownloads />\n");
-    expect(markdown).toContain("| Platform");
-    expect(markdown).toContain("agent-orchestrator-darwin-arm64.dmg");
+  it("writes the downloads as a list of direct links, one per platform", async () => {
+    const markdown = await exported("Start here.\n\n<InstallDownloads />\n\nThen open the app.\n");
+    for (const { assets } of DESKTOP_DOWNLOADS) {
+      for (const [, asset] of assets) expect(markdown).toContain(`(${downloadUrl(asset)})`);
+    }
+    expect(markdown).toContain(
+      "- macOS Apple silicon: [Disk image](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/Orchestrator-darwin-arm64.dmg)",
+    );
+    expect(markdown.startsWith("Start here.\n\nDownload the latest Orchestrator desktop release:\n\n")).toBe(true);
+    expect(markdown.endsWith("\n\nThen open the app.\n")).toBe(true);
+    expect(markdown.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(DESKTOP_DOWNLOADS.length);
+  });
+
+  it("writes every card as an absolute link to the Markdown copy", async () => {
+    const markdown = await exported(
+      [
+        "<Cards>",
+        '  <Card title="Remote" href="/configuration/remote-access#pairing" description="Pair a phone." />',
+        "",
+        '  <Card',
+        '    title="Home"',
+        '    href="/"',
+        "  />",
+        "</Cards>",
+        "",
+      ].join("\n"),
+    );
+    expect(markdown).toBe(
+      "- [Remote](https://docs.orchestrator.inc/configuration/remote-access.md#pairing): Pair a phone.\n- [Home](https://docs.orchestrator.inc/index.md)\n",
+    );
+  });
+
+  it("spells out platform support and its note", async () => {
+    const markdown = await exported('<PlatformSupport macos="full" linux="partial" windows="none" note={<>Agents vary.</>} />\n');
+    expect(markdown).toBe("Platform support:\n\n- macOS: Supported\n- Linux: Limited\n- Windows: Not supported\n\nAgents vary.\n");
+  });
+
+  it("leaves components inside code blocks alone", async () => {
+    const source = '```mdx\n<InstallDownloads />\n<Card title="x" href="/x" />\n```\n\n- ```mdx\n  <InstallDownloads />\n  ```\n';
+    expect(await exported(source)).toBe(source);
   });
 
   it("keeps external links and fragments", () => {
     expect(absoluteDocsUrl("https://orchestrator.inc/compare/")).toBe("https://orchestrator.inc/compare/");
     expect(absoluteDocsUrl("#configuration-fields")).toBe("#configuration-fields");
-    expect(absoluteDocsUrl("/")).toBe("https://docs.orchestrator.inc/");
+    expect(absoluteDocsUrl("/")).toBe("https://docs.orchestrator.inc/index.md");
+    expect(absoluteDocsUrl("/guides/cloud/#setup")).toBe("https://docs.orchestrator.inc/guides/cloud.md#setup");
     expect(absoluteDocsUrl("/llms-full.txt")).toBe("https://docs.orchestrator.inc/llms-full.txt");
     expect(absoluteDocsUrl("/search?q=ci")).toBe("https://docs.orchestrator.inc/search?q=ci");
   });

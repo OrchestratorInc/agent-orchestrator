@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createCloudCpClient } from "./client";
+import { createCloudCpClient, MAX_GITHUB_REPOSITORY_DESCRIPTION, retryAfterMs } from "./client";
+import { CloudCpAuthError, CloudCpError } from "./errors";
 
 describe("Cloud control-plane interface transitions", () => {
 	it("preserves caller message ids for Cloud send retries and steering", async () => {
@@ -11,6 +12,46 @@ describe("Cloud control-plane interface transitions", () => {
 		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-message-id");
 		expect(fetchImpl.mock.calls[1]?.[0]).toContain("/turns/turn/steer");
 		expect(((fetchImpl.mock.calls[1]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-steer-id");
+	});
+	it("routes a Cloud review conversation and prompt suggestion to their session routes", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ events: [], hasMore: false, nextAfter: 0, event: {}, turnId: "t", prompt: "" }), { status: 202, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.listReviewChatEvents("org", "session", "run", { after: 7, limit: 500 });
+		await client.sendReviewChatMessage("org", "session", "run", "Why?", { idempotencyKey: "message-1" });
+		await client.interruptReviewChat("org", "session", "run");
+		await client.suggestChatPrompt("org", "session", { turnId: "t", messages: [{ role: "user", text: "Hi" }] });
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		expect(calls[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/reviews/run/chat-events?after=7&limit=500");
+		expect(calls[1][0]).toContain("/orgs/org/sessions/session/reviews/run/chat/messages");
+		expect(JSON.parse(calls[1][1].body as string)).toEqual({ text: "Why?" });
+		expect(new Headers(calls[1][1].headers).get("Idempotency-Key")).toBe("message-1");
+		expect(calls[2][0]).toContain("/orgs/org/sessions/session/reviews/run/chat/interrupt");
+		expect(calls[3][0]).toContain("/orgs/org/sessions/session/chat/prompt-suggestion");
+		expect(JSON.parse(calls[3][1].body as string)).toEqual({ turnId: "t", messages: [{ role: "user", text: "Hi" }] });
+	});
+	it("routes cloud automations to their organization routes, a run now with an Idempotency-Key", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ items: [], page: { hasMore: false }, automation: {}, run: {}, subscribed: true }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.listAutomations("org", { projectId: "p1", limit: 100 });
+		await client.createAutomation("org", { projectId: "p1", displayName: "Debt", prompt: "List debt.", harness: "codex", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "Asia/Kolkata", mode: "trusted", maxRuntimeMinutes: 60, deleteSessionOnComplete: false, enabled: true });
+		await client.updateAutomation("org", "a1", { enabled: false });
+		await client.runAutomationNow("org", "a1", { idempotencyKey: "run-1" });
+		await client.setAutomationSubscription("org", "a1", false);
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		expect(calls[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/automations?projectId=p1&limit=100");
+		expect(calls[1][1].method).toBe("POST");
+		expect(JSON.parse(calls[1][1].body as string)).toMatchObject({ rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", timezone: "Asia/Kolkata" });
+		expect(calls[2]).toEqual([expect.stringContaining("/orgs/org/automations/a1"), expect.objectContaining({ method: "PATCH" })]);
+		expect(calls[3][0]).toContain("/orgs/org/automations/a1/runs");
+		expect(calls[3][1].method).toBe("POST");
+		expect(new Headers(calls[3][1].headers).get("Idempotency-Key")).toBe("run-1");
+		expect(calls[4]).toEqual([expect.stringContaining("/orgs/org/automations/a1/subscription"), expect.objectContaining({ method: "DELETE" })]);
+	});
+	it("gives a run now an Idempotency-Key when the caller names none", async () => {
+		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ run: {} }), { status: 202, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.runAutomationNow("org", "a1");
+		expect(new Headers((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers).get("Idempotency-Key")).toBeTruthy();
 	});
 	it("routes an ACP approval decision to the session request", async () => {
 		const fetchImpl = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 202, headers: { "Content-Type": "application/json" } }));
@@ -84,6 +125,109 @@ describe("cloud control-plane Coder template parameters", () => {
 		expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org%2Fa/coder-templates/tpl%201/parameters/evaluate");
 		expect(init).toMatchObject({ method: "POST" });
 		expect(JSON.parse(String(init.body))).toEqual({ values: { github_repos: "[\"Other\"]" } });
+	});
+});
+
+describe("cloud control-plane harness versions", () => {
+	const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+
+	it("lists the organization's harness versions, refreshing the newest releases on request", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => ok({ editable: true, agents: [] }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.listOrgHarnessVersions("org/a")).resolves.toEqual({ editable: true, agents: [] });
+		await client.listOrgHarnessVersions("org/a", { refresh: true });
+		expect(fetchImpl.mock.calls[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org%2Fa/harness-versions");
+		expect(fetchImpl.mock.calls[1][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org%2Fa/harness-versions?refresh=true");
+	});
+
+	it("updates a harness to the version the caller saw, and resets it to the AO-tested one", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => ok({ agentId: "codex" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.installOrgHarnessVersion("org-1", "codex", "0.167.0");
+		const [url, init] = fetchImpl.mock.calls[0];
+		expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/harness-versions/codex/install");
+		expect(init).toMatchObject({ method: "POST" });
+		expect(JSON.parse(String(init.body))).toEqual({ method: "ao-cloud", operation: "update", expectedVersion: "0.167.0" });
+		await client.resetOrgHarnessVersion("org-1", "codex");
+		expect(fetchImpl.mock.calls[1][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/harness-versions/codex");
+		expect(fetchImpl.mock.calls[1][1]).toMatchObject({ method: "DELETE" });
+	});
+});
+
+describe("cloud control-plane data retention", () => {
+	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+	const retention = { retentionDays: 180, defaultDays: 180, options: [30, 60, 90, 180, 365], updatedAt: null };
+
+	it("reads the signed-in user's retention", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json(retention));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.getDataRetention()).resolves.toEqual(retention);
+		const [url, init] = fetchImpl.mock.calls[0];
+		expect(url).toBe("https://cloud.example.test/api/cloud/v1/me/data-retention");
+		expect(init).toMatchObject({ method: "GET" });
+	});
+
+	it("counts with a dry run, then changes the period", async () => {
+		const fetchImpl = vi.fn()
+			.mockImplementationOnce(async () => json({ ...retention, sessionsToDelete: 4 }))
+			.mockImplementationOnce(async () => json({ ...retention, retentionDays: 30, updatedAt: "2026-11-15T10:00:00Z", sessionsToDelete: 4 }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.putDataRetention({ retentionDays: 30, dryRun: true })).resolves.toMatchObject({ retentionDays: 180, sessionsToDelete: 4 });
+		await expect(client.putDataRetention({ retentionDays: 30, dryRun: false })).resolves.toMatchObject({ retentionDays: 30, sessionsToDelete: 4 });
+		for (const [index, dryRun] of [[0, true], [1, false]] as const) {
+			const [url, init] = fetchImpl.mock.calls[index];
+			expect(url).toBe("https://cloud.example.test/api/cloud/v1/me/data-retention");
+			expect(init).toMatchObject({ method: "PUT" });
+			expect(JSON.parse(String(init.body))).toEqual({ retentionDays: 30, dryRun });
+		}
+	});
+
+	it("goes back to the default with retentionDays null", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ ...retention, followsDefault: true, sessionsToDelete: 0 }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.putDataRetention({ retentionDays: null })).resolves.toMatchObject({ followsDefault: true });
+		expect(JSON.parse(String(fetchImpl.mock.calls[0][1].body))).toEqual({ retentionDays: null });
+	});
+
+	it("surfaces the control plane's refusal with its code and message", async () => {
+		const fetchImpl = vi.fn()
+			.mockImplementationOnce(async () => json({ error: "Bad Request", code: "invalid_retention", message: "Choose one of the offered periods.", requestId: "r-1" }, 400))
+			.mockImplementationOnce(async () => json({ error: "Unauthorized", code: "unauthorized", message: "Sign in again.", requestId: "r-2" }, 401));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.putDataRetention({ retentionDays: 45, dryRun: true })).rejects.toMatchObject({
+			status: 400, code: "invalid_retention", message: "Choose one of the offered periods.",
+		});
+		await expect(client.putDataRetention({ retentionDays: 30, dryRun: true })).rejects.toBeInstanceOf(CloudCpAuthError);
+	});
+});
+
+describe("cloud control-plane billing Checkout", () => {
+	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+	// A control plane decodes the Checkout body strictly: one without yearly billing refuses
+	// any interval field, so a monthly Checkout must send the plan alone, byte for byte.
+	it("sends the plan alone for monthly, and interval only for a yearly Checkout", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ url: "https://checkout.stripe.test/cs" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.createBillingCheckout("org-1", "starter");
+		await client.createBillingCheckout("org-1", "starter", { interval: "month" });
+		await client.createBillingCheckout("org-1", "pro", { interval: "year" });
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		for (const [url, init] of calls) {
+			expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/billing/checkout");
+			expect(init).toMatchObject({ method: "POST" });
+		}
+		expect(calls.map(([, init]) => init.body)).toEqual([
+			JSON.stringify({ plan: "starter" }),
+			JSON.stringify({ plan: "starter" }),
+			JSON.stringify({ plan: "pro", interval: "year" }),
+		]);
+	});
+
+	it("surfaces a refused yearly Checkout with its code", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => json({ error: "Unprocessable Entity", code: "UNKNOWN_PLAN", message: "This plan isn't sold yearly. Choose monthly billing." }, 422));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await expect(client.createBillingCheckout("org-1", "starter", { interval: "year" })).rejects.toMatchObject({ status: 422, code: "UNKNOWN_PLAN" });
 	});
 });
 
@@ -202,6 +346,11 @@ describe("cloud control-plane session lifecycle", () => {
 			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/chat-events?after=0&limit=500&types=workspace.script.step%2Cagent.ready",
 			expect.objectContaining({ method: "GET" }),
 		);
+		await client.listChatEvents("org/1", "session/1", { before: 40, since: "2026-11-08T10:00:00.000Z", limit: 500 });
+		expect(fetchMock).toHaveBeenLastCalledWith(
+			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/chat-events?limit=500&before=40&since=2026-11-08T10%3A00%3A00.000Z",
+			expect.objectContaining({ method: "GET" }),
+		);
 	});
 
 	it("reads a Cloud project and patches only supplied settings", async () => {
@@ -212,6 +361,14 @@ describe("cloud control-plane session lifecycle", () => {
 		expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1");
 		expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/settings");
 		expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PATCH", body: JSON.stringify({ config: { autoReview: false } }) }));
+	});
+	it("reads an organization's members from its encoded members route", async () => {
+		const members = [{ userId: "u-1", email: "asha@acme.dev", displayName: "Asha Rao", role: "owner", createdAt: "2026-11-01T00:00:00Z" }];
+		const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ members }), { headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.test", getToken: async () => "token", fetchImpl: fetchMock });
+		await expect(client.listOrgMembers("org/1")).resolves.toEqual({ members });
+		expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/orgs/org%2F1/members");
+		expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ method: "GET" }));
 	});
 	it("uses the organization GitHub App installation and repository routes", async () => {
 		const responses = [
@@ -257,6 +414,58 @@ describe("cloud control-plane session lifecycle", () => {
 				config: { worker: { agent: "codex" } },
 			}),
 		}));
+	});
+
+	it("creates a repository for a local folder and a workspace project from it", async () => {
+		const repository = { githubRepositoryId: "77", name: "notes", fullName: "acme/notes", htmlUrl: "https://github.com/acme/notes", defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, access: "write", grantedAt: "" };
+		const responses: Array<[number, unknown]> = [
+			[201, { repository, created: true, pushPath: "/api/cloud/v1/orgs/org-1/github/git/acme/notes.git" }],
+			[201, { project: { id: "project-1", config: { layout: "workspace" } } }],
+		];
+		const fetchMock = vi.fn(async () => {
+			const [status, body] = responses.shift() ?? [500, {}];
+			return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+		});
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+
+		await expect(client.createGitHubRepository("org-1", { name: "notes", owner: "acme" })).resolves.toEqual({
+			repository,
+			created: true,
+			pushPath: "/api/cloud/v1/orgs/org-1/github/git/acme/notes.git",
+		});
+		await client.createGitHubProject("org-1", {
+			githubRepositoryId: "77",
+			displayName: "Platform",
+			config: { layout: "workspace", agentStartsIn: "parent", repos: [{ url: "https://github.com/acme/api" }] },
+		}, { idempotencyKey: "create-1" });
+
+		const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(calls[0]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/github/repositories");
+		expect(calls[0]?.[1]).toEqual(expect.objectContaining({ method: "POST", body: JSON.stringify({ name: "notes", owner: "acme" }) }));
+		expect(new Headers(calls[1]?.[1].headers).get("Idempotency-Key")).toBe("create-1");
+		expect(JSON.parse(calls[1]?.[1].body as string).config.layout).toBe("workspace");
+	});
+
+	it("never sends a project's layout in a settings write, and keeps a repository description within the limit", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ project: {} }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+
+		await client.updateProjectSettings("org-1", "p-1", { config: { layout: "workspace", repos: [{ url: "https://github.com/acme/web" }] } as never });
+		await client.createGitHubRepository("org-1", { name: "notes", description: "é".repeat(400) });
+
+		const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit]>;
+		expect(JSON.parse(calls[0]?.[1].body as string)).toEqual({ config: { repos: [{ url: "https://github.com/acme/web" }] } });
+		expect([...JSON.parse(calls[1]?.[1].body as string).description]).toHaveLength(MAX_GITHUB_REPOSITORY_DESCRIPTION);
+	});
+
+	it("surfaces a repository creation refusal with its code and message", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "unprocessable", code: "repository_owner_required", message: "Choose the GitHub account for the new repository." }), { status: 422, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+
+		const error = await client.createGitHubRepository("org-1", { name: "notes" }).catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(CloudCpError);
+		expect(error).toMatchObject({ status: 422, code: "repository_owner_required", message: "Choose the GitHub account for the new repository." });
 	});
 
 	it("loads detailed pull requests for a cloud session", async () => {
@@ -488,5 +697,241 @@ describe("cloud control-plane session lifecycle", () => {
 			`https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/${path}`,
 			expect.objectContaining({ method: "PATCH", body: JSON.stringify({ [field]: false }) }),
 		);
+	});
+});
+
+describe("Cloud control-plane rate limits", () => {
+	it("keeps how long a 429 asks the caller to wait", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ code: "rate_limited", message: "Too many searches. Try again in a minute." }), {
+			status: 429, headers: { "Content-Type": "application/json", "Retry-After": "60" },
+		}));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const error = await client.searchChats("org", { query: "login" }).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(CloudCpError);
+		expect(error).toMatchObject({ status: 429, code: "rate_limited", retryAfterMs: 60_000, message: "Too many searches. Try again in a minute." });
+	});
+
+	it("reads Retry-After as seconds or as a date", () => {
+		const now = Date.parse("2026-11-01T00:00:00Z");
+		expect(retryAfterMs("60", now)).toBe(60_000);
+		expect(retryAfterMs("Sun, 01 Nov 2026 00:00:30 GMT", now)).toBe(30_000);
+		expect(retryAfterMs("Sat, 31 Oct 2026 00:00:00 GMT", now)).toBe(0);
+		expect(retryAfterMs(null, now)).toBeUndefined();
+		expect(retryAfterMs("soon", now)).toBeUndefined();
+	});
+});
+
+describe("Cloud control-plane share links", () => {
+	const ORG = "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b";
+	const LINK = "0c927f48-7214-4fb1-833a-7c1af5b7bf80";
+	const client = (response: () => Response) => {
+		const fetchImpl = vi.fn().mockImplementation(async () => response());
+		return { fetchImpl, client: createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl }) };
+	};
+
+	it("says how many grants removing who joined by a link changed", async () => {
+		const { fetchImpl, client: cp } = client(() => new Response(JSON.stringify({ removedGrants: 3 }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		expect(await cp.revokeShareLink(ORG, "project", LINK, { removeJoined: true })).toEqual({ removedGrants: 3 });
+		const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+		expect(url).toContain(`/orgs/${ORG}/projects/project/shares/${LINK}/revoke`);
+		expect(init).toMatchObject({ method: "POST", body: JSON.stringify({ removeJoined: true }) });
+	});
+
+	it("takes a plain revoke's 204, or an older control plane's, with no body", async () => {
+		const { fetchImpl, client: cp } = client(() => new Response(null, { status: 204 }));
+		expect(await cp.revokeShareLink(ORG, "project", LINK)).toEqual({});
+		expect((fetchImpl.mock.calls[0]?.[1] as RequestInit).body).toBeUndefined();
+		// An older control plane ignores removeJoined and answers the same way.
+		expect(await cp.revokeShareLink(ORG, "project", LINK, { removeJoined: true })).toEqual({});
+	});
+
+	it("reports a link already revoked as a 404", async () => {
+		const { client: cp } = client(() => new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404, headers: { "Content-Type": "application/json" } }));
+		await expect(cp.revokeShareLink(ORG, "project", LINK)).rejects.toMatchObject({ status: 404 });
+	});
+});
+
+describe("mentions and the personal inbox", () => {
+	function recording(body: unknown = {}, status = 200) {
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const calls = () => fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		return { client, calls };
+	}
+
+	it("reads and marks the caller's notifications across organizations", async () => {
+		const { client, calls } = recording({ items: [], page: { hasMore: false }, unreadCount: 0, latestSequence: 0, updated: 1 });
+		await client.listMyNotifications({ status: "unread", limit: 20 });
+		await client.changeMyNotificationState({ ids: ["n-1"], read: true });
+		await client.changeMyNotificationState({ orgId: "org", sessionId: "session", read: true });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications?status=unread&limit=20");
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications/state");
+		expect(JSON.parse(calls()[1][1].body as string)).toEqual({ ids: ["n-1"], read: true });
+		expect(JSON.parse(calls()[2][1].body as string)).toEqual({ orgId: "org", sessionId: "session", read: true });
+	});
+
+	it("reads and changes the mention and reply switches", async () => {
+		const before = { mentions: true, teamMentions: true, asideReplies: true };
+		const after = { mentions: true, teamMentions: false, asideReplies: true };
+		const fetchImpl = vi.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify(before), { status: 200, headers: { "Content-Type": "application/json" } }))
+			.mockResolvedValueOnce(new Response(JSON.stringify(after), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const calls = () => fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		await expect(client.getMyNotificationPreferences()).resolves.toEqual(before);
+		await expect(client.setMyNotificationPreferences({ teamMentions: false })).resolves.toEqual(after);
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notification-preferences");
+		expect(calls()[1][1].method).toBe("PUT");
+		expect(JSON.parse(calls()[1][1].body as string)).toEqual({ teamMentions: false });
+	});
+
+	it("does not treat a comment 403 as a stale organization", async () => {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ error: "forbidden", code: "prompt_forbidden", message: "No", requestId: "r" }), { status: 403, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl, onForbidden });
+		await expect(client.replyToSessionAside("org", "s", "a", { text: "", clientMessageId: "c", sendToAgent: true, throughSequence: 1, seen: [] })).rejects.toMatchObject({ status: 403, code: "prompt_forbidden" });
+		await expect(client.editSessionAsideReply("org", "s", "a", "r", { text: "x" })).rejects.toMatchObject({ status: 403 });
+		await expect(client.deleteSessionAsideReply("org", "s", "a", "r")).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
+
+	it("sends an explicit zero limit for the threads view, and none when left out", async () => {
+		const { client, calls } = recording({ items: [] });
+		await client.listMyCommentThreads({ status: "open", limit: 0 });
+		await client.listMyCommentThreads({ status: "open" });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/me/comment-threads?status=open&limit=0");
+		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/comment-threads?status=open");
+	});
+
+	it("asks a session's @ menu by name", async () => {
+		const { client, calls } = recording({ people: [], teams: [] });
+		await client.listMentionCandidates("org", "session", { q: "pri", limit: 20 });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/mention-candidates?q=pri&limit=20");
+	});
+
+	it("keeps a validation error's details, so a refused mention says why", async () => {
+		const { client } = recording({ error: "validation_error", code: "validation_error", message: "mentions", requestId: "r", details: { field: "mentions", reason: "outside_session" } }, 422);
+		await expect(client.sendSessionMessage("org", "session", { text: "@Ana hi", mentions: [{ kind: "person", userId: "u-ana" }] }, { idempotencyKey: "k" }))
+			.rejects.toMatchObject({ status: 422, code: "validation_error", details: { field: "mentions", reason: "outside_session" } });
+	});
+});
+
+describe("Cloud control-plane artifact share comments", () => {
+	const thread = {
+		id: "11111111-1111-4111-8111-111111111111",
+		version: 3,
+		status: "open",
+		anchor: { path: "body>main:1>h1:1", tag: "h1", textHash: "9f2c00112233aabb", excerpt: "Title" },
+		createdAt: "2026-11-23T10:00:00Z",
+		updatedAt: "2026-11-23T10:00:00Z",
+		resolvedBy: null,
+		resolvedAt: null,
+		sentToAgentAt: null,
+		sentToAgentCount: 0,
+		comments: [],
+	};
+	const snapshot = { version: 3, currentVersion: 3, revision: 41, you: { userId: "u", isOwner: true }, threads: [thread] };
+
+	function commentsClient(respond: (url: string, init: RequestInit) => Response) {
+		const onForbidden = vi.fn();
+		const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => respond(String(url), init ?? {}));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchImpl as typeof fetch, onForbidden });
+		return { client, fetchImpl, onForbidden, calls: () => fetchImpl.mock.calls as unknown as Array<[string, RequestInit]> };
+	}
+
+	const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+		new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
+
+	it("lists a version's threads with the ETag to send next time", async () => {
+		const { client, calls } = commentsClient(() => json(snapshot, 200, { ETag: '"r41-v3"' }));
+		await expect(client.listArtifactShareComments("cf-staging/x7", { version: 3 })).resolves.toEqual({ notModified: false, etag: '"r41-v3"', snapshot });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/artifact-shares/cf-staging%2Fx7/comments?version=3");
+		expect(calls()[0][1].method).toBe("GET");
+		expect(new Headers(calls()[0][1].headers).has("If-None-Match")).toBe(false);
+	});
+
+	it("sends If-None-Match and reports 304 as not modified", async () => {
+		const { client, calls } = commentsClient(() => new Response(null, { status: 304, headers: { ETag: '"r41-v3"' } }));
+		await expect(client.listArtifactShareComments("link", { etag: '"r41-v3"' })).resolves.toEqual({ notModified: true, etag: '"r41-v3"' });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/artifact-shares/link/comments");
+		expect(new Headers(calls()[0][1].headers).get("If-None-Match")).toBe('"r41-v3"');
+	});
+
+	it("keeps the caller's ETag when a 304 carries none", async () => {
+		const { client } = commentsClient(() => new Response(null, { status: 304 }));
+		await expect(client.listArtifactShareComments("link", { etag: '"r1-v1"' })).resolves.toEqual({ notModified: true, etag: '"r1-v1"' });
+	});
+
+	it("surfaces lost access and an unknown version as errors", async () => {
+		const { client } = commentsClient((url) =>
+			url.includes("version=9")
+				? json({ code: "artifact_share_version_unknown", message: "Unknown version" }, 409)
+				: json({ code: "not_found", message: "Not found" }, 404),
+		);
+		await expect(client.listArtifactShareComments("link")).rejects.toMatchObject({ status: 404, code: "not_found" });
+		await expect(client.listArtifactShareComments("link", { version: 9 })).rejects.toMatchObject({ status: 409, code: "artifact_share_version_unknown" });
+	});
+
+	it("routes every write to its comment route with its body", async () => {
+		const { client, calls } = commentsClient((_url, init) => (init.method === "DELETE" ? new Response(null, { status: 204 }) : json(thread, init.method === "POST" ? 201 : 200)));
+		const anchor = thread.anchor;
+		await client.createArtifactShareThread("link", { version: 3, anchor, body: "Rename this", clientId: "c1" });
+		await client.replyArtifactShareThread("link", "t/1", { body: "Yes", clientId: "c2" });
+		await client.setArtifactShareThreadStatus("link", "t/1", "resolved");
+		await client.editArtifactShareComment("link", "c-1", { body: "Edited" });
+		await expect(client.deleteArtifactShareComment("link", "c-1")).resolves.toBeUndefined();
+		await client.markArtifactShareThreadSent("link", "t/1");
+		const base = "https://cloud.example.test/api/cloud/v1/artifact-shares/link/comments";
+		expect(calls().map(([url, init]) => [init.method, url, init.body === undefined ? undefined : JSON.parse(init.body as string)])).toEqual([
+			["POST", `${base}/threads`, { version: 3, anchor, body: "Rename this", clientId: "c1" }],
+			["POST", `${base}/threads/t%2F1/replies`, { body: "Yes", clientId: "c2" }],
+			["PATCH", `${base}/threads/t%2F1`, { status: "resolved" }],
+			["PATCH", `${base}/c-1`, { body: "Edited" }],
+			["DELETE", `${base}/c-1`, undefined],
+			["POST", `${base}/threads/t%2F1/sent`, undefined],
+		]);
+	});
+
+	it("treats a retried create (200) the same as a new one (201)", async () => {
+		const { client } = commentsClient(() => json(thread, 200));
+		await expect(client.createArtifactShareThread("link", { version: 3, anchor: thread.anchor, body: "x", clientId: "c1" })).resolves.toEqual(thread);
+	});
+
+	it("does not treat a comment 403 as a stale organization", async () => {
+		const { client, onForbidden } = commentsClient(() => json({ code: "forbidden", message: "Not yours" }, 403));
+		await expect(client.editArtifactShareComment("link", "c-1", { body: "x" })).rejects.toMatchObject({ status: 403, code: "forbidden" });
+		await expect(client.markArtifactShareThreadSent("link", "t")).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).not.toHaveBeenCalled();
+	});
+});
+
+describe("move export", () => {
+	const json = (body: unknown, status: number, headers: Record<string, string> = {}) =>
+		new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
+
+	it("answers a still-running export (202) with its moveId and Retry-After, and waits on it by id", async () => {
+		const fetchImpl = vi.fn()
+			.mockResolvedValueOnce(json({ moveId: "exp-1", status: "running", branchMayBePushed: true, message: "still moving" }, 202, {
+				"Retry-After": "5", Location: "/api/cloud/v1/orgs/org/sessions/s/move/export/exp-1",
+			}))
+			.mockResolvedValueOnce(json({ moveId: "exp-1", manifest: { branch: "feat/x" }, handoffNote: "note" }, 200));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		expect(await client.exportSessionMove("org", "s")).toEqual({ moveId: "exp-1", status: "running", branchMayBePushed: true, message: "still moving", retryAfterMs: 5_000 });
+		expect(await client.getSessionMoveExport("org", "s", "exp-1")).toMatchObject({ moveId: "exp-1", handoffNote: "note" });
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		expect(calls[0]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export");
+		expect([calls[1]?.[0], calls[1]?.[1].method]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export/exp-1", "GET"]);
+		await client.exportSessionMove("org", "s", { moveId: "exp-1" }).catch(() => undefined);
+		expect(fetchImpl.mock.calls[2]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?moveId=exp-1");
+	});
+
+	it("keeps a timed-out export's details", async () => {
+		const fetchImpl = vi.fn().mockResolvedValue(json({
+			error: "Gateway Timeout", code: "MOVE_EXPORT_TIMED_OUT", message: "did not finish", requestId: "r", details: { moveId: "exp-1", branchMayBePushed: true },
+		}, 504));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const error = await client.getSessionMoveExport("org", "s", "exp-1").catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(CloudCpError);
+		expect(error).toMatchObject({ status: 504, code: "MOVE_EXPORT_TIMED_OUT", details: { moveId: "exp-1", branchMayBePushed: true } });
 	});
 });

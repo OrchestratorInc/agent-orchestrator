@@ -1,7 +1,19 @@
+import { CLAUDE_DESCRIBED_MODEL, isDefaultPlaceholderLabel } from "../../../../packages/shared/models/cloud-model-label";
 import { collapseModelVariants, listsModelVariants } from "./model-variants";
+
+// Named as the mobile app names them: one copy, in packages/shared.
+export { cloudModelLabel, isDefaultPlaceholderLabel } from "../../../../packages/shared/models/cloud-model-label";
 
 export function isConcreteModelID(id: string): boolean {
 	return id !== "" && id.toLowerCase() !== "default";
+}
+
+/**
+ * Whether a local New Task may take a typed model ID. Mastra Code lists no
+ * models and selects its native model by ID; other harnesses keep their catalog.
+ */
+export function acceptsLocalModelID(agentId: string, catalog?: { customModelEntry?: string }): boolean {
+	return agentId === "mastra-code" && catalog?.customModelEntry === "direct";
 }
 
 /**
@@ -47,10 +59,6 @@ export function offeredCatalogModels<T extends { id: string; provider?: string }
 	return filterDisabledModels(usable.length > 0 ? usable : models, disabled, keep).models;
 }
 
-export function isDefaultPlaceholderLabel(label: string): boolean {
-	return /^default(?:\s*\([^)]*\))?$/i.test(label.trim());
-}
-
 export function modelChoiceLabel(choice: { id: string; label: string }): string {
 	return isDefaultPlaceholderLabel(choice.label) ? choice.id : choice.label || choice.id;
 }
@@ -60,6 +68,25 @@ export function agentModelDisplayLabel(agentId: string | undefined, label: strin
 }
 
 const CLAUDE_FAMILIES = ["fable", "opus", "sonnet", "haiku"];
+
+/**
+ * The model a Cloud catalog marks as its default, among `offered` (named by cloudModelLabel).
+ * A placeholder default ("Default (recommended)") stands for the model its description
+ * names, which Claude lists as a family alias: "Opus 5.5" is `opus`.
+ */
+export function cloudDefaultModel<T extends { id: string; label: string }>(
+	catalog: ReadonlyArray<{ id: string; description?: string; default: boolean }>,
+	offered: T[],
+): T | undefined {
+	const marked = catalog.find((model) => model.default);
+	if (!marked) return undefined;
+	if (isConcreteModelID(marked.id)) return offered.find((model) => model.id === marked.id);
+	const described = CLAUDE_DESCRIBED_MODEL.exec(marked.description ?? "");
+	if (!described) return undefined;
+	const name = `${described[1]} ${described[2]}${described[3] ? " (1m context)" : ""}`.toLowerCase();
+	const named = offered.filter((model) => agentModelDisplayLabel("claude-code", model.label).toLowerCase() === name);
+	return named.find((model) => CLAUDE_FAMILIES.includes(model.id.replace(/\[.*\]$/, "").toLowerCase())) ?? named[0];
+}
 
 function claudeFamilyVersion(model: { id: string; label: string }) {
 	for (const text of [modelChoiceLabel(model), model.id]) {
@@ -78,6 +105,21 @@ function compareVersionsDesc(a: number[], b: number[]) {
 		if ((a[i] ?? 0) !== (b[i] ?? 0)) return (b[i] ?? 0) - (a[i] ?? 0);
 	}
 	return 0;
+}
+
+/** The newest effort-capable concrete model for a Claude family alias, matching spawn validation. */
+export function newestClaudeFamilyModel<T extends { id: string; label?: string; efforts?: string[] }>(models: T[], alias: string): T | undefined {
+	const family = CLAUDE_FAMILIES.indexOf(alias.trim().replace(/\[1m\]$/, "").toLowerCase());
+	if (family < 0) return undefined;
+	let best: { model: T; version: number[] } | undefined;
+	for (const model of models) {
+		if (!model.efforts?.length) continue;
+		const parsed = claudeFamilyVersion({ id: model.id, label: model.label ?? "" });
+		if (parsed?.family === family && (!best || compareVersionsDesc(parsed.version, best.version) < 0)) {
+			best = { model, version: parsed.version };
+		}
+	}
+	return best?.model;
 }
 
 // A context variant ("opus[1m]", "Opus 5.5 (1M context)") is its own choice,
@@ -104,6 +146,25 @@ export function splitClaudeModels<T extends { id: string; label: string }>(model
 	}
 	current.push(...models.filter((model) => !claudeFamilyVersion(model)));
 	return { current, other };
+}
+
+/**
+ * One row per name within a group. Claude reaches one model by several ids (an alias
+ * and its start id), which read the same once labeled. The row for `keep`, the chosen
+ * model, stays, else one that can be chosen now; the others' ids become its aliases,
+ * so a model remembered under any of them is still found.
+ */
+export function mergeSameNamedModels<T extends { id: string; label: string; group?: string; aliases?: string[] } & ModelAvailability>(models: T[], keep?: string): T[] {
+	return models.flatMap((model) => {
+		const twins = models.filter((other) => other.label === model.label && other.group === model.group);
+		if (twins.length === 1) return [model];
+		const kept = twins.find((other) => keep && (other.id === keep || other.aliases?.includes(keep)))
+			?? twins.find(isModelSelectable) ?? twins[0];
+		if (model !== kept) return [];
+		const aliases = [...new Set(twins.flatMap((other) => [...(other === kept ? [] : [other.id]), ...(other.aliases ?? [])]))]
+			.filter((id) => id !== kept.id);
+		return [{ ...kept, aliases }];
+	});
 }
 
 /**
