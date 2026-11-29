@@ -109,6 +109,13 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// rewriteUpdate is the binding's rewrite of each session update, or nil.
+	// See Config.RewriteUpdates.
+	rewriteUpdate UpdateRewriter
+	// launchTurns is the turn of each subagent launch a binding marked
+	// (claudeCode.toolName), so a child's report that arrives after the turn
+	// still files beside its launch. Guarded by mu. See launch_turns.go.
+	launchTurns map[string]string
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
