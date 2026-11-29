@@ -6459,5 +6459,8 @@
 	"quickDetails.filesChanged_one": "{{count}} Datei",
 	"quickDetails.filesChanged_other": "{{count}} Dateien",
 	"quickDetails.viewAll": "Alle anzeigen",
-	"quickDetails.actions": "Sitzungsaktionen"
+	"quickDetails.actions": "Sitzungsaktionen",
+	"createProject.cloudProjectExistsTitle": "Projekt bereits hinzugefügt",
+	"createProject.cloudProjectExistsBody": "Für dieses Repository gibt es bereits ein Cloud-Projekt, daher wurde es geöffnet.",
+	"createProject.cloudProjectExistsNotFound": "Für dieses Repository gibt es bereits ein Cloud-Projekt. Öffnen Sie es über die Seitenleiste."
 }

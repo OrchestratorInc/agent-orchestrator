@@ -6439,5 +6439,8 @@
 	"quickDetails.filesChanged_one": "{{count}} file",
 	"quickDetails.filesChanged_other": "{{count}} files",
 	"quickDetails.viewAll": "View all",
-	"quickDetails.actions": "Session actions"
+	"quickDetails.actions": "Session actions",
+	"createProject.cloudProjectExistsTitle": "Project already added",
+	"createProject.cloudProjectExistsBody": "This repository already has a cloud project, so it was opened instead.",
+	"createProject.cloudProjectExistsNotFound": "This repository already has a cloud project. Open it from the sidebar."
 }

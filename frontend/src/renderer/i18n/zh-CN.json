@@ -6441,5 +6441,8 @@
 	"quickDetails.filesChanged_one": "{{count}} 个文件",
 	"quickDetails.filesChanged_other": "{{count}} 个文件",
 	"quickDetails.viewAll": "查看全部",
-	"quickDetails.actions": "会话操作"
+	"quickDetails.actions": "会话操作",
+	"createProject.cloudProjectExistsTitle": "项目已添加",
+	"createProject.cloudProjectExistsBody": "此仓库已有云端项目，已为你打开该项目。",
+	"createProject.cloudProjectExistsNotFound": "此仓库已有云端项目。请从侧边栏打开它。"
 }

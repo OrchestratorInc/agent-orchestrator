@@ -6459,5 +6459,8 @@
 	"quickDetails.filesChanged_one": "{{count}}件のファイル",
 	"quickDetails.filesChanged_other": "{{count}}件のファイル",
 	"quickDetails.viewAll": "すべて表示",
-	"quickDetails.actions": "セッション操作"
+	"quickDetails.actions": "セッション操作",
+	"createProject.cloudProjectExistsTitle": "プロジェクトは追加済みです",
+	"createProject.cloudProjectExistsBody": "このリポジトリにはすでにクラウドプロジェクトがあるため、それを開きました。",
+	"createProject.cloudProjectExistsNotFound": "このリポジトリにはすでにクラウドプロジェクトがあります。サイドバーから開いてください。"
 }

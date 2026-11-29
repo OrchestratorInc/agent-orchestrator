@@ -6658,5 +6658,8 @@
 	"quickDetails.filesChanged_many": "{{count}} archivos",
 	"quickDetails.filesChanged_other": "{{count}} archivos",
 	"quickDetails.viewAll": "Ver todo",
-	"quickDetails.actions": "Acciones de la sesión"
+	"quickDetails.actions": "Acciones de la sesión",
+	"createProject.cloudProjectExistsTitle": "Proyecto ya añadido",
+	"createProject.cloudProjectExistsBody": "Este repositorio ya tiene un proyecto en la nube, así que se abrió ese.",
+	"createProject.cloudProjectExistsNotFound": "Este repositorio ya tiene un proyecto en la nube. Ábrelo desde la barra lateral."
 }

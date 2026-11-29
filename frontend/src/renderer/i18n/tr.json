@@ -6439,5 +6439,8 @@
 	"quickDetails.filesChanged_one": "{{count}} dosya",
 	"quickDetails.filesChanged_other": "{{count}} dosya",
 	"quickDetails.viewAll": "Tümünü gör",
-	"quickDetails.actions": "Oturum eylemleri"
+	"quickDetails.actions": "Oturum eylemleri",
+	"createProject.cloudProjectExistsTitle": "Proje zaten eklendi",
+	"createProject.cloudProjectExistsBody": "Bu deponun zaten bir bulut projesi var, bu yüzden o açıldı.",
+	"createProject.cloudProjectExistsNotFound": "Bu deponun zaten bir bulut projesi var. Kenar çubuğundan açın."
 }
