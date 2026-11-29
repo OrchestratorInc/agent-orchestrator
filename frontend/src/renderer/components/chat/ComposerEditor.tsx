@@ -11,9 +11,11 @@ import {
 	$getRoot,
 	$getSelection,
 	$isElementNode,
+	$isLineBreakNode,
 	$isRangeSelection,
 	$isTextNode,
 	$setSelection,
+	$createLineBreakNode,
 	$createParagraphNode,
 	$createTextNode,
 	CLEAR_HISTORY_COMMAND,
@@ -23,10 +25,13 @@ import {
 	getDOMSelectionFromTarget,
 	HISTORY_MERGE_TAG,
 	HISTORY_PUSH_TAG,
+	KEY_ARROW_LEFT_COMMAND,
+	KEY_ARROW_RIGHT_COMMAND,
 	KEY_BACKSPACE_COMMAND,
 	KEY_ENTER_COMMAND,
 	KEY_ESCAPE_COMMAND,
 	KEY_TAB_COMMAND,
+	PASTE_COMMAND,
 	SKIP_DOM_SELECTION_TAG,
 	TextNode,
 	type EditorConfig,
@@ -58,8 +63,19 @@ import { useTranslation } from "react-i18next";
 import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { AppLink } from "../AppLink";
+import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
 import { MentionChip } from "./MentionChip";
+import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
 import { composerFileIcon } from "./composerFileIcon";
+import {
+	continuesComposerUrl,
+	isCodeFenceLine,
+	isInsideInlineCode,
+	mayContainComposerUrl,
+	precedesComposerUrlInvalidly,
+	splitComposerLinks,
+} from "./composerLinks";
 import { findActiveTrigger, skillCommandName, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
@@ -183,7 +199,49 @@ function ComposerImageChip({ path }: { path: string }) {
 	);
 }
 
-type TokenKind = "skill" | "file" | "image" | "person" | "team";
+/**
+ * A pasted or typed web link drawn the same way a sent user message draws it:
+ * inline site favicon + clickable link with hover preview, or a PR state chip
+ * for bare GitHub pull request URLs.
+ */
+function ComposerLinkChip({ href }: { href: string }) {
+	const chatBrowserOpen = useChatBrowserOpen();
+	const pullRequest = parsePullRequestLink(href);
+	if (pullRequest) {
+		return (
+			<AppLink
+				href={href}
+				data-composer-token="link"
+				data-value={href}
+				contentEditable={false}
+				onBrowserOpen={chatBrowserOpen}
+				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
+				target="_blank"
+				rel="noreferrer noopener"
+				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle select-none")}
+			>
+				<PullRequestChipContent href={href} number={pullRequest.number} />
+			</AppLink>
+		);
+	}
+	return (
+		<AppLink
+			href={href}
+			data-composer-token="link"
+			data-value={href}
+			contentEditable={false}
+			onBrowserOpen={chatBrowserOpen}
+			target="_blank"
+			rel="noreferrer noopener"
+			className={cn(MARKDOWN_LINK_CLASS, "cursor-pointer [overflow-wrap:anywhere]")}
+		>
+			<InlineLinkFavicon href={href} />
+			{href}
+		</AppLink>
+	);
+}
+
+type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link";
 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
@@ -322,6 +380,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 
 	decorate(): JSX.Element {
 		if (this.__kind === "image") return <ComposerImageChip path={this.__value} />;
+		if (this.__kind === "link") return <ComposerLinkChip href={this.__value} />;
 		if (this.__kind === "person" || this.__kind === "team") {
 			return (
 				<MentionChip
@@ -355,7 +414,7 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 }
 
 function $createComposerTokenNode(kind: TokenKind, value: string): ComposerTokenNode {
-	if (kind === "image") return new ComposerTokenNode(kind, value, value, value);
+	if (kind === "image" || kind === "link") return new ComposerTokenNode(kind, value, value, value);
 	const wire = kind === "skill" ? `/${value}` : /\s/.test(value) ? `"${value}"` : value;
 	const slash = value.lastIndexOf("/");
 	// A `skill:` command reads as `/name` like every other agent's; the wire still
@@ -488,24 +547,103 @@ function $insertComposerToken(trigger: ComposerTrigger, value: string | Composer
 	return true;
 }
 
+/** Whether `node` sits inside an open triple-backtick fenced code block. */
+function $isNodeInCodeFence(node: LexicalNode): boolean {
+	const top = node.getTopLevelElement();
+	if (!top) return false;
+	let inFence = false;
+	for (const block of $getRoot().getChildren()) {
+		if (block.is(top)) break;
+		for (const line of block.getTextContent().split("\n")) {
+			if (isCodeFenceLine(line)) inFence = !inFence;
+		}
+	}
+	if ($isElementNode(top)) {
+		let before = "";
+		for (const child of top.getChildren()) {
+			if (child.is(node)) break;
+			before += child.getTextContent();
+		}
+		const lines = before.split("\n");
+		// Only completed lines before `node`'s line can toggle a fence for it.
+		for (let i = 0; i < lines.length - 1; i++) {
+			if (isCodeFenceLine(lines[i]!)) inFence = !inFence;
+		}
+	}
+	return inFence;
+}
+
+/** Text on the current line preceding `node` (stopping at the previous newline). */
+function $textBeforeInLine(node: LexicalNode): string {
+	const parent = node.getParent();
+	if (!$isElementNode(parent)) return "";
+	let text = "";
+	for (const child of parent.getChildren()) {
+		if (child.is(node)) break;
+		const content = child.getTextContent();
+		const newline = content.lastIndexOf("\n");
+		text = newline >= 0 ? content.slice(newline + 1) : text + content;
+	}
+	return text;
+}
+
+/** Text on the current line before the start of `selection`, plus whether it is in a fenced code block. */
+function $selectionLineContext(selection: RangeSelection): { beforeInLine: string; inCodeFence: boolean } {
+	const start = selection.isBackward() ? selection.focus : selection.anchor;
+	const node = start.getNode();
+	let inCodeFence = $isNodeInCodeFence(node);
+	let beforeInLine = "";
+	if (start.type === "text" && $isTextNode(node)) {
+		beforeInLine = $textBeforeInLine(node) + node.getTextContent().slice(0, start.offset);
+	} else if ($isElementNode(node)) {
+		for (const child of node.getChildren().slice(0, start.offset)) {
+			const content = child.getTextContent();
+			const newline = content.lastIndexOf("\n");
+			beforeInLine = newline >= 0 ? content.slice(newline + 1) : beforeInLine + content;
+		}
+	}
+	const lines = beforeInLine.split("\n");
+	for (let i = 0; i < lines.length - 1; i++) {
+		if (isCodeFenceLine(lines[i]!)) inCodeFence = !inCodeFence;
+	}
+	return { beforeInLine: lines[lines.length - 1] ?? "", inCodeFence };
+}
+
 function $replaceEditorText(text: string, attached: string[] = [], caret: "start" | "end" = "end", mentions: readonly ComposerMention[] = []): void {
 	const root = $getRoot();
 	root.clear();
 	// The draft is saved as text, its chips beside it in order: each `@Name`
 	// becomes the chip that was there, across every line.
 	const split = mentionSplitter(mentions);
+	let inCodeFence = false;
 	for (const line of text.split("\n")) {
 		const paragraph = $createParagraphNode();
+		const fenceLine = isCodeFenceLine(line);
+		if (fenceLine) inCodeFence = !inCodeFence;
 		// A restored draft is plain text; paths of still-attached images become chips
-		// again, and so do the mentions it held. Any other path stays the text the
-		// user typed.
+		// again, and so do the mentions and web links it held. Any other path stays
+		// the text the user typed.
 		for (const segment of splitInlineImagePaths(line, (path) => attached.includes(path))) {
 			if (segment.path !== undefined) {
 				paragraph.append($createComposerTokenNode("image", segment.path));
 				continue;
 			}
 			for (const part of split(segment.text)) {
-				paragraph.append(typeof part === "string" ? $createTextNode(part) : $createMentionNode(part));
+				if (typeof part !== "string") {
+					paragraph.append($createMentionNode(part));
+					continue;
+				}
+				if (inCodeFence || fenceLine) {
+					paragraph.append($createTextNode(part));
+					continue;
+				}
+				for (const linkSegment of splitComposerLinks(part)) {
+					paragraph.append(
+						linkSegment.href
+							? $createComposerTokenNode("link", linkSegment.href)
+							: $createTextNode(linkSegment.text),
+					);
+				}
 			}
 		}
 		root.append(paragraph);
@@ -753,11 +891,207 @@ const EditorBridge = forwardRef<
 	// Letters typed right against a mention chip (`@Alex` then `andra`) make
 	// text that no longer reads as that name, for the sender or anyone who
 	// reads the message: the chip turns into that plain text, and its mention goes.
+	// Likewise, typing URL characters directly onto a link chip unchips it so the
+	// user can keep editing the URL, and any completed web URL not touching the
+	// active caret turns into a clickable link chip matching the sent message.
 	useEffect(() => editor.registerNodeTransform(TextNode, (node) => {
 		for (const side of [node.getPreviousSibling(), node.getNextSibling()]) {
 			if (side instanceof ComposerTokenNode && readMention(side) && !$chipStandsAlone(side)) $unchip(side);
 		}
+		if (node.getType() !== "text") return;
+
+		const selection = $getSelection();
+		const caretInNode =
+			$isRangeSelection(selection) &&
+			selection.isCollapsed() &&
+			selection.anchor.type === "text" &&
+			selection.anchor.getNode().is(node)
+				? selection.anchor.offset
+				: undefined;
+
+		const prev = node.getPreviousSibling();
+		if (prev instanceof ComposerTokenNode && prev.__kind === "link" && continuesComposerUrl(node.getTextContent())) {
+			const merged = $createTextNode(prev.__wire + node.getTextContent());
+			prev.remove();
+			node.replace(merged);
+			if (caretInNode !== undefined) merged.select(prev.__wire.length + caretInNode, prev.__wire.length + caretInNode);
+			return;
+		}
+		const next = node.getNextSibling();
+		if (next instanceof ComposerTokenNode && next.__kind === "link" && precedesComposerUrlInvalidly(node.getTextContent())) {
+			const merged = $createTextNode(node.getTextContent() + next.__wire);
+			next.remove();
+			node.replace(merged);
+			if (caretInNode !== undefined) merged.select(caretInNode, caretInNode);
+			return;
+		}
+
+		const text = node.getTextContent();
+		if (!mayContainComposerUrl(text)) return;
+		if ($isNodeInCodeFence(node)) return;
+		const beforeInLine = $textBeforeInLine(node);
+		if (isInsideInlineCode(beforeInLine, beforeInLine.length)) return;
+
+		const segments = splitComposerLinks(text);
+		let converted = false;
+		const pieces: Array<{ kind: "text"; text: string; start: number; end: number } | { kind: "link"; href: string }> = [];
+		for (const segment of segments) {
+			const invalidLead = segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
+			const caretTouching = caretInNode !== undefined && caretInNode >= segment.start && caretInNode <= segment.end;
+			if (segment.href && !invalidLead && !caretTouching) {
+				pieces.push({ kind: "link", href: segment.href });
+				converted = true;
+			} else {
+				const last = pieces[pieces.length - 1];
+				if (last?.kind === "text") {
+					last.text += segment.text;
+					last.end = segment.end;
+				} else {
+					pieces.push({ kind: "text", text: segment.text, start: segment.start, end: segment.end });
+				}
+			}
+		}
+		if (!converted) return;
+
+		let caretTarget: { node: TextNode; offset: number } | undefined;
+		const replacement: LexicalNode[] = pieces.map((piece) => {
+			if (piece.kind === "link") return $createComposerTokenNode("link", piece.href);
+			const textNode = $createTextNode(piece.text);
+			if (caretInNode !== undefined && caretInNode >= piece.start && caretInNode <= piece.end) {
+				caretTarget = { node: textNode, offset: caretInNode - piece.start };
+			}
+			return textNode;
+		});
+		const [first, ...rest] = replacement;
+		if (!first) return;
+		node.replace(first);
+		let cursorNode: LexicalNode = first;
+		for (const item of rest) {
+			cursorNode.insertAfter(item);
+			cursorNode = item;
+		}
+		if (caretTarget) caretTarget.node.select(caretTarget.offset, caretTarget.offset);
 	}), [editor]);
+
+	// Pasted web links become clickable link chips immediately (no trailing space needed),
+	// unless pasted inside a code block, inline code span, or markdown `[label](` target.
+	useEffect(() => editor.registerCommand(PASTE_COMMAND, (event) => {
+		const clipboard = "clipboardData" in event ? event.clipboardData : null;
+		if (!clipboard || (clipboard.files && clipboard.files.length > 0)) return false;
+		const raw = clipboard.getData("text/plain");
+		if (!raw || !mayContainComposerUrl(raw)) return false;
+
+		const selection = $getSelection();
+		if (!$isRangeSelection(selection)) return false;
+		const { beforeInLine, inCodeFence: startInFence } = $selectionLineContext(selection);
+		if (startInFence || isInsideInlineCode(beforeInLine, beforeInLine.length)) return false;
+
+		const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+		let inFence = false;
+		let hasLink = false;
+		const nodes: LexicalNode[] = [];
+		lines.forEach((line, lineIndex) => {
+			if (lineIndex > 0) nodes.push($createLineBreakNode());
+			const fenceLine = isCodeFenceLine(line);
+			if (fenceLine) inFence = !inFence;
+			if (!line) return;
+			if (inFence || fenceLine) {
+				nodes.push($createTextNode(line));
+				return;
+			}
+			for (const segment of splitComposerLinks(line)) {
+				const invalidLead = lineIndex === 0 && segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
+				if (segment.href && !invalidLead) {
+					nodes.push($createComposerTokenNode("link", segment.href));
+					hasLink = true;
+				} else {
+					nodes.push($createTextNode(segment.text));
+				}
+			}
+		});
+		if (!hasLink) return false;
+
+		event.preventDefault();
+		$addUpdateTag(HISTORY_PUSH_TAG);
+		selection.insertNodes(nodes);
+		return true;
+	}, COMMAND_PRIORITY_LOW), [editor]);
+
+	// Stepping into a link chip with Left/Right Arrow opens it as editable text at
+	// the adjacent character instead of skipping the whole chip (which after a
+	// line break also caused Chromium to snap the caret up to the previous line).
+	// Moving the caret back out of the URL re-linkifies it via the TextNode transform.
+	useEffect(() => {
+		const isPlainArrow = (event: globalThis.KeyboardEvent | null): event is globalThis.KeyboardEvent =>
+			event !== null &&
+			!event.defaultPrevented &&
+			!event.shiftKey &&
+			!event.metaKey &&
+			!event.ctrlKey &&
+			!event.altKey &&
+			!event.isComposing &&
+			!editor.isComposing();
+
+		const removeLeft = editor.registerCommand(KEY_ARROW_LEFT_COMMAND, (event) => {
+			if (!isPlainArrow(event)) return false;
+			const selection = $getSelection();
+			if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
+			const { anchor } = selection;
+			const anchorNode = anchor.getNode();
+			let prev: LexicalNode | null = null;
+			if (anchor.type === "text" && anchor.offset === 0) {
+				prev = anchorNode.getPreviousSibling();
+			} else if (anchor.type === "element" && $isElementNode(anchorNode) && anchor.offset > 0) {
+				prev = anchorNode.getChildAtIndex(anchor.offset - 1);
+			}
+			if (!(prev instanceof ComposerTokenNode) || prev.__kind !== "link") return false;
+			event.preventDefault();
+			const editable = $createTextNode(prev.__wire);
+			prev.replace(editable);
+			const offset = Math.max(prev.__wire.length - 1, 0);
+			editable.select(offset, offset);
+			return true;
+		}, COMMAND_PRIORITY_LOW);
+
+		const removeRight = editor.registerCommand(KEY_ARROW_RIGHT_COMMAND, (event) => {
+			if (!isPlainArrow(event)) return false;
+			const selection = $getSelection();
+			if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
+			const { anchor } = selection;
+			const anchorNode = anchor.getNode();
+			let next: LexicalNode | null = null;
+			if (anchor.type === "text" && anchor.offset === anchorNode.getTextContentSize()) {
+				next = anchorNode.getNextSibling();
+			} else if (anchor.type === "element" && $isElementNode(anchorNode)) {
+				next = anchorNode.getChildAtIndex(anchor.offset);
+			}
+			// Stepping across a newline onto a line starting with a link chip lands
+			// at offset 0 of that link on the new line instead of snapping back up.
+			if ($isLineBreakNode(next)) {
+				const afterBreak = next.getNextSibling();
+				if (afterBreak instanceof ComposerTokenNode && afterBreak.__kind === "link") {
+					event.preventDefault();
+					const editable = $createTextNode(afterBreak.__wire);
+					afterBreak.replace(editable);
+					editable.select(0, 0);
+					return true;
+				}
+				return false;
+			}
+			if (!(next instanceof ComposerTokenNode) || next.__kind !== "link") return false;
+			event.preventDefault();
+			const editable = $createTextNode(next.__wire);
+			next.replace(editable);
+			const offset = Math.min(1, next.__wire.length);
+			editable.select(offset, offset);
+			return true;
+		}, COMMAND_PRIORITY_LOW);
+
+		return () => {
+			removeLeft();
+			removeRight();
+		};
+	}, [editor]);
 
 	// Links typed or pasted here load their site icons before they are sent.
 	useEffect(() => {

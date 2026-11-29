@@ -1,0 +1,165 @@
+import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { writeChatComposerText } from "../../lib/chat-drafts";
+import { useUiStore } from "../../stores/ui-store";
+import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
+import { AppBrowserLinkContext } from "../AppLink";
+import { TooltipProvider } from "../ui/tooltip";
+import { ChatComposer } from "./ChatComposer";
+
+function renderComposer(
+	props: Partial<Parameters<typeof ChatComposer>[0]> = {},
+	openBrowser = vi.fn(),
+) {
+	const onSend = vi.fn();
+	const wrapper = ({ children }: { children: ReactNode }) => (
+		<TooltipProvider>
+			<AppBrowserLinkContext.Provider value={openBrowser}>
+				{children}
+			</AppBrowserLinkContext.Provider>
+		</TooltipProvider>
+	);
+	const view = rtlRender(<ChatComposer onSend={onSend} {...props} />, { wrapper });
+	return { onSend, openBrowser, view, field: screen.getByLabelText("Message the agent") as HTMLElement };
+}
+
+function pasteText(field: HTMLElement, text: string) {
+	act(() => {
+		field.focus();
+		fireEvent.paste(field, {
+			clipboardData: {
+				files: [],
+				types: ["text/plain"],
+				getData: (type: string) => (type === "text/plain" ? text : ""),
+			},
+		});
+	});
+}
+
+beforeEach(() => {
+	localStorage.clear();
+	useUiStore.setState({ chatSendKeyMode: "enter" });
+});
+
+describe("composer inline links", () => {
+	it("renders a pasted URL as a clickable link with an inline favicon and sends the raw URL", async () => {
+		const url = "https://katagami.kevinliu.studio/";
+		const { field, onSend, openBrowser } = renderComposer();
+
+		pasteText(field, url);
+
+		await waitFor(() => {
+			const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]');
+			expect(link).not.toBeNull();
+			expect(link?.getAttribute("href")).toBe(url);
+			expect(link?.textContent).toBe(url);
+			expect(link?.querySelector("[data-link-favicon]")).not.toBeNull();
+		});
+
+		const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]')!;
+		fireEvent.click(link);
+		expect(openBrowser).toHaveBeenCalledWith(url);
+
+		act(() => field.focus());
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe(url);
+	});
+
+	it("renders a pasted GitHub PR URL as a PR chip matching sent messages and sends the full URL", async () => {
+		const url = "https://github.com/org/repo/pull/42";
+		const { field, onSend, openBrowser } = renderComposer();
+
+		pasteText(field, url);
+
+		await waitFor(() => {
+			const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]');
+			expect(link).not.toBeNull();
+			expect(link?.getAttribute("href")).toBe(url);
+			expect(link?.textContent).toContain("#42");
+		});
+
+		fireEvent.click(field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]')!);
+		expect(openBrowser).toHaveBeenCalledWith(url);
+
+		act(() => field.focus());
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe(url);
+	});
+
+	it("waits until whitespace before linkifying a typed URL", async () => {
+		const { field } = renderComposer();
+
+		await typeInLexicalEditor(field, "https://example.com/docs");
+		expect(field.querySelector('a[data-composer-token="link"]')).toBeNull();
+
+		await typeInLexicalEditor(field, " ");
+		await waitFor(() => {
+			const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]');
+			expect(link?.getAttribute("href")).toBe("https://example.com/docs");
+		});
+		expect(lexicalEditorText(field)).toBe("https://example.com/docs ");
+	});
+
+	it("unchips a pasted link when URL characters are typed directly after it and re-linkifies after space", async () => {
+		const { field } = renderComposer();
+
+		pasteText(field, "https://example.com");
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).not.toBeNull());
+
+		await typeInLexicalEditor(field, "/about");
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).toBeNull());
+		expect(lexicalEditorText(field)).toBe("https://example.com/about");
+
+		await typeInLexicalEditor(field, " ");
+		await waitFor(() => {
+			const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]');
+			expect(link?.getAttribute("href")).toBe("https://example.com/about");
+		});
+	});
+
+	it("leaves URLs inside inline code or markdown link targets as plain text", async () => {
+		const { field } = renderComposer();
+
+		pasteText(field, "Run `https://example.com` or [docs](https://example.com/docs)");
+		await waitFor(() => expect(lexicalEditorText(field)).toBe("Run `https://example.com` or [docs](https://example.com/docs)"));
+		expect(field.querySelector('a[data-composer-token="link"]')).toBeNull();
+	});
+
+	it("restores saved draft URLs as clickable links", async () => {
+		const sessionId = "composer-link-draft-restore";
+		writeChatComposerText(sessionId, "Check https://katagami.kevinliu.studio/ please");
+
+		const { field } = renderComposer({ draftSessionId: sessionId });
+
+		await waitFor(() => {
+			const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]');
+			expect(link?.getAttribute("href")).toBe("https://katagami.kevinliu.studio/");
+		});
+		expect(lexicalEditorText(field)).toBe("Check https://katagami.kevinliu.studio/ please");
+	});
+
+	it("steps into a link on Left Arrow without jumping to the previous line, and re-linkifies when leaving", async () => {
+		const { field } = renderComposer();
+
+		await typeInLexicalEditor(field, "top line");
+		await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+		pasteText(field, "https://katagami.kevinliu.studio/");
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).not.toBeNull());
+
+		await userEvent.keyboard("{ArrowLeft}");
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"]')).toBeNull());
+		expect(lexicalEditorText(field)).toBe("top line\nhttps://katagami.kevinliu.studio/");
+
+		// Typing at the current caret edits inside the URL on the same line, not on the top line.
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, "x");
+		});
+		expect(lexicalEditorText(field)).toBe("top line\nhttps://katagami.kevinliu.studiox/");
+	});
+});
