@@ -14,9 +14,6 @@ export type ComposerLinkSegment = {
  */
 const RAW_WEB_URL = /https?:\/\/[^\s<>"'`]+/gi;
 
-/** Inline backtick code spans (not spanning lines). */
-const INLINE_CODE_SPAN = /`[^`\n]+`/g;
-
 /** Characters that may immediately precede a standalone URL. */
 const ALLOWED_BEFORE = /^[\s([{<"'“‘«‹]$/;
 
@@ -69,10 +66,15 @@ export function isComposerWebUrl(candidate: string): boolean {
 	}
 }
 
-/** Characters typed right after a link chip that continue the URL rather than punctuating prose. */
+/**
+ * Characters typed right after a link chip that continue the URL rather than
+ * punctuating prose. `?` and `:` are trimmed as trailing sentence punctuation
+ * when alone, so they only continue a URL once followed by a URL-body character
+ * (e.g. `?q=1`, `:8080`)—preventing a merge/split transform cycle on bare `?` or `:`.
+ */
 export function continuesComposerUrl(text: string): boolean {
 	if (!text) return false;
-	return /^[A-Za-z0-9/?#&=_%~+\-@:]/.test(text);
+	return /^(?:[A-Za-z0-9/#&=_%~+\-@]|[?:][A-Za-z0-9/#&=_%~+\-@])/.test(text);
 }
 
 /** Characters typed right before a link chip that break its leading word boundary. */
@@ -89,16 +91,52 @@ export function mayContainComposerUrl(text: string): boolean {
 }
 
 /**
+ * Closed Markdown inline code spans on a single line, matching opening and
+ * closing backtick runs of identical length (CommonMark code span rules).
+ */
+function inlineCodeRanges(line: string): Array<readonly [number, number]> {
+	const ranges: Array<readonly [number, number]> = [];
+	let i = 0;
+	while (i < line.length) {
+		if (line[i] !== "`") {
+			i += 1;
+			continue;
+		}
+		let openLen = 0;
+		while (i + openLen < line.length && line[i + openLen] === "`") openLen += 1;
+		let j = i + openLen;
+		let closeEnd = -1;
+		while (j < line.length) {
+			if (line[j] !== "`") {
+				j += 1;
+				continue;
+			}
+			let runLen = 0;
+			while (j + runLen < line.length && line[j + runLen] === "`") runLen += 1;
+			if (runLen === openLen) {
+				closeEnd = j + runLen;
+				break;
+			}
+			j += runLen;
+		}
+		if (closeEnd >= 0) {
+			ranges.push([i, closeEnd]);
+			i = closeEnd;
+		} else {
+			i += openLen;
+		}
+	}
+	return ranges;
+}
+
+/**
  * Splits one line (or text run) into plain text and standalone web-link segments,
  * skipping inline backtick code spans and markdown `[label](url)` link targets.
  */
 export function splitComposerLinks(text: string): ComposerLinkSegment[] {
 	if (!text || !mayContainComposerUrl(text)) return [{ text, start: 0, end: text.length }];
 
-	const codeRanges: Array<readonly [number, number]> = [];
-	for (const match of text.matchAll(INLINE_CODE_SPAN)) {
-		codeRanges.push([match.index, match.index + match[0].length]);
-	}
+	const codeRanges = inlineCodeRanges(text);
 
 	const segments: ComposerLinkSegment[] = [];
 	let cursor = 0;
@@ -136,9 +174,19 @@ export function isCodeFenceLine(line: string): boolean {
 
 /** Whether `offset` inside a single line sits inside an unclosed inline backtick span. */
 export function isInsideInlineCode(line: string, offset: number): boolean {
-	let inCode = false;
-	for (let i = 0; i < Math.min(offset, line.length); i++) {
-		if (line[i] === "`") inCode = !inCode;
+	const limit = Math.min(offset, line.length);
+	let openLen: number | null = null;
+	let i = 0;
+	while (i < limit) {
+		if (line[i] !== "`") {
+			i += 1;
+			continue;
+		}
+		let runLen = 0;
+		while (i + runLen < limit && line[i + runLen] === "`") runLen += 1;
+		if (openLen === null) openLen = runLen;
+		else if (runLen === openLen) openLen = null;
+		i += runLen;
 	}
-	return inCode;
+	return openLen !== null;
 }

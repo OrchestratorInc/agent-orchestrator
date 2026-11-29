@@ -169,4 +169,23 @@ describe("composer inline links", () => {
 			expect(link?.getAttribute("href")).toBe("https://katagami.kevinliu.studiox/");
 		});
 	});
+
+	it("handles trailing ? and : without transform cycles and keeps double-backtick code plain", async () => {
+		const { field } = renderComposer();
+
+		pasteText(field, "Did you see https://example.com? Also https://foo.bar:");
+		await waitFor(() => {
+			const links = [...field.querySelectorAll<HTMLAnchorElement>('a[data-composer-token="link"]')];
+			expect(links.map((link) => link.getAttribute("href"))).toEqual([
+				"https://example.com",
+				"https://foo.bar",
+			]);
+		});
+		expect(lexicalEditorText(field)).toBe("Did you see https://example.com? Also https://foo.bar:");
+
+		await typeInLexicalEditor(field, " ``a ` ");
+		pasteText(field, "https://inside-code.example/");
+		await waitFor(() => expect(lexicalEditorText(field)).toContain("``a ` https://inside-code.example/"));
+		expect(field.querySelector('a[href="https://inside-code.example/"]')).toBeNull();
+	});
 });

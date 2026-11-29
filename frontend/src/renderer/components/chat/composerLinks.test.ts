@@ -51,9 +51,12 @@ describe("composerLinks", () => {
 		expect(isComposerWebUrl("ftp://example.com")).toBe(false);
 	});
 
-	it("skips URLs inside inline code spans and markdown link targets", () => {
+	it("skips URLs inside inline code spans (including multi-backtick spans) and markdown link targets", () => {
 		expect(splitComposerLinks("Run `https://example.com` now")).toEqual([
 			{ text: "Run `https://example.com` now", start: 0, end: 29 },
+		]);
+		expect(splitComposerLinks("Run ``a ` https://example.com`` now")).toEqual([
+			{ text: "Run ``a ` https://example.com`` now", start: 0, end: 35 },
 		]);
 		expect(splitComposerLinks("See [docs](https://example.com/docs)")).toEqual([
 			{ text: "See [docs](https://example.com/docs)", start: 0, end: 36 },
@@ -69,20 +72,27 @@ describe("composerLinks", () => {
 	it("distinguishes URL continuation characters from trailing prose punctuation", () => {
 		expect(continuesComposerUrl("/about")).toBe(true);
 		expect(continuesComposerUrl("?q=1")).toBe(true);
+		expect(continuesComposerUrl(":8080")).toBe(true);
 		expect(continuesComposerUrl("#top")).toBe(true);
 		expect(continuesComposerUrl("a")).toBe(true);
+		expect(continuesComposerUrl("?")).toBe(false);
+		expect(continuesComposerUrl(":")).toBe(false);
+		expect(continuesComposerUrl(": next")).toBe(false);
 		expect(continuesComposerUrl(" hello")).toBe(false);
 		expect(continuesComposerUrl(".")).toBe(false);
 		expect(continuesComposerUrl(",")).toBe(false);
 		expect(continuesComposerUrl(")")).toBe(false);
 	});
 
-	it("detects invalid leading context and inline backticks", () => {
+	it("detects invalid leading context and inline backticks (including multi-backtick runs)", () => {
 		expect(precedesComposerUrlInvalidly("check ")).toBe(false);
 		expect(precedesComposerUrlInvalidly("(")).toBe(false);
 		expect(precedesComposerUrlInvalidly("[docs](")).toBe(true);
 		expect(precedesComposerUrlInvalidly("foo")).toBe(true);
 		expect(isInsideInlineCode("run `curl ", 10)).toBe(true);
 		expect(isInsideInlineCode("run `curl` ", 11)).toBe(false);
+		expect(isInsideInlineCode("run ``curl ", 11)).toBe(true);
+		expect(isInsideInlineCode("run ``a ` b ", 12)).toBe(true);
+		expect(isInsideInlineCode("run ``a ` b`` ", 14)).toBe(false);
 	});
 });
