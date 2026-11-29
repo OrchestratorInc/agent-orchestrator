@@ -929,10 +929,10 @@ func TestCriticallyLowOnMemoryStartsNoDevice(t *testing.T) {
 	clock.advance(time.Hour)
 	svc.suspendIdle(ctx)
 	setPressure(svc, PressureCritical)
-	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != "NO_DEVICE_AVAILABLE" || !strings.Contains(err.Error(), "critically low on memory") {
+	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != codeNoRoom || !strings.Contains(err.Error(), "critically low on memory") {
 		t.Fatalf("open = %v, want a critical-memory refusal", err)
 	}
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); apiCode(err) != codeNoRoom {
 		t.Fatalf("wake = %v, want a critical-memory refusal", err)
 	}
 	setPressure(svc, PressureNormal)
@@ -977,7 +977,7 @@ func TestPressureTurningCriticalWhileMakingRoomStopsTheStart(t *testing.T) {
 			waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
 			setPressure(svc, PressureCritical)
 			close(gate)
-			if err := <-result; apiCode(err) != "NO_DEVICE_AVAILABLE" {
+			if err := <-result; apiCode(err) != codeNoRoom {
 				t.Fatalf("open = %v, want a critical-memory refusal", err)
 			}
 			p.mu.Lock()
@@ -1209,6 +1209,66 @@ func TestDeviceWorkDuringASleepWakesTheDevice(t *testing.T) {
 	if !slices.Equal(p.coldBoots, []string{"A"}) {
 		t.Fatalf("booted from off %v, want A woken for the screenshot", p.coldBoots)
 	}
+}
+
+// A device the agent works on with its own tools (an xcodebuild test run, an
+// adb log stream) does not count as unused: it is not put to sleep, evicted to
+// make room, or powered off as a parked device, whatever the idle clock says.
+func TestADeviceInUseOutsideAOIsNotShutDown(t *testing.T) {
+	ctx := context.Background()
+	t.Run("sleep", func(t *testing.T) {
+		p := iosFleet()
+		svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+		openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+		clock.advance(time.Hour)
+		p.mu.Lock()
+		p.inUse, p.shutdowns = map[string]bool{"A": true}, nil
+		p.mu.Unlock()
+		svc.suspendIdle(ctx)
+		if held, _ := svc.Lease("s-1"); held.Suspended {
+			t.Fatal("put a device in use outside AO to sleep")
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if len(p.shutdowns) != 0 || p.asleep["s-1"] {
+			t.Fatalf("shut down %v, marked asleep %v; want neither", p.shutdowns, p.asleep["s-1"])
+		}
+	})
+	t.Run("eviction", func(t *testing.T) {
+		p := iosFleet()
+		svc, clock := budgetService(t, p, iosDeviceMemory)
+		openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+		clock.advance(time.Hour)
+		p.mu.Lock()
+		p.inUse, p.shutdowns = map[string]bool{"A": true}, nil
+		p.mu.Unlock()
+		if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != codeNoRoom {
+			t.Fatalf("open = %v, want %s (it waits)", err, codeNoRoom)
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if len(p.shutdowns) != 0 {
+			t.Fatalf("shut down %v to make room", p.shutdowns)
+		}
+	})
+	t.Run("parked", func(t *testing.T) {
+		p := iosFleet()
+		svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+		openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+		if err := svc.Close(ctx, "s-1", false); err != nil {
+			t.Fatal(err)
+		}
+		clock.advance(time.Hour)
+		p.mu.Lock()
+		p.inUse, p.shutdowns = map[string]bool{"A": true}, nil
+		p.mu.Unlock()
+		svc.retireParked(ctx)
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if len(p.shutdowns) != 0 {
+			t.Fatalf("powered off a parked device in use: %v", p.shutdowns)
+		}
+	})
 }
 
 // While AO boots a device its live lease says so, so a view can tell a start
