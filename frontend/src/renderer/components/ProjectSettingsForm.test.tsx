@@ -1002,6 +1002,17 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.getByRole("menuitem", { name: /Reasoning effort/ })).toBeInTheDocument();
 	});
 
+
+	it("displays an explicit orchestrator provider default without inheriting the shared model", async () => {
+		mockProject({
+			id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: { agentConfig: { model: "legacy-shared-model" }, worker: { agent: "codex" }, orchestrator: { agent: "claude-code", agentConfig: { model: "" } } },
+		});
+		renderSettings("proj-1", undefined, "agents");
+		expect(await screen.findByRole("button", { name: "Worker model" })).toHaveTextContent("legacy-shared-model");
+		expect(screen.getByRole("button", { name: "Orchestrator model" })).not.toHaveTextContent("legacy-shared-model");
+	});
+
 	it("loads agents fields and saves without dropping hidden workflow config", async () => {
 		mockProject({
 			id: "proj-1",

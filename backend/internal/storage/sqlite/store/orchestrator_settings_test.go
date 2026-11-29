@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -136,5 +137,67 @@ func TestStaleOrchestratorCannotChangeDefaults(t *testing.T) {
 	project, _, err := s.GetProject(ctx, "stale-sync")
 	if err != nil || project.Config.Orchestrator.AgentConfig.Model != "" {
 		t.Fatalf("stale coordinator changed defaults: %+v %v", project.Config.Orchestrator, err)
+	}
+}
+
+func TestProjectSaveKeepsCommittedChatSelection(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "chat-owned")
+	project, _, err := s.GetProject(ctx, "chat-owned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Config.AgentConfig.Model = "legacy-shared-model"
+	project.Config.Worker.Harness = domain.HarnessCodex
+	project.Config.Worker.AgentConfig.Model = "worker-model"
+	if err := s.UpsertProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	rec := sampleRecord("chat-owned")
+	rec.Kind = domain.KindOrchestrator
+	rec.Mode = domain.SessionModeChat
+	session, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := s.CreateConversation(ctx, "chat-owned", domain.ConversationScopeProject, "chat-owned", session.ID, rec.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This Settings snapshot predates the Chat commit, including its harness.
+	stale := project.Config
+	stale.Orchestrator.Harness = domain.HarnessCodex
+	stale.Orchestrator.AgentConfig.Model = "stale-model"
+	for _, model := range []string{"new-chat-model", ""} {
+		if err := s.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: model}, rec.UpdatedAt); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.UpdateProjectSettings(ctx, "chat-owned", "Renamed", stale); err != nil || !ok {
+			t.Fatalf("save: %v, %v", ok, err)
+		}
+		got, _, err := s.GetProject(ctx, "chat-owned")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.DisplayName != "Renamed" || got.Config.Orchestrator.Harness != session.Harness || got.Config.Orchestrator.AgentConfig.Model != model {
+			t.Fatalf("stale save replaced Chat selection: %+v", got)
+		}
+		if got.Config.AgentConfig.Model != "legacy-shared-model" || !reflect.DeepEqual(got.Config.Worker, project.Config.Worker) {
+			t.Fatal("shared or worker defaults changed")
+		}
+		if model == "" {
+			encoded, err := json.Marshal(got.Config.Orchestrator.AgentConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(encoded, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if value, exists := fields["model"]; !exists || value != "" {
+				t.Fatalf("provider default lost on wire: %s", encoded)
+			}
+		}
 	}
 }

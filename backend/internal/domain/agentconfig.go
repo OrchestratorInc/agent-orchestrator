@@ -1,6 +1,10 @@
 package domain
 
-import "fmt"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
 
 // PermissionMode controls how much review an agent requires before acting. It
 // lives in domain (not ports) so the typed AgentConfig can carry it; ports
@@ -24,7 +28,11 @@ const (
 // real form rather than arbitrary JSON. An empty value (IsZero) means unset.
 type AgentConfig struct {
 	// Model overrides the agent's default model (e.g. claude-opus-4-5).
+	// An explicit empty JSON model selects the provider default instead of inheriting.
 	Model string `json:"model,omitempty"`
+	// DefaultModel retains an explicit empty model through storage and API JSON.
+	// It uses the existing model field, so the wire shape stays unchanged.
+	DefaultModel bool `json:"-"`
 	// Effort selects a model-advertised reasoning level. Empty defers to the
 	// provider/model default.
 	Effort string `json:"effort,omitempty"`
@@ -41,6 +49,39 @@ type AgentConfig struct {
 	// Launch carries one session's own launch choices to its adapter. It is
 	// never part of a saved or served project config.
 	Launch AgentLaunchOptions `json:"-"`
+}
+
+// MarshalJSON preserves the difference between an inherited model (omitted)
+// and a deliberate provider default ("model":"").
+func (c AgentConfig) MarshalJSON() ([]byte, error) {
+	type plain AgentConfig
+	var model *string
+	if c.Model != "" || c.DefaultModel {
+		model = &c.Model
+	}
+	return json.Marshal(struct {
+		plain
+		Model *string `json:"model,omitempty"`
+	}{plain: plain(c), Model: model})
+}
+
+func (c *AgentConfig) UnmarshalJSON(data []byte) error {
+	type plain AgentConfig
+	var wire struct {
+		plain
+		Model *string `json:"model,omitempty"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		return err
+	}
+	*c = AgentConfig(wire.plain)
+	if wire.Model != nil {
+		c.Model = *wire.Model
+		c.DefaultModel = c.Model == ""
+	}
+	return nil
 }
 
 // AgentLaunchOptions are choices a terminal agent only reads when it starts.

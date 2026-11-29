@@ -257,14 +257,15 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		}
 		if (activeOrchestrator && selectionChanged) {
 			const model = await applyOrchestratorSelection(activeOrchestrator, { agent: values.orchestratorAgent, model: values.orchestratorModel }, hostId);
-			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model: model || undefined } };
+			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
 		}
-		const { error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/projects/{id}", {
+		const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
 			body: { displayName, config: next },
 		});
 		if (error) throw apiErrorException(error);
-		return { values: { ...values, orchestratorModel: next.orchestrator?.agentConfig?.model ?? "" } };
+		const stored = data?.project?.config?.orchestrator;
+		return { values: { ...values, orchestratorAgent: stored?.agent ?? values.orchestratorAgent, orchestratorModel: stored?.agentConfig?.model ?? next.orchestrator?.agentConfig?.model ?? "" } };
 	};
 	const save = async (values: ProjectSettingsDraft) => {
 		try {

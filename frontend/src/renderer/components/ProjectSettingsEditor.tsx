@@ -126,10 +126,12 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		upstreamOrchestrator.current = next;
 		if (!refreshOrchestratorDefaults || (previous.agent === next.agent && previous.model === next.model)) return;
 		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
+		const baselineAgent = baseline.orchestratorAgent;
+		const baselineModel = baseline.orchestratorModel;
 		baseline.orchestratorAgent = next.agent;
 		baseline.orchestratorModel = next.model;
 		saved.current = JSON.stringify(baseline);
-		setDraft((current) => current.orchestratorAgent === previous.agent && current.orchestratorModel === previous.model
+		setDraft((current) => current.orchestratorAgent === baselineAgent && current.orchestratorModel === baselineModel
 			? { ...current, orchestratorAgent: next.agent, orchestratorModel: next.model }
 			: current);
 	}, [initialValues.orchestratorAgent, initialValues.orchestratorModel, refreshOrchestratorDefaults]);

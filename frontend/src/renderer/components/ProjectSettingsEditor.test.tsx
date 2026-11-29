@@ -264,6 +264,19 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ workerAgent: "goose", orchestratorAgent: "pi", orchestratorModel: "new-chat-model" })));
 	});
 
+
+	it("refreshes a saved choice before the project props catch up", async () => {
+		const save = vi.fn().mockResolvedValue({});
+		const view = render(refreshedEditor(initialValues, save));
+		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
+		fireEvent.submit(document.getElementById("project-settings-form")!);
+		await screen.findByText("Saved");
+		expect(save).toHaveBeenCalledTimes(1);
+		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: "pi", orchestratorModel: "chat-model" }, save));
+		expect(screen.getByLabelText("orchestrator choice")).toHaveValue("pi");
+		expect(save).toHaveBeenCalledTimes(1);
+	});
+
 	it("preserves an unsaved orchestrator choice when Chat defaults refresh", async () => {
 		const save = vi.fn().mockResolvedValue({});
 		const view = render(refreshedEditor(initialValues, save));

@@ -53,6 +53,7 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 	}
 	config.Orchestrator.Harness = session.Harness
 	config.Orchestrator.AgentConfig.Model = model
+	config.Orchestrator.AgentConfig.DefaultModel = model == ""
 	if _, err := q.UpdateSessionModel(ctx, gen.UpdateSessionModelParams{ID: id, Model: model}); err != nil {
 		return err
 	}
@@ -62,4 +63,42 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 	}
 	_, err = q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{ID: project.ID, DisplayName: project.DisplayName, Config: encoded})
 	return err
+}
+
+// Project Settings cannot replace the agent/model owned by an active Chat
+// conversation. Read it in the project's write transaction so a delayed form
+// save cannot overwrite a newer Chat commit. Other project defaults still save.
+func preserveChatOrchestratorSelection(ctx context.Context, q *gen.Queries, project domain.ProjectID, config *domain.ProjectConfig) error {
+	sessions, err := q.ListSessionsByProject(ctx, &project)
+	if err != nil {
+		return err
+	}
+	var active *gen.ListSessionsByProjectRow
+	for i := range sessions {
+		session := &sessions[i]
+		if session.Kind != domain.KindOrchestrator || session.IsTerminated {
+			continue
+		}
+		if active == nil || session.CreatedAt.After(active.CreatedAt) || (session.CreatedAt.Equal(active.CreatedAt) && session.ID > active.ID) {
+			active = session
+		}
+	}
+	if active == nil || active.SessionMode != domain.SessionModeChat {
+		return nil
+	}
+	conversation, err := q.SelectConversationBySession(ctx, &active.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if config.Orchestrator.Harness != active.Harness {
+		config.Orchestrator.AgentConfig.Effort = ""
+		config.Orchestrator.AgentConfig.Mode = ""
+	}
+	config.Orchestrator.Harness = active.Harness
+	config.Orchestrator.AgentConfig.Model = conversation.Model.String
+	config.Orchestrator.AgentConfig.DefaultModel = conversation.Model.String == ""
+	return nil
 }
