@@ -1594,6 +1594,28 @@ func TestPoll_FailedTerminalReactionRetriesAndAcknowledges(t *testing.T) {
 	store.mu.Lock()
 	store.prs["p-1"] = []domain.PullRequest{firstWrites[0].pr}
 	store.mu.Unlock()
+	for _, failure := range []string{"batch", "observation", "cooldown"} {
+		switch failure {
+		case "batch":
+			provider.fetchErr = errors.New("temporary batch failure")
+		case "observation":
+			provider.fetchObsErrors = map[string]error{prKey(testRepo, 1): errors.New("temporary PR failure")}
+		case "cooldown":
+			obs.rateLimitUntil["github"] = obs.clock().Add(time.Minute)
+		}
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		obs.forceMu.Lock()
+		retry = obs.forcedReviews[pr.URL]
+		obs.forceMu.Unlock()
+		if !retry {
+			t.Fatalf("%s failure consumed the forced terminal refresh", failure)
+		}
+		provider.fetchErr = nil
+		provider.fetchObsErrors = nil
+		delete(obs.rateLimitUntil, "github")
+	}
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -1615,9 +1637,11 @@ func TestPoll_ForcedTerminalRefreshWaitsForActiveReaction(t *testing.T) {
 	store := testStoreWithSession()
 	local := knownPR(1)
 	local.MetadataHash = ""
+	local.ProviderID = "PR_stable_1"
 	store.prs["p-1"] = []domain.PullRequest{local}
 	terminal := testObs(1)
 	terminal.PR.State, terminal.PR.Merged = string(domain.PRStateMerged), true
+	terminal.PR.ProviderID = local.ProviderID
 	provider := &fakeProvider{repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo"}}, observations: map[string]ports.SCMObservation{prKey(testRepo, 1): terminal}}
 	lc := &gatedTerminalLifecycle{entered: make(chan struct{}, 2), release: make(chan struct{})}
 	obs := newTestObserver(store, provider, lc, time.Unix(1, 0).UTC())
@@ -1640,6 +1664,7 @@ func TestPoll_ForcedTerminalRefreshWaitsForActiveReaction(t *testing.T) {
 	store.mu.Unlock()
 	newer := terminal
 	newer.PR.Title = "newer terminal title"
+	newer.PR.URL = "https://github.com/new/r/pull/1"
 	provider.mu.Lock()
 	provider.observations[prKey(testRepo, 1)] = newer
 	provider.mu.Unlock()
@@ -1667,7 +1692,7 @@ func TestPoll_ForcedTerminalRefreshWaitsForActiveReaction(t *testing.T) {
 	waitForTerminalReaction(t, obs, "p-1")
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if len(store.writes) < 3 || store.writes[len(store.writes)-1].pr.Title != newer.PR.Title {
+	if len(store.writes) < 3 || store.writes[len(store.writes)-1].pr.Title != newer.PR.Title || store.writes[len(store.writes)-1].pr.URL != newer.PR.URL {
 		t.Fatalf("newer terminal facts were lost: %#v", store.writes)
 	}
 }

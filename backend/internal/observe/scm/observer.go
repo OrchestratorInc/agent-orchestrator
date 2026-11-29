@@ -755,11 +755,11 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			return dispatchUnchanged
 		}
 		finalPR, finalChecks, finalReviews, finalThreads, finalComments := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
-		if o.reactionForPRActive(subj.session.ID, finalPR.URL) {
+		if o.reactionForPRActive(subj.session.ID, finalPR) {
 			// The older delivery still owns this PR's acknowledgement. Keep
 			// the refresh pending so a later poll can persist newer facts.
 			if prepared.PR.Merged || prepared.PR.Closed {
-				o.retryTerminalReaction(finalPR.URL)
+				o.retryTerminalReaction(local.URL)
 			}
 			return dispatchFailed
 		}
@@ -899,6 +899,13 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			o.Cache.LastSyncCursor[key] = now
 		}
 	}
+	// A failed terminal reaction is absent from ordinary discovery. Preserve
+	// its forced request until a fetched observation is durably processed.
+	for key, subj := range selection.subjectsByPR {
+		if (subj.known.Merged || subj.known.Closed) && forcedFor(forced, subj.known) && !prRefreshOK[key] {
+			o.retryTerminalReaction(subj.known.URL)
+		}
+	}
 	forcedConsumed = true
 	return nil
 }
@@ -921,10 +928,11 @@ func (o *Observer) queueTerminalReaction(task terminalReaction) {
 		o.terminalWG.Add(1)
 		go o.runTerminalReactions(id)
 	}
-	if o.terminalInFlight[id][task.pr.URL] {
+	key := terminalReactionKey(task.pr)
+	if o.terminalInFlight[id][key] {
 		return
 	}
-	o.terminalInFlight[id][task.pr.URL] = true
+	o.terminalInFlight[id][key] = true
 	o.terminalTasks[id] = append(o.terminalTasks[id], task)
 }
 
@@ -934,10 +942,17 @@ func (o *Observer) terminalReactionActive(id domain.SessionID) bool {
 	return len(o.terminalInFlight[id]) > 0
 }
 
-func (o *Observer) reactionForPRActive(id domain.SessionID, prURL string) bool {
+func (o *Observer) reactionForPRActive(id domain.SessionID, pr domain.PullRequest) bool {
 	o.terminalMu.Lock()
 	defer o.terminalMu.Unlock()
-	return o.terminalInFlight[id][prURL]
+	return o.terminalInFlight[id][terminalReactionKey(pr)]
+}
+
+func terminalReactionKey(pr domain.PullRequest) string {
+	if pr.Provider != "" && pr.Host != "" && pr.ProviderID != "" {
+		return identityPRKey(pr.Provider, pr.Host, pr.ProviderID)
+	}
+	return pr.URL
 }
 
 func (o *Observer) runTerminalReactions(id domain.SessionID) {
@@ -960,7 +975,7 @@ func (o *Observer) runTerminalReactions(id domain.SessionID) {
 			// poll cannot consume the request while still skipping this PR.
 			o.retryTerminalReaction(task.pr.URL)
 		}
-		delete(o.terminalInFlight[id], task.pr.URL)
+		delete(o.terminalInFlight[id], terminalReactionKey(task.pr))
 		o.terminalMu.Unlock()
 	}
 }
