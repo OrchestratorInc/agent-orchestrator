@@ -2245,8 +2245,11 @@ func TestTaskWaitTerminalStopWithinSettleIsNotConfirmedAsStarted(t *testing.T) {
 	if res := decodeTaskResult(t, out); res["status"] != "needs_input" {
 		t.Fatalf("result = %v", res)
 	}
-	if waited := deps.Now().Sub(start); waited < 15*time.Second {
-		t.Fatalf("returned after %s; it must wait for the stop to settle", waited)
+	// The stop settles 20 seconds after the agent went back to its prompt,
+	// not after taskTerminalNoReplySettle, so a change to that constant is
+	// caught here.
+	if settled := stoppedAt.Add(20 * time.Second); deps.Now().Before(settled) {
+		t.Fatalf("returned after %s, %s before the stop settled", deps.Now().Sub(start), settled.Sub(deps.Now()))
 	}
 }
 
@@ -2337,5 +2340,64 @@ func TestSelectTerminalTaskTurnPrefersTheBriefsOwnTurn(t *testing.T) {
 	}
 	if got := selectTerminalTaskTurn(turns("other work", cut(longOurs), cut(longOurs)), idFor(longOurs), since); got != 1 {
 		t.Fatalf("the same brief recorded twice: turn = %d, want 1", got)
+	}
+	// A complete record is the brief itself: it wins over shortened matches
+	// before it, ambiguous or not.
+	if got := selectTerminalTaskTurn(turns(cut(longOther), longOurs), idFor(longOurs), since); got != 1 {
+		t.Fatalf("shortened match then complete record: turn = %d, want 1", got)
+	}
+	if got := selectTerminalTaskTurn(turns(cut(longOther), cut(longOurs), longOurs), idFor(longOurs), since); got != 2 {
+		t.Fatalf("conflicting shortened matches then complete record: turn = %d, want 2", got)
+	}
+}
+
+// A wait that starts from a reading of an agent back at its prompt without a
+// reply keeps that phase when every later read fails, instead of saying the
+// task has not started.
+func TestTaskWaitKeepsTheStartReadingsPhaseWhenReadsFail(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-2", 503, `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`)
+	c := &commandContext{deps: fakeClockDeps().withDefaults()}
+	res := c.waitTask(context.Background(), taskResult{
+		TaskID: "repo-2", SessionIDs: []string{"repo-2"}, Status: taskStatusStarting,
+		Reason: "the agent is back at its prompt and its reply to the task has not been recorded yet (terminal session)",
+		phase:  taskPhaseTerminalStopped,
+	}, 10*time.Second)
+	if !res.waitTimedOut || !strings.Contains(res.Reason, "without a recorded reply") || strings.Contains(res.Reason, "has not started yet") {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+// When one worker asks for approval and another stopped without a reply, the
+// result names only the first as waiting for an answer and keeps the
+// second's own recovery, whichever is read first.
+func TestTaskStatusApprovalAndStoppedWorkersEachKeepTheirInstructions(t *testing.T) {
+	for _, order := range [][2]string{{"repo-3", "repo-4"}, {"repo-4", "repo-3"}} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+			d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"activities":[
+				{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"`+order[0]+`"}},
+				{"id":"a2","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"`+order[1]+`"}}]}`)
+			// repo-3 waits for approval; repo-4 stopped without a reply.
+			d.set("GET /api/v1/sessions/repo-3", 200, `{"session":{"id":"repo-3","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"blocked"}}}`)
+			d.set("GET /api/v1/sessions/repo-3/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"write tests","agentResponse":"","at":"`+fakeNowRFC3339(-2*time.Minute)+`"}]}`)
+			d.set("GET /api/v1/sessions/repo-4", 200, `{"session":{"id":"repo-4","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle","lastActivityAt":"`+fakeNowRFC3339(-time.Minute)+`"}}}`)
+			d.set("GET /api/v1/sessions/repo-4/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"write docs","agentResponse":"","at":"`+fakeNowRFC3339(-2*time.Minute)+`"}]}`)
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orchestrator:t2", "--json")
+			if ExitCode(err) != 3 {
+				t.Fatalf("exit = %d (%v), want 3", ExitCode(err), err)
+			}
+			res := decodeTaskResult(t, out)
+			reason, _ := res["reason"].(string)
+			fix, _ := res["fix"].(string)
+			if !strings.Contains(reason, "worker repo-3 is waiting for your answer or approval") || strings.Contains(reason, "repo-4 is waiting") ||
+				!strings.Contains(reason, "worker repo-4: the agent stopped without replying") {
+				t.Fatalf("reason = %q", reason)
+			}
+			if !strings.Contains(fix, "answer the pending request in session repo-3") || !strings.Contains(fix, "for worker repo-4, check the session with `ao session get repo-4`") {
+				t.Fatalf("fix = %q", fix)
+			}
+		})
 	}
 }
