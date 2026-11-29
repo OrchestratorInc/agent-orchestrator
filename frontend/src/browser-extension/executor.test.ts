@@ -233,13 +233,15 @@ class FakeChrome {
 				onRemoved: self.events.windowsRemoved,
 			},
 			scripting: {
-				executeScript: async ({ target, args }) => {
+				executeScript: async (injection) => {
+					const { target } = injection;
 					const url = self.tabs.get(target.tabId)?.url ?? "";
 					if (url.startsWith("chrome://")) throw new Error("Cannot access a chrome:// URL");
 					self.injected.add(target.tabId);
 					// Mouse capture cleanup: one tracked pointer that releases cleanly.
-					if (args?.[0] === "observed") return [{ result: 1 }];
-					if (args?.[0] === "release") return [{ result: true }];
+					const capture = "args" in injection ? injection.args[0] : undefined;
+					if (capture === "observed") return [{ result: 1 }];
+					if (capture === "release") return [{ result: true }];
 					return [];
 				},
 			},
