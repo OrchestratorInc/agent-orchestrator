@@ -1,8 +1,9 @@
-// Agent pages framed in the chat: renders and HTML artifacts, served on the
-// daemon's page routes or on an artifact's own inline origin. One definition
-// for the renderer, which frames them, and the main process, which guards them.
+// Agent pages framed in the app: renders, design canvas frames and HTML
+// artifacts, served on the daemon's page routes or on an artifact's own inline
+// origin. One definition for the renderer, which frames them, and the main
+// process, which guards them.
 
-const PAGE_ROUTE = /^\/api\/v1\/sessions\/[^/]+\/(renders\/[^/]+$|artifact-files\/)/;
+const PAGE_ROUTE = /^\/api\/v1\/sessions\/[^/]+\/(renders\/[^/]+$|canvas\/frames\/[^/]+$|artifact-files\/)/;
 const LOOPBACK_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 function parse(url: string | URL): URL | undefined {
