@@ -79,6 +79,12 @@ const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
+function notificationTimestamp(value: string): bigint {
+	// The daemon cursor retains nanoseconds; Date.parse alone truncates them.
+	const fraction = (value.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
+	return BigInt(Date.parse(value)) * 1_000_000n + BigInt(fraction.slice(3));
+}
+
 function useNotificationTargetNavigation() {
 	const navigateToSession = useNavigateToSession();
 	const openSession = useCallback(
@@ -217,7 +223,7 @@ export function NotificationRuntime() {
 	const routeRef = useRef(params);
 	routeRef.current = params;
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
-	const remoteUnreadPageBoundary = useRef(new Map<HostId, number>());
+	const remoteUnreadPageBoundary = useRef(new Map<HostId, { createdAt: bigint; id: string }>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());
 	const seenCloudIds = useRef<{ scope: string; ids: Set<string> } | undefined>(undefined);
 	const shownCloudNotifications = useRef(new Map<string, CloudCpNotification>());
@@ -252,8 +258,13 @@ export function NotificationRuntime() {
 			const previousIds = seenRemoteIds.current.get(host.hostId);
 			const previousBoundary = remoteUnreadPageBoundary.current.get(host.hostId);
 			if (host.data.nextCursor && host.data.notifications.length > 0) {
+				const first = host.data.notifications[0];
 				remoteUnreadPageBoundary.current.set(host.hostId, host.data.notifications.reduce(
-					(oldest, item) => Math.min(oldest, Date.parse(item.createdAt)), Number.POSITIVE_INFINITY,
+					(oldest, item) => {
+						const createdAt = notificationTimestamp(item.createdAt);
+						return createdAt < oldest.createdAt || (createdAt === oldest.createdAt && item.id < oldest.id)
+							? { createdAt, id: item.id } : oldest;
+					}, { createdAt: notificationTimestamp(first.createdAt), id: first.id },
 				));
 			} else {
 				remoteUnreadPageBoundary.current.delete(host.hostId);
@@ -266,7 +277,9 @@ export function NotificationRuntime() {
 				if (previousIds.has(notification.id)) continue;
 				// Only a paginated result can hide older history behind a read.
 				// New rows inside the previous page can arrive out of timestamp order.
-				if (previousBoundary !== undefined && Date.parse(notification.createdAt) <= previousBoundary) continue;
+				const createdAt = notificationTimestamp(notification.createdAt);
+				if (previousBoundary !== undefined && (createdAt < previousBoundary.createdAt ||
+					(createdAt === previousBoundary.createdAt && notification.id <= previousBoundary.id))) continue;
 				const id = `${REMOTE_NOTIFICATION_PREFIX}${notificationKey(host.hostId, notification.id)}`;
 				shownRemoteNotifications.current.set(id, notification);
 				if (shownRemoteNotifications.current.size > 256) {

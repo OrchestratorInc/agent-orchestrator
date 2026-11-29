@@ -342,9 +342,13 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 	});
 });
 
-it("does not alert on older remote rows exposed by read refreshes, but still alerts on new rows", async () => {
+it.each([
+	{ initialAt: "2026-09-30T10:00:00Z", historyAt: "2026-09-29T10:00:00Z", arrivalAt: "2026-09-29T10:00:00Z", arrivalId: "zz-new-arrival" },
+	{ initialAt: "2026-09-30T10:00:00Z", historyAt: "2026-09-30T10:00:00Z", arrivalAt: "2026-09-30T10:00:00Z", arrivalId: "zz-new-arrival" },
+	{ initialAt: "2026-09-30T10:00:00.123456789Z", historyAt: "2026-09-30T10:00:00.123456788Z", arrivalAt: "2026-09-30T10:00:00.123456790Z", arrivalId: "a-new-arrival" },
+])("does not alert on paged history at $historyAt, but still alerts on new rows", async ({ initialAt, historyAt, arrivalAt, arrivalId }) => {
 	const shown = vi.spyOn(aoBridge.notifications, "show").mockResolvedValue(undefined);
-	remoteA = Array.from({ length: 100 }, (_, index) => ({ ...hostA, id: `recent-${index}` }));
+	remoteA = Array.from({ length: 100 }, (_, index) => ({ ...hostA, id: `recent-${index}`, createdAt: initialAt }));
 	unreadNextCursorA = "older-unread";
 	remoteB = [];
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -354,14 +358,14 @@ it("does not alert on older remote rows exposed by read refreshes, but still ale
 	// Both a streaming API read and the desktop's own read refetch the unread
 	// query. Its next page consists of historical rows the runtime never saw.
 	remoteA = Array.from({ length: 100 }, (_, index) => ({
-		...hostA, id: `older-${index}`, createdAt: "2026-09-29T10:00:00Z",
+		...hostA, id: `older-${index}`, createdAt: historyAt,
 	}));
 	view.rerender(runtime());
 	expect(shown).not.toHaveBeenCalled();
-	remoteA = [{ ...hostA, id: "new-arrival", createdAt: "2026-09-30T11:00:00Z" }, ...remoteA];
+	remoteA = [{ ...hostA, id: arrivalId, createdAt: arrivalAt }, ...remoteA];
 	view.rerender(runtime());
 	await waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
-	expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: "remote-notification:host-a:new-arrival" }));
+	expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: `remote-notification:host-a:${arrivalId}` }));
 });
 
 it.each([false, true])("alerts on out-of-order new rows inside the observed page (has earlier history: %s)", async (paginated) => {

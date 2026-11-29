@@ -12,18 +12,20 @@ const subscriberBuffer = 64
 type subscription struct {
 	projectID domain.ProjectID
 	ch        chan domain.NotificationEvent
+	sent      uint64
+	readHint  uint64
 }
 
 // Hub is an in-process publisher for notification SSE subscribers.
 type Hub struct {
 	mu     sync.RWMutex
 	nextID int
-	subs   map[int]subscription
+	subs   map[int]*subscription
 }
 
 // NewHub constructs an empty notification Hub.
 func NewHub() *Hub {
-	return &Hub{subs: map[int]subscription{}}
+	return &Hub{subs: map[int]*subscription{}}
 }
 
 // Subscribe registers a live notification subscriber. Empty projectID receives all projects.
@@ -39,7 +41,7 @@ func (h *Hub) Subscribe(projectID domain.ProjectID) (<-chan domain.NotificationE
 	h.mu.Lock()
 	id := h.nextID
 	h.nextID++
-	h.subs[id] = subscription{projectID: projectID, ch: ch}
+	h.subs[id] = &subscription{projectID: projectID, ch: ch}
 	h.mu.Unlock()
 	return ch, func() {
 		h.mu.Lock()
@@ -67,11 +69,25 @@ func (h *Hub) Publish(_ context.Context, event domain.NotificationEvent) error {
 			// slow subscriber observes the reset before any later notification.
 			drainNotificationEvents(sub.ch)
 		}
-		if event.Kind != domain.NotificationReadChanged && len(sub.ch) >= subscriberBuffer {
+		queued := len(sub.ch)
+		// FIFO positions reveal whether the last read hint is still queued,
+		// including when a receiver or clear has drained it since publication.
+		readPending := sub.readHint > sub.sent-uint64(queued)
+		if event.Kind == domain.NotificationReadChanged && readPending {
+			continue
+		}
+		if readPending {
+			queued--
+		}
+		if event.Kind != domain.NotificationReadChanged && queued >= subscriberBuffer {
 			continue
 		}
 		select {
 		case sub.ch <- event:
+			sub.sent++
+			if event.Kind == domain.NotificationReadChanged {
+				sub.readHint = sub.sent
+			}
 		default:
 		}
 	}

@@ -196,6 +196,48 @@ func TestHubReadOverflowPreservesCreatesAndInvalidation(t *testing.T) {
 	}
 }
 
+func TestHubReadHintsDoNotConsumeNormalCapacity(t *testing.T) {
+	for _, hints := range []int{1, subscriberBuffer} {
+		hub := NewHub()
+		ch, unsubscribe := hub.Subscribe("mer")
+		for range hints {
+			if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range subscriberBuffer {
+			if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationCreated, Record: domain.NotificationRecord{ProjectID: "mer"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if event := <-ch; event.Kind != domain.NotificationReadChanged {
+			t.Fatalf("first event = %+v", event)
+		}
+		for range subscriberBuffer {
+			select {
+			case event := <-ch:
+				if event.Kind != domain.NotificationCreated {
+					t.Fatalf("hint count %d: expected create, got %+v", hints, event)
+				}
+			default:
+				t.Fatalf("hint count %d: create dropped", hints)
+			}
+		}
+		if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case event := <-ch:
+			if event.Kind != domain.NotificationReadChanged {
+				t.Fatalf("expected a fresh read hint after consumption, got %+v", event)
+			}
+		default:
+			t.Fatal("consumed read hint incorrectly coalesced a later read")
+		}
+		unsubscribe()
+	}
+}
+
 // Resolution is how a notification leaves the unresolved list: AO observed the
 // underlying issue going away. There is no user-facing resolve action.
 func TestManagerResolveClosesSessionNotificationsAndPublishes(t *testing.T) {
