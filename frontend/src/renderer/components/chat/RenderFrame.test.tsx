@@ -616,6 +616,29 @@ describe("artifact activity", () => {
 		expect(screen.queryByRole("button")).toBeNull();
 	});
 
+	it("says a file is gone when a loaded local session lists no artifacts at all", () => {
+		// The daemon leaves an empty artifact list out, so a loaded session's list arrives undefined.
+		vi.stubGlobal("EventSource", class {
+			addEventListener() {}
+			close() {}
+		});
+		try {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			render(
+				<QueryClientProvider client={client}>
+					<ChatImageSourceProvider sessionId="proj-1" artifacts={undefined} artifactsLoaded>
+						<ActivityRow activity={artifactActivity} />
+					</ChatImageSourceProvider>
+				</QueryClientProvider>,
+			);
+			const row = screen.getByTestId("reported-artifact-row");
+			expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
+			expect(screen.queryByRole("button")).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	describe("in a cloud chat", () => {
 		const cloud = { orgId: "org-1" } as WorkspaceSession["cloud"];
 

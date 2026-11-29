@@ -11,18 +11,30 @@ import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
 
-type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; cloud?: WorkspaceSession["cloud"] };
+type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded: boolean; cloud?: WorkspaceSession["cloud"] };
 
 const ChatImageSourceContext = createContext<ChatImageSource | undefined>(undefined);
 
-export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = false, hostId, artifacts, cloud, children }: { sessionId: string; assetBaseUrl?: string; remoteHost?: boolean; hostId?: string; artifacts?: SessionArtifact[]; cloud?: WorkspaceSession["cloud"]; children: ReactNode }) {
+/**
+ * artifactsLoaded says the session's artifact list has been read even when
+ * `artifacts` is undefined: the daemon leaves an empty list out, so a loaded
+ * session with no artifacts and one not read yet look the same otherwise. It
+ * defaults to whether `artifacts` is set.
+ */
+export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = false, hostId, artifacts, artifactsLoaded, cloud, children }: { sessionId: string; assetBaseUrl?: string; remoteHost?: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded?: boolean; cloud?: WorkspaceSession["cloud"]; children: ReactNode }) {
 	// The blob route is no-store, so a mount-specific version makes rewritten
 	// workspace images reload when the chat is reopened.
 	const [version] = useState(() => Date.now());
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
 	const baseUrl = remoteHost ? assetBaseUrl : assetBaseUrl ?? localBaseUrl;
-	const value = useMemo(() => ({ sessionId, version, baseUrl, remoteHost, hostId, artifacts, cloud }), [sessionId, version, baseUrl, remoteHost, hostId, artifacts, cloud]);
+	const loaded = artifactsLoaded ?? artifacts !== undefined;
+	const value = useMemo(() => ({ sessionId, version, baseUrl, remoteHost, hostId, artifacts, artifactsLoaded: loaded, cloud }), [sessionId, version, baseUrl, remoteHost, hostId, artifacts, loaded, cloud]);
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
+}
+
+/** Whether the open chat's session artifact list has been read, even if it holds nothing. */
+export function useChatArtifactsLoaded(): boolean {
+	return useContext(ChatImageSourceContext)?.artifactsLoaded ?? false;
 }
 
 /** Resolve an image source for chat, leaving it unchanged outside a session. */

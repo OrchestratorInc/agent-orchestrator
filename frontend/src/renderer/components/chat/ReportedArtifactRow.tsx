@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { artifactFileIcon } from "../artifact-file-icon";
 import { Pressable } from "../ui/pressable";
-import { useChatArtifactFiles, useChatArtifactLinks, useChatRemoteHost } from "./chat-image-source";
+import { useChatArtifactFiles, useChatArtifactLinks, useChatArtifactsLoaded, useChatRemoteHost } from "./chat-image-source";
 
 /**
  * Follows a local session's artifact directory while a row's file is missing
@@ -44,6 +44,8 @@ export function ReportedArtifactRow({ artifact }: { artifact: ReportedArtifact }
 	const queryClient = useQueryClient();
 	const links = useChatArtifactLinks(artifact.path);
 	const chatArtifacts = useChatArtifactFiles();
+	// Read even when it holds nothing: the daemon leaves an empty list out.
+	const artifactsLoaded = useChatArtifactsLoaded();
 	const remoteHost = useChatRemoteHost();
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const Icon = artifactFileIcon({ kind: "html", path: artifact.path });
@@ -52,7 +54,7 @@ export function ReportedArtifactRow({ artifact }: { artifact: ReportedArtifact }
 
 	if (!openable) {
 		// Before the session's list has loaded, the file is not known to be gone.
-		const unavailable = chatArtifacts?.artifacts ? t("chat.artifact.unavailable") : undefined;
+		const unavailable = artifactsLoaded ? t("chat.artifact.unavailable") : undefined;
 		const follows = chatArtifacts && !cloud && !remoteHost;
 		return (
 			<div className={ROW_CLASS} data-testid="reported-artifact-row" title={unavailable}>

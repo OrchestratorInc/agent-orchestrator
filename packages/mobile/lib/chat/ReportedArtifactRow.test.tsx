@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => ({
 	Text: "Text",
+	View: "View",
 	Pressable: "Pressable",
 	StyleSheet: { create: (styles: object) => styles },
 }));
@@ -19,7 +20,7 @@ vi.mock("../ThemeProvider", () => {
 	return { useTheme: () => theme, useThemedStyles: (factory: (t: unknown) => unknown) => factory(theme) };
 });
 
-import { currentArtifactPath, ReportedArtifactRow } from "./ReportedArtifactRow";
+import { ARTIFACT_UNAVAILABLE, listedArtifactPath, ReportedArtifactRow } from "./ReportedArtifactRow";
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -40,7 +41,8 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-const row = () => renderer!.root.findByType("Pressable" as never);
+const pressables = () => renderer!.root.findAllByType("Pressable" as never);
+const row = () => pressables()[0]!;
 const texts = () => renderer!.root.findAllByType("Text" as never).map((node) => node.props.children);
 const pushedPath = () => (router.push.mock.calls[0]?.[0] as { params: { path: string } }).params.path;
 
@@ -51,7 +53,7 @@ it("names the artifact in one row, with no page in it, and is named by its visib
 	expect(row().props.accessibilityLabel).toBe("Artifact report.html");
 });
 
-it("opens the artifact viewer for that path on the session's host", () => {
+it("opens the artifact viewer for that path on the session's host before the list has loaded", () => {
 	mount();
 	act(() => row().props.onPress());
 	expect(router.push).toHaveBeenCalledExactlyOnceWith({
@@ -67,13 +69,24 @@ it("opens a file renamed since it was reported where it is now", () => {
 	expect(pushedPath()).toBe("q3/final/report.html");
 });
 
-describe("currentArtifactPath", () => {
+it.each([
+	["lists other files", [{ path: "other.html" }]],
+	["lists nothing", []],
+])("mutes the row and says why when the loaded session %s", (_case, artifacts) => {
+	app.sessions = [{ id: "ao-1", artifacts }];
+	mount();
+	expect(pressables()).toHaveLength(0);
+	expect(texts()).toEqual(["Artifact", "report.html", ARTIFACT_UNAVAILABLE]);
+	expect(router.push).not.toHaveBeenCalled();
+});
+
+describe("listedArtifactPath", () => {
 	it("prefers the file listed at the reported path over one renamed away from it", () => {
-		expect(currentArtifactPath([{ path: "old/report.html", previousPaths: ["q3/report.html"] }, { path: "q3/report.html" }], "q3/report.html")).toBe("q3/report.html");
+		expect(listedArtifactPath([{ path: "old/report.html", previousPaths: ["q3/report.html"] }, { path: "q3/report.html" }], "q3/report.html")).toBe("q3/report.html");
 	});
 
-	it("keeps the reported path when the list does not hold the file or is not loaded", () => {
-		expect(currentArtifactPath([{ path: "other.html" }], "q3/report.html")).toBe("q3/report.html");
-		expect(currentArtifactPath(undefined, "q3/report.html")).toBe("q3/report.html");
+	it("finds nothing when the list does not hold the file or is not loaded", () => {
+		expect(listedArtifactPath([{ path: "other.html" }], "q3/report.html")).toBeUndefined();
+		expect(listedArtifactPath(undefined, "q3/report.html")).toBeUndefined();
 	});
 });
