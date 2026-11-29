@@ -253,8 +253,18 @@ export async function clearActiveHost(): Promise<void> {
 	await AsyncStorage.removeItem(ACTIVE_HOST_KEY);
 }
 
-export async function removeHost(id: string): Promise<void> {
+/**
+ * Forgets a machine's record and token. For a machine read without an id, pass
+ * its unidentified key: another machine saved without an id since, which took
+ * the empty id, is left alone.
+ */
+export async function removeHost(id: string, unidentifiedKey?: string): Promise<void> {
+	let removed = true;
 	await mutateStored(async (stored) => {
+		if (id === "" && unidentifiedKey !== undefined && !stored.some((item) => item.id === "" && item.unidentifiedKey === unidentifiedKey)) {
+			removed = false;
+			return stored;
+		}
 		const host = stored.find((item) => item.id === id);
 		const cached = await loadConfig();
 		// Config also feeds legacy migration. Clear it in the same local queue
@@ -263,6 +273,7 @@ export async function removeHost(id: string): Promise<void> {
 			address.host === cached.host && String(address.port) === cached.httpPort && address.secure === !!cached.secure))) await clearConfig();
 		return stored.filter((h) => h.id !== id);
 	});
+	if (!removed) return;
 	await SecureStore.deleteItemAsync(tokenKey(id));
 	await SecureStore.deleteItemAsync(fallbackTokenKey(id));
 	// A pointer at a machine that no longer exists would resolve to nothing;
@@ -366,6 +377,50 @@ export async function currentHost(host: Host): Promise<Host | null> {
 	const stored = await loadHosts();
 	const id = followHostId(host, stored);
 	return id === null ? null : stored.find((candidate) => candidate.id === id) ?? null;
+}
+
+/**
+ * Changes the record a machine read as `held` is now (see followHostId), inside
+ * the serialized write, and no other record. The id it changed, or null when
+ * that machine is no longer saved.
+ */
+async function changeHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, change: (host: StoredHost) => StoredHost): Promise<string | null> {
+	let id: string | null = null;
+	await mutateStored((stored) => {
+		const found = followHostId(held, stored);
+		if (found === null || !stored.some((host) => host.id === found)) return stored;
+		id = found;
+		return stored.map((host) => host.id === found ? change(host) : host);
+	});
+	return id;
+}
+
+/**
+ * Saves an edit of a machine read as `held` over the record it is now: one read
+ * before it adopted an id lands on the adopted record, and one replaced by
+ * another machine saved without an id changes nothing. The id it saved, or null.
+ */
+export async function saveHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, edited: Host): Promise<string | null> {
+	const { token, fallbackToken, ...fields } = edited;
+	const id = await changeHeldHost(held, (host) => ({ ...fields, id: host.id, unidentifiedKey: host.unidentifiedKey }));
+	if (id === null) return null;
+	endpointRevisions.set(id, hostEndpointRevision(id) + 1);
+	await writeSecret(tokenKey(id), token);
+	await writeSecret(fallbackTokenKey(id), fallbackToken);
+	pairSavedChatMachines(savedConversationMachines({ ...edited, id }));
+	return id;
+}
+
+/** renameHost for a machine read as `held` (see saveHeldHost). */
+export async function renameHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, name: string): Promise<string | null> {
+	const trimmed = name.trim();
+	if (!trimmed) throw new Error("Machine name cannot be empty");
+	return changeHeldHost(held, (host) => ({ ...host, name: trimmed }));
+}
+
+/** updateHostAppearance for a machine read as `held` (see saveHeldHost). */
+export async function updateHeldHostAppearance(held: Pick<Host, "id" | "unidentifiedKey">, appearance: MachineAppearance): Promise<string | null> {
+	return changeHeldHost(held, (host) => ({ ...host, appearance }));
 }
 
 /**

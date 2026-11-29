@@ -411,6 +411,50 @@ describe("adopting an identity", () => {
 		expect(await currentHost(heldA)).toBeNull();
 	});
 
+	// An edit read the machine before it adopted an id, and saves after: it
+	// lands on the adopted record instead of adding a second machine.
+	it("saves an edit of a machine read without an id to the record it is now", async () => {
+		const { saveHost, adoptHostIdentity, loadHosts, saveHeldHost, renameHeldHost, updateHeldHostAppearance } = await mod();
+		await saveHost({ id: "", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "pw", lastConnected: 1 });
+		const [held] = await loadHosts();
+		await adoptHostIdentity("", "h_a");
+
+		expect(await saveHeldHost(held, { ...held, name: "Studio", endpoints: [lan("192.168.1.43")], token: "new-pw" })).toBe("h_a");
+		expect(await renameHeldHost(held, "Studio Mac")).toBe("h_a");
+		expect(await updateHeldHostAppearance(held, { symbol: "server" })).toBe("h_a");
+
+		const hosts = await loadHosts();
+		expect(hosts).toHaveLength(1);
+		expect(hosts[0]).toMatchObject({ id: "h_a", name: "Studio Mac", endpoints: [lan("192.168.1.43")], token: "new-pw", appearance: { symbol: "server" }, unidentifiedKey: held.unidentifiedKey });
+		expect(secure.has("ao.hostToken.")).toBe(false);
+	});
+
+	// Replaced by another machine saved without an id: an edit or a forget of
+	// the first must leave that machine, and its token, alone.
+	it("changes nothing for a machine read without an id once it was replaced", async () => {
+		const { saveHost, loadHosts, saveHeldHost, renameHeldHost, removeHost } = await mod();
+		await saveHost({ id: "", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "pw-a", lastConnected: 1 });
+		const [heldA] = await loadHosts();
+		await saveHost({ id: "", name: "B", platform: "", endpoints: [lan("192.168.1.50")], token: "pw-b", lastConnected: 2 });
+
+		expect(await saveHeldHost(heldA, { ...heldA, name: "A2", token: "pw-a2" })).toBeNull();
+		expect(await renameHeldHost(heldA, "A3")).toBeNull();
+		await removeHost("", heldA.unidentifiedKey);
+
+		const hosts = await loadHosts();
+		expect(hosts).toHaveLength(1);
+		expect(hosts[0]).toMatchObject({ id: "", name: "B", token: "pw-b" });
+	});
+
+	it("removes a machine without an id when it is the one read", async () => {
+		const { saveHost, loadHosts, removeHost } = await mod();
+		await saveHost({ id: "", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "pw-a", lastConnected: 1 });
+		const [held] = await loadHosts();
+		await removeHost("", held.unidentifiedKey);
+		expect(await loadHosts()).toEqual([]);
+		expect(secure.has("ao.hostToken.")).toBe(false);
+	});
+
 	// The reported phone: a machine an older build saved without an id, and
 	// without a key. It gets one on the first read, and keeps it.
 	it("gives a machine an older build saved without an id a key that stays", async () => {
