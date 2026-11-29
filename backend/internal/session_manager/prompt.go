@@ -409,7 +409,7 @@ func workerBackgroundWorkRules(hasOrchestrator bool) string {
 
 - You may watch CI or a long job with a Monitor or a background command. Your agent keeps running while that work is live, and when it reports (a background task finishes, a Monitor fires, a scheduled wakeup comes due) you continue from it, even after your turn ended.
 - Never end a turn promising future work ("I'll monitor it", "I'll report when CI finishes") unless a monitor or background task you started is still running, or Orchestrator's CI or review feedback will reach you. Otherwise wait in the foreground, or finish now.
-- When CI completes, always ` + finalReport + `: green CI ends your task, it is not a reason to stop silently.
+- When CI passes and your task is complete, always ` + finalReport + `: green CI ends your task, it is not a reason to stop silently. If CI fails, fix it and push again instead.
 - Once you have done that, the monitors and background tasks you started for this task are no longer needed. Stop them ` + stopWhen + `, unless something else still depends on them. Stopping them does not end this session.`
 }
 
