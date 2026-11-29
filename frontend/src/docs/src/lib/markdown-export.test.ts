@@ -168,6 +168,12 @@ describe("Markdown export", () => {
     expect(markdown).toBe("See [setup](https://docs.orchestrator.inc/guides/cloud.md#setup) or `[setup](#setup)`.\n\n```md\n[setup](#setup)\n```\n");
   });
 
+  it("finds the article from a Windows path, and leaves links alone outside content/", async () => {
+    const windows = await exported("See [setup](#setup).\n", "C:\\repo\\frontend\\src\\docs\\content\\guides\\cloud.mdx");
+    expect(windows).toBe("See [setup](https://docs.orchestrator.inc/guides/cloud.md#setup).\n");
+    expect(await exported("See [setup](#setup).\n", "/tmp/notes.mdx")).toBe("See [setup](#setup).\n");
+  });
+
   it("does not flag a tag inside a code span that holds a backtick", () => {
     expect(outsideCode("``<Card /> `tick``\n").text.filter((value) => JSX_TAG.test(value))).toEqual([]);
   });

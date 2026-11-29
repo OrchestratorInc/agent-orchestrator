@@ -216,8 +216,11 @@ declare module "mdast" {
  */
 export function remarkExportLinks() {
   return (tree: Root, file: { path?: string }) => {
-    const article = file.path?.split("/content/").pop();
-    if (!article) return;
+    // Windows paths use backslashes.
+    const path = file.path?.replaceAll("\\", "/") ?? "";
+    const at = path.lastIndexOf("/content/");
+    if (at === -1) return;
+    const article = path.slice(at + "/content/".length);
     const page = absoluteDocsUrl(`/${article.replace(/\.mdx$/, "").replace(/(^|\/)index$/, "")}`);
     const visit = (node: Nodes) => {
       if ((node.type === "link" || node.type === "definition") && node.url.startsWith("#")) {
