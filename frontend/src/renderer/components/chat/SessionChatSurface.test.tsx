@@ -634,9 +634,11 @@ describe("SessionChatSurface pending switch effort", () => {
 	});
 
 	it.each([
-		{ later: "codex" as const },
-		{ later: "claude-code" as const },
-	])("keeps an accepted switch visible when its fresh read fails, until a read reports $later", async ({ later }) => {
+		{ earlier: "claude-code", later: "codex" as const },
+		{ earlier: "claude-code", later: "claude-code" as const },
+		{ earlier: "codex", later: "codex" as const },
+		{ earlier: "codex", later: "claude-code" as const },
+	])("keeps an accepted switch visible when its fresh read fails after an older $earlier snapshot, until a read reports $later", async ({ earlier, later }) => {
 		const switchMarker = (sequence: number, sourceHarness: string, targetHarness: string): ConversationSnapshot["items"][number] => ({
 			kind: "activity", id: `switch-${sequence}`, sequence, revision: 0, activityKind: "system", status: "completed",
 			createdAt: "2026-11-29T00:00:00Z", summary: "Switched provider",
@@ -669,9 +671,12 @@ describe("SessionChatSurface pending switch effort", () => {
 		try {
 			let sending: Promise<unknown> | undefined;
 			await act(async () => { sending = sideMocks.workspaceSend?.("Start the task.", undefined, "switch-message"); });
-			// An older read lands during the send: another window's earlier return to Claude Code at sequence 6.
-			const olderReturn = { ...claude, latestSequence: 6, items: [switchMarker(3, "claude-code", "codex"), switchMarker(6, "codex", "claude-code")] };
-			conversationState.snapshot = olderReturn;
+			// An older read lands during the send: another window's earlier switch at sequence 6, either
+			// back to Claude Code or to Codex on another model and effort.
+			const older = earlier === "codex"
+				? { ...claude, harness: "codex", latestSequence: 6, settings: { model: "gpt-6.1", effort: "low" }, items: [switchMarker(6, "claude-code", "codex")] }
+				: { ...claude, latestSequence: 6, items: [switchMarker(3, "claude-code", "codex"), switchMarker(6, "codex", "claude-code")] };
+			conversationState.snapshot = older;
 			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
 			await act(async () => { send.resolve(accepted); await sending; });
 			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator }} /></Wrapper>);
@@ -683,10 +688,12 @@ describe("SessionChatSurface pending switch effort", () => {
 			expect(conversationCommandState.send).toHaveBeenCalledTimes(2);
 			expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");
 
-			// The first retry also fails; the picked agent stays.
+			// The first retry also fails; the picked agent stays, even over a snapshot naming it.
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: earlier as "codex" | "claude-code" }} /></Wrapper>);
 			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
 			expect(retry).toHaveBeenCalledTimes(1);
 			expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
+			expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
 
 			// The next read reports where the switch landed, and later snapshots reconcile against it.
 			await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
@@ -695,7 +702,7 @@ describe("SessionChatSurface pending switch effort", () => {
 				expect(modelPicker()).toHaveTextContent("GPT-6.2-Sol");
 				conversationState.snapshot = { ...claude, harness: "codex", latestSequence: 8, settings: { model: "gpt-6.2-sol" }, items: [switchMarker(8, "claude-code", "codex")] };
 			} else {
-				conversationState.snapshot = { ...olderReturn, latestSequence: 10, items: [...olderReturn.items, switchMarker(8, "claude-code", "codex"), switchMarker(10, "codex", "claude-code")] };
+				conversationState.snapshot = { ...claude, latestSequence: 10, items: [...older.items, switchMarker(8, "claude-code", "codex"), switchMarker(10, "codex", "claude-code")] };
 			}
 			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...orchestrator, provider: later }} /></Wrapper>);
 			expect(sideMocks.agentSwitch?.pending).toBeUndefined();

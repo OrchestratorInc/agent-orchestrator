@@ -325,9 +325,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const snapshotPredatesSwitch = acknowledgedSwitch && snapshot && snapshot.latestSequence < afterSequence;
 	const targetObserved = acknowledgedSwitch
 		? currentHarness === acknowledgedSwitch.harness && !snapshotPredatesSwitch
-		: sentSwitch?.unconfirmed
-			? currentHarness === sentSwitch.target.harness
-			: !sentSwitch?.readingBack && currentHarness !== sentSwitch?.sourceHarness;
+		// Until a read gives an unconfirmed switch its position, any snapshot, even one naming
+		// the picked agent, can predate it.
+		: !sentSwitch?.unconfirmed && !sentSwitch?.readingBack && currentHarness !== sentSwitch?.sourceHarness;
 	// The send can finish before the conversation refetch. Keep the sent choice on screen
 	// until a snapshot reflects that send or a later switch, without sending the switch again.
 	const switchAwaitingSnapshot = sentSwitch?.sessionId === uiSessionId && sentSwitch.conversationId === snapshot?.conversationId &&
