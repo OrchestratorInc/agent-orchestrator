@@ -3561,26 +3561,7 @@ html.sidebar-reordering * {
 	animation: none;
 }
 
-/* The parent reserves one compact footprint; the expanded dock floats above it. */
-.cursor-chat-composer-queue {
-	--queue-dock-header-height: 2rem;
-	--queue-dock-row-height: 2.5rem;
-	--queue-dock-collapsed-height: calc(var(--queue-dock-header-height) + var(--queue-dock-row-height));
-	position: relative;
-	height: var(--queue-dock-collapsed-height);
-	min-height: var(--queue-dock-collapsed-height);
-	flex-shrink: 0;
-}
-
-.cursor-chat-composer-queue .queue-dock {
-	position: absolute;
-	right: 0;
-	bottom: 0;
-	left: 0;
-}
-
-/* On a translucent window bg-surface is a 5% tint, so the transcript under the
-   open dock showed through it. The queue box keeps its solid fill there. */
+/* Keep the queue legible on translucent windows, where bg-surface is a 5% tint. */
 html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body) {
 	background-color: var(--solid-bg-secondary);
 }

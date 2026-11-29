@@ -2768,8 +2768,8 @@ export const ChatComposer = memo(function ChatComposer({
 			<div className="relative mx-auto flex w-full max-w-3xl flex-col">
 				{queuedDock ? (
 				<div
-					// The queue appears at once, like its rows: no entrance fade.
-					className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
+					// Its full height belongs to the composer stack so the timeline ends above it.
+					className="relative z-10 mx-auto mb-2 w-[calc(100%-2rem)] shrink-0"
 					data-testid="queued-composer-dock"
 				>
 					{queuedDockWithSteer}
