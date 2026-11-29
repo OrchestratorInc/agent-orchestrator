@@ -18,8 +18,8 @@ import (
 
 // This is the stdio MCP server AO passes to every chat session (ao-mcp, or
 // `ao mcp` without it), so the agent sees html_preview and html_render in its
-// tool list, and the computer use tools when the session has computer use
-// (cua.go). The agent's harness spawns it outside the shell sandbox, so it
+// tool list, the design canvas tools (canvas.go), and the computer use tools
+// when the session has computer use (cua.go). The agent's harness spawns it outside the shell sandbox, so it
 // reaches the loopback daemon even when the agent's own shell commands cannot.
 // The protocol (framing, version negotiation, lifecycle, errors) is the
 // official MCP Go SDK's; this package only defines the tools.
@@ -63,9 +63,12 @@ func newServer(daemon Daemon, version string) *server {
 	})
 	s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
+	for _, tool := range canvasTools {
+		s.mcp.AddTool(tool.Tool, tool.handler(s))
+	}
 	// Computer use tools come from the daemon, so they are listed lazily: each
-	// tools/list, or call of a tool that is not one of the HTML tools, tries
-	// again until the daemon can list them. HTML calls never wait on it.
+	// tools/list, or call of a tool that is not built in, tries again until
+	// the daemon can list them. Calls of the built-in tools never wait on it.
 	s.mcp.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if needsCuaTools(method, req) {
@@ -78,7 +81,7 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
-// a tools/list, or a tools/call of any tool but the HTML ones.
+// a tools/list, or a tools/call of any tool but the built-in ones.
 func needsCuaTools(method string, req mcp.Request) bool {
 	switch method {
 	case "tools/list":
@@ -88,7 +91,21 @@ func needsCuaTools(method string, req mcp.Request) bool {
 		if !ok || call.Params == nil {
 			return true
 		}
-		return call.Params.Name != htmlPreviewTool.Name && call.Params.Name != htmlRenderTool.Name
+		return !isBuiltinTool(call.Params.Name)
+	}
+	return false
+}
+
+// isBuiltinTool reports whether name is one of the tools ao-mcp defines
+// itself rather than discovers from the daemon.
+func isBuiltinTool(name string) bool {
+	if name == htmlPreviewTool.Name || name == htmlRenderTool.Name {
+		return true
+	}
+	for _, tool := range canvasTools {
+		if tool.Name == name {
+			return true
+		}
 	}
 	return false
 }

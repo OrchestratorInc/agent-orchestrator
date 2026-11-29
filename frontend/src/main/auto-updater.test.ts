@@ -104,11 +104,21 @@ describe("macOS differential update policy", () => {
   afterEach(() => { restorePlatform(); vi.restoreAllMocks(); });
   const nightly: UpdateSettings = { enabled: true, channel: "nightly", nightlyAck: true, feature: null, macDifferentialUpdates: true };
 
+  it.each([["win32", false], ["linux", true]] as const)("starts %s with differential download disabled=%s", async (platform, disabled) => {
+    const restore = stubProcess(platform, process.execPath);
+    try {
+      const { autoUpdater } = await importAutoUpdater(nightly);
+      // Linux feeds never carry blockMapSize (scripts/feed.mjs), so the
+      // AppImage differential path can only fail; Windows uses its sidecar.
+      expect(autoUpdater.disableDifferentialDownload).toBe(disabled);
+    } finally { restore(); }
+  });
+
   it.each(["win32", "linux"] as const)("preserves %s differential policy across updater operations", async platform => {
     const restore = stubProcess(platform, process.execPath);
     try {
       const { module, autoUpdater } = await importAutoUpdater(nightly);
-      expect(autoUpdater.disableDifferentialDownload).toBe(false);
+      expect(autoUpdater.disableDifferentialDownload).toBe(platform === "linux");
       for (const disabled of [false, true]) {
         autoUpdater.disableDifferentialDownload = disabled;
         await module.setMacDifferentialUpdates(stateDir, true);
@@ -4610,21 +4620,17 @@ describe("channel downgrade safety", () => {
     expect(h.module.getUpdateStatus().state).toBe("not-available");
   });
 
-  it("keeps first-run nightly on nightly when automatic downloads are declined", async () => {
-    const h = await importAutoUpdater(stable, { version: running });
-    h.dialog.showMessageBox.mockResolvedValue({ response: 1 });
+  it("silently saves Stable with automatic downloads on for a first-run stable install", async () => {
+    const h = await importAutoUpdater(stable, { version: "0.13.0" });
     await h.module.ensureUpdatePrefs(stateDir);
-    expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, nightly);
+    expect(h.dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, { ...stable, enabled: true });
   });
 
-  it("preselects nightly for the first-run channel choice on a nightly install", async () => {
+  it("silently keeps a first-run nightly install on Nightly with automatic downloads on", async () => {
     const h = await importAutoUpdater(stable, { version: running });
-    h.dialog.showMessageBox
-      .mockResolvedValueOnce({ response: 0 })
-      .mockResolvedValueOnce({ response: 1 })
-      .mockResolvedValueOnce({ response: 0 });
     await h.module.ensureUpdatePrefs(stateDir);
-    expect(h.dialog.showMessageBox.mock.calls[1]?.[0]).toMatchObject({ defaultId: 1, cancelId: 1 });
+    expect(h.dialog.showMessageBox).not.toHaveBeenCalled();
     expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, { ...nightly, enabled: true });
   });
 
