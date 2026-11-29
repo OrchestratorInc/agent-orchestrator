@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // The registry file, nested the way an ID reads: codebase, area, place, cause.
@@ -128,9 +129,7 @@ func (reg *registry) validate() error {
 		}
 		shared[sc.Number] = sc
 		checkName(&p, where, sc.Name, sharedNames)
-		if sc.Meaning == "" {
-			p.addf("%s: meaning is missing", where)
-		}
+		checkMeaning(&p, where, sc.Meaning)
 	}
 	digits := map[int]bool{}
 	for _, cb := range reg.Codebases {
@@ -207,9 +206,7 @@ func (a area) validatePlaces(p *problems, areaWhere string, shared map[int]share
 		if pl.File == "" {
 			p.addf("%s: file is missing", where)
 		}
-		if pl.Meaning == "" {
-			p.addf("%s: meaning is missing", where)
-		}
+		checkMeaning(p, where, pl.Meaning)
 		if !validStatus(pl.Status) {
 			p.addf("%s: status %q is not active or retired", where, pl.Status)
 		}
@@ -252,12 +249,24 @@ func (pl place) validateCauses(p *problems, placeWhere string, shared map[int]sh
 			p.addf("%s: only causes 1 to %d are shared", where, maxSharedCause)
 		}
 		checkName(p, where, c.Name, names)
-		if c.Meaning == "" {
-			p.addf("%s: meaning is missing", where)
-		}
+		checkMeaning(p, where, c.Meaning)
 		if c.Status == "" {
 			p.addf("%s: status is missing", where)
 		}
+	}
+}
+
+// checkMeaning keeps a meaning to one line of plain text. It is written into a
+// one-line Go comment and a TypeScript block comment, so a line break would
+// produce Go that does not compile and "*/" would end the TypeScript comment.
+func checkMeaning(p *problems, where, meaning string) {
+	switch {
+	case meaning == "":
+		p.addf("%s: meaning is missing", where)
+	case strings.ContainsFunc(meaning, unicode.IsControl):
+		p.addf("%s: meaning must be one line, with no line break or control character", where)
+	case strings.Contains(meaning, "*/"):
+		p.addf("%s: meaning must not contain \"*/\"", where)
 	}
 }
 
