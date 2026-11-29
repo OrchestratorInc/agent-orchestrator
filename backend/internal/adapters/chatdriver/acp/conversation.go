@@ -109,6 +109,9 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// rewriteUpdate is the binding's rewrite of each session update, or nil.
+	// See Config.RewriteUpdates.
+	rewriteUpdate UpdateRewriter
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
