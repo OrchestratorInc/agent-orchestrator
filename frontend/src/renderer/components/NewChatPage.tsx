@@ -6,6 +6,7 @@ import { Cloud, Folder, Plus, Smartphone, StickyNote } from "@/components/app-ic
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useHostConnection } from "../hooks/useHostConnection";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
@@ -37,8 +38,9 @@ import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
-import { agentAccountLabel, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
+import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
+import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
@@ -60,8 +62,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = oneRowPerLogin(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
+	const providerLetters = accountLetters(providerRows);
 	const accountChoice: AccountChoice | undefined = task.account && accountRows.length > 0 ? {
-		options: accountRows.map((row) => ({ id: row.id, label: agentAccountLabel(row, accountRows, t), disabled: !agentAccountUsable(row) })),
+		options: accountRows.map((row) => agentAccountChoiceOption(row, accountRows, t, providerLetters)),
 		value: task.account.value ?? accountRows.find((row) => row.default)?.id,
 		onPick: task.account.choose,
 		disabled: accountRows.length < 2,
@@ -88,6 +91,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	}, []);
 	// One draft per host, so switching project keeps what was typed.
 	const hostKey = hostId ?? "local";
+	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const draftId = `new-chat:${hostKey}`;
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
 	const draftScope = useMemo(() => newChatDraftScope(hostId), [hostId]);
@@ -511,6 +515,9 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				key={`${projectId}:${draftRevision}`}
 				snapshot={snapshot}
 				uiSessionId={draftId}
+				assetBaseUrl={remoteBase}
+				assetSessionId={preparedId ?? ""}
+				remoteHostId={hostId}
 				// The pending launch below tracks its own unanswered send.
 				parkUnsentSends={false}
 				// The session is titled after its brief, so the tab already reads that way.

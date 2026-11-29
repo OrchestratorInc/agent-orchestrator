@@ -778,19 +778,21 @@ describe("CloudSessionChatSurface", () => {
 			message(2, "plain", { text: "mine", authorUserId: "user-1" }),
 			message(3, "quoted", { text: "Explain this\n\nquote", displayText: "Explain this", content: [{ type: "excerpt", text: "quote" }], authorUserId: "user-1" }),
 			message(4, "theirs", { text: "theirs", authorUserId: "teammate" }),
+			// A thread "Also send to agent" sent: its text is the thread, drawn as its card.
+			message(5, "thread", { text: "Comment thread on: x", authorUserId: "user-1", fromAside: { asideId: "c-1", comments: [{ authorName: "Mohak", text: "Do it" }] } }),
 		];
-		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 4, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.chatProps.mockClear();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(3));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(4));
 		const props = cloudMocks.chatProps.mock.lastCall?.[0];
 		expect(props.onEditQueuedTurn).toEqual(expect.any(Function));
 		const editable = Object.fromEntries(props.snapshot.items
 			.filter((item: { kind: string }) => item.kind === "message")
 			.map((item: { turnId: string }) => [item.turnId, props.canEditQueuedMessage(item)]));
-		expect(editable).toEqual({ plain: true, quoted: false, theirs: false });
+		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false });
 	});
 
 	// Delete stops a queued message's turn before the agent starts on it
@@ -1105,6 +1107,27 @@ describe("CloudSessionChatSurface", () => {
 			expect(partialEnded).not.toHaveProperty("startedAt");
 		},
 	);
+
+	// A cloud Claude worker reports its quota refusal as the transport's whole
+	// failure and never marks it.
+	it("reads a quota refusal in a failed turn's error as a usage limit, until the turn starts again", () => {
+		const raw = 'ACP prompt: {"code":-32603,"message":"Internal error: You\'ve hit your 5-hour limit · resets 11am (UTC)","data":{"errorKind":"rate_limit"}}: [session/query] resume=none (node:9482) Warning: canUseTool will not be invoked';
+		const events: CloudCpClientEvent[] = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "review it", turnId: "turn-1" }, createdAt: "2026-11-27T07:00:00Z" },
+			{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: "2026-11-27T07:00:01Z" },
+			{ sessionId: session.id, sequence: 3, type: "chat.assistant_delta", payload: { turnId: "turn-1", itemId: "a", text: "You've hit your 5-hour limit · resets 11am (UTC)" }, createdAt: "2026-11-27T07:00:04Z" },
+			{ sessionId: session.id, sequence: 4, type: "chat.turn_aborted", payload: { turnId: "turn-1", attempt: 1, error: raw }, createdAt: "2026-11-27T07:00:05Z" },
+		];
+		const limited = toSnapshot(session, events);
+		expect(limited.turns[0]).toMatchObject({ state: "failed", errorMessage: "You've hit your 5-hour limit · resets 11am (UTC)", usageLimit: { autoResume: false } });
+		// The worker's echo of the refusal goes, as a local turn has no reply there.
+		expect(limited.items.filter((item) => item.kind === "message").map((item) => item.kind === "message" && item.role)).toEqual(["user"]);
+		const retried = toSnapshot(session, [...events, { sessionId: session.id, sequence: 5, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: "2026-11-27T07:10:00Z" }]);
+		expect(retried.turns[0].usageLimit).toBeUndefined();
+		const other = toSnapshot(session, [...events.slice(0, 2), { sessionId: session.id, sequence: 3, type: "chat.turn_aborted", payload: { turnId: "turn-1", attempt: 1, error: "boom" }, createdAt: "2026-11-27T07:00:05Z" }]);
+		expect(other.turns[0]).toMatchObject({ state: "failed", errorMessage: "boom" });
+		expect(other.turns[0].usageLimit).toBeUndefined();
+	});
 
 	// A queued message the control plane refused when its turn came never ran:
 	// it reads as not run, with the reason, not as a run that failed.
