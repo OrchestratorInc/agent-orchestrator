@@ -28,3 +28,22 @@ func TestAugmentRuntimeEnvKeepsTheProjectValue(t *testing.T) {
 	}
 	(&Plugin{}).AugmentRuntimeEnv(nil, "")
 }
+
+func TestAugmentRuntimeEnvKeepsAProjectValueInAnotherCaseWhereKeysFold(t *testing.T) {
+	previous := envKeysCaseInsensitive
+	t.Cleanup(func() { envKeysCaseInsensitive = previous })
+
+	envKeysCaseInsensitive = true
+	env := map[string]string{"agy_cli_force_file_token_storage": "0"}
+	(&Plugin{}).AugmentRuntimeEnv(env, "")
+	if _, added := env[agyFileTokenStorageEnv]; added || len(env) != 1 {
+		t.Fatalf("env = %v, want only the project's lowercase value where keys fold", env)
+	}
+
+	envKeysCaseInsensitive = false
+	env = map[string]string{"agy_cli_force_file_token_storage": "0"}
+	(&Plugin{}).AugmentRuntimeEnv(env, "")
+	if env[agyFileTokenStorageEnv] != "1" {
+		t.Fatalf("env = %v, want the exact name set where keys are case-sensitive", env)
+	}
+}
