@@ -21,6 +21,14 @@ export const REFRESH_COST_FACTOR = 4;
 /** The longest gap, so a slow phone still shows a running turn move. */
 export const MAX_REFRESH_GAP_MS = 2_000;
 
+/**
+ * Milliseconds on a clock that only moves forward, for pacing. A wall-clock
+ * change (Date.now) between two reads would otherwise stretch or skip a gap.
+ */
+export function monotonicNow(): number {
+	return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+
 /** The least time between two reads' starts, given what showing a read costs. */
 export function refreshGapFor(costMs: number): number {
 	if (!Number.isFinite(costMs) || costMs <= 0) return REFRESH_INTERVAL_MS;

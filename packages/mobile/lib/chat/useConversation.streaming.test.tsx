@@ -9,6 +9,8 @@ import type { ServerConfig } from "../config";
 const fixture = vi.hoisted(() => ({
 	request: vi.fn(),
 	listeners: new Set<(event: { payload?: { conversationId?: string } }) => void>(),
+	/** Added to the fake wall clock to get the monotonic one: a wall-clock change does not move it. */
+	monotonicShift: 0,
 }));
 vi.mock("../api", () => ({ apiRequest: fixture.request, ApiError: class extends Error {}, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
 vi.mock("../config", () => ({ machineIdentity: (cfg: { hostId?: string }) => `host.${cfg.hostId}`, authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
@@ -21,6 +23,8 @@ vi.mock("./conversationEvents", () => ({
 	},
 }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
+// Pacing reads a monotonic clock; here it follows the fake one, so a test can make showing a read cost time.
+vi.mock("./refreshPacing", async (importOriginal) => ({ ...await importOriginal<typeof import("./refreshPacing")>(), monotonicNow: () => Date.now() + fixture.monotonicShift }));
 // Saving the transcript for after a restart is not under test here.
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
 import { REFRESH_INTERVAL_MS, useMobileConversation, type MobileConversation } from "./useConversation";
@@ -98,6 +102,7 @@ beforeEach(() => {
 	inFlight = 0;
 	mostInFlight = 0;
 	shown.length = 0;
+	fixture.monotonicShift = 0;
 });
 afterEach(async () => {
 	if (renderer) await act(async () => renderer!.unmount());
@@ -232,5 +237,21 @@ it("waits out a gap that grew after the next read was scheduled", async () => {
 	// The timer set for 250 ms fired, but the gap is now ~4 × the cost: no read yet.
 	expect(reads - before).toBe(1);
 	await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+	expect(reads - before).toBe(2);
+});
+
+it("keeps its pace when the wall clock is set back while a read waits", async () => {
+	answerAfter(30);
+	await act(async () => { renderer = create(<Harness id="clock-back" />); await vi.advanceTimersByTimeAsync(2_500); });
+	const before = reads;
+	await act(async () => {
+		for (const listener of fixture.listeners) listener({ payload: { conversationId: "c-a" } });
+		await vi.advanceTimersByTimeAsync(10);
+		for (const listener of fixture.listeners) listener({ payload: { conversationId: "c-a" } });
+		// The phone's clock is set back a minute; elapsed time is not.
+		vi.setSystemTime(Date.now() - 60_000);
+		fixture.monotonicShift += 60_000;
+		await vi.advanceTimersByTimeAsync(400);
+	});
 	expect(reads - before).toBe(2);
 });

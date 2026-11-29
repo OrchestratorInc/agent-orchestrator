@@ -42,7 +42,7 @@ import { subscribeConversationEvents } from "./conversationEvents";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
 import { createRefreshQueue } from "./refreshQueue";
-import { nextRefreshCost, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
+import { monotonicNow, nextRefreshCost, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
 import { conversationSaver, loadSavedConversation } from "./savedConversations";
 import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
@@ -215,7 +215,8 @@ export function useMobileConversation(
 	const turnOptionsRequest = useRef(0);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
 	const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const lastRefreshAt = useRef(0);
+	// When the last read started (monotonicNow); unset until the first, which is read at once.
+	const lastRefreshAt = useRef<number | null>(null);
 	// What showing a read costs (render, commit and layout), which paces the
 	// reads after it (see refreshPacing). `shownFrom` is set when a read changed
 	// the pages and is cleared once the change is on screen.
@@ -288,7 +289,7 @@ export function useMobileConversation(
 					// From the state itself: another update (older history) may have landed since.
 					else {
 						// The screen renders the new pages: what that costs paces the next reads.
-						shownFrom.current = Date.now();
+						shownFrom.current = monotonicNow();
 						setPages((state) => state === old ? next : withLivePage(state, live));
 					}
 				}
@@ -310,7 +311,7 @@ export function useMobileConversation(
 	// from the read's answer to here paces the reads after it.
 	useEffect(() => {
 		if (shownFrom.current === null) return;
-		refreshCost.current = nextRefreshCost(refreshCost.current, Date.now() - shownFrom.current);
+		refreshCost.current = nextRefreshCost(refreshCost.current, monotonicNow() - shownFrom.current);
 		shownFrom.current = null;
 	}, [pages]);
 
@@ -321,7 +322,9 @@ export function useMobileConversation(
 	// been measured after the timer was set, and then the read waits longer.
 	const scheduleRefresh = useCallback(() => {
 		if (refreshTimer.current) return;
-		const remaining = () => Math.max(0, lastRefreshAt.current + refreshGapFor(refreshCost.current) - Date.now());
+		const remaining = () => lastRefreshAt.current === null
+			? 0
+			: Math.max(0, lastRefreshAt.current + refreshGapFor(refreshCost.current) - monotonicNow());
 		const fire = () => {
 			const wait = remaining();
 			if (wait > 0) {
@@ -329,7 +332,7 @@ export function useMobileConversation(
 				return;
 			}
 			refreshTimer.current = null;
-			lastRefreshAt.current = Date.now();
+			lastRefreshAt.current = monotonicNow();
 			void refresh();
 		};
 		refreshTimer.current = setTimeout(fire, remaining());
