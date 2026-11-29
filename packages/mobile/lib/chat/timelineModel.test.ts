@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, countActivityNodes, editableHumanTurns, groupConversationByTurn, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -382,6 +382,31 @@ describe("settledTurnItems", () => {
 	});
 });
 
+// The daemon writes a compaction's row while it runs, then settles it as done,
+// failed, stopped or "nothing to compact", all under the same event.
+describe("compactionLine", () => {
+	const compaction = (status: ConversationActivity["status"], detail: ConversationActivity["detail"] = {}): ConversationActivity => ({
+		kind: "activity", id: "cc", sequence: 1, revision: 0, activityKind: "system", status, summary: "",
+		detail: { event: "compaction", ...detail }, createdAt: "",
+	});
+
+	it("says a compaction under way is still running", () => {
+		expect(compactionLine(compaction("running", { tokensBefore: 180000, contextWindow: 200000 }))).toBe("Compacting conversation");
+	});
+
+	it("names what a finished compaction freed and how full the context is now", () => {
+		expect(compactionLine(compaction("completed", { tokensBefore: 180000, tokensAfter: 24000, tokensReclaimed: 156000, contextWindow: 200000 })))
+			.toBe("Compacted conversation · −156k · 12% full");
+		expect(compactionLine(compaction("completed"))).toBe("Compacted conversation");
+	});
+
+	it("says why a compaction could not run, or that it was stopped", () => {
+		expect(compactionLine(compaction("failed", { error: "Nothing to compact" }))).toBe("Couldn't compact conversation · Nothing to compact");
+		expect(compactionLine(compaction("cancelled"))).toBe("Couldn't compact conversation · Stopped");
+		expect(compactionLine(compaction("failed"))).toBe("Couldn't compact conversation");
+	});
+});
+
 describe("steers split a turn", () => {
 	const at = (second: number) => `2026-08-05T00:00:${String(second).padStart(2, "0")}Z`;
 	const user = (id: string, sequence: number, text: string): ConversationItem => ({ kind: "message", id, turnId: "t", sequence, revision: 1, role: "user", origin: "human", text, streaming: false, createdAt: at(sequence) });
@@ -394,6 +419,15 @@ describe("steers split a turn", () => {
 		items,
 	});
 	const ids = (group: { items: ConversationItem[] }) => group.items.map((item) => item.id);
+
+	// The early copy of a steer just sent has its own id; keyed by the send's key,
+	// its part keeps its row when the real steer replaces it.
+	it("keys a steer's part by the send's key when it has one", () => {
+		const early = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("optimistic:5", 5.5, { clientMessageId: "mobile-k" })]));
+		const real = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 6, { clientMessageId: "mobile-k" })]));
+		expect(early.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:mobile-k"]);
+		expect(real.map((group) => group.key)).toEqual(early.map((group) => group.key));
+	});
 
 	it("starts a new segment at each steer the person typed, so it never folds into Worked for", () => {
 		const value = chat("completed", [user("u", 1, "go"), command("ls", 2), reply("r1", 3, "Looking"), steer("s1", 10), command("cat", 11), steer("s2", 20), reply("r2", 21, "Done")]);

@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 // Aliased: this file already declares its own `AppState` type for the
 // provider's context value, so the React Native app-lifecycle API imports
 // under a different name to avoid colliding with it.
@@ -344,11 +344,21 @@ function cloudScope(app: AppState): AppState {
  * hides what it freezes, the content stays drawn: a tab the platform switches
  * to natively shows what it had until the switch reaches JS.
  */
-export function FrozenAppScope({ frozen, children }: { frozen: boolean; children: ReactNode }) {
+export function FrozenAppScope({ frozen, background = false, children }: { frozen: boolean; background?: boolean; children: ReactNode }) {
 	const app = useApp();
+	// In the `background` a tab still follows the store, as a render React can
+	// break up and set aside for the frames of the page over it. Rendered at once,
+	// the board under a chat held the JS thread for a third of a second at a
+	// poll, and the reply streaming above it stopped while it did.
+	const deferred = useDeferredValue(app);
+	// What the scope last committed, written only once a render commits: a
+	// deferred render React sets aside never becomes what a frozen tab holds.
 	const held = useRef(app);
-	if (!frozen) held.current = app;
-	return <AppContext.Provider value={held.current}>{children}</AppContext.Provider>;
+	const value = frozen ? held.current : background ? deferred : app;
+	useLayoutEffect(() => {
+		held.current = value;
+	}, [value]);
+	return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 
 function HostConversationTransport({ config }: { config: ServerConfig }) {
@@ -437,7 +447,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// never on every poll tick. openRef tracks the current state; everConnectedRef
 	// tells a fresh launch apart from a later reconnect.
 	const openRef = useRef(false);
-	// The selected machine's last board, saved on the phone after polls and shown
+	// The selected machine's last board (and through useOtherHosts every other
+	// machine's), saved on the phone after polls and shown
 	// at launch until the first poll answers (see boardSnapshot). `publishedFor`
 	// names the machine a poll has already filled the board for: a saved board
 	// never replaces a live one.
@@ -530,7 +541,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// while backgrounded rather than rely on the OS suspending the JS timer
 	// whenever it feels like it.
 	const [appActive, setAppActive] = useState(() => shouldPoll(RNAppState.currentState));
-	const otherHosts = useOtherHosts(pairedHosts, selectedHostId, appActive);
+	// Every other machine's board is kept the same way as the selected one's, so
+	// a machine that is off at launch still shows its last rows.
+	const otherHostBoards = useMemo(() => ({ load: loadBoard, save: boardSaver.schedule }), [boardSaver]);
+	const otherHosts = useOtherHosts(pairedHosts, selectedHostId, appActive, otherHostBoards);
 	const reloadHostMetadata = useCallback(async () => {
 		const hosts = await loadHosts();
 		setPairedHosts((previous) => sameHostConnections(previous, hosts) ? previous : hosts);

@@ -144,7 +144,7 @@ function splitAtSteers(group: ConversationGroup): ConversationGroup[] {
 		const items = group.items.slice(from, to);
 		const last = to === group.items.length;
 		const part: ConversationGroup = {
-			key: opens(from) ? group.key : `${group.key}:steer:${items[0].id}`,
+			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
@@ -177,6 +177,15 @@ function segmentTurn(turn: ConversationTurn, last: boolean, startedAt: string | 
 		views.set(key, view);
 	}
 	return view;
+}
+
+/**
+ * What a steer's part is keyed by: the send's own key when the steer carries
+ * one, so the part keeps its row when the timeline's early copy of a steer just
+ * sent (ChatTimeline's optimistic item) gives way to the real one.
+ */
+function steerKey(item: ConversationItem): string {
+	return item.kind === "activity" && typeof item.detail?.clientMessageId === "string" && item.detail.clientMessageId ? item.detail.clientMessageId : item.id;
 }
 
 /** A steer the person typed: not one another session or a labelled automation sent. */
@@ -416,6 +425,25 @@ export function countActivityNodes(nodes: ActivityNode[]): number {
 export function activityNodesRunning(nodes: ActivityNode[]): boolean {
 	return nodes.some((node) => node.activity.status === "running" || activityNodesRunning(node.children));
 }
+
+/**
+ * What a compaction row says, in the desktop's words: under way, could not run
+ * (with why, or that it was stopped), or done with what it freed and how full
+ * the context is now.
+ */
+export function compactionLine(activity: ConversationActivity): string {
+	if (activity.status === "running") return "Compacting conversation";
+	if (activity.status === "failed" || activity.status === "cancelled") {
+		const reason = activity.detail?.error || (activity.status === "cancelled" ? "Stopped" : "");
+		return reason ? `Couldn't compact conversation · ${reason}` : "Couldn't compact conversation";
+	}
+	const reclaimed = activity.detail?.tokensReclaimed;
+	const after = activity.detail?.tokensAfter;
+	const window = activity.detail?.contextWindow;
+	return `Compacted conversation${reclaimed ? ` · −${formatTokens(reclaimed)}` : ""}${after && window ? ` · ${Math.round((after / window) * 100)}% full` : ""}`;
+}
+
+function formatTokens(value: number): string { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(value); }
 
 export function summarizeActivities(activities: ConversationActivity[]): string {
 	let reads = 0;
