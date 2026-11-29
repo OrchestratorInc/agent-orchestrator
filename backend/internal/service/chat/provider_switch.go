@@ -84,6 +84,7 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	return result, nil
 }
 
+// ProviderSwitchSendResult describes the send and the active chat before releasing the switch lock.
 type ProviderSwitchSendResult struct {
 	Turn     domain.ConversationTurn
 	Switched bool // A failure after this point is a send failure.
