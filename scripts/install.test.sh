@@ -64,9 +64,15 @@ pass "re-run installs side by side and keeps the running release"
 [[ "$out" == *"still running the version it started with"* ]] || fail "no restart hint for the running daemon"
 # A second upgrade while the same daemon runs: `current` has moved on, but the
 # release it really runs from stays.
-sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "second re-install"
+# With an `ao service` unit installed, the restart hint is `ao service install`
+# (a clean `ao stop` leaves the service stopped).
+mkdir -p "$HOME/.config/systemd/user"
+printf '[Service]\n' > "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
+out="$(sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "second re-install"
+rm "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
+[[ "$out" == *"restart it: ao service install"* ]] || fail "no service restart hint with a service installed"
 [[ -d "$first" ]] || fail "a second upgrade removed the release the daemon still runs from"
-pass "two upgrades under a running daemon keep its release"
+pass "two upgrades under a running daemon keep its release; service restart hint"
 # When lsof can't say which release the daemon runs (missing or failing), prune nothing.
 mkdir -p "$root/nolsof"
 printf '#!/bin/sh\nexit 1\n' > "$root/nolsof/lsof"
@@ -83,12 +89,12 @@ mkdir -p "$HOME/.config/systemd/user"
 # The release current names now: on Linux the steps above already pruned $second.
 named="$(readlink "$HOME/.ao/host/current")"
 [[ -d "$named" ]] || fail "the service fixture names a release that does not exist"
-printf 'ExecStart=%s/resources/daemon/ao serve --foreground\n' "$named" > "$HOME/.config/systemd/user/dev-agent-orchestrator-serve.service"
+printf 'ExecStart=%s/resources/daemon/ao serve --foreground\n' "$named" > "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "third install"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "fourth install"
 [[ -d "$named" ]] || fail "pruned a release a service file names"
 [[ ! -d "$first" ]] || fail "the oldest release was not pruned"
-rm "$HOME/.config/systemd/user/dev-agent-orchestrator-serve.service"
+rm "$HOME/.config/systemd/user/agent-orchestrator-serve.service"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "fifth install"
 count="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 [[ "$count" == 2 ]] || fail "expected 2 releases after pruning, found $count"
@@ -155,5 +161,26 @@ mkdir -p "$odd"
 HOME="$odd" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install into an unusual HOME"
 [[ "$(HOME="$odd" "$odd/.local/bin/ao" version | awk '{print $1}')" == "$version" ]] || fail "the ao script mangles an unusual HOME path"
 pass "ao script quotes its path"
+
+# 10. Killed mid-download (SIGTERM, as a harness timeout sends): stops at once,
+# leaves no lock or staging, and changes nothing. A shell defers its trap until a
+# foreground command ends, so this hangs if the download is not interruptible.
+mkdir -p "$root/hang"
+printf '#!/bin/sh\nexec sleep 120\n' > "$root/hang/curl"
+chmod +x "$root/hang/curl"
+before="$(readlink "$HOME/.ao/host/current")"
+PATH="$root/hang:$PATH" sh "$installer" >"$root/hang.out" 2>&1 &
+victim=$!
+sleep 2
+start=$SECONDS
+kill -TERM "$victim"
+wait "$victim" 2>/dev/null || true
+took=$((SECONDS - start))
+[[ "$took" -le 5 ]] || fail "a killed install took ${took}s to stop (download not interruptible)"
+[[ ! -L "$HOME/.ao/host/.cli-install.lock" ]] || fail "a killed install left its lock"
+[[ -z "$(find "$HOME/.ao/host" -maxdepth 1 -name '.install.*')" ]] || fail "a killed install left its staging folder"
+[[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "a killed install changed current"
+pgrep -f "sleep 120" >/dev/null && { pkill -f "sleep 120"; fail "a killed install left its download running"; }
+pass "killed mid-download: stops in ${took}s, nothing left behind"
 
 printf 'install.sh: all checks passed\n'

@@ -105,9 +105,19 @@ sha256_of() {
 	fi
 }
 
+# Downloads run as a waited-on child: a shell runs its INT/TERM trap only after a
+# foreground command ends, so a killed install would otherwise keep downloading
+# (and hold the lock) until curl finished. The trap stops the child instead.
+child=""
 fetch() { # url output
-	curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
+	curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1" &
+	child=$!
+	fetch_rc=0
+	wait "$child" || fetch_rc=$?
+	child=""
+	return "$fetch_rc"
 }
+stop_child() { [ -z "$child" ] || kill "$child" 2>/dev/null || true; }
 
 # --- lock and staging under ~/.ao/host ------------------------------------
 umask 077
@@ -141,8 +151,8 @@ fi
 stage="$(mktemp -d "$HOST_ROOT/.install.XXXXXX")"
 cleanup() { rm -rf "$stage"; [ "$(readlink "$lock" 2>/dev/null || true)" != "$$" ] || rm -f "$lock"; }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'stop_child; exit 130' INT
+trap 'stop_child; exit 143' TERM
 
 # --- download and verify --------------------------------------------------
 archive="$stage/$asset"
@@ -325,7 +335,13 @@ fi
 
 # --- running daemon ---------------------------------------------------------
 if [ -n "$running_exe" ] && [ "$running" != "$release" ]; then
-	warn "an Orchestrator daemon is still running the version it started with ($running_exe). To use $new_version, restart it: ao stop, then ao serve"
+	# Under `ao service`, a clean `ao stop` stays stopped; reinstalling the service restarts it.
+	restart="ao stop, then ao serve"
+	for f in "$HOME"/Library/LaunchAgents/dev.agent-orchestrator.serve*.plist \
+		"${XDG_CONFIG_HOME:-$HOME/.config}"/systemd/user/agent-orchestrator-serve*.service; do
+		[ -f "$f" ] && restart="ao service install (it restarts the service)" && break
+	done
+	warn "an Orchestrator daemon is still running the version it started with ($running_exe). To use $new_version, restart it: $restart"
 fi
 
 # --- next steps -------------------------------------------------------------
@@ -354,6 +370,9 @@ elif [ -n "$found" ] && [ "$found" != "$BIN_DIR/ao" ]; then
 	ao_cmd="$link"
 	warn "another ao comes first on your PATH: $found. Use $link, or put $BIN_DIR earlier on PATH."
 fi
+
+# Sessions run in git worktrees; the package brings its own Node and tmux, not git.
+command -v git >/dev/null 2>&1 || warn "git was not found. Orchestrator needs it for projects and worktrees: install git before running ao setup."
 
 printf '\n%sOrchestrator %s is installed.%s\n\n' "$BOLD" "$new_version" "$RESET"
 printf 'Next, in your repository:\n\n    %s setup\n\n' "$ao_cmd"
