@@ -43,6 +43,7 @@ func TestCanvasPutFramesInlinesImagesAndPostsTheBatch(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, hits := canvasDaemon(t, map[string]string{
 		"POST /api/v1/sessions/aa-47/canvas/frames": `{"canvas":{"revision":1,"frames":[{"id":"home","title":"Home","x":0,"y":0,"width":390,"height":844,"revision":1}]},"ids":["home"]}`,
+		"POST /api/v1/sessions/aa-47/renders/check": `{"screenshot":{"data":"UE5H","width":390,"height":844},"contentHeight":844,"consoleMessages":[]}`,
 	})
 	writeRunFileFor(t, cfg, srv)
 	logo := writeImage(t, t.TempDir(), "logo.png", pngSignature)
@@ -50,11 +51,15 @@ func TestCanvasPutFramesInlinesImagesAndPostsTheBatch(t *testing.T) {
 	reply := runMCP(t, mcpCall("canvas_put_frames", map[string]any{"frames": []map[string]any{
 		{"title": "Home", "width": 390, "height": 844, "html": `<img src="` + logo + `">`},
 	}}))[0]
-	if reply.Result.IsError || len(reply.Result.Content) != 2 || !strings.Contains(reply.Result.Content[0].Text, "home") {
+	content := reply.Result.Content
+	if reply.Result.IsError || len(content) != 4 || !strings.Contains(content[0].Text, "home") {
 		t.Fatalf("result = %+v", reply.Result)
 	}
+	if content[2].Type != "image" || content[2].Data != "UE5H" {
+		t.Fatalf("the written page did not come back as a screenshot: %+v", content)
+	}
 	got := hits()
-	if len(got) != 1 {
+	if len(got) != 2 || got[1].path != "/api/v1/sessions/aa-47/renders/check" {
 		t.Fatalf("hits = %+v", got)
 	}
 	var req struct {
@@ -68,6 +73,48 @@ func TestCanvasPutFramesInlinesImagesAndPostsTheBatch(t *testing.T) {
 	}
 	if req.Frames[0].X != nil || req.Frames[0].ID != "" {
 		t.Fatalf("unset fields were sent: %s", got[0].body)
+	}
+}
+
+func TestCanvasEditFramePatchesThePageAndScreenshotsIt(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, hits := canvasDaemon(t, map[string]string{
+		"GET /api/v1/sessions/aa-47/canvas/frames/home/source": `{"html":"<h1>Hi</h1><p class=a>one</p><p class=a>two</p>"}`,
+		"POST /api/v1/sessions/aa-47/canvas/frames":            `{"canvas":{"revision":2,"frames":[{"id":"home","title":"Home","x":0,"y":0,"width":390,"height":844,"revision":2}]},"ids":["home"]}`,
+		"POST /api/v1/sessions/aa-47/renders/check":            `{"screenshot":{"data":"UE5H","width":390,"height":844},"contentHeight":844,"consoleMessages":[]}`,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	reply := runMCP(t, mcpCall("canvas_edit_frame", map[string]any{"id": "home", "edits": []map[string]any{
+		{"find": "<h1>Hi</h1>", "replace": "<h1>Hello</h1>"},
+		{"find": "class=a", "replace": "class=b", "all": true},
+	}}))[0]
+	content := reply.Result.Content
+	if reply.Result.IsError || len(content) != 4 || content[2].Type != "image" {
+		t.Fatalf("result = %+v", reply.Result)
+	}
+	var req struct {
+		Frames []CanvasFrameInput `json:"frames"`
+	}
+	if err := json.Unmarshal([]byte(hits()[1].body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Frames) != 1 || req.Frames[0].ID != "home" || *req.Frames[0].HTML != "<h1>Hello</h1><p class=b>one</p><p class=b>two</p>" {
+		t.Fatalf("posted frames = %s", hits()[1].body)
+	}
+}
+
+func TestApplyCanvasEditsRefusesMissingAndAmbiguousMatches(t *testing.T) {
+	page := "<p>a</p><p>a</p>"
+	if _, err := applyCanvasEdits(page, []CanvasEdit{{Find: "<b>", Replace: "x"}}); err == nil || !strings.Contains(err.Error(), "not in the page") {
+		t.Fatalf("missing find: err = %v", err)
+	}
+	if _, err := applyCanvasEdits(page, []CanvasEdit{{Find: "<p>a</p>", Replace: "x"}}); err == nil || !strings.Contains(err.Error(), "matches 2 places") {
+		t.Fatalf("ambiguous find: err = %v", err)
+	}
+	if got, err := applyCanvasEdits(page, []CanvasEdit{{Find: "<p>a</p>", Replace: "x", All: true}}); err != nil || got != "xx" {
+		t.Fatalf("all: got %q, %v", got, err)
 	}
 }
 

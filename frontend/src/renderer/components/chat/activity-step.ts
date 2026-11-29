@@ -1,5 +1,5 @@
 import type { ConversationActivity } from "../../types/conversation";
-import { mcpToolName } from "../../lib/mcp-tool";
+import { mcpToolName, selectedToolNames } from "../../lib/mcp-tool";
 
 /**
  * How a shell command or an agent's built-in tool reads in the chat: what it did,
@@ -136,8 +136,18 @@ function webSearchStep(query: string | undefined): CommandStep {
 }
 
 function toolSearchStep(query: string | undefined): CommandStep {
-	const names = query && /^select:/i.test(query) ? query.slice("select:".length).split(",").map((name) => name.trim()).filter(Boolean) : [];
-	if (names.length > 0) return { done: "Loaded tools", live: "Loading tools", target: names.join(", "), icon: "tool" };
+	const names = selectedToolNames(query);
+	// AO's own tools read as what they are for, not as their internal names.
+	if (names.length > 0 && names.every((name) => name.startsWith("mcp__ao__canvas_"))) {
+		return { done: "Loaded the canvas tools", live: "Loading the canvas tools", icon: "tool" };
+	}
+	if (names.length > 0 && names.every((name) => name.startsWith("mcp__ao__"))) {
+		return { done: "Loaded Orchestrator tools", live: "Loading Orchestrator tools", icon: "tool" };
+	}
+	if (names.length > 0) {
+		const shown = names.map((name) => /^mcp__.+?__(.+)$/.exec(name)?.[1] ?? name);
+		return { done: "Loaded tools", live: "Loading tools", target: shown.join(", "), icon: "tool" };
+	}
 	return { done: "Searched tools", live: "Searching tools", target: query || undefined, icon: "tool" };
 }
 

@@ -88,7 +88,7 @@ func TestMCPListsBothTools(t *testing.T) {
 	for _, tool := range tools[2:] {
 		canvasNames = append(canvasNames, tool.Name)
 	}
-	if want := []string{"canvas_read", "canvas_put_frames", "canvas_delete_frames", "canvas_screenshot", "canvas_resolve_comments", "canvas_export"}; !slices.Equal(canvasNames, want) {
+	if want := []string{"canvas_read", "canvas_put_frames", "canvas_edit_frame", "canvas_delete_frames", "canvas_screenshot", "canvas_resolve_comments", "canvas_export"}; !slices.Equal(canvasNames, want) {
 		t.Fatalf("canvas tools = %v, want %v", canvasNames, want)
 	}
 	for _, tool := range tools[:2] {

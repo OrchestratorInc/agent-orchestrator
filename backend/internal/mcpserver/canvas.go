@@ -150,10 +150,161 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) m
 	if err != nil {
 		return mcpToolError(err)
 	}
-	return map[string]any{"content": []any{
-		mcpText("Written: " + strings.Join(resp.IDs, ", ") + ". The user sees them on the canvas now. Check each with canvas_screenshot before you call it done."),
-		text,
-	}}
+	content := []any{mcpText("Written: " + strings.Join(resp.IDs, ", ") + ". The user sees them on the canvas now."), text}
+	// Each page that changed comes back as a screenshot, so one call both
+	// draws and checks it.
+	shots := 0
+	for i, input := range args.Frames {
+		if input.HTML == nil || i >= len(resp.IDs) {
+			continue
+		}
+		if shots == maxCanvasShotsPerCall {
+			content = append(content, mcpText("More frames changed than are shown here; check the rest with canvas_screenshot."))
+			break
+		}
+		shots++
+		frame, ok := findCanvasFrame(resp.Canvas, resp.IDs[i])
+		if !ok {
+			continue
+		}
+		content = append(content, s.canvasFrameShot(ctx, frame, *input.HTML)...)
+	}
+	return map[string]any{"content": content}
+}
+
+// maxCanvasShotsPerCall caps the screenshots one write returns.
+const maxCanvasShotsPerCall = 4
+
+// CanvasEdit is one find-and-replace change to a frame's page.
+type CanvasEdit struct {
+	Find    string `json:"find"`
+	Replace string `json:"replace"`
+	All     bool   `json:"all,omitempty"`
+}
+
+// applyCanvasEdits applies the edits in order. Each find must match exactly
+// once, or at least once with all set, so an edit never lands somewhere the
+// agent did not mean.
+func applyCanvasEdits(html string, edits []CanvasEdit) (string, error) {
+	for i, edit := range edits {
+		if edit.Find == "" {
+			return "", fmt.Errorf("edits[%d].find is empty", i)
+		}
+		switch n := strings.Count(html, edit.Find); {
+		case n == 0:
+			return "", fmt.Errorf("edits[%d].find is not in the page; canvas_screenshot shows the page, and find must match its source exactly", i)
+		case n > 1 && !edit.All:
+			return "", fmt.Errorf("edits[%d].find matches %d places; add more of the surrounding text, or set all to change every one", i, n)
+		}
+		html = strings.ReplaceAll(html, edit.Find, edit.Replace)
+	}
+	return html, nil
+}
+
+// callCanvasEditFrame changes part of a frame's page without resending it.
+func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) map[string]any {
+	base, err := canvasSessionPath()
+	if err != nil {
+		return mcpToolError(err)
+	}
+	var args struct {
+		ID    string       `json:"id"`
+		Edits []CanvasEdit `json:"edits"`
+	}
+	if err := decodeArgs(raw, &args); err != nil {
+		return mcpToolError(err)
+	}
+	if strings.TrimSpace(args.ID) == "" {
+		return mcpToolError(errors.New("id is required"))
+	}
+	if len(args.Edits) == 0 {
+		return mcpToolError(errors.New("edits must list at least one change"))
+	}
+	var source struct {
+		HTML string `json:"html"`
+	}
+	if err := s.daemon.GetJSON(ctx, base+"/frames/"+url.PathEscape(args.ID)+"/source", &source); err != nil {
+		return mcpToolError(fmt.Errorf("no frame %q to edit (canvas_read lists them): %w", args.ID, err))
+	}
+	html, err := applyCanvasEdits(source.HTML, args.Edits)
+	if err != nil {
+		return mcpToolError(err)
+	}
+	html, missing, err := InlineLocalImages(html)
+	if err != nil {
+		return mcpToolError(err)
+	}
+	if len(missing) > 0 {
+		return mcpToolError(MissingImagesError(missing))
+	}
+	if len(html) > maxCanvasFrameBytes {
+		return mcpToolError(fmt.Errorf("the edited page is %d bytes; a frame holds at most %d", len(html), maxCanvasFrameBytes))
+	}
+	var resp struct {
+		Canvas Canvas   `json:"canvas"`
+		IDs    []string `json:"ids"`
+	}
+	frames := []CanvasFrameInput{{ID: args.ID, HTML: &html}}
+	if err := s.daemon.PostJSON(ctx, base+"/frames", map[string]any{"frames": frames}, &resp); err != nil {
+		return mcpToolError(err)
+	}
+	text, err := mcpJSON(resp)
+	if err != nil {
+		return mcpToolError(err)
+	}
+	content := []any{mcpText(fmt.Sprintf("Edited %s: %d change(s). The user sees it on the canvas now.", args.ID, len(args.Edits))), text}
+	if frame, ok := findCanvasFrame(resp.Canvas, args.ID); ok {
+		content = append(content, s.canvasFrameShot(ctx, frame, html)...)
+	}
+	return map[string]any{"content": content}
+}
+
+func findCanvasFrame(doc Canvas, id string) (CanvasFrame, bool) {
+	for _, frame := range doc.Frames {
+		if frame.ID == id {
+			return frame, true
+		}
+	}
+	return CanvasFrame{}, false
+}
+
+// canvasFrameShot renders a frame's page at its own width: the screenshot and
+// a short report, or a note when it cannot (the desktop app is closed).
+func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html string) []any {
+	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	width := min(max(frame.Width, 240), 1600)
+	resp, _, err := s.postRenderCheck(ctx, sessionID, html, width)
+	if err != nil {
+		return []any{mcpText(fmt.Sprintf("No screenshot of %s: %v", frame.ID, err))}
+	}
+	report := struct {
+		ID              string `json:"id"`
+		Title           string `json:"title"`
+		Width           int    `json:"width"`
+		FrameHeight     int    `json:"frameHeight"`
+		ContentHeight   int    `json:"contentHeight"`
+		ConsoleMessages any    `json:"consoleMessages"`
+		Note            string `json:"note,omitempty"`
+	}{ID: frame.ID, Title: frame.Title, Width: width, FrameHeight: frame.Height, ContentHeight: resp.ContentHeight, ConsoleMessages: resp.ConsoleMessages}
+	var notes []string
+	if width != frame.Width {
+		notes = append(notes, fmt.Sprintf("The screenshot is %d px wide; the frame is %d px.", width, frame.Width))
+	}
+	if resp.ContentHeight > frame.Height {
+		notes = append(notes, fmt.Sprintf("The page is %d px tall but the frame shows only %d px; raise the frame's height or tighten the page.", resp.ContentHeight, frame.Height))
+	}
+	if resp.Network == "none" {
+		notes = append(notes, CheckOfflineNote)
+	}
+	report.Note = strings.Join(notes, " ")
+	data, err := json.Marshal(report)
+	if err != nil {
+		return nil
+	}
+	return []any{
+		map[string]any{"type": "image", "mimeType": "image/png", "data": resp.Screenshot.Data},
+		mcpText(string(data)),
+	}
 }
 
 func (s *server) callCanvasDeleteFrames(ctx context.Context, raw json.RawMessage) map[string]any {
@@ -198,13 +349,8 @@ func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) 
 	if err := s.daemon.GetJSON(ctx, base, &doc); err != nil {
 		return mcpToolError(err)
 	}
-	var frame *CanvasFrame
-	for i := range doc.Frames {
-		if doc.Frames[i].ID == args.ID {
-			frame = &doc.Frames[i]
-		}
-	}
-	if frame == nil {
+	frame, ok := findCanvasFrame(doc, args.ID)
+	if !ok {
 		return mcpToolError(fmt.Errorf("no frame %q on the canvas; canvas_read lists them", args.ID))
 	}
 	var source struct {
@@ -213,39 +359,11 @@ func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) 
 	if err := s.daemon.GetJSON(ctx, base+"/frames/"+url.PathEscape(args.ID)+"/source", &source); err != nil {
 		return mcpToolError(err)
 	}
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
-	width := min(max(frame.Width, 240), 1600)
-	resp, _, err := s.postRenderCheck(ctx, sessionID, source.HTML, width)
-	if err != nil {
-		return mcpToolError(err)
+	shot := s.canvasFrameShot(ctx, frame, source.HTML)
+	if len(shot) == 1 {
+		return map[string]any{"content": shot, "isError": true}
 	}
-	report := struct {
-		ID              string `json:"id"`
-		Width           int    `json:"width"`
-		FrameHeight     int    `json:"frameHeight"`
-		ContentHeight   int    `json:"contentHeight"`
-		ConsoleMessages any    `json:"consoleMessages"`
-		Note            string `json:"note,omitempty"`
-	}{ID: frame.ID, Width: width, FrameHeight: frame.Height, ContentHeight: resp.ContentHeight, ConsoleMessages: resp.ConsoleMessages}
-	var notes []string
-	if width != frame.Width {
-		notes = append(notes, fmt.Sprintf("The screenshot is %d px wide; the frame is %d px.", width, frame.Width))
-	}
-	if resp.ContentHeight > frame.Height {
-		notes = append(notes, fmt.Sprintf("The page is %d px tall but the frame shows only %d px; raise the frame's height or tighten the page.", resp.ContentHeight, frame.Height))
-	}
-	if resp.Network == "none" {
-		notes = append(notes, CheckOfflineNote)
-	}
-	report.Note = strings.Join(notes, " ")
-	text, err := mcpJSON(report)
-	if err != nil {
-		return mcpToolError(err)
-	}
-	return map[string]any{"content": []any{
-		map[string]any{"type": "image", "mimeType": "image/png", "data": resp.Screenshot.Data},
-		text,
-	}}
+	return map[string]any{"content": shot}
 }
 
 func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMessage) map[string]any {
@@ -310,7 +428,9 @@ const canvasGuide = `The design canvas is an infinite board in the Canvas tab be
 	`Lay frames out deliberately: variants of one screen side by side in a row, steps of a flow left to right, separate ideas on separate rows, with gaps of about 80 px. ` +
 	`Coordinates are CSS pixels; x grows right and y grows down. A new frame without x and y goes to the right of the others. ` +
 	`The user can pin comments on frames, each at a point on the page (x, y), on an area of it (x, y, width, height) or on one element (a CSS selector, its tag and text). ` +
-	`canvas_read lists the open ones; when you have dealt with a comment, resolve it with canvas_resolve_comments.`
+	`canvas_read lists the open ones; when you have dealt with a comment, resolve it with canvas_resolve_comments. ` +
+	`Writing a page returns its screenshot, so look at it and fix what is off. ` +
+	`For fixes, use canvas_edit_frame with small find-and-replace changes instead of resending the whole page: it is much faster.`
 
 var canvasFrameItemSchema = map[string]any{
 	"type": "object",
@@ -326,7 +446,7 @@ var canvasFrameItemSchema = map[string]any{
 		"height": map[string]any{"type": "integer", "minimum": 32, "maximum": 16384},
 		"html": map[string]any{
 			"type": "string", "minLength": 1, "maxLength": maxMCPHTMLChars,
-			"description": "The frame's complete HTML page with its CSS and JavaScript inline. Send it only when the page changes; to move or resize a frame, send just id with x, y, width or height.",
+			"description": "The frame's complete HTML page with its CSS and JavaScript inline. Send it only for a new page or a redesign; for fixes use canvas_edit_frame. To move or resize a frame, send just id with x, y, width or height.",
 		},
 	},
 }
@@ -345,7 +465,8 @@ var canvasTools = []map[string]any{
 		"name":  "canvas_put_frames",
 		"title": "Draw on the canvas",
 		"description": "Creates frames on the design canvas, or updates existing ones by id: their page, title, place or size. " +
-			"Several frames in one call land together. A new frame needs title, width, height and html. " + canvasGuide + " " + mcpPageRules,
+			"Several frames in one call land together. A new frame needs title, width, height and html. " +
+			"Returns a screenshot of each page it wrote (up to 4). " + canvasGuide + " " + mcpPageRules,
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -355,6 +476,35 @@ var canvasTools = []map[string]any{
 		},
 		"annotations": map[string]any{
 			"title": "Draw on the canvas", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false,
+		},
+	},
+	{
+		"name":  "canvas_edit_frame",
+		"title": "Edit a canvas frame",
+		"description": "Changes part of one frame's page with find-and-replace edits, applied in order, and returns a screenshot of the result. " +
+			"Each find must match the page's source exactly and only once (set all to change every match). " +
+			"Use it for fixes and tweaks instead of resending the whole page with canvas_put_frames.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id": map[string]any{"type": "string", "description": "The frame's id."},
+				"edits": map[string]any{
+					"type": "array", "minItems": 1, "maxItems": 50,
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"find":    map[string]any{"type": "string", "minLength": 1, "description": "Exact text in the page to change, with enough around it to be unique."},
+							"replace": map[string]any{"type": "string", "description": "What to put in its place."},
+							"all":     map[string]any{"type": "boolean", "description": "Change every match instead of requiring exactly one."},
+						},
+						"required": []string{"find", "replace"},
+					},
+				},
+			},
+			"required": []string{"id", "edits"},
+		},
+		"annotations": map[string]any{
+			"title": "Edit a canvas frame", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false,
 		},
 	},
 	{
@@ -427,6 +577,8 @@ func (s *server) callCanvasTool(ctx context.Context, name string, raw json.RawMe
 		return s.callCanvasRead(ctx), true
 	case "canvas_put_frames":
 		return s.callCanvasPutFrames(ctx, raw), true
+	case "canvas_edit_frame":
+		return s.callCanvasEditFrame(ctx, raw), true
 	case "canvas_delete_frames":
 		return s.callCanvasDeleteFrames(ctx, raw), true
 	case "canvas_screenshot":
