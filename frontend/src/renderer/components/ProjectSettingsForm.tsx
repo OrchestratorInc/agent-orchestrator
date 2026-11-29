@@ -1,7 +1,7 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { ProjectSettingsSection as SettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
@@ -13,14 +13,12 @@ import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { isLaunchableAgent } from "../lib/agent-select-options";
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
-import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
-import { OrchestratorSpawnError, spawnOrchestrator } from "../lib/spawn-orchestrator";
-import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { captureRendererEvent } from "../lib/telemetry";
 import { importableProject } from "../lib/session-import";
 import { useSessionImportStore } from "../stores/session-import-store";
-import { type OrchestratorReplacementFailure, useUiStore } from "../stores/ui-store";
 import { newestActiveOrchestrator } from "../types/workspace";
+import { conversationQueryKey, invalidateConversationProviderCatalogs } from "../hooks/useConversation";
+import { applyOrchestratorSelection } from "../lib/apply-orchestrator-selection";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import { buildIntake } from "./IntakeFields";
 import { ReviewerSelect, reviewerTrustWarning } from "./ReviewerSelect";
@@ -36,14 +34,6 @@ type TrackerIntakeConfig = components["schemas"]["TrackerIntakeConfig"];
 const DEFAULT_BRANCH_AUTO = "auto";
 
 const projectQueryKey = (id: string, hostId?: string) => hostId ? ["project", hostId, id] as const : ["project", id] as const;
-
-type SettingsSaveResult = {
-	savedKey: string;
-	replacementError: string | null;
-	replacementSessionId: string | null;
-	replacementFailure: OrchestratorReplacementFailure | null;
-	spawnError: unknown;
-};
 
 export type ProjectSettingsSection = "general" | "agents";
 export type ProjectSettingsSaveState = {
@@ -139,7 +129,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const setOrchestratorReplacementError = useUiStore((state) => state.setOrchestratorReplacementError);
 	const workspaceQuery = useQuery({ ...workspaceQueryOptions, enabled: !hostId });
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId);
 	const config = project.config ?? {};
@@ -147,7 +136,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const { settings } = useSettings(hostId);
 	const intakeVisible = !isScratchProject && !!settings?.trackerIntakeEnabled;
 	const workspace = hostId ? remoteProjectQuery.data : workspaceQuery.data?.find((item) => item.id === projectId);
-	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {
@@ -171,17 +159,16 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		reviewerPermissions: config.reviewers?.[0]?.agentConfig?.permissions ?? config.agentConfig?.permissions ?? "",
 		autoReview: config.autoReview ?? false,
 		workersRequestReview: config.workersRequestReview ?? false,
+		attributionCommitTrailer: !config.attribution?.disableCommitTrailer,
+		attributionPRFooter: !config.attribution?.disablePRFooter,
 		intakeEnabled: intake.enabled ?? false,
 		intakeRepo: intake.repo ?? "",
 		intakeAssignee: intake.assignee ?? "",
 	};
-	const lastOrchestratorRef = useRef(config.orchestrator?.agent ?? "");
-	const replacementAttemptedRef = useRef(false);
-	const replacementFailedRef = useRef(false);
+	const activeOrchestrator = newestActiveOrchestrator(workspace?.sessions ?? []);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
-	const persist = async (values: ProjectSettingsDraft): Promise<SettingsSaveResult> => {
-		const savedKey = JSON.stringify(values);
+	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
 		const displayName = values.displayName.trim();
 		const { model: _legacyModel, mode: _legacyMode, effort: _legacyEffort, permissions: _legacyPermissions, ...sharedAgentConfig } = config.agentConfig ?? {};
 		const existingReviewer = config.reviewers?.[0];
@@ -258,77 +245,49 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 					),
 					autoReview: values.autoReview,
 					workersRequestReview: values.workersRequestReview || undefined,
+					// Opt-outs: an unset field means on, so only a switched-off part is stored.
+					attribution: blankToUndefined({
+						disableCommitTrailer: values.attributionCommitTrailer === false || undefined,
+						disablePRFooter: values.attributionPRFooter === false || undefined,
+					}),
 				};
-		const { error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/projects/{id}", {
+		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
+		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
+			throw new Error(t("settings.project.orchestratorStateUnavailable"));
+		}
+		// Terminal sessions keep running; their new defaults apply on a future start.
+		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
+			const model = await applyOrchestratorSelection(activeOrchestrator, { agent: values.orchestratorAgent, model: values.orchestratorModel }, hostId);
+			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
+		}
+		const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
 			body: { displayName, config: next },
 		});
 		if (error) throw apiErrorException(error);
-		const replaceOrchestrator = replacementFailedRef.current || values.orchestratorAgent !== lastOrchestratorRef.current ||
-			(Boolean(activeOrchestrator && activeOrchestrator.provider !== values.orchestratorAgent) && !replacementAttemptedRef.current);
-		lastOrchestratorRef.current = values.orchestratorAgent;
-		if (replaceOrchestrator) {
-			replacementAttemptedRef.current = true;
-			try {
-				const sessionId = hostId
-					? await openRemoteOrchestrator(hostId, projectId, undefined, undefined, true, "settings")
-					: await spawnOrchestrator(projectId, "settings", true);
-				replacementFailedRef.current = false;
-				return {
-					replacementError: null,
-					replacementSessionId: sessionId,
-					replacementFailure: null,
-					spawnError: null,
-					savedKey,
-				} satisfies SettingsSaveResult;
-			} catch (error) {
-				replacementFailedRef.current = true;
-				const replacementFailure: OrchestratorReplacementFailure = {
-					message: error instanceof Error ? error.message : t("settings.project.replaceOrchestratorFailed"),
-					...(error instanceof OrchestratorSpawnError
-						? {
-								code: error.code,
-								requestId: error.requestId,
-								details: error.details,
-							}
-						: {}),
-				};
-				return {
-					replacementError: replacementFailure.message,
-					replacementSessionId: null,
-					replacementFailure,
-					spawnError: error,
-					savedKey,
-				} satisfies SettingsSaveResult;
-			}
-		}
-		return {
-			replacementError: null,
-			replacementSessionId: null,
-			replacementFailure: null,
-			spawnError: null,
-			savedKey,
-		} satisfies SettingsSaveResult;
+		const stored = data?.project?.config?.orchestrator;
+		return { values: { ...values, orchestratorAgent: stored?.agent ?? values.orchestratorAgent, orchestratorModel: stored?.agentConfig?.model ?? next.orchestrator?.agentConfig?.model ?? "" } };
 	};
-	const save = async (values: ProjectSettingsDraft) => {
+	const save = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => {
 		try {
-			const result = await persist(values);
+			const result = await persist(values, baseline);
 			void captureRendererEvent("ao.settings.saved", { project_id: projectId });
-			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
-			void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId, projectId] : ["project-config", projectId] });
-			void onSaved();
-			if (result.replacementFailure) {
-				if (!hostId) setOrchestratorReplacementError(projectId, result.replacementFailure);
-				if (result.spawnError) captureOrchestratorReplacementFailure(result.spawnError, hostId ? refKey({ host: hostId, id: projectId }) : projectId);
-			}
-			return { replacementError: result.replacementError };
+			return result;
 		} catch (error) {
 			void captureRendererEvent("ao.renderer.settings_save_failed", { project_id: projectId });
 			throw error;
+		} finally {
+			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
+			void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId, projectId] : ["project-config", projectId] });
+			void onSaved();
+			if (activeOrchestrator) {
+				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(activeOrchestrator.id, hostId) });
+				invalidateConversationProviderCatalogs(queryClient, activeOrchestrator.id, hostId);
+			}
 		}
 	};
-	return <ProjectSettingsEditor initialValues={initialValues} section={section} disabled={!hostConnected}
-		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, intake: intakeVisible, reviewer: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject }}
+	return <ProjectSettingsEditor refreshOrchestratorDefaults initialValues={initialValues} section={section} disabled={!hostConnected}
+		capabilities={{ workflow: !isScratchProject, sessionPrefix: !isScratchProject, sessionPrefixPlaceholder: "orchestrator", intake: intakeVisible, reviewer: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject, attribution: !isScratchProject && !hostId && !!settings?.commitAttribution }}
 		details={[{ label: t("settings.project.path"), value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: t("settings.project.repo"), value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo}
 		modelScope={() => ""} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}

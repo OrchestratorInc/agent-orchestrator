@@ -20,11 +20,14 @@ const reviewerAgentName = "ao-reviewer"
 // Reviewer is Kiro's AO code-review adapter.
 type Reviewer struct {
 	resolveBinary func(context.Context) (string, error)
+	// effortProbe reports whether the Kiro CLI accepts `chat --effort`. Nil
+	// skips the check and passes the level.
+	effortProbe func(ctx context.Context, binary string) (supported, known bool, version string)
 }
 
 // New builds the Kiro reviewer adapter.
 func New() *Reviewer {
-	return &Reviewer{resolveBinary: workeragent.ResolveKiroBinary}
+	return &Reviewer{resolveBinary: workeragent.ResolveKiroBinary, effortProbe: workeragent.EffortFlagSupported}
 }
 
 // Harness identifies Kiro in the reviewer registry.
@@ -50,18 +53,40 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	argv := []string{binary, "chat", "--agent", reviewerAgentName}
 	if inv.TaskPromptRoot == "" {
-		return ports.ReviewCommandSpec{Argv: []string{binary, "chat", "--agent", reviewerAgentName}}, nil
+		return ports.ReviewCommandSpec{Argv: argv}, nil
 	}
 	reviewerDir := filepath.Join(inv.TaskPromptRoot, "kiro")
 	if err := writeReviewerAgent(reviewerDir, inv); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	if effort := r.effortArg(ctx, binary, inv.Config.Effort); effort != "" {
+		argv = append(argv, "--effort", effort)
+	}
 	return ports.ReviewCommandSpec{
-		Argv:             []string{binary, "chat", "--agent", reviewerAgentName},
+		Argv:             argv,
 		InitialMessage:   inv.Prompt,
 		WorkingDirectory: reviewerDir,
 	}, nil
+}
+
+// effortArg returns the reviewer's level for `chat --effort`, or "" to use the
+// model default. A per-pass `ao review trigger --effort` is checked before the
+// review starts, so an unknown level here comes from saved or inherited config,
+// which may be meant for another agent, and is dropped like a worker's. A CLI
+// older than 2.6 has no --effort.
+func (r *Reviewer) effortArg(ctx context.Context, binary, level string) string {
+	effort, ok := workeragent.NormalizeEffort(level)
+	if !ok || effort == "" {
+		return ""
+	}
+	if r.effortProbe != nil {
+		if supported, known, _ := r.effortProbe(ctx, binary); known && !supported {
+			return ""
+		}
+	}
+	return effort
 }
 
 // ReviewRestoreCommand restores a recorded Kiro reviewer pane by relaunching
@@ -100,7 +125,7 @@ Kiro security and reporting rules:
 - Your process runs outside the checkout. Use the read, glob, and grep tools on the absolute worker checkout path from the task.
 - Shell is deny-by-default. Only the narrow git inspection and review-reporting command shapes configured by Orchestrator can run.
 - The supported git shell shapes are exactly: status with optional --short; diff with --no-ext-diff --no-textconv; log; and show. Additional arguments must be single whitespace-free refs, options, or paths. Filenames with spaces, extra shell quoting, compound commands, redirections, and complex ref expressions are intentionally unsupported; use read, glob, or grep instead.
-- For each JSON reporting body, base64-encode the UTF-8 JSON yourself and use the task's command with the JSON replaced by the base64 text: printf '%s' '<base64>' | base64 --decode | gh api ... or ... | ao review submit .... Use base64 -D instead of --decode on systems that require it.
+- Use the single-line base64 pipelines in the task for the GitHub JSON and AO Markdown bodies. Use base64 -D on systems that require it.
 - Never request or attempt any write, unrestricted shell, commit, push, extension, MCP server, skill, steering, or project agent resource.
 `
 	if err := hookutil.AtomicWriteFile(kiroSystemPath, append(system, extra...), 0o600); err != nil {
@@ -150,7 +175,7 @@ func shellAllowedCommands(inv ports.ReviewInvocation) []string {
 		`^` + gitPrefix + `diff --no-ext-diff --no-textconv(?: ` + safeArg + `)*(?: --(?: ` + safeArg + `)*)?$`,
 		`^` + gitPrefix + `log(?: ` + safeArg + `)*$`,
 		`^` + gitPrefix + `show(?: ` + safeArg + `)*(?: --(?: ` + safeArg + `)*)?$`,
-		`^` + base64Pipe + `gh api --method POST repos/[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+/pulls/[0-9]+/reviews --input - --jq '[.]id'$`,
-		`^` + base64Pipe + `ao review submit --session ` + session + ` --reviews -$`,
+		`^` + base64Pipe + ports.ReviewPostCommandPattern + `$`,
+		`^` + base64Pipe + `ao review submit --session ` + session + ` ` + ports.ReviewRunArgsPattern + `$`,
 	}
 }
