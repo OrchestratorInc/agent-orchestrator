@@ -633,12 +633,18 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.ultracode?.on).toBe(true);
 	});
 
-	it.each(["claude-code", "codex"])("keeps an acknowledged switch visible when an earlier %s snapshot arrives during the send", async (earlierHarness) => {
+	it.each([
+		{ earlierHarness: "claude-code", receipt: true },
+		{ earlierHarness: "codex", receipt: true },
+		{ earlierHarness: "claude-code", receipt: false },
+	])("keeps an acknowledged switch visible after an earlier $earlierHarness snapshot (receipt: $receipt)", async ({ earlierHarness, receipt }) => {
 		const claude = { ...snapshotFor(session.id), harness: "claude-code", latestSequence: 1 };
 		conversationState.snapshot = claude;
+		const state = { harness: "codex", conversationId: claude.conversationId, latestSequence: 8 };
+		const readback = Promise.withResolvers<typeof state>();
 		const accepted = {
 			duplicate: false,
-			providerSwitchState: { harness: "codex", conversationId: claude.conversationId, latestSequence: 8 },
+			...(receipt ? { providerSwitchState: state } : { providerSwitchReadback: readback.promise }),
 		};
 		const send = Promise.withResolvers<typeof accepted>();
 		conversationCommandState.send.mockReturnValueOnce(send.promise);
@@ -661,14 +667,26 @@ describe("SessionChatSurface pending switch effort", () => {
 		await act(async () => { send.resolve(accepted); await sending; });
 		expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex", effort: "high" });
 		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+
+		if (!receipt) {
+			// The first fresh read after the acknowledgement can already include a later reversal.
+			await act(async () => { readback.resolve({ ...state, harness: "claude-code", latestSequence: 10 }); });
+			expect(sideMocks.agentSwitch?.pending).toMatchObject({ harness: "codex" });
+			conversationState.snapshot = { ...claude, latestSequence: 10 };
+			view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+			expect(sideMocks.agentSwitch?.pending).toBeUndefined();
+			expect(sideMocks.agentSwitch?.disabled).toBe(false);
+		}
 	});
 
-	it("keeps Ultracode for the Claude switch confirmed by a duplicate retry", async () => {
+	it.each([true, false])("keeps Ultracode for the Claude switch confirmed by a duplicate retry (receipt: %s)", async (receipt) => {
 		const codex = snapshotFor(session.id);
 		conversationState.snapshot = codex;
+		const state = { harness: "claude-code", conversationId: codex.conversationId, latestSequence: 4 };
+		const readback = Promise.withResolvers<typeof state>();
 		conversationCommandState.send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({
 			duplicate: true,
-			providerSwitchState: { harness: "claude-code", conversationId: codex.conversationId, latestSequence: 4 },
+			...(receipt ? { providerSwitchState: state } : { providerSwitchReadback: readback.promise }),
 		});
 		const client = new QueryClient();
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
@@ -680,6 +698,7 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 		conversationState.snapshot = { ...codex, harness: "claude-code", latestSequence: 4 };
 		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		if (!receipt) await act(async () => { readback.resolve(state); });
 		await act(async () => { await sideMocks.workspaceSend?.("Follow up.", undefined, "next-message"); });
 		expect(conversationCommandState.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Ultracode:\nFollow up." }));
 		expect(conversationCommandState.send.mock.lastCall?.[0]).not.toHaveProperty("providerSwitch");

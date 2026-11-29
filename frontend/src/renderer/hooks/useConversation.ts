@@ -93,6 +93,7 @@ export interface ConversationSendInput {
 
 type ConversationSendResponse = components["schemas"]["SendConversationMessageResponse"] & {
 	providerSwitchState?: components["schemas"]["ProviderSwitchState"];
+	providerSwitchReadback?: Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
 };
 
 /** The two sides of a switch as the transcript names them, known before the daemon answers. */
@@ -455,9 +456,10 @@ export interface ConversationQueryResult {
 
 type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number };
 
-async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery): Promise<WireSnapshot> {
+async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery, signal?: AbortSignal): Promise<WireSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
 		params: { path: { sessionId }, query },
+		...(signal ? { signal } : {}),
 	});
 	if (error) throw error;
 	return data as WireSnapshot;
@@ -943,12 +945,26 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 }
 
 /** Drops what was cached from a session's outgoing agent once it switched. */
-async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string) {
+async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string, readLivePage = false) {
 	// Catalogs are keyed by AO session id, so the outgoing agent's go before the new one can show them.
 	clearConversationProviderCatalogs(queryClient, sessionId, hostId);
-	await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-	await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
-	invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
+	const workspace = queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+	const key = conversationQueryKey(sessionId, hostId);
+	try {
+		if (readLivePage) {
+			// An already-running query could have started before the daemon accepted the switch.
+			void workspace.catch(() => {});
+			await queryClient.cancelQueries({ queryKey: key, exact: true });
+			const page = toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId), AbortSignal.timeout(SEND_ANSWER_TIMEOUT_MS)));
+			applyLiveConversationPage(queryClient, key, page);
+			return { harness: page.harness, conversationId: page.conversationId, activeBranchId: page.activeBranchId, latestSequence: page.latestSequence };
+		}
+		await workspace;
+		await queryClient.invalidateQueries({ queryKey: key });
+	} finally {
+		invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
+	}
+	return undefined;
 }
 
 /** Switches the session's agent, then drops what was cached from the outgoing one. */
@@ -1091,10 +1107,18 @@ export function useConversationCommands(
 				});
 				const switched = !error || response.headers.get("X-AO-Provider-Switched") === "1";
 				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error);
-				if (!refused) refresh();
-				if (error) throw refused ? new ProviderSwitchFailed(error) : error;
+				if (error) {
+					if (!refused) refresh();
+					throw refused ? new ProviderSwitchFailed(error) : error;
+				}
 				const accepted = data.message ?? { duplicate: true };
-				return data.state ? { ...accepted, providerSwitchState: data.state } : accepted;
+				if (data.state) {
+					refresh();
+					return { ...accepted, providerSwitchState: data.state };
+				}
+				const providerSwitchReadback = refreshAfterProviderSwitch(queryClient, targetSessionId, hostId, true)
+					.catch(() => { refresh(); return undefined; });
+				return { ...accepted, providerSwitchReadback };
 			}
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/messages",
@@ -1159,7 +1183,7 @@ export function useConversationCommands(
 			// background so a slow conversation refetch cannot keep send.isPending
 			// true and leave the composer disabled or spinning after the daemon
 			// accepted the message.
-			void refreshSessionInBackground(variables.targetSessionId);
+			if (!data?.providerSwitchReadback) void refreshSessionInBackground(variables.targetSessionId);
 		},
 		onError: (_error, variables) => {
 			releaseConversationDispatch(

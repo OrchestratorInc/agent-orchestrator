@@ -279,8 +279,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
 	const [sentSwitch, setSentSwitch] = useState<{
-		sessionId: string; conversationId: string; sourceHarness: string; afterSequence: number; target: PendingAgentSwitch;
+		sessionId: string; conversationId: string; sourceHarness: string; target: PendingAgentSwitch;
 		state?: components["schemas"]["ProviderSwitchState"];
+		readingBack?: boolean;
 	}>();
 	// The chat is the tab in front: not a file, terminal or reviewer tab.
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
@@ -312,9 +313,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		[snapshot?.items],
 	);
 	const acknowledgedSwitch = sentSwitch?.state;
-	const afterSequence = acknowledgedSwitch?.latestSequence ?? sentSwitch?.afterSequence ?? 0;
+	const afterSequence = acknowledgedSwitch?.latestSequence ?? 0;
 	// Another window can switch again before this one ever sees the acknowledged agent.
-	const laterSwitch = providerSwitchMarker?.kind === "activity" &&
+	const laterSwitch = acknowledgedSwitch && providerSwitchMarker?.kind === "activity" &&
 		providerSwitchMarker.sequence > afterSequence && providerSwitchMarker.detail?.targetHarness === currentHarness;
 	// A newer branch can page its switch record out of the snapshot.
 	const switchOutsidePage = acknowledgedSwitch?.activeBranchId && snapshot?.activeBranchId &&
@@ -322,7 +323,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const snapshotPredatesSwitch = acknowledgedSwitch && snapshot && snapshot.latestSequence < afterSequence;
 	const targetObserved = acknowledgedSwitch
 		? currentHarness === acknowledgedSwitch.harness && !snapshotPredatesSwitch
-		: currentHarness !== sentSwitch?.sourceHarness;
+		: !sentSwitch?.readingBack && currentHarness !== sentSwitch?.sourceHarness;
 	// The send can finish before the conversation refetch. Keep the sent choice on screen
 	// until a snapshot reflects that send or a later switch, without sending the switch again.
 	const switchAwaitingSnapshot = sentSwitch?.sessionId === uiSessionId && sentSwitch.conversationId === snapshot?.conversationId &&
@@ -360,6 +361,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A task started with it on, from the new chat page, keeps it on.
 	const [ultracodeOn, setUltracodeOn] = useState(() => Boolean(launchSettings?.ultracode));
 	const ultracode = useMemo(() => ({ on: ultracodeOn, onChange: setUltracodeOn }), [ultracodeOn]);
+	const restoreDuplicateUltracode = useLatestCallback((owner: string, target: PendingAgentSwitch, state?: components["schemas"]["ProviderSwitchState"]) => {
+		if (owner === uiSessionId && state?.harness === target.harness && state.conversationId === snapshot?.conversationId) {
+			setUltracodeOn(Boolean(target.ultracode));
+		}
+	});
 	const autoCompactWindow = snapshot?.settings.autoCompactWindow;
 	const [applyingAutoCompact, setApplyingAutoCompact] = useState(false);
 	// Claude Code reads this when it starts, so saving it restarts the agent.
@@ -918,16 +924,25 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
 						setChosenSwitch(undefined);
 						const state = sent?.providerSwitchState;
-						// Ultracode picked with the switch stays on while the acknowledged agent is active.
-						if (!sent?.duplicate || (state?.harness === targetHarness && state.conversationId === snapshot?.conversationId)) {
-							ultracode.onChange(Boolean(pendingSwitch.ultracode));
-						}
+						const readback = sent?.providerSwitchReadback;
 						// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
-						if (sent?.duplicate) return sent;
-						if (snapshot?.harness && (!state || state.harness === targetHarness)) setSentSwitch({
-							sessionId: uiSessionId, conversationId: state?.conversationId ?? snapshot.conversationId,
-							sourceHarness: snapshot.harness, afterSequence: snapshot.latestSequence, target: pendingSwitch, state,
-						});
+						if (sent?.duplicate) {
+							if (state) restoreDuplicateUltracode(uiSessionId, pendingSwitch, state);
+							else void readback?.then((fresh) => restoreDuplicateUltracode(uiSessionId, pendingSwitch, fresh));
+							return sent;
+						}
+						ultracode.onChange(Boolean(pendingSwitch.ultracode));
+						if (snapshot?.harness && (!state || state.harness === targetHarness)) {
+							const sentChoice = {
+								sessionId: uiSessionId, conversationId: state?.conversationId ?? snapshot.conversationId,
+								sourceHarness: snapshot.harness, target: pendingSwitch, state, readingBack: Boolean(readback),
+							};
+							setSentSwitch(sentChoice);
+							void readback?.then((fresh) => setSentSwitch((current) => {
+								if (current !== sentChoice) return current;
+								return fresh?.conversationId === sentChoice.conversationId ? { ...sentChoice, state: fresh, readingBack: false } : undefined;
+							}));
+						}
 						return sent;
 					} catch (error) {
 						if (error instanceof ProviderSwitchFailed) {
