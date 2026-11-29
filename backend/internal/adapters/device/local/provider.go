@@ -1443,18 +1443,41 @@ func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) boo
 		}
 		procs[pid] = proc{ppid: ppid, args: strings.Join(fields[2:], " ")}
 	}
-	self := os.Getpid()
-	ours := func(pid int) bool {
-		for range 64 { // a cycle or a deep tree is not AO's
-			if pid == self {
+	// isTool reads the program, or the script an interpreter runs (maestro and
+	// other tools are shell scripts: /bin/sh /usr/local/bin/maestro test ...).
+	isTool := func(args string) bool {
+		words := strings.Fields(args)
+		for i := 0; i < len(words) && i < 2; i++ {
+			if deviceTools[filepath.Base(words[i])] {
 				return true
 			}
+		}
+		return false
+	}
+	aoHelper := func(args string) bool {
+		return strings.Contains(args, "expo-device-hub") || strings.Contains(args, "agent-device")
+	}
+	// ours reports whether a tool process is AO's own work: under the device
+	// hub or agent-device, or one the daemon itself ran (xcrun simctl ..., and
+	// the simctl that xcrun starts), reached from the daemon through tools
+	// only. An agent's tools descend from the daemon too, through its pty or
+	// chat host and the agent's shell, and are not AO's.
+	self := os.Getpid()
+	ours := func(pid int) bool {
+		toolsOnly := true
+		for range 64 { // a cycle or a deep tree is not AO's
 			pr, ok := procs[pid]
 			if !ok || pid <= 1 {
 				return false
 			}
-			if strings.Contains(pr.args, "expo-device-hub") || strings.Contains(pr.args, "agent-device") {
+			if aoHelper(pr.args) {
 				return true
+			}
+			if !isTool(pr.args) {
+				toolsOnly = false
+			}
+			if pr.ppid == self {
+				return toolsOnly
 			}
 			pid = pr.ppid
 		}
@@ -1465,17 +1488,7 @@ func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) boo
 		names = append(names, "name="+device.Name)
 	}
 	for pid, pr := range procs {
-		// The program, or the script an interpreter runs (maestro and other
-		// tools are shell scripts: /bin/sh /usr/local/bin/maestro test ...).
-		words := strings.Fields(pr.args)
-		tool := false
-		for i := 0; i < len(words) && i < 2; i++ {
-			if deviceTools[filepath.Base(words[i])] {
-				tool = true
-				break
-			}
-		}
-		if !tool {
+		if !isTool(pr.args) {
 			continue
 		}
 		named := false
