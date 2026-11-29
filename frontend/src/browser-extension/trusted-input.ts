@@ -14,7 +14,7 @@
 // cancelled command). Cancellation is checked after waiting for the tab's
 // queue, before attaching, and before every event; a gesture cancelled
 // midway releases whatever it still holds (mouse button, keys). An approved
-// drag stops the same way once its approved document is replaced.
+// gesture stops the same way once its approved document is replaced.
 
 import type { ChromeApi, DebuggeeTarget } from "./chrome-api";
 import { humanPath, type Point } from "./human-path";
@@ -383,7 +383,7 @@ function canceled(): BridgeError {
 function documentReplaced(): BridgeError {
 	return new BridgeError(
 		"BROWSER_TARGET_CHANGED",
-		"The page loaded another document while the approved action was being sent, so the rest was held back and nothing was dropped. Take a new snapshot and try again.",
+		"The page loaded another document while the approved action was being sent, so the rest of it was held back. Take a new snapshot and try again.",
 	);
 }
 
