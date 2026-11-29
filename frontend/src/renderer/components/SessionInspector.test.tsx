@@ -1413,6 +1413,18 @@ describe("SessionInspector PR section", () => {
       expect(within(await screen.findByTestId("pr-tab-side")).getByText(label)).toBeInTheDocument();
     });
 
+    it("says a ready PR only a maintainer can merge is ready for a maintainer, with no pass mark", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", mergeAccess: { permission: "read", via: "none" } }));
+      const side = within(await screen.findByTestId("pr-tab-side"));
+      expect(side.getByText("Ready for a maintainer")).toBeInTheDocument();
+      expect(side.queryByText("Ready to merge")).not.toBeInTheDocument();
+    });
+
+    it("says Ready to merge when the person can merge it", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", mergeAccess: { permission: "write", via: "ao" } }));
+      expect(within(await screen.findByTestId("pr-tab-side")).getByText("Ready to merge")).toBeInTheDocument();
+    });
+
     it("counts passed checks beside their label, leaving skipped ones out", async () => {
       servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [
         { name: "lint", status: "passed" }, { name: "unit", status: "passed" }, { name: "e2e", status: "failed" }, { name: "docs", status: "skipped" },
