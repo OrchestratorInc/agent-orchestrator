@@ -33,7 +33,7 @@ import {
 	useGitHubAuthRequirement,
 	useSystemRequirementsGate,
 } from "../../hooks/useSystemRequirementsGate";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import type { AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
@@ -172,6 +172,10 @@ function storeStep(step: Step | null) {
 export function FirstRunOnboarding() {
 	const { daemonStatus } = useShell();
 	const workspaceQuery = useWorkspaceQuery();
+	// The workspace query reports only the local list as loaded. Cloud projects
+	// count as projects too, so wait for them while they load; a signed-out
+	// (disabled) or failed cloud query does not hold onboarding back.
+	const cloudProjects = useCloudProjectsQuery();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
@@ -184,7 +188,8 @@ export function FirstRunOnboarding() {
 	const projectCount = (workspaceQuery.data ?? []).filter((project) => project.kind !== STANDALONE_PROJECT_KIND).length;
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
-		workspaceQuery.isSuccess;
+		workspaceQuery.isSuccess &&
+		!cloudProjects.isLoading;
 
 	useEffect(() => {
 		let mounted = true;
