@@ -68,13 +68,14 @@ Give the project its own Codex settings folder, so only its sessions use the gat
    AI_GATEWAY_API_KEY=<your AI Gateway API key>
    ```
 
-3. Start a new Codex session in the project.
+3. Copy over anything from your usual Codex setup that these sessions still need. The new folder starts empty, so it doesn't have your `~/.codex/config.toml` settings (MCP servers, sandbox and approval settings, profiles) or your global instructions in `~/.codex/AGENTS.md`. Copy those sections into the new `config.toml`, below the `model_provider` and `model` lines, and copy `AGENTS.md` into the folder.
+4. Start a new Codex session in the project.
 
-Codex sessions in other projects and your own terminals keep `~/.codex` and your usual sign-in. The new folder has no Codex sign-in of its own, which is fine: the gateway key authenticates.
+Codex sessions in other projects and your own terminals keep `~/.codex` and your usual sign-in. The new folder has no Codex sign-in of its own, which is fine: the gateway key authenticates. This setup doesn't apply to sessions on a separate Codex account, because the account's own settings folder takes the place of `CODEX_HOME`; use **Every Codex session** for those.
 
 ### Every Codex session
 
-1. Add the same `[model_providers.vercel]` block and `model_provider = "vercel"` line to `~/.codex/config.toml`.
+1. Edit `~/.codex/config.toml`. Set `model_provider = "vercel"` and the `model` line at the top of the file, above the first `[section]` header: change them if the file already has them, since a key can appear only once and a line below a header belongs to that section. Then add the `[model_providers.vercel]` block from above at the end of the file.
 2. Export the key from your shell profile, so every Codex session has it, in Orchestrator and in your own terminals:
 
    ```bash
@@ -84,6 +85,8 @@ Codex sessions in other projects and your own terminals keep `~/.codex` and your
 3. Restart the desktop app so it reads the new shell environment, then start a new Codex session.
 
 If the key is set only in one project's **Environment**, Codex sessions elsewhere still use the gateway provider but have no key, and fail to authenticate.
+
+This setup also covers sessions on a separate Codex account: each account's settings folder links to your `~/.codex/config.toml`, so it uses the same provider, and the key from your environment reaches it.
 
 
 For other agents, set the variables from Vercel's page for that agent in the same **Environment** list. Vercel lists them under [coding agents](https://vercel.com/docs/ai-gateway/coding-agents).
@@ -100,7 +103,7 @@ Each project has its own environment, so give each project its own AI Gateway ke
 
 - **Values are stored unencrypted** in the local project settings. Anyone who can use the project's sessions, and the agents themselves, can read them. Use a gateway key you can rotate.
 - **Variables set in your shell also work.** The desktop app reads your login shell's environment when it starts, so `export` lines in `~/.zshrc` reach the agents after you restart the app. The project's **Environment** is easier to change and applies to one project only.
-- **Separate agent accounts.** A session that runs on a separate Claude Code account, rather than your computer's own login, clears `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` when they come from your shell. Set them in the project's **Environment** instead. A session on a separate Codex account uses that account's own Codex settings folder, which takes the place of `CODEX_HOME` and `~/.codex`.
+- **Separate agent accounts.** A session that runs on a separate Claude Code account, rather than your computer's own login, clears `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` when they come from your shell. Set them in the project's **Environment** instead. A session on a separate Codex account uses that account's own settings folder instead of `CODEX_HOME`. That folder shares your `~/.codex/config.toml`, so **Every Codex session** applies to it, but **One project only** doesn't.
 
 ## Related
 
