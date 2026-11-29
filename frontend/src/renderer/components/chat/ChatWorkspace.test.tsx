@@ -1,4 +1,6 @@
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
+import { formatArtifactCommentsWithMessage, parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
+import { artifactCommentsKey, artifactCommentsSessionKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { isMacPlatform } from "../../lib/platform";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -419,6 +421,14 @@ describe("HumanMessage attachments", () => {
 		expect(screen.queryByRole("link", { name: "preview" })).not.toBeInTheDocument();
 	});
 
+	it("draws artifact comments sent with a message as their line, above the text the user typed", () => {
+		const carried = formatArtifactCommentsWithMessage({ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "file" }, feedback: "Shorter." }] }, "only apply #1", 64 * 1024)!;
+		render(<HumanMessage message={humanMessage(carried.message)} sessionId="ao-1" />);
+		expect(screen.getByTestId("artifact-comments-line")).toHaveTextContent("notes.md");
+		expect(screen.getByText("only apply #1")).toBeInTheDocument();
+		expect(screen.queryByText(/The user left 1 comment/)).not.toBeInTheDocument();
+	});
+
 	it("hides appended worker report context from the human message", async () => {
 		const text =
 			"Please continue\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[done] [worker](ao://sessions/project/worker)\nFinished\n</ao-worker-reports>";
@@ -712,6 +722,94 @@ describe("ChatWorkspace timeline", () => {
 			await act(async () => { await Promise.resolve(); });
 			expect(log.scrollTop).toBe(1000);
 			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+		});
+		it("steers the open artifact's unsent comments in the same steer as the draft, comments first", async () => {
+			const snapshot = running(chatFixtureLongHistory(8));
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const send = vi.fn(async () => {});
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send });
+			const onSteer = vi.fn().mockResolvedValue({ status: "accepted" });
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onSteer={onSteer} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Only the unit ones");
+				await userEvent.keyboard("{Control>}{Enter}{/Control}");
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+				const carried = parseArtifactCommentMessage(onSteer.mock.calls[0]![0]);
+				expect(carried?.batch.comments.map((comment) => comment.feedback)).toEqual(["Shorter."]);
+				expect(carried?.message).toBe("Only the unit ones");
+				expect(send).not.toHaveBeenCalled();
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]).toBeUndefined());
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
+		});
+
+		it("keeps the comments when the steer's outcome is not a confirmed acceptance", async () => {
+			const snapshot = running(chatFixtureLongHistory(8));
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send: vi.fn() });
+			const onSteer = vi.fn().mockResolvedValue(undefined);
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onSteer={onSteer} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Only the unit ones");
+				await userEvent.keyboard("{Control>}{Enter}{/Control}");
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+				await waitFor(() => expect(useArtifactCommentsStore.getState().sending[key] ?? []).toEqual([]));
+				expect(useArtifactCommentsStore.getState().pending[key]?.comments.map((comment) => comment.feedback)).toEqual(["Shorter."]);
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
+		});
+
+		it("resolves the comments an uncertain steer carried through its recovery, leaving comments added since for the next message", async () => {
+			const snapshot = running(chatFixtureLongHistory(8));
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send: vi.fn() });
+			const onSteer = vi.fn().mockRejectedValueOnce(new Error("The steer may have reached the agent.")).mockResolvedValue({ status: "accepted" });
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onSteer={onSteer} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Only the unit ones");
+				await userEvent.keyboard("{Control>}{Enter}{/Control}");
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]?.comments).toHaveLength(1));
+				// A comment added before the retry is not part of the steer that may have arrived.
+				act(() => useArtifactCommentsStore.getState().add(key, "notes.md", { place: { kind: "file" }, feedback: "Add a summary." }));
+				await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(2));
+				expect(onSteer.mock.calls[1]![2]).toBe(onSteer.mock.calls[0]![2]);
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]?.comments.map((comment) => comment.feedback)).toEqual(["Add a summary."]));
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
+		});
+
+		it("sends the open artifact's unsent comments in the same message as the text, comments first", async () => {
+			const snapshot = chatFixtureLongHistory(8);
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const send = vi.fn(async () => {});
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send });
+			const onSend = vi.fn().mockResolvedValue(undefined);
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={onSend} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "only apply #1");
+				await userEvent.keyboard("{Enter}");
+				await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+				const carried = parseArtifactCommentMessage(onSend.mock.calls[0]![0]);
+				expect(carried?.batch.comments.map((comment) => comment.feedback)).toEqual(["Shorter."]);
+				expect(carried?.message).toBe("only apply #1");
+				expect(send).not.toHaveBeenCalled();
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]).toBeUndefined());
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
 		});
 	});
 
