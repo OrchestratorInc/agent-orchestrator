@@ -129,6 +129,9 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const [wakeAttempt, setWakeAttempt] = useState(0);
 	const eventsRef = useRef<CloudClientEvent[]>([]);
 	eventsRef.current = events;
+	// The session this view shows now, so a read for the one it left is dropped.
+	const sessionKeyRef = useRef("");
+	sessionKeyRef.current = `${orgId}/${sessionId}`;
 	const historyRef = useRef(history);
 	historyRef.current = history;
 	const loadingEvents = useRef(false);
@@ -177,11 +180,14 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 
 	const loadSession = useCallback(async () => {
 		if (!orgId) return;
+		const requested = `${orgId}/${sessionId}`;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);
+			if (sessionKeyRef.current !== requested) return;
 			setSession(next);
 			setError(null);
 		} catch (cause) {
+			if (sessionKeyRef.current !== requested) return;
 			setError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);
