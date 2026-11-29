@@ -39,6 +39,7 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Run health checks | `ao doctor` |
 | Clear the preview panel | `ao preview clear` |
 | List orchestrator sessions | `ao orchestrator ls` |
+| Attach a PR you just opened | `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover` right after `gh pr create`, unless it already shows on your session |
 | Claim an existing PR for the current session | `ao session claim-pr <pr-ref>` (`AO_SESSION_ID`) |
 | Claim an existing PR for another session | `ao session claim-pr <id> <pr-ref>` |
 | Merge a pull request | `ao pr merge <pr-number> --url <pr-url> --expected-head-sha <sha>` |
