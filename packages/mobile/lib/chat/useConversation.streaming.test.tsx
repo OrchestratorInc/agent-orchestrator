@@ -194,6 +194,28 @@ it("reads through the new connection while a read on the old one is still out", 
 	expect(shown.at(-1)).toBe(`words ${reads}`);
 });
 
+/**
+ * The machine's answer while an agent works through steps: each read has one
+ * more settled step. Unlike a reply's text growing, every read changes the
+ * conversation, so the screen renders it.
+ */
+function answerGrowing(delayMs: number) {
+	fixture.request.mockImplementation(() => {
+		const steps = ++reads;
+		return new Promise((resolve) => setTimeout(() => resolve({ json: async () => ({
+			conversationId: "c-a",
+			controller: "busy",
+			capabilities: [],
+			latestSequence: steps + 1,
+			turns: [],
+			messages: [
+				{ id: "m1", sequence: 1, revision: 1, role: "user", origin: "human", text: "Fix the test", streaming: false, createdAt: "2026-11-14T00:00:00Z" },
+				...Array.from({ length: steps }, (_, index) => ({ id: `s${index + 1}`, sequence: index + 2, revision: 1, role: "assistant", origin: "provider", text: `step ${index + 1}`, streaming: false, createdAt: "2026-11-14T00:00:01Z" })),
+			],
+		}) }), delayMs));
+	});
+}
+
 // A slow phone: showing each new read takes the JS thread 300 ms (render,
 // commit and layout of a long running turn). Reading every 250 ms kept it
 // busy half the time; reads are spaced by what showing one costs instead.
@@ -209,7 +231,7 @@ function SlowHarness({ id }: { id: string }) {
 }
 
 it("spaces reads out when showing each one is slow", async () => {
-	answerAfter(30);
+	answerGrowing(30);
 	await act(async () => { renderer = create(<SlowHarness id="slow-render" />); await vi.advanceTimersByTimeAsync(50); });
 	const before = reads;
 	await stream(6_000);
@@ -217,11 +239,12 @@ it("spaces reads out when showing each one is slow", async () => {
 	// About 4 × 300 ms between reads, not REFRESH_INTERVAL_MS: 6 s is ~5 reads, not ~24.
 	expect(during).toBeLessThanOrEqual(8);
 	expect(during).toBeGreaterThanOrEqual(3);
-	expect(shown.at(-1)).toBe(`words ${reads}`);
+	await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+	expect(shown.at(-1)).toBe(`step ${reads}`);
 });
 
 it("waits out a gap that grew after the next read was scheduled", async () => {
-	answerAfter(30);
+	answerGrowing(30);
 	await act(async () => { renderer = create(<SlowHarness id="late-cost" />); await vi.advanceTimersByTimeAsync(2_500); });
 	const before = reads;
 	// A change is read at once; a second change, while that read is out, sets the
@@ -254,4 +277,18 @@ it("keeps its pace when the wall clock is set back while a read waits", async ()
 		await vi.advanceTimersByTimeAsync(400);
 	});
 	expect(reads - before).toBe(2);
+});
+
+it("speeds back up while only a reply's text grows after a slow change", async () => {
+	answerGrowing(30);
+	await act(async () => { renderer = create(<SlowHarness id="text-after-slow" />); await vi.advanceTimersByTimeAsync(50); });
+	// A few slow structural reads set a long gap.
+	await stream(3_000);
+	// Then only the reply's text grows: each read renders the reply alone.
+	answerAfter(30);
+	await stream(2_000);
+	const before = reads;
+	await stream(3_000);
+	// Back at about one read per REFRESH_INTERVAL_MS, not one per 1.2 s.
+	expect(reads - before).toBeGreaterThanOrEqual(Math.floor(3_000 / REFRESH_INTERVAL_MS) - 2);
 });

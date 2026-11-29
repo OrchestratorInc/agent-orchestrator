@@ -1,3 +1,5 @@
+import { MAX_GAP_MS as REPLY_MAX_GAP_MS } from "./replyPacer";
+
 // How often a live chat is re-read, paced by what showing the last read cost.
 //
 // Each read of a running turn returns the whole turn, and showing it renders
@@ -18,8 +20,12 @@
 export const REFRESH_INTERVAL_MS = 250;
 /** The gap is this many times what showing the last read cost. */
 export const REFRESH_COST_FACTOR = 4;
-/** The longest gap, so a slow phone still shows a running turn move. */
-export const MAX_REFRESH_GAP_MS = 2_000;
+/**
+ * The longest gap, so a slow phone still shows a running turn move. No longer
+ * than the reply pacer takes as a burst rhythm: past that it reads the gap as
+ * a pause and reveals the text faster than the reads bring it.
+ */
+export const MAX_REFRESH_GAP_MS = REPLY_MAX_GAP_MS;
 
 /**
  * Milliseconds on a clock that only moves forward, for pacing. A wall-clock

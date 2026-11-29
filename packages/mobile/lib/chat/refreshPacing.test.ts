@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_GAP_MS } from "./replyPacer";
 import { MAX_REFRESH_GAP_MS, nextRefreshCost, REFRESH_COST_FACTOR, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
 
 describe("refreshGapFor", () => {
@@ -10,7 +11,11 @@ describe("refreshGapFor", () => {
 
 	it("spaces reads by a multiple of what showing one costs", () => {
 		expect(refreshGapFor(150)).toBe(150 * REFRESH_COST_FACTOR);
-		expect(refreshGapFor(300)).toBe(300 * REFRESH_COST_FACTOR);
+		expect(refreshGapFor(300)).toBe(Math.min(MAX_REFRESH_GAP_MS, 300 * REFRESH_COST_FACTOR));
+	});
+
+	it("never spaces reads further than the reply pacer takes as a burst rhythm", () => {
+		expect(MAX_REFRESH_GAP_MS).toBeLessThanOrEqual(MAX_GAP_MS);
 	});
 
 	it("never waits longer than the cap, so a running turn still moves", () => {

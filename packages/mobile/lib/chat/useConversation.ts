@@ -285,11 +285,14 @@ export function useMobileConversation(
 					const grown = old[0] && next[0] && next.length === old.length && next.every((page, index) => index === 0 || page === old[index])
 						? streamingTextChanges(old[0], next[0])
 						: null;
-					if (grown) liveReplies.publish(grown);
-					// From the state itself: another update (older history) may have landed since.
-					else {
+					if (grown) {
+						liveReplies.publish(grown);
+						// Only the reply renders, which is cheap: the reads speed back up.
+						refreshCost.current = nextRefreshCost(refreshCost.current, 0);
+					} else {
 						// The screen renders the new pages: what that costs paces the next reads.
 						shownFrom.current = monotonicNow();
+						// From the state itself: another update (older history) may have landed since.
 						setPages((state) => state === old ? next : withLivePage(state, live));
 					}
 				}
