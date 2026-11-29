@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	kiroagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -537,6 +537,9 @@ type Manager struct {
 	// they don't need real binaries on PATH. Returns ports.ErrAgentBinaryNotFound
 	// when the binary is missing so the sentinel propagates through toAPIError.
 	lookPath func(string) (string, error)
+	// kiroEffortProbe reports whether the installed Kiro CLI accepts
+	// `chat --effort`. Nil skips the check and leaves it to the CLI.
+	kiroEffortProbe func(context.Context) (supported, known bool, version string)
 	// executable resolves the daemon's own binary (os.Executable in
 	// production); its directory is prepended to spawned sessions' PATH so the
 	// workspace hook commands resolve back to this daemon. Tests inject a stub.
@@ -1070,6 +1073,7 @@ func New(d Deps) *Manager {
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
 		lookPath:                       d.LookPath,
+		kiroEffortProbe:                probeKiroEffortFlag,
 		executable:                     d.Executable,
 		newLaunchID:                    d.NewLaunchID,
 		codexOperationGate:             defaultCodexOperationGate(d.CodexOperationGate),
@@ -2082,7 +2086,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		return resolved, nil
 	}
 	if cfg.Harness == domain.HarnessKiro {
-		return m.resolveKiroEffort(cfg, requested, resolved)
+		return m.resolveKiroEffort(ctx, cfg, requested, resolved)
 	}
 	if cfg.Harness == domain.HarnessCommandCode || cfg.Harness == domain.HarnessHermes {
 		// Command Code's `cmd --list-models` catalog advertises no per-model
@@ -2991,28 +2995,50 @@ func roleConfigName(kind domain.SessionKind) string {
 	return "worker"
 }
 
-// kiroEffortLevels are the levels `kiro-cli chat --effort` documents.
-var kiroEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
-
-// resolveKiroEffort checks a Kiro effort against kiroEffortLevels. Kiro's
-// `chat --list-models` catalog lists no per-model levels, and Kiro does not
-// reject an unknown one: it warns and runs at the model's default. So a level
-// the request carries is refused here, while an inherited project or role level
-// meant for another agent (for example Codex's "minimal") is dropped as before.
-func (m *Manager) resolveKiroEffort(cfg ports.SpawnConfig, requested, resolved ports.AgentConfig) (ports.AgentConfig, error) {
-	effort := strings.ToLower(strings.TrimSpace(resolved.Effort))
-	if effort == "" || slices.Contains(kiroEffortLevels, effort) {
-		resolved.Effort = effort
+// resolveKiroEffort checks a Kiro effort before launch. Kiro's
+// `chat --list-models` catalog lists no per-model levels, and Kiro only warns
+// about an unknown one and runs at the model's default, so AO checks the level
+// against kiroagent.EffortLevels. A CLI older than 2.6 has no --effort at all.
+// A level the request carries fails loudly in both cases. An inherited project
+// or role level, which may be meant for another agent (for example Codex's
+// "minimal"), is dropped as it was before Kiro supported effort.
+func (m *Manager) resolveKiroEffort(ctx context.Context, cfg ports.SpawnConfig, requested, resolved ports.AgentConfig) (ports.AgentConfig, error) {
+	explicit := cfg.EffortOverride || strings.TrimSpace(requested.Effort) != ""
+	effort, ok := kiroagent.NormalizeEffort(resolved.Effort)
+	if !ok {
+		if explicit {
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort %q is not a Kiro level (%s)",
+				ports.ErrUnsupportedEffort, cfg.Harness, resolved.Effort, strings.Join(kiroagent.EffortLevels, ", "))
+		}
+		m.logger.Info("spawn: inherited effort is not a Kiro level; using the model default",
+			"effort", resolved.Effort, "levels", strings.Join(kiroagent.EffortLevels, ","))
+		resolved.Effort = ""
 		return resolved, nil
 	}
-	if cfg.EffortOverride || strings.TrimSpace(requested.Effort) != "" {
-		return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort %q is not a Kiro level (%s)",
-			ports.ErrUnsupportedEffort, cfg.Harness, resolved.Effort, strings.Join(kiroEffortLevels, ", "))
+	resolved.Effort = effort
+	if effort == "" || m.kiroEffortProbe == nil {
+		return resolved, nil
 	}
-	m.logger.Info("spawn: inherited effort is not a Kiro level; using the model default",
-		"effort", resolved.Effort, "levels", strings.Join(kiroEffortLevels, ","))
-	resolved.Effort = ""
+	if supported, known, version := m.kiroEffortProbe(ctx); known && !supported {
+		if explicit {
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: Kiro CLI %s has no --effort; it needs %s or newer",
+				ports.ErrUnsupportedEffort, cfg.Harness, version, kiroagent.MinimumEffortVersion)
+		}
+		m.logger.Info("spawn: installed Kiro CLI has no --effort; using the model default",
+			"effort", effort, "version", version, "minimum", kiroagent.MinimumEffortVersion)
+		resolved.Effort = ""
+	}
 	return resolved, nil
+}
+
+// probeKiroEffortFlag reads the installed Kiro CLI's version. A binary that
+// cannot be resolved is left to the launch, which reports it.
+func probeKiroEffortFlag(ctx context.Context) (supported, known bool, version string) {
+	binary, err := kiroagent.ResolveKiroBinary(ctx)
+	if err != nil {
+		return false, false, ""
+	}
+	return kiroagent.EffortFlagSupported(ctx, binary)
 }
 
 // effectiveAgentConfig merges the role override's agent config over the

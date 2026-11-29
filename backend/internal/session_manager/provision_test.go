@@ -977,7 +977,8 @@ func TestResolveKiroEffortChecksKiroLevels(t *testing.T) {
 		}, project)
 	}
 
-	for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
+	// none is listed for the GPT-5.6 models on kiro.dev/docs/models/effort.
+	for _, level := range []string{"none", "low", "medium", "high", "xhigh", "max"} {
 		resolved, err := resolve(ports.AgentConfig{Model: "claude-sonnet-4.5", Effort: level}, true, domain.ProjectConfig{})
 		if err != nil || resolved.Effort != level || resolved.Model != "claude-sonnet-4.5" {
 			t.Fatalf("explicit %q = %#v, %v; want it kept", level, resolved, err)
@@ -992,7 +993,7 @@ func TestResolveKiroEffortChecksKiroLevels(t *testing.T) {
 		if !errors.Is(err, ports.ErrUnsupportedEffort) {
 			t.Fatalf("explicit hihg (override=%v) error = %v, want ErrUnsupportedEffort", override, err)
 		}
-		if !strings.Contains(err.Error(), "low, medium, high, xhigh, max") {
+		if !strings.Contains(err.Error(), "none, low, medium, high, xhigh, max") {
 			t.Fatalf("explicit hihg error = %v, want the Kiro levels", err)
 		}
 	}
@@ -1009,6 +1010,45 @@ func TestResolveKiroEffortChecksKiroLevels(t *testing.T) {
 	resolved, err = resolve(ports.AgentConfig{}, false, domain.ProjectConfig{})
 	if err != nil || resolved.Effort != "" {
 		t.Fatalf("no effort = %#v, %v; want the model default", resolved, err)
+	}
+}
+
+func TestResolveKiroEffortOnCLIWithoutEffortFlag(t *testing.T) {
+	// Kiro CLI added `chat --effort` in 2.6. On an older CLI a project-wide
+	// level must not break every Kiro launch, while a requested one fails.
+	probes := 0
+	m := &Manager{logger: slog.New(slog.DiscardHandler), kiroEffortProbe: func(context.Context) (bool, bool, string) {
+		probes++
+		return false, true, "2.5.0"
+	}}
+	resolve := func(requested ports.AgentConfig, override bool, project domain.ProjectConfig) (ports.AgentConfig, error) {
+		return m.resolveAgentConfig(context.Background(), ports.SpawnConfig{
+			ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessKiro,
+			RequestedMode: domain.SessionModeTUI, AgentConfig: requested, EffortOverride: override,
+		}, project)
+	}
+
+	_, err := resolve(ports.AgentConfig{Effort: "low"}, true, domain.ProjectConfig{})
+	if !errors.Is(err, ports.ErrUnsupportedEffort) || !strings.Contains(err.Error(), "Kiro CLI 2.5.0 has no --effort; it needs 2.6.0 or newer") {
+		t.Fatalf("explicit low on 2.5.0 error = %v, want the minimum version", err)
+	}
+	resolved, err := resolve(ports.AgentConfig{}, false, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "high"}})
+	if err != nil || resolved.Effort != "" {
+		t.Fatalf("inherited high on 2.5.0 = %#v, %v; want dropped", resolved, err)
+	}
+	probes = 0
+	if resolved, err := resolve(ports.AgentConfig{}, false, domain.ProjectConfig{}); err != nil || resolved.Effort != "" || probes != 0 {
+		t.Fatalf("no effort = %#v, %v, %d probes; want no version check", resolved, err, probes)
+	}
+
+	// An unreadable version leaves the level to the CLI.
+	m.kiroEffortProbe = func(context.Context) (bool, bool, string) { return false, false, "" }
+	if resolved, err := resolve(ports.AgentConfig{Effort: "high"}, true, domain.ProjectConfig{}); err != nil || resolved.Effort != "high" {
+		t.Fatalf("unknown version = %#v, %v; want high passed on", resolved, err)
+	}
+	m.kiroEffortProbe = func(context.Context) (bool, bool, string) { return true, true, "2.37.1" }
+	if resolved, err := resolve(ports.AgentConfig{}, false, domain.ProjectConfig{AgentConfig: domain.AgentConfig{Effort: "high"}}); err != nil || resolved.Effort != "high" {
+		t.Fatalf("inherited high on 2.37.1 = %#v, %v; want high", resolved, err)
 	}
 }
 
