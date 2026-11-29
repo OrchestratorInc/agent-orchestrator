@@ -202,14 +202,16 @@ func goneWorkersFailed(id taskID, res taskResult) taskResult {
 // task whose workers finished is still in progress while the orchestrator
 // answers their reports, and its reply is the last answer it gave there.
 func untilDoneView(res taskResult) taskResult {
-	if res.Status != taskStatusDone {
-		return res
-	}
 	session, _, _ := strings.Cut(res.TaskID, ":")
-	if res.followUp.asks != "" {
+	// A request in a report-answer turn needs the user even while a worker
+	// that turn started is still running.
+	if res.followUp.asks != "" && (res.Status == taskStatusDone || res.Status == taskStatusRunning) {
 		res.Status = taskStatusNeedsInput
 		res.Reason = fmt.Sprintf("the workers finished; the orchestrator is waiting for your answer or approval while answering their reports (turn %s)", res.followUp.asks)
 		res.Fix = fmt.Sprintf("answer the pending request in session %s (open it in the Orchestrator app; `ao session get %s` shows it), then keep waiting with `ao task wait %s --until done`", session, session, res.TaskID)
+		return res
+	}
+	if res.Status != taskStatusDone {
 		return res
 	}
 	if res.followUp.pending != "" {

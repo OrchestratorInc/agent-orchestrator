@@ -996,3 +996,81 @@ func TestTaskWaitUntilDoneDeletedSupersededWorker(t *testing.T) {
 		t.Fatalf("result = %v", res)
 	}
 }
+
+// followUpFixture is an orchestrator conversation: task turn t2 started w0,
+// then each later turn answers reports. turns and extra are appended JSON.
+func followUpFixture(t *testing.T, conv string, workers map[string]string) {
+	t.Helper()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, conv)
+	for id, state := range workers {
+		if state == "404" {
+			d.set("GET /api/v1/sessions/"+id, 404, `{"error":{"code":"SESSION_NOT_FOUND","message":"session not found"}}`)
+			continue
+		}
+		d.set("GET /api/v1/sessions/"+id, 200, chatSession(id, "waiting_input"))
+		d.set("GET /api/v1/sessions/"+id+"/conversation", 200, `{"turns":[{"id":"w1","state":"`+state+`"}]}`)
+	}
+}
+
+func spawnAct(id, turn, worker string) string {
+	return `{"id":"` + id + `","turnId":"` + turn + `","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"` + worker + `"}}`
+}
+
+func reportMsg(id, turn string, seq int, worker string) string {
+	return fmt.Sprintf(`{"id":%q,"turnId":%q,"sequence":%d,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [w](ao://sessions/repo/%s)"}`, id, turn, seq, worker)
+}
+
+// A long chain of report-answer turns, each starting the worker whose report
+// starts the next one, is followed to its end: the last worker still runs.
+func TestTaskWaitUntilDoneFollowsALongWorkerChain(t *testing.T) {
+	turns := []string{`{"id":"t0","state":"completed"}`}
+	acts := []string{spawnAct("a0", "t0", "w0")}
+	var msgs []string
+	workers := map[string]string{}
+	for i := 0; i < 8; i++ {
+		workers[fmt.Sprintf("w%d", i)] = "completed"
+		turn := fmt.Sprintf("t%d", i+1)
+		turns = append(turns, `{"id":"`+turn+`","state":"completed"}`)
+		msgs = append(msgs, reportMsg(fmt.Sprintf("m%d", i), turn, i+1, fmt.Sprintf("w%d", i)))
+		acts = append(acts, spawnAct(fmt.Sprintf("a%d", i+1), turn, fmt.Sprintf("w%d", i+1)))
+	}
+	workers["w8"] = "running"
+	followUpFixture(t, `{"turns":[`+strings.Join(turns, ",")+`],"messages":[`+strings.Join(msgs, ",")+`],"activities":[`+strings.Join(acts, ",")+`]}`, workers)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t0", "--until", "done", "--timeout", "1m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if ExitCode(err) != 4 || res["status"] != "running" || len(res["workers"].([]any)) != 9 || !strings.Contains(res["reason"].(string), "w8") {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A report-answer turn that failed and was retried: the worker the failed
+// attempt started is superseded (a 404 or a failure there does not fail the
+// task); the retry's worker counts.
+func TestTaskWaitUntilDoneRetriedReportAnswerTurnOwnsItsWorkers(t *testing.T) {
+	for _, old := range []string{"404", "failed"} {
+		t.Run(old, func(t *testing.T) {
+			conv := `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"failed"},{"id":"t4","state":"completed","retryOfTurnId":"t3"}],"messages":[` +
+				reportMsg("m3", "t3", 3, "w0") + `,{"id":"m5","turnId":"t4","sequence":5,"role":"assistant","origin":"provider","text":"FINAL: retried."}],"activities":[` +
+				spawnAct("a0", "t2", "w0") + `,` + spawnAct("a1", "t3", "old-worker") + `,` + spawnAct("a2", "t4", "new-worker") + `]}`
+			followUpFixture(t, conv, map[string]string{"w0": "completed", "old-worker": old, "new-worker": "completed"})
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+			if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" || res["reply"] != "FINAL: retried." {
+				t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+			}
+		})
+	}
+}
+
+// An approval in a report-answer turn needs the user even while a worker that
+// turn started is still running.
+func TestTaskWaitUntilDoneReportAnswerApprovalWithActiveWorker(t *testing.T) {
+	conv := `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"running"}],"messages":[` + reportMsg("m3", "t3", 3, "w0") + `],"activities":[` +
+		spawnAct("a0", "t2", "w0") + `,` + spawnAct("a1", "t3", "w1") + `,{"id":"a2","turnId":"t3","activityKind":"approval","status":"pending"}]}`
+	followUpFixture(t, conv, map[string]string{"w0": "completed", "w1": "running"})
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); ExitCode(err) != 3 || res["status"] != "needs_input" || !strings.Contains(res["reason"].(string), "turn t3") {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}

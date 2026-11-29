@@ -959,8 +959,9 @@ type taskFollowUp struct {
 	// asks names a running follow-up turn that waits on the user's answer or
 	// approval.
 	asks string
-	// spawned are the workers the follow-up turns started.
-	spawned []string
+	// spawned are the workers the follow-up turns started; spawnedCurrent
+	// leaves out those of a follow-up attempt a retry superseded.
+	spawned, spawnedCurrent []string
 }
 
 // workerReportsHeader starts the message the daemon sends an orchestrator
@@ -1003,6 +1004,9 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 		}
 	}
 	accepted := map[string]bool{turnID: true}
+	spawnedBy := map[string][]string{}
+	superseded := map[string]bool{}
+	var order []string
 	for _, turn := range conv.Turns[start+1:] {
 		if batched[turn.ID] {
 			// Delivered with another turn's input: that turn answers it.
@@ -1023,10 +1027,14 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			break
 		}
 		accepted[turn.ID] = true
+		order = append(order, turn.ID)
+		if turn.RetryOfTurnID != "" {
+			superseded[turn.RetryOfTurnID] = true
+		}
 		for _, act := range conv.Activities {
 			if act.TurnID == turn.ID && act.ActivityKind == "ao_action" && detailString(act.Detail, "action") == "session.spawned" {
-				if target := detailString(act.Detail, "targetSessionId"); target != "" && !slices.Contains(workers, target) && !slices.Contains(out.spawned, target) {
-					out.spawned = append(out.spawned, target)
+				if target := detailString(act.Detail, "targetSessionId"); target != "" && !slices.Contains(spawnedBy[turn.ID], target) {
+					spawnedBy[turn.ID] = append(spawnedBy[turn.ID], target)
 				}
 			}
 		}
@@ -1049,6 +1057,16 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			}
 		case "failed", "interrupted", "cancelled":
 			out.failed = turn.ID
+		}
+	}
+	for _, id := range order {
+		for _, target := range spawnedBy[id] {
+			if !slices.Contains(out.spawned, target) {
+				out.spawned = append(out.spawned, target)
+			}
+			if !superseded[id] && !slices.Contains(out.spawnedCurrent, target) {
+				out.spawnedCurrent = append(out.spawnedCurrent, target)
+			}
 		}
 	}
 	return out
@@ -1316,23 +1334,35 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 	// An orchestrator task is only as finished as the workers its turn started.
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
 		workers, current := eval.spawned, eval.spawnedNow
+		var follow taskFollowUp
 		if id.untilDone && conv != nil && eval.status == taskStatusDone {
 			// Workers the orchestrator started while answering its workers'
-			// reports are part of the task too (and may report in turn).
+			// reports are part of the task too, and may report in turn. Each
+			// pass adds at least one new worker from a finite set, so this
+			// ends with every worker found.
 			workers, current = slices.Clone(workers), slices.Clone(current)
-			for range 5 {
-				extra := conv.workerFollowUps(eval.turnID, workers).spawned
-				if len(extra) == 0 {
+			for {
+				follow = conv.workerFollowUps(eval.turnID, workers)
+				added := false
+				for _, w := range follow.spawned {
+					if !slices.Contains(workers, w) {
+						workers = append(workers, w)
+						res.SessionIDs = append(res.SessionIDs, w)
+						added = true
+					}
+				}
+				for _, w := range follow.spawnedCurrent {
+					if !slices.Contains(current, w) {
+						current = append(current, w)
+					}
+				}
+				if !added {
 					break
 				}
-				workers, current = append(workers, extra...), append(current, extra...)
-				res.SessionIDs = append(res.SessionIDs, extra...)
 			}
 		}
 		res = c.foldTaskWorkers(ctx, res, workers, current)
-		if conv != nil && res.Status == taskStatusDone {
-			res.followUp = conv.workerFollowUps(eval.turnID, workers)
-		}
+		res.followUp = follow
 	}
 	res.phase = eval.phase
 	res.activity = sess.Activity.State
