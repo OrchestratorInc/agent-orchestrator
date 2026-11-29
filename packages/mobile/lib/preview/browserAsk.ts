@@ -147,8 +147,10 @@ async function loadSaver(): Promise<DownloadSaver> {
 			const folder = await Directory.pickDirectoryAsync();
 			const source = new File(uri);
 			const target = folder.createFile(name, source.type || "application/octet-stream");
-			// Copied natively: reading it into JS first could exhaust memory on a large file.
-			await source.copy(target);
+			// Copied natively: reading it into JS first could exhaust memory on a
+			// large file. Over the empty file just created there, which copy
+			// otherwise refuses.
+			await source.copy(target, { overwrite: true });
 		},
 	};
 }
