@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 import { useReducedMotion } from "../useReducedMotion";
 import {
 	createReplyPacer,
-	PACE_FIRST_PLAY_MAX,
+	firstShown,
 	receiveReplyText,
 	replyPending,
 	replyVisibleText,
@@ -26,7 +26,7 @@ export const ReplyPacingContext = createContext<ReplyPacing | null>(null);
 function initialShown(pacing: ReplyPacing | null, id: string, text: string, streaming: boolean): number {
 	const kept = pacing?.progress.get(id);
 	if (kept !== undefined && kept <= text.length) return kept;
-	return streaming && pacing?.live.current && text.length <= PACE_FIRST_PLAY_MAX ? 0 : text.length;
+	return streaming && pacing?.live.current ? firstShown(text) : text.length;
 }
 
 /**

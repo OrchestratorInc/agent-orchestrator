@@ -82,9 +82,8 @@ export function newestSequence(items: readonly { sequence: number }[]): number {
  * The room a just-sent message's turn holds open below it, so that at the end
  * of the list the message sits at the top of what can be seen (under the
  * header and the banners) while the reply grows into the space beneath it.
- * `keyboard` is the room the keyboard took when the message appeared: the
- * keyboard usually stays up through a send, and the turn is laid out for the
- * part of the screen above it.
+ * `keyboard` is the room the keyboard takes once the send settles: none for a
+ * send that closes it, else what it took when the message appeared.
  */
 export function sentTurnRoom({ listHeight, keyboard, topClear, endPad, share = 1 }: { listHeight: number; keyboard: number; topClear: number; endPad: number; share?: number }): number {
 	return Math.max(0, Math.round((listHeight - keyboard - topClear - endPad) * share));
@@ -117,6 +116,11 @@ export type SendAnchor = {
 	 * an earlier send keeps that one's).
 	 */
 	clientMessageId?: string;
+	/**
+	 * The send closes the keyboard (the send button does). Its room is laid out
+	 * for the keyboard closed, and its move waits for the keyboard to finish.
+	 */
+	closesKeyboard?: boolean;
 };
 
 /** Whether `item` is what a send after `after` put in the conversation: the person's message, or their steer. */

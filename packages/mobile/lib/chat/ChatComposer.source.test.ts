@@ -98,6 +98,18 @@ describe("chat composer pill", () => {
 		expect(composer).toContain("if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);\n\t\t\t\tsendFailed(draftKey, text);");
 	});
 
+	// The banner's Retry resends it under the same key; the field offering it too
+	// meant a send after Discard could arrive twice. Discard gives the text back.
+	it("leaves a send the daemon may have to its banner", () => {
+		expect(composer).toContain("if (clearedAtSend && deliveryUncertain(cause)) {");
+		expect(composer).toContain("if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);");
+		expect(composer).toContain("latestText.current = discardedSend.text;\n\t\tsetText(discardedSend.text);");
+	});
+
+	it("tells the screen whether a send closes the keyboard", () => {
+		expect(composer).toContain("else Keyboard.dismiss();\n\t\tonSendStart?.(from !== \"keyboard\");");
+	});
+
 	it("uses the latest native text when a pasted draft grows before React renders", () => {
 		expect(composer).toContain("onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}");
 		expect(composer).toContain('latestText.current = "";\n\t\t\tsetText("");');
@@ -213,8 +225,8 @@ describe("composer chips", () => {
 	// The session's PR, what it changed, its device, the context meter and the account's
 	// quota sit over the composer, open or not.
 	it("shows the session's state as chips that say where they lead", () => {
-		expect(composer).toContain("const chips = activeReviewPR || changes || device || contextMeter || quotaChip ?");
-		expect(composer).toContain('accessibilityHint="Opens the pull request review" onPress={onOpenReview}');
+		expect(composer).toContain("const chips = prChip || changes || device || contextMeter || quotaChip ?");
+		expect(composer).toContain(`accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}`);
 		expect(composer).toContain('accessibilityHint="Opens the changed files" onPress={changes.onOpen}');
 		expect(composer).toContain('accessibilityHint="Opens the device screen" onPress={device.onOpen}');
 		expect(composer).toContain('accessibilityHint="Opens context and usage" onPress={onOpenUsage}');
@@ -229,7 +241,7 @@ describe("composer chips", () => {
 			return index;
 		};
 		const quota = at("{quotaChip ? <ComposerChip");
-		expect(quota).toBeLessThan(at("{activeReviewPR ? <ComposerChip"));
+		expect(quota).toBeLessThan(at("{prChip ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{changes ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));
 	});

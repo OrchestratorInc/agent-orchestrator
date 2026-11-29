@@ -45,6 +45,7 @@ import { McpServerNotice } from "./McpServerNotice";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
 import { useChatKeyboard } from "./useChatKeyboard";
 import { ConversationTitle } from "./ConversationTitle";
+import { conversationProjectLabel } from "./conversationHeaderModel";
 import { chatSheetRoute, type ChatSheetEntry } from "./chatSheetRegistry";
 import { conversationMenuGroups, type CloudConversationMenuAction, type ConversationMenuAction, type ConversationMenuGroup } from "./conversationMenuModel";
 import { shouldAutoResume } from "./autoResume";
@@ -64,17 +65,21 @@ import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
 import { useSessionPreview } from "../session/useSessionPreview";
 import { useSessionDevice } from "../useSessionDevice";
+import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import { toolbarIcon } from "../toolbarIcon";
 import { useChatViewLease } from "./useChatViewLease";
 import { ScreenActiveContext } from "../screenActivity";
 import { useOpenPage } from "../pageNavigation";
 import { usePRSummaries } from "../usePRSummaries";
-import { reviewRouteForPR, reviewRouteForSession, sessionPRReadyForReview } from "../reviewView";
+import { reviewRouteForPR } from "../reviewView";
+import { pullRequestMenuAction } from "../sessionPullRequests";
+import { useSessionPullRequests } from "../useSessionPullRequests";
 import { space } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { backOr } from "../backNavigation";
 import { userFacingError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
 import { agentAccountLabel, agentAccountOptions, moveSessionAgentAccount, useAgentAccounts } from "../agentAccounts";
+import { useValueFeed } from "../useValueFeed";
 import { useStillHere } from "../useStillHere";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
@@ -85,6 +90,7 @@ import { usageLimitedTurn } from "./usageLimit";
 import { useChangeSummary } from "../files/useChangeSummary";
 import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
+import { rememberChatSkills } from "./rememberedSkills";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
 
@@ -261,6 +267,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// early copy is drawn for it.
 	const pendingSendsRef = useRef(conversation.pendingSends);
 	pendingSendsRef.current = conversation.pendingSends;
+	// Whether the send under way closes the keyboard, as the composer reports it
+	// just before calling `send` or `steer` (ChatComposer's `onSendStart`).
+	const sendClosesKeyboard = useRef(false);
+	const noteSendStart = useCallback((closes: boolean) => { sendClosesKeyboard.current = closes; }, []);
 	const anchorSend = (kind: "send" | "steer", text?: string): SendAnchor | undefined => {
 		const current = latestSnapshot.current;
 		if (!current) return undefined;
@@ -268,7 +278,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		const waiting = pendingSendsRef.current.find((item) => item.state === "failed");
 		const resends = waiting && (waiting.kind ?? "send") === kind && waiting.draftText === text && !waiting.hasAttachments;
 		const shown = waiting && !resends ? undefined : text;
-		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: resends && waiting ? waiting.id : clientMessageId() };
+		const closesKeyboard = sendClosesKeyboard.current;
+		sendClosesKeyboard.current = false;
+		const anchor = { conversationId: current.conversationId, after: newestSequence(current.items), at: Date.now(), kind, text: shown, turnId, clientMessageId: resends && waiting ? waiting.id : clientMessageId(), closesKeyboard };
 		setSendAnchor(anchor);
 		return anchor;
 	};
@@ -333,6 +345,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// stopping. Until then (`draining` lasts as long as the agent's turn) the
 	// conversation stays readable behind a banner, dismissed requests included.
 	const switchCardShown = mobileInterfaceTransitionStoppingSource(interfaceSwitch.transition) || handoff.pending;
+	// Opening the session is timed until its messages are drawn and not covered by the switch card.
+	useSessionContentShown(Boolean(conversation.snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable && !switchCardShown);
 	// The usage sheet follows the conversation while it is up: the numbers move
 	// with every turn.
 	const latestSnapshot = useRef<ConversationSnapshot | undefined>(conversation.snapshot);
@@ -437,13 +451,21 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// had that precedence inverted, so renaming from the board changed the row but
 	// left this header on the agent's auto-generated conversation title.
 	const title = sessionName || conversation.snapshot?.title || session.id;
-	const projectName = "projectName" in session
-		? session.projectName
-		: session.projectId ? projects.find((project) => project.id === session.projectId)?.name : "Standalone";
+	const projectName = conversationProjectLabel(session, projects);
 	const headerHarness = conversation.snapshot?.harness || session.harness || "Agent";
+	// What this chat's agent offers on "/", kept for the New task page's list
+	// (see rememberedSkills), so a task started next lists the same skills.
+	const skillsHarness = conversation.snapshot?.harness || session.harness || undefined;
+	useEffect(() => {
+		rememberChatSkills(currentHostId ?? undefined, skillsHarness, session.projectId || undefined, conversation.skills);
+	}, [conversation.skills, currentHostId, session.projectId, skillsHarness]);
 	const headerState = conversation.snapshot?.controller.state;
-	// The PR ready for review, as a chip over the composer that opens it.
-	const reviewPromptPR = "projectName" in session ? undefined : sessionPRReadyForReview(session);
+	// Every PR the worker raised, as a chip over the composer: one opens its
+	// review, several open a list of them. An orchestrator has none.
+	const workerSession = "projectName" in session ? undefined : session;
+	const hasPullRequests = Boolean(workerSession && (workerSession.prs?.length || workerSession.pr));
+	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
+	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
 	// Session fork: offered when the daemon supports it.
 	const [forkOptions, setForkOptions] = useState<ForkOptions | null>(null);
 	const forkTurnCount = conversation.snapshot?.turns.length ?? 0;
@@ -469,9 +491,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [config, router, session.id, session.projectId]);
 	// Fetched only over the live connection; read through the last verified one
 	// too, so the card stays put while an app switch has the connection down.
-	const reviewSummaries = usePRSummaries(config && reviewPromptPR ? [{ config, sessionId: session.id }] : []);
+	const reviewSummaries = usePRSummaries(config && hasPullRequests ? [{ config, sessionId: session.id }] : []);
 	const summaryConfig = useLastVerifiedConfig(config, machine);
-	const reviewPromptSummary = summaryConfig && reviewPromptPR ? reviewSummaries.summaryFor(summaryConfig, session.id, reviewPromptPR.number) : undefined;
+	const pullRequests = useSessionPullRequests(workerSession, (number) => summaryConfig ? reviewSummaries.summaryFor(summaryConfig, session.id, number) : undefined);
 
 	// The blocking request. It takes the composer's place until it is answered.
 	// Computed here rather than at render because the back-swipe below is a hook
@@ -503,7 +525,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				const heading = (
 					<ConversationTitle
 						title={title}
-						subtitle={[projectName, headerHarness].filter(Boolean).join(" · ")}
+						subtitle={projectName}
 						harness={headerHarness}
 						state={headerState}
 					/>
@@ -734,6 +756,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const currentAccount = agentAccounts.accounts.find((account) => account.id === agentAccounts.current);
 	const menuAccountName = currentAccount ? agentAccountLabel(currentAccount, agentAccounts.accounts) : undefined;
 	const menuAccountCanMove = agentAccounts.accounts.some((account) => account.signedIn && account.id !== agentAccounts.current);
+	// The account sheet follows the accounts while it is up (see `AccountPickerEntry`).
+	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
+	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
 	const { retryTurn, setTurnAutoResume } = conversation;
 	const turnRecovery = useMemo((): TurnRecovery => ({
@@ -785,13 +810,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		shell: () => void openShell(),
 		artifacts: () => router.push({ pathname: "/artifacts/[sessionId]", params: { sessionId: session.id, title: sessionName, hostId: currentHostId } }),
 		pull_requests: () => {
-			const route = !("projectName" in session) && (session.prs?.length ?? (session.pr ? 1 : 0)) <= 1
-				? reviewRouteForSession(session, currentHostId)
-				: undefined;
-			if (route) openPage(route);
-			// Several PRs open Pull Requests over this page, so closing it
-			// returns here.
-			else openPage("/prs");
+			const action = pullRequestMenuAction(pullRequests?.rows.length ?? 0);
+			if (action === "review" && pullRequests) openPage(reviewRouteForPR(session.id, pullRequests.lead, currentHostId));
+			// Several open the same list the PR chip does, over this chat.
+			else if (action === "list") setPullRequestListRequest((request) => request + 1);
 		},
 		pin: () => {
 			if ("projectName" in session) return;
@@ -811,6 +833,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				subtitle: "The agent resumes this conversation on the account you choose.",
 				options: agentAccountOptions(accounts),
 				selected: current ?? "",
+				subscribe: subscribeAccountPicker,
 				onSelect: (accountId) => {
 					if (!turnActive) return move(accountId, false);
 					const target = accounts.find((account) => account.id === accountId);
@@ -1127,9 +1150,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					key={composerKey}
 					quoteRequest={quoteRequest?.composerKey === composerKey ? quoteRequest : undefined}
 					onQuoteHandled={quoteHandled}
-					reviewPR={reviewPromptPR}
-					reviewPRSummary={reviewPromptSummary}
-					onOpenReview={reviewPromptPR ? () => openPage(reviewRouteForPR(session.id, reviewPromptPR, currentHostId)) : undefined}
+					pullRequests={pullRequests}
+					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}
+					pullRequestListRequest={pullRequestListRequest}
 					onExpandedChange={composerOpen.set}
 					sessionId={session.id}
 					config={config}
@@ -1159,6 +1182,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onSend={send}
 					onAcknowledgeSend={conversation.acknowledgeSend}
 					completedRetry={conversation.completedRetry}
+					discardedSend={conversation.discardedSend}
+					onSendStart={noteSendStart}
 					onSteer={steer}
 					onPromoteQueuedTurn={conversation.promoteQueuedTurn}
 					onCancelQueuedTurn={conversation.cancelQueuedTurn}

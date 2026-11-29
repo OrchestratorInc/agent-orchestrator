@@ -25,6 +25,7 @@ import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useSettings } from "../hooks/useSettings";
 import { aoBridge } from "../lib/bridge";
+import { useCloseWhenFrameFocused } from "./ui/menu-focus";
 import { publishResultEvent } from "../lib/artifact-telemetry";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
@@ -395,32 +396,6 @@ export const MAX_INVITES_PER_REQUEST = 50;
 type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.people.removeFailed" | "artifacts.share.people.teamsFailed" | "artifacts.share.access.changeFailed";
 
 /**
- * Closes an open popover when focus moves into a framed page. A click inside
- * an artifact preview lands in its iframe and never reaches this document, so
- * the popover's own click-outside cannot see it; the window's blur, with the
- * frame left as the active element, can. Read a tick later, once focus settles.
- */
-function useCloseWhenFrameFocused(open: boolean, close: () => void): void {
-	const closeRef = useRef(close);
-	closeRef.current = close;
-	useEffect(() => {
-		if (!open) return;
-		let timer: number | undefined;
-		const check = () => {
-			timer = window.setTimeout(() => {
-				const active = document.activeElement;
-				if (active instanceof HTMLIFrameElement || active?.tagName === "WEBVIEW") closeRef.current();
-			}, 0);
-		};
-		window.addEventListener("blur", check);
-		return () => {
-			window.removeEventListener("blur", check);
-			window.clearTimeout(timer);
-		};
-	}, [open]);
-}
-
-/**
  * The publish panel a menu's Publish or Unpublish item opens, anchored to the
  * menu's trigger. Unpublish opens on its confirmation and never publishes.
  */
@@ -528,7 +503,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
  * click puts the newer version on the same link and opens the popover on it.
  * For a video the button is disabled and says why.
  */
-export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false }: {
+export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false, onOutdatedChange }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
 	className?: string;
@@ -537,6 +512,8 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	revision?: string;
 	/** Whether the artifact list has the file published: the label until the button's own check answers. */
 	published?: boolean;
+	/** Told whether the link serves an older version of the file (the amber dot), as each check answers. */
+	onOutdatedChange?: (outdated: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -550,6 +527,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const video = isUnplayableShareVideo(file.path);
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
+	useEffect(() => onOutdatedChange?.(outdated), [onOutdatedChange, outdated]);
 	// What the panel does on opening is fixed when it opens, so a check that
 	// lands while it is open never starts a second publish.
 	const [republishOnOpen, setRepublishOnOpen] = useState(false);
@@ -1087,7 +1065,11 @@ function SharePanel({
 		if (files?.unsupported) return status(t("artifacts.share.pageFiles.unsupported"), "status");
 		if (!files?.skipped) return null;
 		const left = t("artifacts.share.pageFiles.skipped", { count: files.skipped });
-		return status(files.videos > 0 ? `${left} ${t("artifacts.share.pageFiles.videos")}` : left, "status");
+		const why = [
+			files.videos > 0 ? t("artifacts.share.pageFiles.videos") : "",
+			files.hostOutdated ? t("artifacts.share.pageFiles.hostOutdated") : "",
+		].filter(Boolean);
+		return status([left, ...why].join(" "), "status");
 	};
 	const note = (text: string) => (
 		<p role="status" className="rounded-md bg-status-in-review/10 px-2.5 py-2 text-caption leading-4 text-status-in-review" data-share-note="">{text}</p>

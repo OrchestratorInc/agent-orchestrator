@@ -45,6 +45,11 @@ describe("chat turn summary styling", () => {
 		expect(turnSummarySource).toContain("<LatticeLoader color={t.textTertiary} />");
 		expect(turnSummarySource).not.toContain('<Feather name="loader"');
 		expect(turnSummarySource).not.toContain("<ActivityIndicator");
+		// Chat's lattice laps on the UI thread, so it keeps moving while the JS
+		// thread streams the reply; the board's stepped comet is its own loader.
+		const loader = readFileSync(new URL("./LatticeLoader.tsx", import.meta.url), "utf8");
+		expect(loader).toContain("withRepeat(withTiming(1, { duration: LATTICE_LAP_MS");
+		expect(loader).not.toContain("setInterval");
 	});
 
 	it("shows only the ticking timer while running, like the desktop, and still says Working to screen readers", () => {
@@ -142,8 +147,18 @@ describe("a sent message", () => {
 		expect(source).toContain("useLayoutEffect(() => {\n\t\tif (sentAt === undefined || roomKeyboard?.at === sentAt) return;");
 	});
 
+	// A button send came before the keyboard reported moving, and the open
+	// keyboard taken out of the room rested the message halfway down.
 	it("lays the room out for the keyboard left after the send", () => {
-		expect(source).toContain("keyboard: keyboardMoving.value && !keyboardOpening.value ? 0 : keyboardInset.current");
+		expect(source).toContain("const closing = sentClosesKeyboard || (keyboardMoving.value && !keyboardOpening.value);");
+		expect(source).toContain("keyboard: closing ? 0 : keyboardInset.current");
+	});
+
+	// Started before the keyboard reported closing, the move stopped short of an end the keyboard then moved.
+	it("moves a send that closes the keyboard once it has closed", () => {
+		expect(source).toContain("sendScroll.current.closesKeyboard = closesKeyboardRef.current;\n\t\tsendScroll.current.keyboardWaited = false;");
+		expect(source).toContain("if (send.closesKeyboard && !send.keyboardWaited && keyboardOffset !== undefined && keyboardInset.current > 0) {\n\t\t\t\tsend.keyboardWaited = true;\n\t\t\t\tfollowAfterKeyboard.current = true;");
+		expect(source).toContain("setTimeout(() => { if (send.pending === at) latestFollow.current(); }, KEYBOARD_CLOSE_CAP_MS);");
 	});
 
 	// Its own key tells it from a message another device or agent sends meanwhile.
@@ -293,6 +308,9 @@ describe("jump to latest", () => {
 	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
 		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
+		// Only momentum after the person's drag is theirs: Android's for the list's
+		// own send scroll stopped the follow and offered the jump unasked.
+		expect(source).toContain("onMomentumScrollBegin={() => { if (releasedAt.current) dragging.current = true; }}");
 		expect(source).toContain("followsTail.current = released ? resting : followsAfterRest(releasedAt.current, offset, resting);");
 		expect(source).toContain("if (followsTail.current) requestAnimationFrame(followTail);\n\t};");
 		expect(source).not.toContain("grewWhileDragging");
@@ -422,7 +440,7 @@ describe("letter case", () => {
 	// Neither HIG nor Material sets labels in tracked capitals; they read as shouting.
 	it("labels in sentence case", () => {
 		for (const label of ["STEERED", "AGENT TYPED", "SUBAGENT", "HISTORY COMPACTED", "STILL CHANGING", "GROWING", "PROGRESS", "FULL"]) expect(source).not.toContain(label);
-		for (const label of [">Steered<", ">Agent typed<", "Subagent · {count}", "History compacted{", ">Growing<", ">Progress<"]) expect(source).toContain(label);
+		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", ">Progress<"]) expect(source).toContain(label);
 		expect(source).not.toContain("{label.toUpperCase()}");
 		expect(source).not.toContain('textTransform: "uppercase"');
 		expect(source).not.toContain("letterSpacing");

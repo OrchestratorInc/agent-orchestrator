@@ -45,7 +45,7 @@ import { userMessageSurfaceStyle } from "./chatChrome";
 import { MenuRowWidthScope, useMenuRowWidth } from "../useMenuRowWidth";
 import { requestPresentation } from "./chatPresentation";
 import { workingElapsedLabel } from "./conversationChrome";
-import { errorActivityDuplicatesTurn, providerErrorCopy } from "./providerError";
+import { errorActivityDuplicatesTurn, providerErrorCopy, turnErrorCopy } from "./providerError";
 import { ElicitationAction, ElicitationActionRow } from "./elicitation-native-controls";
 import { primaryDecisionId } from "./approvalDecisions";
 import { ElicitationInputField } from "./ElicitationInputField";
@@ -94,6 +94,8 @@ const SEND_INTENT_MS = 5000;
 const SEND_SCROLL_MS = 600;
 // Longest a send's move waits for its room to be laid out.
 const ROOM_PLACE_CAP_MS = 300;
+// Longest a send that closes the keyboard waits for it to finish before its move.
+const KEYBOARD_CLOSE_CAP_MS = 600;
 import { useMessageEdit } from "./useMessageEdit";
 import { MessageContextMenu } from "./MessageContextMenu";
 import type {
@@ -110,6 +112,7 @@ import type {
 import {
 	activityHierarchy,
 	activityNodesRunning,
+	compactionLine,
 	activityStartsExpanded,
 	canRollbackTurn,
 	conversationTimelineRenderPlan,
@@ -138,7 +141,8 @@ import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
 import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates } from "./automationMessages";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, stripSenderPrefix } from "./automationMessages";
+import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { SessionStartupView } from "../session/sessionStartup";
 
@@ -151,7 +155,7 @@ type TimelineRow =
 
 /**
  * The groups, with each one that has not changed since the last render kept as
- * the same object: same key, same turn and plan, and the same item objects
+ * the same object: same key, same turn (and the daemon's turn it presents) and plan, and the same item objects
  * (which the conversation keeps by identity while unchanged; see
  * reuseUnchangedRows). A memoized turn then skips its render.
  */
@@ -160,7 +164,7 @@ function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
 	const next = new Map<string, ConversationGroup>();
 	const stable = groups.map((group) => {
 		const old = previous.current.get(group.key);
-		const kept = old && old.turn === group.turn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor &&
+		const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor &&
 			old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
 			? old
 			: group;
@@ -401,17 +405,25 @@ function Timeline({
 	}, [anchor, groups]);
 	const anchorFound = sent ? anchor : undefined;
 	// The keyboard the message is laid out above, taken once per send in an
-	// effect (a shared value is not read while rendering): none while it is
-	// closing, as it does when the send button is tapped.
+	// effect (a shared value is not read while rendering): none for a send that
+	// closes it (the send button) or while it is closing. Read from the keyboard
+	// alone, a button send often came before the keyboard reported moving, so
+	// the open keyboard was taken out of the room and the message rested
+	// halfway down rather than near the top.
 	// Sends are told apart by `at`: the screen updates an anchor when its send returns.
 	const sentAt = anchorFound?.at;
+	const sentClosesKeyboard = Boolean(anchorFound?.closesKeyboard);
+	// For the send's move (`broughtUp`), which runs once per send.
+	const closesKeyboardRef = useRef(sentClosesKeyboard);
+	closesKeyboardRef.current = sentClosesKeyboard;
 	// Before paint: a frame with the last turn's room gone and this one's not yet
 	// laid out shrank the content, and iOS pulled the list up to its new end.
 	const [roomKeyboard, setRoomKeyboard] = useState<{ at: number; keyboard: number } | undefined>(undefined);
 	useLayoutEffect(() => {
 		if (sentAt === undefined || roomKeyboard?.at === sentAt) return;
-		setRoomKeyboard({ at: sentAt, keyboard: keyboardMoving.value && !keyboardOpening.value ? 0 : keyboardInset.current });
-	}, [sentAt, keyboardMoving, keyboardOpening, roomKeyboard]);
+		const closing = sentClosesKeyboard || (keyboardMoving.value && !keyboardOpening.value);
+		setRoomKeyboard({ at: sentAt, keyboard: closing ? 0 : keyboardInset.current });
+	}, [sentAt, sentClosesKeyboard, keyboardMoving, keyboardOpening, roomKeyboard]);
 	// Only while the turn is the newest row: room above a later row would be a gap.
 	// The message's row is measured from its first frame (so it is not redrawn
 	// once the room comes); the room follows once the keyboard is known.
@@ -482,7 +494,9 @@ function Timeline({
 	// while it runs wait for it to end (`settle`, or the cap on Android).
 	// `awaiting` and `pending` hold the send's `at`: waiting for its room, then
 	// for the keyboard; `scroll` numbers each move so a late cap ends only its own.
-	const sendScroll = useRef<{ awaiting?: number; pending?: number; until: number; owed: boolean; scroll: number }>({ until: 0, owed: false, scroll: 0 });
+	// `closesKeyboard` is the send's (see `SendAnchor`); `keyboardWaited` is set
+	// once its move has waited for the keyboard to close.
+	const sendScroll = useRef<{ awaiting?: number; pending?: number; until: number; owed: boolean; scroll: number; closesKeyboard?: boolean; keyboardWaited?: boolean }>({ until: 0, owed: false, scroll: 0 });
 	const latestFollowTail = useRef<() => void>(() => {});
 	const endSendScroll = () => {
 		const send = sendScroll.current;
@@ -499,9 +513,22 @@ function Timeline({
 		// The message is in but its room is not laid out yet; the move waits for it (`roomPlaced`).
 		if (send.awaiting !== undefined) return;
 		if (send.pending !== undefined) {
+			// A send that closes the keyboard moves once it has closed. Started
+			// before the keyboard reported moving, the native scroll aimed at an end
+			// that the closing keyboard then moved, and stopped short of it.
+			if (send.closesKeyboard && !send.keyboardWaited && keyboardOffset !== undefined && keyboardInset.current > 0) {
+				send.keyboardWaited = true;
+				followAfterKeyboard.current = true;
+				const at = send.pending;
+				// No keyboard event comes when nothing was open to close.
+				setTimeout(() => { if (send.pending === at) latestFollow.current(); }, KEYBOARD_CLOSE_CAP_MS);
+				return;
+			}
 			send.pending = undefined;
 			if (glides()) {
 				const scroll = ++send.scroll;
+				// A drag let go before the send no longer decides how this scroll ends (see `onMomentumScrollBegin`).
+				releasedAt.current = undefined;
 				send.until = Date.now() + SEND_SCROLL_MS;
 				send.owed = false;
 				scrollToLatest(true, true);
@@ -553,6 +580,8 @@ function Timeline({
 		followsTail.current = true;
 		setShowJump(false);
 		sendScroll.current.awaiting = sentAt;
+		sendScroll.current.closesKeyboard = closesKeyboardRef.current;
+		sendScroll.current.keyboardWaited = false;
 		// A message whose row cannot report (drawn inside a folded run) moves without waiting long.
 		const cap = setTimeout(() => latestRoomPlaced.current(), ROOM_PLACE_CAP_MS);
 		return () => {
@@ -787,7 +816,11 @@ function Timeline({
 							maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
 							onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
-							onMomentumScrollBegin={() => { dragging.current = true; }}
+							// Momentum after the person's own drag is still theirs. Android also
+							// reports momentum for the list's own animated scrolls (a send's
+							// `scrollToEnd`); counted as the person's, one that ended short of the
+							// end stopped the follow and offered the jump though nobody touched it.
+							onMomentumScrollBegin={() => { if (releasedAt.current) dragging.current = true; }}
 							onMomentumScrollEnd={settle}
 							onScroll={(event) => {
 								// Only the person's own scrolling stops the follow (see `followsTail`);
@@ -837,13 +870,13 @@ function Timeline({
 								group={group}
 								sessionId={snapshot.sessionId}
 								conversationId={snapshot.conversationId}
-								canRollBack={Boolean(group.turn && onRollback && canRollbackTurn(snapshot, group.turn))}
+								canRollBack={Boolean(group.turn && group.endsTurn !== false && onRollback && canRollbackTurn(snapshot, group.turn))}
 								approvalPending={approvalPending}
 								inputPending={inputPending}
 								onDecide={rowHandlers.onDecide}
 								onResolveInput={rowHandlers.onResolveInput}
 								onRollback={onRollback ? rowHandlers.onRollback : undefined}
-								onFork={onFork && (forkAnyTurn || group.turn?.id === latestForkTurnId) ? rowHandlers.onFork : undefined}
+								onFork={onFork && group.endsTurn !== false && (forkAnyTurn || group.turn?.id === latestForkTurnId) ? rowHandlers.onFork : undefined}
 								editableTurns={edits?.editable}
 								onEditMessage={onEditMessage ? rowHandlers.startEdit : undefined}
 								editDraft={editDraft}
@@ -853,7 +886,7 @@ function Timeline({
 								answeredBelow={answeredBelow}
 								workedOpen={openWorked.has(group.key)}
 								onToggleWorked={rowHandlers.toggleWorked}
-								startup={placement === "turn" && group.turnId === openingTurnId ? startup : undefined}
+								startup={placement === "turn" && group.turnId === openingTurnId && !group.continuesTurn ? startup : undefined}
 								room={group.key === roomKey ? room : undefined}
 								roomItem={group.key === roomKey ? roomItem : undefined}
 								roomSend={group.key === roomKey ? sentAt : undefined}
@@ -947,10 +980,13 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	// A provider failure arrives twice: as an error activity, and again as the
 	// turn's errorMessage below it. The turn keeps it — that line carries the
 	// outcome and the rollback — so the activity restating it is dropped.
-	const turnError = group.turn?.state === "failed" ? group.turn.errorMessage : undefined;
+	// Rows follow the daemon's turn: a part a later steer cut off reads as
+	// settled, but a command in it may still run.
+	const lifecycle = group.sourceTurn ?? group.turn;
+	const turnError = lifecycle?.state === "failed" ? lifecycle.errorMessage : undefined;
 	const items = settledTurnItems(turnError
 		? group.items.filter((item) => !(item.kind === "activity" && errorActivityDuplicatesTurn(item, turnError)))
-		: group.items, group.turn);
+		: group.items, lifecycle);
 	// Only the prompt being edited gets an element, so every other row keeps its memo.
 	const editorFor = (item: ConversationItem) => editDraft && item.kind === "message" && item.role === "user" && item.origin === "human" && item.turnId === editDraft.turnId
 		? <InlineMessageEditor key={editDraft.turnId} draft={editDraft} blocked={!editableTurns?.has(editDraft.turnId)} onCancel={onCancelEdit} onEdit={onSubmitEdit} onFocus={onEditFocus} />
@@ -977,13 +1013,17 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn);
-	const summary = group.turn ? <TurnSummary turn={group.turn} plan={group.plan} /> : null;
+	// A stretch a later steer cut off is not where the turn ends: its actions,
+	// diff and plan draw once, under the last stretch.
+	const endsTurn = group.endsTurn !== false;
+	const replyText = turnError ? [...items].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant")?.text : undefined;
+	const summary = group.turn && endsTurn ? <TurnSummary turn={group.turn} plan={group.plan} replyText={replyText} /> : null;
 	if (!partition || !group.turn) {
 		const roomStyle = roomStyleFor(true);
 		return <View style={roomStyle}>{renderRows(items)}{summary}</View>;
 	}
 	const reply = partition.final.find((item): item is ConversationMessage => item.kind === "message");
-	const actions = <TurnActions turn={group.turn} reply={reply} onRollback={canRollBack ? onRollback : undefined} onFork={onFork} />;
+	const actions = endsTurn ? <TurnActions turn={group.turn} reply={reply} onRollback={canRollBack ? onRollback : undefined} onFork={onFork} /> : null;
 	// Running: the prompt, a live Working row, then the work as it streams in.
 	// Settled: the same row becomes "Worked for", folding the work away and
 	// leaving the notices and the final reply in view.
@@ -1055,8 +1095,9 @@ const TimelineItem = memo(function TimelineItem({
 	// the screen. So the bubble's widest is in points, 88% of the row it sits
 	// in, estimated from the window until the row has measured itself.
 	const { width: windowWidth } = useWindowDimensions();
-	const userRow = useMenuRowWidth();
-	const bubbleWidth = Math.floor((userRow.width ?? windowWidth - 2 * space.xl) * 0.88);
+	const rowEstimate = windowWidth - 2 * space.xl;
+	const userRow = useMenuRowWidth(rowEstimate);
+	const bubbleWidth = Math.floor((userRow.width ?? rowEstimate) * 0.88);
 	if (item.kind === "message") {
 		if (item.role === "user" && item.origin === "human") {
 			if (editor) return <View style={styles.userRow}>{editor}</View>;
@@ -1088,7 +1129,7 @@ const TimelineItem = memo(function TimelineItem({
 			);
 		}
 		if (item.role === "user") {
-			return <OriginMessageView message={item} fallback={<OriginMessage message={item} />} />;
+			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
 		return (
 			<View style={styles.assistantRow}>
@@ -1110,10 +1151,22 @@ const TimelineItem = memo(function TimelineItem({
 		return <ProviderSwitchMarker activity={item} />;
 	}
 	if (item.activityKind === "system" && item.detail?.event === "steer") {
-		const { body, attachments } = stagedAttachmentParts(item.detail.text || item.summary);
-		const steered = <View style={styles.userRow}><View style={[styles.userBubble, styles.steerBubble]}><Text style={styles.steerLabel}>Steered</Text>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}</View></View>;
-		// Another agent's message that arrived mid-turn names its sender, as one between turns does.
-		return item.detail.senderSessionId ? <OriginMessageView message={item} fallback={steered} /> : steered;
+		const detail = item.detail;
+		const text = detail.text || item.summary;
+		// Another agent's message that arrived mid-turn names its sender, as one
+		// between turns does, and is marked steered as the person's own steer is.
+		if (isAutomationSteer(detail)) {
+			const sender = detail.senderSessionId?.trim();
+			const card = <OriginMessage label={detail.senderDisplayName?.trim() || sender || "Automation"} text={sender ? stripSenderPrefix(text, sender).trim() : text} />;
+			return <View style={styles.steerRow}>{sender ? <OriginMessageView message={item} fallback={card} /> : card}<SteerNote detail={detail} /></View>;
+		}
+		const { body, attachments } = stagedAttachmentParts(text);
+		// This row never measures, so it sizes from the current estimate rather
+		// than a width inherited on mount, and follows the window when it turns.
+		return <View style={styles.userRow}>
+			<View style={[styles.userBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]}>{body ? <Text selectable style={styles.userText}>{body}</Text> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}</View>
+			<SteerNote detail={detail} />
+		</View>;
 	}
 	// A page the agent published with html_render / ao render.
 	const render = item.activityKind === "system" ? readRenderRef(item.detail) : undefined;
@@ -1303,15 +1356,15 @@ function deliveryCopy(state?: string): string | undefined {
 	}
 }
 
-function OriginMessage({ message }: { message: Extract<ConversationItem, { kind: "message" }> }) {
+function OriginMessage({ label, text }: { label: string; text: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
-	const long = message.text.length > 600;
+	const long = text.length > 600;
 	const [expanded, setExpanded] = useState(false);
 	return <View style={styles.originMessage}>
-		<View style={styles.originHeader}><Feather name="radio" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.originLabel}>{message.senderLabel || (message.origin === "automation" ? "Automation" : "Orchestrator")}</Text></View>
-		{long && expanded ? <ChatMarkdown text={message.text} /> : <Text selectable numberOfLines={long ? 5 : undefined} style={styles.originText}>{message.text}</Text>}
+		<View style={styles.originHeader}><Feather name="radio" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.originLabel}>{label}</Text></View>
+		{long && expanded ? <ChatMarkdown text={text} /> : <Text selectable numberOfLines={long ? 5 : undefined} style={styles.originText}>{text}</Text>}
 		{long ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} android_ripple={feedback.android_ripple} style={({ pressed }) => [styles.originMore, pressed && feedback.pressed]}><FoldChevron open={expanded} color={t.accent} /><Text style={styles.originMoreText}>{expanded ? "Hide report" : "Show full report"}</Text></Pressable> : null}
 	</View>;
 }
@@ -1610,7 +1663,7 @@ function TurnStatusRow({ turn, foldable, open, onToggle }: { turn: ConversationT
 	</Pressable>;
 }
 
-function TurnSummary({ turn, plan }: { turn: ConversationTurn; plan?: ConversationPlan }) {
+function TurnSummary({ turn, plan, replyText }: { turn: ConversationTurn; plan?: ConversationPlan; replyText?: string }) {
 	const styles = useThemedStyles(makeStyles);
 	// The deliverables a completed turn made show as tiles; every other changed
 	// file stays in the changed-files card, so nothing shows twice or goes
@@ -1628,9 +1681,37 @@ function TurnSummary({ turn, plan }: { turn: ConversationTurn; plan?: Conversati
 			{results.artifacts.length && source ? <TurnArtifacts artifacts={results.artifacts} source={source} /> : null}
 			{results.files.length ? <ChangedFiles turn={turn} changed={results.files} /> : null}
 			{usageLimited ? <UsageLimitNotice turn={usageLimited} /> : null}
-			{turn.errorMessage && !usageLimited ? <Text style={styles.turnError}>{turn.errorMessage}</Text> : null}
+			{turn.errorMessage && !usageLimited ? <TurnErrorBlock error={turn.errorMessage} replyText={replyText} /> : null}
 		</View>
 	);
+}
+
+/**
+ * A failed turn's error, as desktop draws it: the provider's failure is
+ * code-like, so it sits in a quiet mono block spanning the turn. When the
+ * provider's own sentence can be read out of a transport dump, that sentence
+ * leads and the dump folds under Details.
+ */
+function TurnErrorBlock({ error, replyText }: { error: string; replyText?: string }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("row");
+	const [open, setOpen] = useState(false);
+	const copy = useMemo(() => turnErrorCopy(error, replyText), [error, replyText]);
+	return <View style={styles.turnErrorWrap}>
+		{copy.headline ? <Text selectable style={styles.turnErrorHeadline}>{copy.headline}</Text> : null}
+		{copy.folded ? <Pressable
+			accessibilityRole="button"
+			accessibilityState={{ expanded: open }}
+			onPress={() => setOpen((value) => !value)}
+			android_ripple={feedback.android_ripple}
+			style={({ pressed }) => [styles.turnErrorToggle, pressed && feedback.pressed]}
+		>
+			<Text style={styles.turnErrorToggleLabel}>Details</Text>
+			<FoldChevron open={open} color={t.textTertiary} />
+		</Pressable> : null}
+		{!copy.folded || open ? <CodeOutput value={copy.raw} /> : null}
+	</View>;
 }
 
 function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: DiffFile[] }) {
@@ -1831,9 +1912,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 function CompactionMarker({ activity }: { activity: ConversationActivity }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const after = activity.detail?.tokensAfter;
-	const window = activity.detail?.contextWindow;
-	return <View style={styles.compaction}><Feather name="archive" size={iconSize.xs} color={t.textFaint} /><Text style={styles.compactionText}>History compacted{activity.detail?.tokensReclaimed ? ` · −${formatTokens(activity.detail.tokensReclaimed)}` : ""}{after && window ? ` · ${Math.round((after / window) * 100)}% full` : ""}</Text></View>;
+	return <View style={styles.compaction}><Feather name="archive" size={iconSize.xs} color={t.textFaint} /><Text style={styles.compactionText}>{compactionLine(activity)}</Text></View>;
 }
 
 function ErrorActivity({ activity }: { activity: ConversationActivity }) {
@@ -1907,7 +1986,6 @@ function activityMeta(activity: ConversationActivity): { icon: keyof typeof Feat
 }
 
 function elapsed(start?: string, end?: string): string | undefined { if (!start || !end) return undefined; const ms = Date.parse(end) - Date.parse(start); if (!Number.isFinite(ms) || ms < 0) return undefined; const seconds = Math.round(ms / 1000); return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`; }
-function formatTokens(value: number): string { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(value); }
 /** The Review pill's drawn height; its hit slop makes up the rest of a touch target. */
 const REVIEW_PILL_HEIGHT = 32;
 
@@ -1950,8 +2028,7 @@ const makeStyles = (t: Theme) => {
 		originText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 		originMore: { alignSelf: "flex-start", minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },
 		originMoreText: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		steerBubble: { backgroundColor: t.bgSubtle },
-		steerLabel: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600", marginBottom: space.hair },
+		steerRow: { paddingBottom: space.xs },
 		assistantRow: { paddingTop: space.sm, paddingBottom: space.xs },
 		sender: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600", marginBottom: space.xxs },
 		// The glyph lines up with the reply's left edge, and the row ends at its
@@ -2005,7 +2082,10 @@ const makeStyles = (t: Theme) => {
 		// Even-width digits, so the ticking timer doesn't shift as it counts.
 		turnTimer: { fontVariant: ["tabular-nums"] },
 		turnState: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
-		turnError: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, textAlign: "right" },
+		turnErrorWrap: { gap: space.xs },
+		turnErrorHeadline: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		turnErrorToggle: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: space.xxs, minHeight: touchTarget },
+		turnErrorToggleLabel: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
 		planCard: { ...card, backgroundColor: t.bgSurface, borderColor: t.borderDefault, overflow: "hidden" },
 		planHeader: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md },
 		changedHeader: { flexDirection: "row", alignItems: "center", paddingRight: space.sm },

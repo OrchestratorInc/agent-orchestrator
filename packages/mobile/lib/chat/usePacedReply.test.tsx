@@ -123,3 +123,14 @@ it("stops asking for frames once a final snapshot replaces text it was revealing
 	expect(shown).toBe("A different final answer.");
 	expect(fixture.frames.size).toBe(0);
 });
+
+it("plays the end of a long reply first seen in one block", async () => {
+	const long = `${"An agent wrote this part of its reply in one go after its tools. ".repeat(30)}End.`;
+	await act(async () => { renderer = create(tree(livePacing(), { text: long, streaming: true })); });
+	expect(shown.length).toBeGreaterThan(0);
+	expect(shown.length).toBeLessThan(long.length);
+	expect(long.startsWith(shown)).toBe(true);
+	await act(async () => renderer!.update(tree(livePacing(), { text: long, streaming: false })));
+	await play(800);
+	expect(shown).toBe(long);
+});
