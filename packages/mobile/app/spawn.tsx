@@ -551,9 +551,10 @@ function SpawnPage() {
 	const effortModel = aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, effort), [effort, effortModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
-	// names no default. Not a stand-in's fallback: no model is sent with it.
+	// names no default, and on Cloud any level shown. Not a stand-in's
+	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
-	const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn);
+	const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
