@@ -159,8 +159,13 @@ const STRIP_REQUEST_HEADERS = [
 	"x-ao-preview-app-authorization",
 	"x-ao-preview-app-origin",
 	"x-ao-expected-host-id",
+	"x-ao-event-stream-compression",
 	...HOP_BY_HOP_HEADERS,
 ];
+
+// The host's change stream, which it compresses only for a client that asks
+// (backend remote_compression.go).
+const EVENT_STREAM_PATH = /^\/api\/v1\/events(?:\?|$)/;
 
 // Nothing in this file may log a secret. Not the connection password, not the
 // proxy token, and not `req.url` (its first segment IS the token) — only the
@@ -285,6 +290,16 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		out.authorization = `Bearer ${entry.password}`;
 		if (entry.hostId) out["x-ao-expected-host-id"] = entry.hostId;
 		return out;
+	};
+
+	// Ask for the change stream compressed only where the host's bytes reach this
+	// proxy unchanged: a plain-HTTP (LAN) address, or inside the tunnel's
+	// WebSocket. An HTTPS intermediary such as Cloudflare's edge might hold back
+	// or re-encode a compressed stream. Each encoded chunk is relayed as it
+	// arrives, and Chromium's EventSource decodes every flushed frame at once.
+	const askForCompressedEvents = (headers: OutgoingHttpHeaders, path: string, kind: PreviewTarget["kind"] | undefined, direct: boolean): OutgoingHttpHeaders => {
+		if (direct && kind === undefined && EVENT_STREAM_PATH.test(path.slice(prefix.length))) headers["x-ao-event-stream-compression"] = "1";
+		return headers;
 	};
 
 	// A token authenticates the local native client, not arbitrary pages that
@@ -691,7 +706,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 				port: upstreamPort,
 				method: req.method,
 				path,
-				headers: forwardHeaders(req.headers, kind),
+				headers: askForCompressedEvents(forwardHeaders(req.headers, kind), path, kind, !secure),
 			},
 			(upstreamRes) => relayResponse(res, upstreamRes.statusCode ?? 502, upstreamRes.headers, upstreamRes, req.method, path, kind),
 		);
@@ -731,7 +746,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			pending = false;
 			releaseStream();
 		};
-		const headers = forwardHeaders(req.headers, kind);
+		const headers = askForCompressedEvents(forwardHeaders(req.headers, kind), path, kind, !secure || tunneled.has(session));
 		delete headers.host; // HTTP/2 names the host in :authority
 		const method = req.method ?? "GET";
 		try {
