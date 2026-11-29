@@ -97,8 +97,16 @@ func preserveChatOrchestratorSelection(ctx context.Context, q *gen.Queries, proj
 		config.Orchestrator.AgentConfig.Effort = ""
 		config.Orchestrator.AgentConfig.Mode = ""
 	}
+	model := conversation.Model.String
+	if model == "" {
+		// Native-opened conversations can have no saved model. Chat startup
+		// then uses the durable session model (applyConversationSettings), so
+		// Settings must retain the same fallback. An explicit Chat clear also
+		// clears active.Model in syncOrchestratorDefaults and stays default.
+		model = active.Model
+	}
 	config.Orchestrator.Harness = active.Harness
-	config.Orchestrator.AgentConfig.Model = conversation.Model.String
-	config.Orchestrator.AgentConfig.DefaultModel = conversation.Model.String == ""
+	config.Orchestrator.AgentConfig.Model = model
+	config.Orchestrator.AgentConfig.DefaultModel = model == ""
 	return nil
 }
