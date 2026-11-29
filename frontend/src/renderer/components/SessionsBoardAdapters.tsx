@@ -474,7 +474,7 @@ function DesktopSessionCard({
 						{card}
 					</div>
 				</ContextMenuTrigger>
-				<ContextMenuContent className="min-w-44">
+				<ContextMenuContent className="w-48">
 					<SessionContextMenuItems
 						onArchive={showTerminate ? () => {
 							clearTerminateSessionState(queryClient, session.id, session.hostId);
@@ -735,8 +735,10 @@ function hideTerminatedCardStatus(session: BoardSessionPresentation): BoardSessi
 
 function pullRequestLabels(t: TFunction): BoardPullRequestLabels {
 	return {
+		more: (count) => t("pr.checks.more", { count }),
 		progress: (progress) => pullRequestProgressLabel(progress, t),
 		short: t("pr.short"),
+		showLess: t("shell.showLess"),
 		states: {
 			closed: t("pr.state.closed"),
 			draft: t("pr.state.draft"),
