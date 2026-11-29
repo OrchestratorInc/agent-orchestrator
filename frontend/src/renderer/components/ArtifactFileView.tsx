@@ -50,6 +50,7 @@ export function ArtifactFileView({
 	noFeedback = false,
 	published = false,
 	commentsElsewhere = false,
+	commentButton = false,
 	cloud = false,
 	artifactRoot,
 	onAccessRefused,
@@ -77,6 +78,12 @@ export function ArtifactFileView({
 	published?: boolean;
 	/** Another view of the file takes its comments (its HTML page, over this hidden view): none here, or both lists would open and close each other. */
 	commentsElsewhere?: boolean;
+	/**
+	 * The header offers the Comments button for this file, so selecting text
+	 * comments only in comment mode. Without the button (an earlier version,
+	 * a page's source, a kind with no comments) a selection opens feedback.
+	 */
+	commentButton?: boolean;
 	/** Told whenever the file enters or leaves edit mode. */
 	onEditingChange?: (editing: boolean) => void;
 	/** Fetches rawUrl through the cloud control-plane bridge. */
@@ -177,7 +184,7 @@ export function ArtifactFileView({
 				</div>
 			</div>
 			<div className="shrink-0" ref={setFooterHost} />
-			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} selectOnlyWhilePicking={local} />}
+			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} selectOnlyWhilePicking={local && commentButton} />}
 			{local ? <LocalArtifactCommentMarks containerRef={scrollRef} queue={queue} /> : null}
 			{local ? <LocalArtifactCommentsBar containerRef={scrollRef} queue={queue} /> : null}
 		</div>

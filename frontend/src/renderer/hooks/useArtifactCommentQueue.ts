@@ -21,6 +21,8 @@ export type ArtifactCommentQueueStatus = "idle" | "sending" | "sent" | "error";
 /** What a comment box was opened on, in the words the agent gets. */
 export function artifactCommentPlace(target: FileAnnotationTarget): ArtifactCommentPlace {
 	if (target.quote != null) return { kind: "selection", quote: target.quote };
+	// A picked element with no text is told by what it is, not found again by its text.
+	if (target.element != null) return { kind: "described", where: target.element };
 	if (target.side !== "file" || target.line != null) {
 		const line = target.newLine ?? target.line;
 		if (line != null) return target.lineText != null ? { kind: "line", line, code: target.lineText } : { kind: "line", line };

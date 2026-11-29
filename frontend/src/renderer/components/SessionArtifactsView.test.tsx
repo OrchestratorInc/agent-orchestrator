@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, artifactCommentsSessionKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -252,6 +252,34 @@ describe("SessionArtifactsView for a cloud session", () => {
 			expect(useArtifactCommentsStore.getState().reviewOpenFor).toBe(key);
 		} finally {
 			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
+	it("keeps an archived session's html page comments off, with no bar or Add feedback", async () => {
+		const key = artifactCommentsKey("cloud-1", "report.html");
+		useArtifactCommentsStore.getState().add(key, "report.html", { place: { kind: "file" }, feedback: "Left over" });
+		try {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={{ ...cloudSession(), isTerminated: true }} />);
+			expect(await screen.findByTestId("cloud-frame")).toBeInTheDocument();
+			expect(screen.queryByTestId("artifact-comments-bar")).not.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "report.html" }));
+			expect(screen.queryByRole("menuitem", { name: "Add feedback" })).not.toBeInTheDocument();
+			// The chat carries none of the page's comments either.
+			expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]).toBeUndefined();
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
+	it("gives up the chat's focus while its html page is hidden", async () => {
+		try {
+			const view = renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={cloudSession()} />);
+			await screen.findByTestId("cloud-frame");
+			await waitFor(() => expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]?.path).toBe("report.html"));
+			view.rerender(<SessionArtifactsView active={false} request={{ key: 1, path: "report.html" }} session={cloudSession()} />);
+			await waitFor(() => expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]).toBeUndefined());
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, pickingFor: null, shown: null, reviewOpenFor: null });
 		}
 	});
 

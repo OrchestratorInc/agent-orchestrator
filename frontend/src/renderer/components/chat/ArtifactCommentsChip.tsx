@@ -1,11 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { MessageSquare, X } from "@/components/app-icons";
-import { sendArtifactComments } from "../../hooks/useArtifactCommentQueue";
+import { formatArtifactCommentsWithMessage } from "../../../shared/artifact-comment-batch";
+import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import {
 	artifactCommentsSessionKey,
 	useArtifactCommentsStore,
 	usePendingArtifactComments,
-	type ArtifactCommentSender,
 	type FocusedArtifact,
 	unsentArtifactComments,
 } from "../../stores/artifact-comments-store";
@@ -19,18 +19,45 @@ export function useFocusedArtifactComments(sessionId: string): { artifact: Focus
 	return artifact && count > 0 ? { artifact, count } : null;
 }
 
+/** The open artifact's comments travelling inside one chat message, and that message's text. */
+export type CarriedArtifactComments = { key: string; ids: readonly string[]; text: string };
+
 /**
- * Before the chat sends a message, the open artifact's unsent comments go to
- * the agent first, as their own message, so the agent has them when it reads
- * what was typed. `send` replaces the artifact's own send (a steer, while a
- * turn runs). A failed send leaves them and stops the message.
+ * The open artifact's unsent comments that fit with `typed` as one message,
+ * comments first, marked as on their way (out of view, still saved): the agent
+ * reads them with what was typed, in the same turn. Comments that do not fit
+ * wait for the next message. Null when there are none, or `typed` is a command.
  */
-export async function sendFocusedArtifactComments(sessionId: string, send?: ArtifactCommentSender): Promise<void> {
+export function takeFocusedArtifactComments(sessionId: string, typed: string, maxBytes = CLOUD_CHAT_MESSAGE_BYTES): CarriedArtifactComments | null {
+	// A slash command must stay first in its message.
+	if (typed.trimStart().startsWith("/")) return null;
 	const state = useArtifactCommentsStore.getState();
 	const artifact = state.focused[artifactCommentsSessionKey(sessionId)];
-	if (!artifact) return;
+	if (!artifact) return null;
 	const comments = unsentArtifactComments(state, artifact.key);
-	await sendArtifactComments(artifact.key, artifact.path, artifact.name, comments, send ?? artifact.send);
+	if (comments.length === 0) return null;
+	const formatted = formatArtifactCommentsWithMessage({ path: artifact.path, name: artifact.name, comments: comments.map(({ place, feedback }) => ({ place, feedback })) }, typed, maxBytes);
+	if (!formatted) return null;
+	const ids = comments.slice(0, formatted.count).map((comment) => comment.id);
+	state.markSending(artifact.key, ids);
+	return { key: artifact.key, ids, text: formatted.message };
+}
+
+/** The message carrying them was accepted: they are gone for good. */
+export function settleCarriedArtifactComments(carried: CarriedArtifactComments): void {
+	useArtifactCommentsStore.getState().settle(carried.key, carried.ids);
+}
+
+/** The message carrying them did not go: they are back on the list. */
+export function releaseCarriedArtifactComments(carried: CarriedArtifactComments): void {
+	useArtifactCommentsStore.getState().unmarkSending(carried.key, carried.ids);
+}
+
+/** A retry of the message that carried them: on their way again, if still saved. */
+export function remarkCarriedArtifactComments(carried: CarriedArtifactComments): void {
+	const state = useArtifactCommentsStore.getState();
+	const saved = new Set((state.pending[carried.key]?.comments ?? []).map((comment) => comment.id));
+	state.markSending(carried.key, carried.ids.filter((id) => saved.has(id)));
 }
 
 /**

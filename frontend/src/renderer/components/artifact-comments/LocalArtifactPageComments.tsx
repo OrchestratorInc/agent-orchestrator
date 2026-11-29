@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { createPortal } from "react-dom";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { useArtifactCommentsStore } from "../../stores/artifact-comments-store";
-import { FileAnnotationComposer, fileAnnotationKey, type FileAnnotationModel } from "../WorkspaceDiffView";
+import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { LocalCommentCard, useDismissShown } from "./LocalArtifactComments";
+import { describeElementBy } from "../ArtifactSelectionAsk";
 import { commentBridgeTheme } from "./useCommentBridge";
 
 type FrameBox = { x: number; y: number; w: number; h: number };
@@ -90,11 +91,11 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	// The latest pick's key, whose box follows its element as the page scrolls.
 	const lastPickRef = useRef<string | null>(null);
 	const [shownBox, setShownBox] = useState<FrameBox | null>(null);
-	const target = annotation.targets.findLast((open) => open.quote != null && open.path === path);
+	const target = annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
 	const targetKey = target ? fileAnnotationKey(target) : null;
 	const pickedBox = targetKey ? pickedBoxes[targetKey] ?? null : null;
 	// A box that closed lets its place go.
-	const openKeys = annotation.targets.filter((open) => open.quote != null && open.path === path).map(fileAnnotationKey).join("\n");
+	const openKeys = annotation.targets.filter((open) => isPickedTarget(open) && open.path === path).map(fileAnnotationKey).join("\n");
 	useEffect(() => {
 		const open = new Set(openKeys ? openKeys.split("\n") : []);
 		setPickedBoxes((boxes) => (Object.keys(boxes).every((boxKey) => open.has(boxKey)) ? boxes : Object.fromEntries(Object.entries(boxes).filter(([boxKey]) => open.has(boxKey)))));
@@ -141,11 +142,15 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 			const model = annotationRef.current;
 			if (method === "ao/commentPick") {
 				const text = typeof params.text === "string" ? params.text.trim() : "";
-				if (!text || !isBox(params.rect) || useArtifactCommentsStore.getState().pickingFor !== key) return;
-				const next = { path, side: "file" as const, surface: "focused" as const, quote: text };
+				if (!isBox(params.rect) || useArtifactCommentsStore.getState().pickingFor !== key) return;
+				// An element with no text (an image, a chart) is told by what it is, not found again by its text.
+				const element = text ? undefined : describeElementBy(typeof params.tag === "string" ? params.tag : "", typeof params.name === "string" ? params.name : "");
+				const next = text
+					? { path, side: "file" as const, surface: "focused" as const, quote: text }
+					: { path, side: "file" as const, surface: "focused" as const, element };
 				const nextKey = fileAnnotationKey(next);
 				// A new pick replaces another box left empty.
-				for (const open of model.targets) if (open.quote != null && open.path === path && fileAnnotationKey(open) !== nextKey && !model.draftFor(open).trim()) model.cancel(open);
+				for (const open of model.targets) if (isPickedTarget(open) && open.path === path && fileAnnotationKey(open) !== nextKey && !model.draftFor(open).trim()) model.cancel(open);
 				lastPickRef.current = nextKey;
 				const box = params.rect;
 				setPickedBoxes((boxes) => ({ ...boxes, [nextKey]: box }));
@@ -163,7 +168,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 			} else if (method === "ao/commentRect") {
 				if (params.id === stateRef.current.shownId) setShownBox(isBox(params.rect) ? params.rect : null);
 			} else if (method === "ao/commentEscape") {
-				const open = model.targets.find((item) => item.quote != null && fileAnnotationKey(item) === stateRef.current.targetKey);
+				const open = model.targets.find((item) => isPickedTarget(item) && fileAnnotationKey(item) === stateRef.current.targetKey);
 				if (open) model.cancel(open);
 				else if (stateRef.current.shownId) setShown(null);
 				else setPicking(null);

@@ -59,6 +59,16 @@ describe("LocalArtifactPageComments", () => {
 		expect(annotation.begin).toHaveBeenCalledWith({ path: "page.html", side: "file", surface: "focused", quote: "What happened" });
 	});
 
+	it("opens a comment on a picked element with no text by its name, not a quote the page cannot find again", () => {
+		const annotation = annotationModel();
+		render(<Harness annotation={annotation} queue={queueWith([])} />);
+		act(() => useArtifactCommentsStore.getState().setPicking(key));
+		fromPage("ao/commentPick", { text: "", name: "Revenue chart", tag: "img", rect: { x: 10, y: 20, w: 200, h: 120 } });
+		expect(annotation.begin).toHaveBeenCalledWith({ path: "page.html", side: "file", surface: "focused", element: 'the picked image "Revenue chart"' });
+		fromPage("ao/commentPick", { text: "", name: "", tag: "canvas", rect: { x: 10, y: 200, w: 200, h: 120 } });
+		expect(annotation.begin).toHaveBeenLastCalledWith({ path: "page.html", side: "file", surface: "focused", element: "the picked canvas" });
+	});
+
 	it("tells the page its marks and opens a pinned comment's popover where the page says it is", async () => {
 		const comment: PendingArtifactComment = { id: "c1", createdAt: "2026-11-29T00:00:00Z", place: { kind: "selection", quote: "What happened" }, feedback: "Rename to Impact." };
 		render(<Harness annotation={annotationModel()} queue={queueWith([comment])} />);

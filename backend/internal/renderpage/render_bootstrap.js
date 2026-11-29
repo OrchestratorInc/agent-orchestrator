@@ -278,8 +278,9 @@
     pickBox = document.createElement("div");
     pickBox.setAttribute("data-ao-comment-ui", "");
     pickBox.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border-radius:3px;display:none";
-    (document.body || document.documentElement).appendChild(markLayer);
-    (document.body || document.documentElement).appendChild(pickBox);
+    // On the root, not the body: the pins are placed in the root's space, which a positioned body would offset.
+    document.documentElement.appendChild(markLayer);
+    document.documentElement.appendChild(pickBox);
   }
   function paintCommentStyle() {
     if (!commentStyle) return;
@@ -323,11 +324,11 @@
     pickBox.style.width = r.width + "px";
     pickBox.style.height = r.height + "px";
   }
-  // The first range whose text reads as quote, ignoring whitespace.
-  function findQuote(quote) {
-    var wanted = String(quote || "").replace(/\s+/g, "");
-    if (!wanted || !document.body) return null;
+  // The page's text without whitespace, each character with its place: built
+  // once per redraw and shared by every mark's search.
+  function textIndex() {
     var text = "", at = [];
+    if (!document.body) return { text: text, at: at };
     var walker = document.createTreeWalker(document.body, 4); // NodeFilter.SHOW_TEXT
     for (var node = walker.nextNode(); node; node = walker.nextNode()) {
       if (commentUi(node.parentElement)) continue;
@@ -339,6 +340,14 @@
         at.push([node, i]);
       }
     }
+    return { text: text, at: at };
+  }
+  // The first range whose text reads as quote, ignoring whitespace.
+  function findQuote(quote, index) {
+    var wanted = String(quote || "").replace(/\s+/g, "");
+    if (!wanted || !document.body) return null;
+    index = index || textIndex();
+    var text = index.text, at = index.at;
     var start = text.indexOf(wanted);
     if (start < 0) return null;
     var range = document.createRange();
@@ -359,8 +368,9 @@
     if (!markLayer) return;
     markLayer.textContent = "";
     var ranges = [], revealed = null;
+    var index = marks.length ? textIndex() : null;
     marks.forEach(function (mark) {
-      var range = findQuote(mark.quote);
+      var range = findQuote(mark.quote, index);
       if (!range) return;
       ranges.push(range);
       if (mark.id === revealId) revealed = range;
@@ -416,17 +426,30 @@
   document.addEventListener("mouseleave", function () {
     if (picking) showPickBox(null);
   });
-  // Ahead of the page's own handlers (the bootstrap runs first), so nothing on the page acts in comment mode.
-  document.addEventListener("click", function (e) {
-    if (!picking || !e.isTrusted || commentUi(e.target)) return;
-    var el = pickable(e.target);
-    if (!el) return;
+  // Ahead of the page's own handlers (the bootstrap runs first), so nothing on
+  // the page acts in comment mode: no press opens a menu, no form submits, and
+  // a click on nothing pickable does nothing either.
+  function block(e) {
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
+  }
+  ["pointerdown", "mousedown", "pointerup", "mouseup", "dblclick", "submit"].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      if (picking && e.isTrusted && !commentUi(e.target)) block(e);
+    }, true);
+  });
+  document.addEventListener("click", function (e) {
+    if (!picking || !e.isTrusted || commentUi(e.target)) return;
+    block(e);
+    var el = pickable(e.target);
+    if (!el) return;
     picked = el;
-    var text = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim() || (el.getAttribute("alt") || el.getAttribute("aria-label") || "").trim();
-    notify("ao/commentPick", { text: text.slice(0, 600), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
+    // Its text as the page holds it, so findQuote finds it again for the pin; an element
+    // with no text (an image, a chart) sends its name instead, and is told by that.
+    var text = (el.textContent || "").replace(/\s+/g, " ").trim();
+    var name = text ? "" : (el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+    notify("ao/commentPick", { text: text.slice(0, 600), name: name.slice(0, 200), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) });
   }, true);
   document.addEventListener("keydown", function (e) {
     if (commentOn && e.key === "Escape") notify("ao/commentEscape", {});
@@ -439,9 +462,20 @@
     if (picked && picked.isConnected) notify("ao/commentPickRect", { rect: boxOf(picked.getBoundingClientRect()) });
   }, { passive: true, capture: true });
   window.addEventListener("resize", scheduleMarks);
+  // A page that changes all the time (a counter, an animation) redraws the
+  // pins at most a few times a second, and not at all with none to draw.
+  var mutationTimer = null;
   if (window.MutationObserver) {
     new window.MutationObserver(function (list) {
-      for (var i = 0; i < list.length; i++) if (!commentUi(list[i].target)) { scheduleMarks(); return; }
+      if (mutationTimer !== null || !commentOn || (!marks.length && !revealId)) return;
+      for (var i = 0; i < list.length; i++) {
+        if (commentUi(list[i].target)) continue;
+        mutationTimer = window.setTimeout(function () {
+          mutationTimer = null;
+          scheduleMarks();
+        }, 200);
+        return;
+      }
     }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   }
   function scheduleHeight() {

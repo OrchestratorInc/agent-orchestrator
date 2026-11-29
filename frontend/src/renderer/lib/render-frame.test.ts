@@ -251,8 +251,54 @@ describe("render page bootstrap", () => {
 		expect(methods).not.toContain("ui/open-link");
 		expect(page.postMessage).toHaveBeenCalledWith(expect.objectContaining({
 			method: "ao/commentPick",
-			params: { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } },
+			params: { text: "What happened", name: "", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } },
 		}), "*");
+	});
+
+	it("in comment mode, quotes an element's text as the page holds it, and names one with no text", () => {
+		const page = bootPage();
+		const heading = page.page.createElement("h2");
+		heading.style.textTransform = "uppercase";
+		heading.innerHTML = "Summary <span hidden>draft</span>";
+		const image = page.page.createElement("img");
+		image.alt = "Revenue  chart";
+		page.page.body.append(heading, image);
+		heading.getBoundingClientRect = () => new DOMRect(10, 20, 200, 24);
+		image.getBoundingClientRect = () => new DOMRect(10, 60, 200, 120);
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		const pick = (target: Element) => page.emitDocument("click", { isTrusted: true, target, composedPath: () => [target, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		pick(heading);
+		pick(image);
+		const picks = page.postMessage.mock.calls.map(([message]) => message as { method: string; params: object }).filter((message) => message.method === "ao/commentPick");
+		// Not "SUMMARY": the pin finds the raw text again.
+		expect(picks[0]?.params).toMatchObject({ text: "Summary draft", name: "" });
+		expect(picks[1]?.params).toMatchObject({ text: "", name: "Revenue chart", tag: "img" });
+	});
+
+	it("in comment mode, stops presses, form submits and clicks on nothing pickable from reaching the page", () => {
+		const page = bootPage();
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		const event = () => ({ isTrusted: true, target: page.page.body, composedPath: () => [page.page.body, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() });
+		for (const type of ["pointerdown", "mousedown", "submit", "click"]) {
+			const pressed = event();
+			page.emitDocument(type, pressed);
+			expect(pressed.stopImmediatePropagation, type).toHaveBeenCalled();
+			expect(pressed.preventDefault, type).toHaveBeenCalled();
+		}
+		expect(page.postMessage.mock.calls.map(([message]) => (message as { method: string }).method)).not.toContain("ao/commentPick");
+		// Out of comment mode the page has its presses.
+		page.context({ comments: { on: true, picking: false, marks: [] } });
+		const press = event();
+		page.emitDocument("mousedown", press);
+		expect(press.preventDefault).not.toHaveBeenCalled();
+	});
+
+	it("puts the pins on the root, so a positioned body does not move them off their text", () => {
+		const page = bootPage();
+		page.context({ comments: { on: true, picking: false, marks: [] } });
+		const layers = [...page.page.querySelectorAll("[data-ao-comment-ui]")];
+		expect(layers.length).toBeGreaterThan(0);
+		for (const layer of layers) expect(layer.parentElement).toBe(page.page.documentElement);
 	});
 
 	it("in comment mode, keeps the picked element's box current and redraws pins as anything scrolls", () => {

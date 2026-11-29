@@ -1067,7 +1067,7 @@ function FailedCheckLine({ check }: { check: FailedCheck }) {
  * one right-aligned line, "3 comments on landing.html · 10:32", that opens
  * onto the comments, each with where it was and what it said.
  */
-function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCommentBatch; createdAt: string; queued?: boolean }) {
+export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCommentBatch; createdAt: string; queued?: boolean }) {
 	const { t } = useTranslation();
 	const placeLabel = useCommentPlaceLabel();
 	const [open, setOpen] = useState(false);

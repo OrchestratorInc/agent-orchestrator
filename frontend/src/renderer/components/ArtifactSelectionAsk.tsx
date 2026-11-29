@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { FileAnnotationComposer, fileAnnotationKey, type FileAnnotationModel } from "./WorkspaceDiffView";
+import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "./WorkspaceDiffView";
 
 const HIGHLIGHT_NAME = "artifact-selection";
 const GAP = 4;
@@ -27,6 +27,23 @@ function renderedSelection(container: HTMLElement): { quote: string; range: Rang
 
 /** The parts of a rendered page a click picks in comment mode: whole blocks, and table rows. */
 const PICKABLE = "h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, figure, img, tr, .mermaid, svg";
+
+/** Starts every picked element's description, so its label can be told from a media comment's place. */
+export const PICKED_ELEMENT_PREFIX = "the picked ";
+
+const ELEMENT_KINDS: Record<string, string> = { img: "image", svg: "graphic", canvas: "canvas", video: "video", picture: "image", figure: "figure" };
+
+/** A picked element with no text, in words: what it is and its name (`the picked image "Revenue chart"`). */
+export function describeElement(element: Element): string {
+	return describeElementBy(element.localName, element.getAttribute("alt") || element.getAttribute("aria-label") || element.getAttribute("title") || "");
+}
+
+/** The same words from an element's tag and name, as a framed page reports them. */
+export function describeElementBy(tag: string, rawName: string): string {
+	const kind = ELEMENT_KINDS[tag] ?? `<${tag.replace(/[^a-z0-9-]/gi, "").slice(0, 40)}> element`;
+	const name = rawName.replace(/\s+/g, " ").trim().slice(0, 200).replaceAll("\"", "'");
+	return `${PICKED_ELEMENT_PREFIX}${name ? `${kind} "${name}"` : kind}`;
+}
 
 /** The pickable part of the rendered page under `target`, if any. */
 export function pickableBlock(container: HTMLElement, target: EventTarget | null): HTMLElement | null {
@@ -66,7 +83,7 @@ export function ArtifactSelectionAsk({
 	const popoverRef = useRef<HTMLDivElement>(null);
 	const annotationRef = useRef(annotation);
 	annotationRef.current = annotation;
-	const target = annotation.targets.findLast((open) => open.quote != null && open.path === path);
+	const target = annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
 	const range = target ? ranges.get(fileAnnotationKey(target)) : undefined;
 	const targetRef = useRef(target);
 	targetRef.current = target;
@@ -132,11 +149,16 @@ export function ArtifactSelectionAsk({
 			// text (the selection's own handler opens it), not on the whole block.
 			const selection = window.getSelection();
 			if (selection && !selection.isCollapsed && selection.rangeCount > 0 && container.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
-			const quote = (block.textContent ?? "").replace(/\s+/g, " ").trim() || (block.getAttribute("alt") ?? "").trim();
-			if (!quote) return;
+			// Its text, as the page has it, so the comment's pin finds it again; a block with
+			// no text (an image) is told by what it is instead.
+			const quote = (block.textContent ?? "").replace(/\s+/g, " ").trim();
+			const element = quote ? undefined : describeElement(block);
 			const blockRange = document.createRange();
-			blockRange.selectNodeContents(block);
-			const nextTarget = { path, side: "file" as const, surface: "focused" as const, quote };
+			if (quote) blockRange.selectNodeContents(block);
+			else blockRange.selectNode(block);
+			const nextTarget = quote
+				? { path, side: "file" as const, surface: "focused" as const, quote }
+				: { path, side: "file" as const, surface: "focused" as const, element };
 			const key = fileAnnotationKey(nextTarget);
 			ranges.set(key, blockRange);
 			window.getSelection()?.removeAllRanges();

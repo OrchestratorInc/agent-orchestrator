@@ -70,7 +70,12 @@ export function cancelFileAnnotations(annotation: FileAnnotationModel, match: (t
 }
 
 export function fileAnnotationKey(target: ActiveFileAnnotationTarget): string {
-	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? ""].join("\u0000");
+	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? "", target.element ?? ""].join("\u0000");
+}
+
+/** A box on part of a rendered file: selected text, or a picked element with no text. */
+export function isPickedTarget(target: ActiveFileAnnotationTarget): boolean {
+	return target.quote != null || target.element != null;
 }
 
 // Split (old | new) view only means something when both sides have content to
@@ -746,7 +751,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 	}, [fitHeight, target]);
 	const side = target.side === "file" ? "" : t(target.side === "old" ? "files.oldSide" : "files.newSide");
 	const targetLabel =
-		target.quote != null
+		isPickedTarget(target)
 			? t("files.selectionFeedbackTarget", { file: target.path })
 			: target.side === "file"
 			? t("files.fileFeedbackTarget", { file: target.path })

@@ -12,6 +12,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { PICKED_ELEMENT_PREFIX } from "../ArtifactSelectionAsk";
 
 const HIGHLIGHT_NAME = "artifact-comment-pending";
 
@@ -38,6 +39,8 @@ export function useCommentPlaceLabel() {
 			case "media":
 				return place.anchor.kind === "video" ? formatArtifactCommentTime(place.anchor.time ?? 0) : null;
 			case "described":
+				// A picked element with no text, by what it is: `image "Revenue chart"`.
+				if (place.where.startsWith(PICKED_ELEMENT_PREFIX)) return place.where.slice(PICKED_ELEMENT_PREFIX.length);
 				// As the agent got it: "at 01:23 in the video, a region near …" keeps only its moment.
 				return /^at (\d+:\d{2}(?::\d{2})?) in the video/.exec(place.where)?.[1] ?? null;
 			case "file":
@@ -52,10 +55,25 @@ export function useCommentPlaceLabel() {
  * selection's text and the page's differ only in the spaces and line breaks
  * between blocks, so those are left out of the match.
  */
-export function findQuoteRange(container: HTMLElement, quote: string): Range | null {
+export function findQuoteRange(container: HTMLElement, quote: string, index?: QuoteIndex): Range | null {
 	const wanted = quote.replace(/\s+/g, "");
 	if (!wanted) return null;
-	// The page's text without whitespace, and where each character came from.
+	const { at, text } = index ?? quoteIndex(container);
+	const start = text.indexOf(wanted);
+	if (start < 0) return null;
+	const first = at[start]!;
+	const last = at[start + wanted.length - 1]!;
+	const range = document.createRange();
+	range.setStart(first.node, first.offset);
+	range.setEnd(last.node, last.offset + 1);
+	return range;
+}
+
+/** The container's text without whitespace, and where each character came from. */
+export type QuoteIndex = { text: string; at: { node: Text; offset: number }[] };
+
+/** Built once to find several quotes in the same text (findQuoteRange). */
+export function quoteIndex(container: HTMLElement): QuoteIndex {
 	const at: { node: Text; offset: number }[] = [];
 	let text = "";
 	const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
@@ -68,14 +86,13 @@ export function findQuoteRange(container: HTMLElement, quote: string): Range | n
 			at.push({ node, offset: index });
 		}
 	}
-	const start = text.indexOf(wanted);
-	if (start < 0) return null;
-	const first = at[start]!;
-	const last = at[start + wanted.length - 1]!;
-	const range = document.createRange();
-	range.setStart(first.node, first.offset);
-	range.setEnd(last.node, last.offset + 1);
-	return range;
+	return { text, at };
+}
+
+/** Inside the comments' own pins, popover or bar, which are not the page's text. */
+function ownUi(node: Node): boolean {
+	const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement;
+	return Boolean(element?.closest("[data-artifact-comment-ui]"));
 }
 
 /** A small icon action on a comment's first row, named by its tooltip, as a published thread's. */
@@ -236,8 +253,10 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		const { Highlight, registry } = highlights();
 		let frame = 0;
 		const place = () => {
+			// The page's text is read once for every comment.
+			const index = quoted.length > 0 ? quoteIndex(container) : undefined;
 			const found = quoted.flatMap(({ comment, number }) => {
-				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote) : null;
+				const range = comment.place.kind === "selection" ? findQuoteRange(container, comment.place.quote, index) : null;
 				return range ? [{ id: comment.id, number, range }] : [];
 			});
 			if (Highlight && registry) {
@@ -254,7 +273,10 @@ export function LocalArtifactCommentMarks({ containerRef, queue }: { containerRe
 		};
 		place();
 		// The page renders after its text arrives, and reflows as the pane resizes.
-		const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver(later);
+		// Its own pins and popover changing do not move the text.
+		const mutations = typeof MutationObserver === "undefined" || quoted.length === 0 ? null : new MutationObserver((list) => {
+			if (list.some((mutation) => !ownUi(mutation.target))) later();
+		});
 		mutations?.observe(container, { childList: true, subtree: true, characterData: true });
 		const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(later);
 		resize?.observe(container);
@@ -311,9 +333,11 @@ function offScreenComments(container: HTMLElement | null | undefined, comments: 
 	if (!container) return {};
 	const box = container.getBoundingClientRect();
 	const result: Record<string, OffScreen> = {};
+	let index: QuoteIndex | undefined;
 	for (const comment of comments) {
 		if (comment.place.kind !== "selection") continue;
-		const rect = findQuoteRange(container, comment.place.quote)?.getBoundingClientRect();
+		index ??= quoteIndex(container);
+		const rect = findQuoteRange(container, comment.place.quote, index)?.getBoundingClientRect();
 		if (!rect) continue;
 		if (rect.bottom < box.top) result[comment.id] = "above";
 		else if (rect.top > box.bottom) result[comment.id] = "below";
@@ -334,9 +358,9 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const count = comments.length;
-	// A comment on the whole file or a line has no place on the page to open beside: its popover opens over the bar.
+	// A comment on the whole file, a line or a picked element with no text has no place on the page to open beside: its popover opens over the bar.
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
-	const unanchoredIndex = shownId ? comments.findIndex((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line")) : -1;
+	const unanchoredIndex = shownId ? comments.findIndex((comment) => comment.id === shownId && (comment.place.kind === "file" || comment.place.kind === "line" || comment.place.kind === "described")) : -1;
 	const unanchored = unanchoredIndex >= 0 ? comments[unanchoredIndex]! : null;
 	const unanchoredRef = useRef<HTMLDivElement>(null);
 	useDismissShown(unanchoredRef, Boolean(unanchored));

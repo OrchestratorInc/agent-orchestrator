@@ -465,7 +465,7 @@ describe("ArtifactFileView", () => {
 		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
 
-		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" />);
+		renderWithQuery(<ArtifactFileView artifactName="plan.md" commentButton path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" />);
 
 		const paragraph = await screen.findByText("Cache the session list.");
 		const select = () => {
@@ -481,6 +481,21 @@ describe("ArtifactFileView", () => {
 
 		commentMode("sess-1", "plan.md");
 		select();
+		expect(await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" })).toBeInTheDocument();
+	});
+
+	it("opens feedback on selected text at once where no Comments button is offered, as on an earlier version or a page's source", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.", { status: 200 }));
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+
+		renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" />);
+
+		const paragraph = await screen.findByText("Cache the session list.");
+		const range = document.createRange();
+		range.selectNodeContents(paragraph);
+		window.getSelection()?.removeAllRanges();
+		window.getSelection()?.addRange(range);
+		fireEvent.pointerUp(paragraph);
 		expect(await screen.findByRole("textbox", { name: "Feedback for plan.md · selected text" })).toBeInTheDocument();
 	});
 
@@ -595,6 +610,22 @@ describe("ArtifactFileView", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
 		const pending = useArtifactCommentsStore.getState().pending[artifactCommentsKey("sess-phrase", "phrase.md")]!.comments;
 		expect(pending.map((comment) => comment.place)).toEqual([{ kind: "selection", quote: "the session list" }]);
+	});
+
+	it("in comment mode, comments on a markdown image by its name, listed as that image", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\n![Revenue chart](chart.png)", { status: 200 }));
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+		renderWithQuery(<ArtifactFileView artifactName="image.md" path="image.md" rawUrl={RAW_URL} sessionId="sess-image" />);
+		commentMode("sess-image", "image.md");
+
+		await userEvent.click(await screen.findByRole("img", { name: "Revenue chart" }));
+		const textbox = await screen.findByRole("textbox", { name: /^Feedback for image\.md/ });
+		await userEvent.type(textbox, "Label the axes");
+		await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+		const pending = useArtifactCommentsStore.getState().pending[artifactCommentsKey("sess-image", "image.md")]!.comments;
+		expect(pending.map((comment) => comment.place)).toEqual([{ kind: "described", where: 'the picked image "Revenue chart"' }]);
+		await userEvent.click(within(screen.getByTestId("artifact-comments-bar")).getByRole("button", { name: /Review/ }));
+		expect(await screen.findByRole("list", { name: "Comments not sent yet" })).toHaveTextContent('image "Revenue chart"');
 	});
 
 	it("picks a block of a markdown artifact in comment mode and opens the added comment from its pin", async () => {

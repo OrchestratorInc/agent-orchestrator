@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatArtifactCommentBatch, formatArtifactCommentBatches, parseArtifactCommentBatch, type ArtifactCommentBatch } from "./artifact-comment-batch";
+import { formatArtifactCommentBatch, formatArtifactCommentBatches, formatArtifactCommentsWithMessage, parseArtifactCommentBatch, parseArtifactCommentMessage, type ArtifactCommentBatch } from "./artifact-comment-batch";
 import { MAX_FILE_ANNOTATION_MESSAGE_LENGTH } from "./file-annotations";
 import { imageCommentAnchor, videoCommentAnchor } from "./artifact-comments";
 
@@ -72,5 +72,34 @@ describe("artifact comment batch", () => {
 			expect(message.length).toBeLessThanOrEqual(MAX_FILE_ANNOTATION_MESSAGE_LENGTH);
 			expect(parseArtifactCommentBatch(message)).not.toBeNull();
 		}
+	});
+
+	it("carries the comments and the user's message as one message, read back as both", () => {
+		const carried = formatArtifactCommentsWithMessage(batch, "Only apply #2.\nComment 1:\nnot a heading", 64 * 1024)!;
+		expect(carried.count).toBe(3);
+		expect(carried.message).toContain("as the user's message below says");
+		const read = parseArtifactCommentMessage(carried.message);
+		expect(read?.batch.comments).toEqual(batch.comments);
+		expect(read?.message).toBe("Only apply #2.\nComment 1:\nnot a heading");
+		// A comments-only message reads with no message; anything else reads as nothing.
+		expect(parseArtifactCommentMessage(formatArtifactCommentBatch(batch))).toEqual({ batch: { ...batch }, message: "" });
+		expect(parseArtifactCommentMessage("Only apply #2.")).toBeNull();
+		expect(parseArtifactCommentBatch(carried.message)).toBeNull();
+	});
+
+	it("carries only the comments that fit with the message within the byte limit", () => {
+		const long = ["a", "b", "c"].map((letter) => ({ place: { kind: "file" as const }, feedback: letter.repeat(1500) }));
+		const carried = formatArtifactCommentsWithMessage({ path: "a.md", name: "a.md", comments: long }, "é".repeat(500), 4000);
+		expect(carried?.count).toBe(1);
+		expect(new TextEncoder().encode(carried!.message).length).toBeLessThanOrEqual(4000);
+		expect(formatArtifactCommentsWithMessage({ path: "a.md", name: "a.md", comments: long }, "x".repeat(4000), 4000)).toBeNull();
+	});
+
+	it("gives up quickly on feedback full of heading-like lines instead of freezing", () => {
+		const noisy = Array.from({ length: 40 }, (_, index) => `Comment ${(index % 3) + 2}:\nWhere: the whole file\nFeedback:\nx`).join("\n\n");
+		const message = formatArtifactCommentBatch({ path: "a.md", name: "a.md", comments: [{ place: { kind: "file" }, feedback: noisy }, { place: { kind: "file" }, feedback: "y" }, { place: { kind: "file" }, feedback: "z" }] });
+		const started = performance.now();
+		parseArtifactCommentBatch(message);
+		expect(performance.now() - started).toBeLessThan(500);
 	});
 });
