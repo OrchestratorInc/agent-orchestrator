@@ -3461,7 +3461,7 @@
 	"settings.harness.connectors.empty": "이 계정에 커넥터가 없습니다",
 	"settings.harness.connectors.emptyDescription": "claude.ai에서 Gmail, Calendar, Drive 등을 추가하세요. 새 세션에서 불러옵니다.",
 	"settings.harness.connectors.signIn": "로그인",
-	"settings.harness.connectors.manage": "claude.ai에서 관리",
+	"settings.harness.connectors.manage": "커넥터 추가 또는 관리",
 	"settings.harness.connectors.checkedAt": "확인 시각",
 	"settings.harness.connectors.status.connected": "연결됨",
 	"settings.harness.connectors.status.needs_auth": "로그인 필요",

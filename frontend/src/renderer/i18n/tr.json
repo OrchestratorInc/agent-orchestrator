@@ -2357,7 +2357,7 @@
 	"settings.harness.connectors.empty": "Bu hesapta bağlayıcı yok",
 	"settings.harness.connectors.emptyDescription": "Gmail, Calendar, Drive ve daha fazlasını claude.ai’de ekleyin. Yeni oturumlar bunları yükler.",
 	"settings.harness.connectors.signIn": "Oturum aç",
-	"settings.harness.connectors.manage": "claude.ai’de yönet",
+	"settings.harness.connectors.manage": "Bağlayıcı ekle veya yönet",
 	"settings.harness.connectors.checkedAt": "Denetlendi",
 	"settings.harness.connectors.status.connected": "Bağlı",
 	"settings.harness.connectors.status.needs_auth": "Oturum açılmalı",

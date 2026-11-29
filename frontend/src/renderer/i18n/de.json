@@ -3461,7 +3461,7 @@
 	"settings.harness.connectors.empty": "Keine Connectors für dieses Konto",
 	"settings.harness.connectors.emptyDescription": "Fügen Sie Gmail, Calendar, Drive und mehr auf claude.ai hinzu. Neue Sitzungen laden sie.",
 	"settings.harness.connectors.signIn": "Anmelden",
-	"settings.harness.connectors.manage": "Auf claude.ai verwalten",
+	"settings.harness.connectors.manage": "Connectors hinzufügen oder verwalten",
 	"settings.harness.connectors.checkedAt": "Geprüft",
 	"settings.harness.connectors.status.connected": "Verbunden",
 	"settings.harness.connectors.status.needs_auth": "Anmeldung nötig",

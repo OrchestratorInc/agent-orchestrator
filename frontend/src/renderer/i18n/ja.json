@@ -3461,7 +3461,7 @@
 	"settings.harness.connectors.empty": "このアカウントにコネクタはありません",
 	"settings.harness.connectors.emptyDescription": "claude.ai で Gmail、Calendar、Drive などを追加してください。新しいセッションで読み込まれます。",
 	"settings.harness.connectors.signIn": "サインイン",
-	"settings.harness.connectors.manage": "claude.ai で管理",
+	"settings.harness.connectors.manage": "コネクタを追加・管理",
 	"settings.harness.connectors.checkedAt": "確認日時",
 	"settings.harness.connectors.status.connected": "接続済み",
 	"settings.harness.connectors.status.needs_auth": "サインインが必要",

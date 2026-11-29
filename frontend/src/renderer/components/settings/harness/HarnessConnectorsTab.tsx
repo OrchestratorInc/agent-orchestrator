@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, LoaderCircle, RefreshCw } from "@/components/app-icons";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	agentAccountConnectorsQueryKey,
@@ -15,9 +15,6 @@ import type { HostId } from "../../../lib/hosts";
 import { Button } from "../../ui/button";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStateText, HarnessTimestamp, hasValidTimestamp, type HarnessTone } from "./harness-ui";
-
-/** Where a claude.ai account adds connectors and signs in to them. */
-export const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
 
 const connectorTone: Record<AgentAccountConnector["status"], HarnessTone> = {
 	connected: "ok",
@@ -63,7 +60,12 @@ export function HarnessConnectorsTab({ hostId, onOpenAccount }: { hostId?: HostI
 			setChecking(false);
 		}
 	};
-	const manage = () => void aoBridge.app.openExternal(CLAUDE_CONNECTORS_URL);
+	// claude.ai's connector page opens in an Orchestrator window; closing it
+	// reads the list again, so a connector just added or signed in shows up.
+	const manage = () => void aoBridge.app.openClaudeConnectors();
+	const checkAgainRef = useRef(checkAgain);
+	checkAgainRef.current = checkAgain;
+	useEffect(() => aoBridge.app.onClaudeConnectorsClosed(() => void checkAgainRef.current()), []);
 
 	if (accountsQuery.isPending) return <ConnectorsLoading label={t("settings.harness.connectors.loadingAccounts")} />;
 	if (accountsQuery.error && !accountsQuery.data) {

@@ -1,16 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../../ui/tooltip";
-import { CLAUDE_CONNECTORS_URL, HarnessConnectorsTab } from "./HarnessConnectorsTab";
+import { HarnessConnectorsTab } from "./HarnessConnectorsTab";
 
 const h = vi.hoisted(() => ({
 	accounts: [] as Array<Record<string, unknown>>,
 	accountsError: undefined as Error | undefined,
 	refetchAccounts: vi.fn(),
 	fetchConnectors: vi.fn(),
-	openExternal: vi.fn(async () => undefined),
+	openClaudeConnectors: vi.fn(async () => undefined),
+	closedListeners: new Set<() => void>(),
 }));
 
 vi.mock("../../../hooks/useAgentAccounts", async (importOriginal) => ({
@@ -20,7 +21,17 @@ vi.mock("../../../hooks/useAgentAccounts", async (importOriginal) => ({
 		: { data: h.accounts, error: null, isPending: false, refetch: h.refetchAccounts },
 	fetchAgentAccountConnectors: h.fetchConnectors,
 }));
-vi.mock("../../../lib/bridge", () => ({ aoBridge: { app: { openExternal: h.openExternal } } }));
+vi.mock("../../../lib/bridge", () => ({
+	aoBridge: {
+		app: {
+			openClaudeConnectors: h.openClaudeConnectors,
+			onClaudeConnectorsClosed: (listener: () => void) => {
+				h.closedListeners.add(listener);
+				return () => h.closedListeners.delete(listener);
+			},
+		},
+	},
+}));
 
 const claudeAccount = (overrides: Record<string, unknown>) => ({
 	id: "device-claude", provider: "claude", device: true, default: true, kind: "subscription",
@@ -41,7 +52,8 @@ afterEach(() => {
 	h.accountsError = undefined;
 	h.refetchAccounts.mockReset();
 	h.fetchConnectors.mockReset();
-	h.openExternal.mockClear();
+	h.openClaudeConnectors.mockClear();
+	h.closedListeners.clear();
 });
 
 describe("HarnessConnectorsTab", () => {
@@ -72,14 +84,37 @@ describe("HarnessConnectorsTab", () => {
 		expect(onOpenAccount).toHaveBeenCalled();
 	});
 
-	it("reads the list again on Check again and opens claude.ai to manage connectors", async () => {
+	it("reads the list again on Check again", async () => {
 		h.accounts = [claudeAccount({})];
 		h.fetchConnectors.mockResolvedValue({ accountId: "device-claude", connectors: [{ name: "Gmail", status: "connected" }] });
 		renderTab();
 		await userEvent.click(await screen.findByRole("button", { name: /Check again/ }));
 		await waitFor(() => expect(h.fetchConnectors).toHaveBeenCalledWith("device-claude", true, undefined));
-		await userEvent.click(screen.getByRole("button", { name: /Manage on claude\.ai/ }));
-		expect(h.openExternal).toHaveBeenCalledWith(CLAUDE_CONNECTORS_URL);
+	});
+
+	it("adds connectors in the claude.ai window and reads the list again when it closes", async () => {
+		h.accounts = [claudeAccount({})];
+		h.fetchConnectors.mockResolvedValue({ accountId: "device-claude", connectors: [{ name: "Gmail", status: "connected" }] });
+		renderTab();
+		await userEvent.click(await screen.findByRole("button", { name: /Add or manage connectors/ }));
+		expect(h.openClaudeConnectors).toHaveBeenCalled();
+		expect(h.fetchConnectors).not.toHaveBeenCalledWith("device-claude", true, undefined);
+
+		h.fetchConnectors.mockResolvedValue({
+			accountId: "device-claude",
+			connectors: [{ name: "Gmail", status: "connected" }, { name: "Google Calendar", status: "connected" }],
+		});
+		act(() => { for (const listener of h.closedListeners) listener(); });
+		expect(await screen.findByText("Google Calendar")).toBeInTheDocument();
+		expect(h.fetchConnectors).toHaveBeenLastCalledWith("device-claude", true, undefined);
+	});
+
+	it("signs in to a connector in the claude.ai window", async () => {
+		h.accounts = [claudeAccount({})];
+		h.fetchConnectors.mockResolvedValue({ accountId: "device-claude", connectors: [{ name: "Slack", status: "needs_auth" }] });
+		renderTab();
+		await userEvent.click(await screen.findByRole("button", { name: /Sign in/ }));
+		expect(h.openClaudeConnectors).toHaveBeenCalled();
 	});
 
 	it("says when an account has no connectors", async () => {

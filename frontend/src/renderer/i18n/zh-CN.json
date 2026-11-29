@@ -3531,7 +3531,7 @@
 	"settings.harness.connectors.empty": "此账户没有连接器",
 	"settings.harness.connectors.emptyDescription": "在 claude.ai 上添加 Gmail、Calendar、Drive 等。新会话会加载它们。",
 	"settings.harness.connectors.signIn": "登录",
-	"settings.harness.connectors.manage": "在 claude.ai 上管理",
+	"settings.harness.connectors.manage": "添加或管理连接器",
 	"settings.harness.connectors.checkedAt": "检查于",
 	"settings.harness.connectors.status.connected": "已连接",
 	"settings.harness.connectors.status.needs_auth": "需要登录",
