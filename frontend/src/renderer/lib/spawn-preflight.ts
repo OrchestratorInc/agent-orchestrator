@@ -59,6 +59,9 @@ type SpawnPreflightState = {
 };
 
 let nextPendingId = 0;
+/** Order of ensureSpawnPreflight calls, and the newest one that opened the dialog. */
+let nextLaunch = 0;
+let openedLaunch = 0;
 
 export const useSpawnPreflightStore = create<SpawnPreflightState>((set, get) => ({
 	pending: null,
@@ -111,6 +114,9 @@ export async function checkSpawnPreflight(
  */
 export async function ensureSpawnPreflight(input: SpawnPreflightInput): Promise<SpawnPreflightOutcome> {
 	if (input.hostId) return { harness: input.harness };
+	// Checks can answer out of order: an older blocked launch whose answer
+	// lands after a newer launch's dialog opened must not replace it.
+	const launch = ++nextLaunch;
 	let report: SpawnPreflightReport;
 	try {
 		report = await checkSpawnPreflight(input);
@@ -120,6 +126,8 @@ export async function ensureSpawnPreflight(input: SpawnPreflightInput): Promise<
 	}
 	if (!Array.isArray(report.checks)) return { harness: input.harness };
 	if (report.ready) return { harness: input.harness ?? report.harness };
+	if (launch < openedLaunch && useSpawnPreflightStore.getState().pending) throw new SpawnPreflightCancelledError();
+	openedLaunch = launch;
 	return new Promise<SpawnPreflightOutcome>((resolve, reject) => {
 		useSpawnPreflightStore.getState().open({ input, report, resolve, reject });
 	});

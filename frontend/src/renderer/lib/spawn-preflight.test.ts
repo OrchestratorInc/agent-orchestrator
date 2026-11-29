@@ -84,6 +84,20 @@ describe("ensureSpawnPreflight", () => {
 		useSpawnPreflightStore.getState().settle(useSpawnPreflightStore.getState().pending!.id, null);
 		expect(isSpawnPreflightCancelled(await second.catch((error: unknown) => error))).toBe(true);
 	});
+
+	it("keeps a newer launch's dialog when an older launch's check answers late", async () => {
+		let answerOlder!: (value: unknown) => void;
+		post.mockReturnValueOnce(new Promise((resolve) => { answerOlder = resolve; }) as never);
+		const older = ensureSpawnPreflight({ projectId: "old", kind: "orchestrator" });
+		respond(blocked);
+		const newer = ensureSpawnPreflight({ projectId: "new", kind: "orchestrator" });
+		await vi.waitFor(() => expect(useSpawnPreflightStore.getState().pending?.input.projectId).toBe("new"));
+		answerOlder({ data: blocked, error: undefined, response: new Response() });
+		expect(isSpawnPreflightCancelled(await older.catch((error: unknown) => error))).toBe(true);
+		expect(useSpawnPreflightStore.getState().pending?.input.projectId).toBe("new");
+		useSpawnPreflightStore.getState().settle(useSpawnPreflightStore.getState().pending!.id, { harness: "codex" });
+		await expect(newer).resolves.toEqual({ harness: "codex" });
+	});
 });
 
 describe("useSpawnPreflightStore", () => {
