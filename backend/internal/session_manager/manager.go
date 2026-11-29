@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2069,16 +2070,19 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		}
 		return resolved, nil
 	}
-	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessCommandCode && cfg.Harness != domain.HarnessHermes && cfg.Harness != domain.HarnessPi && cfg.Harness != domain.HarnessPrimeAgent && cfg.Harness != domain.HarnessOpenInterpreter {
+	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessCommandCode && cfg.Harness != domain.HarnessHermes && cfg.Harness != domain.HarnessKiro && cfg.Harness != domain.HarnessPi && cfg.Harness != domain.HarnessPrimeAgent && cfg.Harness != domain.HarnessOpenInterpreter {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
 		// the harness cannot honor. Unflagged or inherited effort still clears
 		// silently so role/project defaults keep working for every harness.
 		if cfg.EffortOverride && strings.TrimSpace(requested.Effort) != "" {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, pi, prime-agent, and open-interpreter agents, or Grok Chat", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, and open-interpreter agents, or Grok Chat", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
 		resolved.Effort = ""
 		return resolved, nil
+	}
+	if cfg.Harness == domain.HarnessKiro {
+		return m.resolveKiroEffort(cfg, requested, resolved)
 	}
 	if cfg.Harness == domain.HarnessCommandCode || cfg.Harness == domain.HarnessHermes {
 		// Command Code's `cmd --list-models` catalog advertises no per-model
@@ -2985,6 +2989,30 @@ func roleConfigName(kind domain.SessionKind) string {
 		return "orchestrator"
 	}
 	return "worker"
+}
+
+// kiroEffortLevels are the levels `kiro-cli chat --effort` documents.
+var kiroEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// resolveKiroEffort checks a Kiro effort against kiroEffortLevels. Kiro's
+// `chat --list-models` catalog lists no per-model levels, and Kiro does not
+// reject an unknown one: it warns and runs at the model's default. So a level
+// the request carries is refused here, while an inherited project or role level
+// meant for another agent (for example Codex's "minimal") is dropped as before.
+func (m *Manager) resolveKiroEffort(cfg ports.SpawnConfig, requested, resolved ports.AgentConfig) (ports.AgentConfig, error) {
+	effort := strings.ToLower(strings.TrimSpace(resolved.Effort))
+	if effort == "" || slices.Contains(kiroEffortLevels, effort) {
+		resolved.Effort = effort
+		return resolved, nil
+	}
+	if cfg.EffortOverride || strings.TrimSpace(requested.Effort) != "" {
+		return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort %q is not a Kiro level (%s)",
+			ports.ErrUnsupportedEffort, cfg.Harness, resolved.Effort, strings.Join(kiroEffortLevels, ", "))
+	}
+	m.logger.Info("spawn: inherited effort is not a Kiro level; using the model default",
+		"effort", resolved.Effort, "levels", strings.Join(kiroEffortLevels, ","))
+	resolved.Effort = ""
+	return resolved, nil
 }
 
 // effectiveAgentConfig merges the role override's agent config over the
