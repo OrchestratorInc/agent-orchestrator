@@ -34,6 +34,7 @@ import {
 	PASTE_COMMAND,
 	SKIP_DOM_SELECTION_TAG,
 	TextNode,
+	type BaseSelection,
 	type EditorConfig,
 	type LexicalEditor,
 	type LexicalNode,
@@ -587,6 +588,27 @@ function $textBeforeInLine(node: LexicalNode): string {
 	return text;
 }
 
+/**
+ * The `[start, end]` character offsets of `selection` within `node` if the
+ * selection touches `node` (collapsed caret or intersecting range), else undefined.
+ */
+function $selectionRangeInTextNode(
+	selection: BaseSelection | null,
+	node: TextNode,
+): readonly [number, number] | undefined {
+	if (!$isRangeSelection(selection)) return undefined;
+	const startPoint = selection.isBackward() ? selection.focus : selection.anchor;
+	const endPoint = selection.isBackward() ? selection.anchor : selection.focus;
+	const startsInNode = startPoint.type === "text" && startPoint.getNode().is(node);
+	const endsInNode = endPoint.type === "text" && endPoint.getNode().is(node);
+	if (startsInNode && endsInNode) return [startPoint.offset, endPoint.offset];
+	if (!startsInNode && !endsInNode && !selection.getNodes().some((candidate) => candidate.is(node))) return undefined;
+	return [
+		startsInNode ? startPoint.offset : 0,
+		endsInNode ? endPoint.offset : node.getTextContentSize(),
+	];
+}
+
 /** Text on the current line before the start of `selection`, plus whether it is in a fenced code block. */
 function $selectionLineContext(selection: RangeSelection): { beforeInLine: string; inCodeFence: boolean } {
 	const start = selection.isBackward() ? selection.focus : selection.anchor;
@@ -903,13 +925,9 @@ const EditorBridge = forwardRef<
 		if (node.getType() !== "text") return;
 
 		const selection = $getSelection();
+		const selectionInNode = $selectionRangeInTextNode(selection, node);
 		const caretInNode =
-			$isRangeSelection(selection) &&
-			selection.isCollapsed() &&
-			selection.anchor.type === "text" &&
-			selection.anchor.getNode().is(node)
-				? selection.anchor.offset
-				: undefined;
+			selectionInNode && selectionInNode[0] === selectionInNode[1] ? selectionInNode[0] : undefined;
 
 		const prev = node.getPreviousSibling();
 		if (prev instanceof ComposerTokenNode && prev.__kind === "link" && continuesComposerUrl(node.getTextContent())) {
@@ -945,16 +963,17 @@ const EditorBridge = forwardRef<
 
 		const segments = splitComposerLinks(text);
 		let converted = false;
-		let deferredForCaret = false;
+		let deferredForSelection = false;
 		const pieces: Array<{ kind: "text"; text: string; start: number; end: number } | { kind: "link"; href: string }> = [];
 		for (const segment of segments) {
 			const invalidLead = segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
-			const caretTouching = caretInNode !== undefined && caretInNode >= segment.start && caretInNode <= segment.end;
-			if (segment.href && !invalidLead && !caretTouching) {
+			const selectionTouching =
+				selectionInNode !== undefined && selectionInNode[0] <= segment.end && selectionInNode[1] >= segment.start;
+			if (segment.href && !invalidLead && !selectionTouching) {
 				pieces.push({ kind: "link", href: segment.href });
 				converted = true;
 			} else {
-				if (segment.href && !invalidLead && caretTouching) deferredForCaret = true;
+				if (segment.href && !invalidLead && selectionTouching) deferredForSelection = true;
 				const last = pieces[pieces.length - 1];
 				if (last?.kind === "text") {
 					last.text += segment.text;
@@ -965,7 +984,7 @@ const EditorBridge = forwardRef<
 			}
 		}
 		if (!converted) {
-			if (deferredForCaret) pendingLinkNodes.current.add(node.getKey());
+			if (deferredForSelection) pendingLinkNodes.current.add(node.getKey());
 			else pendingLinkNodes.current.delete(node.getKey());
 			return;
 		}
@@ -977,7 +996,14 @@ const EditorBridge = forwardRef<
 			const textNode = $createTextNode(piece.text);
 			if (caretInNode !== undefined && caretInNode >= piece.start && caretInNode <= piece.end) {
 				caretTarget = { node: textNode, offset: caretInNode - piece.start };
-				if (deferredForCaret) pendingLinkNodes.current.add(textNode.getKey());
+				if (deferredForSelection) pendingLinkNodes.current.add(textNode.getKey());
+			} else if (
+				deferredForSelection &&
+				selectionInNode !== undefined &&
+				selectionInNode[0] <= piece.end &&
+				selectionInNode[1] >= piece.start
+			) {
+				pendingLinkNodes.current.add(textNode.getKey());
 			}
 			return textNode;
 		});
@@ -1117,10 +1143,6 @@ const EditorBridge = forwardRef<
 			const dirtyKeys: NodeKey[] = [];
 			editorState.read(() => {
 				const selection = $getSelection();
-				const caret =
-					$isRangeSelection(selection) && selection.isCollapsed() && selection.anchor.type === "text"
-						? { node: selection.anchor.getNode(), offset: selection.anchor.offset }
-						: undefined;
 
 				for (const key of [...pendingLinkNodes.current]) {
 					const node = $getNodeByKey(key);
@@ -1133,9 +1155,11 @@ const EditorBridge = forwardRef<
 						pendingLinkNodes.current.delete(key);
 						continue;
 					}
-					const inThisNode = caret && caret.node.is(node) ? caret.offset : undefined;
+					const inThisNode = $selectionRangeInTextNode(selection, node);
 					const hasDetachedUrl = splitComposerLinks(text).some(
-						(segment) => segment.href && (inThisNode === undefined || inThisNode < segment.start || inThisNode > segment.end),
+						(segment) =>
+							segment.href &&
+							(inThisNode === undefined || inThisNode[1] < segment.start || inThisNode[0] > segment.end),
 					);
 					if (hasDetachedUrl) dirtyKeys.push(key);
 				}

@@ -1,6 +1,6 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
+import { $getRoot, $getSelection, $isRangeSelection, $isTextNode, CONTROLLED_TEXT_INSERTION_COMMAND, type LexicalEditor } from "lexical";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writeChatComposerText } from "../../lib/chat-drafts";
@@ -187,5 +187,25 @@ describe("composer inline links", () => {
 		pasteText(field, "https://inside-code.example/");
 		await waitFor(() => expect(lexicalEditorText(field)).toContain("``a ` https://inside-code.example/"));
 		expect(field.querySelector('a[href="https://inside-code.example/"]')).toBeNull();
+	});
+
+	it("keeps a typed URL editable while a non-collapsed range selection intersects it", async () => {
+		const { field } = renderComposer();
+		await typeInLexicalEditor(field, "https://example.com");
+		expect(field.querySelector('a[data-composer-token="link"]')).toBeNull();
+
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		await act(async () => {
+			editor.update(() => {
+				const node = $getRoot().getFirstDescendant();
+				if ($isTextNode(node)) node.select(19, 15);
+			}, { discrete: true });
+		});
+
+		expect(field.querySelector('a[data-composer-token="link"]')).toBeNull();
+		editor.getEditorState().read(() => {
+			const selection = $getSelection();
+			expect($isRangeSelection(selection) && !selection.isCollapsed()).toBe(true);
+		});
 	});
 });
