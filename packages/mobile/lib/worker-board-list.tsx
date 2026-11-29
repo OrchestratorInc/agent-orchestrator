@@ -40,7 +40,7 @@ import { isCloudHost } from "./cloud/mapping";
 import { ARCHIVE_SESSION_CONFIRM } from "./worker-action-model";
 import { WorkerListRow } from "./worker-list-row";
 import { filterWorkerSessions } from "./worker-search";
-import { iconSize, radius, space, touchTarget, type } from "./tokens";
+import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 
 // The archive rides along as one more section so it scrolls with the board
@@ -764,7 +764,9 @@ function UpdatesPill({ count, overlayTopInset, headerHeight, restingTop, scrollY
 			style={({ pressed }) => [styles.updatesPill, { top }, pressed && feedback.pressed]}
 		>
 			<AppSymbol name={{ ios: "arrow.up", android: "arrow_upward" }} size={iconSize.sm} color={t.onAccent} />
-			<Text style={styles.updatesLabel}>{label}</Text>
+			{/* Capped as a pill: uncapped, the largest text size grew it over the
+			    "Pinned" label and chevron it rests beside. */}
+			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.updatesLabel}>{label}</Text>
 		</Pressable>
 	);
 }

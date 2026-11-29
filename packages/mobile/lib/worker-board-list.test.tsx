@@ -72,6 +72,7 @@ vi.mock("./refreshControlColors", () => ({ refreshControlColors: () => ({}) }));
 
 import { updatesPillTop, WorkerBoardList } from "./worker-board-list";
 import { setSectionFolded } from "./boardSectionsStore";
+import { fontScaleCap } from "./tokens";
 
 let renderer: ReactTestRenderer;
 
@@ -158,6 +159,14 @@ describe("WorkerBoardList's updated pill", () => {
 	it("takes only the taps that land on the capsule", () => {
 		holdNews();
 		expect(pill()!.props.hitSlop).toBeUndefined();
+	});
+
+	// Uncapped, the largest text size grew it to 263pt wide, over the "Pinned"
+	// label and chevron it rests beside.
+	it("caps its label's text size as a pill, like the section label beside it", () => {
+		holdNews();
+		const label = pill()!.findByType("Text" as never);
+		expect(label.props.maxFontSizeMultiplier).toBe(fontScaleCap.chrome);
 	});
 
 	it("scrolls to the top on a page that passes no list ref, as a project's page does", () => {
