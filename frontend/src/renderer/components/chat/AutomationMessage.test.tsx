@@ -376,6 +376,8 @@ describe("drawing AO's automation messages", () => {
 		await userEvent.click(within(event).getByRole("button", { name: /requested changes on #6974/ }));
 		expect(event).toHaveTextContent("The migration IDs collide with shipped migrations.");
 		expect(event.textContent!.indexOf("The migration IDs collide")).toBeLessThan(event.textContent!.indexOf("A failed turn-on"));
+		// The heading names the review's author, so the comment names its own.
+		expect(event).toHaveTextContent("@illegalcall");
 	});
 
 	it("draws changes requested, merge conflicts and AO's notices", () => {

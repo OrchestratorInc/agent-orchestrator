@@ -1043,12 +1043,13 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 					</Folded>
 				</div>,
 			] : []));
+			// Several reviewers, or a heading that names the review's author: each comment says whose it is.
+			const namedComments = authors.length > 1 || reviews.length > 0;
 			detail = [...summaries, ...byFile(comments).map((comment, index) => (
 				<div key={index} className="min-w-0">
-					{comment.path || authors.length > 1 ? (
+					{comment.path || namedComments ? (
 						<div className="mb-1 flex min-w-0 items-center gap-2">
-							{/* Several reviewers: each comment says whose it is. */}
-							{authors.length > 1 ? <span className="shrink-0 text-xs font-medium text-foreground">{`@${comment.author}`}</span> : null}
+							{namedComments ? <span className="shrink-0 text-xs font-medium text-foreground">{`@${comment.author}`}</span> : null}
 							{comment.path ? <FileChip path={comment.path} line={comment.line} /> : null}
 						</div>
 					) : null}
