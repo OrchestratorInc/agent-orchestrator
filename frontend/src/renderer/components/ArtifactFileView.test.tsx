@@ -520,18 +520,15 @@ describe("ArtifactFileView", () => {
 		const bar = screen.getByTestId("artifact-comments-bar");
 		expect(bar).toHaveTextContent("2 comments on this file");
 		await userEvent.click(within(bar).getByRole("button", { name: "Send to agent" }));
-		// As a published thread's Send to agent: a dialog with the comments and an optional note.
-		const dialog = await screen.findByRole("dialog");
-		expect(within(dialog).getByTestId("local-send-comments")).toHaveTextContent("Say which Friday");
-		await userEvent.type(within(dialog).getByLabelText("Note (optional)"), "Before Monday");
-		await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+		// Unpublished: it sends straight away, with no dialog.
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
 		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 		const message = postMock.mock.calls[0][1].body.message as string;
 		expect(message).toContain("The user left 2 comments on the artifact \"queued.md\"");
 		expect(message).toContain("Where: selected text \"Cache the session list.\"\nFeedback:\nUse a TTL");
 		expect(message).toContain("Where: selected text \"Ship on Friday.\"\nFeedback:\nSay which Friday");
-		expect(message).toContain("Note from the user:\nBefore Monday");
+		expect(message).not.toContain("Note from the user");
 		await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("Sent 2 comments to the agent"));
 		expect(within(screen.getByTestId("artifact-comments-bar")).getByRole("button", { name: "View in chat" })).toBeInTheDocument();
 	});
@@ -559,16 +556,14 @@ describe("ArtifactFileView", () => {
 			await userEvent.click(await screen.findByText("Say which Friday"));
 			const card = await screen.findByTestId("local-comment-card");
 			expect(card).toHaveTextContent("Say which Friday");
-			// Its popover sends just this comment, as a published thread's Send to agent does.
+			// Its popover's Send to agent sends just this comment, straight away.
 			postMock.mockResolvedValue({ data: { status: "ok" } });
 			await userEvent.click(within(card).getByRole("button", { name: "Send to agent" }));
-			const dialog = await screen.findByRole("dialog");
-			await userEvent.type(within(dialog).getByLabelText("Note (optional)"), "Today");
-			await userEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
 			const message = postMock.mock.calls[0][1].body.message as string;
 			expect(message).toContain("The user left 1 comment on the artifact \"pick.md\"");
-			expect(message).toContain("Note from the user:\nToday");
+			await waitFor(() => expect(screen.queryByTestId("local-comment-card")).not.toBeInTheDocument());
 			await waitFor(() => expect(useArtifactCommentsStore.getState().pending[queueKey]).toBeUndefined());
 		} finally {
 			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });

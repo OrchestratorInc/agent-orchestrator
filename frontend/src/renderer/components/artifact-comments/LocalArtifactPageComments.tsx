@@ -189,12 +189,11 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 							comment={shown}
 							number={shownIndex + 1}
 							onClose={() => setShown(null)}
-							name={path.split("/").pop() ?? path}
 							onRemove={() => {
 								queue.remove(shown.id);
 								setShown(null);
 							}}
-							onSend={(note) => queue.sendOne(shown.id, note)}
+							onSend={() => queue.sendOne(shown.id)}
 						/>
 					</div>,
 					document.body,

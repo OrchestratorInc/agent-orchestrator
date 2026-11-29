@@ -6100,7 +6100,5 @@
 	"artifactComments.local.below": "below",
 	"artifactComments.local.pickOn": "Comment on part of this file",
 	"artifactComments.local.pickOff": "Stop commenting",
-	"artifactComments.local.sendDescription_one": "The agent that made this file will get this comment as a message.",
-	"artifactComments.local.sendDescription_other": "The agent that made this file will get these {{count}} comments as one message.",
 	"artifactComments.local.notSent": "Not sent yet"
 }

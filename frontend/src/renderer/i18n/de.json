@@ -6120,7 +6120,5 @@
 	"artifactComments.local.below": "unten",
 	"artifactComments.local.pickOn": "Einen Teil dieser Datei kommentieren",
 	"artifactComments.local.pickOff": "Kommentieren beenden",
-	"artifactComments.local.sendDescription_one": "Der Agent, der diese Datei erstellt hat, erhält diesen Kommentar als Nachricht.",
-	"artifactComments.local.sendDescription_other": "Der Agent, der diese Datei erstellt hat, erhält diese {{count}} Kommentare als eine Nachricht.",
 	"artifactComments.local.notSent": "Noch nicht gesendet"
 }

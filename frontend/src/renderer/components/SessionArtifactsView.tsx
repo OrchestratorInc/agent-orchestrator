@@ -684,7 +684,7 @@ function ArtifactPageFeedback({
 			{target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
 			{published ? null : <LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} />}
-			{published ? null : <LocalArtifactCommentsBar name={name} queue={queue} />}
+			{published ? null : <LocalArtifactCommentsBar queue={queue} />}
 		</div>
 	);
 }

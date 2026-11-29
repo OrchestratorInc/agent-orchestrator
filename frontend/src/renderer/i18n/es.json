@@ -6313,8 +6313,5 @@
 	"artifactComments.local.below": "abajo",
 	"artifactComments.local.pickOn": "Comentar una parte de este archivo",
 	"artifactComments.local.pickOff": "Dejar de comentar",
-	"artifactComments.local.sendDescription_one": "El agente que creó este archivo recibirá este comentario como mensaje.",
-	"artifactComments.local.sendDescription_many": "El agente que creó este archivo recibirá estos {{count}} comentarios en un solo mensaje.",
-	"artifactComments.local.sendDescription_other": "El agente que creó este archivo recibirá estos {{count}} comentarios en un solo mensaje.",
 	"artifactComments.local.notSent": "Aún no enviado"
 }

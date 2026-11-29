@@ -47,12 +47,12 @@ export function daemonArtifactCommentSender(sessionId: string, hostId: string | 
  * stops the rest and leaves its comments, and those after it, to send again;
  * a restart mid-send brings them back.
  */
-export async function sendArtifactComments(key: string, path: string, name: string, comments: readonly PendingArtifactComment[], send: ArtifactCommentSender, note?: string): Promise<void> {
+export async function sendArtifactComments(key: string, path: string, name: string, comments: readonly PendingArtifactComment[], send: ArtifactCommentSender): Promise<void> {
 	if (comments.length === 0) return;
 	const ids = comments.map((comment) => comment.id);
 	const store = useArtifactCommentsStore.getState();
 	store.markSending(key, ids);
-	const messages = formatArtifactCommentBatches({ path, name, note, comments: comments.map(({ place, feedback }) => ({ place, feedback })) });
+	const messages = formatArtifactCommentBatches({ path, name, comments: comments.map(({ place, feedback }) => ({ place, feedback })) });
 	let sent = 0;
 	try {
 		for (const { message, count } of messages) {
@@ -111,12 +111,12 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 	}, [focusToken, focused, sessionKey]);
 
 	/** Sends `list`; resolves whether it went, the error kept in `error`. */
-	const run = useCallback(async (list: readonly PendingArtifactComment[], note?: string): Promise<boolean> => {
+	const run = useCallback(async (list: readonly PendingArtifactComment[]): Promise<boolean> => {
 		if (sentTimer.current !== null) window.clearTimeout(sentTimer.current);
 		setStatus("sending");
 		setError("");
 		try {
-			await sendArtifactComments(key, path, name, list, send, note);
+			await sendArtifactComments(key, path, name, list, send);
 			setSentCount(list.length);
 			setStatus("sent");
 			// Long enough to reach View in chat.
@@ -131,8 +131,8 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 			return false;
 		}
 	}, [fallbackError, key, name, path, send]);
-	/** Sends one saved comment, with the user's note: Send to agent from its popover. */
-	const sendOne = useCallback((id: string, note?: string) => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key).filter((comment) => comment.id === id), note), [key, run]);
+	/** Sends one saved comment: Send to agent from its popover. */
+	const sendOne = useCallback((id: string) => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key).filter((comment) => comment.id === id)), [key, run]);
 
 	/** Keeps a comment on `place` on the file's list, to send with the others. */
 	const addAt = useCallback((place: ArtifactCommentPlace, feedback: string) => {
@@ -147,7 +147,7 @@ export function useArtifactCommentQueue({ focused = true, hostId, name, path, se
 	}, [run]);
 	const add = useCallback((target: FileAnnotationTarget, feedback: string) => addAt(artifactCommentPlace(target), feedback), [addAt]);
 	const sendNow = useCallback((target: FileAnnotationTarget, feedback: string) => sendAt(artifactCommentPlace(target), feedback), [sendAt]);
-	const sendAll = useCallback((note?: string) => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key), note), [key, run]);
+	const sendAll = useCallback(() => run(unsentArtifactComments(useArtifactCommentsStore.getState(), key)), [key, run]);
 	const remove = useCallback((id: string) => useArtifactCommentsStore.getState().remove(key, id), [key]);
 	const clear = useCallback(() => useArtifactCommentsStore.getState().clear(key), [key]);
 

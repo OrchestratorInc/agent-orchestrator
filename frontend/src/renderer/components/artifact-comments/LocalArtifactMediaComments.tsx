@@ -201,12 +201,11 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 						comment={shown}
 						number={shownIndex + 1}
 						onClose={() => setShown(null)}
-						name={title}
 						onRemove={() => {
 							queue.remove(shown.id);
 							setShown(null);
 						}}
-						onSend={(note) => queue.sendOne(shown.id, note)}
+						onSend={() => queue.sendOne(shown.id)}
 					/>
 				</div>
 			) : null}

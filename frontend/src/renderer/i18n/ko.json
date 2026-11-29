@@ -6120,7 +6120,5 @@
 	"artifactComments.local.below": "아래",
 	"artifactComments.local.pickOn": "이 파일의 일부에 댓글 달기",
 	"artifactComments.local.pickOff": "댓글 달기 끝내기",
-	"artifactComments.local.sendDescription_one": "이 파일을 만든 에이전트가 이 댓글을 메시지로 받습니다.",
-	"artifactComments.local.sendDescription_other": "이 파일을 만든 에이전트가 댓글 {{count}}개를 하나의 메시지로 받습니다.",
 	"artifactComments.local.notSent": "아직 보내지 않음"
 }

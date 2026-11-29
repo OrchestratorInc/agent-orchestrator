@@ -218,7 +218,6 @@ describe("SessionArtifactsView for a cloud session", () => {
 		expect(screen.getByRole("group", { name: "Zoom" })).toHaveClass("bottom-3");
 		expect(await screen.findByTestId("artifact-comments-bar")).toHaveClass("bottom-14");
 		await userEvent.click(within(await screen.findByTestId("artifact-comments-bar")).getByRole("button", { name: "Send to agent" }));
-		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Send" }));
 
 		await waitFor(() => expect(sendSessionMessageMock).toHaveBeenCalled());
 		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: expect.stringContaining("make the chart wider") });

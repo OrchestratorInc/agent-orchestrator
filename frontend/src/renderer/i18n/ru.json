@@ -6495,9 +6495,5 @@
 	"artifactComments.local.below": "ниже",
 	"artifactComments.local.pickOn": "Прокомментировать часть файла",
 	"artifactComments.local.pickOff": "Закончить комментирование",
-	"artifactComments.local.sendDescription_one": "Агент, создавший этот файл, получит комментарии ({{count}}) сообщением.",
-	"artifactComments.local.sendDescription_few": "Агент, создавший этот файл, получит эти комментарии ({{count}}) одним сообщением.",
-	"artifactComments.local.sendDescription_many": "Агент, создавший этот файл, получит эти комментарии ({{count}}) одним сообщением.",
-	"artifactComments.local.sendDescription_other": "Агент, создавший этот файл, получит эти комментарии ({{count}}) одним сообщением.",
 	"artifactComments.local.notSent": "Ещё не отправлено"
 }
