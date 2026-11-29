@@ -196,11 +196,41 @@ func TestSessionList_HintsWhenOnlyTerminatedOrchestratorIsHidden(t *testing.T) {
 	if !strings.Contains(out, "1 terminated orchestrator session hidden. Use --all --include-terminated to show.") {
 		t.Fatalf("terminated orchestrator hint missing:\n%s", out)
 	}
-	if !strings.Contains(out, "(no active worker sessions)") {
-		t.Fatalf("empty list with a hidden orchestrator should say no worker sessions:\n%s", out)
+	// Nothing is active, so "no active worker sessions" would wrongly suggest
+	// an orchestrator is still running.
+	if !strings.Contains(out, "(no active sessions)") {
+		t.Fatalf("empty list with only a terminated orchestrator should say no active sessions:\n%s", out)
 	}
 	if strings.Contains(out, "terminated session hidden") {
 		t.Fatalf("terminated orchestrator should not be reported as visible via --include-terminated alone:\n%s", out)
+	}
+}
+
+func TestSessionList_SaysNoWorkerSessionsWhenALiveOrchestratorIsHidden(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("active") == "true" {
+			_, _ = io.WriteString(w, `{"sessions":[`+sessionJSON("demo-orch", "demo", "orchestrator", "working", false)+`]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"sessions":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{
+		ProcessAlive: func(int) bool { return true },
+	}, "session", "ls", "--project", "demo")
+	if err != nil {
+		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
+	}
+	if !strings.Contains(out, "(no active worker sessions)") || !strings.Contains(out, "1 orchestrator session hidden. Use --all") {
+		t.Fatalf("a just-spawned orchestrator should read as hidden, not as a failed spawn:\n%s", out)
 	}
 }
 
@@ -1575,5 +1605,26 @@ func TestSessionClaimPRReview_RestoresSwitchesWhenTheClaimIsRefused(t *testing.T
 	}
 	if got := requests(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests=%#v want %#v", got, want)
+	}
+}
+
+// "turn failed" replaces only a label that would otherwise read idle: a
+// working or exited agent keeps its state, and `session get` shows the error.
+func TestSessionActivityLabelShowsTurnFailedOnlyInPlaceOfIdle(t *testing.T) {
+	for _, tc := range []struct {
+		state, lastTurnError, provision, want string
+	}{
+		{state: "idle", lastTurnError: "boom", want: "turn failed"},
+		{state: "", lastTurnError: "boom", want: "turn failed"},
+		{state: "working", lastTurnError: "boom", want: "working"},
+		{state: "exited", lastTurnError: "boom", want: "exited"},
+		{state: "idle", want: "idle"},
+		{state: "idle", lastTurnError: "boom", provision: "failed", want: "start failed"},
+	} {
+		sess := sessionDTO{LastTurnError: tc.lastTurnError, ProvisionState: tc.provision}
+		sess.Activity.State = tc.state
+		if got := sessionActivityLabel(sess); got != tc.want {
+			t.Errorf("state=%q error=%q provision=%q: label %q, want %q", tc.state, tc.lastTurnError, tc.provision, got, tc.want)
+		}
 	}
 }

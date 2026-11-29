@@ -188,7 +188,7 @@ Open Orchestrator.inc and point it at the repository you want it to manage. The 
 
 ### Install with your coding agent
 
-Ask your coding agent to "set up Orchestrator" and point it at [orchestrator.inc/install.md](https://orchestrator.inc/install.md), or at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup) in the docs. Both walk through the install, adding a repository, and starting a worker with the `ao` CLI.
+Ask your coding agent to "set up Orchestrator" and point it at [orchestrator.inc/install.md](https://orchestrator.inc/install.md), or at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup) in the docs. Both walk through the install, adding a repository, and starting a worker with the `ao` CLI: after installing, the agent runs `ao setup --json`, then `ao task start "<brief>" --wait`.
 
 Install from a terminal:
 

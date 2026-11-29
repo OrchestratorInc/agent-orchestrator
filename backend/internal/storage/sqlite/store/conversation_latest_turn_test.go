@@ -149,6 +149,14 @@ func TestListFailedLatestTurnsReadsLatestTurnError(t *testing.T) {
 	if _, ok := failed(); ok {
 		t.Fatal("a newer turn still reported the old failure")
 	}
+	// Rolling the failed turn back removes it from history, so nothing is
+	// reported once the newer turn is rolled back with it.
+	if _, err := s.RollbackTurns(ctx, conversation.ID, "turn-a", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if message, ok := failed(); ok {
+		t.Fatalf("rolled-back failed turn still reported: %q", message)
+	}
 }
 
 // lastTurnError follows the active branch: a failed turn on a branch the

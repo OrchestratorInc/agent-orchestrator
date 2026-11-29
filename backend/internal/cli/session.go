@@ -1305,9 +1305,10 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 	out := cmd.OutOrStdout()
 	if len(sessions) == 0 {
 		// An orchestrator that was just spawned is active but hidden by default;
-		// "(no active sessions)" would read as if the spawn had failed.
+		// "(no active sessions)" would read as if the spawn had failed. A hidden
+		// orchestrator that is terminated is not active, so it does not count.
 		empty := "(no active sessions)"
-		if hiddenOrchestratorCount > 0 {
+		if hiddenOrchestratorCount > hiddenTerminatedOrchestratorCount {
 			empty = "(no active worker sessions)"
 		}
 		if _, err := fmt.Fprintln(out, empty); err != nil {
