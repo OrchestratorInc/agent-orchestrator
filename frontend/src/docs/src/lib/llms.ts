@@ -25,12 +25,9 @@ export function sourceUrl(page: Page): string {
 
 /** The article as Markdown, headed by its title, URL and description. */
 export async function pageMarkdown(page: Page): Promise<string> {
-  const url = `${COMPANY.DOCS_URL}${articlePath(page.slugs)}`;
-  const header = [`# ${page.data.title}`, "", `URL: ${url}`];
+  const header = [`# ${page.data.title}`, "", `URL: ${COMPANY.DOCS_URL}${articlePath(page.slugs)}`];
   if (page.data.description) header.push("", `> ${page.data.description}`);
-  // Links to a section of the same article are written as `](#id)`; like
-  // other docs links in the copies, they point at the Markdown copy.
-  const body = (await page.data.getText("processed")).trim().replaceAll("](#", `](${COMPANY.DOCS_URL}${markdownPath(page.slugs)}#`);
+  const body = (await page.data.getText("processed")).trim();
   return `${header.join("\n")}\n\n${body}\n`;
 }
 

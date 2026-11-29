@@ -1,4 +1,4 @@
-import type { BlockContent, DefinitionContent, ListItem, Nodes, Paragraph, Parents, PhrasingContent, RootContent } from "mdast";
+import type { BlockContent, DefinitionContent, ListItem, Nodes, Paragraph, Parents, PhrasingContent, Root, RootContent } from "mdast";
 import type { MdxJsxAttribute, MdxJsxExpressionAttribute, MdxJsxFlowElement, MdxJsxTextElement } from "mdast-util-mdx";
 import type { Info, State } from "mdast-util-to-markdown";
 import { toString } from "mdast-util-to-string";
@@ -196,10 +196,37 @@ function plain(nodes: RootContent[]): RootContent[] {
   return nodes.flatMap((node): RootContent[] => {
     if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") return plain(replacement(node));
     const copy = { ...node };
-    if ("url" in copy) copy.url = absoluteDocsUrl(copy.url);
+    if ("url" in copy) copy.url = copy.data?.exportUrl ?? absoluteDocsUrl(copy.url);
     if ("children" in copy) (copy as Parents).children = plain(copy.children as RootContent[]) as Parents["children"];
     return [copy as RootContent];
   });
+}
+
+declare module "mdast" {
+  interface Data {
+    /** Where a link points in the Markdown copy, set by `remarkExportLinks`. */
+    exportUrl?: string;
+  }
+}
+
+/**
+ * A remark plugin that gives each link to a section of the same article
+ * (`#id`) the absolute URL its Markdown copy uses, as `data.exportUrl`. The
+ * site keeps the relative link; only the export reads it.
+ */
+export function remarkExportLinks() {
+  return (tree: Root, file: { path?: string }) => {
+    const article = file.path?.split("/content/").pop();
+    if (!article) return;
+    const page = absoluteDocsUrl(`/${article.replace(/\.mdx$/, "").replace(/(^|\/)index$/, "")}`);
+    const visit = (node: Nodes) => {
+      if ((node.type === "link" || node.type === "definition") && node.url.startsWith("#")) {
+        node.data = { ...node.data, exportUrl: `${page}${node.url}` };
+      }
+      if ("children" in node) for (const child of node.children) visit(child);
+    };
+    visit(tree);
+  };
 }
 
 /** The options of the processed Markdown, set in `source.config.ts` and used by the tests. */

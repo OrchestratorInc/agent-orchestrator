@@ -9,7 +9,9 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "./downloads";
-import { absoluteDocsUrl, JSX_TAG, PROCESSED_MARKDOWN } from "./markdown-export";
+import type { Nodes } from "mdast";
+import { toString } from "mdast-util-to-string";
+import { absoluteDocsUrl, JSX_TAG, PROCESSED_MARKDOWN, remarkExportLinks } from "./markdown-export";
 
 const contentDir = fileURLToPath(new URL("../../content/", import.meta.url));
 
@@ -23,37 +25,65 @@ function articles(dir = contentDir): string[] {
 }
 
 /** An article's Markdown copy, made the way the docs build makes it. */
-async function exported(source: string): Promise<string> {
+async function exported(source: string, path = join(contentDir, "page.mdx")): Promise<string> {
   const body = source.replace(/^---\n[\s\S]*?\n---\n/, "");
   const processor = unified()
     .use(remarkParse)
     .use(remarkMdx)
     .use(remarkGfm)
+    .use(remarkExportLinks)
     .use(remarkLLMs, { ...PROCESSED_MARKDOWN, _data: true });
-  const file = { value: body, data: {} as { markdown?: string } };
+  const file = { value: body, path, data: {} as { markdown?: string } };
   await processor.run(processor.parse(body), file as never);
   return file.data.markdown ?? "";
 }
 
-/** Markdown with code blocks and code spans removed, where a `<Tag>` is only an example. */
-function withoutCode(markdown: string): string {
-  return markdown.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, "").replace(/(`+)[^`]*?\1/g, "");
+/**
+ * The text outside code in exported Markdown, one entry per text or HTML
+ * node, and every link target. Code is left out, where a `<Tag>` is only an
+ * example.
+ */
+function outsideCode(markdown: string): { text: string[]; urls: string[] } {
+  const text: string[] = [];
+  const urls: string[] = [];
+  const visit = (node: Nodes) => {
+    if (node.type === "code" || node.type === "inlineCode") return;
+    if (node.type === "text" || node.type === "html") text.push(node.value);
+    if ("url" in node) urls.push(node.url);
+    if ("children" in node) for (const child of node.children) visit(child);
+  };
+  visit(unified().use(remarkParse).use(remarkGfm).parse(markdown));
+  return { text, urls };
+}
+
+/** A heading's id on the site: its text in lower case, without punctuation, with spaces as hyphens. */
+function headingId(text: string): string {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^\w\s-]/g, "")
+    .replace(/\s+/g, "-");
+}
+
+/** The site path of an article file, e.g. `/guides/cloud` or `/`. */
+function articlePath(path: string): string {
+  return `/${relative(contentDir, path).replace(/\.mdx$/, "").replace(/(^|\/)index$/, "")}`.replace(/\/$/, "") || "/";
 }
 
 describe("Markdown export", () => {
   it.each(articles().map((path) => [relative(contentDir, path), path]))("%s has no JSX tags", async (_name, path) => {
-    const markdown = withoutCode(await exported(readFileSync(path, "utf8")));
-    expect(markdown.split("\n").filter((line) => JSX_TAG.test(line))).toEqual([]);
+    const { text } = outsideCode(await exported(readFileSync(path, "utf8"), path));
+    expect(text.filter((value) => JSX_TAG.test(value))).toEqual([]);
   });
 
   it.each(articles().map((path) => [relative(contentDir, path), path]))("%s has no HTML tags", async (_name, path) => {
-    const markdown = withoutCode(await exported(readFileSync(path, "utf8")));
-    expect(markdown.split("\n").filter((line) => /<\/?[a-z][a-z0-9-]*(\s[^>]*)?\/?>/.test(line))).toEqual([]);
+    const { text } = outsideCode(await exported(readFileSync(path, "utf8"), path));
+    expect(text.filter((value) => /<\/?[a-z][a-z0-9-]*(\s[^>]*)?\/?>/.test(value))).toEqual([]);
   });
 
   it.each(articles().map((path) => [relative(contentDir, path), path]))("%s has no site-relative links", async (_name, path) => {
-    const markdown = withoutCode(await exported(readFileSync(path, "utf8")));
-    expect(markdown.match(/\]\(\/[^)]*\)/g) ?? []).toEqual([]);
+    const { urls } = outsideCode(await exported(readFileSync(path, "utf8"), path));
+    expect(urls.filter((url) => url.startsWith("/") || url.startsWith("#"))).toEqual([]);
   });
 
   it("writes cards as a list of absolute links", async () => {
@@ -131,6 +161,43 @@ describe("Markdown export", () => {
   it("leaves components inside code blocks alone", async () => {
     const source = '```mdx\n<InstallDownloads />\n<Card title="x" href="/x" />\n```\n\n- ```mdx\n  <InstallDownloads />\n  ```\n';
     expect(await exported(source)).toBe(source);
+  });
+
+  it("points section links at the article's Markdown copy, but not inside code", async () => {
+    const markdown = await exported("See [setup](#setup) or `[setup](#setup)`.\n\n```md\n[setup](#setup)\n```\n", join(contentDir, "guides/cloud.mdx"));
+    expect(markdown).toBe("See [setup](https://docs.orchestrator.inc/guides/cloud.md#setup) or `[setup](#setup)`.\n\n```md\n[setup](#setup)\n```\n");
+  });
+
+  it("does not flag a tag inside a code span that holds a backtick", () => {
+    expect(outsideCode("``<Card /> `tick``\n").text.filter((value) => JSX_TAG.test(value))).toEqual([]);
+  });
+
+  it("links only to headings that exist, not to old heading ids kept as anchors", () => {
+    const parse = (path: string) => unified().use(remarkParse).use(remarkMdx).use(remarkGfm).parse(readFileSync(path, "utf8").replace(/^---\n[\s\S]*?\n---\n/, ""));
+    const headings = new Map<string, Set<string>>();
+    const links: [from: string, href: string][] = [];
+    for (const path of articles()) {
+      const ids = new Set<string>();
+      const visit = (node: Nodes) => {
+        if (node.type === "heading") ids.add(headingId(toString(node)));
+        if (node.type === "link") links.push([articlePath(path), node.url]);
+        if (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") {
+          for (const attr of node.attributes) {
+            if (attr.type === "mdxJsxAttribute" && attr.name === "href" && typeof attr.value === "string") links.push([articlePath(path), attr.value]);
+          }
+        }
+        if ("children" in node) for (const child of node.children) visit(child as Nodes);
+      };
+      visit(parse(path));
+      headings.set(articlePath(path), ids);
+    }
+    const broken = links.filter(([from, href]) => {
+      const match = /^(\/[^#]*)?#(.+)$/.exec(href);
+      if (!match) return false;
+      const target = match[1] ? match[1].replace(/\/$/, "") || "/" : from;
+      return headings.has(target) && !headings.get(target)!.has(match[2]!);
+    });
+    expect(broken).toEqual([]);
   });
 
   it("keeps external links and fragments", () => {

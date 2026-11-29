@@ -1,6 +1,6 @@
 import remarkGfm from "remark-gfm";
 import { defineDocs, defineConfig } from "fumadocs-mdx/config";
-import { PROCESSED_MARKDOWN } from "./src/lib/markdown-export";
+import { PROCESSED_MARKDOWN, remarkExportLinks } from "./src/lib/markdown-export";
 
 export const docs = defineDocs({
   dir: "content",
@@ -12,7 +12,7 @@ export const docs = defineDocs({
 
 export default defineConfig({
   mdxOptions: {
-    remarkPlugins: [remarkGfm],
+    remarkPlugins: [remarkGfm, remarkExportLinks],
     remarkStructureOptions: {
       stringify: {
         stringify(node) {
