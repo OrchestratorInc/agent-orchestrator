@@ -447,18 +447,17 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	).join("|");
 	const visibleUnreadIds = useMemo(() => {
 		const ids = new Set<string>();
-		for (const item of getCachedNotifications(unreadQuery.data)) {
-			if (item.status === "unread") ids.add(item.id);
-		}
+		// Only displayed history rows count as seen. Refreshing the badge's
+		// unread query can load older rows that the panel has not shown yet.
 		for (const item of notifications) {
 			if (item.status === "unread") ids.add(item.id);
 		}
 		return [...ids];
-	}, [notifications, unreadQuery.data]);
+	}, [notifications]);
 	const visibleUnreadKey = visibleUnreadIds.join("|");
 
-	// Opening the panel acknowledges what has actually been loaded. Later unread
-	// rows are acknowledged as they appear, keeping the unread pagination cursor.
+	// Opening the panel acknowledges displayed history rows. Later unread rows
+	// are acknowledged when history pagination brings them into the panel.
 	useEffect(() => {
 		if (!open) {
 			setHighlightedIds(new Set());
@@ -466,7 +465,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 			acknowledgedIdsRef.current = new Set();
 			return;
 		}
-		if (unreadQuery.isLoading) return;
+		if (allQuery.isLoading) return;
 
 		const visibleIds = visibleUnreadKey === "" ? [] : visibleUnreadKey.split("|");
 		const newly = visibleIds.filter((id) => !acknowledgedIdsRef.current.has(id));
@@ -493,7 +492,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 				for (const id of newly) acknowledgedIdsRef.current.delete(id);
 				setMarkReadError(error instanceof Error ? error.message : t("notify.couldNotMarkAllRead"));
 			});
-	}, [ackRetryNonce, markAllMutate, open, t, unreadQuery.isLoading, visibleUnreadKey]);
+	}, [ackRetryNonce, allQuery.isLoading, markAllMutate, open, t, visibleUnreadKey]);
 	useEffect(() => {
 		if (!open) {
 			acknowledgedRemoteIdsRef.current.clear();
