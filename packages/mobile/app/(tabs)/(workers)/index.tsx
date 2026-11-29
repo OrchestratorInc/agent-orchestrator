@@ -264,7 +264,9 @@ export default function FleetScreen() {
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android.
 	const largeTitle = useLargeTitle(boardTitle("(workers)"), undefined, { accessory: unpaired ? null : freshnessLine, resetKey: boardIdentityKey });
-	const listHeader = unpaired ? largeTitle.header : (
+	// The expired-session banner shows on the unpaired board too: an account
+	// that only used Cloud has no machine left to keep the board paired.
+	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
 		<>
 			{largeTitle.header}
 			{largeTitle.accessory}

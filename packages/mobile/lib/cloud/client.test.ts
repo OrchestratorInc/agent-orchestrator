@@ -200,3 +200,50 @@ describe("cloud client", () => {
 		await expect(collectPages(async (cursor) => pages[cursor ?? "first"])).resolves.toEqual([1, 2, 3]);
 	});
 });
+
+// The answer's body is read inside the deadline too: a server that sends
+// headers and then stalls must not leave a stream open or an upload waiting.
+describe("cloud client deadlines", () => {
+	const stalled = (status: number) => ({ ok: status < 400, status, headers: new Headers(), text: () => new Promise<string>(() => {}) }) as unknown as Response;
+
+	it("gives up on an event stream whose refusal never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(503));
+			let error: unknown = "pending";
+			void client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(error).toBeInstanceOf(CloudError);
+			expect(cloudErrorMessage(error)).toMatch(/reach Orchestrator Cloud/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still hands back an accepted stream without reading it", async () => {
+		const body = new ReadableStream();
+		const { client } = harness(() => new Response(body, { status: 200 }));
+		const stream = await client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal });
+		expect(stream.body).toBe(body);
+	});
+
+	it("gives up on an upload whose answer never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(200));
+			let error: unknown = "pending";
+			void client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(120_000);
+			expect(error).toBeInstanceOf(CloudError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reads an upload's attachment and a refusal's message", async () => {
+		const accepted = harness(() => ok({ attachment: { id: "att1", name: "a.txt" } }, 201));
+		await expect(accepted.client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" })).resolves.toMatchObject({ id: "att1" });
+		const refused = harness(() => ok({ code: "too_large", message: "That file is too large." }, 413));
+		await expect(refused.client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" })).rejects.toMatchObject({ status: 413, message: "That file is too large." });
+	});
+});

@@ -303,6 +303,31 @@ describe("CloudProvider", () => {
 		}
 	});
 
+	// Once a registration is on its way to the control plane, the DELETE must
+	// not overtake it, however long it takes: the wait ends only at its answer.
+	it("waits for a registration already sent before removing it, past the cap", async () => {
+		const order: string[] = [];
+		fixtures.register.mockImplementation((_client: unknown, options: { sending?: () => void }) => new Promise((resolve) => {
+			options.sending?.();
+			setTimeout(() => { order.push("registered"); resolve({ ok: true }); }, 8_000);
+		}));
+		fixtures.unregister.mockImplementation(async () => { order.push("removed"); return true; });
+		vi.useFakeTimers();
+		try {
+			await mount();
+			let done = false;
+			void latest!.signOut().then(() => { done = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+			expect(order).toEqual([]);
+			expect(done).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+			expect(order).toEqual(["registered", "removed"]);
+			expect(done).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();

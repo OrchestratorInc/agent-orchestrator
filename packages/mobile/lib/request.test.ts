@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { isAbortError, request, requestJson, TimeoutError, withDeadline } from "./request";
+import { isAbortError, request, requestBuffered, requestJson, TimeoutError, withDeadline } from "./request";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -85,4 +85,16 @@ it("bounds work that is not a request of ours", async () => {
 	expect(result?.error).toBeInstanceOf(TimeoutError);
 	expect((result?.error as Error).message).toBe("Push token timed out");
 	await expect(withDeadline(Promise.resolve("token"), 5_000)).resolves.toBe("token");
+});
+
+// A fetch-shaped call (coding-agent sign-in) reads its answer later: buffered,
+// the read is inside the deadline, and what comes back reads as a Response.
+it("reads a buffered answer inside the deadline", async () => {
+	vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, statusText: "OK", headers: new Headers(), text: () => new Promise(() => {}) })));
+	const stalled = await outcome(requestBuffered("https://example.test/token", { timeoutMs: 2_000 }), 2_000);
+	expect(stalled?.error).toBeInstanceOf(TimeoutError);
+	vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 400, statusText: "Bad Request", headers: new Headers(), text: async () => '{"error":"invalid"}' })));
+	const answer = await requestBuffered("https://example.test/token");
+	expect(answer.status).toBe(400);
+	await expect(answer.json()).resolves.toEqual({ error: "invalid" });
 });

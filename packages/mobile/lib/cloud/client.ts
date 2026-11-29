@@ -264,24 +264,26 @@ export function createCloudClient(options: CloudClientOptions) {
 		openEventStream: async (orgId: string, sessionId: string, input: { after: number; signal: AbortSignal }): Promise<Response> => {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
-			let response: Response;
+			let answered = false;
 			try {
-				// Bounded until the stream opens; its body then runs until `signal` aborts.
-				response = await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after) }), {
+				// Bounded until the stream opens, a refusal's body included; an
+				// accepted stream's body then runs until `signal` aborts.
+				return await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after) }), {
 					method: "GET",
 					headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
 					signal: input.signal,
 					timeoutMs: STREAM_OPEN_TIMEOUT_MS,
 					fetch: nativeFetch,
+				}, async (response) => {
+					answered = true;
+					if (!response.ok) throw await refusal(response);
+					return response;
 				});
 			} catch (cause) {
 				if (input.signal.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+				if (answered && !isTimeoutError(cause)) throw cause;
 				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 			}
-			if (!response.ok) {
-				throw await refusal(response);
-			}
-			return response;
 		},
 		/**
 		 * Uploads a file for a message to carry: its bytes, its plain file name,
@@ -290,25 +292,27 @@ export function createCloudClient(options: CloudClientOptions) {
 		uploadAttachment: async (orgId: string, sessionId: string, input: { name: string; bytes: Uint8Array; sha256: string; contentType: string; signal?: AbortSignal }): Promise<CloudAttachment> => {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
-			let response: Response;
+			let answered = false;
 			try {
-				response = await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name }), {
+				// The answer, refusal or attachment, is read inside the upload's deadline.
+				return await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name }), {
 					method: "POST",
 					headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": input.contentType || "application/octet-stream", [ARTIFACT_SHA256_HEADER]: input.sha256 },
 					body: input.bytes as unknown as BodyInit,
 					signal: input.signal,
 					timeoutMs: UPLOAD_TIMEOUT_MS,
 					fetch: nativeFetch,
+				}, async (response) => {
+					answered = true;
+					if (!response.ok) throw await refusal(response);
+					const { attachment } = JSON.parse(await response.text()) as { attachment: CloudAttachment };
+					return attachment;
 				});
 			} catch (cause) {
 				if (input.signal?.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+				if (answered && !isTimeoutError(cause)) throw cause;
 				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 			}
-			if (!response.ok) {
-				throw await refusal(response);
-			}
-			const { attachment } = JSON.parse(await response.text()) as { attachment: CloudAttachment };
-			return attachment;
 		},
 		/** Where an attachment's bytes download from, with the header that reads them. */
 		attachmentRequest: async (orgId: string, sessionId: string, attachmentId: string): Promise<{ url: string; headers: Record<string, string> }> => ({

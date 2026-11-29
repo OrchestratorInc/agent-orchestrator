@@ -89,6 +89,19 @@ export function requestJson<T>(input: string, options: RequestOptions = {}): Pro
 }
 
 /**
+ * A drop-in for fetch whose deadline covers the whole body: it is read inside
+ * `request` and handed back as an in-memory Response, so a caller written
+ * against fetch (reading .json() or .text() later) can't wait on a stalled
+ * body. For small answers only (tokens, codes), never streams or files.
+ */
+export function requestBuffered(input: string, options: RequestOptions = {}): Promise<Response> {
+	return request(input, options, async (response) => {
+		const text = await response.text();
+		return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
+	});
+}
+
+/**
  * Settle `work` within `ms`, for work that is not a request we make ourselves:
  * a native module (the Expo push token from FCM/APNs) or a promise someone else
  * started. The work itself is not cancelled; only the wait for it ends.
