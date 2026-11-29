@@ -156,8 +156,8 @@ func (c *conversation) decorateAnnouncedLaunch(tool *toolState, detail map[strin
 }
 
 // noteAnnouncedLaunch keeps a launch, in the order the agent made them, for
-// the announcement that will follow it.
-func (c *conversation) noteAnnouncedLaunch(tool *toolState) {
+// the announcement that will follow it. turn is the one its activity filed on.
+func (c *conversation) noteAnnouncedLaunch(tool *toolState, turn string) {
 	if _, ok := c.announcedLaunchOf(tool); !ok {
 		return
 	}
@@ -174,7 +174,7 @@ func (c *conversation) noteAnnouncedLaunch(tool *toolState) {
 	if len(c.announcedLaunches) >= maxAnnouncedLaunches {
 		c.announcedLaunches = slices.Delete(c.announcedLaunches, 0, 1)
 	}
-	c.announcedLaunches = append(c.announcedLaunches, &announcedLaunch{id: tool.id, turn: c.activeTurn, tool: &snapshot})
+	c.announcedLaunches = append(c.announcedLaunches, &announcedLaunch{id: tool.id, turn: turn, tool: &snapshot})
 }
 
 // announcedSubagentNotification handles an announcement. It reports whether

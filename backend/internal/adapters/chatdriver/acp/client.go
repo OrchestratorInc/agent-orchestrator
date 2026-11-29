@@ -872,7 +872,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
-		c.noteAnnouncedLaunch(tool)
+		c.noteAnnouncedLaunch(tool, turnID)
 	case update.ToolCallUpdate != nil:
 		tool := c.mergeToolUpdate(update.ToolCallUpdate)
 		if delta := terminalOutput(update.ToolCallUpdate.Meta); delta != "" {
@@ -882,7 +882,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
-		c.noteAnnouncedLaunch(tool)
+		c.noteAnnouncedLaunch(tool, turnID)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		plan.SpansTurns = c.plansSpanTurns

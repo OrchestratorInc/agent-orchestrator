@@ -225,7 +225,7 @@ func TestGrokSpawnFindsItsLaunch(t *testing.T) {
 	launch := func(id, description string) {
 		tool := newToolStateFromCall(grokSpawnCall(id, description).ToolCall)
 		conv.tools[id] = tool
-		conv.noteAnnouncedLaunch(tool)
+		conv.noteAnnouncedLaunch(tool, "turn-1")
 	}
 	notify := func(frame map[string]any) {
 		encoded, _ := json.Marshal(frame["params"])
@@ -243,7 +243,7 @@ func TestGrokSpawnFindsItsLaunch(t *testing.T) {
 	}
 	// A launch whose result names the subagent wins over an older match.
 	conv.tools["call_a"].rawOutput = map[string]any{"text": "Subagent started in background.\nsubagent_id: child-c"}
-	conv.noteAnnouncedLaunch(conv.tools["call_a"])
+	conv.noteAnnouncedLaunch(conv.tools["call_a"], "turn-1")
 	notify(grokSpawned("parent", "child-c", "Run the tests"))
 	if got := conv.announced["child-c"].launch; got != "call_a" {
 		t.Fatalf("child-c launch = %q, want call_a, whose result names it", got)
@@ -353,7 +353,7 @@ func TestGrokLateAnnouncementFilesOnItsLaunchTurn(t *testing.T) {
 	tool := newToolStateFromCall(grokSpawnCall("call_a", "Read the docs").ToolCall)
 	tool.rawOutput = map[string]any{"text": "subagent_id: child-a"}
 	conv.tools["call_a"] = tool
-	conv.noteAnnouncedLaunch(tool)
+	conv.noteAnnouncedLaunch(tool, "turn-1")
 	// The next turn starts with a fresh tool list.
 	conv.activeTurn = "turn-2"
 	conv.tools = map[string]*toolState{}
@@ -376,7 +376,7 @@ func TestGrokFinishedChildrenMakeRoomForNewOnes(t *testing.T) {
 	conv.announced["old-1"] = &announcedChild{launch: "call_old", turn: "turn-1", parent: "old-0"}
 	tool := newToolStateFromCall(grokSpawnCall("call_new", "New work").ToolCall)
 	conv.tools["call_new"] = tool
-	conv.noteAnnouncedLaunch(tool)
+	conv.noteAnnouncedLaunch(tool, "turn-1")
 	encoded, _ := json.Marshal(grokSpawned("parent", "new", "New work")["params"])
 	conv.announcedSubagentNotification(encoded)
 	if conv.announced["new"] == nil {
@@ -387,5 +387,19 @@ func TestGrokFinishedChildrenMakeRoomForNewOnes(t *testing.T) {
 	}
 	if len(conv.announced) != 3 {
 		t.Fatalf("kept %d children, want the live pair and the new one", len(conv.announced))
+	}
+}
+
+func TestGrokLaunchKeepsTheTurnItFiledOn(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 4)
+	tool := newToolStateFromCall(grokSpawnCall("call_a", "Read the docs").ToolCall)
+	tool.rawOutput = map[string]any{"text": "subagent_id: child-a"}
+	// The turn ended between the launch's activity and its note.
+	conv.activeTurn = ""
+	conv.noteAnnouncedLaunch(tool, "turn-1")
+	encoded, _ := json.Marshal(grokSpawned("parent", "child-a", "Read the docs")["params"])
+	conv.announcedSubagentNotification(encoded)
+	if got := conv.announced["child-a"]; got == nil || got.turn != "turn-1" {
+		t.Fatalf("child-a = %+v, want it on turn-1, where its launch filed", got)
 	}
 }
