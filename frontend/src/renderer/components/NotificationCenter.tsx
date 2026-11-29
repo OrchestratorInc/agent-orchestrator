@@ -22,7 +22,7 @@ import {
 	MessageSquare,
 	X,
 } from "@/components/app-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
 	useClearAllNotificationsMutation,
 	useClearNotificationMutation,
@@ -96,8 +96,9 @@ function useDeliveryPreferences(): NotificationPreferences {
 
 /**
  * The bell's count: what the servers report unread, less the unread rows the
- * person's preferences ignore. Only loaded rows can be subtracted, so with more
- * than a page of unread ignored rows the count can run high until they load.
+ * person's preferences ignore. Only the first unread page is loaded, and
+ * nothing loads the rest into it, so with more than a page of unread ignored
+ * rows on one machine the count stays high by the ignored rows past that page.
  */
 function bellUnreadCount(
 	preferences: NotificationPreferences,
@@ -866,9 +867,24 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	// Loaded rows can all be ones the preferences hide while older ones remain,
 	// so the list (and its way to load more) stays up until history runs out.
 	const hasEarlier = localHasMore || remoteAll.hosts.some((host) => Boolean(remoteEarlierCursor(host)));
-	// An empty list has nothing to scroll, so local history keeps loading on
-	// its own until an allowed row shows or it ends.
-	const seekLocal = open && preferencesLoaded && preferences.enabled && isEmpty && localHasMore;
+	// A list that cannot scroll never asks for more: an empty one, or one whose
+	// preferences hid most of a page, leaving too few rows to fill it. Local
+	// history keeps loading on its own until the rows fill the list or it ends.
+	const listRef = useRef<HTMLDivElement | null>(null);
+	const [listUnfilled, setListUnfilled] = useState(false);
+	const measureList = useCallback(() => {
+		const list = listRef.current;
+		// Unmeasured (no layout yet) counts as filled, so nothing loads on a guess.
+		setListUnfilled(Boolean(list && list.clientHeight > 0 && list.scrollHeight <= list.clientHeight));
+	}, []);
+	// The list mounts with the panel's portal, after the panel opens, so it is
+	// measured as it attaches and again whenever the rows change.
+	const attachList = useCallback((list: HTMLDivElement | null) => {
+		listRef.current = list;
+		measureList();
+	}, [measureList]);
+	useLayoutEffect(measureList, [measureList, rows]);
+	const seekLocal = open && preferencesLoaded && preferences.enabled && (isEmpty || listUnfilled) && localHasMore;
 	const fetchNextLocalPage = allQuery.fetchNextPage;
 	useEffect(() => {
 		if (!seekLocal || allQuery.isFetchingNextPage || allQuery.isFetchNextPageError) return;
@@ -1006,6 +1022,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 						<>
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
+						ref={attachList}
 						className="board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain"
 						onScroll={loadEarlierOnScroll}
 						role="list"

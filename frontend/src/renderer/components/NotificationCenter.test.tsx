@@ -1276,6 +1276,58 @@ describe("NotificationCenter with notification preferences", () => {
 		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 
+	it("keeps loading earlier history while the rows the preferences leave cannot fill the list", async () => {
+		cloudNotificationsMock.mockReturnValue(emptyCloudResult);
+		// Three of the page's four rows are hidden: the one left shows, but cannot fill the list.
+		mute({ mutedKinds: ["needs_input"] });
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+			notificationQueryResult(status, { hasNextPage: status === "all" }),
+		);
+		// The list is laid out 420px high around a row 80px tall, so it cannot scroll.
+		const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.getAttribute("role") === "list" ? 420 : 0;
+		});
+		const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.getAttribute("role") === "list" ? 80 : 0;
+		});
+		try {
+			renderNotificationCenter();
+			await userEvent.click(screen.getByRole("button", { name: /unread notifications|Notifications/ }));
+			await screen.findByRole("dialog", { name: "Notifications" });
+
+			expect(within(screen.getByRole("list")).getAllByRole("listitem")).toHaveLength(1);
+			await waitFor(() => expect(fetchNextPageMock).toHaveBeenCalledTimes(1));
+		} finally {
+			clientHeight.mockRestore();
+			scrollHeight.mockRestore();
+		}
+	});
+
+	it("waits for a scroll once the rows fill the list", async () => {
+		cloudNotificationsMock.mockReturnValue(emptyCloudResult);
+		mute({ mutedKinds: ["needs_input"] });
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) =>
+			notificationQueryResult(status, { hasNextPage: status === "all" }),
+		);
+		const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.getAttribute("role") === "list" ? 420 : 0;
+		});
+		const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+			return this.getAttribute("role") === "list" ? 900 : 0;
+		});
+		try {
+			renderNotificationCenter();
+			await userEvent.click(screen.getByRole("button", { name: /unread notifications|Notifications/ }));
+			await screen.findByRole("dialog", { name: "Notifications" });
+
+			await act(async () => undefined);
+			expect(fetchNextPageMock).not.toHaveBeenCalled();
+		} finally {
+			clientHeight.mockRestore();
+			scrollHeight.mockRestore();
+		}
+	});
+
 	it("shows and acknowledges nothing until the saved preferences have loaded", async () => {
 		useNotificationPreferencesStore.setState({ loaded: false });
 		renderNotificationCenter();
