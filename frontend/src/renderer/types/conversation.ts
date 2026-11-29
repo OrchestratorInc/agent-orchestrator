@@ -116,9 +116,41 @@ export interface ConversationUsageLimit {
 	resumeError?: string;
 }
 
+/**
+ * Who ended a Cloud session whose end cut a turn off: its orchestrator (an
+ * `ao kill`), an automation (its run's time limit or next run), the viewer,
+ * another person (with their name when the control plane sent it), or nobody
+ * known (a system cleanup).
+ */
+export type SessionEndedBy =
+	| { kind: "orchestrator" }
+	| { kind: "automation" }
+	| { kind: "you" }
+	| { kind: "user"; name?: string }
+	| { kind: "unknown" };
+
+/**
+ * Who stopped a Cloud turn with Stop: the viewer, or another person (with their
+ * name when the control plane sent it).
+ */
+export type TurnStoppedBy = { kind: "you" } | { kind: "user"; name?: string };
+
 export interface ConversationTurn {
 	id: string;
 	state: TurnState;
+	/**
+	 * An interrupted Cloud turn its session's end cut off (chat.turn_interrupted of
+	 * reason session_ended), not a Stop: it reads as the session ending, with who
+	 * ended it, rather than as the viewer's interruption.
+	 */
+	sessionEnded?: SessionEndedBy;
+	/**
+	 * An interrupted Cloud turn a person stopped, when the control plane says who
+	 * (chat.turn_interrupted's stoppedBy): it reads as their Stop, so a teammate's
+	 * does not read as the viewer's. Absent from an older control plane, which
+	 * keeps today's line.
+	 */
+	stoppedBy?: TurnStoppedBy;
 	/**
 	 * An undo discarded this turn. Its messages and activities are absent from the
 	 * snapshot, because the agent no longer remembers them; the turn is still
