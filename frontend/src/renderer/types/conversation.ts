@@ -394,6 +394,8 @@ export interface CommandDetail {
 	subagentType?: string;
 	/** A subagent launch that settles as soon as the child starts; its hand-back says when it finished. */
 	background?: boolean;
+	/** A grandchild's hand-back filed under its parent child's launch: a step, not that launch's report. */
+	nestedHandback?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;

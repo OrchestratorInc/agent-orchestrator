@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -293,5 +294,95 @@ func TestGrokFinishEndsTheRunWhateverItsStatus(t *testing.T) {
 		if handback.Summary != announcedHandbackTool || handback.ActivityStatus != test.want || input["message"] != test.report {
 			t.Fatalf("%s: hand-back = %+v %v", test.status, handback, input)
 		}
+	}
+}
+
+func TestGrokFinishSettlesToolsTheChildLeftOpen(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 8)
+	conv.announced = map[string]*announcedChild{"child": {
+		launch: "call_x", turn: "turn-1", run: "at1",
+		tools: map[string]*toolState{"t1": {id: "t1", title: "Run tests", status: acpsdk.ToolCallStatusInProgress}},
+	}}
+	encoded, _ := json.Marshal(grokFinished("parent", "child", "killed", "")["params"])
+	if !conv.announcedSubagentNotification(encoded) {
+		t.Fatal("not handled")
+	}
+	tool := nextEvent(t, conv.events)
+	if tool.Kind != ports.ChatEventActivityCompleted || tool.ActivityStatus != domain.ActivityStatusCancelled ||
+		tool.ProviderItemID != conv.providerItemID("subagent-tool:"+lengthPrefixedTuple("child", "t1")) {
+		t.Fatalf("open tool = %+v, want it settled as cancelled", tool)
+	}
+	if handback := nextEvent(t, conv.events); handback.Summary != announcedHandbackTool {
+		t.Fatalf("then = %+v, want the hand-back", handback)
+	}
+	if conv.announced["child"].tools != nil {
+		t.Fatal("the run's tools must be cleared")
+	}
+}
+
+func TestGrokGrandchildHandbackIsNotItsParentsReport(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 8)
+	conv.announced = map[string]*announcedChild{
+		"child":      {launch: "call_x", turn: "turn-1", run: "at1.child"},
+		"grandchild": {launch: "call_x", parent: "child", turn: "turn-1", run: "at1.grandchild"},
+	}
+	read := func(child string) map[string]any {
+		parent := "parent"
+		if child == "grandchild" {
+			parent = "child"
+		}
+		encoded, _ := json.Marshal(grokFinished(parent, child, "completed", "done")["params"])
+		if !conv.announcedSubagentNotification(encoded) {
+			t.Fatalf("%s: not handled", child)
+		}
+		var detail map[string]any
+		_ = json.Unmarshal(nextEvent(t, conv.events).Detail, &detail)
+		return detail
+	}
+	if detail := read("grandchild"); detail["nestedHandback"] != true {
+		t.Fatalf("grandchild hand-back = %v, want nestedHandback", detail)
+	}
+	if detail := read("child"); detail["nestedHandback"] != nil {
+		t.Fatalf("child hand-back = %v, must be its launch's report", detail)
+	}
+}
+
+func TestGrokLateAnnouncementFilesOnItsLaunchTurn(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 4)
+	tool := newToolStateFromCall(grokSpawnCall("call_a", "Read the docs").ToolCall)
+	tool.rawOutput = map[string]any{"text": "subagent_id: child-a"}
+	conv.tools["call_a"] = tool
+	conv.noteAnnouncedLaunch(tool)
+	conv.activeTurn = "turn-2"
+	encoded, _ := json.Marshal(grokSpawned("parent", "child-a", "Read the docs")["params"])
+	conv.announcedSubagentNotification(encoded)
+	if got := conv.announced["child-a"]; got == nil || got.turn != "turn-1" {
+		t.Fatalf("child-a = %+v, want it on turn-1, which launched it", got)
+	}
+}
+
+func TestGrokFinishedChildrenMakeRoomForNewOnes(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 4)
+	conv.announced = map[string]*announcedChild{}
+	for i := range maxAnnouncedChildren {
+		conv.announced[fmt.Sprintf("old-%d", i)] = &announcedChild{launch: "call_old", turn: "turn-1", finished: true}
+	}
+	// A finished child whose own child still runs stays: the grandchild's
+	// announcements arrive on its session.
+	conv.announced["old-0"].finished = true
+	conv.announced["old-1"] = &announcedChild{launch: "call_old", turn: "turn-1", parent: "old-0"}
+	tool := newToolStateFromCall(grokSpawnCall("call_new", "New work").ToolCall)
+	conv.tools["call_new"] = tool
+	conv.noteAnnouncedLaunch(tool)
+	encoded, _ := json.Marshal(grokSpawned("parent", "new", "New work")["params"])
+	conv.announcedSubagentNotification(encoded)
+	if conv.announced["new"] == nil {
+		t.Fatal("a new child must be followed once finished ones are reclaimed")
+	}
+	if conv.announced["old-0"] == nil || conv.announced["old-1"] == nil {
+		t.Fatal("a live grandchild and its parent must be kept")
+	}
+	if len(conv.announced) != 3 {
+		t.Fatalf("kept %d children, want the live pair and the new one", len(conv.announced))
 	}
 }

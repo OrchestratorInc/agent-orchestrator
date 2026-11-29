@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -31,9 +32,9 @@ import (
 //
 // This file files the child's tool calls and messages under its launch, as
 // steps with detail.parentProviderItemId, and each run's end as a
-// SubagentHandback step carrying the report. Everything files on the turn the
-// child was announced in, whether or not that turn has ended, so a background
-// child's work lands with the turn that launched it. The launch is matched to
+// SubagentHandback step carrying the report. Everything files on the turn that
+// launched the child, whether or not that turn has ended, so a background
+// child's work lands with its launch. The launch is matched to
 // the announcement by claimAnnouncedLaunchLocked.
 
 // AnnouncedSubagents is a binding's knowledge of subagents its agent announces
@@ -68,6 +69,14 @@ type AnnouncedLaunch struct {
 type announcedChild struct {
 	// launch is the launching tool call's id on the conversation's session.
 	launch string
+	// parent is the session of the child that started this one, empty for a
+	// child of the conversation's own session. A grandchild files under its
+	// parent's launch, so its hand-back is marked as nested and never read as
+	// that launch's report.
+	parent string
+	// finished is set once the child's current run has ended; a finished child
+	// may be dropped to make room for a new one.
+	finished bool
 	// turn is the turn the child was announced in, where its work files; empty
 	// for one announced outside a turn (a history replay), whose work is
 	// dropped.
@@ -194,7 +203,7 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 		return true
 	}
 	if update.Type == announcedSpawned {
-		c.registerAnnouncedChildLocked(update.Child, parentChild, update.SubagentID, update.Description, update.Attempt)
+		c.registerAnnouncedChildLocked(update.Child, notification.SessionID, parentChild, update.SubagentID, update.Description, update.Attempt)
 		c.mu.Unlock()
 		return true
 	}
@@ -211,26 +220,45 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 	if status != domain.ActivityStatusCompleted && report == "" {
 		report = "The subagent " + update.Status + "."
 	}
-	event := c.announcedHandback(child.turn, child.launch, update.Child, child.run, status, report)
+	// A tool the child left open ends with its run: the run's outcome, or
+	// cancelled for one a completed run never finished.
+	toolStatus := status
+	if toolStatus == domain.ActivityStatusCompleted {
+		toolStatus = domain.ActivityStatusCancelled
+	}
+	events := make([]ports.ChatEvent, 0, len(child.tools)+1)
+	for _, id := range slices.Sorted(maps.Keys(child.tools)) {
+		snapshot := *child.tools[id]
+		snapshot.status = acpsdk.ToolCallStatusFailed
+		event := c.announcedToolEventLocked(child, update.Child, &snapshot, true)
+		event.ActivityStatus = toolStatus
+		events = append(events, event)
+	}
+	events = append(events, c.announcedHandback(child, update.Child, status, report))
 	child.tools, child.message, child.said = nil, "", ""
+	child.finished = true
 	turn := child.turn
 	c.mu.Unlock()
 	if turn != "" {
-		c.emit(event)
+		for _, event := range events {
+			c.emit(event)
+		}
 	}
 	return true
 }
 
 // registerAnnouncedChildLocked follows a child by the launch that started it.
 // The caller holds mu.
-func (c *conversation) registerAnnouncedChildLocked(childID string, parentChild *announcedChild, subagentID, description, attempt string) {
-	var launch, turn string
+func (c *conversation) registerAnnouncedChildLocked(childID, parentSession string, parentChild *announcedChild, subagentID, description, attempt string) {
+	var launch, turn, parent string
 	if parentChild != nil {
 		// A grandchild files under the launch of the child that started it, where
 		// the chat shows a nested child anyway.
-		launch, turn = parentChild.launch, parentChild.turn
-	} else {
-		launch, turn = c.claimAnnouncedLaunchLocked(subagentID, description), c.activeTurn
+		launch, turn, parent = parentChild.launch, parentChild.turn, parentSession
+	} else if claimed := c.claimAnnouncedLaunchLocked(subagentID, description); claimed != nil {
+		// The child's work files on the turn that launched it, even when the
+		// announcement comes after that turn ended.
+		launch, turn = claimed.id, claimed.turn
 	}
 	if launch == "" {
 		return
@@ -238,51 +266,69 @@ func (c *conversation) registerAnnouncedChildLocked(childID string, parentChild 
 	run := cmp.Or(attempt, childID)
 	if child := c.announced[childID]; child != nil {
 		// Resumed: its next run reports under its new launch.
-		child.launch, child.turn, child.run = launch, turn, run
-		child.tools, child.message, child.said = nil, "", ""
+		child.launch, child.turn, child.run, child.parent = launch, turn, run, parent
+		child.tools, child.message, child.said, child.finished = nil, "", "", false
 		return
 	}
 	if len(c.announced) >= maxAnnouncedChildren {
-		return
+		c.reclaimFinishedChildrenLocked()
+		if len(c.announced) >= maxAnnouncedChildren {
+			return
+		}
 	}
 	if c.announced == nil {
 		c.announced = map[string]*announcedChild{}
 	}
-	c.announced[childID] = &announcedChild{launch: launch, turn: turn, run: run}
+	c.announced[childID] = &announcedChild{launch: launch, parent: parent, turn: turn, run: run}
 }
 
-// claimAnnouncedLaunchLocked picks the launch an announcement belongs to and
-// returns its tool call id, or "" when none fits: the launch whose result names
+// reclaimFinishedChildrenLocked drops the children whose runs have ended,
+// except one that started a child still running, whose announcements arrive on
+// its session. The caller holds mu.
+func (c *conversation) reclaimFinishedChildrenLocked() {
+	parents := map[string]bool{}
+	for _, child := range c.announced {
+		if !child.finished && child.parent != "" {
+			parents[child.parent] = true
+		}
+	}
+	maps.DeleteFunc(c.announced, func(session string, child *announcedChild) bool {
+		return child.finished && !parents[session]
+	})
+}
+
+// claimAnnouncedLaunchLocked picks the launch an announcement belongs to, or
+// nil when none fits: the launch whose result names
 // the subagent (a background launch has said so by then), else the turn's
 // oldest unclaimed launch with the child's description, else its oldest
 // unclaimed launch. The caller holds mu.
-func (c *conversation) claimAnnouncedLaunchLocked(subagentID, description string) string {
-	pick := func(fits func(*announcedLaunch, *toolState) bool) string {
+func (c *conversation) claimAnnouncedLaunchLocked(subagentID, description string) *announcedLaunch {
+	pick := func(fits func(*announcedLaunch, *toolState) bool) *announcedLaunch {
 		for _, launch := range c.announcedLaunches {
 			if !launch.claimed && fits(launch, c.tools[launch.id]) {
 				launch.claimed = true
-				return launch.id
+				return launch
 			}
 		}
-		return ""
+		return nil
 	}
 	if subagentID != "" {
-		if id := pick(func(_ *announcedLaunch, tool *toolState) bool {
+		if launch := pick(func(_ *announcedLaunch, tool *toolState) bool {
 			return tool != nil && launchResultNames(tool, subagentID)
-		}); id != "" {
-			return id
+		}); launch != nil {
+			return launch
 		}
 	}
 	thisTurn := func(launch *announcedLaunch) bool { return launch.turn != "" && launch.turn == c.activeTurn }
 	if description = strings.TrimSpace(description); description != "" {
-		if id := pick(func(launch *announcedLaunch, tool *toolState) bool {
+		if launch := pick(func(launch *announcedLaunch, tool *toolState) bool {
 			if !thisTurn(launch) || tool == nil {
 				return false
 			}
 			shown, _ := c.announcedLaunchOf(tool)
 			return shown.Title == description
-		}); id != "" {
-			return id
+		}); launch != nil {
+			return launch
 		}
 	}
 	return pick(func(launch *announcedLaunch, _ *toolState) bool { return thisTurn(launch) })
@@ -325,7 +371,6 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 		c.mu.Unlock()
 		return false
 	}
-	launch := c.providerItemID(child.launch)
 	var event *ports.ChatEvent
 	update := params.Update
 	switch {
@@ -354,9 +399,7 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 			child.tools[tool.id] = tool
 		}
 		snapshot := *tool
-		toolEvent := c.toolEvent(child.turn, &snapshot, terminal)
-		toolEvent.ProviderItemID = c.providerItemID("subagent-tool:" + lengthPrefixedTuple(session, tool.id))
-		toolEvent.Detail = withParentItem(toolEvent.Detail, launch)
+		toolEvent := c.announcedToolEventLocked(child, session, &snapshot, terminal)
 		event = &toolEvent
 	case update.AgentMessageChunk != nil:
 		chunk := update.AgentMessageChunk
@@ -379,7 +422,7 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 		child.message = id
 		child.said += contentText(chunk.Content)
 		if strings.TrimSpace(child.said) != "" {
-			detail, _ := json.Marshal(map[string]any{"parentProviderItemId": launch, "nestedAgent": true})
+			detail, _ := json.Marshal(map[string]any{"parentProviderItemId": c.providerItemID(child.launch), "nestedAgent": true})
 			event = &ports.ChatEvent{
 				Kind: ports.ChatEventActivityCompleted, ProviderTurnID: child.turn,
 				ProviderItemID: c.providerItemID("subagent-message:" + lengthPrefixedTuple(session, child.run, id)),
@@ -396,20 +439,34 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 	return true
 }
 
+// announcedToolEventLocked files one of a child's tool calls under its launch.
+// The caller holds mu.
+func (c *conversation) announcedToolEventLocked(child *announcedChild, session string, tool *toolState, terminal bool) ports.ChatEvent {
+	event := c.toolEvent(child.turn, tool, terminal)
+	event.ProviderItemID = c.providerItemID("subagent-tool:" + lengthPrefixedTuple(session, tool.id))
+	event.Detail = withParentItem(event.Detail, c.providerItemID(child.launch))
+	return event
+}
+
 // announcedHandback is a child's report on one run, to the launch that started
-// it. Each run reports under its own item. The caller holds mu.
-func (c *conversation) announcedHandback(turn, launch, child, run string, status domain.ActivityStatus, report string) ports.ChatEvent {
+// it. Each run reports under its own item. A grandchild's report is marked
+// nestedHandback: it files under its parent's launch as a step, and is not that
+// launch's report. The caller holds mu.
+func (c *conversation) announcedHandback(child *announcedChild, session string, status domain.ActivityStatus, report string) ports.ChatEvent {
 	detail := map[string]any{
-		"parentProviderItemId": c.providerItemID(launch),
+		"parentProviderItemId": c.providerItemID(child.launch),
 		"providerToolName":     announcedHandbackTool,
+	}
+	if child.parent != "" {
+		detail["nestedHandback"] = true
 	}
 	if report != "" {
 		detail["input"] = map[string]any{"message": report}
 	}
 	encoded, _ := json.Marshal(detail)
 	return ports.ChatEvent{
-		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turn,
-		ProviderItemID: c.providerItemID("subagent-handback:" + lengthPrefixedTuple(child, run)),
+		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: child.turn,
+		ProviderItemID: c.providerItemID("subagent-handback:" + lengthPrefixedTuple(session, child.run)),
 		ActivityKind:   domain.ActivityKindMCPTool, ActivityStatus: status,
 		Summary: announcedHandbackTool, Detail: encoded,
 	}

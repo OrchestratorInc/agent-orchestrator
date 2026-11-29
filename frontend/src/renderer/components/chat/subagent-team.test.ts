@@ -198,6 +198,19 @@ describe("readSubagent", () => {
 		expect(agent.endedAt! - agent.startedAt).toBe(9_000);
 	});
 
+	it("keeps working when only a grandchild filed under it has handed back", () => {
+		const inner = step("h", "tool-a", {
+			activityKind: "mcp_tool",
+			summary: "SubagentHandback",
+			status: "completed",
+			detail: { providerToolName: "SubagentHandback", nestedHandback: true, input: { message: "Inner done." } },
+		});
+		const agent = readSubagent({ ...launch("a"), detail: { ...launch("a").detail, background: true } }, [step("a1", "tool-a"), inner], true);
+		expect(agent.state).toBe("working");
+		expect(agent.report).toBeUndefined();
+		expect(agent.steps.map((item) => item.id)).toEqual(["a1", "h"]);
+	});
+
 	it("is working while any step still runs, even after the launch call returned", () => {
 		const agent = readSubagent(launch("a"), [step("a1", "tool-a", { status: "running" })], false);
 		expect(agent.state).toBe("working");

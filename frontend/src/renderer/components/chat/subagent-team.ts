@@ -142,9 +142,14 @@ export function readSubagent(
 	const input = launchInput(launch);
 	// The steps carry the whole chain under this launch, so an inner child's hand-back
 	// is among them. Only the one addressed to this launch is its report; the rest are
-	// steps the reader can open like any other.
+	// steps the reader can open like any other. A grandchild that files under this
+	// launch marks its hand-back nested (Grok), so it never stands in for this one's.
 	const handback = allSteps.find(
-		(step) => isHandback(step) && launch.providerItemId !== undefined && step.detail?.parentProviderItemId === launch.providerItemId,
+		(step) =>
+			isHandback(step) &&
+			step.detail?.nestedHandback !== true &&
+			launch.providerItemId !== undefined &&
+			step.detail?.parentProviderItemId === launch.providerItemId,
 	);
 	const steps = allSteps.filter((step) => step !== handback);
 	const result = launchResultText(launch);
