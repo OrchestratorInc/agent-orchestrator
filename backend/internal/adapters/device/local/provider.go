@@ -1417,14 +1417,14 @@ var deviceTools = map[string]bool{
 // or adb naming it, npx expo run:ios --device <udid>, and the like. AO's own
 // processes (the daemon, the device hub, agent-device) do not count, nor do
 // the processes inside a simulator, whose paths hold its UDID too. A process
-// table that cannot be read counts as not in use.
+// table that cannot be read counts as in use: unknown, so not shut down.
 func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) bool {
 	if device.ID == "" {
 		return false
 	}
 	out, err := p.run(ctx, "ps", "-axww", "-o", "pid=,ppid=,args=")
 	if err != nil {
-		return false
+		return true
 	}
 	type proc struct {
 		ppid int
@@ -1454,8 +1454,24 @@ func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) boo
 		}
 		return false
 	}
+	// aoHelper reads the program or script the same way: the device hub's
+	// entry point, or agent-device (its pinned entry point, AO's shim, or a
+	// lease's command). An argument that merely mentions them (a project under
+	// /work/agent-device-tests) does not count.
 	aoHelper := func(args string) bool {
-		return strings.Contains(args, "expo-device-hub") || strings.Contains(args, "agent-device")
+		words := strings.Fields(args)
+		for i := 0; i < len(words) && i < 2; i++ {
+			w := words[i]
+			switch filepath.Base(w) {
+			case "agent-device", "agent-device.mjs":
+				return true
+			case "cli.mjs":
+				if strings.Contains(w, "/expo-device-hub/") {
+					return true
+				}
+			}
+		}
+		return false
 	}
 	// ours reports whether a tool process is AO's own work: under the device
 	// hub or agent-device, or one the daemon itself ran (xcrun simctl ..., and

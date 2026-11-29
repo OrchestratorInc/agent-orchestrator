@@ -137,7 +137,9 @@ func (s *Service) usageLocked(listed []ports.DeviceInfo) (int64, []runningDevice
 		running = append(running, runningDevice{key: key, name: name, session: session, leased: leased})
 	}
 	for _, l := range s.sortedLeasesLocked() {
-		if !l.Suspended && on(l.Device) {
+		// One being put to sleep still runs until its shutdown ends: counted
+		// until then (it is not evictable, being marked asleep already).
+		if (!l.Suspended || s.suspending[deviceKey(l.Device)] != nil) && on(l.Device) {
 			add(deviceKey(l.Device), l.Device.Name, l.SessionID, true)
 		}
 	}
@@ -280,10 +282,7 @@ func (s *Service) checkPressureBeforeBoot(device ports.DeviceInfo) error {
 	if device.Booted {
 		return nil
 	}
-	s.mu.Lock()
-	readPressure := s.cfg.MemoryPressure // swapped under s.mu in tests
-	s.mu.Unlock()
-	if readPressure() == PressureCritical {
+	if s.cfg.MemoryPressure() == PressureCritical {
 		return criticalMemoryError(device.Platform)
 	}
 	return nil
@@ -589,6 +588,13 @@ func (s *Service) finishSuspend(ctx context.Context, id domain.SessionID, l Leas
 		s.disownLocked(key)
 		delete(s.parked, key)
 		s.saveLocked()
+	case inUse:
+		// Released while it was being put to sleep, and parked for that, but a
+		// tool still uses it: it stays parked, its idle time starting over.
+		if cur, parked := s.parked[key]; parked {
+			cur.at = s.cfg.Now()
+			s.parked[key] = cur
+		}
 	case err == nil && !held:
 		// Released while it was being put to sleep, and parked for that
 		// (endLeaseLocked): off now, so nothing is left to power off. A failed

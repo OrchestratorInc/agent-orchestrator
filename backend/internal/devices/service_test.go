@@ -213,7 +213,16 @@ func (f *fakeProvider) Shutdown(_ context.Context, d ports.DeviceInfo) error {
 	defer f.mu.Unlock()
 	f.shutdowns = append(f.shutdowns, d.ID)
 	f.events = append(f.events, "shutdown:"+d.ID)
-	return f.shutdownErr
+	if f.shutdownErr != nil {
+		return f.shutdownErr
+	}
+	// Listed as off from now on, as a real shutdown is.
+	for i := range f.devices {
+		if f.devices[i].ID == d.ID || (d.Platform == ports.DevicePlatformAndroid && d.Name != "" && f.devices[i].Name == d.Name) {
+			f.devices[i].Booted = false
+		}
+	}
+	return nil
 }
 func (f *fakeProvider) Install(_ context.Context, _ ports.DeviceInfo, path string) error {
 	f.installed = append(f.installed, path)

@@ -1205,11 +1205,11 @@ func TestDeviceInUseSeesToolsOutsideAO(t *testing.T) {
 		device ports.DeviceInfo
 		line   string
 	}{
-		{"xcodebuild test by id", iphone, "700 650 /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild test -scheme App -destination id=UDID-1"},
-		{"xcodebuild by name", iphone, "701 650 xcodebuild test -destination platform=iOS Simulator,name=iPhone 17 Pro"},
-		{"expo run", iphone, "702 650 node /app/node_modules/.bin/expo run:ios --device UDID-1"},
-		{"adb logcat", pixel, "703 650 /sdk/platform-tools/adb -s emulator-5554 logcat"},
-		{"a tool that is a shell script", iphone, "704 650 /bin/bash /usr/local/bin/maestro test flow.yaml --udid UDID-1"},
+		{"xcodebuild test by id", iphone, "700 1 /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild test -scheme App -destination id=UDID-1"},
+		{"xcodebuild by name", iphone, "701 1 xcodebuild test -destination platform=iOS Simulator,name=iPhone 17 Pro"},
+		{"expo run", iphone, "702 1 node /app/node_modules/.bin/expo run:ios --device UDID-1"},
+		{"adb logcat", pixel, "703 1 /sdk/platform-tools/adb -s emulator-5554 logcat"},
+		{"a tool that is a shell script", iphone, "704 1 /bin/bash /usr/local/bin/maestro test flow.yaml --udid UDID-1"},
 		// the normal case: a session the running daemon started
 		{"the agent's xcodebuild under its pty host", iphone, "803 802 xcodebuild test -destination id=UDID-1"},
 		{"the agent's adb under its pty host", pixel, "804 801 adb -s emulator-5554 logcat"},
@@ -1220,9 +1220,14 @@ func TestDeviceInUseSeesToolsOutsideAO(t *testing.T) {
 			t.Errorf("%s: not seen as in use", c.name)
 		}
 	}
+	// An argument that merely mentions agent-device is not AO's helper.
+	p.run = table(append(slices.Clone(background), "705 1 xcodebuild test -project /work/agent-device-tests/App.xcodeproj -destination id=UDID-1")...)
+	if !p.DeviceInUse(context.Background(), iphone) {
+		t.Error("a build in a project named agent-device-tests was taken for AO's")
+	}
 	p.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("ps failed") }
-	if p.DeviceInUse(context.Background(), iphone) {
-		t.Error("a process table that cannot be read counted as use")
+	if !p.DeviceInUse(context.Background(), iphone) {
+		t.Error("a process table that cannot be read did not count as in use")
 	}
 }
 
