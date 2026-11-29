@@ -493,7 +493,7 @@ export const loginName = (login: string) => login.replace(/\[bot\]$/, "");
 export type FeedbackComment = ReviewComment & { key: string };
 
 export type PullRequestFeedbackSummary = {
-	/** The newest message's PR: it carries the current title and link. */
+	/** The PR, each field from the newest message that has it: AO Cloud's CI feedback names no link, its review comments do. */
 	pr: PullRequestRef;
 	/** The newest instant the feedback came in: the forge time when AO wrote one, else delivery. */
 	at: string;
@@ -525,9 +525,15 @@ export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]
 		? feedback.comments.map((comment, index): FeedbackComment => ({ ...comment, key: `${id}:${index}` }))
 		: []));
 	const report = [...each].reverse().find(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
+	const pr: PullRequestRef = { number: last.feedback.pr.number };
+	for (const { feedback } of each) {
+		if (feedback.pr.title) pr.title = feedback.pr.title;
+		if (feedback.pr.url) pr.url = feedback.pr.url;
+		if (feedback.pr.repository) pr.repository = feedback.pr.repository;
+	}
 	const authors = [...new Set(comments.map((comment) => comment.author))].sort((a, b) => Number(isBotLogin(a)) - Number(isBotLogin(b)));
 	return {
-		pr: last.feedback.pr,
+		pr,
 		at,
 		comments: byFile(comments),
 		checks: report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [],

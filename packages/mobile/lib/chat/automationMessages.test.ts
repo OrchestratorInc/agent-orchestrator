@@ -356,6 +356,14 @@ describe("a PR's review comments and failing CI as one line", () => {
 		expect(summary!.comments.map((entry) => entry.key)).toEqual(["3:0", "2:0", "1:0"]);
 	});
 
+	it("keeps the PR's link when newer feedback names none", () => {
+		// AO Cloud's CI feedback names the PR's repository and number, not its link.
+		const cloudCI = message("CI failed on o/r#6974.", { id: "2", pullRequestEvent: { kind: "ciFailing", pr: { number: 6974, repository: "o/r" }, checks: [{ name: "lint" }] } });
+		const summary = pullRequestFeedbackSummary([message(reviewComment, { id: "1" }), cloudCI]);
+		expect(summary!.pr).toEqual({ number: 6974, title: "feat: link this computer", url: URL, repository: "o/r" });
+		expect(summary!.checks.map((check) => check.name)).toEqual(["lint"]);
+	});
+
 	it("lists the newest CI report's checks once each", () => {
 		const older = ciFailing.replace("Failed: lint (failed)", "Failed: typecheck (failed)");
 		const twice = ciFailing.replace("Failed: lint (failed)\n", "Failed: lint (failed)\n\nFailed: lint (failed)\n");
