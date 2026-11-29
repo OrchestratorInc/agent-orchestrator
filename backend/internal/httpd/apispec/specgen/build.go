@@ -18,6 +18,7 @@ import (
 	openapi "github.com/swaggest/openapi-go"
 	"github.com/swaggest/openapi-go/openapi31"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
@@ -186,6 +187,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAgentAccountUsageQuery":                    "AgentAccountUsageQuery",
 	"ControllersAgentAccountResponse":                      "AgentAccountResponse",
 	"ControllersAgentAccountsResponse":                     "AgentAccountsResponse",
+	"ControllersUpdateAgentAccountRequest":                 "UpdateAgentAccountRequest",
 	"ControllersStartAgentAccountLoginRequest":             "StartAgentAccountLoginRequest",
 	"ControllersStartAgentAccountLoginResponse":            "StartAgentAccountLoginResponse",
 	"ControllersVerifyAgentAccountLoginResponse":           "VerifyAgentAccountLoginResponse",
@@ -228,6 +230,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
+	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
@@ -425,6 +428,18 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersRenameSessionResponse":                    "RenameSessionResponse",
 	"ControllersRestoreSessionResponse":                   "RestoreSessionResponse",
 	"ControllersExitAgentResponse":                        "ExitAgentResponse",
+	"ControllersMovePreviewResponse":                      "MovePreviewResponse",
+	"ControllersMoveChange":                               "MoveChange",
+	"ControllersMoveExportRequest":                        "MoveExportRequest",
+	"ControllersMoveExportResponse":                       "MoveExportResponse",
+	"ControllersMoveImportRequest":                        "MoveImportRequest",
+	"ControllersMoveImportResponse":                       "MoveImportResponse",
+	"ControllersMoveAbandonRequest":                       "MoveAbandonRequest",
+	"ControllersMoveAbandonResponse":                      "MoveAbandonResponse",
+	"ControllersMoveCompleteRequest":                      "MoveCompleteRequest",
+	"ControllersMoveCompleteResponse":                     "MoveCompleteResponse",
+	"SessionMoveManifest":                                 "MoveManifest",
+	"DomainSessionMove":                                   "SessionMove",
 	"ControllersResumeAgentResponse":                      "ResumeAgentResponse",
 	"ControllersStartSessionInterfaceTransitionRequest":   "StartSessionInterfaceTransitionRequest",
 	"ControllersSessionInterfaceTransitionView":           "SessionInterfaceTransition",
@@ -456,6 +471,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAttachmentUploadResponse":                 "AttachmentUploadResponse",
 	"ControllersStageSessionAttachmentsRequest":           "StageSessionAttachmentsRequest",
 	"ControllersStageSessionAttachmentsResponse":          "StageSessionAttachmentsResponse",
+	"ControllersUpdateSessionAttachmentLeasesRequest":     "UpdateSessionAttachmentLeasesRequest",
+	"ControllersUpdateSessionAttachmentLeasesResponse":    "UpdateSessionAttachmentLeasesResponse",
 	"ControllersAttachmentInput":                          "AttachmentInput",
 	"ControllersListWorkspaceFilesResponse":               "ListWorkspaceFilesResponse",
 	"ControllersWorkspaceManifestResponse":                "WorkspaceManifestResponse",
@@ -595,6 +612,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"AgentauthPlan":                               "AgentAuthPlan",
 	"ControllersListAgentAuthPlansResponse":       "ListAgentAuthPlansResponse",
 	"ControllersStartAgentAuthResponse":           "StartAgentAuthResponse",
+	"ControllersAgentEndpointResponse":            "AgentEndpointResponse",
+	"HarnessendpointStatus":                       "AgentEndpointStatus",
+	"HarnessendpointInput":                        "SetAgentEndpointRequest",
+	"HarnessendpointAuthStyle":                    "AgentEndpointAuthStyle",
 	"ControllersStartAgentUILoginRequest":         "StartAgentUILoginRequest",
 	"ControllersSubmitAgentUILoginCodeRequest":    "SubmitAgentUILoginCodeRequest",
 	"AgentauthLoginMethod":                        "AgentLoginMethod",
@@ -1740,6 +1761,17 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/settings/skill-sharing", id: "updateSkillSharing", tag: "settings",
+			summary: "Turn sharing the user's skills with every agent on or off",
+			reqBody: controllers.UpdateSkillSharingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/version-refresh", id: "updateVersionRefresh", tag: "settings",
 			summary: "Choose whether idle open sessions move to newly installed harness releases",
 			reqBody: controllers.UpdateVersionRefreshRequest{},
@@ -2712,6 +2744,29 @@ func agentOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPut, path: "/api/v1/agents/{agent}/endpoint", id: "setAgentEndpoint", tag: "agents",
+			summary:    "Store a custom API base URL and key for one agent",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    harnessendpoint.Input{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.AgentEndpointResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/agents/{agent}/endpoint", id: "clearAgentEndpoint", tag: "agents",
+			summary:    "Remove the custom API endpoint for one agent",
+			pathParams: []any{controllers.AgentIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.AgentEndpointResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/agents/{agent}/auth", id: "startAgentAuth", tag: "agents",
 			summary:    "Open the fixed native authentication flow for one agent",
 			pathParams: []any{controllers.AgentIDParam{}},
@@ -2894,6 +2949,12 @@ func agentOperations() []operation {
 			resps:   []respUnit{{http.StatusOK, controllers.ConsumeAgentAccountResetCreditResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/agents/accounts/{accountId}", id: "updateAgentAccount", tag: "agents",
+			summary: "Rename an account and set its color", pathParams: []any{controllers.AgentAccountIDParam{}},
+			reqBody: controllers.UpdateAgentAccountRequest{},
+			resps:   []respUnit{{http.StatusOK, controllers.AgentAccountResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodDelete, path: "/api/v1/agents/accounts/{accountId}", id: "removeAgentAccount", tag: "agents",
 			summary: "Sign an account out and remove it", pathParams: []any{controllers.AgentAccountIDParam{}},
 			resps: []respUnit{{http.StatusOK, controllers.AgentAccountsResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
@@ -3004,6 +3065,16 @@ func agentOperations() []operation {
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/skills", id: "listAgentSkills", tag: "agents",
+			summary:    "List the skills an agent offers in a project, read from its skill folders without a session",
+			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentSkillsQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationSkillsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
 		{
@@ -4071,6 +4142,19 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/attachments/leases", id: "updateSessionAttachmentLeases", tag: "sessions",
+			summary:    "Release or renew files staged for an unsent chat draft",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.UpdateSessionAttachmentLeasesRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.UpdateSessionAttachmentLeasesResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workspace/manifest", id: "getSessionWorkspaceManifest", tag: "sessions",
 			summary:    "Get the compact changed-file manifest for the initial workspace review paint",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -4501,6 +4585,91 @@ func sessionOperations() []operation {
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/move/preview", id: "previewSessionMove", tag: "sessions",
+			summary:    "List what a move to AO Cloud would push, or why it cannot move",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MovePreviewResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/move/export", id: "exportSessionMove", tag: "sessions",
+			summary:    "Push a stopped session's branch and return its settings and handoff note to move it to AO Cloud",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.MoveExportRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveExportResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/move/transcript", id: "getSessionMoveTranscript", tag: "sessions",
+			summary:    "Read a stopped session's agent conversation, with its paths replaced for AO Cloud, so the move resumes it there",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveTranscriptResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/move/targets", id: "listSessionMoveTargets", tag: "sessions",
+			summary:    "List the projects here a session from Orchestrator Cloud could move into, and why one cannot",
+			pathParams: []any{controllers.MoveTargetsQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveTargetsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/move/import", id: "importSessionMove", tag: "sessions",
+			summary: "Start a session moved from AO Cloud",
+			reqBody: controllers.MoveImportRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveImportResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/move/abandon", id: "abandonSessionMove", tag: "sessions",
+			summary:    "End a move to AO Cloud that will not finish, leaving the agent stopped",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.MoveAbandonRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveAbandonResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/move/complete", id: "completeSessionMove", tag: "sessions",
+			summary:    "Mark a session as moved to AO Cloud and archive it here",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.MoveCompleteRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveCompleteResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
 		{

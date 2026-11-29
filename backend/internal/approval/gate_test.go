@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -408,5 +409,59 @@ func TestScriptCategoryCannotBeAllowedForASite(t *testing.T) {
 	req.Timeout = 20 * time.Millisecond
 	if outcome, _ := reopened.Request(context.Background(), req); outcome.Decision != DecisionTimeout {
 		t.Fatalf("old script rule honoured: %+v", outcome)
+	}
+}
+
+func TestAuditReadsOnlyTheNewestEntries(t *testing.T) {
+	dir := t.TempDir()
+	g, _ := Open(dir)
+	path := filepath.Join(dir, "audit.jsonl")
+	f, _ := os.Create(path)
+	// An old record larger than any line buffer, then many ordinary ones.
+	_, _ = f.WriteString(`{"id":"apr_huge","action":"` + strings.Repeat("x", 2<<20) + `"}` + "\n")
+	for i := range 20000 {
+		_, _ = fmt.Fprintf(f, `{"id":"apr_%05d","action":"Click","decision":"deny"}`+"\n", i)
+	}
+	_, _ = f.WriteString("not json\n")
+	_ = f.Close()
+	entries, err := g.Audit(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 || entries[0].ID != "apr_19999" || entries[2].ID != "apr_19997" {
+		t.Fatalf("entries = %+v", entries)
+	}
+}
+
+func TestPruneSessionsDropsModesOfSessionsThatAreGone(t *testing.T) {
+	dir := t.TempDir()
+	g, _ := Open(dir)
+	for _, id := range []string{"kept", "gone", "unknown"} {
+		if err := g.SetSessionMode(id, ModeOff); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := g.PruneSessions(func(id string) (bool, error) {
+		switch id {
+		case "kept":
+			return true, nil
+		case "gone":
+			return false, nil
+		}
+		return false, errors.New("store busy") // not known to be gone: kept
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, _ := Open(dir)
+	if reopened.SessionMode("kept") != ModeOff || reopened.SessionMode("unknown") != ModeOff {
+		t.Fatal("pruned a session that may still exist")
+	}
+	if reopened.SessionMode("gone") != reopened.DefaultMode() {
+		t.Fatal("a deleted session's mode was kept")
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "policy.json"))
+	if strings.Contains(string(raw), `"gone"`) {
+		t.Fatalf("policy still names the deleted session: %s", raw)
 	}
 }

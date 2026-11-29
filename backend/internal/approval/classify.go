@@ -122,6 +122,10 @@ var phraseSets = []phraseSet{
 		"pay", "pay now", "place order", "place your order", "submit order", "confirm order", "checkout",
 		"check out", "buy", "buy now", "purchase", "complete purchase", "subscribe", "donate",
 		"transfer", "send money", "confirm payment", "make payment", "book now", "rent now",
+		// Final checkout steps whose card fields sit in a provider iframe
+		// (Stripe Elements, Braintree), where only the label can tell.
+		"submit payment", "complete payment", "process payment", "authorize payment",
+		"complete order", "order now",
 	}},
 	{CategoryDelete, []string{
 		"delete", "remove", "destroy", "erase", "empty trash", "permanently", "cancel subscription",
@@ -238,9 +242,15 @@ func classifyRisk(action, role, name string, target Target) Verdict {
 	if target.IsSubmit && target.FormHasPayment {
 		return paymentFormVerdict()
 	}
-	if name != "" && name != "cancel" && !leadsWith(name, benignPhrases) && !opensComposer(name) {
+	if name != "" && name != "cancel" && !leadsWith(name, benignPhrases) {
 		linkish := role == "link"
+		composer := opensComposer(name)
 		for _, set := range phraseSets {
+			// "Create post" or "New message" opens an editor and sends
+			// nothing; it does not excuse "Create API key" or "Start transfer".
+			if composer && (set.category == CategoryMessage || set.category == CategoryPublish) {
+				continue
+			}
 			// A link labelled with one word is navigation ("Checkout",
 			// "POST") unless that word destroys or changes security.
 			if linkish && set.category != CategoryDelete && set.category != CategorySecurity && !strings.Contains(name, " ") {
@@ -483,14 +493,61 @@ func ClassifyDialog(kind, message string, mode Mode) Verdict {
 	return verdict
 }
 
-// Truncate cuts s to at most max characters (not bytes, so a multi-byte
+// Truncate cuts s to at most limit characters (not bytes, so a multi-byte
 // character is never split) and reports how many characters it left out.
-func Truncate(s string, max int) (string, int) {
+func Truncate(s string, limit int) (string, int) {
 	runes := []rune(s)
-	if len(runes) <= max {
+	if len(runes) <= limit {
 		return s, 0
 	}
-	return string(runes[:max]) + "…", len(runes) - max
+	return string(runes[:limit]) + "…", len(runes) - limit
+}
+
+// MayNeedApproval reports the browser actions the gate may hold for the
+// user, before anything about the page is read: clicks and act clicks, a key
+// that activates the focused control, typing a line break (an Enter), a drag
+// (judged by where it drops) and accepting a dialog. The daemon's preflight
+// and the CLI's "waiting for approval" hint share it.
+func MayNeedApproval(action string, args map[string]any) bool {
+	if TypesLineBreak(action, args) || action == "drag" {
+		return true
+	}
+	if action == "dialog" {
+		operation, _ := args["operation"].(string)
+		return strings.EqualFold(strings.TrimSpace(operation), "accept")
+	}
+	if _, ok := GatedActions[action]; !ok {
+		return false
+	}
+	switch action {
+	case "press":
+		key, _ := args["key"].(string)
+		return IsActivationKey(key)
+	case "act":
+		verb, _ := args["action"].(string)
+		verb = strings.ToLower(strings.TrimSpace(verb))
+		return verb == "" || verb == "click" || verb == "dblclick"
+	case "check", "uncheck", "select":
+		// Only every-submit mode could care, and only on submit; a value
+		// change alone never submits.
+		return false
+	}
+	return true
+}
+
+// TypesLineBreak reports a type (or act's type verb) whose text holds a line
+// break: runtimes that type key by key press Enter for it.
+func TypesLineBreak(action string, args map[string]any) bool {
+	switch action {
+	case "type":
+		text, _ := args["text"].(string)
+		return HasLineBreak(text)
+	case "act":
+		verb, _ := args["action"].(string)
+		value, _ := args["value"].(string)
+		return strings.EqualFold(strings.TrimSpace(verb), "type") && HasLineBreak(value)
+	}
+	return false
 }
 
 // HasLineBreak reports whether typed text contains a line break. Runtimes
