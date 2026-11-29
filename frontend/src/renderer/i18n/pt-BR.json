@@ -6355,5 +6355,10 @@
 	"cloudError.details": "Detalhes",
 	"cloudError.restoreFailed": "Não foi possível restaurar a sessão",
 	"files.overwriteChanged": "O arquivo mudou. Salvar substituirá a versão mais recente.",
-	"files.allowOverwrite": "Permitir substituição"
+	"files.allowOverwrite": "Permitir substituição",
+	"files.closeDirtyTitle": "Salvar alterações antes de fechar?",
+	"files.closeDirtyBody": "{{path}} tem alterações não salvas.",
+	"files.discardChanges": "Descartar",
+	"files.closeDirtySaveFailed": "Não foi possível salvar. As alterações continuam abertas. Tente salvar novamente ou cancele para voltar ao arquivo.",
+	"files.saveUnavailable": "O editor do arquivo ainda não está pronto para salvar. Cancele para voltar ao arquivo."
 }

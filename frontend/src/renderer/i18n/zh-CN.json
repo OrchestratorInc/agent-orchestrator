@@ -6144,5 +6144,10 @@
 	"cloudError.details": "详细信息",
 	"cloudError.restoreFailed": "无法恢复会话",
 	"files.overwriteChanged": "文件已更改。保存将覆盖较新的版本。",
-	"files.allowOverwrite": "允许覆盖"
+	"files.allowOverwrite": "允许覆盖",
+	"files.closeDirtyTitle": "关闭前保存更改？",
+	"files.closeDirtyBody": "{{path}} 有未保存的更改。",
+	"files.discardChanges": "放弃",
+	"files.closeDirtySaveFailed": "无法保存。更改仍保持打开。请重试保存，或取消以返回文件。",
+	"files.saveUnavailable": "文件编辑器尚未准备好保存。请取消以返回文件。"
 }

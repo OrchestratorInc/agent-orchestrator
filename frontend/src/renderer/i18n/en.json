@@ -6142,5 +6142,10 @@
 	"cloudError.details": "Details",
 	"cloudError.restoreFailed": "Unable to restore session",
 	"files.overwriteChanged": "The file changed. Saving will overwrite the newer version.",
-	"files.allowOverwrite": "Allow overwrite"
+	"files.allowOverwrite": "Allow overwrite",
+	"files.closeDirtyTitle": "Save changes before closing?",
+	"files.closeDirtyBody": "{{path}} has unsaved changes.",
+	"files.discardChanges": "Discard",
+	"files.closeDirtySaveFailed": "Could not save. Your changes are still open. Retry Save, or cancel to return to the file.",
+	"files.saveUnavailable": "The file's editor is not ready to save. Cancel to return to the file."
 }

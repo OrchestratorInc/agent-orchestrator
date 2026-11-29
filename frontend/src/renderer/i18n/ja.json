@@ -6162,5 +6162,10 @@
 	"cloudError.details": "詳細",
 	"cloudError.restoreFailed": "セッションを復元できません",
 	"files.overwriteChanged": "ファイルが変更されました。保存すると新しいバージョンを上書きします。",
-	"files.allowOverwrite": "上書きを許可"
+	"files.allowOverwrite": "上書きを許可",
+	"files.closeDirtyTitle": "閉じる前に変更を保存しますか？",
+	"files.closeDirtyBody": "{{path}} に未保存の変更があります。",
+	"files.discardChanges": "破棄",
+	"files.closeDirtySaveFailed": "保存できませんでした。変更は開いたままです。保存を再試行するか、キャンセルしてファイルに戻ってください。",
+	"files.saveUnavailable": "ファイルのエディターはまだ保存できません。キャンセルしてファイルに戻ってください。"
 }

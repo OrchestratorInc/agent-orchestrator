@@ -1,4 +1,5 @@
-import { StrictMode, useEffect, type ReactNode } from "react";
+import type { CloudErrorCopy } from "../lib/cloud-error-copy";
+import { StrictMode, useEffect, useState, type ReactNode } from "react";
 import type { ChatFileReference, FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { noPRDetails } from "../lib/pr-display";
 import { queryShown } from "../lib/dom-selectors";
@@ -708,14 +709,23 @@ vi.mock("./SessionFileWorkspace", () => ({
 		);
 	},
 }));
+const cloudFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => true));
+const snapshotFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => ({ summary: "Read-only snapshot", retryable: false })));
 vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ annotationRange, commitSha, initialMode, path, scope, source }: { annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] } }) => (
-		<div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div>
-	),
-	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string) => void; onToggleMaximized?: (next: boolean) => void }) => (
+	CloudFileContentPane: ({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) => {
+		const tabKey = fileKey ?? path;
+		const [dirty, setDirty] = useState(false);
+		const save = source?.kind === "snapshot" ? snapshotFileSave : cloudFileSave;
+		useEffect(() => { onSaveReady?.(tabKey, save); return () => onSaveReady?.(tabKey, null); }, [onSaveReady, tabKey, save]);
+		useEffect(() => { onDirtyChange?.(tabKey, dirty); }, [onDirtyChange, tabKey, dirty]);
+		useEffect(() => () => onDirtyChange?.(tabKey, false), [onDirtyChange, tabKey]);
+		return <><div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div><button onClick={() => setDirty(true)} type="button">edit cloud file</button></>;
+	},
+	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) => (
 		<>
 			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
 			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
+			<button onClick={() => onOpenFile?.("src/cloud.ts", { mode: "file", source: { kind: "snapshot", view: { branch: "feature", expectedTipSha: "a".repeat(40) }, label: "feature" } })} type="button">open cloud snapshot</button>
 			{onToggleMaximized ? <button onClick={() => onToggleMaximized(!isMaximized)} type="button">{isMaximized ? "cloud files center" : "cloud files rail"}</button> : null}
 		</>
 	),
@@ -6568,6 +6578,84 @@ describe("SessionView", () => {
 
 		expect(screen.getByRole("tab", { name: "cloud.ts" })).toHaveAttribute("aria-selected", "true");
 		expect(screen.getByTestId("cloud-file-workspace")).toHaveTextContent("src/cloud.ts");
+	});
+
+	it.each(["Cancel", "Discard", "Save"])("offers %s before closing a dirty Cloud file", async (action) => {
+		cloudFileSave.mockResolvedValue(true);
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		if (action === "Cancel") expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		else expect(screen.queryByTestId("cloud-file-workspace")).not.toBeInTheDocument();
+	});
+
+	it.each([false, true])("keeps the live file dirty and saveable beside its same-path snapshot (closeSnapshot=%s)", async (closeSnapshot) => {
+		cloudFileSave.mockResolvedValue(true);
+		cloudFileSave.mockClear();
+		snapshotFileSave.mockClear();
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud snapshot" }));
+		expect(screen.getAllByTestId("cloud-file-workspace")).toHaveLength(2);
+		const snapshotTab = screen.getByRole("tab", { name: /cloud.ts.*feature/ });
+		if (closeSnapshot) fireEvent.click(within(snapshotTab.parentElement!).getByRole("button", { name: /Close/ }));
+		const liveTab = screen.getByRole("tab", { name: "cloud.ts" });
+		fireEvent.click(liveTab);
+		fireEvent.click(within(liveTab.parentElement!).getByRole("button", { name: "Close cloud.ts" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(cloudFileSave).toHaveBeenCalledTimes(1);
+		expect(snapshotFileSave).not.toHaveBeenCalled();
+		expect(screen.queryByRole("tab", { name: "cloud.ts" })).not.toBeInTheDocument();
+	});
+
+	it("ignores a save completion after leaving and returning to the same file", async () => {
+		let resolve!: (saved: true | CloudErrorCopy) => void;
+		cloudFileSave.mockImplementationOnce(() => new Promise<true | CloudErrorCopy>((done) => { resolve = done; }));
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		const view = render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		view.rerender(<SessionView sessionId="sess-2" />);
+		view.rerender(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		await act(async () => resolve(true));
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	});
+
+	it("does not close a dirty Cloud file when saving fails", async () => {
+		cloudFileSave.mockResolvedValueOnce({ summary: "Could not save. The file changed.", detail: "WORKSPACE_FILE_STALE", retryable: false });
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 	});
 
 	it("keeps each open Cloud file's view mounted behind the others, as local file tabs do", () => {

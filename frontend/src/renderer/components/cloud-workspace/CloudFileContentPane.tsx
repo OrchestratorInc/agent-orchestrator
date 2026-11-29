@@ -29,7 +29,7 @@ function localDetail(detail: CloudCpWorkspaceReviewFileResponse): WorkspaceFileD
 
 export function CloudFileContentPane({
 	active = true, annotation, annotationRange, baseUrl, chatReferences = true, client, commitSha, initialEditing = false, initialLine, initialMode = "diff", initialRequestKey = 0,
-	onDirtyChange, orgId, path, ready = true, scope: requestedScope = "combined", sessionId, source, split, view,
+	onDirtyChange, onSaveReady, orgId, path, ready = true, scope: requestedScope = "combined", sessionId, source, split, view,
 }: {
 	/** False while the view is kept mounted behind another tab: its save shortcut stays off. */
 	active?: boolean;
@@ -46,6 +46,7 @@ export function CloudFileContentPane({
 	initialMode?: CloudFileViewMode;
 	initialRequestKey?: number;
 	onDirtyChange?: (dirty: boolean) => void;
+	onSaveReady?: (save: (() => Promise<true | CloudErrorCopy>) | null) => void;
 	orgId: string;
 	path: string | null;
 	/** False while the session's workspace cannot answer yet (useCloudWorkspaceReady): reads wait, and what was read before stays. */
@@ -70,6 +71,7 @@ export function CloudFileContentPane({
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState<(CloudErrorCopy & { needsRefresh?: boolean }) | null>(null);
 	const draftInitializedRef = useRef(false);
+	const inFlightSaveRef = useRef<Promise<true | CloudErrorCopy> | null>(null);
 	// A view's commits are read as committed changes; the view names them, not a commit SHA.
 	const scope = view ? "committed" : requestedScope;
 	const fileCommitSha = view ? undefined : commitSha;
@@ -85,17 +87,33 @@ export function CloudFileContentPane({
 	useEffect(() => { if (startEditing && detail && !draftInitializedRef.current) { setDraft(detail.content); setDraftBaseline(detail); draftInitializedRef.current = true; } }, [detail, initialRequestKey, startEditing]);
 	useEffect(() => { onDirtyChange?.(hasUnsavedChanges); }, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-	const save = useCallback(async () => {
-		if (readOnly || !path || !detail || !draftBaseline?.fileFingerprint || saving || saveError?.needsRefresh) return;
-		setSaving(true); setSaveError(null);
-		try {
-			const result = await client.updateWorkspaceReviewFile(orgId, sessionId, { path, content: draft, expectedFileFingerprint: draftBaseline.fileFingerprint });
-			queryClient.setQueryData(cloudWorkspaceReviewFileQueryOptions({ client, baseUrl, orgId, sessionId, path, scope, commitSha: fileCommitSha, view }).queryKey, { ...detail, ...result });
-			await queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewQueryKey(baseUrl, orgId, sessionId) });
-			setEditing(false); setDraft("");
-		} catch (error) { setSaveError({ ...describeCloudError(error, t, t("files.saveError")), needsRefresh: error instanceof CloudCpError && error.code === "WORKSPACE_FILE_STALE" }); return; }
-		finally { setSaving(false); }
-	}, [baseUrl, client, detail, draft, draftBaseline, fileCommitSha, orgId, path, queryClient, readOnly, saveError?.needsRefresh, saving, scope, sessionId, t, view]);
+	const save = useCallback(() => {
+		// A close requested mid-save answers with that save's outcome instead of a second write.
+		if (inFlightSaveRef.current) return inFlightSaveRef.current;
+		if (readOnly || !path || !detail || !draftBaseline?.fileFingerprint || saveError?.needsRefresh) return Promise.resolve(saveError ?? { summary: t("files.saveUnavailable"), retryable: false });
+		const expectedFileFingerprint = draftBaseline.fileFingerprint;
+		const run = (async (): Promise<true | CloudErrorCopy> => {
+			setSaving(true); setSaveError(null);
+			try {
+				const result = await client.updateWorkspaceReviewFile(orgId, sessionId, { path, content: draft, expectedFileFingerprint });
+				queryClient.setQueryData(cloudWorkspaceReviewFileQueryOptions({ client, baseUrl, orgId, sessionId, path, scope, commitSha: fileCommitSha, view }).queryKey, { ...detail, ...result });
+				await queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewQueryKey(baseUrl, orgId, sessionId) });
+				setEditing(false); setDraft("");
+				return true;
+			} catch (error) {
+				const reason = { ...describeCloudError(error, t, t("files.saveError")), needsRefresh: error instanceof CloudCpError && error.code === "WORKSPACE_FILE_STALE" };
+				setSaveError(reason);
+				return reason;
+			}
+			finally { setSaving(false); inFlightSaveRef.current = null; }
+		})();
+		inFlightSaveRef.current = run;
+		return run;
+	}, [baseUrl, client, detail, draft, draftBaseline, fileCommitSha, orgId, path, queryClient, readOnly, saveError, scope, sessionId, t, view]);
+	useEffect(() => {
+		onSaveReady?.(save);
+		return () => onSaveReady?.(null);
+	}, [onSaveReady, save]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const shortcut = (event: KeyboardEvent) => { if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) { event.preventDefault(); if (hasUnsavedChanges) void save(); } };

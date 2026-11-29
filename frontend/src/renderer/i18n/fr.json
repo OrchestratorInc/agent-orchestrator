@@ -6355,5 +6355,10 @@
 	"cloudError.details": "Détails",
 	"cloudError.restoreFailed": "Impossible de restaurer la session",
 	"files.overwriteChanged": "Le fichier a changé. L’enregistrement écrasera la version plus récente.",
-	"files.allowOverwrite": "Autoriser l’écrasement"
+	"files.allowOverwrite": "Autoriser l’écrasement",
+	"files.closeDirtyTitle": "Enregistrer avant de fermer ?",
+	"files.closeDirtyBody": "{{path}} contient des modifications non enregistrées.",
+	"files.discardChanges": "Ignorer",
+	"files.closeDirtySaveFailed": "Impossible d’enregistrer. Les modifications restent ouvertes. Réessayez ou annulez pour revenir au fichier.",
+	"files.saveUnavailable": "L’éditeur du fichier n’est pas prêt à enregistrer. Annulez pour revenir au fichier."
 }

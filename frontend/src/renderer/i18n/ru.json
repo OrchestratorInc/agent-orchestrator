@@ -6537,5 +6537,10 @@
 	"cloudError.details": "Подробности",
 	"cloudError.restoreFailed": "Не удалось восстановить сеанс",
 	"files.overwriteChanged": "Файл изменился. Сохранение перезапишет более новую версию.",
-	"files.allowOverwrite": "Разрешить перезапись"
+	"files.allowOverwrite": "Разрешить перезапись",
+	"files.closeDirtyTitle": "Сохранить изменения перед закрытием?",
+	"files.closeDirtyBody": "В {{path}} есть несохранённые изменения.",
+	"files.discardChanges": "Не сохранять",
+	"files.closeDirtySaveFailed": "Не удалось сохранить. Изменения остаются открытыми. Повторите сохранение или отмените действие, чтобы вернуться к файлу.",
+	"files.saveUnavailable": "Редактор файла ещё не готов к сохранению. Отмените действие, чтобы вернуться к файлу."
 }

@@ -1,3 +1,4 @@
+import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
 import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
@@ -84,6 +85,7 @@ import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
+import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
@@ -1486,7 +1488,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [setActiveShellTerminal, uiSessionId]);
 	// Closed file tabs, newest last, so ⌘⇧T can bring them back.
 	const closedFilePathsRef = useRef<Record<string, string[]>>({});
-	const closeCenterFile = useCallback((path: string) => {
+	const [pendingFileClose, setPendingFileClose] = useState<{ sessionId: string; path: string } | null>(null);
+	const pendingFileCloseRef = useRef(pendingFileClose);
+	pendingFileCloseRef.current = pendingFileClose;
+	const fileSavesRef = useRef(new Map<string, () => Promise<true | CloudErrorCopy>>());
+	const registerFileSave = useCallback((path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => {
+		const key = `${uiSessionId}:${path}`;
+		if (save) fileSavesRef.current.set(key, save);
+		else fileSavesRef.current.delete(key);
+	}, [uiSessionId]);
+	useEffect(() => { pendingFileCloseRef.current = null; setPendingFileClose(null); }, [uiSessionId]);
+	const finishCloseCenterFile = useCallback((path: string) => {
 		const closed = (closedFilePathsRef.current[uiSessionId] ??= []);
 		closed.push(path);
 		if (closed.length > 20) closed.shift();
@@ -1499,6 +1511,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 		removeAuxiliaryTab(`file:${path}`);
 	}, [activateAuxiliaryTab, adjacentAuxiliaryTab, fileTabs.activePath, removeAuxiliaryTab, uiSessionId]);
+	const closeCenterFile = useCallback((path: string) => {
+		if (session?.cloud && dirtyFiles[path]) {
+			activateCenterFile(path);
+			setPendingFileClose({ sessionId: uiSessionId, path });
+			return;
+		}
+		finishCloseCenterFile(path);
+	}, [activateCenterFile, dirtyFiles, finishCloseCenterFile, session?.cloud, uiSessionId]);
 	// The shell layout owns opening (it is mounted on every route, so the button
 	// and ⌘T / Ctrl+T work everywhere); this view only follows the result. When a new
 	// shell becomes active while a session is on screen, switch the pane to it —
@@ -3252,11 +3272,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 														active={visible && !filesPoppedOut}
 														annotation={fileAnnotation}
 														commitSha={request?.commitSha}
+														fileKey={fileKey}
 														initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
 														initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
 														initialMode={request?.mode ?? "file"}
 														initialRequestKey={request?.key ?? 0}
 														onDirtyChange={setCenterFileDirty}
+														onSaveReady={registerFileSave}
 														path={request?.path ?? fileKey}
 														source={request?.source}
 														annotationRange={request?.annotationRange}
@@ -3468,6 +3490,25 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						queuedMessage={startupQueuedMessage}
 					/>
 					: null}
+			{pendingFileClose?.sessionId === uiSessionId ? <DirtyFileCloseDialog
+				key={`${uiSessionId}:${pendingFileClose.path}`}
+				path={pendingFileClose.path}
+				onCancel={() => setPendingFileClose(null)}
+				onDiscard={() => {
+					setCenterFileDirty(pendingFileClose.path, false);
+					finishCloseCenterFile(pendingFileClose.path);
+					setPendingFileClose(null);
+				}}
+				onSave={async () => {
+					const request = pendingFileClose;
+					const saved = await fileSavesRef.current.get(`${uiSessionId}:${request.path}`)?.();
+					if (saved !== true) return saved ?? { summary: t("files.saveUnavailable"), retryable: false };
+					if (pendingFileCloseRef.current !== request) return { summary: t("files.closeDirtySaveFailed"), retryable: false };
+					finishCloseCenterFile(pendingFileClose.path);
+					setPendingFileClose(null);
+					return true;
+				}}
+			/> : null}
 			{interfaceUi.dialogs}
 			{/* Maximized files wear the maximized browser's chrome: a backdrop, the
           filter pinned in the titlebar band where the browser's address bar

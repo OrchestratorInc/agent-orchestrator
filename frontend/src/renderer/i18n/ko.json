@@ -6162,5 +6162,10 @@
 	"cloudError.details": "세부 정보",
 	"cloudError.restoreFailed": "세션을 복원할 수 없습니다",
 	"files.overwriteChanged": "파일이 변경되었습니다. 저장하면 최신 버전을 덮어씁니다.",
-	"files.allowOverwrite": "덮어쓰기 허용"
+	"files.allowOverwrite": "덮어쓰기 허용",
+	"files.closeDirtyTitle": "닫기 전에 변경 사항을 저장할까요?",
+	"files.closeDirtyBody": "{{path}}에 저장하지 않은 변경 사항이 있습니다.",
+	"files.discardChanges": "버리기",
+	"files.closeDirtySaveFailed": "저장할 수 없습니다. 변경 사항은 열린 상태로 유지됩니다. 다시 저장하거나 취소하여 파일로 돌아가세요.",
+	"files.saveUnavailable": "파일 편집기가 아직 저장할 준비가 되지 않았습니다. 취소하여 파일로 돌아가세요."
 }

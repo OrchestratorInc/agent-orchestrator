@@ -6142,5 +6142,10 @@
 	"cloudError.details": "Ayrıntılar",
 	"cloudError.restoreFailed": "Oturum geri yüklenemiyor",
 	"files.overwriteChanged": "Dosya değişti. Kaydetmek daha yeni sürümün üzerine yazacak.",
-	"files.allowOverwrite": "Üzerine yazmaya izin ver"
+	"files.allowOverwrite": "Üzerine yazmaya izin ver",
+	"files.closeDirtyTitle": "Kapatmadan önce değişiklikler kaydedilsin mi?",
+	"files.closeDirtyBody": "{{path}} kaydedilmemiş değişiklikler içeriyor.",
+	"files.discardChanges": "Vazgeç",
+	"files.closeDirtySaveFailed": "Kaydedilemedi. Değişiklikler açık kalıyor. Kaydetmeyi yeniden deneyin veya dosyaya dönmek için iptal edin.",
+	"files.saveUnavailable": "Dosya düzenleyicisi henüz kaydetmeye hazır değil. Dosyaya dönmek için iptal edin."
 }

@@ -6355,5 +6355,10 @@
 	"cloudError.details": "Detalles",
 	"cloudError.restoreFailed": "No se puede restaurar la sesión",
 	"files.overwriteChanged": "El archivo cambió. Guardar sobrescribirá la versión más reciente.",
-	"files.allowOverwrite": "Permitir sobrescritura"
+	"files.allowOverwrite": "Permitir sobrescritura",
+	"files.closeDirtyTitle": "¿Guardar los cambios antes de cerrar?",
+	"files.closeDirtyBody": "{{path}} tiene cambios sin guardar.",
+	"files.discardChanges": "Descartar",
+	"files.closeDirtySaveFailed": "No se pudo guardar. Los cambios siguen abiertos. Intenta guardar de nuevo o cancela para volver al archivo.",
+	"files.saveUnavailable": "El editor del archivo aún no está listo para guardar. Cancela para volver al archivo."
 }

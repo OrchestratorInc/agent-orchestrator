@@ -6162,5 +6162,10 @@
 	"cloudError.details": "Details",
 	"cloudError.restoreFailed": "Sitzung kann nicht wiederhergestellt werden",
 	"files.overwriteChanged": "Die Datei hat sich geändert. Speichern überschreibt die neuere Version.",
-	"files.allowOverwrite": "Überschreiben erlauben"
+	"files.allowOverwrite": "Überschreiben erlauben",
+	"files.closeDirtyTitle": "Änderungen vor dem Schließen speichern?",
+	"files.closeDirtyBody": "{{path}} hat ungespeicherte Änderungen.",
+	"files.discardChanges": "Verwerfen",
+	"files.closeDirtySaveFailed": "Speichern fehlgeschlagen. Ihre Änderungen bleiben geöffnet. Erneut speichern oder zum Zurückkehren abbrechen.",
+	"files.saveUnavailable": "Der Dateieditor ist noch nicht zum Speichern bereit. Brechen Sie ab, um zur Datei zurückzukehren."
 }
