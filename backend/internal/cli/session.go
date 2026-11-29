@@ -94,6 +94,10 @@ type sessionDTO struct {
 	ProvisionState   string `json:"provisionState,omitempty"`
 	ProvisionError   string `json:"provisionError,omitempty"`
 	ProvisionErrorID string `json:"provisionErrorId,omitempty"`
+	// LastTurnError is the error of the latest Chat turn when it failed, for
+	// example a model the agent's account cannot use. The session then reads
+	// idle although its request was never answered.
+	LastTurnError string `json:"lastTurnError,omitempty"`
 }
 
 type sessionArtifactDTO struct {
@@ -238,6 +242,7 @@ type sessionListEntry struct {
 	// ProvisionState is "failed" when the session never started.
 	ProvisionState string `json:"provisionState,omitempty"`
 	ProvisionError string `json:"provisionError,omitempty"`
+	LastTurnError  string `json:"lastTurnError,omitempty"`
 }
 
 type sessionListPR struct {
@@ -1246,6 +1251,7 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			UpdatedAt:      sess.UpdatedAt,
 			ProvisionState: sess.ProvisionState,
 			ProvisionError: sess.ProvisionError,
+			LastTurnError:  sess.LastTurnError,
 		})
 	}
 	return entries
@@ -1402,6 +1408,11 @@ func sessionActivityLabel(sess sessionDTO) string {
 	if sess.ProvisionState == "failed" {
 		return "start failed"
 	}
+	// Only where it would otherwise read plain idle: an exited or working
+	// agent says so, and `session get` still shows the error.
+	if sess.LastTurnError != "" && (sess.Activity.State == "idle" || sess.Activity.State == "") {
+		return "turn failed"
+	}
 	return emptyDash(sess.Activity.State)
 }
 
@@ -1434,6 +1445,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		{"status", sess.Status},
 		{"activity", sess.Activity.State},
 		{"start failed", startFailure},
+		{"last turn failed", strings.TrimSpace(sess.LastTurnError)},
 		{"harness", sess.Harness},
 		{"model", model},
 		{"effort", sess.Effort},

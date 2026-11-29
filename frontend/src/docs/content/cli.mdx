@@ -5,6 +5,8 @@ description: Commands provided by the current Go CLI.
 
 The `ao` CLI is a thin client for the local desktop app's daemon. Commands that operate on projects and sessions require the app and its daemon to be running. `ao start` opens or downloads the app, `ao status` inspects daemon state even when it is stopped, and `ao doctor` checks the local environment without requiring a running daemon. Run `ao <command> --help` to see flags supported by your installed version.
 
+**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and `ao task status <task-id>` or `ao task wait <task-id>` follows it. Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
+
 ## Run the CLI
 
 The desktop app bundles the CLI and does not add it to your PATH. Until you link it, run it by its full path. On macOS:

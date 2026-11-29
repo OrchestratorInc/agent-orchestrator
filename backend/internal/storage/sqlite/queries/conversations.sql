@@ -57,6 +57,37 @@ WHERE (
     LIMIT 1
 ) = 'interrupted';
 
+-- Sessions in the batch whose latest Chat turn failed, with the provider's
+-- error. Same conversation and latest-turn rules as ListInterruptedSessions, so
+-- any newer turn (completed, working, queued) clears it.
+-- name: ListFailedLatestTurns :many
+WITH wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+),
+session_conversation AS (
+    SELECT wanted_session.session_id, (
+        SELECT conversations.id FROM conversations
+        WHERE conversations.current_session_id = wanted_session.session_id
+        ORDER BY conversations.scope = 'project' DESC, conversations.created_at DESC, conversations.id DESC
+        LIMIT 1
+    ) AS conversation_id
+    FROM wanted_session
+)
+SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
+       conversation_turns.error_message
+FROM session_conversation
+JOIN conversation_turns ON conversation_turns.id = (
+    SELECT latest.id FROM conversation_turns AS latest
+    WHERE latest.conversation_id = session_conversation.conversation_id
+      AND latest.promoted_to_turn_id IS NULL
+      AND latest.rolled_back_at IS NULL
+      AND latest.state <> 'cancelled'
+    ORDER BY latest.requested_at DESC, latest.rowid DESC
+    LIMIT 1
+)
+WHERE conversation_turns.state = 'failed';
+
 -- The session-scoped rows a session is bound to besides the given conversation:
 -- where an orchestrator's provisioning-time prompts wait for its project row.
 -- name: SelectProvisioningConversationsForSession :many

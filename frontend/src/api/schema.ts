@@ -7564,6 +7564,8 @@ export interface components {
             lastEventAt: string;
             /** Format: date-time */
             lastInteractionAt?: null | string;
+            /** @description Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. */
+            lastTurnError?: string;
             /** Format: date-time */
             lastUserMessageAt?: null | string;
             /** @enum {string} */

@@ -21867,6 +21867,10 @@ components:
           type:
           - "null"
           - string
+        lastTurnError:
+          description: Error of the session's latest Chat turn when that turn failed;
+            absent once a newer turn starts.
+          type: string
         lastUserMessageAt:
           format: date-time
           type:

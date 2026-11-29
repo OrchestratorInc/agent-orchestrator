@@ -1198,6 +1198,28 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 	return out, nil
 }
 
+// ListFailedLatestTurns returns, for each of the given sessions whose latest
+// Chat turn failed, that turn's error ("" when the provider gave none).
+// Sessions whose latest turn did not fail are absent from the result.
+func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
+	out := make(map[domain.SessionID]string)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.ListFailedLatestTurns(ctx, string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("list failed latest turns: %w", err)
+	}
+	for _, row := range rows {
+		out[domain.SessionID(row.SessionID)] = row.ErrorMessage
+	}
+	return out, nil
+}
+
 // ConversationForReview looks up the durable conversation owned by a reviewer
 // row rather than by its parent worker session.
 func (s *Store) ConversationForReview(ctx context.Context, reviewID string) (domain.ConversationRecord, error) {

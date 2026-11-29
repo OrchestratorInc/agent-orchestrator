@@ -702,6 +702,42 @@ func TestSessionList_ShowsFailedStart(t *testing.T) {
 	}
 }
 
+// A worker whose agent rejected its prompt reads idle; `session ls` says
+// "turn failed" and `session get` / --json carry the provider's error.
+func TestSessionListAndGet_ShowFailedLatestTurn(t *testing.T) {
+	cfg := setConfigEnv(t)
+	const sess = `{"id":"demo-1","projectId":"demo","kind":"worker","activity":{"state":"idle"},"isTerminated":false,"status":"idle","lastTurnError":"model_not_found: 'gpt-x' is not supported","prs":[]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/sessions" && r.URL.Query().Get("active") == "true":
+			_, _ = io.WriteString(w, `{"sessions":[`+sess+`]}`)
+		case r.URL.Path == "/api/v1/sessions":
+			_, _ = io.WriteString(w, `{"sessions":[]}`)
+		case r.URL.Path == "/api/v1/sessions/demo-1":
+			_, _ = io.WriteString(w, `{"session":`+sess+`}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "session", "ls")
+	if err != nil || !strings.Contains(out, "turn failed") {
+		t.Fatalf("session ls: err=%v stderr=%s out:\n%s", err, errOut, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "ls", "--json")
+	if err != nil || !strings.Contains(out, `"lastTurnError": "model_not_found: 'gpt-x' is not supported"`) {
+		t.Fatalf("session ls --json: err=%v out:\n%s", err, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "get", "demo-1")
+	if err != nil || !strings.Contains(out, "last turn failed: model_not_found: 'gpt-x' is not supported") {
+		t.Fatalf("session get: err=%v out:\n%s", err, out)
+	}
+}
+
 // A session that never started shows why in `session get`.
 // `session restore` retries it through resume-agent and waits for the retried
 // start, so a second failure is reported instead of "agent resumed".

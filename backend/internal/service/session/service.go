@@ -1931,6 +1931,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
+	turnErrors := s.failedLatestTurns(ctx, ids)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
@@ -1939,6 +1940,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 			return nil, err
 		}
 		sess.TerminalTitle = presentedTerminalTitle(rec, titles[rec.ID])
+		sess.LastTurnError = turnErrors[rec.ID]
 		out = append(out, sess)
 	}
 	if s.statusRecoveryRevision() != recoveryRevision {
@@ -2506,7 +2508,36 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
+	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionID{rec.ID})[rec.ID]
 	return sess, nil
+}
+
+// failedLatestTurnLister is the optional store read behind LastTurnError.
+type failedLatestTurnLister interface {
+	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
+}
+
+// failedLatestTurns maps each session whose latest Chat turn failed to that
+// turn's error. Like the terminal title it only annotates the read model, so a
+// failed read leaves the field empty instead of failing the board.
+func (s *Service) failedLatestTurns(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]string {
+	lister, ok := s.store.(failedLatestTurnLister)
+	if !ok || len(ids) == 0 {
+		return nil
+	}
+	rows, err := lister.ListFailedLatestTurns(ctx, ids)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list failed latest turns", "err", err)
+		}
+		return nil
+	}
+	for id, message := range rows {
+		if strings.TrimSpace(message) == "" {
+			rows[id] = "the agent's turn failed without an error message"
+		}
+	}
+	return rows
 }
 
 // storedTerminalTitles is cosmetic: a failed read falls back to existing labels

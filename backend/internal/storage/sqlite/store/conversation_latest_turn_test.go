@@ -106,3 +106,46 @@ func TestListInterruptedSessionsReadsLatestTurn(t *testing.T) {
 		t.Fatal("a newer turn still reported as interrupted")
 	}
 }
+
+// A worker whose agent rejected its first prompt (for example a model the
+// account cannot use) reads idle; the failed latest turn and its error are
+// what tell callers the request was never answered.
+func TestListFailedLatestTurnsReadsLatestTurnError(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	failed := func() (string, bool) {
+		t.Helper()
+		got, err := s.ListFailedLatestTurns(ctx, []domain.SessionID{session.ID, "missing"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := got["missing"]; ok {
+			t.Fatal("a session without a conversation reported a failed turn")
+		}
+		message, ok := got[session.ID]
+		return message, ok
+	}
+	if _, ok := failed(); ok {
+		t.Fatal("empty conversation reported a failed turn")
+	}
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "a", "A")
+	if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "model_not_found: 'gpt-x' is not supported", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if message, ok := failed(); !ok || message != "model_not_found: 'gpt-x' is not supported" {
+		t.Fatalf("failed latest turn = %q, %t", message, ok)
+	}
+	// A withdrawn queued prompt does not hide the failure.
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "b", "B")
+	if err := s.CancelQueuedTurnByID(ctx, conversation.ID, "turn-b", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := failed(); !ok {
+		t.Fatal("withdrawn queued turn cleared the failure")
+	}
+	// The next real turn supersedes it.
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "c", "C")
+	if _, ok := failed(); ok {
+		t.Fatal("a newer turn still reported the old failure")
+	}
+}
