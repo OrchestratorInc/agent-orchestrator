@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,10 +38,14 @@ func (c *testClock) advance(d time.Duration) {
 func budgetService(t *testing.T, p *fakeProvider, budget int64) (*Service, *testClock) {
 	t.Helper()
 	clock := &testClock{now: time.Unix(1_800_000_000, 0)}
+	level := new(atomic.Int32)
 	svc := newAvailable(Config{
 		DataDir: t.TempDir(), Provider: p, MemoryBudget: budget, Now: clock.Now,
-		Sessions: func(context.Context, domain.SessionID) (SessionInfo, error) { return SessionInfo{}, nil },
+		Sessions:       func(context.Context, domain.SessionID) (SessionInfo, error) { return SessionInfo{}, nil },
+		MemoryPressure: func() MemoryPressure { return MemoryPressure(level.Load()) },
 	})
+	pressureLevels.Store(svc, level)
+	t.Cleanup(func() { pressureLevels.Delete(svc) })
 	t.Cleanup(func() { _ = svc.Shutdown() })
 	if _, err := svc.Setup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -856,10 +861,16 @@ func TestWakingAnEmulatorWhoseSerialAnotherTook(t *testing.T) {
 	}
 }
 
+// pressureLevels holds each budgetService's memory pressure: its reader is
+// installed once, before the reaper starts, and reads the level atomically.
+var pressureLevels sync.Map
+
 func setPressure(svc *Service, level MemoryPressure) {
-	svc.mu.Lock()
-	defer svc.mu.Unlock()
-	svc.cfg.MemoryPressure = func() MemoryPressure { return level }
+	v, ok := pressureLevels.Load(svc)
+	if !ok {
+		panic("setPressure needs a service from budgetService")
+	}
+	v.(*atomic.Int32).Store(int32(level))
 }
 
 // Under memory pressure unused devices give their memory back sooner: after
@@ -1195,9 +1206,13 @@ func TestDeviceWorkDuringASleepWakesTheDevice(t *testing.T) {
 	slept := make(chan struct{})
 	go func() { svc.suspendIdle(ctx); close(slept) }()
 	waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+	waiting := make(chan struct{})
+	svc.mu.Lock()
+	svc.onSleepWait = func() { close(waiting) }
+	svc.mu.Unlock()
 	shot := make(chan error, 1)
 	go func() { _, err := svc.Screenshot(ctx, "s-1"); shot <- err }()
-	time.Sleep(50 * time.Millisecond)
+	<-waiting               // the screenshot is waiting for the sleep, not racing it
 	p.setBooted("A", false) // what the shutdown does
 	close(gate)
 	<-slept
@@ -1269,6 +1284,200 @@ func TestADeviceInUseOutsideAOIsNotShutDown(t *testing.T) {
 			t.Fatalf("powered off a parked device in use: %v", p.shutdowns)
 		}
 	})
+}
+
+// A device being put to sleep still runs until its shutdown ends, so it still
+// counts: an open meanwhile does not boot into its memory.
+func TestADeviceStillShuttingDownForSleepCounts(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	gate := make(chan struct{})
+	p.mu.Lock()
+	p.shutdownGate, p.coldBoots = gate, nil
+	p.mu.Unlock()
+	slept := make(chan struct{})
+	go func() { svc.suspendIdle(ctx); close(slept) }()
+	waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != codeNoRoom {
+		t.Fatalf("open while A shuts down = %v, want %s", err, codeNoRoom)
+	}
+	close(gate)
+	<-slept
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if slices.Contains(p.coldBoots, "C") {
+		t.Fatal("booted C while A still ran")
+	}
+}
+
+// A device released while it is being put to sleep, which a tool outside AO
+// turns out to be using, stays parked (to be powered off later), not
+// forgotten while it runs.
+func TestADeviceReleasedMidSleepAndInUseStaysParked(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	hold, held := make(chan struct{}), make(chan struct{}, 1)
+	p.mu.Lock()
+	p.shutdowns = nil
+	p.listHook = func() {
+		svc.mu.Lock()
+		sleeping := len(svc.suspending) > 0
+		svc.mu.Unlock()
+		if sleeping {
+			select {
+			case held <- struct{}{}:
+			default:
+			}
+			<-hold // the sleep's own look at the device waits here
+		}
+	}
+	p.mu.Unlock()
+	slept := make(chan struct{})
+	go func() { svc.suspendIdle(ctx); close(slept) }()
+	<-held
+	if err := svc.Close(ctx, "s-1", false); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	p.inUse = map[string]bool{"A": true}
+	p.listHook = nil
+	p.mu.Unlock()
+	close(hold)
+	<-slept
+	p.mu.Lock()
+	shut := slices.Clone(p.shutdowns)
+	p.mu.Unlock()
+	if len(shut) != 0 {
+		t.Fatalf("shut down %v", shut)
+	}
+	key := deviceKey(ports.DeviceInfo{ID: "A", Platform: ports.DevicePlatformIOS})
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if _, parked := svc.parked[key]; !parked || !svc.owned[key] {
+		t.Fatalf("parked %v, owned %v; want both, to power it off once the tool is done", parked, svc.owned[key])
+	}
+}
+
+// Retiring a parked device needs a list no boot ended during: such a list may
+// show the device on a boot that is not AO's. The next pass retires it.
+func TestRetiringSkipsAListTakenAcrossABoot(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	if err := svc.Close(ctx, "s-1", false); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Hour)
+	p.mu.Lock()
+	p.shutdowns = nil
+	p.listHook = func() {
+		svc.mu.Lock()
+		svc.bootGen++ // another open's boot ended while this list ran
+		svc.mu.Unlock()
+	}
+	p.mu.Unlock()
+	svc.retireParked(ctx)
+	p.mu.Lock()
+	early := len(p.shutdowns)
+	p.listHook = nil
+	p.mu.Unlock()
+	if early != 0 {
+		t.Fatal("retired a device from a list taken across a boot")
+	}
+	svc.retireParked(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.Contains(p.shutdowns, "A") {
+		t.Fatal("the next pass did not retire it")
+	}
+}
+
+// A sleeping lease whose device its user started again needs no room and no
+// boot to wake, even when the machine is critically low on memory.
+func TestWakingALeaseWhoseDeviceRunsAgainNeedsNoBoot(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	svc.suspendIdle(ctx)
+	p.rebootOutside("A")
+	setPressure(svc, PressureCritical)
+	p.mu.Lock()
+	p.coldBoots = nil
+	p.mu.Unlock()
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
+		t.Fatalf("wake of a running device = %v", err)
+	}
+	if held, _ := svc.Lease("s-1"); held.Suspended {
+		t.Fatal("still asleep")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.coldBoots) != 0 {
+		t.Fatalf("booted %v, a device that was running", p.coldBoots)
+	}
+}
+
+// A list taken before another open's boot ended shows that device off; the
+// room is planned from a fresh list, where it counts.
+func TestPlanningRoomListsAgainAfterABootEnds(t *testing.T) {
+	p := iosFleet()
+	svc, _ := budgetService(t, p, iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	calls := 0
+	p.mu.Lock()
+	p.coldBoots = nil
+	p.listHook = func() {
+		calls++
+		if calls == 1 {
+			// A stale view: A's boot (another open's) ended just after it.
+			p.setBooted("A", false)
+			svc.mu.Lock()
+			svc.bootGen++
+			svc.mu.Unlock()
+			return
+		}
+		p.setBooted("A", true)
+	}
+	p.mu.Unlock()
+	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != codeNoRoom {
+		t.Fatalf("open = %v, want %s (A runs and fills the budget)", err, codeNoRoom)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if slices.Contains(p.coldBoots, "C") {
+		t.Fatal("booted C next to A from a stale list")
+	}
+}
+
+// Device work that wakes a lease wakes that lease only: released meanwhile,
+// it fails instead of opening a new device the session did not ask for.
+func TestAWakeForAReleasedLeaseOpensNothing(t *testing.T) {
+	p := iosFleet()
+	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Hour)
+	svc.suspendIdle(ctx)
+	old, _ := svc.Lease("s-1")
+	if err := svc.Close(ctx, "s-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.open(ctx, "s-1", OpenRequest{}, &old); apiCode(err) != "NO_DEVICE_LEASE" {
+		t.Fatalf("wake of a released lease = %v, want NO_DEVICE_LEASE", err)
+	}
+	if _, ok := svc.Lease("s-1"); ok {
+		t.Fatal("a wake recreated the lease the user released")
+	}
 }
 
 // While AO boots a device its live lease says so, so a view can tell a start
