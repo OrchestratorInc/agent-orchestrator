@@ -2248,8 +2248,34 @@ func TestTaskWaitTerminalStopWithinSettleIsNotConfirmedAsStarted(t *testing.T) {
 	// The stop settles 20 seconds after the agent went back to its prompt,
 	// not after taskTerminalNoReplySettle, so a change to that constant is
 	// caught here.
-	if settled := stoppedAt.Add(20 * time.Second); deps.Now().Before(settled) {
+	settled := stoppedAt.Add(20 * time.Second)
+	if deps.Now().Before(settled) {
 		t.Fatalf("returned after %s, %s before the stop settled", deps.Now().Sub(start), settled.Sub(deps.Now()))
+	}
+	// Nor late: the first poll at or after the threshold returns.
+	if late := deps.Now().Sub(settled); late >= taskPollInterval {
+		t.Fatalf("returned %s after the stop settled; want the first poll after it (< %s)", late, taskPollInterval)
+	}
+}
+
+// The no-reply stop settles exactly 20 seconds after the agent went back to
+// its prompt: just before, the task still reads starting; at 20 seconds it
+// reads needs_input.
+func TestTaskStatusTerminalStopSettlesAtTwentySeconds(t *testing.T) {
+	for _, tc := range []struct {
+		since time.Duration
+		want  string
+	}{
+		{20*time.Second - time.Millisecond, "starting"},
+		{20 * time.Second, "needs_input"},
+	} {
+		d := newTaskDaemon(t)
+		d.set("GET /api/v1/sessions/repo-2", 200, `{"session":{"id":"repo-2","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"idle","lastActivityAt":"`+fakeNowRFC3339(-tc.since)+`"}}}`)
+		d.set("GET /api/v1/sessions/repo-2/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"Reply OK","agentResponse":"","at":"`+fakeNowRFC3339(-time.Minute)+`"}]}`)
+		out, _, _ := executeCLI(t, fakeClockDeps(), "task", "status", "repo-2", "--json")
+		if got := decodeTaskResult(t, out)["status"]; got != tc.want {
+			t.Fatalf("stopped %s ago: status = %v, want %s", tc.since, got, tc.want)
+		}
 	}
 }
 
@@ -2341,13 +2367,25 @@ func TestSelectTerminalTaskTurnPrefersTheBriefsOwnTurn(t *testing.T) {
 	if got := selectTerminalTaskTurn(turns("other work", cut(longOurs), cut(longOurs)), idFor(longOurs), since); got != 1 {
 		t.Fatalf("the same brief recorded twice: turn = %d, want 1", got)
 	}
-	// A complete record is the brief itself: it wins over shortened matches
-	// before it, ambiguous or not.
+	// A complete record is the brief itself: shortened matches before it
+	// that disagree with its text were another brief, so it wins over them.
 	if got := selectTerminalTaskTurn(turns(cut(longOther), longOurs), idFor(longOurs), since); got != 1 {
-		t.Fatalf("shortened match then complete record: turn = %d, want 1", got)
+		t.Fatalf("other brief's shortened match then complete record: turn = %d, want 1", got)
 	}
-	if got := selectTerminalTaskTurn(turns(cut(longOther), cut(longOurs), longOurs), idFor(longOurs), since); got != 2 {
-		t.Fatalf("conflicting shortened matches then complete record: turn = %d, want 2", got)
+	// The first record of the brief wins: a shortened record that agrees
+	// with the complete one is the same brief, recorded earlier.
+	if got := selectTerminalTaskTurn(turns(cut(longOther), cut(longOurs), longOurs), idFor(longOurs), since); got != 1 {
+		t.Fatalf("conflicting shortened matches then complete record: turn = %d, want 1 (the brief's first record)", got)
+	}
+	if got := selectTerminalTaskTurn(turns(cut(longOurs), longOurs), idFor(longOurs), since); got != 0 {
+		t.Fatalf("shortened then complete record of the same brief: turn = %d, want 0", got)
+	}
+	// A brief just under the recorder's cap: sent with the `ao send` header
+	// it is shortened, typed later without it it is complete. The first
+	// submission is the task's turn.
+	near := strings.Repeat("n", maxHookInteractionLen-4)
+	if got := selectTerminalTaskTurn(turns(cut("[from repo-9] "+near), near), idFor(near), since); got != 0 {
+		t.Fatalf("header-shortened then complete record: turn = %d, want 0", got)
 	}
 }
 
@@ -2399,5 +2437,27 @@ func TestTaskStatusApprovalAndStoppedWorkersEachKeepTheirInstructions(t *testing
 				t.Fatalf("fix = %q", fix)
 			}
 		})
+	}
+}
+
+// Several workers with pending requests are all named in the fix, so each is
+// answered before the task can go on.
+func TestTaskStatusSeveralWorkersAskingAreAllNamedInTheFix(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}},
+		{"id":"a2","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-4"}}]}`)
+	for _, w := range []string{"repo-3", "repo-4"} {
+		d.set("GET /api/v1/sessions/"+w, 200, `{"session":{"id":"`+w+`","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"blocked"}}}`)
+		d.set("GET /api/v1/sessions/"+w+"/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"write tests","agentResponse":"","at":"`+fakeNowRFC3339(-2*time.Minute)+`"}]}`)
+	}
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orchestrator:t2", "--json")
+	if ExitCode(err) != 3 {
+		t.Fatalf("exit = %d (%v), want 3", ExitCode(err), err)
+	}
+	fix, _ := decodeTaskResult(t, out)["fix"].(string)
+	if !strings.Contains(fix, "repo-3") || !strings.Contains(fix, "repo-4") || !strings.Contains(fix, "ao task wait repo-orchestrator:t2") {
+		t.Fatalf("fix = %q, want both sessions named before the wait", fix)
 	}
 }

@@ -41,7 +41,7 @@ project's defaults with `ao project set-config <id> --worker-agent <agent>
 | `1` | The task failed: the session could not start, or the agent's turn failed. Also a lookup that cannot succeed (for example a 404 for the session, during `ao task wait` too), or a status read that failed outside a wait; the output keeps the `taskId`. A transient read error (5xx, daemon briefly unreachable) does not end a wait: it polls again within `--timeout`. A failed status read does not mean the task failed or never started: check the id with `ao task status <task-id>` before submitting again. |
 | `2` | Usage error: fix the command (for example pass `--project`). Prints no JSON. |
 | `3` | The task is waiting on the user, such as for an approval, or a terminal agent stopped without replying (its turn likely ended on an error such as a usage limit). Ask the user; do not start the task again. |
-| `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a calling agent's tool timeout). The JSON still has the `taskId`. Do not start it again; follow it with `ao task wait <task-id>`. |
+| `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a calling agent's tool timeout). The JSON still has the `taskId`. Do not start it again; follow it with `ao task wait <task-id>`. If `fix` says the brief was typed into a terminal orchestrator but not submitted, submit it in that session first: waiting does not submit it. |
 
 `status` in the JSON is `starting`, `queued` (accepted; the agent runs it after
 its current turn), `running`, `done`, `failed`, or `needs_input`. A task counts
@@ -121,9 +121,12 @@ that worker with `ao session get <id>`.
   `<orchestrator-session>:tui-<unix ms>-<length>-<hash>`: the first turn that
   session recorded from when the brief was sent that carries this brief.
   Other work recorded after the send is never taken for the task, and session
-  activity alone never confirms it. A very long brief is recorded shortened;
-  if two different shortened records match it, the task stays `starting`
-  rather than guess, so check the session. `taskId` is empty when no task id could be reported. That
+  activity alone never confirms it. A very long brief is recorded shortened.
+  The brief's first record wins: once a complete record of it appears, an
+  earlier shortened record that agrees with it is its turn, and shortened
+  records that disagree were another brief. Without a complete record, if two
+  different shortened records match it, the task stays `starting` rather than
+  guess, so check the session. `taskId` is empty when no task id could be reported. That
   is not proof that no task exists: if the reason says the daemon accepted the
   task without a turn id, or that delivery could not be confirmed, the task may
   still run, so check the session (`ao session history <id>`) before starting it

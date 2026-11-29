@@ -1041,10 +1041,14 @@ func waitingWorkersResult(pass taskWorkerPass, task string) (reason, fix string)
 		reasons = append(reasons, fmt.Sprintf("worker %s: %s", w.worker, w.reason))
 		fixes = append(fixes, fmt.Sprintf("for worker %s, %s", w.worker, w.fix))
 	}
-	if len(pass.asks) > 0 {
+	switch {
+	case len(pass.asks) == 1:
 		// Name the worker, not the orchestrator, as the session to answer.
 		fixes = append(fixes, answerInSessionFix(pass.asks[0], task))
-	} else {
+	case len(pass.asks) > 1:
+		// Every one of them must be answered before the task can go on.
+		fixes = append(fixes, answerInSessionsFix(pass.asks, task))
+	default:
 		fixes = append(fixes, fmt.Sprintf("then keep following the task with `ao task status %s`", task))
 	}
 	return strings.Join(reasons, "; "), strings.Join(fixes, "; ")
@@ -1054,6 +1058,12 @@ func waitingWorkersResult(pass taskWorkerPass, task string) (reason, fix string)
 // answer, so a caller opens the right one rather than the orchestrator.
 func answerInSessionFix(session, task string) string {
 	return fmt.Sprintf("answer the pending request in session %s (open it in the Orchestrator app; `ao session get %s` shows it), then keep waiting with `ao task wait %s`", session, session, task)
+}
+
+// answerInSessionsFix is answerInSessionFix for several sessions that each
+// have a pending request.
+func answerInSessionsFix(sessions []string, task string) string {
+	return fmt.Sprintf("answer the pending request in each of sessions %s (open them in the Orchestrator app; `ao session get <id>` shows each), then keep waiting with `ao task wait %s`", strings.Join(sessions, ", "), task)
 }
 
 // taskWorkerPass is one read of every worker a task started.
@@ -1445,16 +1455,25 @@ func terminalTaskUnconfirmed(sess taskSession) taskEvaluation {
 // Other work recorded after the send is never taken for the task. -1 when no
 // such turn is recorded yet.
 //
-// A complete record is matched by a hash of its whole text. A record the
-// recorder shortened keeps only the brief's two ends, so a different brief
-// of the same length with the same ends would match too: when the shortened
-// records that match differ from each other, the brief's own turn cannot be
-// told apart and none is chosen (the task stays unconfirmed). A complete
-// match takes precedence over shortened ones wherever it appears. The same
-// brief recorded twice is not ambiguous; its first turn is the task's.
+// The first record of the brief from the send wins. A complete record is
+// matched by a hash of its whole text. A record the recorder shortened keeps
+// only the brief's two ends, so a different brief of the same length with the
+// same ends would match too:
+//   - Once a complete record appears, its text decides: the first shortened
+//     match before it whose kept start and end agree with that text is the
+//     brief's earlier record and wins; shortened matches that disagree were
+//     another brief, and with none agreeing the complete record wins.
+//   - With no complete record, shortened matches that differ from each other
+//     cannot be told apart and none is chosen (the task stays unconfirmed).
+//     The same brief recorded twice is not ambiguous; its first turn wins.
 func selectTerminalTaskTurn(turns []domain.HandoffTurn, id taskID, since time.Time) int {
 	length, hash, fingerprinted := id.terminalBriefFingerprint()
-	found, first, ambiguous := -1, "", false
+	type shortened struct {
+		index int
+		text  string
+	}
+	var matches []shortened
+	ambiguous := false
 	for i, turn := range turns {
 		if turn.At.Before(since) {
 			continue
@@ -1467,21 +1486,38 @@ func selectTerminalTaskTurn(turns []domain.HandoffTurn, id taskID, since time.Ti
 			continue
 		}
 		if len(text) == length {
-			// A complete record: its whole text matched the brief, which
-			// outweighs any shortened match before it.
+			// A complete record: the brief itself. An earlier shortened
+			// record that agrees with it is the same brief, recorded first.
+			for _, m := range matches {
+				if shortenedRecordAgrees(m.text, text) {
+					return m.index
+				}
+			}
 			return i
 		}
-		switch {
-		case found < 0:
-			found, first = i, text
-		case text != first:
+		if len(matches) > 0 && text != matches[0].text {
 			ambiguous = true
 		}
+		matches = append(matches, shortened{i, text})
 	}
-	if ambiguous {
+	if ambiguous || len(matches) == 0 {
 		return -1
 	}
-	return found
+	return matches[0].index
+}
+
+// shortenedRecordAgrees reports whether a recorder-shortened record keeps the
+// start and end of brief around its marker. The recorder may replace a rune
+// it cut through with "?", so one such character at either cut is allowed.
+func shortenedRecordAgrees(record, brief string) bool {
+	head, tail, ok := strings.Cut(record, recorderTruncationMarker)
+	if !ok {
+		return false
+	}
+	if !strings.HasPrefix(brief, head) && !strings.HasPrefix(brief, strings.TrimSuffix(head, "?")) {
+		return false
+	}
+	return strings.HasSuffix(brief, tail) || strings.HasSuffix(brief, strings.TrimPrefix(tail, "?"))
 }
 
 // evaluateTerminalHistory judges a terminal task by the session's recorded
