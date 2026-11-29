@@ -470,9 +470,9 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"opencode", "anthropic_key", nil, true},
 		{"opencode", "openai_key", nil, true},
 		{"opencode", "openrouter_key", nil, true},
-		{"opencode-v2", "anthropic_key", []string{"auth", "import", "--standalone"}, true},
-		{"opencode-v2", "openai_key", []string{"auth", "import", "--standalone"}, true},
-		{"opencode-v2", "openrouter_key", []string{"auth", "import", "--standalone"}, true},
+		{"opencode-v2", "anthropic_key", nil, true},
+		{"opencode-v2", "openai_key", nil, true},
+		{"opencode-v2", "openrouter_key", nil, true},
 		{"codewhale", "codewhale_deepseek_key", []string{"auth", "set", "--provider", "deepseek", "--api-key-stdin"}, true},
 		{"codewhale", "codewhale_openai_key", []string{"auth", "set", "--provider", "openai", "--api-key-stdin"}, true},
 		{"codewhale", "codewhale_openrouter_key", []string{"auth", "set", "--provider", "openrouter", "--api-key-stdin"}, true},
@@ -565,18 +565,6 @@ func TestUILoginHelper(t *testing.T) {
 			os.Exit(3)
 		}
 		fmt.Println("test-secret https://auth.openai.com/oauth/authorize?secret=test-secret")
-	case "opencode-v2":
-		var credentials []struct {
-			ID            string `json:"id"`
-			IntegrationID string `json:"integrationID"`
-			Value         struct {
-				Type string `json:"type"`
-				Key  string `json:"key"`
-			} `json:"value"`
-		}
-		if err := json.NewDecoder(os.Stdin).Decode(&credentials); err != nil || len(credentials) != 1 || credentials[0].ID == "" || credentials[0].IntegrationID != "anthropic" || credentials[0].Value.Type != "key" || credentials[0].Value.Key != "test-secret" || !strings.HasSuffix(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home") {
-			os.Exit(3)
-		}
 	case "fail":
 		fmt.Println("private failure details")
 		os.Exit(4)
@@ -663,36 +651,30 @@ func TestCodewhaleProviderKeyUsesNativeStdinWithoutExposingOutput(t *testing.T) 
 	t.Fatal("Codewhale credential import did not finish")
 }
 
-func TestOpenCodeV2ImportUsesStdinAndIsolatedNativeHome(t *testing.T) {
+func TestOpenCodeV2KeyIsImportedAndSelectedInIsolatedNativeHome(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("needs /bin/sh")
+	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	t.Setenv("AO_TEST_UI_LOGIN", "opencode-v2")
-	svc := New(foundExecutable("opencode"), nil)
-	svc.commandContext = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
-		if !reflect.DeepEqual(args, []string{"auth", "import", "--standalone"}) {
-			t.Fatalf("unexpected OpenCode 2 import args: %v", args)
-		}
-		return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
-	}
+	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, t.TempDir())
 	t.Cleanup(svc.Close)
-	started, err := svc.StartLogin(t.Context(), "opencode-v2", "anthropic_key", "test-secret")
-	if err != nil {
-		t.Fatal(err)
+	calls, capture := fakeOpenCodeV2Auth(t, svc, 0)
+	login, err := svc.StartLogin(t.Context(), "opencode-v2", "anthropic_key", "test-secret")
+	if err != nil || login.Status != "succeeded" {
+		t.Fatalf("login = %+v, %v", login, err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		result, err := svc.Login(t.Context(), "opencode-v2", started.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if result.Status != "running" {
-			if result.Status != "succeeded" || result.LoginURL != "" {
-				t.Fatalf("result=%+v", result)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	checkOpenCodeV2Import(t, *calls, capture, "anthropic", "test-secret")
+
+	// A key OpenCode 2 stored but could not select is not reported as saved:
+	// the provider's earlier credential stays in use.
+	calls, _ = fakeOpenCodeV2Auth(t, svc, 1)
+	_, err = svc.StartLogin(t.Context(), "opencode-v2", "openai_key", "other-secret")
+	if err == nil || !strings.Contains(err.Error(), "could not switch") || !strings.Contains(err.Error(), "no such credential") || strings.Contains(err.Error(), "other-secret") {
+		t.Fatalf("failed switch = %v", err)
 	}
-	t.Fatal("OpenCode 2 import did not finish")
+	if len(*calls) != 2 {
+		t.Fatalf("calls = %v", *calls)
+	}
 }
 
 func TestUILoginFailureDoesNotExposeProcessOutput(t *testing.T) {

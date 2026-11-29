@@ -132,6 +132,8 @@ func (m *Manager) MarkRead(ctx context.Context, id string) (Notification, bool, 
 	if id == "" {
 		return Notification{}, false, apierr.Invalid("INVALID_NOTIFICATION_ID", "Notification id is required", nil)
 	}
+	m.barrier.Lock()
+	defer m.barrier.Unlock()
 	row, ok, err := m.store.MarkNotificationRead(ctx, id)
 	if err != nil {
 		return Notification{}, false, err
@@ -139,6 +141,7 @@ func (m *Manager) MarkRead(ctx context.Context, id string) (Notification, bool, 
 	if !ok {
 		return Notification{}, false, apierr.NotFound("NOTIFICATION_NOT_FOUND", "Unknown unread notification")
 	}
+	m.publishReadChanged(ctx)
 	return notificationFromRecord(row), true, nil
 }
 
@@ -151,10 +154,28 @@ func (m *Manager) MarkAllRead(ctx context.Context, ids []string) (int64, error) 
 	if m == nil || m.store == nil {
 		return 0, errors.New("notification: store is required")
 	}
+	m.barrier.Lock()
+	defer m.barrier.Unlock()
+	var updated int64
+	var err error
 	if len(ids) == 0 {
-		return m.store.MarkAllNotificationsRead(ctx)
+		updated, err = m.store.MarkAllNotificationsRead(ctx)
+	} else {
+		updated, err = m.store.MarkNotificationsRead(ctx, ids)
 	}
-	return m.store.MarkNotificationsRead(ctx, ids)
+	// Selected-ID writes can commit a prefix before returning an error.
+	if updated > 0 {
+		m.publishReadChanged(ctx)
+	}
+	return updated, err
+}
+
+func (m *Manager) publishReadChanged(ctx context.Context) {
+	if m.publisher != nil {
+		if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+			m.logger.WarnContext(ctx, "notification read event publish failed", "error", err)
+		}
+	}
 }
 
 // Delete removes one notification without changing its session or PR state.
