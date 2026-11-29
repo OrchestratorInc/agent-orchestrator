@@ -54,7 +54,9 @@ func (f *fakeWriter) waitFor(t *testing.T, notified, resolved int) {
 	}
 }
 
-func start(t *testing.T) (*approval.Gate, *fakeWriter) {
+func start(t *testing.T) (*approval.Gate, *fakeWriter) { return startDelayed(t, 0) }
+
+func startDelayed(t *testing.T, delay time.Duration) (*approval.Gate, *fakeWriter) {
 	t.Helper()
 	gate, err := approval.Open(t.TempDir())
 	if err != nil {
@@ -62,6 +64,7 @@ func start(t *testing.T) (*approval.Gate, *fakeWriter) {
 	}
 	w := newFakeWriter()
 	n := New(w, func(id string) (string, domain.ProjectID) { return "Checkout flow", "proj-1" }, nil)
+	n.Delay = delay
 	gate.Observe(n.Observe)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -152,6 +155,7 @@ func TestNotifierNeverBlocksTheGateAndKeepsOrder(t *testing.T) {
 	release := make(chan struct{})
 	w := &blockingWriter{fakeWriter: newFakeWriter(), release: release}
 	n := New(w, nil, nil)
+	n.Delay = 0
 	gate.Observe(n.Observe)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -202,4 +206,41 @@ func (b *blockingWriter) Resolve(ctx context.Context, res ports.NotificationReso
 	b.steps = append(b.steps, step{key: res.SourceKey, resolve: true})
 	b.mu.Unlock()
 	return b.fakeWriter.Resolve(ctx, res)
+}
+
+// Someone at the desktop answers within the delay: the phone is never pushed,
+// because no notification row is written at all.
+func TestApprovalAnsweredWithinTheDelayIsNeverNotified(t *testing.T) {
+	gate, w := startDelayed(t, 300*time.Millisecond)
+	done := request(context.Background(), gate, time.Minute)
+	if err := gate.Decide(pendingID(t, gate), approval.DecisionAllowOnce); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	time.Sleep(600 * time.Millisecond)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.notified) != 0 || len(w.resolved) != 0 {
+		t.Fatalf("notified %d, resolved %d; want none", len(w.notified), len(w.resolved))
+	}
+}
+
+// One still waiting after the delay becomes a notification, then closes when
+// it ends.
+func TestApprovalStillWaitingAfterTheDelayIsNotified(t *testing.T) {
+	gate, w := startDelayed(t, 100*time.Millisecond)
+	done := request(context.Background(), gate, time.Minute)
+	id := pendingID(t, gate)
+	w.mu.Lock()
+	early := len(w.notified)
+	w.mu.Unlock()
+	if early != 0 {
+		t.Fatal("notified before the delay")
+	}
+	w.waitFor(t, 1, 0)
+	if err := gate.Decide(id, approval.DecisionDeny); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	w.waitFor(t, 1, 1)
 }
