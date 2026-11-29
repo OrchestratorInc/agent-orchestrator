@@ -185,3 +185,25 @@ func TestNewerReleaseLineProbeIsRemembered(t *testing.T) {
 		t.Fatalf("newer-line launcher probed %d times across four lookups; want 1", probes)
 	}
 }
+
+// CheckTerminalLaunch answers before anything stops: refused for a newer line,
+// nil for a qualified one and when nothing resolves (the launch decides then).
+func TestCheckTerminalLaunch(t *testing.T) {
+	binary := fakeNativeBinary(t)
+	if err := New().CheckTerminalLaunch(t.Context()); err != nil {
+		t.Fatalf("qualified launcher: %v", err)
+	}
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v0.24.0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var refused *ports.LaunchRefusedError
+	if err := New().CheckTerminalLaunch(t.Context()); !errors.As(err, &refused) {
+		t.Fatalf("newer-line launcher: %v, want a LaunchRefusedError", err)
+	}
+	if err := os.Remove(binary); err != nil {
+		t.Fatal(err)
+	}
+	if err := New().CheckTerminalLaunch(t.Context()); err != nil {
+		t.Fatalf("no launcher: %v, want nil", err)
+	}
+}

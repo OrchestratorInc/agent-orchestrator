@@ -49,6 +49,15 @@ type LaunchRefusedError struct{ Message string }
 
 func (e *LaunchRefusedError) Error() string { return e.Message }
 
+// AgentTerminalLaunchChecker is implemented by an adapter that can refuse a
+// terminal launch for its installed release. Callers that stop something
+// before launching, such as a terminal agent switch, ask first. It returns an
+// error wrapping a *LaunchRefusedError when the launch would be refused, and
+// nil otherwise, including when it cannot tell: the launch still validates.
+type AgentTerminalLaunchChecker interface {
+	CheckTerminalLaunch(ctx context.Context) error
+}
+
 // ErrAgentModelDiscoverySignInRequired is returned by model discovery when the
 // agent's model-list command would start an interactive sign-in because the
 // CLI is not confirmed as signed in. It is not a discovery failure: callers

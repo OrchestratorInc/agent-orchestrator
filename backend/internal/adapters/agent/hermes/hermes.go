@@ -960,13 +960,8 @@ func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, con
 	if err != nil {
 		return nil, err
 	}
-	// AO reads the terminal's composer, busy state and message echo from the
-	// screen, and a new line can change them (0.23 changed the echo). Chat
-	// speaks ACP and does not depend on them.
-	if launcher.support != releaseQualified {
-		newest := qualifiedReleaseLines[len(qualifiedReleaseLines)-1]
-		refused := &ports.LaunchRefusedError{Message: fmt.Sprintf("This Hermes release is newer than the Hermes versions Orchestrator's terminal view has been checked against (%s). Use Chat for this session, or install a v%d.%d release to use the terminal.", qualifiedLinesText(), newest[0], newest[1])}
-		return nil, fmt.Errorf("hermes: %s: %s: %w", launcher.path, launcher.note, refused)
+	if err := terminalRefusal(launcher); err != nil {
+		return nil, err
 	}
 	binary := launcher.path
 	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath, "--continue", conversation}
@@ -982,6 +977,30 @@ func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, con
 		agentbase.AppendEffortFlag(&cmd, cfg.Config, "--reasoning")
 	}
 	return append(cmd, permissionArgs(cfg.Permissions)...), nil
+}
+
+// terminalRefusal refuses a terminal to a launcher that is not on a qualified
+// line. AO reads the terminal's composer, busy state and message echo from the
+// screen, and a new line can change them (0.23 changed the echo). Chat speaks
+// ACP and does not depend on them.
+func terminalRefusal(launcher resolvedLauncher) error {
+	if launcher.support == releaseQualified {
+		return nil
+	}
+	newest := qualifiedReleaseLines[len(qualifiedReleaseLines)-1]
+	refused := &ports.LaunchRefusedError{Message: fmt.Sprintf("This Hermes release is newer than the Hermes versions Orchestrator's terminal view has been checked against (%s). Use Chat for this session, or install a v%d.%d release to use the terminal.", qualifiedLinesText(), newest[0], newest[1])}
+	return fmt.Errorf("hermes: %s: %s: %w", launcher.path, launcher.note, refused)
+}
+
+// CheckTerminalLaunch implements ports.AgentTerminalLaunchChecker, so a
+// terminal agent switch to Hermes is refused before the source agent stops.
+// A resolution that fails or cannot answer is left to the launch itself.
+func (p *Plugin) CheckTerminalLaunch(ctx context.Context) error {
+	launcher, err := p.resolveRelease(ctx)
+	if err == nil {
+		return terminalRefusal(launcher)
+	}
+	return nil
 }
 
 // newSessionTitle records a fresh native title for an AO launch. The random
