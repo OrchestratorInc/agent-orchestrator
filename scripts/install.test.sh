@@ -11,7 +11,7 @@ root="$(mktemp -d)"
 export HOME="$root/home"
 mkdir -p "$HOME"
 # The daemon must use the throwaway HOME, and a free port, never a real one.
-unset AO_DATA_DIR AO_RUN_FILE AO_HOST_INSTALL_DIR AO_INSTALL_BIN_DIR
+unset AO_DATA_DIR AO_RUN_FILE AO_HOST_INSTALL_DIR AO_INSTALL_BIN_DIR XDG_CONFIG_HOME
 export AO_PORT="${AO_TEST_PORT:-$((20000 + RANDOM % 20000))}"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 cleanup() {
