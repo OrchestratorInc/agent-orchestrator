@@ -479,7 +479,8 @@ func (s *Service) reap(ctx context.Context, every time.Duration) {
 }
 
 // retireParked powers off the parked devices whose session ended, or that
-// stayed parked for the idle timeout, and that no other session took since. A device that is already off is only forgotten.
+// stayed parked for the idle timeout, and that no other session took since.
+// A device that is already off is only forgotten.
 // It needs the provider up to list and shut devices down, so until setup is
 // ready the devices wait. A failed shutdown is retried on the next pass.
 func (s *Service) retireParked(ctx context.Context) {
@@ -549,8 +550,17 @@ func (s *Service) retireParked(ctx context.Context) {
 				break
 			}
 		}
+		// A build or test still running against it outside AO keeps it on.
+		inUse := running && s.usedOutside(ctx, listed)
 		s.mu.Lock()
 		if cur, still := s.parked[key]; !still || cur.session != p.session || !cur.at.Equal(p.at) || !s.idleLocked(key) {
+			s.mu.Unlock()
+			continue
+		}
+		if inUse {
+			cur := s.parked[key]
+			cur.at = s.cfg.Now() // its idle time starts over
+			s.parked[key] = cur
 			s.mu.Unlock()
 			continue
 		}
@@ -1287,9 +1297,10 @@ func (s *Service) ownerOfLocked(key string) (domain.SessionID, bool) {
 	return "", false
 }
 
-// pickDevice takes the named device. taken, owned and busy are by deviceKey. Otherwise it prefers a device this
-// service already booted (cheap to reuse), then one that is shut down (booting
-// it makes it ours), and only last one somebody else has running: other
+// pickDevice takes the named device. taken, owned and busy are by deviceKey.
+// Otherwise it prefers a device this service already booted (cheap to reuse),
+// then one that is shut down (booting it makes it ours), and only last one
+// somebody else has running: other
 // sessions and the user's own work share these machines, and a running
 // simulator may be mid-use. Within each, a phone beats a tablet and the newest
 // OS wins: what an app is mostly built for and tested on.

@@ -1404,6 +1404,94 @@ func (p *Provider) RevokeControl(sessionID string) error {
 	return errors.Join(writeRevokedWrapper(path), markerErr)
 }
 
+// deviceTools are the programs an agent builds, runs and drives a device with
+// outside AO (step 2 of the device guide): one of them naming the device's id
+// means work is under way on it.
+var deviceTools = map[string]bool{
+	"xcodebuild": true, "xcrun": true, "simctl": true, "adb": true,
+	"node": true, "maestro": true, "idb": true, "fastlane": true,
+}
+
+// DeviceInUse reports whether a build, test, install or log tool outside AO
+// is running against the device now: xcodebuild -destination id=<udid>, simctl
+// or adb naming it, npx expo run:ios --device <udid>, and the like. AO's own
+// processes (the daemon, the device hub, agent-device) do not count, nor do
+// the processes inside a simulator, whose paths hold its UDID too. A process
+// table that cannot be read counts as not in use.
+func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) bool {
+	if device.ID == "" {
+		return false
+	}
+	out, err := p.run(ctx, "ps", "-axww", "-o", "pid=,ppid=,args=")
+	if err != nil {
+		return false
+	}
+	type proc struct {
+		ppid int
+		args string
+	}
+	procs := map[int]proc{}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(fields[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		procs[pid] = proc{ppid: ppid, args: strings.Join(fields[2:], " ")}
+	}
+	self := os.Getpid()
+	ours := func(pid int) bool {
+		for range 64 { // a cycle or a deep tree is not AO's
+			if pid == self {
+				return true
+			}
+			pr, ok := procs[pid]
+			if !ok || pid <= 1 {
+				return false
+			}
+			if strings.Contains(pr.args, "expo-device-hub") || strings.Contains(pr.args, "agent-device") {
+				return true
+			}
+			pid = pr.ppid
+		}
+		return false
+	}
+	names := []string{device.ID}
+	if device.Platform == ports.DevicePlatformIOS && device.Name != "" {
+		names = append(names, "name="+device.Name)
+	}
+	for pid, pr := range procs {
+		// The program, or the script an interpreter runs (maestro and other
+		// tools are shell scripts: /bin/sh /usr/local/bin/maestro test ...).
+		words := strings.Fields(pr.args)
+		tool := false
+		for i := 0; i < len(words) && i < 2; i++ {
+			if deviceTools[filepath.Base(words[i])] {
+				tool = true
+				break
+			}
+		}
+		if !tool {
+			continue
+		}
+		named := false
+		for _, n := range names {
+			if strings.Contains(pr.args, n) {
+				named = true
+				break
+			}
+		}
+		if named && !ours(pid) {
+			return true
+		}
+	}
+	return false
+}
+
 // leaseDir holds one session's agent command and its activity files.
 func (p *Provider) leaseDir(sessionID string) string {
 	return filepath.Join(p.stateRoot(), "leases", sessionID)

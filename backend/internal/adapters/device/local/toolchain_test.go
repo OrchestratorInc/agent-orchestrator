@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1158,6 +1159,60 @@ func TestBootRecordsTheBootItsHelperWasMadeFor(t *testing.T) {
 	p.NoteBooted(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS, Booted: true, BootID: "boot-outside"})
 	if n := replacementsSeen(replaced); n != 1 {
 		t.Fatalf("a reboot during Boot's finish replaced the hub %d times, want 1", n)
+	}
+}
+
+// A build or run tool outside AO naming the device keeps it in use; AO's own
+// processes and the simulator's insides do not.
+func TestDeviceInUseSeesToolsOutsideAO(t *testing.T) {
+	self := os.Getpid()
+	table := func(lines ...string) func(context.Context, string, ...string) ([]byte, error) {
+		return func(_ context.Context, name string, _ ...string) ([]byte, error) {
+			if name != "ps" {
+				return nil, errors.New("not here")
+			}
+			return []byte(strings.Join(lines, "\n") + "\n"), nil
+		}
+	}
+	iphone := ports.DeviceInfo{ID: "UDID-1", Name: "iPhone 17 Pro", Platform: ports.DevicePlatformIOS}
+	pixel := ports.DeviceInfo{ID: "emulator-5554", Name: "Pixel_9", Platform: ports.DevicePlatformAndroid}
+	background := []string{
+		// the simulator's own processes carry its UDID in their paths
+		"300 1 /Library/Developer/CoreSimulator/Devices/UDID-1/data/Containers/Bundle/App/MyApp.app/MyApp",
+		"301 1 launchd_sim /Users/x/Library/Developer/CoreSimulator/Devices/UDID-1/data/var/run/launchd_bootstrap.plist",
+		// the emulator itself
+		"302 1 /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd Pixel_9 -port 5554",
+		// AO's own: the hub and its helpers, the agent-device daemon, the daemon itself
+		fmt.Sprintf("400 %d node /ao/tools/expo-device-hub/dist/server/cli.mjs", self),
+		"401 400 xcrun simctl io UDID-1 recordVideo -",
+		"500 1 node /ao/tools/agent-device/bin/agent-device.mjs daemon",
+		"501 500 adb -s emulator-5554 shell input tap 1 1",
+		fmt.Sprintf("600 %d xcrun simctl shutdown UDID-1", self),
+	}
+	p := New(Config{DataDir: t.TempDir()})
+	p.run = table(background...)
+	if p.DeviceInUse(context.Background(), iphone) || p.DeviceInUse(context.Background(), pixel) {
+		t.Fatal("AO's own processes or the device's insides counted as use")
+	}
+	for _, c := range []struct {
+		name   string
+		device ports.DeviceInfo
+		line   string
+	}{
+		{"xcodebuild test by id", iphone, "700 650 /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild test -scheme App -destination id=UDID-1"},
+		{"xcodebuild by name", iphone, "701 650 xcodebuild test -destination platform=iOS Simulator,name=iPhone 17 Pro"},
+		{"expo run", iphone, "702 650 node /app/node_modules/.bin/expo run:ios --device UDID-1"},
+		{"adb logcat", pixel, "703 650 /sdk/platform-tools/adb -s emulator-5554 logcat"},
+		{"a tool that is a shell script", iphone, "704 650 /bin/bash /usr/local/bin/maestro test flow.yaml --udid UDID-1"},
+	} {
+		p.run = table(append(slices.Clone(background), c.line)...)
+		if !p.DeviceInUse(context.Background(), c.device) {
+			t.Errorf("%s: not seen as in use", c.name)
+		}
+	}
+	p.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("ps failed") }
+	if p.DeviceInUse(context.Background(), iphone) {
+		t.Error("a process table that cannot be read counted as use")
 	}
 }
 

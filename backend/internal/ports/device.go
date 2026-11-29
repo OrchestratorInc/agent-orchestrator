@@ -32,6 +32,14 @@ type DeviceInfo struct {
 	BootID string
 }
 
+// DeviceUseChecker is implemented by providers that can tell whether a tool
+// outside AO is working on a device right now: a build, a test run, an install
+// or a log stream started against its id. The device service does not put
+// such a device to sleep or shut it down to make room.
+type DeviceUseChecker interface {
+	DeviceInUse(ctx context.Context, device DeviceInfo) bool
+}
+
 // DeviceBootWatcher is implemented by providers whose stream helpers can
 // outlive a device's reboot. The device service tells it, on each look at a
 // leased device, which boot that device is on.
