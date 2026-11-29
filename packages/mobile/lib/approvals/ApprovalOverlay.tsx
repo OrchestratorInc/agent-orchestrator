@@ -7,7 +7,8 @@ import { BrowserApprovalCard } from "./BrowserApprovalCard";
 import type { ApprovalCard, ApprovalDecision, DecisionResult } from "./types";
 
 /**
- * The oldest approval waiting in this session, over the screen. `subscribe`
+ * The approval a tapped notification was for, else the oldest one waiting in
+ * this session, over the screen. `subscribe`
  * feeds the live list; a card decided elsewhere leaves with the next read.
  * When a notification opened this for an approval that already ended, it
  * says "Already decided" instead of showing nothing.
@@ -39,7 +40,8 @@ export function ApprovalOverlay({ subscribe, decide, openedFor, bottom }: {
 		return result;
 	}, [decide]);
 
-	const card = cards?.[0];
+	// A tapped push opens its own approval, so Allow never lands on another.
+	const card = cards?.find((c) => c.id === openedFor) ?? cards?.[0];
 	if (!card && !gone) return null;
 	return <View pointerEvents="box-none" style={bottom === undefined ? s.inline : [s.wrap, { bottom }]}>
 		{card
