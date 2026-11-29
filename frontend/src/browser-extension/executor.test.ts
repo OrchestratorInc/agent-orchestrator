@@ -90,6 +90,8 @@ class FakeChrome {
 	duringCapture?: () => void;
 	// Runs just before a CDP key event reaches the page, as a page could.
 	beforeKey?: () => void;
+	// Runs as a CDP mouse event reaches the page.
+	onMouse?: (params: Record<string, unknown>) => void;
 
 	activate(tabId: number) {
 		const tab = this.tabs.get(tabId)!;
@@ -243,6 +245,7 @@ class FakeChrome {
 				detach: async () => undefined,
 				sendCommand: async (target, method, params) => {
 					self.debuggerCalls.push({ method, params, tabId: target.tabId });
+					if (method === "Input.dispatchMouseEvent") self.onMouse?.(params as Record<string, unknown>);
 					if (method === "Input.dispatchKeyEvent") {
 						// Like Chrome, a CDP key event goes to whatever has focus.
 						const key = params as { type?: string; key?: string };
@@ -625,6 +628,45 @@ describe("Executor", () => {
 			target: { role: "button", name: "Buy now", pageUrl: "https://shop.test/" },
 			binding: { ref: buy },
 		});
+	});
+
+	it("refuses an approved trusted click whose page is replaced after the first binding check, before any input", async () => {
+		const { fake, chrome, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+		// The page navigates while the click reads geometry; Chrome has not
+		// reported the commit yet.
+		let replaced = false;
+		fake.frameResponder = (_frameId, message) => (replaced && message.op === "ping" ? { documentId: "replacement-document" } : undefined);
+		const original = chrome.tabs.sendMessage;
+		vi.spyOn(chrome.tabs, "sendMessage").mockImplementation(async (tabId, message, options) => {
+			const result = await original(tabId, message, options);
+			if ((message as { op?: string }).op === "geometry") replaced = true;
+			return result;
+		});
+		const before = fake.debuggerCalls.length;
+
+		await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		expect(fake.debuggerCalls.slice(before).some((call) => call.method.startsWith("Input."))).toBe(false);
+	});
+
+	it("stops an approved trusted click before the release once the page commits another document", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/")!.id!;
+		fake.onMouse = (params) => {
+			if (params.type === "mousePressed") fake.events.navCommitted.fire({ tabId, frameId: 0, url: "https://shop.test/done" });
+		};
+		const before = fake.debuggerCalls.length;
+
+		await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
+		expect(mouse.some((params) => params.type === "mousePressed")).toBe(true);
+		// The press is not completed into a click on the new document.
+		expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
 	});
 
 	it("refuses an approved action once the page, tab, or element is not the one approved", async () => {
