@@ -870,7 +870,7 @@ const TimelineItem = memo(function TimelineItem({
 	if (render) return <RenderFrame render={render} />;
 	// An HTML page the agent reported with ao report --artifact: named, not framed.
 	const artifact = item.activityKind === "system" ? readArtifactRef(item.detail) : undefined;
-	if (artifact) return <ReportedArtifactRow sessionId={sessionId} artifact={artifact} />;
+	if (artifact) return <ReportedArtifactRow sessionId={sessionId} artifact={artifact} reportedAt={item.createdAt} />;
 	if (item.detail?.event === "auth.reauth_required") return <SystemSignal icon="key" danger title="The provider asked you to sign in again" detail={item.detail.reason} />;
 	const handoff = accountHandoffNote(item.detail);
 	if (handoff) return <AccountHandoffRow note={handoff} />;

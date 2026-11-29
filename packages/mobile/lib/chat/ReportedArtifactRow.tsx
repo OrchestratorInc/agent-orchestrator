@@ -27,21 +27,25 @@ export function listedArtifactPath(artifacts: readonly { path: string; previousP
  * the page, as desktop shows it. An artifact is a standalone document, so the
  * thread never frames it; the turn's artifact tiles preview it.
  *
- * A tap opens the artifact viewer where the file is now. Once the session's
- * list is loaded (a loaded session always has one, empty or not) and does not
- * hold the file, the row is muted and says so instead of opening a viewer that
- * cannot find it. Before the list loads, the row opens the reported path.
+ * A tap opens the artifact viewer where the file is now. The row is muted and
+ * says the file is gone only when a session list read after the report still
+ * does not hold it (a loaded session always has a list, empty or not). Until
+ * such a read, as for a file reported since the last poll or a list restored
+ * from the launch snapshot, the row opens the reported path.
  */
-export function ReportedArtifactRow({ sessionId, artifact }: { sessionId: string; artifact: ArtifactRef }) {
+export function ReportedArtifactRow({ sessionId, artifact, reportedAt }: { sessionId: string; artifact: ArtifactRef; reportedAt?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const feedback = usePressFeedback("row");
-	const { currentHostId, sessions } = useApp();
+	const { currentHostId, sessions, getLastSyncAt } = useApp();
 	const listed = sessions?.find((session) => session.id === sessionId)?.artifacts;
 	const path = listedArtifactPath(listed, artifact.path);
+	// Re-read on each render: a new list (and so a new sync) re-renders the row.
+	const reported = reportedAt ? Date.parse(reportedAt) : Number.NaN;
+	const listedSinceReport = Number.isFinite(reported) && getLastSyncAt() > reported;
 
-	if (listed && !path) {
+	if (listed && !path && listedSinceReport) {
 		return (
 			<View accessible accessibilityLabel={`Artifact ${artifact.name}. ${ARTIFACT_UNAVAILABLE}`} style={styles.row}>
 				<Feather name="file-text" size={iconSize.xs} color={t.textTertiary} />

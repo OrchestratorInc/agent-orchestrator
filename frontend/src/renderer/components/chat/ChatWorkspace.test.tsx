@@ -2180,6 +2180,46 @@ describe("ChatWorkspace timeline", () => {
 		});
 	});
 
+	it("tells a reported artifact's row that a loaded session with no artifacts at all has read its list", () => {
+		// The daemon leaves an empty artifact list out, so the session arrives without artifactFiles.
+		vi.stubGlobal("EventSource", class {
+			addEventListener() {}
+			close() {}
+		});
+		try {
+			const turnId = "turn-with-artifact";
+			const at = "2026-08-11T10:01:00Z";
+			const snapshot: ConversationSnapshot = {
+				...chatFixtureEmpty,
+				controller: { state: "busy" },
+				latestSequence: 2,
+				turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }],
+				items: [
+					{
+						kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
+						role: "user", origin: "human", text: "Write the Q3 report",
+						streaming: false, createdAt: at,
+					},
+					{
+						kind: "activity", id: "artifact", turnId, sequence: 2, revision: 0,
+						activityKind: "system", status: "completed", summary: "report.html",
+						detail: { event: "artifact", artifact: { path: "report.html", name: "report.html", url: "/api/v1/sessions/ao-demo/artifact-files/report.html" } },
+						createdAt: at,
+					},
+				],
+			};
+			const { artifactFiles: _listed, ...withoutArtifacts } = chatSession;
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} session={withoutArtifacts} sessionRole="worker" /></QueryClientProvider>);
+
+			const row = screen.getByTestId("reported-artifact-row");
+			expect(row).toHaveTextContent("report.html");
+			expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("starts a new visual turn at a steer: earlier work settles, the steer gets its own Working row", () => {
 		const turnId = "turn-with-steer";
 		const at = "2026-08-11T10:01:00Z";
