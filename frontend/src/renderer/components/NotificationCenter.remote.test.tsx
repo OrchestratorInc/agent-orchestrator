@@ -40,6 +40,7 @@ let remoteA: NotificationDTO[] = [hostA];
 let remoteB: NotificationDTO[] = [hostB];
 let unreadOnlyA: NotificationDTO[] = [];
 let nextCursorA: string | undefined;
+let unreadNextCursorA: string | undefined;
 let remoteSessionsReady = true;
 let remoteWorkspaceFailed = false;
 let remoteTerminatedA = false;
@@ -74,7 +75,7 @@ vi.mock("../hooks/useRemoteNotifications", async (importOriginal) => ({
 	fetchRemoteNotificationsPage: (...args: unknown[]) => mocks.fetchOlder(...args),
 	useRemoteNotificationHosts: (status: NotificationListStatus) => ({
 		hosts: [
-			{ hostId: "host-a", label: "Host A", data: { ...remotePage(status === "unread" ? [...remoteA, ...unreadOnlyA] : remoteA), nextCursor: status === "all" ? nextCursorA : undefined }, isError: false, isLoading: false },
+			{ hostId: "host-a", label: "Host A", data: { ...remotePage(status === "unread" ? [...remoteA, ...unreadOnlyA] : remoteA), nextCursor: status === "all" ? nextCursorA : unreadNextCursorA }, isError: false, isLoading: false },
 			{ hostId: "host-b", label: "Host B", data: remoteErrorB ? undefined : remotePage(remoteB), isError: remoteErrorB, isLoading: false },
 		],
 		totalUnreadCount: status === "unread" ? remoteA.length + unreadOnlyA.length + remoteB.length : 0,
@@ -107,6 +108,7 @@ beforeEach(() => {
 	remoteB = [hostB];
 	unreadOnlyA = [];
 	nextCursorA = undefined;
+	unreadNextCursorA = undefined;
 	remoteSessionsReady = true;
 	remoteWorkspaceFailed = false;
 	remoteTerminatedA = false;
@@ -343,6 +345,7 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 it("does not alert on older remote rows exposed by read refreshes, but still alerts on new rows", async () => {
 	const shown = vi.spyOn(aoBridge.notifications, "show").mockResolvedValue(undefined);
 	remoteA = Array.from({ length: 100 }, (_, index) => ({ ...hostA, id: `recent-${index}` }));
+	unreadNextCursorA = "older-unread";
 	remoteB = [];
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const runtime = () => <QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>;
@@ -359,4 +362,22 @@ it("does not alert on older remote rows exposed by read refreshes, but still ale
 	view.rerender(runtime());
 	await waitFor(() => expect(shown).toHaveBeenCalledTimes(1));
 	expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: "remote-notification:host-a:new-arrival" }));
+});
+
+it.each([false, true])("alerts on out-of-order new rows inside the observed page (has earlier history: %s)", async (paginated) => {
+	const shown = vi.spyOn(aoBridge.notifications, "show").mockResolvedValue(undefined);
+	remoteA = [
+		{ ...hostA, id: "newest", createdAt: "2026-09-30T10:00:30Z" },
+		{ ...hostA, id: "oldest-loaded", createdAt: "2026-09-30T10:00:00Z" },
+	];
+	unreadNextCursorA = paginated ? "older-unread" : undefined;
+	remoteB = [];
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const runtime = () => <QueryClientProvider client={queryClient}><NotificationRuntime /></QueryClientProvider>;
+	const view = render(runtime());
+	const arrived = { ...hostA, id: "out-of-order", createdAt: "2026-09-30T10:00:15Z" };
+	remoteA = [remoteA[0], arrived, remoteA[1]];
+	view.rerender(runtime());
+	await waitFor(() => expect(shown).toHaveBeenCalledWith(expect.objectContaining({ id: "remote-notification:host-a:out-of-order" })));
+	expect(shown).toHaveBeenCalledTimes(1);
 });
