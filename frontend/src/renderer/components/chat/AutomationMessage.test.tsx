@@ -731,12 +731,19 @@ describe("artifact comments", () => {
 		expect(screen.getByText("Line 4")).toBeInTheDocument();
 	});
 
-	it("names the place of a single comment on the line", () => {
+	it("names a single video comment's moment on the line, and no place for an image's", () => {
+		draw(formatArtifactCommentBatch({
+			path: "concept.mp4",
+			name: "concept.mp4",
+			comments: [{ place: { kind: "described", where: "at 00:12 in the video, a region near the center (x 40%, y 40%, 20% × 20%)" }, feedback: "Hold longer." }],
+		}), { role: "user", origin: undefined });
+		expect(screen.getByTestId("artifact-comments-line")).toHaveTextContent("1 comment on concept.mp4·00:12·");
+		cleanup();
 		draw(formatArtifactCommentBatch({
 			path: "templates-hero.png",
 			name: "templates-hero.png",
-			comments: [{ place: { kind: "described", where: "Region" }, feedback: "Crop the empty sidebar." }],
+			comments: [{ place: { kind: "described", where: "a region near the right of the image (x 70%, y 40%, 20% × 20%)" }, feedback: "Crop the empty sidebar." }],
 		}), { role: "user", origin: undefined });
-		expect(screen.getByTestId("artifact-comments-line")).toHaveTextContent("1 comment on templates-hero.png·Region");
+		expect(screen.getByTestId("artifact-comments-line").textContent).not.toMatch(/region/i);
 	});
 });

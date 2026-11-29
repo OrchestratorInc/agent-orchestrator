@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -431,6 +432,36 @@ describe("ArtifactFileView", () => {
 		expect(message).toContain("Where: selected text \"Ship on Friday.\"\nFeedback:\nSay which Friday");
 		await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("Sent 2 comments to the agent"));
 		expect(within(screen.getByTestId("artifact-comments-bar")).getByRole("button", { name: "View in chat" })).toBeInTheDocument();
+	});
+
+	it("picks a block of a markdown artifact in comment mode and opens the added comment from its pin", async () => {
+		fetchMock.mockResolvedValue(new Response("# Plan\n\nCache the session list.\n\nShip on Friday.", { status: 200 }));
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 200, 120, 16));
+		const queueKey = artifactCommentsKey("sess-pick", "pick.md");
+		useArtifactCommentsStore.getState().setPicking(queueKey);
+		try {
+			renderWithQuery(<ArtifactFileView artifactName="pick.md" path="pick.md" rawUrl={RAW_URL} sessionId="sess-pick" />);
+
+			await userEvent.click(await screen.findByText("Ship on Friday."));
+			const textbox = await screen.findByRole("textbox", { name: "Feedback for pick.md · selected text" });
+			// Esc cancels; there is no Cancel button.
+			expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+			await userEvent.type(textbox, "Say which Friday");
+			await userEvent.click(screen.getByRole("button", { name: "Add comment" }));
+
+			await waitFor(() => expect(screen.getByTestId("artifact-comments-bar")).toHaveTextContent("1 comment on this file"));
+			const pending = useArtifactCommentsStore.getState().pending[queueKey]!.comments;
+			expect(pending[0]!.place).toEqual({ kind: "selection", quote: "Ship on Friday." });
+
+			await userEvent.click(within(screen.getByTestId("artifact-comments-bar")).getByRole("button", { name: /Review/ }));
+			await userEvent.click(await screen.findByText("Say which Friday"));
+			const card = await screen.findByTestId("local-comment-card");
+			expect(card).toHaveTextContent("Say which Friday");
+			await userEvent.click(within(card).getByRole("button", { name: "Remove comment" }));
+			expect(useArtifactCommentsStore.getState().pending[queueKey]).toBeUndefined();
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
 	});
 
 	it("copies text selected in the rendered artifact with the copy shortcut while the composer has focus", async () => {

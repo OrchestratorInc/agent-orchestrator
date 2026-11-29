@@ -6099,5 +6099,7 @@
 	"artifactComments.local.sentCount_other": "Ajana {{count}} yorum gönderildi",
 	"artifactComments.local.viewInChat": "Sohbette gör",
 	"artifactComments.local.above": "yukarıda",
-	"artifactComments.local.below": "aşağıda"
+	"artifactComments.local.below": "aşağıda",
+	"artifactComments.local.pickOn": "Bu dosyanın bir bölümüne yorum yap",
+	"artifactComments.local.pickOff": "Yorum yapmayı bırak"
 }

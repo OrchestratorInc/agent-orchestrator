@@ -1,13 +1,13 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, MessageSquare, X } from "@/components/app-icons";
+import { ArrowDown, ArrowUp, Check, ChevronDown, LoaderCircle, MessageSquare, Trash2, X } from "@/components/app-icons";
 import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
+import { formatArtifactCommentTime } from "../../../shared/artifact-comments";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { cn } from "../../lib/utils";
 import { useArtifactCommentsStore, usePendingArtifactComments, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { Button } from "../ui/button";
-import { artifactCommentAnchorText } from "./anchor-label";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -21,19 +21,24 @@ function highlights(): { Highlight?: new (...ranges: Range[]) => unknown; regist
 	return { Highlight: api.Highlight, registry: api.CSS?.highlights };
 }
 
-/** Where a comment is, in a few words: the start of the selected text, a line, or the file. */
+/**
+ * Where a comment is, in a few words: the start of the selected text, a line,
+ * or the file. An image's place shows on the image itself, so it has none; a
+ * video's is its moment. The agent still gets the place in full.
+ */
 export function useCommentPlaceLabel() {
 	const { t } = useTranslation();
-	return (place: ArtifactCommentPlace) => {
+	return (place: ArtifactCommentPlace): string | null => {
 		switch (place.kind) {
 			case "selection":
 				return `“${place.quote.length > 60 ? `${place.quote.slice(0, 60).trimEnd()}…` : place.quote}”`;
 			case "line":
 				return t("artifactComments.local.line", { line: place.line });
 			case "media":
-				return artifactCommentAnchorText(t, place.anchor) ?? t("artifactComments.local.wholeFile");
+				return place.anchor.kind === "video" ? formatArtifactCommentTime(place.anchor.time ?? 0) : null;
 			case "described":
-				return place.where.replace(/\s*\([^)]*\)$/, "");
+				// As the agent got it: "at 01:23 in the video, a region near …" keeps only its moment.
+				return /^at (\d+:\d{2}(?::\d{2})?) in the video/.exec(place.where)?.[1] ?? null;
 			case "file":
 				return t("artifactComments.local.wholeFile");
 		}
@@ -73,14 +78,119 @@ export function findQuoteRange(container: HTMLElement, quote: string): Range | n
 }
 
 /**
+ * One unsent comment, as its popover shows it beside where it is: its number,
+ * its place, what it says, and Remove. Esc or the cross closes it.
+ */
+export function LocalCommentCard({ comment, number, onClose, onRemove }: { comment: PendingArtifactComment; number: number; onClose: () => void; onRemove: () => void }) {
+	const { t } = useTranslation();
+	const placeLabel = useCommentPlaceLabel();
+	const where = placeLabel(comment.place);
+	return (
+		<div className="flex min-h-0 flex-col" data-testid="local-comment-card">
+			<div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3">
+				<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{number}</span>
+				<span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{t("artifactComments.local.cardTitle")}</span>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button aria-label={t("artifactComments.local.remove")} onClick={onRemove} size="icon-xs" type="button" variant="quiet">
+							<Trash2 aria-hidden="true" className="size-3.5" />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent side="bottom">{t("artifactComments.local.remove")}</TooltipContent>
+				</Tooltip>
+				<Button aria-label={t("common.close")} onClick={onClose} size="icon-xs" type="button" variant="quiet">
+					<X aria-hidden="true" className="size-3.5" />
+				</Button>
+			</div>
+			<div className="board-scrollbar min-h-0 overflow-y-auto px-3 py-2.5">
+				{where ? <p className="mb-1 truncate text-caption text-muted-foreground">{where}</p> : null}
+				<p className="whitespace-pre-wrap break-words text-sm text-foreground">{comment.feedback}</p>
+			</div>
+		</div>
+	);
+}
+
+/** Closes the open comment popover on Esc or a press outside it. */
+export function useDismissShown(cardRef: RefObject<HTMLElement | null>, open: boolean) {
+	const setShown = useArtifactCommentsStore((state) => state.setShown);
+	useEffect(() => {
+		if (!open) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			setShown(null);
+		};
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as Element | null;
+			if (cardRef.current?.contains(target) || target?.closest?.("[data-artifact-comment-ui]")) return;
+			setShown(null);
+		};
+		document.addEventListener("keydown", onKeyDown, true);
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown, true);
+			document.removeEventListener("pointerdown", onPointerDown, true);
+		};
+	}, [cardRef, open, setShown]);
+}
+
+const SHOWN_GAP = 6;
+
+/** The popover of the comment shown on the rendered page: under its text, or above it without room, following it as the page scrolls. */
+function ShownCommentPopover({ comment, number, queueKey, range }: { comment: PendingArtifactComment; number: number; queueKey: string; range: Range }) {
+	const cardRef = useRef<HTMLDivElement>(null);
+	const setShown = useArtifactCommentsStore((state) => state.setShown);
+	useDismissShown(cardRef, true);
+	useLayoutEffect(() => {
+		const card = cardRef.current;
+		if (!card) return;
+		const place = () => {
+			const rect = range.getBoundingClientRect();
+			const below = rect.bottom + SHOWN_GAP;
+			card.style.top = `${below + card.offsetHeight <= window.innerHeight - SHOWN_GAP ? below : Math.max(SHOWN_GAP, rect.top - SHOWN_GAP - card.offsetHeight)}px`;
+			card.style.left = `${Math.min(Math.max(SHOWN_GAP, rect.left), window.innerWidth - card.offsetWidth - SHOWN_GAP)}px`;
+		};
+		place();
+		document.addEventListener("scroll", place, true);
+		window.addEventListener("resize", place);
+		return () => {
+			document.removeEventListener("scroll", place, true);
+			window.removeEventListener("resize", place);
+		};
+	}, [range]);
+	return createPortal(
+		<div
+			className="fixed w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+			data-artifact-comment-ui=""
+			ref={cardRef}
+			style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
+		>
+			<LocalCommentCard
+				comment={comment}
+				number={number}
+				onClose={() => setShown(null)}
+				onRemove={() => {
+					useArtifactCommentsStore.getState().remove(queueKey, comment.id);
+					setShown(null);
+				}}
+			/>
+		</div>,
+		document.body,
+	);
+}
+
+/**
  * Unsent comments on selected text, shown in the rendered file: the text keeps
  * a light tint and a numbered pin sits in the right margin beside it, until
  * the comment is sent or removed.
  */
 export function LocalArtifactCommentMarks({ containerRef, queueKey }: { containerRef: RefObject<HTMLElement | null>; queueKey: string }) {
 	const comments = usePendingArtifactComments(queueKey);
-	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
+	const setShown = useArtifactCommentsStore((state) => state.setShown);
+	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === queueKey ? state.shown.id : null));
 	const [pins, setPins] = useState<{ id: string; number: number; top: number }[]>([]);
+	// Each pinned comment's text in the page, for its popover.
+	const [found, setFound] = useState<Map<string, Range>>(() => new Map());
 	useLayoutEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
@@ -98,6 +208,7 @@ export function LocalArtifactCommentMarks({ containerRef, queueKey }: { containe
 			}
 			const box = container.getBoundingClientRect();
 			setPins(found.map(({ id, number, range }) => ({ id, number, top: range.getBoundingClientRect().top - box.top + container.scrollTop })));
+			setFound(new Map(found.map(({ id, range }) => [id, range])));
 		};
 		const later = () => {
 			window.cancelAnimationFrame(frame);
@@ -117,20 +228,24 @@ export function LocalArtifactCommentMarks({ containerRef, queueKey }: { containe
 		};
 	}, [comments, containerRef]);
 	const container = containerRef.current;
-	if (!container || pins.length === 0) return null;
+	const shownIndex = shownId ? comments.findIndex((comment) => comment.id === shownId) : -1;
+	const shownRange = shownId ? found.get(shownId) : undefined;
+	const popover = shownIndex >= 0 && shownRange ? <ShownCommentPopover comment={comments[shownIndex]!} number={shownIndex + 1} queueKey={queueKey} range={shownRange} /> : null;
+	if (!container || pins.length === 0) return popover;
 	return createPortal(
 		<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0" data-artifact-comment-ui="">
 			{pins.map((pin) => (
 				<Pressable
 					className="pointer-events-auto absolute right-2 flex size-5 items-center justify-center rounded-full rounded-bl-sm bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums"
 					key={pin.id}
-					onClick={() => setReviewOpen(queueKey)}
+					onClick={() => setShown({ key: queueKey, id: pin.id })}
 					style={{ top: pin.top }}
 					tabIndex={-1}
 				>
 					{pin.number}
 				</Pressable>
 			))}
+			{popover}
 		</div>,
 		container,
 	);
@@ -179,6 +294,7 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 	const { comments, error, key, remove, sendAll, sentCount, status } = queue;
 	const open = useArtifactCommentsStore((state) => state.reviewOpenFor === key);
 	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
+	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const count = comments.length;
 	useEffect(() => {
 		if (count === 0 && open) setReviewOpen(null);
@@ -203,6 +319,12 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 	}, [comments, containerRef, open]);
 	const sending = status === "sending";
 	if (count === 0 && status !== "sent" && status !== "error") return null;
+	// A comment in the list opens its popover where it is, as a published comment's does.
+	const show = (comment: PendingArtifactComment) => {
+		setReviewOpen(null);
+		scrollTo(comment);
+		setShown({ key, id: comment.id });
+	};
 	const scrollTo = (comment: PendingArtifactComment) => {
 		const container = containerRef?.current;
 		if (!container || comment.place.kind !== "selection") return;
@@ -254,9 +376,9 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 						{comments.map((comment, index) => (
 							<li className="group/comment relative flex min-w-0 gap-2.5 rounded-md px-2 py-1.5 hover:bg-interactive-hover" key={comment.id}>
 								<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
-								<Pressable className="min-w-0 flex-1 text-left" onClick={() => scrollTo(comment)}>
+								<Pressable className="min-w-0 flex-1 text-left" onClick={() => show(comment)}>
 									<span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
-										<span className="min-w-0 flex-1 truncate">{placeLabel(comment.place)}</span>
+										<span className="min-w-0 flex-1 truncate">{placeLabel(comment.place) ?? ""}</span>
 										{offScreen[comment.id] ? (
 											<span className="flex shrink-0 items-center gap-0.5 text-passive">
 												{offScreen[comment.id] === "above" ? <ArrowUp aria-hidden="true" className="size-3" /> : <ArrowDown aria-hidden="true" className="size-3" />}
@@ -284,24 +406,34 @@ export function LocalArtifactCommentsBar({ containerRef, queue }: { containerRef
 }
 
 /**
- * The viewer header's Comments button for a file that is not published: its
- * unsent comments count, and pressing it opens their list. The published
- * file's own button (ArtifactCommentsButton) shows instead once it is shared.
+ * The viewer header's Comments button for a file that is not published, with
+ * its unsent comments' count. On a page (markdown, HTML, text) it turns
+ * comment mode on and off, where a click picks the part to comment on; on an
+ * image or video, which take comments anyway, it opens their list. The
+ * published file's own button (ArtifactCommentsButton) shows once it is shared.
  */
-export function LocalArtifactCommentsButton({ queueKey }: { queueKey: string }) {
+export function LocalArtifactCommentsButton({ pickable = true, queueKey }: { pickable?: boolean; queueKey: string }) {
 	const { t } = useTranslation();
 	const count = usePendingArtifactComments(queueKey).length;
-	const open = useArtifactCommentsStore((state) => state.reviewOpenFor === queueKey);
+	const reviewing = useArtifactCommentsStore((state) => state.reviewOpenFor === queueKey);
+	const picking = useArtifactCommentsStore((state) => state.pickingFor === queueKey);
 	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
-	const label = count > 0 ? t("artifactComments.local.buttonCount", { count }) : t("artifactComments.local.buttonEmpty");
+	const setPicking = useArtifactCommentsStore((state) => state.setPicking);
+	const pressed = pickable ? picking : reviewing;
+	const label = pickable
+		? t(picking ? "artifactComments.local.pickOff" : "artifactComments.local.pickOn")
+		: count > 0 ? t("artifactComments.local.buttonCount", { count }) : t("artifactComments.local.buttonEmpty");
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button
-					aria-label={label}
-					aria-pressed={open}
-					className={cn("relative", open && "bg-(--color-accent-weak) text-foreground")}
-					onClick={() => { if (count > 0) setReviewOpen(open ? null : queueKey); }}
+					aria-label={count > 0 ? `${label} · ${t("artifactComments.local.buttonCount", { count })}` : label}
+					aria-pressed={pressed}
+					className={cn("relative", pressed && "bg-(--color-accent-weak) text-foreground")}
+					onClick={() => {
+						if (pickable) setPicking(picking ? null : queueKey);
+						else if (count > 0) setReviewOpen(reviewing ? null : queueKey);
+					}}
 					size="icon-sm"
 					type="button"
 					variant="quiet"

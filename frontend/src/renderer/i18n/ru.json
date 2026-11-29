@@ -6494,5 +6494,7 @@
 	"artifactComments.local.sentCount_other": "Агенту отправлено {{count}} комментария",
 	"artifactComments.local.viewInChat": "Показать в чате",
 	"artifactComments.local.above": "выше",
-	"artifactComments.local.below": "ниже"
+	"artifactComments.local.below": "ниже",
+	"artifactComments.local.pickOn": "Прокомментировать часть файла",
+	"artifactComments.local.pickOff": "Закончить комментирование"
 }

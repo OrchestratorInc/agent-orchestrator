@@ -840,6 +840,8 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				<div className="mt-1 flex items-center justify-end gap-1">
 					{/* Truncates rather than squeezing the buttons in a narrow split column. */}
 					<span className="mr-auto min-w-0 truncate text-caption text-passive">{add ? t("artifactComments.local.shortcut") : writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
+					{/* Where comments wait to be sent together, Esc cancels: no Cancel button. */}
+					{add ? null : (
 					<Button
 						className="px-2"
 						disabled={sending}
@@ -850,6 +852,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					>
 						{t("files.cancelFeedback")}
 					</Button>
+					)}
 					{add ? (
 						<>
 							<Button className="px-2" disabled={!text.trim() || sending || sent} size="sm" type="submit" variant="quiet">

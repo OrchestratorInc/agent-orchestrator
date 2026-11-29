@@ -6119,5 +6119,7 @@
 	"artifactComments.local.sentCount_other": "{{count}} 件のコメントをエージェントに送信しました",
 	"artifactComments.local.viewInChat": "チャットで表示",
 	"artifactComments.local.above": "上",
-	"artifactComments.local.below": "下"
+	"artifactComments.local.below": "下",
+	"artifactComments.local.pickOn": "このファイルの一部にコメント",
+	"artifactComments.local.pickOff": "コメントを終了"
 }

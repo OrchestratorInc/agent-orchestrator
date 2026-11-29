@@ -234,6 +234,27 @@ function bootPage(fragment = "") {
 }
 
 describe("render page bootstrap", () => {
+	it("in the artifact viewer's comment mode, reports the clicked element instead of opening its link", () => {
+		const page = bootPage();
+		const heading = page.page.createElement("h2");
+		heading.textContent = "What  happened";
+		const link = page.page.createElement("a");
+		link.href = "https://example.com/elsewhere";
+		link.append(heading);
+		page.page.body.append(link);
+		heading.getBoundingClientRect = () => new DOMRect(10, 20, 200, 24);
+		page.context({ comments: { on: true, picking: true, marks: [] } });
+		const event = { isTrusted: true, target: heading, composedPath: () => [heading, link, page.page], preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() };
+		page.emitDocument("click", event);
+		expect(event.preventDefault).toHaveBeenCalled();
+		const methods = page.postMessage.mock.calls.map(([message]) => (message as { method: string }).method);
+		expect(methods).not.toContain("ui/open-link");
+		expect(page.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+			method: "ao/commentPick",
+			params: { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } },
+		}), "*");
+	});
+
 	afterEach(() => document.body.replaceChildren());
 
 	it("reads the initial context before page styles and removes its fragment", () => {

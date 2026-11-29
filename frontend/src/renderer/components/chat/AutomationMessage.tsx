@@ -1086,6 +1086,7 @@ function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCom
 	const hoverText = "group-hover/artifact-comments:text-foreground";
 	// One comment names its place on the line, as the list would.
 	const single = batch.comments.length === 1 ? batch.comments[0] : undefined;
+	const singlePlace = single ? placeLabel(single.place) : null;
 	const toggle = () => {
 		setOpened(true);
 		setOpen((current) => !current);
@@ -1109,10 +1110,10 @@ function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCom
 						components={{ strong: <span className="font-medium text-foreground" />, file: <ArtifactFileName path={batch.path} /> }}
 					/>
 				</span>
-				{single ? (
+				{singlePlace ? (
 					<>
 						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
-						<span className={cn("min-w-0 max-w-40 shrink truncate", hoverText)}>{placeLabel(single.place)}</span>
+						<span className={cn("min-w-0 max-w-40 shrink truncate", hoverText)}>{singlePlace}</span>
 					</>
 				) : null}
 				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
@@ -1141,7 +1142,7 @@ function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: ArtifactCom
 								<li key={index} className="flex min-w-0 gap-2.5 px-3 py-2 text-xs">
 									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
 									<div className="min-w-0 flex-1">
-										<p className="truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</p>
+										{placeLabel(comment.place) ? <p className="truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</p> : null}
 										<p className="whitespace-pre-wrap break-words text-foreground">{comment.feedback}</p>
 									</div>
 								</li>

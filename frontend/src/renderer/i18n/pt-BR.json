@@ -6312,5 +6312,7 @@
 	"artifactComments.local.sentCount_other": "{{count}} comentários enviados ao agente",
 	"artifactComments.local.viewInChat": "Ver no chat",
 	"artifactComments.local.above": "acima",
-	"artifactComments.local.below": "abaixo"
+	"artifactComments.local.below": "abaixo",
+	"artifactComments.local.pickOn": "Comentar uma parte deste arquivo",
+	"artifactComments.local.pickOff": "Parar de comentar"
 }

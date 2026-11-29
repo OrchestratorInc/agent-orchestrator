@@ -34,7 +34,8 @@ import { ShareArtifactButton, useHostShareLinks, useReconciledShareLinks, useSha
 import { ArtifactCommentsButton, ArtifactCommentsWorkspace, artifactCommentsKind } from "./artifact-comments/ArtifactComments";
 import { ARTIFACT_VIEW_IN_CHAT_EVENT, LocalArtifactCommentsBar, LocalArtifactCommentsButton } from "./artifact-comments/LocalArtifactComments";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
-import { artifactCommentsKey } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { LocalArtifactPageComments } from "./artifact-comments/LocalArtifactPageComments";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFileView } from "./ArtifactFileView";
@@ -648,9 +649,15 @@ function ArtifactPageFeedback({
 }) {
 	const { t } = useTranslation();
 	const boxes = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
-	// A page's comments are on the whole file for now; they wait with the file's others until sent.
+	// A page's comments, on its elements or the whole file, wait with the file's others until sent.
 	const queue = useArtifactCommentQueue({ hostId, name, path, sendMessage, sessionId });
 	const annotation = useQueuedArtifactAnnotation(boxes, queue);
+	const pageRef = useRef<HTMLDivElement>(null);
+	// Comment mode ends with the page.
+	const queueKey = queue.key;
+	useEffect(() => () => {
+		if (useArtifactCommentsStore.getState().pickingFor === queueKey) useArtifactCommentsStore.getState().setPicking(null);
+	}, [queueKey]);
 	const begin = annotation.begin;
 	useEffect(() => {
 		if (feedbackRequestKey === undefined) return;
@@ -666,7 +673,8 @@ function ArtifactPageFeedback({
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
 			{target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
-			<div className="relative min-h-0 flex-1 overflow-hidden">{children}</div>
+			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
+			<LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} />
 			<LocalArtifactCommentsBar queue={queue} />
 		</div>
 	);
@@ -1115,7 +1123,7 @@ export function SessionArtifactsView({
 							/>
 						) : commentsKind && !archived && !editingFile && previewVersion === null && !showingHtmlSource ? (
 							// Not published: comments wait here, for this session's agent, until sent.
-							<LocalArtifactCommentsButton queueKey={artifactCommentsKey(session.id, selected.path, hostId)} />
+							<LocalArtifactCommentsButton pickable={commentsKind !== "image" && commentsKind !== "video"} queueKey={artifactCommentsKey(session.id, selected.path, hostId)} />
 						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>

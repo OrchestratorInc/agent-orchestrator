@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { LocalArtifactCommentMarks, LocalArtifactCommentsBar } from "./artifact-comments/LocalArtifactComments";
 import { LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
 import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
@@ -92,6 +93,14 @@ export function ArtifactFileView({
 	// Comments wait on the file's list until sent together (or one, with Send now).
 	const queue = useArtifactCommentQueue({ focused: active && !noFeedback, hostId, name: artifactName, path, sendMessage, sessionId });
 	const annotation = useQueuedArtifactAnnotation(boxes, queue, !noFeedback);
+	// Comment mode, from the header's Comments button: a click picks a block of the page.
+	const picking = useArtifactCommentsStore((state) => state.pickingFor === queue.key) && !noFeedback;
+	const stopPicking = useCallback(() => useArtifactCommentsStore.getState().setPicking(null), []);
+	// Comment mode ends with the file.
+	const queueKey = queue.key;
+	useEffect(() => () => {
+		if (useArtifactCommentsStore.getState().pickingFor === queueKey) useArtifactCommentsStore.getState().setPicking(null);
+	}, [queueKey]);
 	const source = useMemo(
 		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save }),
 		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],
@@ -152,7 +161,7 @@ export function ArtifactFileView({
 		<div className={cn("relative flex h-full min-h-0 flex-col", !fileMediaKind(path) && !isSvgPath(path) ? "ao-document-surface" : "bg-background")}>
 			{/* The app shell is unselectable; an artifact's text is meant to be selected. */}
 			{/* Its scroll is remembered for a return to the file; media files scroll in their own viewers (a PDF marks its own). */}
-			<div className="board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain" data-artifact-scroll={fileMediaKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
+			<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={fileMediaKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
 				{/* Room under the end of the file, so the comments bar never covers its last lines. */}
 				<div className={cn("h-full origin-top-left", queue.comments.length > 0 && "pb-16")} ref={contentRef}>
 					<LocalMediaCommentsContext.Provider value={noFeedback ? null : queue}>
@@ -161,7 +170,7 @@ export function ArtifactFileView({
 				</div>
 			</div>
 			<div className="shrink-0" ref={setFooterHost} />
-			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} path={path} />}
+			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} />}
 			{noFeedback ? null : <LocalArtifactCommentMarks containerRef={scrollRef} queueKey={queue.key} />}
 			{noFeedback ? null : <LocalArtifactCommentsBar containerRef={scrollRef} queue={queue} />}
 		</div>

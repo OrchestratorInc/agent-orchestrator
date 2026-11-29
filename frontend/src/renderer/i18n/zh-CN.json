@@ -6101,5 +6101,7 @@
 	"artifactComments.local.sentCount_other": "已向代理发送 {{count}} 条评论",
 	"artifactComments.local.viewInChat": "在聊天中查看",
 	"artifactComments.local.above": "上方",
-	"artifactComments.local.below": "下方"
+	"artifactComments.local.below": "下方",
+	"artifactComments.local.pickOn": "评论此文件的某一部分",
+	"artifactComments.local.pickOff": "停止评论"
 }

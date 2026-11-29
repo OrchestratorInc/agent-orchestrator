@@ -89,6 +89,12 @@ type ArtifactCommentsState = {
 	focusStack: Record<string, readonly { token: symbol; artifact: FocusedArtifact }[]>;
 	/** The artifact whose review list is open, if any. Not saved. */
 	reviewOpenFor: string | null;
+	/** The artifact in comment mode, where a click picks a part of the page to comment on. Not saved. */
+	pickingFor: string | null;
+	setPicking: (key: string | null) => void;
+	/** The comment whose popover is open, beside where it is. Not saved. */
+	shown: { key: string; id: string } | null;
+	setShown: (shown: { key: string; id: string } | null) => void;
 	add: (key: string, name: string, comment: Omit<PendingArtifactComment, "id" | "createdAt">) => void;
 	remove: (key: string, id: string) => void;
 	/** Marks comments as on their way: out of view and out of any other send, still saved. */
@@ -130,6 +136,10 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set) => (
 	focused: {},
 	focusStack: {},
 	reviewOpenFor: null,
+	pickingFor: null,
+	setPicking: (key) => set({ pickingFor: key }),
+	shown: null,
+	setShown: (shown) => set({ shown }),
 	add: (key, name, comment) => set((state) => ({
 		pending: withComments(state.pending, key, name, [
 			...(state.pending[key]?.comments ?? []),

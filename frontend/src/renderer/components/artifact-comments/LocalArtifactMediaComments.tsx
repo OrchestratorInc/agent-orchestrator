@@ -11,8 +11,8 @@ import {
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { useArtifactCommentsStore, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { Button } from "../ui/button";
-import { artifactCommentAnchorText } from "./anchor-label";
 import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
+import { LocalCommentCard, useDismissShown } from "./LocalArtifactComments";
 
 /**
  * The artifact view's comment list, for its image or video: present, the
@@ -60,10 +60,15 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 }) {
 	const { t } = useTranslation();
 	const { addAt, comments, key, sendAt, status } = queue;
-	const setReviewOpen = useArtifactCommentsStore((state) => state.setReviewOpen);
 	const threads = useMemo(() => comments.flatMap((comment) => asThread(comment) ?? []), [comments]);
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
 	const [selection, setSelection] = useState<CommentsSelectionRect | null>(null);
+	const setShown = useArtifactCommentsStore((state) => state.setShown);
+	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
+	// The comment whose popover is open, from its pin or the file's list; a new comment's box comes first.
+	const shownIndex = !picked && shownId ? comments.findIndex((comment) => comment.id === shownId && comment.place.kind === "media") : -1;
+	const shown = shownIndex >= 0 ? comments[shownIndex]! : null;
+	const shownAnchor = shown?.place.kind === "media" ? shown.place.anchor : null;
 	const [text, setText] = useState("");
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
@@ -77,9 +82,10 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 	useLayoutEffect(() => {
 		const stage = stageRef.current;
 		const card = cardRef.current;
-		if (!picked || !stage || !card) return setPlacement(null);
+		if ((!picked && !shown) || !stage || !card) return setPlacement(null);
 		setPlacement(placeCommentsPopover(selection, stage.clientHeight, card.offsetHeight));
-	}, [picked, selection, text]);
+	}, [picked, selection, shown, text]);
+	useDismissShown(cardRef, Boolean(shown));
 	const close = () => {
 		setPicked(null);
 		setText("");
@@ -95,7 +101,6 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 		void sendAt({ kind: "media", anchor: picked }, text);
 		close();
 	};
-	const where = picked ? artifactCommentAnchorText(t, picked) : null;
 	return (
 		<div className="relative size-full min-h-0 min-w-0" ref={stageRef}>
 			<ArtifactCommentsMedia
@@ -108,12 +113,15 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 					setPicked(anchor);
 					setText("");
 				}}
-				// A comment's own pin or badge opens the file's list.
-				onSelect={() => setReviewOpen(key)}
+				// A comment's own pin or badge opens its popover.
+				onSelect={(anchorKey) => {
+					const comment = comments.find((item) => item.place.kind === "media" && artifactCommentAnchorKey(item.place.anchor) === anchorKey);
+					if (comment) setShown({ key, id: comment.id });
+				}}
 				onSelection={setSelection}
 				picked={picked}
 				positionKey={positionKey}
-				selected={picked ? artifactCommentAnchorKey(picked) : null}
+				selected={picked ? artifactCommentAnchorKey(picked) : shownAnchor ? artifactCommentAnchorKey(shownAnchor) : null}
 				src={src}
 				threads={threads}
 				title={title}
@@ -139,7 +147,6 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 							sendNow();
 						}}
 					>
-						{where ? <span className="text-caption text-muted-foreground" data-testid="local-media-comment-where">{where}</span> : null}
 						<div className="rounded-lg border border-ring bg-background px-2.5 py-2">
 							<textarea
 								aria-label={t("artifactComments.local.cardTitle")}
@@ -162,12 +169,28 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 							/>
 							<div className="mt-1 flex items-center justify-end gap-1">
 								<span className="mr-auto min-w-0 truncate text-caption text-passive">{t("artifactComments.local.shortcut")}</span>
-								<Button className="px-2" onClick={close} size="sm" type="button" variant="quiet">{t("files.cancelFeedback")}</Button>
 								<Button className="px-2" disabled={!text.trim() || sending} size="sm" type="submit" variant="quiet">{t("artifactComments.local.sendNow")}</Button>
 								<Button className="px-2" disabled={!text.trim()} onClick={add} size="sm" type="button" variant="primary">{t("artifactComments.local.add")}</Button>
 							</div>
 						</div>
 					</form>
+				</div>
+			) : shown ? (
+				<div
+					className={CARD_CLASS}
+					data-artifact-comment-ui=""
+					ref={cardRef}
+					style={placement ? { top: placement.top, maxHeight: placement.maxHeight } : { top: 8 }}
+				>
+					<LocalCommentCard
+						comment={shown}
+						number={shownIndex + 1}
+						onClose={() => setShown(null)}
+						onRemove={() => {
+							queue.remove(shown.id);
+							setShown(null);
+						}}
+					/>
 				</div>
 			) : null}
 		</div>
