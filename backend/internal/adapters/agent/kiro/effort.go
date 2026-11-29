@@ -2,11 +2,12 @@ package kiro
 
 import (
 	"context"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // EffortLevels is the union of the levels https://kiro.dev/docs/models/effort
@@ -37,7 +38,7 @@ func EffortFlagSupported(ctx context.Context, binary string) (supported, known b
 	}
 	ctx, cancel := context.WithTimeout(ctx, effortVersionTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, binary, "--version").Output() //nolint:gosec // resolved Kiro binary
+	out, err := aoprocess.CommandContext(ctx, binary, "--version").Output() //nolint:gosec // resolved Kiro binary
 	if err != nil {
 		return false, false, ""
 	}
