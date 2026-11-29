@@ -51,12 +51,16 @@ describe("composerLinks", () => {
 		expect(isComposerWebUrl("ftp://example.com")).toBe(false);
 	});
 
-	it("skips URLs inside inline code spans (including multi-backtick spans) and markdown link targets", () => {
+	it("skips URLs inside inline code spans (including multi-backtick and multi-line spans) and markdown link targets", () => {
 		expect(splitComposerLinks("Run `https://example.com` now")).toEqual([
 			{ text: "Run `https://example.com` now", start: 0, end: 29 },
 		]);
 		expect(splitComposerLinks("Run ``a ` https://example.com`` now")).toEqual([
 			{ text: "Run ``a ` https://example.com`` now", start: 0, end: 35 },
+		]);
+		expect(splitComposerLinks("Run `curl\nhttps://inside.example` and https://outside.example")).toEqual([
+			{ text: "Run `curl\nhttps://inside.example` and ", start: 0, end: 38 },
+			{ text: "https://outside.example", href: "https://outside.example", start: 38, end: 61 },
 		]);
 		expect(splitComposerLinks("See [docs](https://example.com/docs)")).toEqual([
 			{ text: "See [docs](https://example.com/docs)", start: 0, end: 36 },

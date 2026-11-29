@@ -70,6 +70,7 @@ import { MentionChip } from "./MentionChip";
 import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
 import { composerFileIcon } from "./composerFileIcon";
 import {
+	codeRangesInText,
 	continuesComposerUrl,
 	isCodeFenceLine,
 	isInsideInlineCode,
@@ -589,6 +590,42 @@ function $textBeforeInLine(node: LexicalNode): string {
 }
 
 /**
+ * Code ranges (fenced blocks, closed multi-line inline code spans, or an
+ * unclosed inline code span before `node`) expressed as offsets within `node`.
+ */
+function $codeRangesForNode(node: TextNode): Array<readonly [number, number]> {
+	const root = $getRoot();
+	let nodeStart = 0;
+	let found = false;
+	for (const paragraph of root.getChildren()) {
+		if (paragraph.is(node) || ($isElementNode(paragraph) && paragraph.isParentOf(node))) {
+			nodeStart += $textBefore(paragraph, node);
+			found = true;
+			break;
+		}
+		nodeStart += paragraph.getTextContent().length + 1;
+	}
+	if (!found) return [];
+
+	const doc = $serializeComposer();
+	const nodeLen = node.getTextContentSize();
+	const nodeEnd = nodeStart + nodeLen;
+	const ranges: Array<readonly [number, number]> = [];
+	for (const [from, to] of codeRangesInText(doc)) {
+		if (to <= nodeStart || from >= nodeEnd) continue;
+		ranges.push([Math.max(from - nodeStart, 0), Math.min(to - nodeStart, nodeLen)]);
+	}
+	// If the caret is typing inside an unclosed inline backtick span that opened
+	// earlier in the same paragraph (before a blank line), treat the node as code.
+	if (ranges.length === 0) {
+		const paraStart = doc.lastIndexOf("\n\n", Math.max(nodeStart - 1, 0));
+		const before = doc.slice(paraStart < 0 ? 0 : paraStart + 2, nodeStart);
+		if (isInsideInlineCode(before, before.length)) return [[0, nodeLen]];
+	}
+	return ranges;
+}
+
+/**
  * The `[start, end]` character offsets of `selection` within `node` if the
  * selection touches `node` (collapsed caret or intersecting range), else undefined.
  */
@@ -637,38 +674,48 @@ function $replaceEditorText(text: string, attached: string[] = [], caret: "start
 	// The draft is saved as text, its chips beside it in order: each `@Name`
 	// becomes the chip that was there, across every line.
 	const split = mentionSplitter(mentions);
-	let inCodeFence = false;
+	// Compute fenced and multi-line inline code ranges across the full draft so
+	// URLs inside a multi-line code span stay plain text on restore.
+	const allCodeRanges = codeRangesInText(text);
+	let lineOffset = 0;
 	for (const line of text.split("\n")) {
 		const paragraph = $createParagraphNode();
-		const fenceLine = isCodeFenceLine(line);
-		if (fenceLine) inCodeFence = !inCodeFence;
+		let cursor = lineOffset;
 		// A restored draft is plain text; paths of still-attached images become chips
 		// again, and so do the mentions and web links it held. Any other path stays
 		// the text the user typed.
 		for (const segment of splitInlineImagePaths(line, (path) => attached.includes(path))) {
 			if (segment.path !== undefined) {
 				paragraph.append($createComposerTokenNode("image", segment.path));
+				cursor += segment.path.length;
 				continue;
 			}
 			for (const part of split(segment.text)) {
 				if (typeof part !== "string") {
-					paragraph.append($createMentionNode(part));
+					const mention = $createMentionNode(part);
+					paragraph.append(mention);
+					cursor += mention.getTextContent().length;
 					continue;
 				}
-				if (inCodeFence || fenceLine) {
-					paragraph.append($createTextNode(part));
-					continue;
+				const partStart = cursor;
+				const partEnd = partStart + part.length;
+				const partCodeRanges: Array<readonly [number, number]> = [];
+				for (const [from, to] of allCodeRanges) {
+					if (to <= partStart || from >= partEnd) continue;
+					partCodeRanges.push([Math.max(from - partStart, 0), Math.min(to - partStart, part.length)]);
 				}
-				for (const linkSegment of splitComposerLinks(part)) {
+				for (const linkSegment of splitComposerLinks(part, partCodeRanges)) {
 					paragraph.append(
 						linkSegment.href
 							? $createComposerTokenNode("link", linkSegment.href)
 							: $createTextNode(linkSegment.text),
 					);
 				}
+				cursor = partEnd;
 			}
 		}
 		root.append(paragraph);
+		lineOffset += line.length + 1;
 	}
 	if (caret === "start") root.selectStart();
 	else root.selectEnd();
@@ -951,17 +998,10 @@ const EditorBridge = forwardRef<
 			pendingLinkNodes.current.delete(node.getKey());
 			return;
 		}
-		if ($isNodeInCodeFence(node)) {
-			pendingLinkNodes.current.delete(node.getKey());
-			return;
-		}
 		const beforeInLine = $textBeforeInLine(node);
-		if (isInsideInlineCode(beforeInLine, beforeInLine.length)) {
-			pendingLinkNodes.current.delete(node.getKey());
-			return;
-		}
+		const codeRanges = $codeRangesForNode(node);
 
-		const segments = splitComposerLinks(text);
+		const segments = splitComposerLinks(text, codeRanges);
 		if (selectionInNode !== undefined && selectionInNode[0] !== selectionInNode[1]) {
 			const hasEligibleUrl = segments.some(
 				(segment) =>
@@ -1033,29 +1073,22 @@ const EditorBridge = forwardRef<
 		const { beforeInLine, inCodeFence: startInFence } = $selectionLineContext(selection);
 		if (startInFence || isInsideInlineCode(beforeInLine, beforeInLine.length)) return false;
 
-		const lines = raw.replace(/\r\n?/g, "\n").split("\n");
-		let inFence = false;
+		const normalized = raw.replace(/\r\n?/g, "\n");
 		let hasLink = false;
 		const nodes: LexicalNode[] = [];
-		lines.forEach((line, lineIndex) => {
-			if (lineIndex > 0) nodes.push($createLineBreakNode());
-			const fenceLine = isCodeFenceLine(line);
-			if (fenceLine) inFence = !inFence;
-			if (!line) return;
-			if (inFence || fenceLine) {
-				nodes.push($createTextNode(line));
-				return;
+		for (const segment of splitComposerLinks(normalized)) {
+			const invalidLead = segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
+			if (segment.href && !invalidLead) {
+				nodes.push($createComposerTokenNode("link", segment.href));
+				hasLink = true;
+				continue;
 			}
-			for (const segment of splitComposerLinks(line)) {
-				const invalidLead = lineIndex === 0 && segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine);
-				if (segment.href && !invalidLead) {
-					nodes.push($createComposerTokenNode("link", segment.href));
-					hasLink = true;
-				} else {
-					nodes.push($createTextNode(segment.text));
-				}
-			}
-		});
+			const parts = segment.text.split("\n");
+			parts.forEach((part, index) => {
+				if (index > 0) nodes.push($createLineBreakNode());
+				if (part) nodes.push($createTextNode(part));
+			});
+		}
 		if (!hasLink) return false;
 
 		event.preventDefault();
@@ -1153,19 +1186,16 @@ const EditorBridge = forwardRef<
 						continue;
 					}
 					const text = node.getTextContent();
-					if (!mayContainComposerUrl(text) || $isNodeInCodeFence(node)) {
+					if (!mayContainComposerUrl(text)) {
 						pendingLinkNodes.current.delete(key);
 						continue;
 					}
 					const beforeInLine = $textBeforeInLine(node);
-					if (isInsideInlineCode(beforeInLine, beforeInLine.length)) {
-						pendingLinkNodes.current.delete(key);
-						continue;
-					}
+					const codeRanges = $codeRangesForNode(node);
 					const inThisNode = $selectionRangeInTextNode(selection, node);
 					if (inThisNode !== undefined && inThisNode[0] !== inThisNode[1]) continue;
 					const caretInThisNode = inThisNode?.[0];
-					const hasDetachedUrl = splitComposerLinks(text).some(
+					const hasDetachedUrl = splitComposerLinks(text, codeRanges).some(
 						(segment) =>
 							segment.href &&
 							!(segment.start === 0 && beforeInLine !== "" && precedesComposerUrlInvalidly(beforeInLine)) &&

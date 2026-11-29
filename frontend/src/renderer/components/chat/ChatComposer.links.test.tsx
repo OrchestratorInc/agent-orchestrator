@@ -230,4 +230,26 @@ describe("composer inline links", () => {
 			expect(link?.getAttribute("href")).toBe("https://example.com");
 		});
 	});
+
+	it("preserves multi-line inline code spans on paste and draft restore while linkifying outside URLs", async () => {
+		const text = "Run `curl\nhttps://inside.example` and https://outside.example";
+		const { field, view } = renderComposer();
+		pasteText(field, text);
+
+		await waitFor(() => {
+			const links = [...field.querySelectorAll<HTMLAnchorElement>('a[data-composer-token="link"]')];
+			expect(links.map((link) => link.getAttribute("href"))).toEqual(["https://outside.example"]);
+		});
+		expect(lexicalEditorText(field)).toBe(text);
+		view.unmount();
+
+		const sessionId = "composer-multiline-code-restore";
+		writeChatComposerText(sessionId, text);
+		const restored = renderComposer({ draftSessionId: sessionId });
+		await waitFor(() => {
+			const links = [...restored.field.querySelectorAll<HTMLAnchorElement>('a[data-composer-token="link"]')];
+			expect(links.map((link) => link.getAttribute("href"))).toEqual(["https://outside.example"]);
+		});
+		expect(lexicalEditorText(restored.field)).toBe(text);
+	});
 });

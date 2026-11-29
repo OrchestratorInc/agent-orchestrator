@@ -91,28 +91,57 @@ export function mayContainComposerUrl(text: string): boolean {
 }
 
 /**
- * Closed Markdown inline code spans on a single line, matching opening and
- * closing backtick runs of identical length (CommonMark code span rules).
+ * Fenced code blocks and closed Markdown inline code spans in single- or
+ * multi-line text, matching opening and closing backtick runs of identical
+ * length (CommonMark rules: inline code spans may cross single line breaks
+ * within a paragraph, but not blank lines).
  */
-function inlineCodeRanges(line: string): Array<readonly [number, number]> {
+export function codeRangesInText(text: string): Array<readonly [number, number]> {
 	const ranges: Array<readonly [number, number]> = [];
+	const len = text.length;
 	let i = 0;
-	while (i < line.length) {
-		if (line[i] !== "`") {
+	while (i < len) {
+		if (i === 0 || text[i - 1] === "\n") {
+			const lineEnd = text.indexOf("\n", i);
+			const endOfLine = lineEnd < 0 ? len : lineEnd;
+			const fenceMatch = /^\s*(`{3,})/.exec(text.slice(i, endOfLine));
+			if (fenceMatch) {
+				const fenceLen = fenceMatch[1]!.length;
+				const fenceStart = i;
+				let pos = lineEnd < 0 ? len : lineEnd + 1;
+				let closeEnd = len;
+				while (pos < len) {
+					const nextNl = text.indexOf("\n", pos);
+					const nextEnd = nextNl < 0 ? len : nextNl;
+					const closeMatch = /^\s*(`{3,})\s*$/.exec(text.slice(pos, nextEnd));
+					if (closeMatch && closeMatch[1]!.length >= fenceLen) {
+						closeEnd = nextNl < 0 ? len : nextNl + 1;
+						break;
+					}
+					pos = nextNl < 0 ? len : nextNl + 1;
+				}
+				ranges.push([fenceStart, closeEnd]);
+				i = closeEnd;
+				continue;
+			}
+		}
+		if (text[i] !== "`") {
 			i += 1;
 			continue;
 		}
 		let openLen = 0;
-		while (i + openLen < line.length && line[i + openLen] === "`") openLen += 1;
+		while (i + openLen < len && text[i + openLen] === "`") openLen += 1;
+		const blankLine = text.indexOf("\n\n", i + openLen);
+		const searchEnd = blankLine < 0 ? len : blankLine;
 		let j = i + openLen;
 		let closeEnd = -1;
-		while (j < line.length) {
-			if (line[j] !== "`") {
+		while (j < searchEnd) {
+			if (text[j] !== "`") {
 				j += 1;
 				continue;
 			}
 			let runLen = 0;
-			while (j + runLen < line.length && line[j + runLen] === "`") runLen += 1;
+			while (j + runLen < searchEnd && text[j + runLen] === "`") runLen += 1;
 			if (runLen === openLen) {
 				closeEnd = j + runLen;
 				break;
@@ -130,13 +159,19 @@ function inlineCodeRanges(line: string): Array<readonly [number, number]> {
 }
 
 /**
- * Splits one line (or text run) into plain text and standalone web-link segments,
- * skipping inline backtick code spans and markdown `[label](url)` link targets.
+ * Splits single- or multi-line text into plain text and standalone web-link
+ * segments, skipping fenced code blocks, inline backtick code spans (including
+ * multi-line spans), and markdown `[label](url)` link targets.
+ * Pass `precomputedCodeRanges` when splitting a substring of a larger document
+ * whose code spans may start or end outside this slice.
  */
-export function splitComposerLinks(text: string): ComposerLinkSegment[] {
+export function splitComposerLinks(
+	text: string,
+	precomputedCodeRanges?: ReadonlyArray<readonly [number, number]>,
+): ComposerLinkSegment[] {
 	if (!text || !mayContainComposerUrl(text)) return [{ text, start: 0, end: text.length }];
 
-	const codeRanges = inlineCodeRanges(text);
+	const codeRanges = precomputedCodeRanges ?? codeRangesInText(text);
 
 	const segments: ComposerLinkSegment[] = [];
 	let cursor = 0;
