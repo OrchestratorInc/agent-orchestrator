@@ -1037,37 +1037,6 @@ describe("Executor", () => {
 		expect([...fake.tabs.values()].find((tab) => tab.url === "https://shop.test/")).toMatchObject({ groupId: -1 });
 	});
 
-	it("adds every enclosing frame's offset to trusted pointer coordinates", async () => {
-		const { fake, run, approve } = setup();
-		await approve();
-		await run("open", { url: "https://shop.test/" });
-		fake.frames = [
-			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
-			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
-			{ frameId: 2, parentFrameId: 1, url: "https://shop.test/inner" },
-		];
-		fake.frameResponder = (frameId, message) => {
-			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
-			if (message.op === "frameOffset" && frameId === 1 && message.ref === "eInner") return { x: 20, y: 30, src: "https://shop.test/inner", name: "Inner" };
-			if (message.op === "geometry" && frameId === 2) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
-			if (message.op === "ping" && frameId === 0) return { visibility: "visible" };
-			return undefined;
-		};
-		expect(await run("frame", { target: "eOuter" })).toMatchObject({ frame: "eOuter", name: "Outer" });
-		expect(await run("frame", { target: "eInner" })).toMatchObject({ frame: "eInner", name: "Inner" });
-		await run("click", { ref: "eButton" });
-		const pressed = fake.debuggerCalls.find((call) => call.params?.type === "mousePressed");
-		expect(pressed?.params).toMatchObject({ x: 130, y: 245 });
-
-		// Back to the page clears the whole chain.
-		await run("frame", { target: "main" });
-		fake.debuggerCalls.length = 0;
-		fake.frameResponder = (frameId, message) =>
-			message.op === "geometry" && frameId === 0 ? { x: 10, y: 15, width: 4, height: 4, inViewport: true } : message.op === "ping" ? { visibility: "visible" } : undefined;
-		await run("click", { ref: "eButton" });
-		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 10, y: 15 });
-	});
-
 	it("guards the documents around a selected frame, and refuses an approved drag that drops in one", async () => {
 		const { fake, run, approve } = setup();
 		await approve("s1", true);
@@ -1106,6 +1075,37 @@ describe("Executor", () => {
 			[0, "token-0"],
 			[1, "token-1"],
 		]);
+	});
+
+	it("adds every enclosing frame's offset to trusted pointer coordinates", async () => {
+		const { fake, run, approve } = setup();
+		await approve();
+		await run("open", { url: "https://shop.test/" });
+		fake.frames = [
+			{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+			{ frameId: 1, parentFrameId: 0, url: "https://shop.test/outer" },
+			{ frameId: 2, parentFrameId: 1, url: "https://shop.test/inner" },
+		];
+		fake.frameResponder = (frameId, message) => {
+			if (message.op === "frameOffset" && frameId === 0 && message.ref === "eOuter") return { x: 100, y: 200, src: "https://shop.test/outer", name: "Outer" };
+			if (message.op === "frameOffset" && frameId === 1 && message.ref === "eInner") return { x: 20, y: 30, src: "https://shop.test/inner", name: "Inner" };
+			if (message.op === "geometry" && frameId === 2) return { x: 10, y: 15, width: 4, height: 4, inViewport: true };
+			if (message.op === "ping" && frameId === 0) return { visibility: "visible" };
+			return undefined;
+		};
+		expect(await run("frame", { target: "eOuter" })).toMatchObject({ frame: "eOuter", name: "Outer" });
+		expect(await run("frame", { target: "eInner" })).toMatchObject({ frame: "eInner", name: "Inner" });
+		await run("click", { ref: "eButton" });
+		const pressed = fake.debuggerCalls.find((call) => call.params?.type === "mousePressed");
+		expect(pressed?.params).toMatchObject({ x: 130, y: 245 });
+
+		// Back to the page clears the whole chain.
+		await run("frame", { target: "main" });
+		fake.debuggerCalls.length = 0;
+		fake.frameResponder = (frameId, message) =>
+			message.op === "geometry" && frameId === 0 ? { x: 10, y: 15, width: 4, height: 4, inViewport: true } : message.op === "ping" ? { visibility: "visible" } : undefined;
+		await run("click", { ref: "eButton" });
+		expect(fake.debuggerCalls.find((call) => call.params?.type === "mousePressed")?.params).toMatchObject({ x: 10, y: 15 });
 	});
 
 	it("never returns another session's tab when sessions capture the same window at once", async () => {
