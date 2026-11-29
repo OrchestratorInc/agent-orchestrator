@@ -21,14 +21,14 @@ const reviewerAgentName = "ao-reviewer"
 // Reviewer is Kiro's AO code-review adapter.
 type Reviewer struct {
 	resolveBinary func(context.Context) (string, error)
-	// startsV3 reports whether the binary starts Kiro's V3 engine by default.
-	// Nil means it does not.
-	startsV3 func(ctx context.Context, binary string) bool
+	// engineArgs returns the flags that keep the reviewer on Kiro V2. Nil adds
+	// none; tests replace it to avoid running a real CLI.
+	engineArgs func(ctx context.Context, binary string) ([]string, error)
 }
 
 // New builds the Kiro reviewer adapter.
 func New() *Reviewer {
-	return &Reviewer{resolveBinary: workeragent.ResolveKiroBinary, startsV3: workeragent.StartsV3Engine}
+	return &Reviewer{resolveBinary: workeragent.ResolveKiroBinary, engineArgs: workeragent.ReviewerEngineArgs}
 }
 
 // Harness identifies Kiro in the reviewer registry.
@@ -55,13 +55,18 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		return ports.ReviewCommandSpec{}, err
 	}
 	argv := []string{binary, "chat"}
-	if r.startsV3 != nil && r.startsV3(ctx, binary) {
+	if r.engineArgs != nil {
 		// The review sandbox is a set of anchored regexes in toolsSettings,
 		// which only Kiro V2 enforces. V3 ignores toolsSettings, rewrites the
 		// file into shell rules whose globs are looser than the regexes, and
 		// stops at "Trust this workspace?" in AO's reviewer directory. So the
-		// reviewer stays on V2 until it has a V3 sandbox of its own.
-		argv = append(argv, "--v2")
+		// reviewer stays on V2 until it has a V3 sandbox of its own, and does
+		// not start when the pin cannot be confirmed.
+		pin, err := r.engineArgs(ctx, binary)
+		if err != nil {
+			return ports.ReviewCommandSpec{}, fmt.Errorf("kiro reviewer: %w", err)
+		}
+		argv = append(argv, pin...)
 	}
 	argv = append(argv, "--agent", reviewerAgentName)
 	if inv.TaskPromptRoot == "" {

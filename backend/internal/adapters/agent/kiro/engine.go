@@ -2,10 +2,15 @@ package kiro
 
 import (
 	"context"
-	"os/exec"
+	"errors"
+	"fmt"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // kiroEngine is the Kiro CLI chat engine a launch runs on. V2 and V3 read
@@ -26,39 +31,95 @@ const (
 // kiroEngineInfo is what one launch needs to know about the installed CLI.
 type kiroEngineInfo struct {
 	Engine kiroEngine
-	// TrustWorkspace reports whether the CLI has --trust-workspace (2.34+).
+	// Pin reports that `kiro-cli chat` has --v2 and --v3, so AO names the
+	// engine it wrote the agent file for instead of leaving the choice to Kiro.
+	Pin bool
+	// TrustWorkspace reports that `kiro-cli chat` has --trust-workspace.
 	TrustWorkspace bool
 }
 
 const (
 	// kiroV3DefaultVersion is the first CLI that starts V3 when no engine is
 	// saved ("In Kiro CLI 3.0.0 or later, an interactive chat that names no
-	// harness starts the V3 harness").
-	kiroV3DefaultVersion = "3.0.0"
-	// kiroTrustWorkspaceVersion added `chat --trust-workspace`.
-	kiroTrustWorkspaceVersion = "2.34.0"
-	kiroEngineProbeTimeout    = 5 * time.Second
+	// harness starts the V3 harness on a machine that can run it").
+	kiroV3DefaultVersion   = "3.0.0"
+	kiroEngineProbeTimeout = 5 * time.Second
 )
 
-// detectKiroEngine picks the engine the way Kiro does when no --v2/--v3 flag
-// is given: the saved chat.agentEngine setting wins, and otherwise CLI 3.0 and
-// later start V3. AO then passes --v3 explicitly, so the profile it wrote and
-// the engine Kiro starts cannot disagree. Anything unreadable keeps V2, which
-// is what CLIs before 3.0 start.
+// kiroGOOS is runtime.GOOS, replaced in tests.
+var kiroGOOS = runtime.GOOS
+
+// detectKiroEngine picks the engine AO writes the agent file for, and AO then
+// pins it with --v2 or --v3 so Kiro cannot start the other one:
+//
+//   - A saved chat.agentEngine wins, as it does in Kiro.
+//   - Otherwise CLI 3.0 and later start V3 on macOS and Windows, which Kiro
+//     says can always run it. On Linux, Kiro starts V2 when glibc is too old
+//     for V3 and exits when given --v3, and nothing reports which applies, so
+//     AO keeps V2 there unless V3 is saved.
+//   - Anything unreadable keeps V2, which is what CLIs before 3.0 start.
 func detectKiroEngine(ctx context.Context, binary string) kiroEngineInfo {
-	version := kiroCLIVersion(ctx, binary)
-	info := kiroEngineInfo{TrustWorkspace: kiroVersionAtLeast(version, kiroTrustWorkspaceVersion)}
+	flags, _ := kiroChatHelpFlags(ctx, binary)
+	info := kiroEngineInfo{Pin: flags.V2 && flags.V3, TrustWorkspace: flags.TrustWorkspace}
 	switch savedKiroEngine(ctx, binary) {
 	case "v3":
 		info.Engine = kiroEngineV3
 	case "v2", "v1":
 		info.Engine = kiroEngineV2
 	default:
-		if kiroVersionAtLeast(version, kiroV3DefaultVersion) {
+		if kiroGOOS != "linux" && kiroVersionAtLeast(kiroCLIVersion(ctx, binary), kiroV3DefaultVersion) {
 			info.Engine = kiroEngineV3
 		}
 	}
 	return info
+}
+
+// kiroChatFlags are the engine flags `kiro-cli chat --help` lists.
+type kiroChatFlags struct {
+	V2, V3, TrustWorkspace bool
+}
+
+var kiroHelpFlag = regexp.MustCompile(`^\s+(?:-[A-Za-z], )?(--[a-z0-9-]+)\b`)
+
+// kiroChatHelpFlags reads which engine flags this CLI's `chat` accepts. Old
+// CLIs without V3 list none of them, and passing an unknown flag exits.
+func kiroChatHelpFlags(ctx context.Context, binary string) (kiroChatFlags, error) {
+	out, err := runKiroProbe(ctx, binary, "chat", "--help")
+	if err != nil {
+		return kiroChatFlags{}, err
+	}
+	var flags kiroChatFlags
+	for _, line := range strings.Split(out, "\n") {
+		match := kiroHelpFlag.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		switch match[1] {
+		case "--v2":
+			flags.V2 = true
+		case "--v3":
+			flags.V3 = true
+		case "--trust-workspace":
+			flags.TrustWorkspace = true
+		}
+	}
+	return flags, nil
+}
+
+// ReviewerEngineArgs returns the flags that keep a Kiro reviewer on V2, the
+// only engine that enforces the reviewer's regex shell sandbox. A CLI whose
+// `chat` has --v2 gets it; one without it predates V3 and starts V2 anyway.
+// When the flags cannot be read the reviewer must not start unpinned, since
+// Kiro 3.0 would pick V3 for it.
+func ReviewerEngineArgs(ctx context.Context, binary string) ([]string, error) {
+	flags, err := kiroChatHelpFlags(ctx, binary)
+	if err != nil {
+		return nil, fmt.Errorf("read `kiro-cli chat --help` to keep the reviewer on Kiro V2: %w", err)
+	}
+	if flags.V2 {
+		return []string{"--v2"}, nil
+	}
+	return nil, nil
 }
 
 // savedKiroEngine reads `kiro-cli settings chat.agentEngine`, which prints for
@@ -93,11 +154,11 @@ func kiroCLIVersion(ctx context.Context, binary string) string {
 
 func runKiroProbe(ctx context.Context, binary string, args ...string) (string, error) {
 	if strings.TrimSpace(binary) == "" {
-		return "", exec.ErrNotFound
+		return "", errors.New("no Kiro binary")
 	}
 	ctx, cancel := context.WithTimeout(ctx, kiroEngineProbeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, binary, args...).Output() //nolint:gosec // resolved Kiro binary, fixed arguments
+	out, err := aoprocess.CommandContext(ctx, binary, args...).Output() //nolint:gosec // resolved Kiro binary, fixed arguments
 	return string(out), err
 }
 
@@ -135,10 +196,4 @@ func kiroVersionParts(value string) ([3]int, bool) {
 		parts[i] = n
 	}
 	return parts, true
-}
-
-// StartsV3Engine reports whether `kiro-cli chat` at binary starts the V3
-// engine when no --v2 or --v3 flag is given.
-func StartsV3Engine(ctx context.Context, binary string) bool {
-	return defaultKiroEngineDetector(ctx, binary).Engine == kiroEngineV3
 }

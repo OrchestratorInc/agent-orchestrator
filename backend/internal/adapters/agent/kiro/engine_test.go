@@ -16,47 +16,83 @@ import (
 )
 
 func v3Engine(context.Context, string) kiroEngineInfo {
-	return kiroEngineInfo{Engine: kiroEngineV3, TrustWorkspace: true}
+	return kiroEngineInfo{Engine: kiroEngineV3, Pin: true, TrustWorkspace: true}
 }
 
-func TestDetectKiroEngineFollowsSavedSettingThenVersion(t *testing.T) {
+// fakeKiroCLI writes a Kiro CLI stand-in. help is the `chat --help` flag list
+// ("" means the call fails) and setting the saved chat.agentEngine.
+func fakeKiroCLI(t *testing.T, version, setting, help string) string {
+	t.Helper()
+	settings := `echo "error: No value associated with chat.agentEngine" >&2; exit 1`
+	if setting != "" {
+		settings = `echo "` + setting + ` (global)"`
+	}
+	helpCmd := `exit 3`
+	if help != "" {
+		helpCmd = `printf '%s\n' "Usage: kiro-cli chat [OPTIONS]" "      --trust-all-tools" ` + help
+	}
+	script := "#!/bin/sh\n" +
+		`if [ "$1" = "--version" ]; then echo "kiro-cli ` + version + `"; exit 0; fi` + "\n" +
+		`if [ "$1" = "settings" ] && [ "$2" = "chat.agentEngine" ]; then ` + settings + `; exit 0; fi` + "\n" +
+		`if [ "$1" = "chat" ] && [ "$2" = "--help" ]; then ` + helpCmd + `; exit 0; fi` + "\n" +
+		"exit 2\n"
+	path := filepath.Join(t.TempDir(), "kiro-cli")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+const kiroV3HelpFlags = `"      --trust-workspace" "      --agent-engine <ENGINE>" "      --v3" "      --v2"`
+
+func TestDetectKiroEngineFollowsSavedSettingThenPlatform(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX shell script as the fake Kiro CLI")
 	}
-	fake := func(t *testing.T, version, setting string) string {
-		t.Helper()
-		settings := `echo "error: No value associated with chat.agentEngine" >&2; exit 1`
-		if setting != "" {
-			settings = `echo "` + setting + ` (global)"`
-		}
-		script := "#!/bin/sh\n" +
-			`if [ "$1" = "--version" ]; then echo "kiro-cli ` + version + `"; exit 0; fi` + "\n" +
-			`if [ "$1" = "settings" ] && [ "$2" = "chat.agentEngine" ]; then ` + settings + `; exit 0; fi` + "\n" +
-			"exit 2\n"
-		path := filepath.Join(t.TempDir(), "kiro-cli")
-		if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
+	defer func(goos string) { kiroGOOS = goos }(kiroGOOS)
+	v3 := kiroEngineInfo{Engine: kiroEngineV3, Pin: true, TrustWorkspace: true}
+	v2Pinned := kiroEngineInfo{Engine: kiroEngineV2, Pin: true, TrustWorkspace: true}
 	for _, tc := range []struct {
-		version, setting string
-		want             kiroEngineInfo
+		goos, version, setting, help string
+		want                         kiroEngineInfo
 	}{
-		{"2.37.1", "v3", kiroEngineInfo{Engine: kiroEngineV3, TrustWorkspace: true}},
-		{"3.1.0", "v2", kiroEngineInfo{Engine: kiroEngineV2, TrustWorkspace: true}},
-		{"3.1.0", "v1", kiroEngineInfo{Engine: kiroEngineV2, TrustWorkspace: true}},
-		{"3.0.0", "", kiroEngineInfo{Engine: kiroEngineV3, TrustWorkspace: true}},
-		{"2.37.1", "", kiroEngineInfo{Engine: kiroEngineV2, TrustWorkspace: true}},
-		{"2.33.0", "v3", kiroEngineInfo{Engine: kiroEngineV3}},
-		{"2.5.0", "", kiroEngineInfo{}},
+		{"darwin", "2.37.1", "v3", kiroV3HelpFlags, v3},
+		{"darwin", "3.1.0", "v2", kiroV3HelpFlags, v2Pinned},
+		{"darwin", "3.1.0", "v1", kiroV3HelpFlags, v2Pinned},
+		{"darwin", "3.0.0", "", kiroV3HelpFlags, v3},
+		{"windows", "3.0.0", "", kiroV3HelpFlags, v3},
+		// Kiro starts V2 on Linux with an older glibc and exits on --v3, and
+		// nothing reports which applies, so an unsaved engine stays on V2.
+		{"linux", "3.0.0", "", kiroV3HelpFlags, v2Pinned},
+		{"linux", "3.0.0", "v3", kiroV3HelpFlags, v3},
+		{"darwin", "2.37.1", "", kiroV3HelpFlags, v2Pinned},
+		// Without engine flags in the help, AO cannot pin and adds nothing.
+		{"darwin", "2.5.0", "", `"      --trust-tools <TOOL_NAMES>"`, kiroEngineInfo{}},
+		{"darwin", "3.0.0", "", "", kiroEngineInfo{Engine: kiroEngineV3}},
 	} {
-		if got := detectKiroEngine(context.Background(), fake(t, tc.version, tc.setting)); got != tc.want {
-			t.Fatalf("version %s setting %q = %+v, want %+v", tc.version, tc.setting, got, tc.want)
+		kiroGOOS = tc.goos
+		if got := detectKiroEngine(context.Background(), fakeKiroCLI(t, tc.version, tc.setting, tc.help)); got != tc.want {
+			t.Fatalf("%s %s setting %q = %+v, want %+v", tc.goos, tc.version, tc.setting, got, tc.want)
 		}
 	}
 	if got := detectKiroEngine(context.Background(), filepath.Join(t.TempDir(), "missing")); got != (kiroEngineInfo{}) {
 		t.Fatalf("missing binary = %+v, want V2", got)
+	}
+}
+
+func TestReviewerEngineArgsRefusesAnUnreadableCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script as the fake Kiro CLI")
+	}
+	ctx := context.Background()
+	if args, err := ReviewerEngineArgs(ctx, fakeKiroCLI(t, "3.0.0", "", kiroV3HelpFlags)); err != nil || !slices.Equal(args, []string{"--v2"}) {
+		t.Fatalf("CLI with V3 = %#v, %v; want --v2", args, err)
+	}
+	if args, err := ReviewerEngineArgs(ctx, fakeKiroCLI(t, "2.5.0", "", `"      --trust-tools <TOOL_NAMES>"`)); err != nil || len(args) != 0 {
+		t.Fatalf("CLI before V3 = %#v, %v; want no flag", args, err)
+	}
+	if args, err := ReviewerEngineArgs(ctx, fakeKiroCLI(t, "3.0.0", "", "")); err == nil {
+		t.Fatalf("unreadable help = %#v, want an error so the reviewer does not start unpinned", args)
 	}
 }
 
@@ -78,7 +114,7 @@ func TestV3LaunchUsesProfilePermissionsInsteadOfTrustFlags(t *testing.T) {
 	}
 
 	plugin := &Plugin{resolvedBinary: "kiro-cli", detectEngine: func(context.Context, string) kiroEngineInfo {
-		return kiroEngineInfo{Engine: kiroEngineV3}
+		return kiroEngineInfo{Engine: kiroEngineV3, Pin: true}
 	}}
 	cmd, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		Permissions: ports.PermissionModeAuto,
@@ -87,7 +123,7 @@ func TestV3LaunchUsesProfilePermissionsInsteadOfTrustFlags(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("restore ok=%v err=%v", ok, err)
 	}
-	// 2.33 has V3 but not --trust-workspace.
+	// A CLI with V3 but without --trust-workspace (2.33).
 	if want := []string{"kiro-cli", "chat", "--v3", "--agent", "ao", "--resume-id", "uuid-123"}; !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("restore = %#v, want %#v", cmd, want)
 	}
@@ -147,6 +183,49 @@ func TestV2AgentFileApprovesAutoAndBypassThroughAllowedTools(t *testing.T) {
 	}
 	if value, ok := readKiroAgentFile(t, workspace)["allowedTools"]; ok {
 		t.Fatalf("after switching to V3 default, allowedTools = %s, want it removed", value)
+	}
+}
+
+func TestPinnedV2LaunchNamesTheEngine(t *testing.T) {
+	// On Linux with no saved engine Kiro 3.0 may start V3 or V2, so AO names
+	// the engine it wrote the agent file for.
+	plugin := &Plugin{resolvedBinary: "kiro-cli", detectEngine: func(context.Context, string) kiroEngineInfo {
+		return kiroEngineInfo{Engine: kiroEngineV2, Pin: true, TrustWorkspace: true}
+	}}
+	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{Permissions: ports.PermissionModeAcceptEdits, Kind: domain.KindWorker, Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"kiro-cli", "chat", "--v2", "--agent", "ao", "--trust-tools=fs_read,fs_write"}; !reflect.DeepEqual(cmd, want) {
+		t.Fatalf("launch = %#v, want %#v", cmd, want)
+	}
+}
+
+func TestUninstallKeepsOtherV3Hooks(t *testing.T) {
+	workspace := t.TempDir()
+	path := kiroAgentPath(workspace)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(kiroV3UpgradedAgent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Plugin{}).UninstallHooks(context.Background(), workspace); err != nil {
+		t.Fatal(err)
+	}
+	var entries []kiroV3Hook
+	if err := json.Unmarshal(readKiroAgentFile(t, workspace)["hooks"], &entries); err != nil {
+		t.Fatalf("hooks after uninstall: %v", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if isKiroManagedHook(entry.Action.Command) {
+			t.Fatalf("AO hook left after uninstall: %+v", entry)
+		}
+		names = append(names, entry.Name)
+	}
+	if !slices.Equal(names, []string{"mine", "agent-hook"}) {
+		t.Fatalf("hooks after uninstall = %v, want the user's two kept in array form", names)
 	}
 }
 
@@ -215,9 +294,7 @@ func TestV3AgentFileCarriesPermissionsForEachApprovalMode(t *testing.T) {
 				t.Fatalf("%s agent file has V2-only %q: %s", mode, key, top[key])
 			}
 		}
-		if !strings.HasPrefix(strings.TrimSpace(string(top["hooks"])), "{") {
-			t.Fatalf("hooks = %s, want the object form both engines run", top["hooks"])
-		}
+		assertKiroV3AOHooks(t, top["hooks"])
 	}
 }
 
@@ -270,6 +347,22 @@ func TestAgentHooksReadBackAFileKiroV3Upgraded(t *testing.T) {
 			if hasPermissions != (engine.Engine == kiroEngineV3) {
 				t.Fatalf("permissions present = %v on %s; V2 refuses the key and V3 needs it", hasPermissions, name)
 			}
+			if engine.Engine == kiroEngineV3 {
+				// V3 keeps the array form, with every hook AO does not own
+				// written back unchanged, agent actions included.
+				hooks := assertKiroV3AOHooks(t, top["hooks"])
+				for _, want := range []string{
+					`{"name": "mine", "trigger": "PreToolUse", "matcher": "shell", "action": {"type": "command", "command": "./audit.sh"}}`,
+					`{"name": "agent-hook", "trigger": "Stop", "action": {"type": "agent", "prompt": "summarize"}}`,
+				} {
+					if !slices.ContainsFunc(hooks, func(raw json.RawMessage) bool { return jsonEqual(t, raw, want) }) {
+						t.Fatalf("hooks lost %s:\n%s", want, top["hooks"])
+					}
+				}
+				return
+			}
+			// V2 reads only the object form: the user's command hook joins its
+			// event, and the agent action, which V2 cannot run, is left out.
 			var hooks map[string][]kiroHookEntry
 			if err := json.Unmarshal(top["hooks"], &hooks); err != nil {
 				t.Fatalf("hooks = %s, want the object form: %v", top["hooks"], err)
@@ -278,17 +371,49 @@ func TestAgentHooksReadBackAFileKiroV3Upgraded(t *testing.T) {
 				t.Fatalf("user hook lost: %#v", hooks["preToolUse"])
 			}
 			for event, want := range map[string]string{"agentSpawn": "session-start", "stop": "stop", "userPromptSubmit": "user-prompt-submit", "preToolUse": "pre-tool-use"} {
-				entries := hooks[event]
 				count := 0
-				for _, entry := range entries {
+				for _, entry := range hooks[event] {
 					if entry.Command == kiroHookCommandPrefix+want {
 						count++
 					}
 				}
 				if count != 1 {
-					t.Fatalf("%s has %d AO %s hooks, want 1: %#v", event, count, want, entries)
+					t.Fatalf("%s has %d AO %s hooks, want 1: %#v", event, count, want, hooks[event])
 				}
 			}
 		})
 	}
+}
+
+// assertKiroV3AOHooks checks V3 array-form hooks hold each AO hook once, as a
+// command action on its camelCase trigger, and returns the entries.
+func assertKiroV3AOHooks(t *testing.T, raw json.RawMessage) []json.RawMessage {
+	t.Helper()
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		t.Fatalf("hooks = %s, want V3's array form: %v", raw, err)
+	}
+	for _, spec := range kiroManagedHooks {
+		count := 0
+		for _, entry := range entries {
+			var hook kiroV3Hook
+			_ = json.Unmarshal(entry, &hook)
+			if hook.Trigger == spec.Event && hook.Action.Type == "command" && hook.Action.Command == spec.Command {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("%d entries for AO's %s hook %q, want 1:\n%s", count, spec.Event, spec.Command, raw)
+		}
+	}
+	return entries
+}
+
+func jsonEqual(t *testing.T, raw json.RawMessage, want string) bool {
+	t.Helper()
+	var a, b any
+	if json.Unmarshal(raw, &a) != nil || json.Unmarshal([]byte(want), &b) != nil {
+		return false
+	}
+	return reflect.DeepEqual(a, b)
 }

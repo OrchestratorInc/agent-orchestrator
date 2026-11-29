@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
@@ -94,7 +95,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 
 	hooksPath := kiroAgentPath(cfg.WorkspacePath)
-	topLevel, rawHooks, err := readKiroHooks(hooksPath)
+	topLevel, rawHooks, kept, err := readKiroHooks(hooksPath)
 	if err != nil {
 		return fmt.Errorf("kiro.GetAgentHooks: %w", err)
 	}
@@ -119,7 +120,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if strings.TrimSpace(cfg.SystemPrompt) != "" && strings.TrimSpace(cfg.SystemPromptFile) == "" {
 		return fmt.Errorf("kiro.GetAgentHooks: %w", errors.New("kiro: system prompt file required to build agent config"))
 	}
-	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", cfg.SystemPromptFile, cfg.Config, &engine); err != nil {
+	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, kept, "", cfg.SystemPromptFile, cfg.Config, &engine); err != nil {
 		return fmt.Errorf("kiro.GetAgentHooks: %w", err)
 	}
 	// Kiro V3 backs a V2-format agent up to ao.json.bak before rewriting it.
@@ -144,7 +145,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	if _, err := os.Stat(hooksPath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	topLevel, rawHooks, err := readKiroHooks(hooksPath)
+	topLevel, rawHooks, kept, err := readKiroHooks(hooksPath)
 	if err != nil {
 		return fmt.Errorf("kiro.UninstallHooks: %w", err)
 	}
@@ -160,7 +161,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		}
 	}
 
-	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", "", ports.AgentConfig{}, nil); err != nil {
+	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, kept, "", "", ports.AgentConfig{}, nil); err != nil {
 		return fmt.Errorf("kiro.UninstallHooks: %w", err)
 	}
 	return nil
@@ -180,7 +181,7 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	if _, err := os.Stat(hooksPath); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	_, rawHooks, err := readKiroHooks(hooksPath)
+	_, rawHooks, _, err := readKiroHooks(hooksPath)
 	if err != nil {
 		return false, fmt.Errorf("kiro.AreHooksInstalled: %w", err)
 	}
@@ -203,48 +204,59 @@ func kiroAgentPath(workspacePath string) string {
 	return filepath.Join(workspacePath, kiroHooksDirName, kiroAgentsDirName, kiroAgentFileName)
 }
 
+// kiroKeptHooks are the entries of an array-form hooks list that AO does not
+// own, kept verbatim: another tool's or the user's hooks, including kinds the
+// object form cannot hold, such as agent actions.
+type kiroKeptHooks struct {
+	// Array reports that the file's hooks were in Kiro V3's array form.
+	Array   bool
+	Entries []json.RawMessage
+}
+
 // readKiroHooks loads the agent file into a top-level raw map plus the decoded
 // "hooks" sub-map, preserving keys AO doesn't manage. A missing or empty file
 // yields empty maps. Hooks may be in Kiro V3's array form, which V3 writes when
-// it upgrades a V2-format file in place; they are read back into the object
-// form AO writes, which both engines run.
-func readKiroHooks(hooksPath string) (topLevel, rawHooks map[string]json.RawMessage, err error) {
+// it upgrades a V2-format file in place: AO's own command hooks are read into
+// the object map, and every other entry is returned in kept, unchanged.
+func readKiroHooks(hooksPath string) (topLevel, rawHooks map[string]json.RawMessage, kept kiroKeptHooks, err error) {
 	topLevel = map[string]json.RawMessage{}
 	rawHooks = map[string]json.RawMessage{}
 
 	data, err := os.ReadFile(hooksPath) //nolint:gosec // path built from caller-owned workspace dir
 	if errors.Is(err, os.ErrNotExist) {
-		return topLevel, rawHooks, nil
+		return topLevel, rawHooks, kept, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", hooksPath, err)
+		return nil, nil, kept, fmt.Errorf("read %s: %w", hooksPath, err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
-		return topLevel, rawHooks, nil
+		return topLevel, rawHooks, kept, nil
 	}
 	if err := json.Unmarshal(data, &topLevel); err != nil {
-		return nil, nil, fmt.Errorf("parse %s: %w", hooksPath, err)
+		return nil, nil, kept, fmt.Errorf("parse %s: %w", hooksPath, err)
 	}
 	if hooksRaw, ok := topLevel["hooks"]; ok {
 		if trimmed := strings.TrimSpace(string(hooksRaw)); strings.HasPrefix(trimmed, "[") {
-			rawHooks, err = kiroHooksFromArray(hooksRaw)
+			kept.Array = true
+			rawHooks, kept.Entries, err = splitKiroArrayHooks(hooksRaw)
 		} else if trimmed != "null" {
 			err = json.Unmarshal(hooksRaw, &rawHooks)
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("parse hooks in %s: %w", hooksPath, err)
+			return nil, nil, kept, fmt.Errorf("parse hooks in %s: %w", hooksPath, err)
 		}
 	}
-	return topLevel, rawHooks, nil
+	return topLevel, rawHooks, kept, nil
 }
 
 // kiroV3Hook is one entry of Kiro V3's array-form hooks.
 type kiroV3Hook struct {
+	Name    string `json:"name,omitempty"`
 	Trigger string `json:"trigger"`
-	Matcher string `json:"matcher"`
+	Matcher string `json:"matcher,omitempty"`
 	Action  struct {
 		Type    string `json:"type"`
-		Command string `json:"command"`
+		Command string `json:"command,omitempty"`
 	} `json:"action"`
 }
 
@@ -258,53 +270,127 @@ var kiroV2HookEvents = map[string]string{
 	"stop":             "stop",
 }
 
-// kiroHooksFromArray converts V3 array-form hooks into the object form. Only
-// command hooks on the triggers the object form has carry over; the file is
-// AO's own agent, whose hooks AO installs.
-func kiroHooksFromArray(raw json.RawMessage) (map[string]json.RawMessage, error) {
-	var hooks []kiroV3Hook
-	if err := json.Unmarshal(raw, &hooks); err != nil {
-		return nil, err
+// kiroObjectHook returns the object-form event and entry for a V3 command
+// hook, or ok=false when the object form cannot hold it.
+func kiroObjectHook(hook kiroV3Hook) (event string, entry kiroHookEntry, ok bool) {
+	event, ok = kiroV2HookEvents[strings.ToLower(strings.TrimSpace(hook.Trigger))]
+	command := strings.TrimSpace(hook.Action.Command)
+	if !ok || command == "" || (hook.Action.Type != "" && hook.Action.Type != "command") {
+		return "", kiroHookEntry{}, false
+	}
+	return event, kiroHookEntry{Matcher: hook.Matcher, Command: command}, true
+}
+
+// splitKiroArrayHooks reads AO's own command hooks out of array-form hooks
+// into the object map and returns every other entry verbatim.
+func splitKiroArrayHooks(raw json.RawMessage) (map[string]json.RawMessage, []json.RawMessage, error) {
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, nil, err
 	}
 	byEvent := map[string][]kiroHookEntry{}
-	var order []string
-	for _, hook := range hooks {
-		event, ok := kiroV2HookEvents[strings.ToLower(strings.TrimSpace(hook.Trigger))]
-		command := strings.TrimSpace(hook.Action.Command)
-		if !ok || command == "" || (hook.Action.Type != "" && hook.Action.Type != "command") {
+	var kept []json.RawMessage
+	for _, rawEntry := range entries {
+		var hook kiroV3Hook
+		if err := json.Unmarshal(rawEntry, &hook); err != nil {
+			return nil, nil, err
+		}
+		if event, entry, ok := kiroObjectHook(hook); ok && isKiroManagedHook(entry.Command) {
+			byEvent[event] = append(byEvent[event], entry)
 			continue
 		}
-		if _, seen := byEvent[event]; !seen {
-			order = append(order, event)
-		}
-		byEvent[event] = append(byEvent[event], kiroHookEntry{Matcher: hook.Matcher, Command: command})
+		kept = append(kept, rawEntry)
 	}
 	out := make(map[string]json.RawMessage, len(byEvent))
-	for _, event := range order {
-		data, err := json.Marshal(byEvent[event])
+	for event, list := range byEvent {
+		data, err := json.Marshal(list)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out[event] = data
 	}
-	return out, nil
+	return out, kept, nil
 }
 
-// writeKiroHooks folds rawHooks back into topLevel and writes the file. An
-// empty hooks map drops the "hooks" key entirely. A nil engine leaves the
-// engine-specific keys as they are.
-func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMessage, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, engine *kiroEngineInfo) error {
+// kiroHooksJSON encodes the hooks in the form the engine runs. V3 gets the
+// array form, with kept entries written back unchanged. V2 only reads the
+// object form, so kept command hooks join their events there, and entries
+// the object form cannot hold (agent actions, V3-only triggers) are left
+// out: V2 cannot run them. A nil engine keeps the form the file had.
+func kiroHooksJSON(rawHooks map[string]json.RawMessage, kept kiroKeptHooks, engine *kiroEngineInfo) (json.RawMessage, error) {
+	array := kept.Array
+	if engine != nil {
+		array = engine.Engine == kiroEngineV3
+	}
+	events := make([]string, 0, len(rawHooks))
+	for event := range rawHooks {
+		events = append(events, event)
+	}
+	sort.Strings(events)
+	if !array {
+		merged := make(map[string][]kiroHookEntry, len(rawHooks))
+		for _, event := range events {
+			var entries []kiroHookEntry
+			if err := json.Unmarshal(rawHooks[event], &entries); err != nil {
+				return nil, fmt.Errorf("parse %s hooks: %w", event, err)
+			}
+			merged[event] = entries
+		}
+		for _, rawEntry := range kept.Entries {
+			var hook kiroV3Hook
+			if json.Unmarshal(rawEntry, &hook) != nil {
+				continue
+			}
+			if event, entry, ok := kiroObjectHook(hook); ok && !kiroHookCommandExists(merged[event], entry.Command) {
+				merged[event] = append(merged[event], entry)
+			}
+		}
+		if len(merged) == 0 {
+			return nil, nil
+		}
+		return json.Marshal(merged)
+	}
+	var out []json.RawMessage
+	for _, event := range events {
+		var entries []kiroHookEntry
+		if err := json.Unmarshal(rawHooks[event], &entries); err != nil {
+			return nil, fmt.Errorf("parse %s hooks: %w", event, err)
+		}
+		for i, entry := range entries {
+			hook := kiroV3Hook{Name: fmt.Sprintf("%s-%d", event, i), Trigger: event, Matcher: entry.Matcher}
+			if isKiroManagedHook(entry.Command) {
+				hook.Name = "ao-" + strings.TrimPrefix(entry.Command, kiroHookCommandPrefix)
+			}
+			hook.Action.Type, hook.Action.Command = "command", entry.Command
+			data, err := json.Marshal(hook)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, data)
+		}
+	}
+	out = append(out, kept.Entries...)
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(out)
+}
+
+// writeKiroHooks folds rawHooks and kept back into topLevel, in the form the
+// engine runs, and writes the file. No hooks drops the "hooks" key entirely.
+// A nil engine leaves the engine-specific keys and the hooks form as they are.
+func writeKiroHooks(hooksPath string, topLevel, rawHooks map[string]json.RawMessage, kept kiroKeptHooks, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, engine *kiroEngineInfo) error {
 	if err := setKiroAgentDefaults(topLevel, systemPrompt, systemPromptFile, agentConfig, engine); err != nil {
 		return err
 	}
 
-	if len(rawHooks) == 0 {
+	hooksJSON, err := kiroHooksJSON(rawHooks, kept, engine)
+	if err != nil {
+		return fmt.Errorf("encode hooks: %w", err)
+	}
+	if hooksJSON == nil {
 		delete(topLevel, "hooks")
 	} else {
-		hooksJSON, err := json.Marshal(rawHooks)
-		if err != nil {
-			return fmt.Errorf("encode hooks: %w", err)
-		}
 		topLevel["hooks"] = hooksJSON
 	}
 

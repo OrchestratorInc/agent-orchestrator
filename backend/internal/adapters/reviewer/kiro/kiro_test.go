@@ -3,6 +3,7 @@ package kiro
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -116,7 +117,7 @@ func TestReviewCommandPreflightDoesNotCreateConfig(t *testing.T) {
 	}
 }
 
-func TestReviewCommandKeepsReviewerOnV2WhenKiroStartsV3(t *testing.T) {
+func TestReviewCommandPinsReviewerToV2(t *testing.T) {
 	promptRoot := t.TempDir()
 	systemPath := filepath.Join(promptRoot, "system.md")
 	if err := os.WriteFile(systemPath, []byte("AO reviewer role\n"), 0o600); err != nil {
@@ -126,25 +127,33 @@ func TestReviewCommandKeepsReviewerOnV2WhenKiroStartsV3(t *testing.T) {
 		WorkerSessionID: "worker-1", WorkspacePath: "/worktrees/worker-1", Prompt: "review",
 		SystemPromptFile: systemPath, TaskPromptRoot: promptRoot,
 	}
-	for startsV3, want := range map[bool][]string{
-		true:  {"kiro-cli", "chat", "--v2", "--agent", reviewerAgentName},
-		false: {"kiro-cli", "chat", "--agent", reviewerAgentName},
-	} {
-		r := &Reviewer{
+	reviewer := func(args []string, err error) *Reviewer {
+		return &Reviewer{
 			resolveBinary: func(context.Context) (string, error) { return "kiro-cli", nil },
-			startsV3:      func(context.Context, string) bool { return startsV3 },
+			engineArgs:    func(context.Context, string) ([]string, error) { return args, err },
 		}
+	}
+	for name, tc := range map[string]struct {
+		args []string
+		want []string
+	}{
+		"cli with V3":   {[]string{"--v2"}, []string{"kiro-cli", "chat", "--v2", "--agent", reviewerAgentName}},
+		"cli before V3": {nil, []string{"kiro-cli", "chat", "--agent", reviewerAgentName}},
+	} {
+		r := reviewer(tc.args, nil)
 		spec, err := r.ReviewCommand(context.Background(), inv)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(spec.Argv, want) {
-			t.Fatalf("startsV3=%v argv = %#v, want %#v", startsV3, spec.Argv, want)
+		if err != nil || !slices.Equal(spec.Argv, tc.want) {
+			t.Fatalf("%s: argv = %#v, %v; want %#v", name, spec.Argv, err, tc.want)
 		}
 		restored, ok, err := r.ReviewRestoreCommand(context.Background(), inv)
-		if err != nil || !ok || !slices.Equal(restored.Argv, want) {
-			t.Fatalf("startsV3=%v restore argv = %#v, %v, %v", startsV3, restored.Argv, ok, err)
+		if err != nil || !ok || !slices.Equal(restored.Argv, tc.want) {
+			t.Fatalf("%s: restore argv = %#v, %v, %v", name, restored.Argv, ok, err)
 		}
+	}
+	// A probe that fails must not start an unpinned reviewer: Kiro 3.0 would
+	// pick V3, which does not enforce the regex sandbox.
+	if spec, err := reviewer(nil, errors.New("timed out")).ReviewCommand(context.Background(), inv); err == nil {
+		t.Fatalf("argv = %#v after a failed probe, want an error", spec.Argv)
 	}
 }
 

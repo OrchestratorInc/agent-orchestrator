@@ -93,7 +93,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 }
 
 // GetLaunchCommand builds the argv to start a new Kiro session:
-// `kiro-cli chat [--v3 [--trust-workspace]] --agent ao [V2 trust flags] [-- <prompt>]`.
+// `kiro-cli chat [--v2 | --v3 [--trust-workspace]] --agent ao [V2 trust flags] [-- <prompt>]`.
 //
 // The prompt is passed as a positional argument after `--` so a leading "-" is
 // not read as a flag for non-worker launches. Worker prompts are sent after
@@ -165,7 +165,7 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 }
 
 // GetRestoreCommand rebuilds the argv that continues an existing Kiro session:
-// `kiro-cli chat [--v3 [--trust-workspace]] --agent ao --resume-id <agentSessionId> [V2 trust flags]`.
+// `kiro-cli chat [--v2 | --v3 [--trust-workspace]] --agent ao --resume-id <agentSessionId> [V2 trust flags]`.
 // ok is false when the hook-derived native session id has not landed yet, so
 // callers can fall back to fresh launch behavior.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
@@ -241,10 +241,6 @@ func (p *Plugin) kiroBinary(ctx context.Context) (string, error) {
 	return binary, nil
 }
 
-// appendApprovalFlags maps AO's permission modes onto Kiro's tool-trust flags.
-// Default emits no flag so Kiro uses its normal interactive approval flow.
-// accept-edits grants the write-capable built-in tools; auto/bypass grant all
-// tools.
 // engine reports the chat engine the Kiro binary starts.
 func (p *Plugin) engine(ctx context.Context, binary string) kiroEngineInfo {
 	if p.detectEngine != nil {
@@ -263,17 +259,21 @@ func (p *Plugin) engine(ctx context.Context, binary string) kiroEngineInfo {
 // defaultKiroEngineDetector is replaced in tests so they never run a real CLI.
 var defaultKiroEngineDetector = detectKiroEngine
 
-// appendEngineFlags pins V3 explicitly so Kiro starts the engine AO wrote the
-// agent file for. V3 also asks "Trust this workspace?" on a folder's first
-// interactive start and, until trusted, loads no workspace agents, so AO's
-// own agent would be missing. AO created the worktree and V2 loads its
-// workspace config without asking, so AO trusts it for this launch only.
+// appendEngineFlags names the engine AO wrote the agent file for, so Kiro
+// cannot start the other one (see detectKiroEngine). V3 also asks "Trust this
+// workspace?" on a folder's first interactive start and, until trusted, loads
+// no workspace agents, so AO's own agent would be missing. AO created the
+// worktree and V2 loads its workspace config without asking, so AO trusts it
+// for this launch only.
 func appendEngineFlags(cmd *[]string, engine kiroEngineInfo) {
-	if engine.Engine != kiroEngineV3 {
-		return
+	if engine.Pin {
+		if engine.Engine == kiroEngineV3 {
+			*cmd = append(*cmd, "--v3")
+		} else {
+			*cmd = append(*cmd, "--v2")
+		}
 	}
-	*cmd = append(*cmd, "--v3")
-	if engine.TrustWorkspace {
+	if engine.Engine == kiroEngineV3 && engine.TrustWorkspace {
 		*cmd = append(*cmd, "--trust-workspace")
 	}
 }
