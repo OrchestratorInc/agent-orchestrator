@@ -1,0 +1,125 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import type { components } from "../../api/schema";
+import { apiClient, eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
+import { apiErrorException } from "../lib/api-error-exception";
+import { computeSseRetryDelayMs } from "../lib/sse-backoff";
+
+export type SessionCanvas = components["schemas"]["CanvasResponse"];
+export type CanvasFrame = components["schemas"]["CanvasFrame"];
+export type CanvasComment = components["schemas"]["CanvasComment"];
+export type CanvasElementRef = components["schemas"]["CanvasElementRef"];
+
+const EVENTSOURCE_CLOSED = 2;
+
+export const sessionCanvasQueryKey = (sessionId: string) => ["session-canvas", sessionId] as const;
+
+async function fetchCanvas(sessionId: string, signal?: AbortSignal): Promise<SessionCanvas> {
+	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/canvas", { params: { path: { sessionId } }, signal });
+	if (error || !data) throw apiErrorException(error, "canvas unavailable");
+	return normalizeCanvas(data);
+}
+
+/**
+ * A reply that is not a canvas (an older daemon, a proxy) reads as an empty
+ * one, so the inspector never trips over a missing frame or comment list.
+ */
+export function normalizeCanvas(data: Partial<SessionCanvas>): SessionCanvas {
+	return {
+		revision: typeof data.revision === "number" ? data.revision : 0,
+		frames: Array.isArray(data.frames) ? data.frames : [],
+		comments: Array.isArray(data.comments) ? data.comments : [],
+	};
+}
+
+/** Pins a comment on a frame; resolves to the canvas after the change. */
+export async function addCanvasComment(
+	sessionId: string,
+	body: components["schemas"]["AddCanvasCommentRequest"],
+): Promise<SessionCanvas> {
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments", { params: { path: { sessionId } }, body });
+	if (error || !data) throw apiErrorException(error, "couldn't add the comment");
+	return normalizeCanvas(data.canvas);
+}
+
+/** Resolves comments, removing them; resolves to the canvas after the change. */
+export async function resolveCanvasComments(sessionId: string, ids: string[]): Promise<SessionCanvas> {
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments/resolve", { params: { path: { sessionId } }, body: { ids } });
+	if (error || !data) throw apiErrorException(error, "couldn't resolve the comment");
+	return normalizeCanvas(data);
+}
+
+/** Where a frame's page is served, versioned so a rewrite reloads it. */
+export function canvasFrameUrl(sessionId: string, frame: Pick<CanvasFrame, "id" | "revision">): string {
+	return `${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/canvas/frames/${encodeURIComponent(frame.id)}?v=${frame.revision}`;
+}
+
+/**
+ * A local session's design canvas, kept current while the agent draws: the
+ * daemon's canvas stream sends invalidation edges and each rereads the canvas.
+ */
+export function useSessionCanvas(sessionId: string | undefined, enabled: boolean) {
+	const queryClient = useQueryClient();
+	const active = enabled && Boolean(sessionId);
+	useEffect(() => {
+		if (!active || !sessionId) return;
+		return openCanvasStream(sessionId, () => {
+			void queryClient.invalidateQueries({ queryKey: sessionCanvasQueryKey(sessionId) });
+		});
+	}, [active, queryClient, sessionId]);
+	return useQuery({
+		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
+		queryFn: ({ signal }) => fetchCanvas(sessionId ?? "", signal),
+		enabled: active,
+		// The stream invalidates on every change; nothing else needs a refetch.
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: 1,
+	});
+}
+
+function openCanvasStream(sessionId: string, onChange: () => void): () => void {
+	let disposed = false;
+	let source: EventSource | undefined;
+	let sourceBaseUrl: string | undefined;
+	let failures = 0;
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	const close = () => {
+		if (retry) clearTimeout(retry);
+		retry = undefined;
+		source?.close();
+		source = undefined;
+		sourceBaseUrl = undefined;
+	};
+	const connect = () => {
+		if (disposed || !hasTrustedApiBaseUrl() || typeof EventSource === "undefined") return;
+		const baseUrl = getApiBaseUrl();
+		if (sourceBaseUrl === baseUrl && (source || retry)) return;
+		close();
+		sourceBaseUrl = baseUrl;
+		const next = new EventSource(`${eventStreamBaseUrl(baseUrl)}/api/v1/sessions/${encodeURIComponent(sessionId)}/canvas/events`);
+		source = next;
+		// Ready also covers a change made before the stream opened.
+		next.addEventListener("ready", () => {
+			failures = 0;
+			onChange();
+		});
+		next.addEventListener("canvas_changed", onChange);
+		next.onerror = () => {
+			if (disposed || source !== next || next.readyState !== EVENTSOURCE_CLOSED) return;
+			next.close();
+			source = undefined;
+			failures += 1;
+			retry = setTimeout(() => {
+				retry = undefined;
+				connect();
+			}, computeSseRetryDelayMs(failures));
+		};
+	};
+	const stopBaseUrl = subscribeApiBaseUrl(connect);
+	connect();
+	return () => {
+		disposed = true;
+		stopBaseUrl();
+		close();
+	};
+}

@@ -552,6 +552,10 @@ func (c *lanFakeAgentCatalog) RevalidateModels(_ context.Context, agentID, _ str
 	return ports.AgentModelCatalog{AgentID: agentID}, nil
 }
 
+func (c *lanFakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID string, _, _ bool) (ports.AgentModelCatalog, error) {
+	return c.Models(ctx, agentID, projectID, true)
+}
+
 // TestLANListenerServesCodexModelRoutesFromRealRouter pins the actual bug: the
 // LAN control block used to list the whole /api/v1/agents/codex prefix, so the
 // model routes mobile calls answered 404 even though the router mounts them.

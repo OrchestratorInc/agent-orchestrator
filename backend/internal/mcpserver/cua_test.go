@@ -52,11 +52,13 @@ func TestMCPOffersComputerUseToolsWhenTheSessionHasIt(t *testing.T) {
 	for _, tool := range listed {
 		names = append(names, tool.Name)
 	}
-	if strings.Join(names, " ") != "html_preview html_render get_window_state click" {
+	// Computer-use tools follow the built-in html and canvas tools.
+	base := 2 + len(canvasTools)
+	if len(names) != base+2 || strings.Join(names[:2], " ") != "html_preview html_render" || strings.Join(names[base:], " ") != "get_window_state click" {
 		t.Fatalf("tools = %v", names)
 	}
-	if listed[2].InputSchema.Required[0] != "pid" || listed[2].Annotations["readOnlyHint"] != true || listed[3].Annotations["destructiveHint"] != true {
-		t.Fatalf("get_window_state = %+v, click = %+v", listed[2], listed[3])
+	if listed[base].InputSchema.Required[0] != "pid" || listed[base].Annotations["readOnlyHint"] != true || listed[base+1].Annotations["destructiveHint"] != true {
+		t.Fatalf("get_window_state = %+v, click = %+v", listed[base], listed[base+1])
 	}
 }
 
@@ -74,7 +76,7 @@ func TestMCPHasNoComputerUseToolsWithoutIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setup(t)
 			replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("click", map[string]any{"element_token": "s1:2"}))
-			if len(replies[0].Result.Tools) != 2 {
+			if len(replies[0].Result.Tools) != 2+len(canvasTools) {
 				t.Fatalf("tools = %+v", replies[0].Result.Tools)
 			}
 			if replies[1].Error == nil || !strings.Contains(replies[1].Error.Message, `unknown tool "click"`) {

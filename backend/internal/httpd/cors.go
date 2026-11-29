@@ -240,5 +240,13 @@ func isRenderDocumentRequest(r *http.Request) bool {
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/sessions/")
 	parts := strings.Split(rest, "/")
-	return ok && len(parts) == 3 && parts[0] != "" && parts[1] == "renders" && parts[2] != "" && parts[2] != "check"
+	if !ok || parts[0] == "" {
+		return false
+	}
+	// A render, or a design canvas frame's page: both are sandboxed documents
+	// the app frames, never the API behind them.
+	if len(parts) == 3 && parts[1] == "renders" && parts[2] != "" && parts[2] != "check" {
+		return true
+	}
+	return len(parts) == 4 && parts[1] == "canvas" && parts[2] == "frames" && parts[3] != "" && parts[3] != "delete"
 }
