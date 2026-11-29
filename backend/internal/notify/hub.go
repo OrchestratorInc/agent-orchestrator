@@ -13,7 +13,7 @@ type subscription struct {
 	projectID domain.ProjectID
 	ch        chan domain.NotificationEvent
 	sent      uint64
-	readHint  uint64
+	readHints []uint64
 }
 
 // Hub is an in-process publisher for notification SSE subscribers.
@@ -35,9 +35,9 @@ func (h *Hub) Subscribe(projectID domain.ProjectID) (<-chan domain.NotificationE
 		close(ch)
 		return ch, func() {}
 	}
-	// Reserve one extra slot so read-state invalidations cannot be lost behind
-	// a full normal-event queue. Further reads can coalesce behind that hint.
-	ch := make(chan domain.NotificationEvent, subscriberBuffer+1)
+	// Adjacent reads coalesce, but a read after a normal event must remain
+	// ordered behind it. 64 normal slots therefore need at most 65 read slots.
+	ch := make(chan domain.NotificationEvent, 2*subscriberBuffer+1)
 	h.mu.Lock()
 	id := h.nextID
 	h.nextID++
@@ -70,23 +70,24 @@ func (h *Hub) Publish(_ context.Context, event domain.NotificationEvent) error {
 			drainNotificationEvents(sub.ch)
 		}
 		queued := len(sub.ch)
-		// FIFO positions reveal whether the last read hint is still queued,
-		// including when a receiver or clear has drained it since publication.
-		readPending := sub.readHint > sub.sent-uint64(queued)
-		if event.Kind == domain.NotificationReadChanged && readPending {
+		// FIFO positions identify hints a receiver or clear has already drained.
+		received := sub.sent - uint64(queued)
+		firstPending := 0
+		for firstPending < len(sub.readHints) && sub.readHints[firstPending] <= received {
+			firstPending++
+		}
+		sub.readHints = sub.readHints[firstPending:]
+		if event.Kind == domain.NotificationReadChanged && len(sub.readHints) > 0 && sub.readHints[len(sub.readHints)-1] == sub.sent {
 			continue
 		}
-		if readPending {
-			queued--
-		}
-		if event.Kind != domain.NotificationReadChanged && queued >= subscriberBuffer {
+		if event.Kind != domain.NotificationReadChanged && queued-len(sub.readHints) >= subscriberBuffer {
 			continue
 		}
 		select {
 		case sub.ch <- event:
 			sub.sent++
 			if event.Kind == domain.NotificationReadChanged {
-				sub.readHint = sub.sent
+				sub.readHints = append(sub.readHints, sub.sent)
 			}
 		default:
 		}

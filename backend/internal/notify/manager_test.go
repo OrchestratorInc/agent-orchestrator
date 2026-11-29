@@ -238,6 +238,58 @@ func TestHubReadHintsDoNotConsumeNormalCapacity(t *testing.T) {
 	}
 }
 
+func TestHubReadHintsPreserveOrderAcrossCreates(t *testing.T) {
+	hub := NewHub()
+	ch, unsubscribe := hub.Subscribe("mer")
+	defer unsubscribe()
+	want := []domain.NotificationEventKind{domain.NotificationReadChanged, domain.NotificationCreated, domain.NotificationReadChanged}
+	for _, kind := range want {
+		if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: kind, Record: domain.NotificationRecord{ProjectID: "mer"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, kind := range want {
+		select {
+		case event := <-ch:
+			if event.Kind != kind {
+				t.Fatalf("event = %s, want %s", event.Kind, kind)
+			}
+		default:
+			t.Fatalf("missing ordered %s event", kind)
+		}
+	}
+}
+
+func TestHubAlternatingReadHintsKeepFullNormalCapacity(t *testing.T) {
+	hub := NewHub()
+	ch, unsubscribe := hub.Subscribe("mer")
+	defer unsubscribe()
+	for range subscriberBuffer {
+		for _, kind := range []domain.NotificationEventKind{domain.NotificationReadChanged, domain.NotificationReadChanged, domain.NotificationCreated} {
+			if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: kind, Record: domain.NotificationRecord{ProjectID: "mer"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		t.Fatal(err)
+	}
+	for index := range 2*subscriberBuffer + 1 {
+		want := domain.NotificationReadChanged
+		if index%2 == 1 {
+			want = domain.NotificationCreated
+		}
+		select {
+		case event := <-ch:
+			if event.Kind != want {
+				t.Fatalf("event %d = %s, want %s", index, event.Kind, want)
+			}
+		default:
+			t.Fatalf("event %d dropped", index)
+		}
+	}
+}
+
 // Resolution is how a notification leaves the unresolved list: AO observed the
 // underlying issue going away. There is no user-facing resolve action.
 func TestManagerResolveClosesSessionNotificationsAndPublishes(t *testing.T) {
