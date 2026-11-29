@@ -63,8 +63,27 @@ const DIALOG_KINDS = new Set(["alert", "confirm", "prompt", "beforeunload"]);
 // The page writes these: shown as plain text, never longer than this.
 const PAGE_TEXT_MAX = 1000;
 const OPTION_TEXT_MAX = 200;
+/**
+ * How long the stream stays open in the background while the page's file
+ * chooser waits: a system picker sends the app there, and the host keeps the
+ * chooser only for this connection.
+ */
+export const CHOOSER_HOLD_MS = 5 * 60_000;
 const OPTIONS_MAX = 1000;
 const pageText = (value: unknown, max = PAGE_TEXT_MAX) => String(value ?? "").slice(0, max);
+
+/** Names for one upload folder: a repeated name gets " (2)", " (3)" before its extension. */
+function distinctNames(names: string[]): string[] {
+	const taken = new Set<string>();
+	return names.map((name) => {
+		const dot = name.lastIndexOf(".");
+		const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+		let candidate = name;
+		for (let count = 2; taken.has(candidate); count++) candidate = `${stem} (${count})${extension}`;
+		taken.add(candidate);
+		return candidate;
+	});
+}
 
 /** The session's agent browser over HTTP: uploads and downloads. */
 export function cloudBrowserHTTPBase(baseUrl: string, orgId: string, sessionId: string): string {
@@ -139,6 +158,9 @@ export class CloudBrowserTransport implements BrowserTransport {
 	private generation = 0;
 	private inputSeq = 0;
 	private unsubscribe: (() => void) | null = null;
+	// The page's file chooser waits for the person's files.
+	private chooserWaiting = false;
+	private holdTimer: ReturnType<typeof setTimeout> | null = null;
 	private pinger: ReturnType<typeof setInterval> | null = null;
 	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 	private tabs: HostTab[] = [];
@@ -156,10 +178,18 @@ export class CloudBrowserTransport implements BrowserTransport {
 		handlers.onStatus("connecting");
 		this.unsubscribe?.();
 		this.unsubscribe = this.options.subscribeAppState?.((next) => {
-			if (next !== "background" || this.closed) return;
-			this.generation++;
-			this.drop();
-			handlers.onStatus("error", "The browser stream paused while the app was in the background.");
+			if (next !== "background") {
+				this.stopHolding();
+				return;
+			}
+			if (this.closed) return;
+			const pause = () => {
+				this.generation++;
+				this.drop();
+				handlers.onStatus("error", "The browser stream paused while the app was in the background.");
+			};
+			if (!this.chooserWaiting) pause();
+			else this.holdTimer ??= setTimeout(pause, CHOOSER_HOLD_MS);
 		}) ?? null;
 		void this.dial(generation);
 	}
@@ -217,6 +247,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 
 	send(command: BrowserCommand): void {
 		if (command.type === "files") {
+			this.chooserWaiting = false;
 			void this.sendFiles(command.payload.files, command.payload.folder);
 			return;
 		}
@@ -237,8 +268,15 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.pinger = null;
 	}
 
+	private stopHolding(): void {
+		if (this.holdTimer) clearTimeout(this.holdTimer);
+		this.holdTimer = null;
+	}
+
 	private drop(): void {
 		this.stopPinging();
+		this.stopHolding();
+		this.chooserWaiting = false;
 		const socket = this.socket;
 		this.socket = null;
 		socket?.close();
@@ -298,11 +336,12 @@ export class CloudBrowserTransport implements BrowserTransport {
 			const dir = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 			const base = cloudBrowserHTTPBase(this.options.baseUrl, this.options.orgId, this.options.sessionId);
 			const upload = this.options.upload ?? uploadFile;
-			for (const file of files) {
+			const names = distinctNames(files.map((file) => file.name));
+			for (const [index, file] of files.entries()) {
 				current = file;
-				await upload(`${base}/upload?dir=${dir}&name=${encodeURIComponent(file.name)}`, { Authorization: `Bearer ${token}` }, file);
+				await upload(`${base}/upload?dir=${dir}&name=${encodeURIComponent(names[index]!)}`, { Authorization: `Bearer ${token}` }, file);
 			}
-			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "upload", dir, names: files.map((file) => file.name), folder }));
+			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "upload", dir, names, folder }));
 		} catch {
 			if (this.socket === socket) this.handlers.onStatus("open", `Couldn't send ${current.name} to the page.`);
 		}
@@ -390,7 +429,10 @@ export class CloudBrowserTransport implements BrowserTransport {
 					: { kind: kind as "alert" | "confirm" | "beforeunload", message: text });
 				return;
 			}
-			case "dialogClosed": this.handlers.onDialogClosed?.(); return;
+			case "dialogClosed":
+				this.chooserWaiting = false;
+				this.handlers.onDialogClosed?.();
+				return;
 			case "auth":
 				if (typeof message.origin !== "string" || !message.origin) return;
 				this.handlers.onDialog?.({
@@ -414,6 +456,13 @@ export class CloudBrowserTransport implements BrowserTransport {
 				return;
 			}
 			case "filechooser":
+				// The host takes a folder from the first name's path, and the
+				// phone's pickers give files, not a folder.
+				if (message.folder) {
+					this.handlers.onStatus("open", "This page asks for a folder, which the phone can't send.");
+					return;
+				}
+				this.chooserWaiting = true;
 				this.handlers.onDialog?.({ kind: "filechooser", multiple: message.mode === "selectMultiple", accept: pageText(message.accept, OPTION_TEXT_MAX), folder: Boolean(message.folder) });
 				return;
 			case "download":

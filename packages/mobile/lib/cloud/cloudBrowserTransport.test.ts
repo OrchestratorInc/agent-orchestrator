@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserViewState } from "../browserTransport";
-import { CloudBrowserTransport, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
+import { CHOOSER_HOLD_MS, CloudBrowserTransport, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
 
 class FakeSocket {
 	static OPEN = 1;
@@ -31,6 +31,7 @@ function viewerFrame(header: object, jpeg = [0xff, 0xd8, 0xff]): ArrayBuffer {
 async function connected(
 	upload = vi.fn(async (_url: string, _headers: Record<string, string>, _file: { uri: string; name: string; type?: string }) => undefined),
 	randomBytes: (count: number) => Uint8Array = (count) => new Uint8Array(count).map((_, i) => i * 17),
+	appState?: { listener: ((state: string) => void) | null },
 ) {
 	let socket!: FakeSocket;
 	const transport = new CloudBrowserTransport({
@@ -41,6 +42,7 @@ async function connected(
 		createSocket: (url, headers) => (socket = new FakeSocket(url, headers)),
 		upload,
 		randomBytes,
+		...(appState ? { subscribeAppState: (listener: (state: string) => void) => { appState.listener = listener; return () => undefined; } } : {}),
 	});
 	const handlers = { onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn(), onDialog: vi.fn(), onDialogClosed: vi.fn(), onDownload: vi.fn() };
 	transport.connect(handlers);
@@ -338,6 +340,57 @@ describe("cloud browser transport", () => {
 			await Promise.resolve();
 			expect(socket.sent).toEqual([]);
 			expect(upload).not.toHaveBeenCalled();
+		});
+
+		// Found in review: Android's system picker sends the app to the
+		// background, and the host keeps the page's file input per connection,
+		// so a stream closed for the trip had nowhere to hand the files.
+		it("keeps the stream through the picker's trip to the background, so the files reach the page", async () => {
+			const appState = { listener: null as ((state: string) => void) | null };
+			const { socket, transport, handlers } = await connected(undefined, undefined, appState);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			appState.listener!("background");
+			expect(socket.closed).toBe(false);
+			appState.listener!("active");
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a.png", name: "a.png" }] } });
+			await vi.waitFor(() => expect(socket.sent).toEqual([expect.objectContaining({ t: "upload", names: ["a.png"] })]));
+			expect(handlers.onStatus).not.toHaveBeenCalledWith("error", expect.anything());
+
+			// Answered: the next trip to the background closes the stream again.
+			appState.listener!("background");
+			expect(socket.closed).toBe(true);
+		});
+
+		it("stops holding the stream for a picker left open too long in the background", async () => {
+			vi.useFakeTimers();
+			try {
+				const appState = { listener: null as ((state: string) => void) | null };
+				const { socket } = await connected(undefined, undefined, appState);
+				socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+				appState.listener!("background");
+				expect(socket.closed).toBe(false);
+				await vi.advanceTimersByTimeAsync(CHOOSER_HOLD_MS);
+				expect(socket.closed).toBe(true);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("keeps both of two picked files that share a name", async () => {
+			const { socket, transport, upload } = await connected();
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///1/a.txt", name: "a.txt" }, { uri: "file:///2/a.txt", name: "a.txt" }, { uri: "file:///3/a", name: "a" }, { uri: "file:///4/a", name: "a" }] } });
+			await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
+			expect((socket.sent[0] as { names: string[] }).names).toEqual(["a.txt", "a (2).txt", "a", "a (2)"]);
+			expect(upload.mock.calls.map(([url]) => decodeURIComponent(url.split("name=")[1]!))).toEqual(["a.txt", "a (2).txt", "a", "a (2)"]);
+		});
+
+		// The host takes the folder from the first name's path, and the phone's
+		// pickers give files, not a folder.
+		it("declines a folder chooser, and says why", async () => {
+			const { socket, handlers } = await connected();
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: true });
+			expect(handlers.onDialog).not.toHaveBeenCalled();
+			expect(handlers.onStatus).toHaveBeenLastCalledWith("open", "This page asks for a folder, which the phone can't send.");
 		});
 
 		it("lists downloads and fetches them through the relay", async () => {
