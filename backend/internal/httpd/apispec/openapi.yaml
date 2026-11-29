@@ -487,6 +487,89 @@ paths:
         to it skips it
       tags:
       - conversations
+  /api/v1/agents/{agent}/endpoint:
+    delete:
+      operationId: clearAgentEndpoint
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentEndpointResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove the custom API endpoint for one agent
+      tags:
+      - agents
+    put:
+      operationId: setAgentEndpoint
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetAgentEndpointRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentEndpointResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Store a custom API base URL and key for one agent
+      tags:
+      - agents
   /api/v1/agents/{agent}/install:
     get:
       operationId: getAgentInstallStatus
@@ -1035,6 +1118,58 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Sign an account out and remove it
+      tags:
+      - agents
+    patch:
+      operationId: updateAgentAccount
+      parameters:
+      - description: Agent account identifier; device-claude and device-codex are
+          this computer's own logins.
+        in: path
+        name: accountId
+        required: true
+        schema:
+          description: Agent account identifier; device-claude and device-codex are
+            this computer's own logins.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAgentAccountRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentAccountResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Rename an account and set its color
       tags:
       - agents
   /api/v1/agents/accounts/{accountId}/api-key:
@@ -8956,6 +9091,57 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Write images into a running session's worktree and return their paths
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/attachments/leases:
+    post:
+      operationId: updateSessionAttachmentLeases
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSessionAttachmentLeasesRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateSessionAttachmentLeasesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Release or renew files staged for an unsent chat draft
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/auto-inject-ci:
@@ -17760,6 +17946,17 @@ components:
       type: object
     AgentAccountResponse:
       properties:
+        color:
+          enum:
+          - red
+          - orange
+          - amber
+          - green
+          - teal
+          - blue
+          - violet
+          - pink
+          type: string
         createdAt:
           format: date-time
           type:
@@ -17947,6 +18144,8 @@ components:
           type: string
         available:
           type: boolean
+        customEndpoint:
+          $ref: '#/components/schemas/AgentEndpointStatus'
         displayCommand:
           type: string
         documentationUrl:
@@ -18031,6 +18230,48 @@ components:
           type:
           - "null"
           - boolean
+      type: object
+    AgentEndpointResponse:
+      properties:
+        endpoint:
+          $ref: '#/components/schemas/AgentEndpointStatus'
+      required:
+      - endpoint
+      type: object
+    AgentEndpointStatus:
+      properties:
+        authStyle:
+          enum:
+          - bearer
+          - api-key
+          type: string
+        authStyles:
+          items:
+            type: string
+          type: array
+        baseUrl:
+          type: string
+        configured:
+          type: boolean
+        defaultAuthStyle:
+          enum:
+          - bearer
+          - api-key
+          type: string
+        error:
+          type: string
+        hasApiKey:
+          type: boolean
+        model:
+          type: string
+        supportsModel:
+          type: boolean
+      required:
+      - configured
+      - hasApiKey
+      - authStyles
+      - defaultAuthStyle
+      - supportsModel
       type: object
     AgentInfo:
       properties:
@@ -18892,6 +19133,8 @@ components:
       type: object
     AutomationResponse:
       properties:
+        activeRun:
+          $ref: '#/components/schemas/AutomationRunSummaryResponse'
         createdAt:
           format: date-time
           type: string
@@ -20788,6 +21031,18 @@ components:
     ControllersAddAgentAccountAPIKeyRequest:
       properties:
         apiKey:
+          type: string
+        color:
+          enum:
+          - ""
+          - red
+          - orange
+          - amber
+          - green
+          - teal
+          - blue
+          - violet
+          - pink
           type: string
         name:
           type: string
@@ -25549,6 +25804,14 @@ components:
           type: string
         attribution:
           $ref: '#/components/schemas/AttributionConfig'
+        autoInjectCI:
+          type:
+          - "null"
+          - boolean
+        autoInjectReview:
+          type:
+          - "null"
+          - boolean
         autoReview:
           type: boolean
         canonicalRepoURL:
@@ -27919,6 +28182,27 @@ components:
       - sessionId
       - state
       type: object
+    SetAgentEndpointRequest:
+      properties:
+        apiKey:
+          description: API key; omit to keep the stored key.
+          type: string
+        authStyle:
+          description: Credential form; defaults per harness.
+          enum:
+          - bearer
+          - api-key
+          type: string
+        baseUrl:
+          description: Absolute http(s) provider endpoint URL.
+          type: string
+        model:
+          description: Default model. Omit it to keep the saved model or use the first
+            model the endpoint lists.
+          type: string
+      required:
+      - baseUrl
+      type: object
     SetBrowserRemoteAccessRequest:
       properties:
         enabled:
@@ -28860,6 +29144,8 @@ components:
           items:
             $ref: '#/components/schemas/AttachmentInput'
           type: array
+        draft:
+          type: boolean
       required:
       - attachments
       type: object
@@ -29507,6 +29793,27 @@ components:
       required:
       - enabled
       type: object
+    UpdateAgentAccountRequest:
+      properties:
+        color:
+          enum:
+          - ""
+          - red
+          - orange
+          - amber
+          - green
+          - teal
+          - blue
+          - violet
+          - pink
+          type:
+          - "null"
+          - string
+        name:
+          type:
+          - "null"
+          - string
+      type: object
     UpdateArtifactFileRequest:
       properties:
         content:
@@ -29640,6 +29947,26 @@ components:
       - displayName
       - config
       type: object
+    UpdateSessionAttachmentLeasesRequest:
+      properties:
+        release:
+          items:
+            type: string
+          type: array
+        renew:
+          items:
+            type: string
+          type: array
+      type: object
+    UpdateSessionAttachmentLeasesResponse:
+      properties:
+        missing:
+          items:
+            type: string
+          type: array
+      required:
+      - missing
+      type: object
     UpdateSessionInterfaceRequest:
       properties:
         defaultSessionMode:
@@ -29746,6 +30073,12 @@ components:
           type: string
         email:
           type: string
+        loginId:
+          type: string
+        organizationName:
+          type: string
+        organizationUnknown:
+          type: boolean
         plan:
           type: string
         provider:

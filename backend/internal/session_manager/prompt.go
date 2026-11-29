@@ -436,15 +436,17 @@ Message it only for true blockers, cross-session coordination, or decisions you 
 `+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
 }
 
-// workerMultiPRPrompt explains the branch convention AO uses to attribute pull
-// requests to this session.
+// workerMultiPRPrompt tells a worker to claim each PR it opens and explains
+// the branch convention AO also uses to attribute pull requests to this session.
 func workerMultiPRPrompt() string {
 	return `## Pull Requests for This Session
 
-Orchestrator attributes PRs to this session when the source branch is this session branch or lives under this session namespace.
+Right after every ` + "`gh pr create`" + ` (or other PR/MR creation), run ` + "`ao session claim-pr \"$AO_SESSION_ID\" <pr-url> --no-takeover`" + ` unless the PR already shows on this session. Branch attribution runs on a poll and can lag, so do not rely on it. If the claim is refused because another session owns the PR, report it instead of retrying without the flag.
+
+Orchestrator also attributes PRs to this session when the source branch is this session branch or lives under this session namespace.
 
 - If your current branch ends in ` + "`/root`" + `, create independent PR branches as siblings under the same namespace, for example ` + "`<namespace>/<topic>`" + ` from ` + "`<namespace>/root`" + `. Do not create ` + "`<namespace>/root/<topic>`" + `. Name the topic after the change, such as ` + "`<namespace>/dev-warm-cache`" + `, and open the PR from that topic branch, never from ` + "`<namespace>/root`" + ` itself.
-- For a workspace project whose recorded session branch is ` + "`orchestrator/<session-id>`" + ` (or ` + "`ao/<session-id>`" + ` for older sessions) or a collision variant such as ` + "`orchestrator/<session-id>-2`" + `, use hyphen siblings such as ` + "`<session-branch>-<topic>`" + ` in each registered repository. The bare session ref prevents Git from creating slash children. Keep the full collision suffix. Claim a child-repository PR explicitly with ` + "`ao session claim-pr <full-pr-url>`" + ` when needed.
+- For a workspace project whose recorded session branch is ` + "`orchestrator/<session-id>`" + ` (or ` + "`ao/<session-id>`" + ` for older sessions) or a collision variant such as ` + "`orchestrator/<session-id>-2`" + `, use hyphen siblings such as ` + "`<session-branch>-<topic>`" + ` in each registered repository. The bare session ref prevents Git from creating slash children. Keep the full collision suffix. Claim a child-repository PR by its full URL: ` + "`ao session claim-pr \"$AO_SESSION_ID\" <full-pr-url> --no-takeover`" + `.
 - Otherwise, create each source branch as a child of this session branch, for example ` + "`<current-branch>/<topic>`" + `.
 - To stack a PR on top of another, create the new branch from the parent branch and target the parent branch in the PR. Use ` + "`<parent-branch>/<topic>`" + ` when Git permits slash children, or another ` + "`<session-branch>-<topic>`" + ` for bare workspace refs.
 
