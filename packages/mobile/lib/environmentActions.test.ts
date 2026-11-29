@@ -12,6 +12,7 @@ const fixtures = vi.hoisted(() => ({
 	activeHostMetadata: vi.fn<() => Promise<{ id: string } | null>>(async () => null),
 	loadHosts: vi.fn<() => Promise<Host[]>>(async () => []),
 	currentHost: vi.fn(async (host: Host) => host),
+	followHostId: vi.fn((id: string, _stored: readonly { id: string }[]) => id),
 	forgetServer: vi.fn(async () => {}),
 	forgetPairedHost: vi.fn(async () => {}),
 	persist: vi.fn(savedAsTyped),
@@ -31,6 +32,7 @@ vi.mock("./hosts", () => ({
 	activeHostMetadata: fixtures.activeHostMetadata,
 	loadHosts: fixtures.loadHosts,
 	currentHost: fixtures.currentHost,
+	followHostId: fixtures.followHostId,
 	renameHost: vi.fn(),
 	saveHost: vi.fn(),
 	updateHostAppearance: fixtures.updateHostAppearance,
@@ -53,6 +55,7 @@ beforeEach(() => {
 	for (const mock of Object.values(fixtures)) mock.mockReset();
 	fixtures.persist.mockImplementation(savedAsTyped);
 	fixtures.currentHost.mockImplementation(async (host: Host) => host);
+	fixtures.followHostId.mockImplementation((id: string) => id);
 });
 
 describe("forgetting a machine", () => {
@@ -97,6 +100,15 @@ describe("forgetting a machine", () => {
 		const result = await forgetEnvironmentMachine({ ...a, id: "" }, null);
 		expect(fixtures.forgetServer).toHaveBeenCalledWith(a);
 		expect(result).toMatchObject({ wasDefault: true, notice: "A forgotten. B is now the default." });
+	});
+
+	// It adopted its id after it was looked up and before the removal ran, which
+	// then removed the empty id: it is still saved, under the adopted one.
+	it("says so when the machine adopted an id while it was being forgotten", async () => {
+		fixtures.activeHostMetadata.mockResolvedValue({ id: "b" });
+		fixtures.loadHosts.mockResolvedValue([a, b]);
+		fixtures.followHostId.mockImplementation((id: string) => id === "" ? "a" : id);
+		await expect(forgetEnvironmentMachine({ ...a, id: "" }, "b")).rejects.toEqual(new ForgetMachineError("This machine's saved connection couldn't be removed. Try again."));
 	});
 
 	// Nothing threw, but the machine is still saved: never say it was forgotten.

@@ -4,7 +4,7 @@ import { resolveManualAddress } from "./connectionFields";
 import { probeEndpoint } from "./connectRuntime";
 import { forgetPairedHost, forgetServer } from "./disconnect";
 import { MachineSaveError, type EnvironmentMachineDraft } from "./environmentEditor";
-import { activeHostMetadata, currentHost, loadHosts, renameHost, saveHost, updateHostAppearance, type Host } from "./hosts";
+import { activeHostMetadata, currentHost, followHostId, loadHosts, renameHost, saveHost, updateHostAppearance, type Host } from "./hosts";
 import { machineAppearance } from "./machineAppearance";
 import { AccountManagedHostError, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
@@ -109,7 +109,10 @@ export async function forgetEnvironmentMachine(opened: Host, knownDefaultId: str
 		throw new ForgetMachineError("The saved machines couldn't be read. Try again.");
 	}
 	// Still saved is never "forgotten", whether or not a step reported failing.
-	if (remaining.some((candidate) => candidate.id === host.id)) {
+	// Followed again: it can adopt an id after it was looked up above, and the
+	// removal then took the empty id while it stayed saved under the new one.
+	const savedId = followHostId(host.id, remaining);
+	if (remaining.some((candidate) => candidate.id === savedId)) {
 		throw new ForgetMachineError("This machine's saved connection couldn't be removed. Try again.");
 	}
 	const wasDefault = selectedId === host.id;
