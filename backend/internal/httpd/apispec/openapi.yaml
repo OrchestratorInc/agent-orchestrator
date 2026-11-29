@@ -27055,6 +27055,10 @@ components:
         at:
           format: date-time
           type: string
+        errorMessage:
+          type: string
+        failed:
+          type: boolean
         harness:
           type: string
         userRequest:

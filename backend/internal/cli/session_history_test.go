@@ -42,7 +42,36 @@ func TestSessionHistory_PrintsTurnsForTheCurrentSession(t *testing.T) {
 	}
 }
 
-// A session in its first turn has no completed turn, which must not read as an
+// A turn the provider refused prints as failed with the provider's reason, so a
+// billing or quota refusal cannot read as a session that never ran.
+func TestSessionHistory_PrintsFailedTurnsWithTheirError(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"turns":[
+			{"userRequest":"retry the build","agentResponse":"Credit balance is too low","at":"2026-11-28T19:40:00Z","harness":"claude-code","failed":true,"errorMessage":"Internal error: Credit balance is too low"},
+			{"userRequest":"start the build","agentResponse":"","at":"2026-11-28T19:39:00Z","harness":"claude-code","failed":true}],"total":2,"offset":0}`))
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "history", "demo-1")
+	if err != nil {
+		t.Fatalf("session history failed: %v\nstderr=%s", err, errOut)
+	}
+	for _, want := range []string{
+		"## Turn 2 of 2  2026-11-28T19:40:00Z  claude-code  failed",
+		"retry the build", "Error:\nInternal error: Credit balance is too low",
+		"## Turn 1 of 2  2026-11-28T19:39:00Z  claude-code  failed",
+		"Error:\n(the provider gave no reason)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output is missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// A session in its first turn has no finished turn, which must not read as an
 // idle session.
 func TestSessionHistory_NoCompletedTurnsPointsToSessionGet(t *testing.T) {
 	cfg := setConfigEnv(t)
@@ -54,7 +83,7 @@ func TestSessionHistory_NoCompletedTurnsPointsToSessionGet(t *testing.T) {
 	writeRunFileFor(t, cfg, srv)
 
 	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "history", "demo-1")
-	if err != nil || !strings.Contains(out, "no completed turns yet; `ao session get demo-1`") {
+	if err != nil || !strings.Contains(out, "no finished turns yet; `ao session get demo-1`") {
 		t.Fatalf("session history: err=%v stderr=%s out=%q", err, errOut, out)
 	}
 }

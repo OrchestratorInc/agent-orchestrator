@@ -9527,6 +9527,8 @@ export interface components {
             agentResponse: string;
             /** Format: date-time */
             at: string;
+            errorMessage?: string;
+            failed?: boolean;
             harness?: string;
             userRequest: string;
         };

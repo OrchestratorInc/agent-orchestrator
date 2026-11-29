@@ -32,6 +32,11 @@ type HandoffTurn struct {
 	AgentResponse string       `json:"agentResponse"`
 	At            time.Time    `json:"at"`
 	Harness       AgentHarness `json:"harness,omitempty"`
+	// Failed marks a turn the provider ended with an error. Only the history
+	// command lists failed turns; a handoff note carries completed ones.
+	Failed bool `json:"failed,omitempty"`
+	// ErrorMessage is why a failed turn failed, as the provider reported it.
+	ErrorMessage string `json:"errorMessage,omitempty"`
 }
 
 // HandoffNoteInput is everything a handoff note is rendered from. Turns holds
