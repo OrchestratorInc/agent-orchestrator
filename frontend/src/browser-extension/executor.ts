@@ -810,7 +810,16 @@ export class Executor {
 
 	private async drag(ctx: Context, ref: string, targetRef: string, human: boolean, approvalBinding?: unknown): Promise<unknown> {
 		return this.withPage(ctx, async (page) => {
-			const binding = approvalBinding === undefined ? undefined : this.inputBinding(ctx, page, approvalBinding, targetRef);
+			const bound = approvalBinding === undefined ? undefined : this.inputBinding(ctx, page, approvalBinding, targetRef);
+			// The page can replace the drop target in place after any check: a
+			// page-side guard holds back a release that lands anywhere else.
+			const binding = bound && {
+				...bound,
+				verify: async () => {
+					await bound.verify();
+					await this.content(page, ctx, { op: "arm-drop", expectDocument: (approvalBinding as Record<string, unknown>).document, ref: targetRef });
+				},
+			};
 			// An approved drag must drop onto the target the user approved.
 			await this.assertApprovalBinding(ctx, page, approvalBinding, targetRef);
 			if (!(await this.useTrustedInput(ctx, page))) {
@@ -818,7 +827,22 @@ export class Executor {
 			}
 			const from = await this.point(ctx, page, ref);
 			const to = await this.point(ctx, page, targetRef);
-			const input = await this.deps.trusted.drag(page.tabId, from, to, human, ctx.signal, binding);
+			let input;
+			let mismatch = false;
+			try {
+				input = await this.deps.trusted.drag(page.tabId, from, to, human, ctx.signal, binding);
+			} finally {
+				// A page that is gone was most likely navigated by the drop itself.
+				if (binding) {
+					mismatch = ((await this.content(page, ctx, { op: "disarm-drop" }).catch(() => ({ mismatch: false }))) as { mismatch?: boolean }).mismatch === true;
+				}
+			}
+			if (mismatch) {
+				throw new BridgeError(
+					"BROWSER_TARGET_CHANGED",
+					"The drop target changed while the drag was being sent, so the page held the drop back. Take a new snapshot and try again.",
+				);
+			}
 			return { dragged: true, ...input, ...this.result(await this.refreshed(page)) };
 		});
 	}

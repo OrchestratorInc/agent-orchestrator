@@ -102,6 +102,48 @@ function armPressGuard(document: Document, expectFocus: string): void {
 	pressGuard = guard;
 }
 
+// A trusted drag drops wherever the pointer is when the button is released,
+// and page script can replace the approved drop target in place after any
+// check. The guard checks each release as it is dispatched. It looks at what
+// is under the release point, not at the event target, which pointer capture
+// can pin to the dragged element. A release with the approved target not
+// there is cancelled, along with the click that would follow it. The guard
+// covers every release until it is disarmed, so a page event cannot end it
+// early, and it ends on its own after a short time.
+let dropGuard: { stop: () => void; mismatch: boolean } | undefined;
+const DROP_GUARD_TTL_MS = 5000;
+const RELEASE_EVENTS = ["pointerup", "mouseup", "drop"];
+const AFTER_RELEASE_EVENTS = ["click", "auxclick"];
+function armDropGuard(document: Document, target: Element): void {
+	dropGuard?.stop();
+	const view = document.defaultView;
+	if (!view) return;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const guard = {
+		mismatch: false,
+		stop: () => {
+			if (timer) clearTimeout(timer);
+			timer = undefined;
+			for (const type of [...RELEASE_EVENTS, ...AFTER_RELEASE_EVENTS]) view.removeEventListener(type, check, true);
+		},
+	};
+	function check(event: Event) {
+		if (RELEASE_EVENTS.includes(event.type)) {
+			const { clientX, clientY } = event as MouseEvent;
+			const under = document.elementsFromPoint?.(clientX, clientY) ?? [];
+			if (under.some((element) => target.contains(element))) return;
+			guard.mismatch = true;
+		} else if (!guard.mismatch) {
+			return;
+		}
+		event.preventDefault();
+		event.stopImmediatePropagation();
+	}
+	for (const type of [...RELEASE_EVENTS, ...AFTER_RELEASE_EVENTS]) view.addEventListener(type, check, true);
+	timer = setTimeout(guard.stop, DROP_GUARD_TTL_MS);
+	dropGuard = guard;
+}
+
 export function handleContentRequest(document: Document, registry: RefRegistry, request: ContentRequest): unknown | Promise<unknown> {
 	const element = () => registry.resolve(String(request.ref ?? ""));
 	switch (request.op) {
@@ -153,6 +195,28 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			}
 			armPressGuard(document, String(request.expectFocus ?? ""));
 			return { armed: true };
+		case "arm-drop": {
+			if (request.expectDocument !== documentId(document)) {
+				throw new BridgeError(
+					"BROWSER_TARGET_CHANGED",
+					"The page changed while the action waited for approval, so it no longer acts on what the user approved. Take a new snapshot and try again.",
+				);
+			}
+			let target: Element;
+			try {
+				target = element();
+			} catch {
+				throw new BridgeError("BROWSER_TARGET_CHANGED", "The drop target the user approved is no longer on the page. Take a new snapshot and try again.");
+			}
+			armDropGuard(document, target);
+			return { armed: true };
+		}
+		case "disarm-drop": {
+			const mismatch = dropGuard?.mismatch ?? false;
+			dropGuard?.stop();
+			dropGuard = undefined;
+			return { mismatch };
+		}
 		case "disarm-press": {
 			const mismatch = pressGuard?.mismatch ?? false;
 			pressGuard?.stop();

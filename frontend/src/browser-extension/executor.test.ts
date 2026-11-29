@@ -687,6 +687,67 @@ describe("Executor", () => {
 		expect(mouse.some((params) => params.type === "mouseReleased" && params.x === -1 && params.y === -1)).toBe(true);
 	});
 
+	describe("approved drag release", () => {
+		// jsdom has no layout: the test says what is under the release point.
+		let under: Element[] = [];
+		beforeEach(() => {
+			under = [];
+			Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => under });
+		});
+		afterEach(() => {
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
+		});
+		// Chrome delivers the trusted release to whatever is under the pointer.
+		const release = (target: Element, params: Record<string, unknown>) =>
+			target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+
+		it("holds back an approved drag's release when the page swaps the drop target in place", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			let dropped = 0;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				// Same document, no navigation: the approved button is replaced
+				// by another at the same place just before the release lands.
+				const replacement = document.createElement("button");
+				replacement.textContent = "Buy now";
+				replacement.addEventListener("mouseup", () => dropped++);
+				document.getElementById("buy")!.replaceWith(replacement);
+				under = [replacement, document.body];
+				release(replacement, params);
+			};
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+			expect(dropped).toBe(0);
+		});
+
+		it("completes an approved drag onto an unchanged target, even when the dragged element captures the pointer", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			const source = document.querySelector("a")!;
+			let released = 0;
+			source.addEventListener("mouseup", () => released++);
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				// Pointer capture sends the release to the dragged element, though
+				// the approved target is what is under the pointer.
+				under = [document.getElementById("buy")!, document.body];
+				release(source, params);
+			};
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
+			expect(released).toBe(1);
+		});
+	});
+
 	it("describes a drag's drop target for the approval gate", async () => {
 		const { run, approve } = setup();
 		await approve("s1", false);
