@@ -7997,6 +7997,30 @@ describe("ChatWorkspace shell tabs", () => {
 		expect(onSelectChat).toHaveBeenCalledOnce();
 	});
 
+	it("reveals the selected Cloud chat tab when the header strip narrows", async () => {
+		const observers = captureResizeObservers();
+		try {
+			render(<ChatWorkspace snapshot={idleSnapshot()} session={{ ...chatSession, cloud: { orgId: "org-1" } }} />);
+			const tab = screen.getByRole("tab", { selected: true });
+			const strip = tab.closest<HTMLElement>("[data-tab-scroll-region]")!;
+			let width = 600;
+			Object.defineProperty(strip, "clientWidth", { configurable: true, get: () => width });
+			const reveal = vi.fn();
+			tab.scrollIntoView = reveal;
+			act(() => observers.resize(strip, width, 36));
+			// Flush the observer's deferred layout read before changing the width.
+			await act(async () => { await new Promise(requestAnimationFrame); });
+			// The selection effect can reveal on mount; the resize callback must not.
+			expect(reveal).not.toHaveBeenCalledWith({ block: "nearest", inline: "nearest", behavior: "auto" });
+			reveal.mockClear();
+			width = 300;
+			act(() => observers.resize(strip, width, 36));
+			await waitFor(() => expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest", behavior: "auto" }));
+		} finally {
+			observers.restore();
+		}
+	});
+
 	it("leaves tab shortcuts to the owning strip when the chat header is hidden", () => {
 		const view = render(<ChatWorkspace hideHeader snapshot={idleSnapshot()} />);
 		expect(previousTabListeners.size).toBe(0);

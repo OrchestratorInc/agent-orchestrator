@@ -296,10 +296,13 @@ export function CenterPane({
 		return [...ordered, ...byKey.values()];
 	}, [auxiliaryTabOrder, auxiliaryTabs, sessionId, tabOrderBySession]);
 	const tabOverflowWatch = `${sessionId ?? ""}|${availableAuxiliaryKeys.join("|")}`;
+	// Set below, once the active tab is known: a narrower strip (the inspector
+	// opening) must not leave the selected tab clipped past its edge.
+	const revealActiveTabRef = useRef<(behavior: ScrollBehavior) => void>(() => undefined);
 	const {
 		scrollRef: tabsOverflowRef,
 		scrollToEnd: scrollTabsToEnd,
-	} = useTabScrollEdges([isFullscreen, tabOverflowWatch]);
+	} = useTabScrollEdges([isFullscreen, tabOverflowWatch], { onResize: () => revealActiveTabRef.current("auto") });
 	const previousTabCountRef = useRef(availableAuxiliaryKeys.length);
 	const target = terminalTarget ?? { kind: "worker" };
 	const activeWorkspaceTab = workspaceActiveTabKey
@@ -451,9 +454,8 @@ export function CenterPane({
 	// Reveal the active tab only when the selection or tab set changes. Keyed on
 	// strings, not the tab objects, which are rebuilt on every render and would
 	// otherwise yank a manually scrolled strip back to the active tab.
-	useEffect(() => {
-		const activeKey = activeAuxiliaryTabKey;
-		if (!activeKey) return;
+	const revealActiveTab = useCallback((behavior: ScrollBehavior) => {
+		const activeKey = activeAuxiliaryTabKey ?? SESSION_TAB_KEY;
 		const scrollRegion = tabsOverflowRef.current;
 		if (!scrollRegion) return;
 		const activeTab = Array.from(
@@ -466,7 +468,12 @@ export function CenterPane({
 		if (tabRect.left < scrollRect.left) nextScrollLeft -= scrollRect.left - tabRect.left;
 		if (tabRect.right > scrollRect.right) nextScrollLeft += tabRect.right - scrollRect.right;
 		if (nextScrollLeft === scrollRegion.scrollLeft) return;
-		scrollRegion.scrollTo({ behavior: "smooth", left: Math.max(0, nextScrollLeft) });
+		scrollRegion.scrollTo({ behavior, left: Math.max(0, nextScrollLeft) });
+	}, [activeAuxiliaryTabKey, tabsOverflowRef]);
+	revealActiveTabRef.current = revealActiveTab;
+	useEffect(() => {
+		revealActiveTab("smooth");
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the selection and tab set only (see above)
 	}, [activeAuxiliaryTabKey, auxiliaryTabSet]);
 
 	useEffect(() => {
