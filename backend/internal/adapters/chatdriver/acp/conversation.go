@@ -343,7 +343,15 @@ type conversation struct {
 	// delivery; normalization of replay batches does not hold it.
 	replayMu      sync.Mutex
 	replaying     bool
-	replayUpdates []acpsdk.SessionNotification
+	replayUpdates []replayUpdate
+}
+
+// replayUpdate is a captured replay notification and the event index it
+// numbers from, shared by the updates one notification was rewritten into;
+// nil for a notification of its own.
+type replayUpdate struct {
+	params     acpsdk.SessionNotification
+	eventIndex *int
 }
 
 var _ ports.ChatConversation = (*conversation)(nil)
