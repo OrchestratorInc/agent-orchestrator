@@ -282,6 +282,24 @@ describe("CloudProvider", () => {
 		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
 	});
 
+	// The wait for it is bounded, though: a registration that never ends (an
+	// FCM or Expo request nobody answers) must not keep Sign out spinning.
+	it("signs out even when a registration never ends", async () => {
+		fixtures.register.mockImplementation(() => new Promise(() => {}));
+		await mount();
+		vi.useFakeTimers();
+		try {
+			let done = false;
+			void latest!.signOut().then(() => { done = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(done).toBe(true);
+			expect(fixtures.unregister).toHaveBeenCalledOnce();
+			expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();

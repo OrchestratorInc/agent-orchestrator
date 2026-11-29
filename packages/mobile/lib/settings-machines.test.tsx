@@ -12,6 +12,12 @@ const fixtures = vi.hoisted(() => ({
 	setPreference: vi.fn(),
 	select: vi.fn(),
 	account: null as { email: string; name?: string; avatarUrl?: string } | null,
+	// The account module's state, as useAccountState reads it. Unset, it follows `account`.
+	accountState: undefined as undefined | { kind: string; account?: { email: string; name?: string; avatarUrl?: string } },
+	derivedState: { from: undefined as unknown, state: undefined as unknown },
+	accountListeners: new Set<() => void>(),
+	signIn: vi.fn(async (): Promise<unknown> => null),
+	syncAccountHosts: vi.fn(async (): Promise<unknown> => undefined),
 	signOut: vi.fn(async () => {}),
 	clearAccountHosts: vi.fn(async () => {}),
 	reloadConfig: vi.fn(async (): Promise<unknown> => null),
@@ -71,8 +77,25 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-device", () => ({ modelName: "Phone" }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("expo-updates", () => ({ isEnabled: false, updateId: null, channel: null, runtimeVersion: "1", useUpdates: () => ({}) }));
-vi.mock("./account", () => ({ loadAccount: async () => fixtures.account, signInToAccount: vi.fn(), signOutOfAccount: fixtures.signOut }));
-vi.mock("./accountHosts", () => ({ clearAccountHosts: fixtures.clearAccountHosts, syncAccountHosts: vi.fn() }));
+vi.mock("./account", async () => {
+	const React = await import("react");
+	const snapshot = () => {
+		if (fixtures.accountState) return fixtures.accountState;
+		if (fixtures.derivedState.from !== fixtures.account || !fixtures.derivedState.state) {
+			fixtures.derivedState = { from: fixtures.account, state: fixtures.account ? { kind: "signed-in", account: fixtures.account } : { kind: "signed-out" } };
+		}
+		return fixtures.derivedState.state;
+	};
+	const subscribe = (listener: () => void) => { fixtures.accountListeners.add(listener); return () => { fixtures.accountListeners.delete(listener); }; };
+	return {
+		loadAccount: async () => fixtures.account,
+		signInToAccount: (...args: unknown[]) => fixtures.signIn(...(args as [])),
+		signOutOfAccount: fixtures.signOut,
+		getAccountState: snapshot,
+		useAccountState: () => React.useSyncExternalStore(subscribe, snapshot),
+	};
+});
+vi.mock("./accountHosts", () => ({ clearAccountHosts: fixtures.clearAccountHosts, syncAccountHosts: (...args: unknown[]) => fixtures.syncAccountHosts(...(args as [])) }));
 // Signed out of Orchestrator Cloud: its row stays out of the machine list. Its
 // sign-out is the account's, then forgetting the account's machines.
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
@@ -121,6 +144,10 @@ beforeEach(() => {
 	fixtures.hostStates = [];
 	fixtures.hosts = [DEV];
 	fixtures.account = null;
+	fixtures.accountState = undefined;
+	fixtures.accountListeners.clear();
+	fixtures.signIn.mockReset().mockImplementation(async () => null);
+	fixtures.syncAccountHosts.mockReset().mockImplementation(async () => undefined);
 	fixtures.config = null;
 	fixtures.pushStatus = { supported: true, granted: false, canAskAgain: true, registered: false };
 	fixtures.platform.OS = "android";
@@ -361,6 +388,42 @@ describe("Settings", () => {
 		await act(async () => { buttons[1].onPress(); });
 		expect(fixtures.signOut).toHaveBeenCalledOnce();
 		expect(fixtures.clearAccountHosts).toHaveBeenCalledOnce();
+	});
+
+	// Signing in is the person's action; bringing the account's machines over
+	// and reconnecting are not. The row stops spinning once the account lands,
+	// however long the machines take to answer.
+	it("stops the account row's spinner once sign-in lands, while the machines still sync", async () => {
+		const person = { email: "me@example.com", name: "Prasad Ware" };
+		fixtures.signIn.mockImplementation(async () => {
+			fixtures.account = person;
+			fixtures.accountState = { kind: "signed-in", account: person };
+			for (const listener of fixtures.accountListeners) listener();
+			return person;
+		});
+		fixtures.syncAccountHosts.mockImplementation(() => new Promise(() => {}));
+		fixtures.reloadConfig.mockImplementation(() => new Promise(() => {}));
+		const root = await renderSettings();
+		await act(async () => { row(root, "Sign in to Orchestrator").props.onPress(); });
+		await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+		expect(root.findByType("SettingsAccountRow" as never).props).toMatchObject({ name: "Prasad Ware", loading: false });
+		expect(row(root, "Sign out").props.disabled).toBe(false);
+		expect(fixtures.syncAccountHosts).toHaveBeenCalledOnce();
+	});
+
+	// WorkOS ended the session: the person and their machines stay, and the
+	// account asks to be signed in again instead of reading as signed out.
+	it("asks an expired session to sign in again, keeping the person", async () => {
+		const person = { email: "me@example.com", name: "Prasad Ware" };
+		fixtures.accountState = { kind: "expired", account: person };
+		const root = await renderSettings();
+		const account = section(root, "Account");
+		const rows = account.findAll((node) => ["SettingsAccountRow", "SettingsButtonRow"].includes(node.type as unknown as string));
+		expect(rows.map((node) => node.props.label ?? node.props.name)).toEqual(["Prasad Ware", "Sign in again", "Sign out"]);
+		expect(row(root, "Sign in again").props).toMatchObject({ value: "Session expired", tone: "bad" });
+		fixtures.signIn.mockImplementation(async () => person);
+		await act(async () => { row(root, "Sign in again").props.onPress(); });
+		expect(fixtures.signIn).toHaveBeenCalledOnce();
 	});
 
 	// Settings is the first page of its own stack on iOS, so it adds the back
