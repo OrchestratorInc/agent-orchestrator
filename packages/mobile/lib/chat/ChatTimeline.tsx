@@ -203,6 +203,7 @@ function Timeline({
 	onJumpHandled,
 	answeredBelow,
 	startup,
+	nextTurnId,
 	underHeader = 0,
 	topInset = 0,
 	bottomInset = 0,
@@ -238,6 +239,12 @@ function Timeline({
 	answeredBelow?: number;
 	/** Setup progress for a session that is still starting. */
 	startup?: TimelineStartup;
+	/**
+	 * A queued message that reads as sent: the one the agent takes next, which no
+	 * one has taken yet (an AO Cloud worker's next message). It shows here, not
+	 * in the queue beside the composer, and is not working until its turn starts.
+	 */
+	nextTurnId?: string;
 	/**
 	 * How far a clear header covers the timeline's top (iOS 26's glass bar). The
 	 * list insets itself for it, so the system blurs what scrolls beneath the
@@ -366,16 +373,18 @@ function Timeline({
 	// Usage is snapshot state, not conversation. Reasoning stays available in the
 	// durable record but hidden on mobile: prose and work are the primary surface.
 	const openingTurnId = startup?.view.openingTurnId;
+	// A starting session's brief, else the message the agent takes next, reads as sent.
+	const sentTurnId = openingTurnId ?? nextTurnId;
 	// The send under way in this conversation (see `sendAnchor`).
 	const anchor = sendAnchor?.conversationId === snapshot.conversationId ? sendAnchor : undefined;
 	// A message just sent shows at once, drawn from the send until the conversation has it.
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
 	const items = useMemo(() => {
-		const readable = readableConversationItems(snapshot, openingTurnId);
+		const readable = readableConversationItems(snapshot, sentTurnId);
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, openingTurnId, snapshot]);
+	}, [anchor, sentTurnId, snapshot]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);

@@ -17,6 +17,7 @@ import { useGlassBarInset } from "../useHeaderOverlap";
 import { useCloud } from "./CloudProvider";
 import { CloudSignIn } from "./components";
 import { cloudErrorMessage } from "./errors";
+import { cloudNextTurnId } from "./turnLifecycle";
 import type { CloudSession } from "./types";
 import { useCloudReviewerConversation } from "./useCloudReviewerConversation";
 
@@ -63,6 +64,8 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 	const chatKeyboard = useChatKeyboard({ underHeader: SYSTEM_GLASS_HEADER });
 	const glassInset = useGlassBarInset();
 	const busy = useMemo(() => Boolean(conversation.snapshot?.turns.some((turn) => turn.state === "running")), [conversation.snapshot]);
+	// A follow-up the reviewer has not taken yet reads as sent: this chat has no queue beside its composer.
+	const nextTurnId = useMemo(() => conversation.snapshot ? cloudNextTurnId(conversation.snapshot.turns) : undefined, [conversation.snapshot]);
 
 	useLayoutEffect(() => navigation.setOptions({ title: title ? `Review · ${title}` : "Reviewer chat" }), [navigation, title]);
 
@@ -73,7 +76,7 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 
 	return <KeyboardAvoidingView style={[styles.screen, { paddingTop: glassInset }, chatKeyboard.rootStyle]} behavior={chatKeyboard.behavior} keyboardVerticalOffset={chatKeyboard.keyboardVerticalOffset}>
 		{conversation.error ? <Text accessibilityRole="alert" style={styles.error}>{conversation.error}</Text> : null}
-		<ChatTimeline snapshot={conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} />
+		<ChatTimeline snapshot={conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} nextTurnId={nextTurnId} />
 		<ReviewerComposer
 			attachmentKey={`reviewer.cloud.${reviewId}`}
 			attachmentsEnabled={false}

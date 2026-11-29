@@ -63,6 +63,7 @@ import { cloudChatStageTitle, cloudLifecycleStage, cloudStartupProblem } from ".
 import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
+import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
@@ -107,6 +108,8 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	const session = conversation.session ?? listed ?? null;
 	const snapshot = conversation.snapshot;
 	const startup = useCloudStartup(session, snapshot);
+	// Which message runs (the only one Stop acts on) and which the worker takes next, from the control plane's record.
+	const turnLifecycle = useMemo(() => session && snapshot ? cloudTurnLifecycle(session, snapshot.turns) : undefined, [session, snapshot]);
 	const [view, setView] = useState<SessionView | null>(null);
 	const [deciding, setDeciding] = useState(false);
 	const [busyAction, setBusyAction] = useState<"restore" | "retry" | null>(null);
@@ -672,6 +675,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 								onJumpHandled={clearJumpToSequence}
 								answeredBelow={answeredBelow}
 								startup={timelineStartup}
+								nextTurnId={turnLifecycle?.nextTurnId}
 								underHeader={headerOverlap}
 								topInset={bannersHeight}
 								bottomInset={composerHeight}
@@ -703,9 +707,10 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 					machine={CLOUD_HOST_ID}
 					config={null}
 					snapshot={snapshot}
-					// The starting session's brief reads as sent in the timeline; told
-					// the same here, the queue beside the composer leaves it out.
-					openingTurnId={startup?.openingTurnId}
+					// The starting session's brief, else the message the worker takes
+					// next, reads as sent in the timeline; told the same here, the queue
+					// beside the composer leaves it out.
+					openingTurnId={startup?.openingTurnId ?? turnLifecycle?.nextTurnId}
 					request={request}
 					requestDismissed={requestDismissed}
 					onRequestDecide={decide}
@@ -728,7 +733,9 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 					onSteer={steer}
 					// Cloud can't steer with or delete a queued message, so the
 					// queue beside the composer offers neither.
-					onInterrupt={() => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error)))}
+					// Only a turn a worker took can be stopped: cancelling a queued one
+					// would withdraw the message, so a waiting message offers no Stop.
+					onInterrupt={turnLifecycle?.runningTurnId ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
 					onSettings={chooseTurnSettings}
 					onConfigOption={chooseOption}
 					restingInset={chatKeyboard.restingInset}
