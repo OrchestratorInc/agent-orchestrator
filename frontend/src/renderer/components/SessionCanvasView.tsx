@@ -16,6 +16,7 @@ import {
 	type SessionCanvas,
 	sessionCanvasQueryKey,
 } from "../hooks/useSessionCanvas";
+import { type CanvasSnapshot, useCanvasSnapshots } from "../hooks/useCanvasSnapshots";
 import { useAddTextToChat } from "../lib/chat-context-bus";
 import { describeElement, formatCanvasComments, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
@@ -48,6 +49,8 @@ const ANIMATE_MS = 240;
 const ANIMATE_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
 /** A press that moves less than this is a click, not a pan. */
 const DRAG_SLOP_PX = 3;
+/** How far past the board's edges, as a share of its size, frames stay loaded once the view stops. */
+const LIVE_MARGIN = 0.5;
 /** How long a frame the agent just rewrote stays outlined. */
 const WRITE_FLASH_MS = 1200;
 
@@ -163,25 +166,80 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	pickingRef.current = picking;
 	// Pages read the app theme before first paint, as renders in the thread do.
 	const themeFragment = useMemo(() => renderThemeFragment(readRenderTheme(), "fullscreen"), []);
+	const snapshots = useCanvasSnapshots(sessionId, frames, themeFragment);
 
+	// Frames near enough to the view to keep their live page loaded; null until the view first settles.
+	const [liveIds, setLiveIds] = useState<ReadonlySet<string> | null>(null);
+	const refreshLive = useCallback(() => {
+		const rect = viewportRef.current?.getBoundingClientRect();
+		if (!rect || rect.width <= 0 || rect.height <= 0) return;
+		const camera = cameraRef.current;
+		const marginX = rect.width * LIVE_MARGIN;
+		const marginY = rect.height * LIVE_MARGIN;
+		const left = (-marginX - camera.x) / camera.zoom;
+		const top = (-marginY - camera.y) / camera.zoom;
+		const right = (rect.width + marginX - camera.x) / camera.zoom;
+		const bottom = (rect.height + marginY - camera.y) / camera.zoom;
+		const ids = framesRef.current
+			.filter((frame) => frame.x < right && frame.x + frame.width > left && frame.y < bottom && frame.y + frame.height > top)
+			.map((frame) => frame.id);
+		setLiveIds((previous) => (previous && previous.size === ids.length && ids.every((id) => previous.has(id)) ? previous : new Set(ids)));
+	}, []);
+
+	// The zoom the screen-size parts (titles, pins, outlines) are drawn for. It
+	// changes only once the view stops: changing it re-lays those parts out, and
+	// doing that on every step of a pinch was what made the board lag.
+	const committedZoom = useRef<number | null>(null);
+	const motion = useRef({ moving: false, zooming: false });
 	const apply = useCallback((next: Camera, animate = false) => {
 		cameraRef.current = next;
 		viewMemory.set(sessionId, { camera: next, follow: followRef.current });
 		const world = worldRef.current;
-		if (!world) return;
+		const board = viewportRef.current;
+		if (!world || !board) return;
 		const glide = animate && !prefersReducedMotion();
-		world.style.transition = glide ? `transform ${ANIMATE_MS}ms ${ANIMATE_EASE}` : "none";
+		// Writes only on change: rewriting a style or the label on every step of a
+		// pinch dirties the page and re-lays it out each frame.
+		const transition = glide ? `transform ${ANIMATE_MS}ms ${ANIMATE_EASE}` : "none";
+		if (world.style.transition !== transition) world.style.transition = transition;
 		world.style.transform = `translate3d(${next.x}px, ${next.y}px, 0) scale(${next.zoom})`;
-		world.style.setProperty("--canvas-zoom", String(next.zoom));
+		if (committedZoom.current === null) {
+			committedZoom.current = next.zoom;
+			world.style.setProperty("--canvas-zoom", String(next.zoom));
+		} else {
+			// While the view moves, frames show their snapshots (styles.css) and,
+			// while it zooms, the screen-size parts hide until it stops.
+			if (!motion.current.moving) {
+				motion.current.moving = true;
+				board.dataset.moving = "";
+			}
+			if (!motion.current.zooming && Math.abs(next.zoom - committedZoom.current) > 1e-6) {
+				motion.current.zooming = true;
+				board.dataset.zooming = "";
+			}
+		}
 		// One layer while moving so a pan stays smooth; dropped once still, so
 		// the frames re-raster sharp at the new zoom instead of staying blurred.
-		world.style.willChange = "transform";
+		if (world.style.willChange !== "transform") world.style.willChange = "transform";
 		clearTimeout(settleTimer.current);
 		settleTimer.current = setTimeout(() => {
-			if (worldRef.current) worldRef.current.style.willChange = "auto";
+			const settledWorld = worldRef.current;
+			const settledBoard = viewportRef.current;
+			if (!settledWorld || !settledBoard) return;
+			settledWorld.style.willChange = "auto";
+			const zoom = cameraRef.current.zoom;
+			if (zoom !== committedZoom.current) {
+				committedZoom.current = zoom;
+				settledWorld.style.setProperty("--canvas-zoom", String(zoom));
+			}
+			const label = `${Math.round(zoom * 100)}%`;
+			if (zoomLabelRef.current && zoomLabelRef.current.textContent !== label) zoomLabelRef.current.textContent = label;
+			motion.current = { moving: false, zooming: false };
+			delete settledBoard.dataset.moving;
+			delete settledBoard.dataset.zooming;
+			refreshLive();
 		}, glide ? ANIMATE_MS + 60 : 180);
-		if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(next.zoom * 100)}%`;
-	}, [sessionId]);
+	}, [refreshLive, sessionId]);
 
 	useEffect(() => () => clearTimeout(settleTimer.current), []);
 
@@ -242,7 +300,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const hadFrames = lastLayoutKey.current !== "";
 		lastLayoutKey.current = layoutKey;
 		if (followRef.current) fitTo(framesRef.current, 1, hadFrames);
-	}, [fitTo, layoutKey]);
+		refreshLive();
+	}, [fitTo, layoutKey, refreshLive]);
 
 	// A frame that is gone cannot stay selected or hold a mark or a draft; a
 	// rewritten one may have moved its elements, so its marks go too.
@@ -691,6 +750,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 						<CanvasFrameView
 							frame={frame}
 							key={frame.id}
+							// A frame far from the view unloads its page once a picture of it can stand in.
+							live={!snapshots.has(frame.id) || liveIds === null || liveIds.has(frame.id)}
+							snapshot={snapshots.get(frame.id)}
 							onComment={commentAtMenuPoint}
 							onKeep={keepAsArtifact}
 							onSelect={setSelectedId}
@@ -851,6 +913,7 @@ function AreaOutline({ frame, rect, faint = false }: { frame: CanvasFrame; rect:
 		<div
 			aria-hidden="true"
 			className="pointer-events-none absolute"
+			data-canvas-overlay=""
 			style={{
 				left: frame.x + rect.x,
 				top: frame.y + rect.y,
@@ -888,6 +951,8 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId,
 	frame,
 	selected,
+	live,
+	snapshot,
 	themeFragment,
 	onSelect,
 	onZoomTo,
@@ -897,6 +962,8 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId: string;
 	frame: CanvasFrame;
 	selected: boolean;
+	live: boolean;
+	snapshot: CanvasSnapshot | undefined;
 	themeFragment: string;
 	onSelect: (id: string) => void;
 	onZoomTo: (id: string) => void;
@@ -924,6 +991,8 @@ const CanvasFrameView = memo(function CanvasFrameView({
 				<div
 					className="group/frame absolute"
 					data-canvas-frame={frame.id}
+					// A picture of this revision can stand in for the page while the board moves (styles.css).
+					data-snapshot={snapshot?.revision === frame.revision ? "" : undefined}
 					style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, "--frame-w": `${frame.width}px` } as CSSProperties}
 				>
 					<div
@@ -931,6 +1000,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 							"absolute bottom-full left-0 origin-bottom-left truncate pb-1 text-caption leading-none transition-colors",
 							highlighted ? "text-(--color-brand-logo-text)" : "text-muted-foreground group-hover/frame:text-(--color-brand-logo-text)",
 						)}
+						data-canvas-overlay=""
 						data-canvas-title=""
 						style={{ ...counterScale, maxWidth: "calc(var(--frame-w) * var(--canvas-zoom))" }}
 					>
@@ -944,7 +1014,16 @@ const CanvasFrameView = memo(function CanvasFrameView({
 								: "[box-shadow:0_0_0_calc(1px/var(--canvas-zoom))_var(--color-border)] group-hover/frame:[box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]",
 						)}
 					>
-						{revisions.map((revision) => (
+						{snapshot ? (
+							<img
+								alt=""
+								aria-hidden="true"
+								className="pointer-events-none absolute inset-0 h-full w-full select-none"
+								draggable={false}
+								src={snapshot.url}
+							/>
+						) : null}
+						{live && revisions.map((revision) => (
 							<iframe
 								className={cn("pointer-events-none absolute inset-0 h-full w-full border-0 bg-transparent", revision !== shownRevision && "opacity-0")}
 								data-shown={revision === shownRevision ? "" : undefined}
@@ -958,7 +1037,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 						))}
 					</div>
 					{selected ? (
-						<div className="pointer-events-none absolute left-1/2 top-full flex justify-center" style={{ transform: "translateX(-50%)" }}>
+						<div className="pointer-events-none absolute left-1/2 top-full flex justify-center" data-canvas-overlay="" style={{ transform: "translateX(-50%)" }}>
 							<div className="mt-1.5 origin-top whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground) tabular-nums" style={counterScale}>
 								{`${frame.width} × ${frame.height}`}
 							</div>
@@ -995,6 +1074,7 @@ function ElementOutline({ frame, mark, selected = false }: { frame: CanvasFrame 
 		<div
 			aria-hidden="true"
 			className="pointer-events-none absolute"
+			data-canvas-overlay=""
 			style={{
 				left: frame.x + left,
 				top: frame.y + top,
@@ -1029,7 +1109,7 @@ function CommentPin({ comment, frame, number, onResolve }: { comment: CanvasComm
 	return (
 		<>
 		{comment.width && comment.height ? <AreaOutline faint frame={frame} rect={{ x: comment.x, y: comment.y, width: comment.width, height: comment.height }} /> : null}
-		<div className="absolute" data-canvas-chrome="" style={pinStyle(frame, pinPoint(comment).x, pinPoint(comment).y)}>
+		<div className="absolute" data-canvas-chrome="" data-canvas-overlay="" style={pinStyle(frame, pinPoint(comment).x, pinPoint(comment).y)}>
 			<div className="absolute bottom-0 left-0 origin-bottom-left" style={counterScale}>
 				<Popover>
 					<PopoverTrigger asChild>
@@ -1107,7 +1187,7 @@ function CommentDraftCard({
 		if (!posted) setPosting(false);
 	};
 	return (
-		<div className="absolute" data-canvas-chrome="" style={pinStyle(frame, pinPoint(draft).x, pinPoint(draft).y)}>
+		<div className="absolute" data-canvas-chrome="" data-canvas-overlay="" style={pinStyle(frame, pinPoint(draft).x, pinPoint(draft).y)}>
 			<div className="absolute bottom-0 left-0 origin-bottom-left" style={counterScale}>
 				<div className={PIN_CLASS}>{number}</div>
 			</div>

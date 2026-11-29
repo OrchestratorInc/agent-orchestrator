@@ -9078,6 +9078,25 @@ html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector
 	color: var(--muted-foreground);
 }
 
+/* The design canvas while its view moves (SessionCanvasView): a frame shows the
+ * picture of its page instead of the live page, and while it zooms, the parts
+ * drawn at screen size (titles, pins, outlines) hide until the zoom they are
+ * drawn for catches up, then fade back. */
+.session-canvas__board[data-moving] [data-canvas-frame][data-snapshot] iframe {
+	visibility: hidden;
+}
+.session-canvas__board[data-zooming] [data-canvas-overlay] {
+	opacity: 0;
+}
+.session-canvas__board:not([data-zooming]) [data-canvas-overlay] {
+	transition: opacity 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+	.session-canvas__board [data-canvas-overlay] {
+		transition: none;
+	}
+}
+
 /* The design canvas fills the rail panel, whose top edge runs just under the
  * tab bar: inside its 1px edge on every side, with corners at the panel's
  * radius less that edge, so the two run parallel and the board clips to it. */

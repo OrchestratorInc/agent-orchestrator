@@ -270,7 +270,7 @@ import {
 	type BrowserRuntimeLinkHandle,
 } from "./main/browser-runtime-link";
 import { resolveBrowserRuntimeToken } from "./main/browser-runtime-token";
-import { checkRender, measureRender } from "./main/render-check";
+import { checkRender, measureRender, snapshotCanvasFrame } from "./main/render-check";
 import {
 	connectBrowserStream,
 	type BrowserStreamControl,
@@ -4289,6 +4289,16 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 	render: artifactSnapshotRenderer.render,
 });
 registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
+// Canvas frame snapshots, one at a time, for the app's own window only: the board shows them
+// while it moves and for frames it has unloaded (render-check.ts snapshotCanvasFrame).
+let canvasSnapshotQueue: Promise<unknown> = Promise.resolve();
+ipcMain.handle("canvasSnapshot:render", (event, args: unknown) => {
+	const shell = getShellWebContents();
+	if (!shell || event.sender !== shell || typeof args !== "object" || args === null) return null;
+	const run = canvasSnapshotQueue.then(() => snapshotCanvasFrame({ BrowserWindow }, args as Record<string, unknown>));
+	canvasSnapshotQueue = run.catch(() => undefined);
+	return run.catch(() => null);
+});
 registerCloudArtifactIpc({
 	ipcMain,
 	openInBrowser: (target) => openFileInDefaultBrowser(target),

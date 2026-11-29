@@ -587,6 +587,12 @@ const api = {
 		/** Renders a missing preview; true once it is cached. */
 		request: (job: unknown) => ipcRenderer.invoke("artifactSnapshot:request", job) as Promise<boolean>,
 	},
+	// Pictures of design canvas frames, drawn in a hidden window (main/render-check.ts).
+	canvasSnapshot: {
+		/** The frame's page as a JPEG at the frame's size (scaled down past 2048 px), or null when it could not be drawn. */
+		render: (args: { url: string; width: number; height: number }) =>
+			ipcRenderer.invoke("canvasSnapshot:render", args) as Promise<{ data: Uint8Array; mimeType: string; width: number; height: number } | null>,
+	},
 	// Session and project share links this device made (main/session-share-urls.ts).
 	sessionShareUrls: {
 		remember: (baseUrl: string, linkId: string, url: string) =>

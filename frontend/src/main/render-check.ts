@@ -408,3 +408,51 @@ export async function measureRender(
 		return { heights };
 	});
 }
+
+// A canvas frame's page on the daemon, at a revision, with the app theme the board passes it.
+const CANVAS_FRAME_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/api\/v1\/sessions\/[^/?#]+\/canvas\/frames\/[a-z0-9][a-z0-9-]{0,63}\?v=\d+(?:#[^\s]{0,16384})?$/;
+/** The longest side a canvas snapshot is drawn at; larger frames are drawn scaled down. */
+export const CANVAS_SNAPSHOT_MAX_EDGE = 2_048;
+const CANVAS_SNAPSHOT_QUALITY = 82;
+
+export type CanvasSnapshotResult = { data: Uint8Array; mimeType: "image/jpeg"; width: number; height: number };
+
+function isFrameSide(value: unknown, max: number): value is number {
+	return typeof value === "number" && Number.isInteger(value) && value >= 32 && value <= max;
+}
+
+/**
+ * A picture of a canvas frame's whole page at the frame's size, for the board
+ * to show while it moves and for frames it has unloaded. The page lays out at
+ * the frame's own width and height; a frame larger than the snapshot's edge
+ * is drawn zoomed out, so the image stays small, as the board shows it scaled anyway.
+ */
+export async function snapshotCanvasFrame(deps: RenderCheckDeps, args: Record<string, unknown>, signal?: AbortSignal): Promise<CanvasSnapshotResult> {
+	const { url, width, height } = args;
+	if (typeof url !== "string" || !CANVAS_FRAME_URL.test(url) || !URL.canParse(url)) {
+		throw renderCheckError("INVALID_ARGUMENT", "a canvas snapshot needs a daemon canvas frame URL");
+	}
+	if (!isFrameSide(width, 4_096) || !isFrameSide(height, 16_384)) {
+		throw renderCheckError("INVALID_ARGUMENT", "a canvas snapshot needs the frame's width (32-4096) and height (32-16384)");
+	}
+	const scale = Math.min(1, CANVAS_SNAPSHOT_MAX_EDGE / Math.max(width, height));
+	const size = { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+	return withRenderWindow(deps, "canvas snapshot", new URL(url), "public", size, signal, async (view) => {
+		view.stage = "sizing the page";
+		// Zoomed out by `scale`, the window's pixels hold the frame's whole CSS size.
+		view.window.webContents.setZoomFactor(scale);
+		const limit = Date.now() + MEASURE_RESIZE_LIMIT_MS;
+		for (;;) {
+			const [viewWidth, viewHeight] = await readPage(view.window, "[innerWidth, innerHeight]");
+			if (Math.abs(Number(viewWidth) - width) <= 1 && Math.abs(Number(viewHeight) - height) <= 1) break;
+			if (Date.now() > limit) throw renderCheckError("BROWSER_COMMAND_FAILED", `canvas snapshot failed: the page did not reach ${width}x${height}`);
+			await sleep(MEASURE_POLL_MS);
+		}
+		view.stage = "capturing the snapshot";
+		const image = await capturePainted(view.window, size.width, size.height);
+		if (image.isEmpty()) throw renderCheckError("BROWSER_COMMAND_FAILED", "canvas snapshot captured an empty image");
+		const shot = image.getSize().width > size.width ? image.resize({ width: size.width, quality: "good" }) : image;
+		const pixels = shot.getSize();
+		return { data: new Uint8Array(shot.toJPEG(CANVAS_SNAPSHOT_QUALITY)), mimeType: "image/jpeg", width: pixels.width, height: pixels.height };
+	});
+}

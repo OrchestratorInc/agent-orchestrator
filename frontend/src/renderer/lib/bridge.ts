@@ -198,6 +198,9 @@ export const aoBridge: AoBridge =
 		artifactSnapshot: {
 			request: async () => false,
 		},
+		canvasSnapshot: {
+			render: async () => null,
+		},
 		daemon: {
 			getStatus: async () => ({
 				state: "stopped",
