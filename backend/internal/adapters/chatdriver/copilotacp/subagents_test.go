@@ -141,3 +141,32 @@ func TestOtherToolsAreNotLaunches(t *testing.T) {
 		t.Fatalf("orphan meta = %v", orphan.ToolCall.Meta)
 	}
 }
+
+func TestEvictedLaunchDropsOnlyASettledChildsState(t *testing.T) {
+	r := &subagentRewriter{
+		byID: map[string]*copilotLaunch{}, byAgent: map[string]*copilotLaunch{}, reads: map[string]string{},
+		saidID: map[string]string{}, said: map[string]string{}, reported: map[string]map[string]bool{},
+	}
+	r.addLaunch("sync", false)
+	r.addLaunch("background", true)
+	for agent, launch := range map[string]string{"agent-s": "sync", "agent-b": "background"} {
+		r.byID[launch].agent = agent
+		r.byAgent[agent] = r.byID[launch]
+		r.saidID[agent], r.said[agent] = "m1", "Working."
+	}
+	// The sync child finished with its launch; the background one still works.
+	r.byID["sync"].done = true
+	r.byID["background"].done = true
+	for i := range maxLaunches {
+		r.addLaunch("later-"+string(rune('a'+i%26))+string(rune('a'+i/26)), false)
+	}
+	if r.byID["sync"] != nil || r.byID["background"] != nil {
+		t.Fatal("the oldest launches must be evicted")
+	}
+	if r.byAgent["agent-s"] != nil || r.said["agent-s"] != "" || r.saidID["agent-s"] != "" {
+		t.Fatal("a settled child's state must go with its launch")
+	}
+	if r.byAgent["agent-b"] == nil || r.said["agent-b"] != "Working." {
+		t.Fatal("a child still working must keep its state")
+	}
+}

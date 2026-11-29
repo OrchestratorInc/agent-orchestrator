@@ -9,6 +9,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -85,5 +86,68 @@ func TestRewriteUpdatesRunsBeforeTheUpdateIsRead(t *testing.T) {
 	}
 	if details[conv.providerItemID("report")]["providerToolName"] != "SubagentHandback" {
 		t.Fatalf("report detail = %v", details[conv.providerItemID("report")])
+	}
+}
+
+func rewriteTestConversation(rewrite UpdateRewriter) *conversation {
+	return &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "s", activeTurn: "turn-1", events: make(chan ports.ChatEvent, 32),
+		messages: map[string]string{}, thoughts: map[string]string{},
+		nestedMessages: map[string]nestedMessageState{}, tools: map[string]*toolState{},
+		rewriteUpdate: rewrite,
+	}
+}
+
+func TestRewrittenUpdatesGiveEachEventItsOwnID(t *testing.T) {
+	conv := rewriteTestConversation(func(update acpsdk.SessionUpdate) []acpsdk.SessionUpdate {
+		report := acpsdk.StartToolCall("report", "SubagentHandback", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))
+		return []acpsdk.SessionUpdate{update, report}
+	})
+	err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
+		SessionId: "s", Meta: map[string]any{persistenthost.ACPEventIDMetaKey: "ev1"},
+		Update: acpsdk.StartToolCall("read", "read_agent", acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for len(conv.events) > 0 {
+		e := <-conv.events
+		if e.ProviderEventID == "" {
+			continue
+		}
+		if seen[e.ProviderEventID] {
+			t.Fatalf("event id %q given twice", e.ProviderEventID)
+		}
+		seen[e.ProviderEventID] = true
+	}
+	if !seen["ev1:0"] || !seen["ev1:1"] {
+		t.Fatalf("event ids = %v; want ev1:0 and ev1:1, one per update", seen)
+	}
+}
+
+func TestChildReasoningFilesUnderItsLaunch(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	thought := func(id, parent string) ports.ChatEvent {
+		t.Helper()
+		update := acpsdk.UpdateAgentThoughtText("Thinking.")
+		update.AgentThoughtChunk.MessageId = &id
+		if parent != "" {
+			update.AgentThoughtChunk.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": parent}}
+		}
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		return <-conv.events
+	}
+	child := thought("t-child", "launch")
+	var detail map[string]any
+	_ = json.Unmarshal(child.Detail, &detail)
+	if child.ActivityKind != domain.ActivityKindReasoning || detail["parentProviderItemId"] != conv.providerItemID("launch") {
+		t.Fatalf("child reasoning = %+v %v; want it under its launch", child, detail)
+	}
+	if parent := thought("t-parent", ""); len(parent.Detail) != 0 {
+		t.Fatalf("parent reasoning detail = %s; want none", parent.Detail)
 	}
 }

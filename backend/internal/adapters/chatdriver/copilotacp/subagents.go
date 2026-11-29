@@ -140,12 +140,32 @@ func (r *subagentRewriter) addLaunch(id string, background bool) {
 		return
 	}
 	if len(r.launches) >= maxLaunches {
-		delete(r.byID, r.launches[0].id)
+		r.forget(r.launches[0])
 		r.launches = r.launches[1:]
 	}
 	launch := &copilotLaunch{id: id, background: background}
 	r.launches = append(r.launches, launch)
 	r.byID[id] = launch
+}
+
+// forget drops an evicted launch, and its child's state once that child has
+// settled: a sync child when its launch completed, a background one once
+// read_agent reported it. A child still working keeps its state, so its frames
+// still file under the launch and its report still comes.
+func (r *subagentRewriter) forget(launch *copilotLaunch) {
+	delete(r.byID, launch.id)
+	agent := launch.agent
+	if agent == "" || r.byAgent[agent] != launch {
+		return
+	}
+	settled := (launch.done && !launch.background) || (launch.background && len(r.reported[agent]) > 0)
+	if !settled {
+		return
+	}
+	delete(r.byAgent, agent)
+	delete(r.saidID, agent)
+	delete(r.said, agent)
+	delete(r.reported, agent)
 }
 
 // tag files a frame of agent's under its launch.
@@ -236,7 +256,7 @@ func agentOf(meta map[string]any) string {
 
 // withClaude merges fields into meta's claudeCode object, the annotations the
 // chat reads for nesting and launches.
-func withClaude(meta map[string]any, fields map[string]any) map[string]any {
+func withClaude(meta, fields map[string]any) map[string]any {
 	out := make(map[string]any, len(meta)+1)
 	for key, value := range meta {
 		out[key] = value
