@@ -278,4 +278,16 @@ describe("refreshRemoteConversation", () => {
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledOnce();
 	});
+
+	it("skips applying a fallback page if the cached branch changed while the read was in flight", async () => {
+		const branchB = page([turn("t9", "completed")], [message("mb", "t9", 1)], { activeBranchId: "b2" });
+		getMock
+			.mockResolvedValueOnce(wire({ afterSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }))
+			.mockImplementationOnce(async () => {
+				client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [branchB], pageParams: [undefined] });
+				return wire({ activeBranchId: "b1", oldestSequence: 1, latestSequence: 6, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] });
+			});
+		await refreshRemoteConversation(client, "s1", "box");
+		expect(client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0].activeBranchId).toBe("b2");
+	});
 });
