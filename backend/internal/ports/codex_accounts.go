@@ -29,6 +29,10 @@ type CodexAccountObservation struct {
 	Authentication domain.AgentAuthenticationState
 	Method         domain.CodexAuthMethod
 	Email          *string
+	// WorkspaceID and WorkspaceName are the selected ChatGPT workspace. One
+	// email can belong to several workspaces, each a separate login.
+	WorkspaceID   string
+	WorkspaceName string
 }
 
 // CodexCapacityObservation is normalized provider data before cache freshness
