@@ -164,7 +164,6 @@ it("maps remote artifact raw reads through the host proxy", async () => {
 	}));
 	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
 	await waitFor(() => expect(result.current.data[0]?.sessions[0]?.artifactFiles?.[0]?.rawUrl).toBe(mapped));
-	// One call for every artifact of the list, not one per artifact.
 	expect(remotePreviewUrls).toHaveBeenCalledTimes(1);
 	expect(remotePreviewUrls).toHaveBeenCalledWith("box-a", [{ sessionId: "session-1", sourceUrl: rawUrl }]);
 });

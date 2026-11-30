@@ -417,8 +417,7 @@ export function registerRemotesIpc(
 		return registry.agentBrowserUrl(hostId, sessionId);
 	});
 	// Every artifact a remote session list names, in one call with one account
-	// check. The list made one call (two account reads and an identity read)
-	// per artifact on every poll, which stalled a busy main process.
+	// check: a call per artifact on every poll stalls a busy main process.
 	ipcMain.handle("remotes:previewUrls", async (_event, hostId: string, requests: unknown) => {
 		if (!Array.isArray(requests)) throw new ExpectedIpcError("preview addresses must be a list");
 		const account = await accountID();

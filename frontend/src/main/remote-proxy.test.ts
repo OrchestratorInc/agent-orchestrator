@@ -110,12 +110,9 @@ describe("startRemoteProxy", () => {
 		expect(response.headers.get("access-control-allow-origin")).toBe("app://renderer");
 	});
 
-	// The host's session list carries an ETag and answers 304 when nothing changed.
-	// The renderer's HTTP cache revalidates through this proxy, so If-None-Match
-	// must reach the host and the 304 with its ETag must come back unchanged.
+	// The renderer's HTTP cache revalidates the session list through this proxy.
 	it("passes If-None-Match to the host and its 304 with the ETag back unchanged", async () => {
 		const tag = '"list-1"';
-		// The daemon sends these on the 200 and the 304 alike.
 		const headers: Record<string, string> = { etag: tag, "cache-control": "private, no-cache", "access-control-expose-headers": "ETag" };
 		const { port } = await startUpstream((req) => req.headers["if-none-match"] === tag
 			? { status: 304, body: "", headers }

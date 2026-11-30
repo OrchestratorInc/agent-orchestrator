@@ -347,8 +347,7 @@ describe("registerRemotesIpc", () => {
 		expect(requireAccount).toHaveBeenCalledTimes(5);
 	});
 
-	// A remote session list names every artifact of every session. It used to
-	// ask for each address separately, with two account reads each.
+	// A remote session list used to ask for each artifact's address separately.
 	it("maps a list of preview addresses in one call with one account check, in order", async () => {
 		const file = await tempFile();
 		const registry = new RemoteRegistry(async () => { throw new Error("unused"); });

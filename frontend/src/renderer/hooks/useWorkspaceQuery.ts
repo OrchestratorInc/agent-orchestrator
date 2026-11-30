@@ -389,8 +389,6 @@ async function fetchRemoteSessions(hostId: string) {
 		throw error;
 	}
 	const listed = data?.sessions ?? [];
-	// Every artifact's address through the host proxy in one call, with one
-	// account check, not one call (and two account reads) per artifact.
 	const raw = listed.flatMap((session) =>
 		(session.artifactFiles ?? []).flatMap((artifact) => (artifact.rawUrl ? [{ sessionId: session.id, sourceUrl: artifact.rawUrl }] : [])),
 	);

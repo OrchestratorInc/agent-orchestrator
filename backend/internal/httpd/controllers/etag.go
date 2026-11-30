@@ -11,12 +11,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
-// writeJSONWithETag writes v as JSON with status 200, tagged with a strong
-// ETag of the encoded body, and answers 304 with no body when the request's
-// If-None-Match already names that tag. A client polling a read that has not
-// changed then downloads nothing, though the daemon still builds the body to
-// hash it. The remote listener's compression turns the tag weak (W/"..."), so
-// the match ignores that prefix, as If-None-Match's weak comparison does.
+// writeJSONWithETag writes v as JSON with a strong ETag of the encoded body, or
+// answers 304 with no body when If-None-Match already names that tag.
 func writeJSONWithETag(w http.ResponseWriter, r *http.Request, v any) {
 	var body bytes.Buffer
 	if err := json.NewEncoder(&body).Encode(v); err != nil {
@@ -40,11 +36,11 @@ func writeJSONWithETag(w http.ResponseWriter, r *http.Request, v any) {
 	_, _ = w.Write(body.Bytes())
 }
 
-// etagMatches reports whether the If-None-Match field values name etag,
-// compared weakly (a W/ prefix on either side is ignored), or are "*". A
-// request may send the field on several lines, and an entity-tag may contain
-// commas, so every line is parsed in full and split only between quoted tags.
-// A malformed line matches nothing: a needless 200 is safe, a wrong 304 is not.
+// etagMatches reports whether the If-None-Match field values name etag or are
+// "*". It ignores W/ prefixes because the remote listener's compression turns
+// the tag weak. Every line is parsed in full, since an entity-tag may contain
+// commas. A malformed line matches nothing: a needless 200 is safe, a wrong 304
+// is not.
 func etagMatches(values []string, etag string) bool {
 	etag = strings.TrimPrefix(etag, "W/")
 	matched := false

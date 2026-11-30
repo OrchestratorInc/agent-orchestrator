@@ -29,8 +29,6 @@ func getSessionList(t *testing.T, srv *httptest.Server, ifNoneMatch string) (*ht
 	return resp, string(body)
 }
 
-// Every client polls the session list every 15 s, and most polls find it
-// unchanged. Those are answered 304 with no body.
 func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
@@ -70,7 +68,7 @@ func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 		`"x,y", ` + etag:         http.StatusNotModified,
 		`W/"a,b" , W/` + etag:    http.StatusNotModified,
 		`"unterminated`:          http.StatusOK,
-		// Only a well-formed list can match: a needless 200 is safe, a wrong 304 is not.
+		// Malformed lists match nothing.
 		`"other"*`:          http.StatusOK,
 		etag + `garbage`:    http.StatusOK,
 		`"a", *`:            http.StatusOK,
@@ -80,7 +78,6 @@ func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 			t.Fatalf("If-None-Match %s = %d, want %d", sent, resp.StatusCode, want)
 		}
 	}
-	// The field may arrive on several lines; every line counts.
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -116,8 +113,7 @@ func TestSessionsListSendsTheNewListWhenItChanged(t *testing.T) {
 	}
 }
 
-// The desktop renderer reads the daemon cross-origin: it must be allowed to
-// send If-None-Match and to read the ETag, on the 304 as on the 200.
+// CORS must let the renderer send If-None-Match and read the ETag on a 304 too.
 func TestSessionsListETagWorksFromTheRendererOrigin(t *testing.T) {
 	srv := newSessionTestServer(t, newFakeSessionService())
 	preflight, err := http.NewRequest(http.MethodOptions, srv.URL+"/api/v1/sessions", nil)
