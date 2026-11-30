@@ -210,6 +210,28 @@ func TestValidateRejectsBadRegistries(t *testing.T) {
 	}
 }
 
+// Cause constants and tables exist only in Go output: a TypeScript codebase
+// may use their names for places, a Go codebase may not.
+func TestCauseNamesAreReservedOnlyInGo(t *testing.T) {
+	desktop := strings.Replace(fixture,
+		`{ "number": 7, "name": "SignIn", "file": "cloud-auth.ts", "meaning": "Signing in to AO Cloud failed", "status": "active" }`,
+		`{ "number": 7, "name": "SignIn", "file": "cloud-auth.ts", "meaning": "Signing in to AO Cloud failed", "status": "active" },
+            { "number": 8, "name": "SignInCauses", "file": "cloud-auth.ts", "meaning": "x", "status": "active" }`, 1)
+	if err := mustLoad(t, desktop).validate(); err != nil {
+		t.Fatalf("TypeScript place named like a Go table: %v", err)
+	}
+	goClash := strings.Replace(fixture, `"places": [
+`, `"places": [
+            { "number": 3, "name": "WorktreeCreateCauses", "file": "a.go", "meaning": "x", "status": "active" },
+`, 1)
+	if desktop == fixture || goClash == fixture {
+		t.Fatal("a fixture replacement did not apply")
+	}
+	if err := mustLoad(t, goClash).validate(); err == nil || !strings.Contains(err.Error(), "WorkspaceGitworktreeWorktreeCreateCauses") {
+		t.Fatalf("Go place named like a Go table: err = %v, want a collision", err)
+	}
+}
+
 func TestLoadRejectsUnknownFields(t *testing.T) {
 	_, err := loadRegistry(writeRegistry(t, strings.Replace(fixture, `"version": 1`, `"version": 1, "extra": true`, 1)))
 	if err == nil || !strings.Contains(err.Error(), "extra") {

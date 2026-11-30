@@ -156,8 +156,13 @@ func (cb codebase) validateAreas(p *problems, cbWhere string, shared map[int]sha
 	numbers := map[int]bool{}
 	names := map[string]bool{}
 	constants := map[string]string{}
-	for _, sc := range shared {
-		constants["Cause"+sc.Name] = "shared cause " + sc.Name
+	// The cause constants and tables exist only in Go output, so only a
+	// codebase with one reserves their names.
+	goOutput := hasGoOutput(cb.Digit)
+	if goOutput {
+		for _, sc := range shared {
+			constants["Cause"+sc.Name] = "shared cause " + sc.Name
+		}
 	}
 	claim := func(where, name string) {
 		if other, dup := constants[name]; dup {
@@ -194,6 +199,9 @@ func (cb codebase) validateAreas(p *problems, cbWhere string, shared map[int]sha
 		for _, e := range entriesOf(cb.Digit, a, shared) {
 			claim(where, e.Name)
 		}
+		if !goOutput {
+			continue
+		}
 		for _, c := range areaCauses(a) {
 			claim(where, a.Name+"Cause"+c.Name)
 		}
@@ -203,6 +211,16 @@ func (cb codebase) validateAreas(p *problems, cbWhere string, shared map[int]sha
 			}
 		}
 	}
+}
+
+// hasGoOutput reports whether the codebase with this digit is written to Go.
+func hasGoOutput(digit int) bool {
+	for _, out := range outputs {
+		if out.digit == digit && !out.ts {
+			return true
+		}
+	}
+	return false
 }
 
 // validateAreaCauses keeps an area's own causes the same at every place: a
