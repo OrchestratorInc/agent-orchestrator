@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
@@ -1299,7 +1299,7 @@ export const Sidebar = memo(function Sidebar({
 											<ProjectItem
 												key={workspace.id}
 												workspace={workspace}
-												avatarUrl={projectAvatars.get(workspace.id)}
+												avatarUrl={projectAvatars.get(projectAvatarKey(workspace))}
 												expanded={expandedIds.has(workspace.id) || (initialActiveSessionProjectId === workspace.id && !dismissedInitialActiveProjectIds.has(workspace.id))}
 												selection={selection}
 												isDragged={draggingProjectId === workspace.id}
@@ -3589,7 +3589,16 @@ function accountName(user: { displayName?: string; email?: string } | undefined)
 	return user?.email ?? "Orchestrator Cloud";
 }
 
-/** The profile picture from the sign-in provider, or the person's initials. */
+// Every account avatar shows the same picture, so one that loads tells the
+// others to retry a load that failed: the footer's avatar lives as long as the
+// window, and opening the account menu draws the picture again.
+const accountAvatarLoads = new EventTarget();
+
+/**
+ * The profile picture from the sign-in provider, over the person's initials,
+ * which stay while the picture loads and when it cannot. A failed load is
+ * retried when the network comes back or another copy of the picture loads.
+ */
 function AccountAvatar({
 	size = "md",
 	user,
@@ -3597,20 +3606,54 @@ function AccountAvatar({
 	size?: "md" | "sm" | "lg";
 	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
 }) {
-	const [broken, setBroken] = useState(false);
+	const url = user?.avatarUrl;
+	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const [failedUrl, setFailedUrl] = useState<string>();
+	useEffect(() => {
+		if (!failedUrl) return;
+		const retry = () => setFailedUrl(undefined);
+		window.addEventListener("online", retry);
+		accountAvatarLoads.addEventListener(failedUrl, retry);
+		return () => {
+			window.removeEventListener("online", retry);
+			accountAvatarLoads.removeEventListener(failedUrl, retry);
+		};
+	}, [failedUrl]);
 	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-md";
-	if (user?.avatarUrl && !broken) {
-		return (
-			<img
-				src={user.avatarUrl}
-				alt=""
-				aria-hidden="true"
-				referrerPolicy="no-referrer"
-				className={cn(sizeClass, "shrink-0 rounded-full object-cover")}
-				onError={() => setBroken(true)}
-			/>
-		);
-	}
+	const showImage = Boolean(url) && failedUrl !== url;
+	const loaded = showImage && loadedUrl === url;
+	const markLoaded = (loadedSrc: string) => {
+		setLoadedUrl(loadedSrc);
+		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
+	};
+	const image = showImage && url ? (
+		<img
+			key={url}
+			src={url}
+			alt=""
+			aria-hidden="true"
+			referrerPolicy="no-referrer"
+			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
+			onLoad={() => markLoaded(url)}
+			onError={() => {
+				setLoadedUrl(undefined);
+				setFailedUrl(url);
+			}}
+			// A cached picture can finish before React attaches onLoad.
+			ref={(node) => {
+				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
+			}}
+		/>
+	) : null;
+	return (
+		<span className="relative inline-grid shrink-0 place-items-center">
+			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
+			{image}
+		</span>
+	);
+}
+
+function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
 	const source = accountName(user);
 	const initials = source.includes("@")
 		? source.charAt(0).toUpperCase()

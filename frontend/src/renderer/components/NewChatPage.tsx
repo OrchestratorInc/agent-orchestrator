@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
@@ -18,7 +19,7 @@ import { labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
-import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
@@ -37,6 +38,8 @@ import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
+import { CloudMark } from "./CloudMark";
+import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
 import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
@@ -777,6 +780,11 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			: projects.find((project) => project.id === projectId)?.name ?? t("newTask.selectProject");
 	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
+	const projectAvatars = useProjectAvatars(projects);
+	const projectIcon = (id: string, className?: string) => {
+		const project = projects.find((candidate) => candidate.id === id);
+		return <NewChatProjectIcon project={project} projectId={id} avatarUrl={project ? projectAvatars.get(projectAvatarKey(project)) : undefined} className={className} />;
+	};
 	return (
 		<SettingsOptionMenu
 			aria-label={`${t("newTask.project")}: ${selectedProjectName}`}
@@ -799,24 +807,34 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			}}
 			renderTrigger={() => (
 				<span className="inline-flex min-w-0 items-center gap-1.5">
-					<ProjectIcon projectId={projectId} cloud={cloudProjectIds.has(projectId)} className="size-3.5 text-muted-foreground" />
+					{projectIcon(projectId, "text-muted-foreground")}
 					<span className="min-w-0 truncate">{selectedProjectName}</span>
+					{cloudProjectIds.has(projectId) && projectId !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark /> : null}
 					{hostLabel ? <span className="shrink-0 text-muted-foreground">· {hostLabel}</span> : null}
 				</span>
 			)}
 			renderMenuItem={(option) => (
 				<>
-					<ProjectIcon projectId={option.value} cloud={cloudProjectIds.has(option.value)} className="size-icon-sm" />
+					{projectIcon(option.value)}
 					<span className="min-w-0 truncate">{option.label}</span>
+					{cloudProjectIds.has(option.value) && option.value !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark className="ml-auto" /> : null}
 				</>
 			)}
 		/>
 	);
 }
 
-function ProjectIcon({ projectId, cloud, className }: { projectId: string; cloud?: boolean; className: string }) {
-	const Icon = projectId === STANDALONE_WORKSPACE_ID ? StickyNote : cloud ? Cloud : Folder;
-	return <Icon aria-hidden="true" className={cn("shrink-0", className)} />;
+// A project draws the sidebar's icon (its repository owner's avatar, or the
+// letter tile or folder); the scratchpads keep their own glyphs.
+function NewChatProjectIcon({ project, projectId, avatarUrl, className }: { project?: WorkspaceSummary; projectId: string; avatarUrl?: string; className?: string }) {
+	if (projectId === STANDALONE_WORKSPACE_ID) return <StickyNote aria-hidden="true" className={cn("size-icon-md shrink-0", className)} />;
+	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return <Cloud aria-hidden="true" className={cn("size-icon-md shrink-0", className)} />;
+	if (!project) return <Folder aria-hidden="true" className={cn("size-icon-md shrink-0", className)} />;
+	return (
+		<span aria-hidden="true" className={cn("inline-flex size-icon-md shrink-0 [&>svg]:size-full", className)}>
+			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={project.name} seed={project.path || project.id} />
+		</span>
+	);
 }
 
 /** Shown while a paired phone has the app open, so a task started here can be followed there. */
