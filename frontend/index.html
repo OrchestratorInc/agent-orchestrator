@@ -8,11 +8,11 @@
 		<style>
 			:root {
 				color-scheme: dark;
-				background: oklch(0.210 0.002 250);
+				background: var(--background, oklch(0.210 0.002 250));
 			}
 			:root[data-theme="light"] {
 				color-scheme: light;
-				background: oklch(0.985 0 0);
+				background: var(--background, oklch(0.985 0 0));
 			}
 			:root[data-window-translucent="true"],
 			:root[data-native-browser-composition="true"] {
