@@ -1548,7 +1548,6 @@ WHERE is_applied = 1
 		return err
 	}
 	if modelUsageTable != 0 {
-		// Main's 0052 has run, so 0052-0065 here are main's migrations.
 		return tx.Commit()
 	}
 

@@ -6,12 +6,8 @@ import (
 	"testing"
 )
 
-// Goose commits each migration on its own, so quitting during an upgrade can
-// leave a database anywhere inside the Chat migrations 0066-0079, beside main's
-// own 0052-0065. The Chat renumber repair must not read that as a branch
-// database from before the renumber and record the rest of 0066-0079 unapplied:
-// a database stopped at 0067 then never got 0068's conversations.model, and a
-// later migration failed on it.
+// Read as a pre-renumber branch database, an upgrade stopped at 0067 never got
+// 0068's conversations.model, and a later migration failed on it.
 func TestChatRenumberRepairLeavesAnInterruptedUpgradeAlone(t *testing.T) {
 	for version := int64(66); version < 79; version++ {
 		db := openMigratedDatabaseCopy(t, version)
