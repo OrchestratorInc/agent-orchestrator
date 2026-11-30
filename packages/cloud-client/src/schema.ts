@@ -4805,6 +4805,12 @@ export interface components {
             accountListed?: boolean;
             /** @description On a session's list, true when its worker marks the models it added for the session (sessionOnly). A Claude Code list without it does not become the user's catalog. */
             sessionOnlyMarked?: boolean;
+            /** @description On a session's list, the model its worker reports the session's agent is set to. */
+            model?: string;
+            /** @description On a session's list, the reasoning effort its worker reports the session's agent is set to. */
+            reasoningEffort?: string;
+            /** @description On a session's list, the execution modes the session's agent offers (for example default and plan), as its worker reports them. */
+            modes?: string[];
         };
         SendMessageInput: {
             text: string;

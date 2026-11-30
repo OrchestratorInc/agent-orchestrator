@@ -9262,6 +9262,19 @@ components:
             added for the session (sessionOnly). A Claude Code list without it
             does not become the user's catalog.
           type: boolean
+        model:
+          description: On a session's list, the model its worker reports the session's agent is set to.
+          type: string
+        reasoningEffort:
+          description: On a session's list, the reasoning effort its worker reports the session's agent is set to.
+          type: string
+        modes:
+          description: >-
+            On a session's list, the execution modes the session's agent
+            offers (for example default and plan), as its worker reports them.
+          type: array
+          items:
+            type: string
     SendMessageInput:
       type: object
       additionalProperties: false
