@@ -4745,8 +4745,6 @@ func TestNestedTurnCompletionDoesNotDrainQueueWhilePrimaryTurnRuns(t *testing.T)
 		ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted,
 	})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		// The drain marks the turn running before it reaches the provider, so wait
-		// for the send as well as the state.
 		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning &&
 			len(h.conv.sentTexts()) >= 2
 	})
@@ -5947,8 +5945,7 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	})
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		// The drain marks the turn running before it reaches the provider, so wait
-		// for the send as well as the state.
+		// The drain marks the turn running before it sends it to the provider.
 		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning &&
 			len(h.conv.sentTexts()) >= 2
 	})
