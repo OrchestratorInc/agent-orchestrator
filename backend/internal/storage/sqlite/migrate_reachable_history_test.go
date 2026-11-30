@@ -29,18 +29,15 @@ import (
 //     nor names anything the migrations it skipped create;
 //   - optionally a version id a never-merged branch recorded in a gap.
 //
-// Fixed here: 2aa92b9955 (#3092, out-of-order history refused at startup) and
-// the interrupted Chat upgrade (1..67). The same class: 1e936e9596,
-// 5c94d6af57, 3d782c2bdb, cc9ba9bebb and the repairRenumbered* functions.
+// Guards 2aa92b9955 (#3092) and the interrupted Chat upgrade, and the class of
+// 1e936e9596, 5c94d6af57, 3d782c2bdb, cc9ba9bebb and repairRenumbered*.
 //
 // Inputs name versions, not positions, so a seed keeps its meaning as
-// migrations are added. Plain go test replays recent histories;
-// AO_MIGRATION_HISTORY_SWEEP=n adds the old regression histories and n random
-// ones.
+// migrations are added. AO_MIGRATION_HISTORY_SWEEP=n adds the old regression
+// histories and n random ones.
 func FuzzMigrateFromAnyReachableHistory(f *testing.F) {
-	// Plain go test replays recent histories: each runs only the migrations
-	// after its prefix, which keeps the package's -race job fast. The known
-	// break stays visible as a skipped input.
+	// Plain go test replays recent histories only: each runs just the migrations
+	// after its prefix, which keeps the package's -race job fast.
 	f.Add(int64(115), uint8(5), false, uint16(0)) // known break: 1..115, then 0121 early
 	r := rand.New(rand.NewSource(97))
 	versions := shippedMigrationVersions(f)
@@ -134,8 +131,8 @@ func FuzzMigrateFromAnyReachableHistory(f *testing.F) {
 	})
 }
 
-// migrationHistoryWindow bounds how far ahead of the main it forked from a
-// branch build's migration can be.
+// migrationHistoryWindow is how many migrations past its fork point a branch
+// build can apply early.
 const migrationHistoryWindow = 6
 
 // knownHistoryBreaks are reachable histories main does not migrate yet, keyed
