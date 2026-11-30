@@ -1237,6 +1237,10 @@ describe("Sidebar", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Archived sessions" }));
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
+		// The archive button doesn't toggle the section; its wrapper's padding does.
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(archiveAction as HTMLElement);
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {

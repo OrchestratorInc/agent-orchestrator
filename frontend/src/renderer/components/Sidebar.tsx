@@ -3790,10 +3790,11 @@ function SectionDisclosure({
 					"gap-0 rounded-lg pl-0 pr-1",
 					className,
 				)}
-				// The right padding past the trailing control is the row itself; a
-				// pointer click there toggles too. Keyboard users have the button.
+				// Pointer clicks on row area that isn't a control (the right padding,
+				// trailing wrappers' padding) toggle too; the toggle and trailing
+				// buttons handle their own clicks. Keyboard users have the button.
 				onClick={(event) => {
-					if (event.target === event.currentTarget) onToggle?.();
+					if (!(event.target as Element).closest("button, a, input, [role='button']")) onToggle?.();
 				}}
 			>
 				<NavRowHighlight />
