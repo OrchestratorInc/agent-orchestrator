@@ -5944,7 +5944,10 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	})
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning
+		// The drain marks the turn running before it reaches the provider, so wait
+		// for the send as well as the state.
+		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	states := turnStateByText(t, snapshot)
 	if states["before stop"] != domain.TurnStateInterrupted {
