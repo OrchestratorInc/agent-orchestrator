@@ -248,6 +248,24 @@ func TestCreatePlacesAttachTheirErrorID(t *testing.T) {
 	})
 }
 
+// DEFAULT_BRANCH_UNRESOLVED is reworded here, which drops gitdefault's chain;
+// the ID of the gitdefault place that failed must survive it.
+func TestUnresolvedDefaultKeepsTheGitdefaultID(t *testing.T) {
+	f := newErrorIDFixture(t)
+	runGit(t, f.git, f.repo, "remote", "set-head", "origin", "-d")
+	origin := filepath.Join(filepath.Dir(f.repo), "origin.git")
+	if err := os.Rename(origin, origin+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := f.worker("s1", "ao/x")
+	cfg.FreshBranch, cfg.BaseBranch = true, ""
+	_, err := f.ws.Create(context.Background(), cfg)
+	if !errors.Is(err, ErrDefaultBranchUnresolved) {
+		t.Fatalf("err = %v, want ErrDefaultBranchUnresolved", err)
+	}
+	requireID(t, "remote gone", err, errid.GitdefaultLiveDefaultResolveRemoteNotFound)
+}
+
 // Cancellation and timeouts come first, whatever git printed.
 func TestGitCauseOrder(t *testing.T) {
 	for name, tc := range map[string]struct {

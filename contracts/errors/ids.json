@@ -2255,8 +2255,493 @@
           "paths": [
             "backend/internal/gitdefault"
           ],
-          "converted": false,
-          "places": []
+          "converted": true,
+          "places": [
+            {
+              "number": 1,
+              "name": "InitialBranchRead",
+              "file": "resolver.go",
+              "meaning": "Reading the branch a new repository starts on failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 28,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "InitialBranchRecord",
+              "file": "resolver.go",
+              "meaning": "Recording a new repository's default branch in its git config failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 28,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "RemoteSelect",
+              "file": "resolver.go",
+              "meaning": "Choosing the repository's primary remote failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "NoPrimaryRemote",
+                  "meaning": "The repository has several remotes and none is set as the primary one",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "DefaultRemoteMissing",
+                  "meaning": "checkout.defaultRemote names a remote the repository does not have",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "CachedDefaultResolve",
+              "file": "resolver.go",
+              "meaning": "Reading the default branch from local repository data found none",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 22,
+                  "name": "NoCachedHead",
+                  "meaning": "The primary remote has no cached HEAD to read the default branch from",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "RequestedBranchValidate",
+              "file": "resolver.go",
+              "meaning": "Checking the requested branch name before looking it up on the remote failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 25,
+                  "name": "InvalidBranch",
+                  "meaning": "The default branch name is not a valid git branch name",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "LiveDefaultResolve",
+              "file": "resolver.go",
+              "meaning": "Asking the remote for its default branch failed and no cached default was left",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 14,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 23,
+                  "name": "NoRemoteHead",
+                  "meaning": "The remote did not say which branch is its default",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "InvalidBranch",
+                  "meaning": "The default branch name is not a valid git branch name",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "RemoteNotFound",
+                  "meaning": "The remote repository does not exist or cannot be read",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "CachedHeadRecord",
+              "file": "resolver.go",
+              "meaning": "Saving the remote's default branch as its cached HEAD failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 28,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "RecordedDefaultResolve",
+              "file": "resolver.go",
+              "meaning": "Using the default branch AO recorded for a repository with no remote failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 24,
+                  "name": "NoRecordedDefault",
+                  "meaning": "A repository with no remote has no default branch recorded by AO",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "InvalidBranch",
+                  "meaning": "The default branch name is not a valid git branch name",
+                  "status": "active"
+                },
+                {
+                  "number": 26,
+                  "name": "RefMissing",
+                  "meaning": "The recorded default branch does not exist in the repository",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "RecordedDefaultBackfill",
+              "file": "resolver.go",
+              "meaning": "Recording the default branch of a repository AO created earlier failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 28,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "RefreshHeadLookup",
+              "file": "resolver.go",
+              "meaning": "Asking the remote for its default branch in a background refresh failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 14,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 23,
+                  "name": "NoRemoteHead",
+                  "meaning": "The remote did not say which branch is its default",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "RemoteNotFound",
+                  "meaning": "The remote repository does not exist or cannot be read",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 11,
+              "name": "RefreshBranchValidate",
+              "file": "resolver.go",
+              "meaning": "The default branch a remote named in a background refresh is not a valid branch name",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 25,
+                  "name": "InvalidBranch",
+                  "meaning": "The default branch name is not a valid git branch name",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 12,
+              "name": "RefreshFetch",
+              "file": "resolver.go",
+              "meaning": "Fetching the remote's new default branch in a background refresh failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 14,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "RemoteNotFound",
+                  "meaning": "The remote repository does not exist or cannot be read",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 423,

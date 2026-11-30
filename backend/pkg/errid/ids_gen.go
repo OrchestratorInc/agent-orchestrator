@@ -339,6 +339,196 @@ const (
 	WorkspaceGitworktreeRemoteBranchCheckUnsafeRepo ID = "1418001822"
 	// Looking up the session branch on origin before adding the worktree failed. The repository's objects, refs or index are corrupt.
 	WorkspaceGitworktreeRemoteBranchCheckRepoCorrupt ID = "1418001823"
+	// Reading the branch a new repository starts on failed. Cause unknown.
+	GitdefaultInitialBranchRead ID = "1422000100"
+	// Reading the branch a new repository starts on failed. The operation did not finish in the time allowed.
+	GitdefaultInitialBranchReadTimeout ID = "1422000101"
+	// Reading the branch a new repository starts on failed. The operation was stopped on purpose before it finished.
+	GitdefaultInitialBranchReadCancelled ID = "1422000102"
+	// Reading the branch a new repository starts on failed. A program AO needs to run is not installed or not on the PATH.
+	GitdefaultInitialBranchReadBinaryMissing ID = "1422000111"
+	// Reading the branch a new repository starts on failed. A child process was ended by a signal.
+	GitdefaultInitialBranchReadKilled ID = "1422000112"
+	// Reading the branch a new repository starts on failed. A child process exited with a failure status.
+	GitdefaultInitialBranchReadExitedNonZero ID = "1422000113"
+	// Reading the branch a new repository starts on failed. The project folder is not a git repository.
+	GitdefaultInitialBranchReadNotARepo ID = "1422000128"
+	// Recording a new repository's default branch in its git config failed. Cause unknown.
+	GitdefaultInitialBranchRecord ID = "1422000200"
+	// Recording a new repository's default branch in its git config failed. The operation did not finish in the time allowed.
+	GitdefaultInitialBranchRecordTimeout ID = "1422000201"
+	// Recording a new repository's default branch in its git config failed. The operation was stopped on purpose before it finished.
+	GitdefaultInitialBranchRecordCancelled ID = "1422000202"
+	// Recording a new repository's default branch in its git config failed. The OS refused access to a file, folder or action.
+	GitdefaultInitialBranchRecordPermissionDenied ID = "1422000203"
+	// Recording a new repository's default branch in its git config failed. The file or disk can be read but not written.
+	GitdefaultInitialBranchRecordReadOnly ID = "1422000204"
+	// Recording a new repository's default branch in its git config failed. There is no free space or quota left on the disk.
+	GitdefaultInitialBranchRecordDiskFull ID = "1422000205"
+	// Recording a new repository's default branch in its git config failed. A lock is held by another process or a stale lock file remains.
+	GitdefaultInitialBranchRecordLocked ID = "1422000210"
+	// Recording a new repository's default branch in its git config failed. A program AO needs to run is not installed or not on the PATH.
+	GitdefaultInitialBranchRecordBinaryMissing ID = "1422000211"
+	// Recording a new repository's default branch in its git config failed. A child process was ended by a signal.
+	GitdefaultInitialBranchRecordKilled ID = "1422000212"
+	// Recording a new repository's default branch in its git config failed. A child process exited with a failure status.
+	GitdefaultInitialBranchRecordExitedNonZero ID = "1422000213"
+	// Recording a new repository's default branch in its git config failed. The project folder is not a git repository.
+	GitdefaultInitialBranchRecordNotARepo ID = "1422000228"
+	// Choosing the repository's primary remote failed. Cause unknown.
+	GitdefaultRemoteSelect ID = "1422000300"
+	// Choosing the repository's primary remote failed. The operation did not finish in the time allowed.
+	GitdefaultRemoteSelectTimeout ID = "1422000301"
+	// Choosing the repository's primary remote failed. The operation was stopped on purpose before it finished.
+	GitdefaultRemoteSelectCancelled ID = "1422000302"
+	// Choosing the repository's primary remote failed. A program AO needs to run is not installed or not on the PATH.
+	GitdefaultRemoteSelectBinaryMissing ID = "1422000311"
+	// Choosing the repository's primary remote failed. A child process was ended by a signal.
+	GitdefaultRemoteSelectKilled ID = "1422000312"
+	// Choosing the repository's primary remote failed. A child process exited with a failure status.
+	GitdefaultRemoteSelectExitedNonZero ID = "1422000313"
+	// Choosing the repository's primary remote failed. The repository has several remotes and none is set as the primary one.
+	GitdefaultRemoteSelectNoPrimaryRemote ID = "1422000320"
+	// Choosing the repository's primary remote failed. checkout.defaultRemote names a remote the repository does not have.
+	GitdefaultRemoteSelectDefaultRemoteMissing ID = "1422000321"
+	// Choosing the repository's primary remote failed. The project folder is not a git repository.
+	GitdefaultRemoteSelectNotARepo ID = "1422000328"
+	// Reading the default branch from local repository data found none. Cause unknown.
+	GitdefaultCachedDefaultResolve ID = "1422000400"
+	// Reading the default branch from local repository data found none. The primary remote has no cached HEAD to read the default branch from.
+	GitdefaultCachedDefaultResolveNoCachedHead ID = "1422000422"
+	// Checking the requested branch name before looking it up on the remote failed. Cause unknown.
+	GitdefaultRequestedBranchValidate ID = "1422000500"
+	// Checking the requested branch name before looking it up on the remote failed. The default branch name is not a valid git branch name.
+	GitdefaultRequestedBranchValidateInvalidBranch ID = "1422000525"
+	// Asking the remote for its default branch failed and no cached default was left. Cause unknown.
+	GitdefaultLiveDefaultResolve ID = "1422000600"
+	// Asking the remote for its default branch failed and no cached default was left. The operation did not finish in the time allowed.
+	GitdefaultLiveDefaultResolveTimeout ID = "1422000601"
+	// Asking the remote for its default branch failed and no cached default was left. The operation was stopped on purpose before it finished.
+	GitdefaultLiveDefaultResolveCancelled ID = "1422000602"
+	// Asking the remote for its default branch failed and no cached default was left. A program AO needs to run is not installed or not on the PATH.
+	GitdefaultLiveDefaultResolveBinaryMissing ID = "1422000611"
+	// Asking the remote for its default branch failed and no cached default was left. A child process was ended by a signal.
+	GitdefaultLiveDefaultResolveKilled ID = "1422000612"
+	// Asking the remote for its default branch failed and no cached default was left. A child process exited with a failure status.
+	GitdefaultLiveDefaultResolveExitedNonZero ID = "1422000613"
+	// Asking the remote for its default branch failed and no cached default was left. A network connection could not be made or was dropped.
+	GitdefaultLiveDefaultResolveNetwork ID = "1422000614"
+	// Asking the remote for its default branch failed and no cached default was left. The account with an outside service is signed out or its sign-in expired.
+	GitdefaultLiveDefaultResolveNotSignedIn ID = "1422000615"
+	// Asking the remote for its default branch failed and no cached default was left. The remote did not say which branch is its default.
+	GitdefaultLiveDefaultResolveNoRemoteHead ID = "1422000623"
+	// Asking the remote for its default branch failed and no cached default was left. The default branch name is not a valid git branch name.
+	GitdefaultLiveDefaultResolveInvalidBranch ID = "1422000625"
+	// Asking the remote for its default branch failed and no cached default was left. The remote repository does not exist or cannot be read.
+	GitdefaultLiveDefaultResolveRemoteNotFound ID = "1422000627"
+	// Asking the remote for its default branch failed and no cached default was left. The project folder is not a git repository.
+	GitdefaultLiveDefaultResolveNotARepo ID = "1422000628"
+	// Saving the remote's default branch as its cached HEAD failed. Cause unknown.
+	GitdefaultCachedHeadRecord ID = "1422000700"
+	// Saving the remote's default branch as its cached HEAD failed. The operation did not finish in the time allowed.
+	GitdefaultCachedHeadRecordTimeout ID = "1422000701"
+	// Saving the remote's default branch as its cached HEAD failed. The operation was stopped on purpose before it finished.
+	GitdefaultCachedHeadRecordCancelled ID = "1422000702"
+	// Saving the remote's default branch as its cached HEAD failed. The OS refused access to a file, folder or action.
+	GitdefaultCachedHeadRecordPermissionDenied ID = "1422000703"
+	// Saving the remote's default branch as its cached HEAD failed. The file or disk can be read but not written.
+	GitdefaultCachedHeadRecordReadOnly ID = "1422000704"
+	// Saving the remote's default branch as its cached HEAD failed. There is no free space or quota left on the disk.
+	GitdefaultCachedHeadRecordDiskFull ID = "1422000705"
+	// Saving the remote's default branch as its cached HEAD failed. A lock is held by another process or a stale lock file remains.
+	GitdefaultCachedHeadRecordLocked ID = "1422000710"
+	// Saving the remote's default branch as its cached HEAD failed. A program AO needs to run is not installed or not on the PATH.
+	GitdefaultCachedHeadRecordBinaryMissing ID = "1422000711"
+	// Saving the remote's default branch as its cached HEAD failed. A child process was ended by a signal.
+	GitdefaultCachedHeadRecordKilled ID = "1422000712"
+	// Saving the remote's default branch as its cached HEAD failed. A child process exited with a failure status.
+	GitdefaultCachedHeadRecordExitedNonZero ID = "1422000713"
+	// Saving the remote's default branch as its cached HEAD failed. The project folder is not a git repository.
+	GitdefaultCachedHeadRecordNotARepo ID = "1422000728"
+	// Using the default branch AO recorded for a repository with no remote failed. Cause unknown.
+	GitdefaultRecordedDefaultResolve ID = "1422000800"
+	// Using the default branch AO recorded for a repository with no remote failed. A repository with no remote has no default branch recorded by AO.
+	GitdefaultRecordedDefaultResolveNoRecordedDefault ID = "1422000824"
+	// Using the default branch AO recorded for a repository with no remote failed. The default branch name is not a valid git branch name.
+	GitdefaultRecordedDefaultResolveInvalidBranch ID = "1422000825"
+	// Using the default branch AO recorded for a repository with no remote failed. The recorded default branch does not exist in the repository.
+	GitdefaultRecordedDefaultResolveRefMissing ID = "1422000826"
+	// Recording the default branch of a repository AO created earlier failed. Cause unknown.
+	GitdefaultRecordedDefaultBackfill ID = "1422000900"
+	// Recording the default branch of a repository AO created earlier failed. The operation did not finish in the time allowed.
+	GitdefaultRecordedDefaultBackfillTimeout ID = "1422000901"
+	// Recording the default branch of a repository AO created earlier failed. The operation was stopped on purpose before it finished.
+	GitdefaultRecordedDefaultBackfillCancelled ID = "1422000902"
+	// Recording the default branch of a repository AO created earlier failed. The OS refused access to a file, folder or action.
+	GitdefaultRecordedDefaultBackfillPermissionDenied ID = "1422000903"
+	// Recording the default branch of a repository AO created earlier failed. The file or disk can be read but not written.
+	GitdefaultRecordedDefaultBackfillReadOnly ID = "1422000904"
+	// Recording the default branch of a repository AO created earlier failed. There is no free space or quota left on the disk.
+	GitdefaultRecordedDefaultBackfillDiskFull ID = "1422000905"
+	// Recording the default branch of a repository AO created earlier failed. A lock is held by another process or a stale lock file remains.
+	GitdefaultRecordedDefaultBackfillLocked ID = "1422000910"
+	// Recording the default branch of a repository AO created earlier failed. A program AO needs to run is not installed or not on the PATH.
+	GitdefaultRecordedDefaultBackfillBinaryMissing ID = "1422000911"
+	// Recording the default branch of a repository AO created earlier failed. A child process was ended by a signal.
+	GitdefaultRecordedDefaultBackfillKilled ID = "1422000912"
+	// Recording the default branch of a repository AO created earlier failed. A child process exited with a failure status.
+	GitdefaultRecordedDefaultBackfillExitedNonZero ID = "1422000913"
+	// Recording the default branch of a repository AO created earlier failed. The project folder is not a git repository.
+	GitdefaultRecordedDefaultBackfillNotARepo ID = "1422000928"
+	// Asking the remote for its default branch in a background refresh failed. Cause unknown.
+	GitdefaultRefreshHeadLookup ID = "1422001000"
+	// Asking the remote for its default branch in a background refresh failed. The operation did not finish in the time allowed.
+	GitdefaultRefreshHeadLookupTimeout ID = "1422001001"
+	// Asking the remote for its default branch in a background refresh failed. The operation was stopped on purpose before it finished.
+	GitdefaultRefreshHeadLookupCancelled ID = "1422001002"
+	// Asking the remote for its default branch in a background refresh failed. A program AO needs to run is not installed or not on the PATH.
+	GitdefaultRefreshHeadLookupBinaryMissing ID = "1422001011"
+	// Asking the remote for its default branch in a background refresh failed. A child process was ended by a signal.
+	GitdefaultRefreshHeadLookupKilled ID = "1422001012"
+	// Asking the remote for its default branch in a background refresh failed. A child process exited with a failure status.
+	GitdefaultRefreshHeadLookupExitedNonZero ID = "1422001013"
+	// Asking the remote for its default branch in a background refresh failed. A network connection could not be made or was dropped.
+	GitdefaultRefreshHeadLookupNetwork ID = "1422001014"
+	// Asking the remote for its default branch in a background refresh failed. The account with an outside service is signed out or its sign-in expired.
+	GitdefaultRefreshHeadLookupNotSignedIn ID = "1422001015"
+	// Asking the remote for its default branch in a background refresh failed. The remote did not say which branch is its default.
+	GitdefaultRefreshHeadLookupNoRemoteHead ID = "1422001023"
+	// Asking the remote for its default branch in a background refresh failed. The remote repository does not exist or cannot be read.
+	GitdefaultRefreshHeadLookupRemoteNotFound ID = "1422001027"
+	// Asking the remote for its default branch in a background refresh failed. The project folder is not a git repository.
+	GitdefaultRefreshHeadLookupNotARepo ID = "1422001028"
+	// The default branch a remote named in a background refresh is not a valid branch name. Cause unknown.
+	GitdefaultRefreshBranchValidate ID = "1422001100"
+	// The default branch a remote named in a background refresh is not a valid branch name. The default branch name is not a valid git branch name.
+	GitdefaultRefreshBranchValidateInvalidBranch ID = "1422001125"
+	// Fetching the remote's new default branch in a background refresh failed. Cause unknown.
+	GitdefaultRefreshFetch ID = "1422001200"
+	// Fetching the remote's new default branch in a background refresh failed. The operation did not finish in the time allowed.
+	GitdefaultRefreshFetchTimeout ID = "1422001201"
+	// Fetching the remote's new default branch in a background refresh failed. The operation was stopped on purpose before it finished.
+	GitdefaultRefreshFetchCancelled ID = "1422001202"
+	// Fetching the remote's new default branch in a background refresh failed. The OS refused access to a file, folder or action.
+	GitdefaultRefreshFetchPermissionDenied ID = "1422001203"
+	// Fetching the remote's new default branch in a background refresh failed. There is no free space or quota left on the disk.
+	GitdefaultRefreshFetchDiskFull ID = "1422001205"
+	// Fetching the remote's new default branch in a background refresh failed. A lock is held by another process or a stale lock file remains.
+	GitdefaultRefreshFetchLocked ID = "1422001210"
+	// Fetching the remote's new default branch in a background refresh failed. A program AO needs to run is not installed or not on the PATH.
+	GitdefaultRefreshFetchBinaryMissing ID = "1422001211"
+	// Fetching the remote's new default branch in a background refresh failed. A child process was ended by a signal.
+	GitdefaultRefreshFetchKilled ID = "1422001212"
+	// Fetching the remote's new default branch in a background refresh failed. A child process exited with a failure status.
+	GitdefaultRefreshFetchExitedNonZero ID = "1422001213"
+	// Fetching the remote's new default branch in a background refresh failed. A network connection could not be made or was dropped.
+	GitdefaultRefreshFetchNetwork ID = "1422001214"
+	// Fetching the remote's new default branch in a background refresh failed. The account with an outside service is signed out or its sign-in expired.
+	GitdefaultRefreshFetchNotSignedIn ID = "1422001215"
+	// Fetching the remote's new default branch in a background refresh failed. The remote repository does not exist or cannot be read.
+	GitdefaultRefreshFetchRemoteNotFound ID = "1422001227"
+	// Fetching the remote's new default branch in a background refresh failed. The project folder is not a git repository.
+	GitdefaultRefreshFetchNotARepo ID = "1422001228"
 )
 
 // Shared causes: the same failure in every area (docs/error-ids.md).
@@ -401,6 +591,28 @@ const (
 	WorkspaceGitworktreeCauseNoFreeBranch Cause = 29
 )
 
+// Gitdefault causes.
+const (
+	// The repository has several remotes and none is set as the primary one.
+	GitdefaultCauseNoPrimaryRemote Cause = 20
+	// checkout.defaultRemote names a remote the repository does not have.
+	GitdefaultCauseDefaultRemoteMissing Cause = 21
+	// The primary remote has no cached HEAD to read the default branch from.
+	GitdefaultCauseNoCachedHead Cause = 22
+	// The remote did not say which branch is its default.
+	GitdefaultCauseNoRemoteHead Cause = 23
+	// A repository with no remote has no default branch recorded by AO.
+	GitdefaultCauseNoRecordedDefault Cause = 24
+	// The default branch name is not a valid git branch name.
+	GitdefaultCauseInvalidBranch Cause = 25
+	// The recorded default branch does not exist in the repository.
+	GitdefaultCauseRefMissing Cause = 26
+	// The remote repository does not exist or cannot be read.
+	GitdefaultCauseRemoteNotFound Cause = 27
+	// The project folder is not a git repository.
+	GitdefaultCauseNotARepo Cause = 28
+)
+
 // Cause tables for errid.ForCause, one per active place.
 var (
 	// Checking the worktree request (project, session and branch) failed.
@@ -439,4 +651,28 @@ var (
 	WorkspaceGitworktreeWorktreeAddNewBranchCauses = Causes{0: WorkspaceGitworktreeWorktreeAddNewBranch, CauseTimeout: WorkspaceGitworktreeWorktreeAddNewBranchTimeout, CauseCancelled: WorkspaceGitworktreeWorktreeAddNewBranchCancelled, CausePermissionDenied: WorkspaceGitworktreeWorktreeAddNewBranchPermissionDenied, CauseReadOnly: WorkspaceGitworktreeWorktreeAddNewBranchReadOnly, CauseDiskFull: WorkspaceGitworktreeWorktreeAddNewBranchDiskFull, CausePathTooLong: WorkspaceGitworktreeWorktreeAddNewBranchPathTooLong, CauseNotFound: WorkspaceGitworktreeWorktreeAddNewBranchNotFound, CauseAlreadyExists: WorkspaceGitworktreeWorktreeAddNewBranchAlreadyExists, CauseInUse: WorkspaceGitworktreeWorktreeAddNewBranchInUse, CauseLocked: WorkspaceGitworktreeWorktreeAddNewBranchLocked, CauseBinaryMissing: WorkspaceGitworktreeWorktreeAddNewBranchBinaryMissing, CauseKilled: WorkspaceGitworktreeWorktreeAddNewBranchKilled, CauseExitedNonZero: WorkspaceGitworktreeWorktreeAddNewBranchExitedNonZero, WorkspaceGitworktreeCauseBranchExists: WorkspaceGitworktreeWorktreeAddNewBranchBranchExists, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeWorktreeAddNewBranchNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeWorktreeAddNewBranchUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeWorktreeAddNewBranchRepoCorrupt, WorkspaceGitworktreeCauseRefConflict: WorkspaceGitworktreeWorktreeAddNewBranchRefConflict, WorkspaceGitworktreeCauseRefMissing: WorkspaceGitworktreeWorktreeAddNewBranchRefMissing}
 	// Looking up the session branch on origin before adding the worktree failed.
 	WorkspaceGitworktreeRemoteBranchCheckCauses = Causes{0: WorkspaceGitworktreeRemoteBranchCheck, CauseTimeout: WorkspaceGitworktreeRemoteBranchCheckTimeout, CauseCancelled: WorkspaceGitworktreeRemoteBranchCheckCancelled, CauseBinaryMissing: WorkspaceGitworktreeRemoteBranchCheckBinaryMissing, CauseKilled: WorkspaceGitworktreeRemoteBranchCheckKilled, CauseExitedNonZero: WorkspaceGitworktreeRemoteBranchCheckExitedNonZero, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeRemoteBranchCheckNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeRemoteBranchCheckUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeRemoteBranchCheckRepoCorrupt}
+	// Reading the branch a new repository starts on failed.
+	GitdefaultInitialBranchReadCauses = Causes{0: GitdefaultInitialBranchRead, CauseTimeout: GitdefaultInitialBranchReadTimeout, CauseCancelled: GitdefaultInitialBranchReadCancelled, CauseBinaryMissing: GitdefaultInitialBranchReadBinaryMissing, CauseKilled: GitdefaultInitialBranchReadKilled, CauseExitedNonZero: GitdefaultInitialBranchReadExitedNonZero, GitdefaultCauseNotARepo: GitdefaultInitialBranchReadNotARepo}
+	// Recording a new repository's default branch in its git config failed.
+	GitdefaultInitialBranchRecordCauses = Causes{0: GitdefaultInitialBranchRecord, CauseTimeout: GitdefaultInitialBranchRecordTimeout, CauseCancelled: GitdefaultInitialBranchRecordCancelled, CausePermissionDenied: GitdefaultInitialBranchRecordPermissionDenied, CauseReadOnly: GitdefaultInitialBranchRecordReadOnly, CauseDiskFull: GitdefaultInitialBranchRecordDiskFull, CauseLocked: GitdefaultInitialBranchRecordLocked, CauseBinaryMissing: GitdefaultInitialBranchRecordBinaryMissing, CauseKilled: GitdefaultInitialBranchRecordKilled, CauseExitedNonZero: GitdefaultInitialBranchRecordExitedNonZero, GitdefaultCauseNotARepo: GitdefaultInitialBranchRecordNotARepo}
+	// Choosing the repository's primary remote failed.
+	GitdefaultRemoteSelectCauses = Causes{0: GitdefaultRemoteSelect, CauseTimeout: GitdefaultRemoteSelectTimeout, CauseCancelled: GitdefaultRemoteSelectCancelled, CauseBinaryMissing: GitdefaultRemoteSelectBinaryMissing, CauseKilled: GitdefaultRemoteSelectKilled, CauseExitedNonZero: GitdefaultRemoteSelectExitedNonZero, GitdefaultCauseNoPrimaryRemote: GitdefaultRemoteSelectNoPrimaryRemote, GitdefaultCauseDefaultRemoteMissing: GitdefaultRemoteSelectDefaultRemoteMissing, GitdefaultCauseNotARepo: GitdefaultRemoteSelectNotARepo}
+	// Reading the default branch from local repository data found none.
+	GitdefaultCachedDefaultResolveCauses = Causes{0: GitdefaultCachedDefaultResolve, GitdefaultCauseNoCachedHead: GitdefaultCachedDefaultResolveNoCachedHead}
+	// Checking the requested branch name before looking it up on the remote failed.
+	GitdefaultRequestedBranchValidateCauses = Causes{0: GitdefaultRequestedBranchValidate, GitdefaultCauseInvalidBranch: GitdefaultRequestedBranchValidateInvalidBranch}
+	// Asking the remote for its default branch failed and no cached default was left.
+	GitdefaultLiveDefaultResolveCauses = Causes{0: GitdefaultLiveDefaultResolve, CauseTimeout: GitdefaultLiveDefaultResolveTimeout, CauseCancelled: GitdefaultLiveDefaultResolveCancelled, CauseBinaryMissing: GitdefaultLiveDefaultResolveBinaryMissing, CauseKilled: GitdefaultLiveDefaultResolveKilled, CauseExitedNonZero: GitdefaultLiveDefaultResolveExitedNonZero, CauseNetwork: GitdefaultLiveDefaultResolveNetwork, CauseNotSignedIn: GitdefaultLiveDefaultResolveNotSignedIn, GitdefaultCauseNoRemoteHead: GitdefaultLiveDefaultResolveNoRemoteHead, GitdefaultCauseInvalidBranch: GitdefaultLiveDefaultResolveInvalidBranch, GitdefaultCauseRemoteNotFound: GitdefaultLiveDefaultResolveRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultLiveDefaultResolveNotARepo}
+	// Saving the remote's default branch as its cached HEAD failed.
+	GitdefaultCachedHeadRecordCauses = Causes{0: GitdefaultCachedHeadRecord, CauseTimeout: GitdefaultCachedHeadRecordTimeout, CauseCancelled: GitdefaultCachedHeadRecordCancelled, CausePermissionDenied: GitdefaultCachedHeadRecordPermissionDenied, CauseReadOnly: GitdefaultCachedHeadRecordReadOnly, CauseDiskFull: GitdefaultCachedHeadRecordDiskFull, CauseLocked: GitdefaultCachedHeadRecordLocked, CauseBinaryMissing: GitdefaultCachedHeadRecordBinaryMissing, CauseKilled: GitdefaultCachedHeadRecordKilled, CauseExitedNonZero: GitdefaultCachedHeadRecordExitedNonZero, GitdefaultCauseNotARepo: GitdefaultCachedHeadRecordNotARepo}
+	// Using the default branch AO recorded for a repository with no remote failed.
+	GitdefaultRecordedDefaultResolveCauses = Causes{0: GitdefaultRecordedDefaultResolve, GitdefaultCauseNoRecordedDefault: GitdefaultRecordedDefaultResolveNoRecordedDefault, GitdefaultCauseInvalidBranch: GitdefaultRecordedDefaultResolveInvalidBranch, GitdefaultCauseRefMissing: GitdefaultRecordedDefaultResolveRefMissing}
+	// Recording the default branch of a repository AO created earlier failed.
+	GitdefaultRecordedDefaultBackfillCauses = Causes{0: GitdefaultRecordedDefaultBackfill, CauseTimeout: GitdefaultRecordedDefaultBackfillTimeout, CauseCancelled: GitdefaultRecordedDefaultBackfillCancelled, CausePermissionDenied: GitdefaultRecordedDefaultBackfillPermissionDenied, CauseReadOnly: GitdefaultRecordedDefaultBackfillReadOnly, CauseDiskFull: GitdefaultRecordedDefaultBackfillDiskFull, CauseLocked: GitdefaultRecordedDefaultBackfillLocked, CauseBinaryMissing: GitdefaultRecordedDefaultBackfillBinaryMissing, CauseKilled: GitdefaultRecordedDefaultBackfillKilled, CauseExitedNonZero: GitdefaultRecordedDefaultBackfillExitedNonZero, GitdefaultCauseNotARepo: GitdefaultRecordedDefaultBackfillNotARepo}
+	// Asking the remote for its default branch in a background refresh failed.
+	GitdefaultRefreshHeadLookupCauses = Causes{0: GitdefaultRefreshHeadLookup, CauseTimeout: GitdefaultRefreshHeadLookupTimeout, CauseCancelled: GitdefaultRefreshHeadLookupCancelled, CauseBinaryMissing: GitdefaultRefreshHeadLookupBinaryMissing, CauseKilled: GitdefaultRefreshHeadLookupKilled, CauseExitedNonZero: GitdefaultRefreshHeadLookupExitedNonZero, CauseNetwork: GitdefaultRefreshHeadLookupNetwork, CauseNotSignedIn: GitdefaultRefreshHeadLookupNotSignedIn, GitdefaultCauseNoRemoteHead: GitdefaultRefreshHeadLookupNoRemoteHead, GitdefaultCauseRemoteNotFound: GitdefaultRefreshHeadLookupRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshHeadLookupNotARepo}
+	// The default branch a remote named in a background refresh is not a valid branch name.
+	GitdefaultRefreshBranchValidateCauses = Causes{0: GitdefaultRefreshBranchValidate, GitdefaultCauseInvalidBranch: GitdefaultRefreshBranchValidateInvalidBranch}
+	// Fetching the remote's new default branch in a background refresh failed.
+	GitdefaultRefreshFetchCauses = Causes{0: GitdefaultRefreshFetch, CauseTimeout: GitdefaultRefreshFetchTimeout, CauseCancelled: GitdefaultRefreshFetchCancelled, CausePermissionDenied: GitdefaultRefreshFetchPermissionDenied, CauseDiskFull: GitdefaultRefreshFetchDiskFull, CauseLocked: GitdefaultRefreshFetchLocked, CauseBinaryMissing: GitdefaultRefreshFetchBinaryMissing, CauseKilled: GitdefaultRefreshFetchKilled, CauseExitedNonZero: GitdefaultRefreshFetchExitedNonZero, CauseNetwork: GitdefaultRefreshFetchNetwork, CauseNotSignedIn: GitdefaultRefreshFetchNotSignedIn, GitdefaultCauseRemoteNotFound: GitdefaultRefreshFetchRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshFetchNotARepo}
 )

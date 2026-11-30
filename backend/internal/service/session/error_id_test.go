@@ -287,6 +287,12 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 			errid.WorkspaceGitworktreeLocalBranchCheckCauses, errid.WorkspaceGitworktreeWorktreeAddExistingBranchCauses,
 			errid.WorkspaceGitworktreeWorktreeAddNewBranchCauses, errid.WorkspaceGitworktreeRemoteBranchCheckCauses,
 		}},
+		{"Gitdefault", sessionmanager.ErrWorkspaceCreate, "WORKSPACE_CREATE_FAILED", []errid.Causes{
+			errid.GitdefaultInitialBranchReadCauses, errid.GitdefaultInitialBranchRecordCauses, errid.GitdefaultRemoteSelectCauses,
+			errid.GitdefaultCachedDefaultResolveCauses, errid.GitdefaultRequestedBranchValidateCauses, errid.GitdefaultLiveDefaultResolveCauses,
+			errid.GitdefaultCachedHeadRecordCauses, errid.GitdefaultRecordedDefaultResolveCauses, errid.GitdefaultRecordedDefaultBackfillCauses,
+			errid.GitdefaultRefreshHeadLookupCauses, errid.GitdefaultRefreshBranchValidateCauses, errid.GitdefaultRefreshFetchCauses,
+		}},
 	} {
 		for _, place := range area.places {
 			for _, id := range place {

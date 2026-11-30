@@ -2023,11 +2023,17 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 			if requestedExists {
 				return worktreeRefs{seedRef: requestedRef, baseRef: requestedRef}, nil
 			}
-			return worktreeRefs{}, fmt.Errorf(
+			unresolved := fmt.Errorf(
 				"%w: %s; %s and retry",
 				ErrDefaultBranchUnresolved, strings.TrimPrefix(err.Error(), gitdefault.ErrUnresolved.Error()+": "),
 				w.defaultBranchRemedy(ctx, repo),
 			)
+			// The text is reworded, so the chain is gone; keep the ID of the
+			// gitdefault place that failed.
+			if id, ok := errid.Of(err); ok {
+				unresolved = errid.Wrap(id, unresolved)
+			}
+			return worktreeRefs{}, unresolved
 		}
 		return worktreeRefs{}, fmt.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
 	}
