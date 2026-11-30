@@ -96,3 +96,26 @@ func TestAttachToHostOfAnotherVersionIsIncompatible(t *testing.T) {
 	}
 	requireID(t, "other version", err, errid.ChatdriverPersistenthostExistingHostAttachIncompatible)
 }
+
+// When the start window closes, a stopped caller or attempt names the cause.
+func TestStartWindowEndCausePrefersStopped(t *testing.T) {
+	expired, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		lastErr error
+		want    errid.Cause
+	}{
+		"caller deadline":     {expired, errors.New("dial refused"), errid.CauseTimeout},
+		"attempt timed out":   {context.Background(), context.DeadlineExceeded, errid.CauseTimeout},
+		"attempt cancelled":   {context.Background(), context.Canceled, errid.CauseCancelled},
+		"neither was stopped": {context.Background(), os.ErrNotExist, 0},
+	} {
+		if got := stoppedCause(tc.ctx, tc.lastErr); got != tc.want {
+			t.Errorf("%s: stoppedCause = %d, want %d", name, got, tc.want)
+		}
+	}
+	if firstCause(0, errid.ChatdriverPersistenthostCauseHostNeverReady) != errid.ChatdriverPersistenthostCauseHostNeverReady {
+		t.Error("firstCause dropped the fallback")
+	}
+}

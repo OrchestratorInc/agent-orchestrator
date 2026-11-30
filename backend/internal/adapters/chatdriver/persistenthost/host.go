@@ -420,11 +420,14 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	// The window can close on the caller's own deadline or cancellation; that
+	// cause comes before the host's.
+	stopped := stoppedCause(ctx, lastErr)
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {
-		return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, errid.ChatdriverPersistenthostCauseOwnershipInconclusive,
+		return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, errid.ChatdriverPersistenthostCauseOwnershipInconclusive),
 			fmt.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr))
 	}
-	return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, errid.ChatdriverPersistenthostCauseHostNeverReady,
+	return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, errid.ChatdriverPersistenthostCauseHostNeverReady),
 		hostStartError{err: fmt.Errorf("start chat host: %w", lastErr)})
 }
 
@@ -439,6 +442,25 @@ func attachFailureCause(err error) errid.Cause {
 		return typed
 	}
 	return errid.ChatdriverPersistenthostCauseOwnershipInconclusive
+}
+
+// stoppedCause is Cancelled or Timeout when the caller's context, or else the
+// last attempt, was stopped or ran out of time; 0 otherwise.
+func stoppedCause(ctx context.Context, lastErr error) errid.Cause {
+	for _, err := range []error{ctx.Err(), lastErr} {
+		if typed := errid.SharedCause(err); typed == errid.CauseCancelled || typed == errid.CauseTimeout {
+			return typed
+		}
+	}
+	return 0
+}
+
+// firstCause is cause, or fallback when cause is 0.
+func firstCause(cause, fallback errid.Cause) errid.Cause {
+	if cause != 0 {
+		return cause
+	}
+	return fallback
 }
 
 // atCause attaches the place's ID for a cause the place decided itself.
