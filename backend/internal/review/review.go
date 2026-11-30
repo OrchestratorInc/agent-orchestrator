@@ -2111,15 +2111,8 @@ func (e *Engine) reviewerSelection(
 }
 
 // kiroEffortProbe reports whether the installed Kiro CLI accepts
-// `chat --effort`. known is false when the binary or its version cannot be
-// read, which leaves the level to the CLI. Tests replace it.
-var kiroEffortProbe = func(ctx stdctx.Context) (supported, known bool, version string) {
-	binary, err := kiroagent.ResolveKiroBinary(ctx)
-	if err != nil {
-		return false, false, ""
-	}
-	return kiroagent.EffortFlagSupported(ctx, binary)
-}
+// `chat --effort` (see kiroagent.ProbeEffortFlag). Tests replace it.
+var kiroEffortProbe = kiroagent.ProbeEffortFlag
 
 func mergeReviewerAgentConfig(base, override domain.AgentConfig) domain.AgentConfig {
 	if override.Model != "" {
