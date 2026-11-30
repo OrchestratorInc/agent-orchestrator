@@ -468,18 +468,29 @@ func TestHostFlagRunsTheCommandOnTheAccountsMachine(t *testing.T) {
 	}
 }
 
-func TestHostFlagSendsNoSessionOfThisMachine(t *testing.T) {
+func TestHostFlagSendNamesWhoSentIt(t *testing.T) {
 	var calls []hostCall
 	remote := remoteDaemon(t, "tok", &calls)
 	f := &linkFixture{}
 	f.start(t)
-	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok"})
-	t.Setenv("AO_SESSION_ID", "agent-1")
-	if _, err := f.exec(t, "send", "--session", "rd-1", "--message", "hi", "--host", "box"); err != nil {
-		t.Fatal(err)
-	}
-	if body := calls[len(calls)-1].body; strings.Contains(body, "agent-1") || !strings.Contains(body, `"userAuthored":true`) {
-		t.Fatalf("remote send body = %s, want no session of this machine and the user as author", body)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok"}, accountHost{HostID: "h_vm", Label: "laptop"})
+	clearCallerEnv(t)
+	for _, tc := range []struct{ env, value, want string }{
+		{"AO_SESSION_ID", "agent-1", `{"message":"[via agent-1 on laptop] hi"}`},
+		{"CLAUDECODE", "1", `{"message":"[via Claude Code on laptop] hi"}`},
+		{"", "", `{"userAuthored":true,"message":"hi"}`},
+	} {
+		t.Setenv("AO_SESSION_ID", "")
+		t.Setenv("CLAUDECODE", "")
+		if tc.env != "" {
+			t.Setenv(tc.env, tc.value)
+		}
+		if _, err := f.exec(t, "send", "--session", "rd-1", "--message", "hi", "--host", "box"); err != nil {
+			t.Fatal(err)
+		}
+		if body := strings.TrimSpace(calls[len(calls)-1].body); body != tc.want {
+			t.Fatalf("%s: remote send body = %s, want %s", tc.env, body, tc.want)
+		}
 	}
 }
 

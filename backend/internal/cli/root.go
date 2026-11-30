@@ -250,6 +250,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			if shouldEmitCLIInvocation(cmd) {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
+			ctx.fromSession = callerSession()
 			if ctx.host != "" {
 				return os.Unsetenv("AO_SESSION_ID")
 			}
@@ -326,7 +327,8 @@ func NewRootCommand(deps Deps) *cobra.Command {
 type commandContext struct {
 	deps Deps
 	// host is --host: the account machine this command's daemon calls go to.
-	host string
+	host        string
+	fromSession string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)

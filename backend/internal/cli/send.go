@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 )
 
 type sendOptions struct {
@@ -82,13 +85,14 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	if !opts.recoverOnly && strings.TrimSpace(opts.message) == "" {
 		return usageError{errors.New("usage: --message is required")}
 	}
-	message := opts.message
-	if sender := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); !opts.recoverOnly && sender != "" {
-		message = "[from " + sender + "] " + message
-	}
 	session := strings.TrimSpace(opts.session)
 	if session == "" {
 		return usageError{errors.New("usage: --session is required")}
+	}
+	message := opts.message
+	prefix, sender := c.sender(ctx)
+	if !opts.recoverOnly {
+		message = prefix + message
 	}
 
 	// PathEscape: session ids are already "-"/digit safe, but may later come
@@ -96,15 +100,61 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
 		return c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), UserAuthored: strings.TrimSpace(os.Getenv("AO_SESSION_ID")) == ""}, nil)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, UserAuthored: prefix == ""}, nil)
 		})
 	}
-	return c.steerMessage(ctx, path, message, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly)
+	return c.steerMessage(ctx, path, message, sender, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly)
+}
+
+func (c *commandContext) sender(ctx context.Context) (prefix, session string) {
+	name := c.fromSession
+	if name != "" && c.host == "" {
+		return "[from " + name + "] ", name
+	}
+	if name == "" {
+		match, ok := registry.DetectCaller(os.Getenv)
+		if !ok {
+			return "", ""
+		}
+		name = string(match.Harness)
+		for _, agent := range registry.Harnessed() {
+			if agent.Harness == match.Harness {
+				name = agent.Manifest.Name
+			}
+		}
+	}
+	if c.host != "" {
+		name += " on " + c.machineName(ctx)
+	}
+	name = strings.Map(func(r rune) rune {
+		if r == ']' || r == '#' || r == '\n' {
+			return -1
+		}
+		return r
+	}, name)
+	if runes := []rune(name); len(runes) > 60 {
+		name = string(runes[:60])
+	}
+	return "[via " + name + "] ", ""
+}
+
+func (c *commandContext) machineName(ctx context.Context) string {
+	var status remoteHostStatus
+	local := &commandContext{deps: c.deps}
+	if login, err := readCLILogin(); err == nil && login != nil && local.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status) == nil {
+		for _, host := range login.Hosts {
+			if host.HostID == status.HostID && host.Label != "" {
+				return host.Label
+			}
+		}
+	}
+	name, _ := os.Hostname()
+	return fitHostLabel(name)
 }
 
 func (c *commandContext) steerMessage(
 	ctx context.Context,
-	sessionPath, message, clientMessageID string,
+	sessionPath, message, sender, clientMessageID string,
 	recoverOnly bool,
 ) error {
 	if clientMessageID == "" {
@@ -112,7 +162,7 @@ func (c *commandContext) steerMessage(
 	}
 	var result steerOrSendAPIResponse
 	err := c.postJSON(ctx, sessionPath+"/conversation/steer-or-send", conversationMessageAPIRequest{
-		Text: message, ClientMessageID: clientMessageID, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), RecoverOnly: recoverOnly,
+		Text: message, ClientMessageID: clientMessageID, SenderSessionID: sender, RecoverOnly: recoverOnly,
 	}, &result)
 	if err != nil {
 		var responseErr apiResponseError
