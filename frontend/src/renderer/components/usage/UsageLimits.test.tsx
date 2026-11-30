@@ -12,6 +12,7 @@ describe("UsageLimits", () => {
 				id: "device-agy",
 				provider: "agy",
 				device: true,
+				email: "agy-user@example.com",
 				kind: "subscription",
 				default: false,
 				signedIn: true,
@@ -28,7 +29,7 @@ describe("UsageLimits", () => {
 		];
 		render(<TooltipProvider><UsageLimits accounts={accounts} now={now} /></TooltipProvider>);
 		expect(screen.getByRole("heading", { name: "AGY" })).toBeInTheDocument();
-		expect(screen.getByText("AGY CLI login")).toBeInTheDocument();
+		expect(screen.getByText("agy-user@example.com")).toBeInTheDocument();
 		expect(screen.getByText("This computer's login")).toBeInTheDocument();
 		expect(screen.getByText("Gemini · Session (5h)")).toBeInTheDocument();
 		expect(screen.getByText("Gemini · Weekly")).toBeInTheDocument();

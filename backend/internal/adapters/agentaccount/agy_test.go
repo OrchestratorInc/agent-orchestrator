@@ -150,9 +150,12 @@ func TestAgyReadAccountCLIExecution(t *testing.T) {
 		return bin
 	}
 
-	t.Run("signed in returns windows", func(t *testing.T) {
+	t.Run("signed in returns windows and email from log file", func(t *testing.T) {
 		bin := writeStub(t, `
 if [ "$1" = "--version" ]; then echo "1.5.20"; exit 0; fi
+if [ "$1" = "--log-file" ] && [ -n "$2" ]; then
+  printf '%s\n' 'I1201 01:22:10.590175 1 server_oauth.go:221] applyAuthResult: email=dev@example.com, authMethod=consumer, quotaProject=' > "$2"
+fi
 printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-01T00:00:00Z"}]}]}}}'
 `)
 		a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
@@ -160,7 +163,29 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 		if probe.IdentityErr != nil || probe.LimitsErr != nil || !probe.Identity.SignedIn || !probe.Identity.LoggedIn {
 			t.Fatalf("probe = %+v", probe)
 		}
+		if probe.Identity.Email != "dev@example.com" {
+			t.Fatalf("Email = %q, want dev@example.com", probe.Identity.Email)
+		}
 		if probe.Limits == nil || len(probe.Limits.Windows) != 1 || probe.Limits.Windows[0].UsedPercent != 25 {
+			t.Fatalf("limits = %+v", probe.Limits)
+		}
+	})
+
+	t.Run("retries without --log-file when older agy rejects it", func(t *testing.T) {
+		bin := writeStub(t, `
+if [ "$1" = "--version" ]; then echo "1.1.11"; exit 0; fi
+if [ "$1" = "--log-file" ]; then
+  echo "flag provided but not defined: -log-file" >&2
+  exit 2
+fi
+printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.6,"reset_time":"2026-12-01T00:00:00Z"}]}]}}}'
+`)
+		a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := a.ReadAccount(context.Background(), "")
+		if probe.IdentityErr != nil || !probe.Identity.SignedIn || probe.Identity.Email != "" {
+			t.Fatalf("fallback probe = %+v, want signed-in without email", probe)
+		}
+		if probe.Limits == nil || len(probe.Limits.Windows) != 1 || probe.Limits.Windows[0].UsedPercent != 40 {
 			t.Fatalf("limits = %+v", probe.Limits)
 		}
 	})
@@ -252,4 +277,41 @@ exit 1
 			t.Fatalf("Provider = %q", a.Provider())
 		}
 	})
+}
+
+func TestParseAgyAuthEmail(t *testing.T) {
+	tests := []struct {
+		name string
+		log  string
+		want string
+	}{
+		{
+			name: "applyAuthResult",
+			log:  "I1201 01:22:10 1 server_oauth.go:221] applyAuthResult: email=alice@example.com, authMethod=consumer, quotaProject=\n",
+			want: "alice@example.com",
+		},
+		{
+			name: "oauth authenticated line fallback",
+			log:  "I1201 01:22:10 1 server_oauth.go:226] OAuth: authenticated successfully as bob@example.org\n",
+			want: "bob@example.org",
+		},
+		{
+			name: "uses latest valid email",
+			log: "applyAuthResult: email=old@example.com, authMethod=consumer\n" +
+				"OAuth: authenticated successfully as new@example.com\n",
+			want: "new@example.com",
+		},
+		{
+			name: "ignores empty or malformed values",
+			log:  "applyAuthResult: email=, authMethod=consumer\nOAuth: authenticated successfully as not-an-email\n",
+			want: "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseAgyAuthEmail([]byte(tc.log)); got != tc.want {
+				t.Fatalf("parseAgyAuthEmail = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

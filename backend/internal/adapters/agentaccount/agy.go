@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -114,21 +115,25 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 
 	runCtx, cancel := context.WithTimeout(ctx, agyUsageTimeout)
 	defer cancel()
-	cmd := aoprocess.CommandContext(runCtx, bin, "--print", "/usage", "--output-format", "json")
-	aoprocess.ConfigureTreeCancellation(cmd)
-	cmd.Dir = os.TempDir()
-	cmd.Stdin = bytes.NewReader(nil)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
 
-	runErr := cmd.Run()
+	var logPath string
+	if tmp, err := os.CreateTemp("", "ao-agy-usage-*.log"); err == nil {
+		logPath = tmp.Name()
+		_ = tmp.Close()
+		defer func() { _ = os.Remove(logPath) }()
+	}
+
+	stdout, stderr, runErr := runAgyPrintUsage(runCtx, bin, logPath)
+	if runErr != nil && runCtx.Err() == nil && logPath != "" && isAgyUnknownLogFileFlag(string(stderr)) {
+		logPath = ""
+		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, "")
+	}
 	if runErr != nil && runCtx.Err() != nil {
 		return ports.AgentAccountProbe{IdentityErr: runCtx.Err()}
 	}
 
-	resp, parsed := decodeAgyPrintResponse(stdout.Bytes())
-	stderrText := strings.TrimSpace(stderr.String())
+	resp, parsed := decodeAgyPrintResponse(stdout)
+	stderrText := strings.TrimSpace(string(stderr))
 	errDetail := firstNonEmpty(strings.TrimSpace(resp.Error), stderrText)
 
 	var exitErr *exec.ExitError
@@ -161,11 +166,93 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	if resp.Command == nil || (!strings.EqualFold(resp.Command.Name, "usage") && !strings.EqualFold(resp.Command.Name, "quota")) {
 		return ports.AgentAccountProbe{IdentityErr: errors.New("agy did not return structured usage limits")}
 	}
+	email := readAgyAuthEmail(logPath)
 	limits := resp.Command.Data.limits(agyNow().UTC())
 	return ports.AgentAccountProbe{
-		Identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true},
+		Identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: email},
 		Limits:   &limits,
 	}
+}
+
+func runAgyPrintUsage(ctx context.Context, bin, logPath string) ([]byte, []byte, error) {
+	args := []string{"--print", "/usage", "--output-format", "json"}
+	if logPath != "" {
+		args = append([]string{"--log-file", logPath}, args...)
+	}
+	cmd := aoprocess.CommandContext(ctx, bin, args...)
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.Dir = os.TempDir()
+	cmd.Stdin = bytes.NewReader(nil)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+func isAgyUnknownLogFileFlag(stderr string) bool {
+	lower := strings.ToLower(stderr)
+	if !strings.Contains(lower, "log-file") {
+		return false
+	}
+	return strings.Contains(lower, "not defined") ||
+		strings.Contains(lower, "unknown flag") ||
+		strings.Contains(lower, "unrecognized") ||
+		strings.Contains(lower, "unexpected")
+}
+
+const maxAgyLogBytes = 1 << 20
+
+func readAgyAuthEmail(logPath string) string {
+	if logPath == "" {
+		return ""
+	}
+	f, err := os.Open(logPath) //nolint:gosec // logPath is a private temp file created by ReadAccount.
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxAgyLogBytes))
+	if err != nil {
+		return ""
+	}
+	return parseAgyAuthEmail(data)
+}
+
+func parseAgyAuthEmail(logData []byte) string {
+	var email string
+	for _, line := range strings.Split(string(logData), "\n") {
+		if _, rest, ok := strings.Cut(line, "applyAuthResult: email="); ok {
+			candidate, _, _ := strings.Cut(rest, ",")
+			if candidate = cleanAgyEmail(candidate); candidate != "" {
+				email = candidate
+			}
+			continue
+		}
+		if _, rest, ok := strings.Cut(line, "authenticated successfully as "); ok {
+			if candidate := cleanAgyEmail(rest); candidate != "" {
+				email = candidate
+			}
+		}
+	}
+	return email
+}
+
+func cleanAgyEmail(raw string) string {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return ""
+	}
+	candidate := strings.TrimRight(fields[0], ",.;)")
+	at := strings.IndexByte(candidate, '@')
+	if at <= 0 || at != strings.LastIndexByte(candidate, '@') {
+		return ""
+	}
+	domainPart := candidate[at+1:]
+	if len(domainPart) < 3 || !strings.Contains(domainPart, ".") || strings.HasPrefix(domainPart, ".") || strings.HasSuffix(domainPart, ".") {
+		return ""
+	}
+	return candidate
 }
 
 type agyPrintResponse struct {
