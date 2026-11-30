@@ -353,8 +353,22 @@ describe("Cloud harness tab", () => {
 		expect(await within(page).findByText("Cloud has no model list for OpenCode. Choose its model when you start a Cloud task.")).toBeInTheDocument();
 		expect(within(page).queryByRole("alert")).toBeNull();
 		expect(within(page).queryByText("Could not load models.")).toBeNull();
-		// Cloud keeps no list for it, so nothing asks for one.
-		expect(listUserAgentModels).not.toHaveBeenCalled();
+		// Cloud's answer, not a fixed list, is what says it keeps none.
+		expect(listUserAgentModels).toHaveBeenCalledWith("org-1", "opencode", expect.anything());
+	});
+
+	it("lists OpenCode's Cloud models once Cloud keeps a list for it", async () => {
+		providerConnections.value = [{ id: "oc-1", provider: "opencode", label: "default", validationState: "valid" }];
+		listUserAgentModels.mockResolvedValue({ source: "release", models: [{ id: "anthropic/claude-sonnet-5", displayName: "Claude Sonnet 5", default: true }] });
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
+
+		const page = await openHarness("opencode");
+		await userEvent.click(within(page).getByRole("tab", { name: "Models" }));
+		const list = await within(page).findByRole("list", { name: "Available models" });
+		expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+		expect(within(page).queryByText(/Cloud has no model list/)).toBeNull();
 	});
 
 	it("reads a 404 without an error envelope as a failure, not as an older control plane", async () => {

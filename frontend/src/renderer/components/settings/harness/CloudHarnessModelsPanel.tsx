@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../../hooks/useCloudModelCatalog";
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
-import { CLOUD_CATALOG_HARNESSES } from "../../../lib/cloud-agents";
 import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness-ui";
@@ -22,9 +21,9 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 	onOpenAccount: () => void;
 }) {
 	const { t } = useTranslation();
-	// Cloud keeps no list for some harnesses (OpenCode): nothing to ask for.
-	const hasCatalog = CLOUD_CATALOG_HARNESSES.has(agentId);
-	const { catalog, gap, loading } = useCloudModelCatalog({ orgId, agent: agentId, enabled: connected && hasCatalog });
+	// Always asked once logged in: Cloud's answer, not a fixed list, says whether
+	// it keeps a list for this harness, so a harness it starts listing shows up.
+	const { catalog, gap, loading } = useCloudModelCatalog({ orgId, agent: agentId, enabled: connected });
 	const [page, setPage] = useState(0);
 	const [modelSearch, setModelSearch] = useState("");
 	useEffect(() => { setPage(0); setModelSearch(""); }, [agentId]);
@@ -39,7 +38,7 @@ export function CloudHarnessModelsPanel({ agentId, orgId, connected, multiAccoun
 	}
 	// No Cloud list for this harness, said plainly: New Task offers its models
 	// from the connected provider instead.
-	if (!hasCatalog || gap === "unavailable") {
+	if (gap === "unavailable") {
 		return <p className="px-3 py-8 text-center text-sm text-settings-muted">{t("settings.harness.cloud.modelsUnavailable", { agent })}</p>;
 	}
 	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
