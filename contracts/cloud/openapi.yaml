@@ -434,6 +434,47 @@ paths:
                     $ref: "#/components/schemas/CloudAgentAccount"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/agent-accounts/limits:
+    get:
+      operationId: listAgentAccountLimits
+      tags: [Providers]
+      description: >-
+        The latest reading of each of the authenticated user's subscription
+        accounts' limits: its usage windows (such as the five-hour session
+        and the weekly limit) and whether the vendor is refusing it. The
+        control plane reads them from the responses of the sessions running
+        on an account, so an account appears once it has been used, and a
+        reading can be as old as that use. Accounts without plan limits (API
+        keys) never appear. Present only on a control plane whose
+        CurrentAccount reports agentAccounts.
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: >-
+            Ask the vendor first for every account it can answer for (a Codex
+            ChatGPT login), at most once a minute per account. A request the
+            vendor fails, or one asked too soon, leaves the account's last
+            reading. A Claude login is never asked: its readings come only
+            from its sessions.
+      responses:
+        "200":
+          description: The latest limits reading of each account that has one.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agentAccountLimits]
+                properties:
+                  agentAccountLimits:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CloudAgentAccountLimits"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/artifact-shares:
     get:
       operationId: listArtifactShares
@@ -16720,6 +16761,68 @@ components:
         updatedAt:
           type: string
           format: date-time
+    CloudAgentAccountLimits:
+      type: object
+      additionalProperties: false
+      required: [accountId, agent, windows, source, observedAt]
+      description: >-
+        One reading of a subscription account's limits, from a response the
+        account's session got or from the vendor's usage endpoint.
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        status:
+          type: string
+          enum: [allowed, allowed_warning, rejected]
+          description: >-
+            allowed, allowed_warning (close to a limit) or rejected (the
+            vendor refuses the account's requests until limitedUntil); absent
+            when the reading does not say.
+        windows:
+          type: array
+          description: The account's usage windows; empty when the reading named none.
+          items:
+            $ref: "#/components/schemas/CloudAgentAccountLimitWindow"
+        limitedUntil:
+          type: string
+          format: date-time
+          description: When a rejected account can be used again, when the vendor said.
+        source:
+          type: string
+          enum: [response_headers, usage_endpoint]
+          description: >-
+            response_headers for a reading from a response one of the
+            account's sessions got, usage_endpoint for one the control plane
+            asked the vendor for.
+        observedAt:
+          type: string
+          format: date-time
+          description: When the reading was taken.
+    CloudAgentAccountLimitWindow:
+      type: object
+      additionalProperties: false
+      required: [id, label, usedPercent]
+      properties:
+        id:
+          type: string
+          description: Stable for the window across readings, such as five_hour or seven_day.
+        label:
+          type: string
+          description: The window's display name, such as "Session (5h)" or "Weekly".
+        usedPercent:
+          type: number
+          minimum: 0
+          maximum: 100
+        resetsAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          type: integer
+          minimum: 0
+          description: The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say.
     AddAgentAccountInput:
       type: object
       additionalProperties: false

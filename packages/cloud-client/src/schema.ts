@@ -181,6 +181,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/agent-accounts/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The latest reading of each of the authenticated user's subscription accounts' limits: its usage windows (such as the five-hour session and the weekly limit) and whether the vendor is refusing it. The control plane reads them from the responses of the sessions running on an account, so an account appears once it has been used, and a reading can be as old as that use. Accounts without plan limits (API keys) never appear. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        get: operations["listAgentAccountLimits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/artifact-shares": {
         parameters: {
             query?: never;
@@ -8183,6 +8200,45 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description One reading of a subscription account's limits, from a response the account's session got or from the vendor's usage endpoint. */
+        CloudAgentAccountLimits: {
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /**
+             * @description allowed, allowed_warning (close to a limit) or rejected (the vendor refuses the account's requests until limitedUntil); absent when the reading does not say.
+             * @enum {string}
+             */
+            status?: "allowed" | "allowed_warning" | "rejected";
+            /** @description The account's usage windows; empty when the reading named none. */
+            windows: components["schemas"]["CloudAgentAccountLimitWindow"][];
+            /**
+             * Format: date-time
+             * @description When a rejected account can be used again, when the vendor said.
+             */
+            limitedUntil?: string;
+            /**
+             * @description response_headers for a reading from a response one of the account's sessions got, usage_endpoint for one the control plane asked the vendor for.
+             * @enum {string}
+             */
+            source: "response_headers" | "usage_endpoint";
+            /**
+             * Format: date-time
+             * @description When the reading was taken.
+             */
+            observedAt: string;
+        };
+        CloudAgentAccountLimitWindow: {
+            /** @description Stable for the window across readings, such as five_hour or seven_day. */
+            id: string;
+            /** @description The window's display name, such as "Session (5h)" or "Weekly". */
+            label: string;
+            usedPercent: number;
+            /** Format: date-time */
+            resetsAt?: string;
+            /** @description The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say. */
+            durationMinutes?: number;
+        };
         AddAgentAccountInput: {
             agent: components["schemas"]["CloudAgentHarness"];
             name?: string;
@@ -8778,6 +8834,32 @@ export interface operations {
                 content: {
                     "application/json": {
                         agentAccount: components["schemas"]["CloudAgentAccount"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentAccountLimits: {
+        parameters: {
+            query?: {
+                /** @description Ask the vendor first for every account it can answer for (a Codex ChatGPT login), at most once a minute per account. A request the vendor fails, or one asked too soon, leaves the account's last reading. A Claude login is never asked: its readings come only from its sessions. */
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest limits reading of each account that has one. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        agentAccountLimits: components["schemas"]["CloudAgentAccountLimits"][];
                     };
                 };
             };
