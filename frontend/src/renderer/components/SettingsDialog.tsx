@@ -63,7 +63,7 @@ function useTeamsPage(enabled: boolean, share: boolean, orgId: string | undefine
 	return enabled ? teamsPageFor({ share, orgId, mine }) : "none";
 }
 
-function useSettingsLayer(settingsModal: SettingsModal | null) {
+function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessView?: "local" | "cloud") {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const closeSettings = useUiStore((state) => state.closeSettings);
@@ -262,10 +262,14 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 
 	useEffect(() => {
 		setFocusAgentId(settingsModal?.scope === "global" ? settingsModal.focusAgentId : undefined);
-		setHarnessView(settingsModal?.scope === "global" ? settingsModal.harnessView : undefined);
 		setStartLogin(settingsModal?.scope === "global" && settingsModal.startLogin === true);
 		setShowDiagnostics(settingsModal?.scope === "global" ? settingsModal.showDiagnostics : undefined);
 	}, [settingsModal]);
+	// An opener that names no view gets the one for where it was opened from:
+	// the Cloud agents from a Cloud project, this computer's otherwise.
+	useEffect(() => {
+		setHarnessView(settingsModal?.scope === "global" ? settingsModal.harnessView ?? defaultHarnessView : undefined);
+	}, [settingsModal, defaultHarnessView]);
 
 	useEffect(() => {
 		const globalSettingsOpen = settingsModal?.scope === "global";
@@ -324,6 +328,8 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 
 	return {
 		modal: settingsModal,
+		/** The project these settings are for is a Cloud one. */
+		isCloudProject: isCloudProjectSettings,
 		navigation,
 		navItems,
 		showSaveStatus,
@@ -402,12 +408,15 @@ export function useSettingsPage() {
  * center pane (page body) stay in sync. A recovery settings page opened above a
  * project form keeps the project layer's state alive underneath.
  */
-export function SettingsProvider({ children }: { children: ReactNode }) {
+export function SettingsProvider({ children, routedProjectIsCloud = false }: { children: ReactNode; routedProjectIsCloud?: boolean }) {
 	const settingsModal = useUiStore((state) => state.settingsModal);
 	const projectModal = settingsModal?.scope === "project" ? settingsModal : settingsModal?.returnTo ?? null;
 	const globalModal = settingsModal?.scope === "global" ? settingsModal : null;
 	const projectLayer = useSettingsLayer(projectModal);
-	const globalLayer = useSettingsLayer(globalModal);
+	// Agent management opened from a Cloud project, or from a Cloud project's
+	// settings, shows the Cloud agents unless the opener asked for a view.
+	const cloudContext = routedProjectIsCloud || (globalModal?.returnTo !== undefined && projectLayer.isCloudProject);
+	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined);
 	// Global settings is a page in the shell; project settings stays a modal.
 	const active = globalModal ? globalLayer : null;
 	const activeRef = useRef(active);
