@@ -357,6 +357,20 @@ describe("Cloud harness tab", () => {
 		expect(listUserAgentModels).toHaveBeenCalledWith("org-1", "opencode", expect.anything());
 	});
 
+	it("reports a Cloud version only for a harness whose release Cloud manages", async () => {
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
+
+		// Claude Code's release is Cloud's to manage, so a missing version is worth saying.
+		expect(within(await openHarness("claude-code")).getByText("API version not reported")).toBeInTheDocument();
+		// OpenCode runs whatever its image ships: there is no version to report.
+		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+		const opencode = await openHarness("opencode");
+		expect(within(opencode).getByText("Not connected")).toBeInTheDocument();
+		expect(within(opencode).queryByText("API version not reported")).toBeNull();
+	});
+
 	it("lists OpenCode's Cloud models once Cloud keeps a list for it", async () => {
 		providerConnections.value = [{ id: "oc-1", provider: "opencode", label: "default", validationState: "valid" }];
 		listUserAgentModels.mockResolvedValue({ source: "release", models: [{ id: "anthropic/claude-sonnet-5", displayName: "Claude Sonnet 5", default: true }] });
