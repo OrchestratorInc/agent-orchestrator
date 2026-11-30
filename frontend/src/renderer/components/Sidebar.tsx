@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
@@ -1299,7 +1299,7 @@ export const Sidebar = memo(function Sidebar({
 											<ProjectItem
 												key={workspace.id}
 												workspace={workspace}
-												avatarUrl={projectAvatars.get(workspace.id)}
+												avatarUrl={projectAvatars.get(projectAvatarKey(workspace))}
 												expanded={expandedIds.has(workspace.id) || (initialActiveSessionProjectId === workspace.id && !dismissedInitialActiveProjectIds.has(workspace.id))}
 												selection={selection}
 												isDragged={draggingProjectId === workspace.id}
