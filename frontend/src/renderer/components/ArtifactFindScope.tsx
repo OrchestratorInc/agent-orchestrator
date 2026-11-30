@@ -94,7 +94,10 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 	// Escape pressed in a framed page never reaches this window. While Find is
 	// open, main forwards it and it is dispatched on the focused frame, so the
 	// listener above closes Find before an enclosing full screen or preview.
-	useArtifactFrameEscape(enabled && open, () => root.current, close);
+	// Escape typed in the page's own text field or editor belongs to the page,
+	// which reports where its focus is: Find, and anything around it, stay open.
+	const editableFrames = useRef(new WeakMap<Window, boolean>());
+	useArtifactFrameEscape(enabled && open, () => root.current, close, (page) => page instanceof HTMLIFrameElement && page.contentWindow !== null && editableFrames.current.get(page.contentWindow) === true);
 	useEffect(() => {
 		if (!enabled) return;
 		const suspend = (event: Event) => {
@@ -118,9 +121,14 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 			if (!frame || event.data?.jsonrpc !== "2.0") return;
 			if (event.data.method === "ao/find-open" && document.activeElement === frame && artifactFindOwner() === element) { claimArtifactFind(element); show(); }
 			if (event.data.method === "ao/find-changed" && event.data.params?.generation === generation.current && current.current.open) contentChanged();
+			if (event.data.method === "ao/find-focus" && frame.contentWindow) editableFrames.current.set(frame.contentWindow, event.data.params?.editable === true);
 		};
 		// Load does not bubble, so this capture listener also sees every image and media load; only a frame's load matters.
-		const loaded = (event: Event) => { if (!(event.target instanceof HTMLIFrameElement)) return; cancel(); configure(); invalidate(); };
+		const loaded = (event: Event) => {
+			if (!(event.target instanceof HTMLIFrameElement)) return;
+			if (event.target.contentWindow) editableFrames.current.delete(event.target.contentWindow);
+			cancel(); configure(); invalidate();
+		};
 		element.addEventListener("load", loaded, true);
 		window.addEventListener("message", message);
 		// Only a newly added frame needs configuring; other reader edits (PDF text layers, code views) do not.

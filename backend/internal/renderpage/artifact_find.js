@@ -207,7 +207,9 @@ export function createArtifactSearchEngine(exceptions) {
     if (!element) return;
     function delta(start, end, low, high) {
       if (end - start > high - low) return start - low;
-      return start < low ? start - low : end > high ? end - high : 0;
+      if (start >= low && end <= high) return 0;
+      // Out of view: bring it to the middle, as browser Find does, not onto the edge.
+      return (start + end) / 2 - (low + high) / 2;
     }
     for (var parent = element; parent; parent = parent.assignedSlot || parent.parentElement || parent.getRootNode().host) {
       if (parent === doc.scrollingElement || parent === doc.documentElement) continue;

@@ -19,7 +19,7 @@ export type ArtifactFindAdapter = {
 
 export interface ArtifactFindMessage {
 	jsonrpc: "2.0";
-	method: "ao/find-configure" | "ao/find" | "ao/find-started" | "ao/find-cancel" | "ao/find-error" | "ao/find-result" | "ao/find-open" | "ao/find-changed";
+	method: "ao/find-configure" | "ao/find" | "ao/find-started" | "ao/find-cancel" | "ao/find-error" | "ao/find-result" | "ao/find-open" | "ao/find-changed" | "ao/find-focus";
 	params: Record<string, unknown>;
 }
 

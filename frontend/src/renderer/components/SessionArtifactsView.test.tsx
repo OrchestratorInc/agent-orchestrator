@@ -1146,6 +1146,22 @@ describe("SessionArtifactsView", () => {
 			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
 			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
 		});
+		it("leaves an Escape typed in the page's own field to the page, keeping Find and full screen", async () => {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+			const page = await openFind(screen.getByRole("dialog", { name: "report.html" })) as HTMLIFrameElement;
+			// The page reports that focus is in one of its own text fields.
+			act(() => { window.dispatchEvent(new MessageEvent("message", { source: page.contentWindow, data: { jsonrpc: "2.0", method: "ao/find-focus", params: { editable: true } } })); });
+			act(() => escape?.());
+			expect(screen.getByRole("searchbox", { name: "Find in artifact" })).toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+
+			// Back on the page's text, Escape closes Find again.
+			act(() => { window.dispatchEvent(new MessageEvent("message", { source: page.contentWindow, data: { jsonrpc: "2.0", method: "ao/find-focus", params: { editable: false } } })); });
+			act(() => escape?.());
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+		});
 		it("closes Find in the inline viewer, where Find alone arms main's forwarding", async () => {
 			const setArmed = vi.spyOn(aoBridge.artifactEscape, "setArmed");
 			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);

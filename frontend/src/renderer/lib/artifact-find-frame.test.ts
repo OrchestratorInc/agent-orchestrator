@@ -64,11 +64,14 @@ describe("local artifact sandbox find bridge", () => {
 		h.doc.body.dispatchEvent(key()); expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-open", params: {} }, "*");
 		h.sent.mockClear(); h.doc.querySelector("input")!.dispatchEvent(key()); expect(h.sent).not.toHaveBeenCalled();
 		await h.message("ao/find", { generation: 1, query: "hello", active: 0, reveal: false });
-		// Escape is left to the page: main forwards it to the host, so the frame posts nothing.
+		// With Find open, Escape outside the page's fields is Find's: the page does not also act on it.
+		// Main forwards the key to the host, which closes Find, so the frame posts nothing.
 		h.sent.mockClear();
+		const pageHandler = vi.fn();
+		h.doc.body.addEventListener("keydown", pageHandler);
 		const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
 		h.doc.body.dispatchEvent(escape);
-		expect(escape.defaultPrevented).toBe(false); expect(h.sent).not.toHaveBeenCalled();
+		expect(escape.defaultPrevented).toBe(true); expect(pageHandler).not.toHaveBeenCalled(); expect(h.sent).not.toHaveBeenCalled();
 		await h.message("ao/find", { generation: 2, query: "", active: 0 }); expect(h.highlights.size).toBe(0);
 	});
 	it("notifies the host after dynamically rendered text changes", async () => {
@@ -78,11 +81,30 @@ describe("local artifact sandbox find bridge", () => {
 		await vi.advanceTimersByTimeAsync(200);
 		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-changed", params: { generation: 1 } }, "*");
 	});
-	it("leaves Escape to the page even before a query is entered", async () => {
+	it("leaves Escape to the page while Find is closed, and in the page's own fields", async () => {
+		const h = frameHarness();
+		await h.message("ao/find-configure", { exceptions: foldExceptions, bindings: [], open: false }); h.sent.mockClear();
+		const closed = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		h.doc.body.dispatchEvent(closed);
+		expect(closed.defaultPrevented).toBe(false);
+		await h.configure();
+		const field = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		h.doc.querySelector("input")!.dispatchEvent(field);
+		expect(field.defaultPrevented).toBe(false); expect(h.sent.mock.calls.some(([message]) => message.method === "ao/find-close")).toBe(false);
+	});
+	it("tells the host when focus enters and leaves the page's own fields", async () => {
+		vi.useFakeTimers();
 		const h = frameHarness(); await h.configure(); h.sent.mockClear();
-		const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-		h.doc.body.dispatchEvent(escape);
-		expect(escape.defaultPrevented).toBe(false); expect(h.sent).not.toHaveBeenCalled();
+		h.doc.querySelector("input")!.focus();
+		expect(h.sent).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/find-focus", params: { editable: true } }, "*");
+		h.doc.querySelector("input")!.blur();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.sent).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/find-focus", params: { editable: false } }, "*");
+		// An editor inside a component counts too.
+		const host = h.doc.createElement("x-editor"); h.doc.body.append(host);
+		const shadow = host.attachShadow({ mode: "open" }); shadow.innerHTML = '<div class="cm-editor"><div tabindex="0" id="line">code</div></div>';
+		(shadow.getElementById("line") as HTMLElement).focus();
+		expect(h.sent).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/find-focus", params: { editable: true } }, "*");
 	});
 	it("stops shortcuts, highlights and queued changes when a reader is deactivated", async () => {
 		vi.useFakeTimers();

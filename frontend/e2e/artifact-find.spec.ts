@@ -37,6 +37,19 @@ for (const mode of ["document", "nested", "horizontal", "shadow", "zoom", "multi
 	});
 }
 
+test("artifact Find brings an off-screen match to the middle of the view, not its edge @T0", async ({ page }) => {
+	await page.setViewportSize({ width: 1000, height: 600 });
+	await page.setContent(`<p style="white-space:pre;margin:0;font:16px/24px monospace">${"filler line\n".repeat(160)}needle${"\nafter".repeat(160)}</p>`);
+	const result = await page.evaluate(async (source) => {
+		const engine = (new Function(`${source};return createArtifactSearchEngine({});`) as () => ArtifactSearchEngine)();
+		const [match] = await engine.search(document.body, "needle");
+		engine.reveal(match);
+		const rect = match[0].getBoundingClientRect();
+		return { center: (rect.top + rect.bottom) / 2, viewport: window.innerHeight };
+	}, source);
+	expect(Math.abs(result.center - result.viewport / 2)).toBeLessThanOrEqual(24);
+});
+
 test("artifact Find reveals the beginning of an oversized multiline match @T0", async ({ page }) => {
 	await page.setContent('<div style="height:120px;overflow:auto"><p style="white-space:pre">before\nneedle\nsecond\nthird\nfourth\nfifth\nsixth\nlast</p></div>');
 	const top = await page.evaluate(async (source) => {

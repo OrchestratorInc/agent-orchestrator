@@ -73,6 +73,7 @@
       }
       findBindings = params.bindings;
       findOpen = params.open === true;
+      reportFindFocus();
       if (findOpen) watchFind();
       else { cancelFind(); if (findUnobserve) findUnobserve(); findUnobserve = undefined; }
     } else if (data.method === "ao/find") void runFind(params);
@@ -80,17 +81,44 @@
       findRequest = { generation: params.generation, query: "" }; cancelFind();
     }
   });
+  var findEditableSelector = "input,textarea,select,[contenteditable]:not([contenteditable='false']),.cm-editor,.monaco-editor,.xterm,.terminal-surface,[data-editing='true']";
+  var findEditable = false;
+  function editableNode(node) {
+    // Walks out of shadow roots too: an editor may sit inside a component.
+    for (; node; node = node.parentElement || (node.getRootNode && node.getRootNode().host)) {
+      if (node.nodeType === 1 && node.matches(findEditableSelector)) return true;
+    }
+    return false;
+  }
+  // Tells the host whether focus is in the page's own text field or editor,
+  // so an Escape typed there stays the page's and does not close Find.
+  function reportFindFocus() {
+    if (!findEngine) return;
+    var active = document.activeElement;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+    var editable = editableNode(active);
+    if (editable === findEditable) return;
+    findEditable = editable;
+    findPost("ao/find-focus", { editable: editable });
+  }
+  document.addEventListener("focusin", reportFindFocus, true);
+  document.addEventListener("focusout", function () { setTimeout(reportFindFocus, 0); }, true);
   document.addEventListener("keydown", function (event) {
-    if (!findEngine || event.isComposing || event.repeat || event.composedPath().some(function (node) {
-      return node.nodeType === 1 && node.closest("input,textarea,select,[contenteditable]:not([contenteditable='false']),.cm-editor,.monaco-editor,.xterm,.terminal-surface,[data-editing='true']");
-    })) return;
+    if (!findEngine || event.isComposing || event.repeat) return;
+    var inEditor = event.composedPath().some(function (node) { return node.nodeType === 1 && node.matches(findEditableSelector); });
+    if (event.key === "Escape") {
+      // While Find is open, a plain Escape outside the page's own fields is
+      // Find's: the page does not also act on it. Main reports the key to the
+      // host, which closes Find, so nothing is posted from here.
+      if (findOpen && !inEditor && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); event.stopImmediatePropagation(); }
+      return;
+    }
+    if (inEditor) return;
     var matches = findBindings.some(function (binding) {
       return (String(binding.key).toLowerCase() === event.key.toLowerCase() || binding.code && binding.code === event.code) &&
         binding.ctrl === event.ctrlKey && binding.meta === event.metaKey && binding.shift === event.shiftKey && binding.alt === event.altKey;
     });
     if (matches) { event.preventDefault(); event.stopImmediatePropagation(); findPost("ao/find-open", {}); }
-    // Escape is not forwarded: main reports it to the host, which dispatches it
-    // on this frame so the topmost layer (a menu, then Find, then full screen) takes it.
   }, true);
   var theme = document.getElementById("ao-theme");
   // Created now, so it precedes the page's own styles and they win over it.
