@@ -3,7 +3,7 @@ title: Connect MCP apps
 description: Let Claude Code and other MCP apps on this computer see your projects, ask orchestrators and start workers.
 ---
 
-Orchestrator serves an MCP endpoint on this computer. An MCP app you approve, such as Claude Code running in your own terminal, can then list projects and sessions, ask a project's orchestrator to do something, start workers, message and stop sessions, and wait for changes. Agents inside Orchestrator keep using the `ao` CLI; this is for apps outside it.
+Orchestrator serves an MCP endpoint on this computer. An MCP app you approve, such as Claude Code running in your own terminal, can then list projects and sessions, search past sessions, ask a project's orchestrator to do something, start and fork workers, message and stop sessions, start code reviews, schedule automations, and wait for changes. Agents inside Orchestrator keep using the `ao` CLI; this is for apps outside it.
 
 ## Connect Claude Code
 
@@ -21,12 +21,20 @@ Claude Code now lists tools such as `mcp__orchestrator__project_list` and `mcp__
 
 ## Access
 
-| Access | Tools |
-| --- | --- |
-| **Read only** | `status`, `project_list`, `project_get`, `session_list`, `session_get`, `session_history`, `review_list`, `wait_for_event` |
-| **Full** | Everything above, plus `orchestrator_ensure`, `orchestrator_ask`, `worker_spawn`, `session_send`, `session_interrupt`, `session_kill`, `session_restore` |
+An app approved for **Read only** gets the read tools. An app approved for **Full** gets both columns.
 
-Each tool makes the same request the matching `ao` command makes, so it accepts and refuses the same things. Results never include project environment values or session metadata. Session history is the conversation itself, so it includes anything typed into it, secrets too; approve an app for Read only only if you would let it read your chats.
+| Area | Read only | Full adds |
+| --- | --- | --- |
+| Projects | `status`, `project_list`, `project_get` | `project_add` |
+| Sessions | `session_list`, `session_get`, `session_history`, `session_search` | `worker_spawn`, `session_send`, `session_interrupt`, `session_kill`, `session_restore`, `session_rename`, `session_fork`, `session_claim_pr` |
+| Orchestrators | | `orchestrator_ensure`, `orchestrator_ask` |
+| Reviews | `review_list` | `review_trigger`, `review_cancel` |
+| Automations | `automation_list`, `automation_get`, `automation_runs` | `automation_create`, `automation_update`, `automation_delete` |
+| Cues | `cue_list` | `cue_create` |
+| Agents | `agent_list`, `account_list` | |
+| Events | `wait_for_event` | |
+
+Each tool makes the same request the matching `ao` command or Settings screen makes, so it accepts and refuses the same things. Results never include project environment values, session metadata, or agent account emails and keys. `session_claim_pr` will not take a pull request from another live session unless the app passes `allow_takeover`. Session history is the conversation itself, so it includes anything typed into it, secrets too; approve an app for Read only only if you would let it read your chats.
 
 Every session a tool returns carries a `link` such as `ao-app://sessions/api/api-7`. Claude Code shows sessions as links, and clicking one opens that session in the Orchestrator desktop app.
 

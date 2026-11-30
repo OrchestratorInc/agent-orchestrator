@@ -161,10 +161,10 @@ func TestRegistryOffersToolsByScope(t *testing.T) {
 		return out
 	}
 	readTools := names(as(domain.MCPScopeRead))
-	if len(readTools) != 8 || strings.Contains(strings.Join(readTools, ","), "spawn") {
+	if len(readTools) != 15 || strings.Contains(strings.Join(readTools, ","), "spawn") {
 		t.Fatalf("read tools = %v", readTools)
 	}
-	if all := names(as(domain.MCPScopeFull)); len(all) != 15 {
+	if all := names(as(domain.MCPScopeFull)); len(all) != 32 {
 		t.Fatalf("full tools = %d %v", len(all), all)
 	}
 	if got := names(context.Background()); len(got) != 0 {

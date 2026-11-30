@@ -162,7 +162,7 @@ func TestMCPEndpointEndToEnd(t *testing.T) {
 		t.Fatalf("notification = %d", resp.StatusCode)
 	}
 	_, out = g.rpc(token, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, map[string]string{"MCP-Protocol-Version": "2025-06-18"})
-	if tools := out["result"].(map[string]any)["tools"].([]any); len(tools) != 15 {
+	if tools := out["result"].(map[string]any)["tools"].([]any); len(tools) != 32 {
 		t.Fatalf("tools = %d", len(tools))
 	}
 	_, out = g.rpc(token, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}`, nil)
@@ -224,7 +224,7 @@ func TestMCPReadOnlyAppSeesOnlyReadTools(t *testing.T) {
 	g := newMCPRig(t, true)
 	token := g.signIn("read")
 	_, out := g.rpc(token, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, nil)
-	if tools := out["result"].(map[string]any)["tools"].([]any); len(tools) != 8 {
+	if tools := out["result"].(map[string]any)["tools"].([]any); len(tools) != 15 {
 		t.Fatalf("read-only tools = %d", len(tools))
 	}
 	_, out = g.rpc(token, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"session_kill","arguments":{"session":"x"}}}`, nil)
