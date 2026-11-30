@@ -17350,9 +17350,9 @@ export interface operations {
     };
     getGitHubRepository: {
         parameters: {
-            query?: {
+            query: {
                 /** @description Repository URL or Git SSH remote, such as a Cloud project's repository. */
-                url?: string;
+                url: string;
             };
             header?: never;
             path?: never;

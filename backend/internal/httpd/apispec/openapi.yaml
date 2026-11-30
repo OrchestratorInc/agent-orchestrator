@@ -4790,6 +4790,7 @@ paths:
       - description: Repository URL or Git SSH remote, such as a Cloud project's repository.
         in: query
         name: url
+        required: true
         schema:
           description: Repository URL or Git SSH remote, such as a Cloud project's
             repository.

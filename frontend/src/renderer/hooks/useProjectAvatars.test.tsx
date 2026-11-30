@@ -20,7 +20,7 @@ function cloudProject(id: string, repo?: string): WorkspaceSummary {
 function renderAvatars(workspaces: WorkspaceSummary[]) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-	return renderHook(() => useProjectAvatars(workspaces), { wrapper });
+	return { client, ...renderHook(() => useProjectAvatars(workspaces), { wrapper }) };
 }
 
 describe("useProjectAvatars for Cloud projects", () => {
@@ -50,6 +50,16 @@ describe("useProjectAvatars for Cloud projects", () => {
 		const { result } = renderAvatars([cloudProject("p-3", "https://github.com/acme/widgets")]);
 		await waitFor(() => expect(GET).toHaveBeenCalled());
 		expect(result.current.get("p-3")).toBe("https://avatars.githubusercontent.com/u/1?s=64");
+	});
+
+	it("keeps an avatar it resolved this launch when a later refetch fails", async () => {
+		GET.mockResolvedValue({ data: { repo: "acme/widgets", ownerAvatarUrl: "https://avatars.githubusercontent.com/u/7?v=4" } });
+		const { client, result } = renderAvatars([cloudProject("p-5", "https://github.com/acme/widgets")]);
+		await waitFor(() => expect(result.current.get("p-5")).toBe("https://avatars.githubusercontent.com/u/7?v=4&s=64"));
+		GET.mockResolvedValue({ error: { code: "GITHUB_REPOSITORY_UNAVAILABLE", message: "offline" } });
+		await client.refetchQueries({ queryKey: ["github-repository"] });
+		await waitFor(() => expect(GET).toHaveBeenCalledTimes(2));
+		expect(result.current.get("p-5")).toBe("https://avatars.githubusercontent.com/u/7?v=4&s=64");
 	});
 
 	it("leaves a project without a repository to the letter tile or folder", () => {

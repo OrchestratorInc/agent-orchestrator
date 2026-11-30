@@ -38,7 +38,7 @@ type GitHubStatusResponse struct {
 
 // GitHubRepositoryQuery names the repository GET /github/repository looks up.
 type GitHubRepositoryQuery struct {
-	URL string `query:"url" description:"Repository URL or Git SSH remote, such as a Cloud project's repository."`
+	URL string `query:"url" required:"true" description:"Repository URL or Git SSH remote, such as a Cloud project's repository."`
 }
 
 // GitHubRepositoryResponse is GitHub's current identity for a github.com

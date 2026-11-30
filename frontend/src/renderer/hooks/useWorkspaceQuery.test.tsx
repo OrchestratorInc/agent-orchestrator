@@ -778,6 +778,7 @@ describe("useWorkspaceQuery", () => {
 			name: "cloud-app",
 			kind: "cloud",
 			path: "",
+			repo: "https://github.com/acme/cloud-app",
 			sessions: [],
 		});
 		expect(result.current.data?.[2]).toMatchObject({ id: "__standalone__", name: "Sessions" });

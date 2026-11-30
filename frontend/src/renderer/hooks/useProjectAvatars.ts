@@ -75,6 +75,12 @@ export function projectAvatarKey(project: Pick<WorkspaceSummary, "id" | "hostId"
 	return project.hostId ? `${project.hostId}\u0000${project.id}` : project.id;
 }
 
+// Whether a query has an answer to draw from: a failed refetch clears
+// isSuccess but keeps the last good data, which beats the stored URL.
+function answered(query: { isSuccess: boolean; dataUpdatedAt: number } | undefined): boolean {
+	return Boolean(query && (query.isSuccess || query.dataUpdatedAt > 0));
+}
+
 // A Cloud project's repository: its own main one, or a workspace's first.
 function cloudRepository(project: WorkspaceSummary): string | undefined {
 	return project.repo || project.workspaceRepos?.[0]?.repo || undefined;
@@ -144,7 +150,7 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 		};
 		localProjects.forEach((project, index) => {
 			const query = details[index];
-			if (!query?.isSuccess) return keepKnown(projectAvatarKey(project));
+			if (!answered(query)) return keepKnown(projectAvatarKey(project));
 			const detail = query.data;
 			const ownRepo = detail && "repo" in detail && typeof detail.repo === "string" && detail.repo ? detail.repo : undefined;
 			const repo = ownRepo ?? project.workspaceRepos?.[0]?.repo;
@@ -160,7 +166,7 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 			let canonical: CanonicalGitHubRepo | undefined;
 			if (isGitHubRepository(repo)) {
 				const query = canonicalRepos[githubRepos.indexOf(repo)];
-				if (!query?.isSuccess) {
+				if (!answered(query)) {
 					keepKnown(projectAvatarKey(project));
 					continue;
 				}
