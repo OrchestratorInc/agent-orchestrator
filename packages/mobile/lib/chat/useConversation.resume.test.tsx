@@ -1,5 +1,5 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config";
 
 // The verified connection drops on every app switch and endpoint race. The
@@ -155,4 +155,62 @@ it("still refuses at once where nothing can wait for a connection", async () => 
 	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="nowait" />));
 	await expect(conversation.send("Written while away")).rejects.toThrow(RECONNECTING_ACTION_COPY);
 	expect(reservedSends()).toEqual([]);
+});
+
+// A failed send's record, as the phone keeps it for a Retry after a relaunch.
+function seedFailedSend(machine: string, conversation: string, record: Record<string, unknown>) {
+	fixture.stored.set(`ao.chat.pending.${encodeURIComponent(JSON.stringify([machine, conversation]))}`, JSON.stringify(record));
+}
+
+// Resending a failed message to a different agent reuses its id, waits for the
+// connection, and is then refused by the reservation. The failed message must
+// come back with its Retry and Discard, not stay "waiting" with nothing to
+// resolve while its record still blocks the next send.
+it("puts a failed send back when its resend is refused after the wait", async () => {
+	seedFailedSend("host.a", "refused", { id: "failed-1", draftText: "Try again", text: "Try again", hasAttachments: false, kind: "send", providerSwitch: { targetHarness: "codex" } });
+	const connection = deferred<ServerConfig>();
+	await act(async () => { renderer = create(<Harness cfg={null} machine="host.a" id="refused" waitForConnection={() => connection.promise} />); });
+	expect(conversation.pendingSends.map((item) => [item.id, item.state])).toEqual([["failed-1", "failed"]]);
+
+	let refused: Promise<string> | undefined;
+	await act(async () => { refused = conversation.send("Try again", undefined, undefined, undefined, { targetHarness: "gemini" }, "failed-1"); refused.catch(() => {}); });
+	expect(conversation.pendingSends.map((item) => [item.id, item.state])).toEqual([["failed-1", "waiting"]]);
+	await act(async () => { connection.resolve(tunnel); await expect(refused).rejects.toThrow("different agent or model"); });
+	expect(conversation.pendingSends.map((item) => [item.id, item.state])).toEqual([["failed-1", "failed"]]);
+	expect(reservedSends()).toHaveLength(1);
+	expect(posted("/messages")).toEqual([]);
+});
+
+// The chat screen stays mounted when it moves to another conversation. A send
+// still waiting for the connection belongs to the one it started in: it must
+// not show, restore or deliver anything in the next one.
+describe("a send waiting while the screen moves to another conversation", () => {
+	it("never brings the first conversation's failed send into the next one", async () => {
+		seedFailedSend("host.a", "first", { id: "failed-1", draftText: "Try again", text: "Try again", hasAttachments: false, kind: "send" });
+		const connection = deferred<ServerConfig>();
+		let reject!: (error: Error) => void;
+		const failing = new Promise<ServerConfig>((_resolve, rejectWith) => { reject = rejectWith; });
+		await act(async () => { renderer = create(<Harness cfg={null} machine="host.a" id="first" waitForConnection={() => failing} />); });
+		let resend: Promise<string> | undefined;
+		await act(async () => { resend = conversation.send("Try again", undefined, undefined, undefined, undefined, "failed-1"); resend.catch(() => {}); });
+
+		await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="second" waitForConnection={() => connection.promise} />));
+		expect(conversation.pendingSends).toEqual([]);
+		await act(async () => { reject(new Error("Can't reach A.")); await resend!.catch(() => {}); });
+		expect(conversation.pendingSends).toEqual([]);
+	});
+
+	it("does not deliver the first conversation's send once the connection comes back", async () => {
+		const connection = deferred<ServerConfig>();
+		await act(async () => { renderer = create(<Harness cfg={null} machine="host.a" id="first" waitForConnection={() => connection.promise} />); });
+		let sent: Promise<string> | undefined;
+		await act(async () => { sent = conversation.send("Meant for the first chat"); sent.catch(() => {}); });
+
+		await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="second" waitForConnection={() => connection.promise} />));
+		await act(async () => { connection.resolve(tunnel); await sent!.catch(() => {}); });
+		await expect(sent).rejects.toThrow();
+		expect(posted("/messages")).toEqual([]);
+		expect(reservedSends()).toEqual([]);
+		expect(conversation.pendingSends).toEqual([]);
+	});
 });
