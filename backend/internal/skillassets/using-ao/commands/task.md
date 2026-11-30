@@ -82,18 +82,17 @@ With `--json` the object has three more fields, always present in this mode:
   `[... N chars omitted; full entry: <command> ...]` marker that names the
   command printing the full text.
 - For a task sent to a Chat orchestrator, `reply` is its last answer on the
-  task, including turns that its workers' reports started after its own turn
-  (workers those turns start are followed too);
-  while it is still answering those reports the task reads `running`. A turn
-  a person starts afterwards is a new task and is not included.
-  Once the orchestrator and its workers read as finished, the wait confirms
-  that for about 20 seconds (the daemon delivers a worker's done report after
-  a short delay), so a report-answer turn that starts then is waited for. A
-  timeout or interrupt inside that window exits `4`, not `0`.
-  A report the daemon holds back (retrying a refused delivery, or keeping it
-  for the next message) is not visible to this command, so `reply` can come
-  from before the orchestrator answered it; `workers` still has each
-  worker's own reply.
+  task, including the turns that carry its workers' reports (workers those
+  turns start are followed too). Turns for other work in between, such as
+  another task's brief, are skipped; reports appended to such a turn's
+  message count, but workers that turn starts belong to the other work.
+  The task reads `running` while a report from one of its workers has not
+  reached the orchestrator yet (the daemon can hold a report for minutes,
+  for example while another task's worker is still active) and while the
+  orchestrator is still answering one. After that, one more poll confirms
+  it. With an older daemon that does not report delivery state, the wait
+  instead confirms for about 20 seconds. A timeout or interrupt before that
+  confirmation exits `4`, not `0`.
 - `replyTruncated`: `true` when `reply` was shortened.
 - `workers`: for a task sent to a Chat orchestrator, each worker it started as
   `{sessionId, status, reason, reply, replyTruncated}` (a worker's reply is

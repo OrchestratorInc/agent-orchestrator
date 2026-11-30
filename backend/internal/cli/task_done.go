@@ -45,7 +45,8 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	// first seen back at the agent's prompt after working.
 	var promptSince time.Time
 	// heldDone is an orchestrator task's done reading, held until it has
-	// stood for taskReportSettle: the daemon delivers a worker's report to
+	// stood for settleFor (with no report pending, when the daemon says so):
+	// the daemon delivers a worker's report to
 	// the orchestrator as a new turn only after a debounce, so it can appear
 	// a few seconds after the worker finished.
 	var heldDone *taskResult
@@ -53,7 +54,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	for {
 		if err := ctx.Err(); err != nil {
 			if heldDone != nil {
-				if c.deps.Now().Sub(heldSince) >= taskReportSettle {
+				if c.deps.Now().Sub(heldSince) >= settleFor(*heldDone) {
 					return *heldDone
 				}
 				last = provisionalDone(*heldDone)
@@ -75,7 +76,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 					// A new worker's report gets its own full window.
 					heldSince = c.deps.Now()
 				}
-				if c.deps.Now().Sub(heldSince) < taskReportSettle {
+				if c.deps.Now().Sub(heldSince) < settleFor(obs.result) {
 					held := obs.result
 					heldDone = &held
 					c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
@@ -87,7 +88,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		}
 		if heldDone != nil && obs.readFailed {
 			// The read says nothing new: keep holding through the window.
-			if c.deps.Now().Sub(heldSince) >= taskReportSettle {
+			if c.deps.Now().Sub(heldSince) >= settleFor(*heldDone) {
 				return *heldDone
 			}
 			c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
@@ -162,7 +163,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	}
 
 	if heldDone != nil {
-		if c.deps.Now().Sub(heldSince) >= taskReportSettle {
+		if c.deps.Now().Sub(heldSince) >= settleFor(*heldDone) {
 			return *heldDone
 		}
 		// The timeout ended inside the report window: a worker's report may
@@ -179,7 +180,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	final.result = untilDoneView(final.result)
 	cancel()
 	unsettled := final.result.Status == taskStatusDone && len(final.result.workers) > 0 &&
-		(heldDone == nil || !sameWorkers(*heldDone, final.result) || c.deps.Now().Sub(heldSince) < taskReportSettle)
+		(heldDone == nil || !sameWorkers(*heldDone, final.result) || c.deps.Now().Sub(heldSince) < settleFor(final.result))
 	if finishedReading(final) && !unsettled {
 		return final.result
 	}
@@ -239,6 +240,16 @@ func provisionalDone(res taskResult) taskResult {
 	return res
 }
 
+// settleFor is how long an orchestrator task's done reading must stand. When
+// the daemon reports delivery state, no report is pending at this reading, so
+// one confirming poll is enough; otherwise the fixed taskReportSettle.
+func settleFor(res taskResult) time.Duration {
+	if res.reportsKnown {
+		return taskDonePollInterval
+	}
+	return taskReportSettle
+}
+
 // taskReportSettle is how long an orchestrator task's done reading must
 // stand before `--until done` reports it: the daemon's debounce before it
 // delivers a worker's done report, plus a margin.
@@ -268,6 +279,14 @@ func untilDoneView(res taskResult) taskResult {
 	}
 	if res.Status != taskStatusDone {
 		return res
+	}
+	if len(res.pendingReports) > 0 {
+		res.Status = taskStatusRunning
+		res.Reason = "the workers finished; the orchestrator has not received the report from " + strings.Join(res.pendingReports, ", ") + " yet"
+		return res
+	}
+	if len(res.undeliveredReports) > 0 {
+		res.Reason += "; the report from " + strings.Join(res.undeliveredReports, ", ") + " could not be delivered to the orchestrator, so the reply may not reflect it"
 	}
 	if res.followUp.pending != "" {
 		res.Status = taskStatusRunning

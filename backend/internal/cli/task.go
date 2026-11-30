@@ -58,6 +58,9 @@ const (
 
 const defaultTaskTimeout = 120 * time.Second
 
+// taskTimeoutDefaults is how --timeout's help names its defaults.
+const taskTimeoutDefaults = "2m; 30m with --until done"
+
 // taskGuidanceTimeout bounds the optional sign-in guidance lookup.
 var taskGuidanceTimeout = 5 * time.Second
 
@@ -113,6 +116,13 @@ type taskResult struct {
 	// followUp: the orchestrator turns its workers' reports started after the
 	// task's turn (read by `--until done`; not printed).
 	followUp taskFollowUp
+	// pendingReports names the task's workers whose report has not reached
+	// the orchestrator yet; reportsKnown says the daemon reports delivery
+	// state at all (read by `--until done`; not printed).
+	pendingReports []string
+	// undeliveredReports names workers whose report the daemon gave up on.
+	undeliveredReports []string
+	reportsKnown       bool
 	// goneWorkers: the orchestrator finished and the only workers not done
 	// can no longer be read (for example deleted sessions); not printed.
 	goneWorkers []string
@@ -294,7 +304,8 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.base, "base", "", "Base branch for the worker (requires --worker; default: the project's default branch)")
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
 	f.StringVar(&opts.until, "until", taskUntilStarted, "With --wait: \"started\" returns once the task has started; \"done\" waits until it finished and prints the agent's reply")
-	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing (default 30m with --until done)")
+	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
+	f.Lookup("timeout").DefValue = taskTimeoutDefaults // one help line for both defaults
 	f.BoolVar(&opts.json, "json", false, "Print the result as JSON")
 	return cmd
 }
@@ -345,7 +356,8 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.until, "until", taskUntilStarted, "\"started\" returns once the task has started; \"done\" waits until it finished and prints the agent's reply")
-	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing (default 30m with --until done)")
+	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing")
+	cmd.Flags().Lookup("timeout").DefValue = taskTimeoutDefaults
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Print the result as JSON")
 	return cmd
 }
@@ -876,6 +888,7 @@ func (c *commandContext) signInFix(ctx context.Context, agent string) string {
 // taskSession is the part of GET /sessions/{id} a task status needs.
 type taskSession struct {
 	ID             string    `json:"id"`
+	ProjectID      string    `json:"projectId"`
 	CreatedAt      time.Time `json:"createdAt"`
 	Harness        string    `json:"harness"`
 	Mode           string    `json:"mode"`
@@ -964,14 +977,61 @@ type taskFollowUp struct {
 	spawned, spawnedCurrent []string
 }
 
+// pendingWorkerReports names the workers whose report the daemon has not yet
+// delivered to the orchestrator, and those whose report it gave up on. known
+// is false when that cannot be told (an older daemon, or a failed read); the
+// wait then falls back to a fixed settle time.
+func (c *commandContext) pendingWorkerReports(ctx context.Context, projectID string, workers []string) (pending, undelivered []string, known bool) {
+	if projectID == "" {
+		return nil, nil, false
+	}
+	var out struct {
+		Reports []struct {
+			SessionID     string `json:"sessionId"`
+			DeliveryState string `json:"deliveryState"`
+		} `json:"reports"`
+	}
+	if err := c.getJSON(ctx, "reports?projectId="+url.QueryEscape(projectID), &out); err != nil {
+		return nil, nil, false
+	}
+	known = true
+	for _, r := range out.Reports {
+		if !slices.Contains(workers, r.SessionID) {
+			continue
+		}
+		switch r.DeliveryState {
+		case "":
+			return nil, nil, false // a daemon that does not report delivery state
+		case "pending", "claimed":
+			if !slices.Contains(pending, r.SessionID) {
+				pending = append(pending, r.SessionID)
+			}
+		case "failed", "abandoned":
+			if !slices.Contains(undelivered, r.SessionID) {
+				undelivered = append(undelivered, r.SessionID)
+			}
+		}
+	}
+	return pending, undelivered, known
+}
+
 // workerReportsHeader starts the message the daemon sends an orchestrator
 // with its workers' reports; each report links its worker as
 // "(ao://sessions/<project>/<worker>)".
 const workerReportsHeader = "Reports since your previous turn:"
 
+// workerReportsEnvelope opens the reports the daemon appends to a person's
+// message when one arrives while reports wait for delivery.
+const workerReportsEnvelope = "<ao-worker-reports>"
+
 // reportsFromWorkers reports whether text is a worker-report message that
 // carries a report from one of workers.
 func reportsFromWorkers(text string, workers []string) bool {
+	// Reports arrive as their own message, or appended to a person's next
+	// message inside a <ao-worker-reports> envelope; only that part counts.
+	if _, envelope, ok := strings.Cut(text, workerReportsEnvelope); ok {
+		text = envelope
+	}
 	if !strings.HasPrefix(strings.TrimSpace(text), workerReportsHeader) {
 		return false
 	}
@@ -983,9 +1043,10 @@ func reportsFromWorkers(text string, workers []string) bool {
 	return false
 }
 
-// workerFollowUps reads the turns after turnID that were started by messages
-// from the task's workers (their reports), up to the next turn a person or
-// anything else started. The orchestrator often gives its final answer there.
+// workerFollowUps reads the turns after turnID that carry reports from the
+// task's workers. Turns that carry none, such as another task's brief, are
+// skipped, not a stop: a report turn can come after them. The orchestrator
+// often gives its final answer in a report turn.
 func (conv *taskConversation) workerFollowUps(turnID string, workers []string) taskFollowUp {
 	out := taskFollowUp{replySequence: -1}
 	start := -1
@@ -998,9 +1059,19 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 		return out
 	}
 	batched := map[string]bool{}
+	// hostsReports: turns that answered this task's reports batched into
+	// them (a steer, or a queue drain into another turn's input).
+	hostsReports := map[string]bool{}
 	for _, b := range conv.BatchedDeliveries {
-		if b.DeliveredWithTurnID != "" {
-			batched[b.TurnID] = true
+		if b.DeliveredWithTurnID == "" {
+			continue
+		}
+		batched[b.TurnID] = true
+		for _, msg := range conv.Messages {
+			if msg.TurnID == b.TurnID && msg.Role == "user" &&
+				((msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID)) || reportsFromWorkers(msg.Text, workers)) {
+				hostsReports[b.DeliveredWithTurnID] = true
+			}
 		}
 	}
 	accepted := map[string]bool{turnID: true}
@@ -1012,19 +1083,28 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			// Delivered with another turn's input: that turn answers it.
 			continue
 		}
-		fromWorker, other := turn.RetryOfTurnID != "" && accepted[turn.RetryOfTurnID], false
+		// ours: the turn carries a report from this task's workers (or retries
+		// one that did). foreign: it also carries something else, such as a
+		// person's message the reports were appended to.
+		ours, foreign := turn.RetryOfTurnID != "" && accepted[turn.RetryOfTurnID], false
+		if hostsReports[turn.ID] {
+			ours = true
+		}
 		for _, msg := range conv.Messages {
 			if msg.TurnID != turn.ID || msg.Role != "user" {
 				continue
 			}
-			if msg.Origin != "human" && (slices.Contains(workers, msg.SenderSessionID) || reportsFromWorkers(msg.Text, workers)) {
-				fromWorker = true
+			if (msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID)) || reportsFromWorkers(msg.Text, workers) {
+				ours = true
+				if msg.Origin == "human" {
+					foreign = true
+				}
 			} else {
-				other = true
+				foreign = true
 			}
 		}
-		if !fromWorker || other {
-			break
+		if !ours {
+			continue
 		}
 		accepted[turn.ID] = true
 		order = append(order, turn.ID)
@@ -1032,7 +1112,8 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			superseded[turn.RetryOfTurnID] = true
 		}
 		for _, act := range conv.Activities {
-			if act.TurnID == turn.ID && act.ActivityKind == "ao_action" && detailString(act.Detail, "action") == "session.spawned" {
+			// Workers a turn shared with other work starts belong to that work.
+			if !foreign && act.TurnID == turn.ID && act.ActivityKind == "ao_action" && detailString(act.Detail, "action") == "session.spawned" {
 				if target := detailString(act.Detail, "targetSessionId"); target != "" && !slices.Contains(spawnedBy[turn.ID], target) {
 					spawnedBy[turn.ID] = append(spawnedBy[turn.ID], target)
 				}
@@ -1366,6 +1447,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		}
 		res = c.foldTaskWorkers(ctx, res, workers, current)
 		res.followUp = follow
+		if id.untilDone && res.Status == taskStatusDone {
+			res.pendingReports, res.undeliveredReports, res.reportsKnown = c.pendingWorkerReports(ctx, sess.ProjectID, workers)
+		}
 	}
 	res.phase = eval.phase
 	res.activity = sess.Activity.State

@@ -26461,6 +26461,14 @@ components:
         createdAt:
           format: date-time
           type: string
+        deliveryState:
+          enum:
+          - pending
+          - claimed
+          - acknowledged
+          - failed
+          - abandoned
+          type: string
         id:
           type: string
         message:

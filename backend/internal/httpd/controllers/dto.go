@@ -94,6 +94,10 @@ type ReportResponse struct {
 	Outputs     []ReportOutputResponse `json:"outputs,omitempty"`
 	CreatedAt   time.Time              `json:"createdAt"`
 	RepeatCount int64                  `json:"repeatCount"`
+	// DeliveryState is where the report is in its delivery to the
+	// orchestrator: pending or claimed until it reaches it, then acknowledged
+	// (or failed / abandoned).
+	DeliveryState string `json:"deliveryState,omitempty" enum:"pending,claimed,acknowledged,failed,abandoned"`
 }
 
 // ListReportsResponse contains a project's ordered persisted reports.
