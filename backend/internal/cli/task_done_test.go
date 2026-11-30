@@ -1187,3 +1187,36 @@ func TestTaskWaitUntilDoneUnsettledHoldIsInProgress(t *testing.T) {
 		}
 	})
 }
+
+// A done reading that gains a worker restarts the report window, so that
+// worker's report is waited for too.
+func TestTaskWaitUntilDoneNewWorkerRestartsTheReportWindow(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+	for _, w := range []string{"w0", "w1"} {
+		d.set("GET /api/v1/sessions/"+w, 200, chatSession(w, "waiting_input"))
+		d.set("GET /api/v1/sessions/"+w+"/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	}
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		e := deps.Now().Sub(start)
+		turns := `{"id":"t2","state":"completed"}`
+		msgs := `{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w0."}`
+		acts := spawnAct("a0", "t2", "w0")
+		if e >= 10*time.Second { // w0's report answered; that turn started w1, which already finished
+			turns += `,{"id":"t3","state":"completed"}`
+			msgs += `,` + reportMsg("m3", "t3", 3, "w0") + `,{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"Started w1."}`
+			acts += `,` + spawnAct("a1", "t3", "w1")
+		}
+		if e >= 28*time.Second { // w1's report, delivered after its debounce
+			turns += `,{"id":"t4","state":"completed"}`
+			msgs += `,` + reportMsg("m5", "t4", 5, "w1") + `,{"id":"m6","turnId":"t4","sequence":6,"role":"assistant","origin":"provider","text":"FINAL: both done."}`
+		}
+		return 200, `{"turns":[` + turns + `],"messages":[` + msgs + `],"activities":[` + acts + `]}`
+	})
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["reply"] != "FINAL: both done." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}

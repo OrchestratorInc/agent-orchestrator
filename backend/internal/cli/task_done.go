@@ -71,7 +71,8 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		cancel()
 		if finishedReading(obs) {
 			if obs.result.Status == taskStatusDone && len(obs.result.workers) > 0 {
-				if heldDone == nil {
+				if heldDone == nil || !sameWorkers(*heldDone, obs.result) {
+					// A new worker's report gets its own full window.
 					heldSince = c.deps.Now()
 				}
 				if c.deps.Now().Sub(heldSince) < taskReportSettle {
@@ -178,7 +179,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	final.result = untilDoneView(final.result)
 	cancel()
 	unsettled := final.result.Status == taskStatusDone && len(final.result.workers) > 0 &&
-		(heldDone == nil || c.deps.Now().Sub(heldSince) < taskReportSettle)
+		(heldDone == nil || !sameWorkers(*heldDone, final.result) || c.deps.Now().Sub(heldSince) < taskReportSettle)
 	if finishedReading(final) && !unsettled {
 		return final.result
 	}
@@ -214,6 +215,19 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	}
 	out.Fix = fmt.Sprintf("keep waiting with `ao task wait %s --until done`, or check `ao task status %s`", id, id)
 	return out
+}
+
+// sameWorkers reports whether two readings name the same workers.
+func sameWorkers(a, b taskResult) bool {
+	if len(a.workers) != len(b.workers) {
+		return false
+	}
+	for i := range a.workers {
+		if a.workers[i].SessionID != b.workers[i].SessionID {
+			return false
+		}
+	}
+	return true
 }
 
 // provisionalDone is an orchestrator task's done reading that has not yet
