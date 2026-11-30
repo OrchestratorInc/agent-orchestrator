@@ -1,6 +1,6 @@
 import * as Application from "expo-application";
 import * as WebBrowser from "expo-web-browser";
-import { NativeModules, Platform } from "react-native";
+import { AppState, NativeModules, Platform } from "react-native";
 import { parseLoopbackCallback } from "./agentLogin";
 
 // One-tap coding-agent sign-in: the provider's own page in the browser that
@@ -45,14 +45,50 @@ export class BrowserSignInUnavailable extends Error {
 }
 
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+// The redirect wakes the app a beat after the listener answers it; a return
+// with no callback by then came from somewhere else.
+const RETURN_GRACE_MS = 1_500;
+
+export type BrowserSignInOptions = {
+	/**
+	 * Android only: the person came back to the app and the redirect hasn't
+	 * arrived (the Custom Tab closed or was left). The listener keeps waiting,
+	 * so a browser that finishes later still completes the sign-in.
+	 */
+	onReturnWithoutCallback?: () => void;
+};
 
 export type BrowserSignIn<Login extends { state: string; authorizeUrl: string }> = {
 	/** The listener's port, for the redirect the authorize URL names. */
 	port: number;
 	/** Opens the browser and resolves with the authorization code. */
-	run(login: Login): Promise<string>;
+	run(login: Login, options?: BrowserSignInOptions): Promise<string>;
 	cancel(): void;
 };
+
+/**
+ * Call `onReturn` each time the app comes back to the foreground after leaving
+ * it, unless `settled()` by the end of the grace period. Returns the stop.
+ */
+function watchReturns(settled: () => boolean, onReturn: (() => void) | undefined): () => void {
+	if (!onReturn) return () => undefined;
+	let left = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const subscription = AppState.addEventListener("change", (state) => {
+		if (state !== "active") {
+			left = true;
+			clearTimeout(timer);
+			return;
+		}
+		if (!left) return;
+		left = false;
+		timer = setTimeout(() => { if (!settled()) onReturn(); }, RETURN_GRACE_MS);
+	});
+	return () => {
+		clearTimeout(timer);
+		subscription.remove();
+	};
+}
 
 /**
  * Start listening for a sign-in redirect on `port` (0 for any free one).
@@ -72,8 +108,11 @@ export async function prepareBrowserSignIn<Login extends { state: string; author
 	let cancelWait: (() => void) | undefined;
 	return {
 		port: bound,
-		async run(login) {
+		async run(login, options) {
 			const callback = native.waitForCallback();
+			let answered = false;
+			callback.then(() => { answered = true; }, () => { answered = true; });
+			let stopWatching: () => void = () => undefined;
 			const stopped = new Promise<never>((_resolve, reject) => {
 				cancelWait = () => reject(Object.assign(new Error("Sign-in cancelled."), { name: "AbortError" }));
 			});
@@ -91,10 +130,14 @@ export async function prepareBrowserSignIn<Login extends { state: string; author
 					if (!target) throw Object.assign(new Error("Sign-in cancelled."), { name: "AbortError" });
 					return parseLoopbackCallback(target, login.state);
 				}
+				// A Custom Tab gives no word when it closes: coming back without the
+				// redirect is the only sign the person left it.
+				stopWatching = watchReturns(() => answered || cancelled, options?.onReturnWithoutCallback);
 				await WebBrowser.openBrowserAsync(login.authorizeUrl, { showInRecents: true });
 				const target = await Promise.race([callback, stopped, timeout]);
 				return parseLoopbackCallback(target, login.state);
 			} finally {
+				stopWatching();
 				native.stop();
 				if (Platform.OS === "ios" && !cancelled) WebBrowser.dismissAuthSession();
 			}
