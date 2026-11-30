@@ -1608,14 +1608,14 @@ func TestSessionClaimPRReview_RestoresSwitchesWhenTheClaimIsRefused(t *testing.T
 	}
 }
 
-// "turn failed" replaces only a label that would otherwise read idle: a
-// working or exited agent keeps its state, and `session get` shows the error.
+// "turn failed" replaces only the idle label: a working, exited or unknown
+// ("-") agent keeps its state, and `session get` shows the error.
 func TestSessionActivityLabelShowsTurnFailedOnlyInPlaceOfIdle(t *testing.T) {
 	for _, tc := range []struct {
 		state, lastTurnError, provision, want string
 	}{
 		{state: "idle", lastTurnError: "boom", want: "turn failed"},
-		{state: "", lastTurnError: "boom", want: "turn failed"},
+		{state: "", lastTurnError: "boom", want: "-"},
 		{state: "working", lastTurnError: "boom", want: "working"},
 		{state: "exited", lastTurnError: "boom", want: "exited"},
 		{state: "idle", want: "idle"},
@@ -1646,5 +1646,36 @@ func TestReadableTurnError(t *testing.T) {
 		if got := readableTurnError(tc.raw); got != tc.want {
 			t.Errorf("readableTurnError(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
+	}
+}
+
+// With --include-terminated the list request already returns terminated
+// sessions (no separate count). A project whose only orchestrator is
+// terminated must still read "(no active sessions)", not as if a live
+// orchestrator were hidden.
+func TestSessionList_IncludeTerminatedCountsTerminatedOrchestratorAsNotLive(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/sessions" || r.URL.Query().Has("active") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"sessions":[`+sessionJSON("demo-orch-old", "demo", "orchestrator", "terminated", true)+`]}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{
+		ProcessAlive: func(int) bool { return true },
+	}, "session", "ls", "--project", "demo", "--include-terminated")
+	if err != nil {
+		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
+	}
+	if !strings.Contains(out, "(no active sessions)") || strings.Contains(out, "worker sessions") {
+		t.Fatalf("a terminated orchestrator read as a live hidden one:\n%s", out)
+	}
+	if !strings.Contains(out, "1 terminated orchestrator session hidden. Use --all --include-terminated to show.") {
+		t.Fatalf("hint for the terminated orchestrator missing:\n%s", out)
 	}
 }

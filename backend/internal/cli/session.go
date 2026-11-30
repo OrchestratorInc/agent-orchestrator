@@ -763,11 +763,16 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	if err := c.getJSON(ctx, apiPath("sessions", params), &res); err != nil {
 		return err
 	}
-	hiddenOrchestratorCount := 0
+	// With --include-terminated the list already holds terminated sessions, so
+	// count the terminated orchestrators it hides here: they are not live.
+	hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount := 0, 0
 	if !opts.all {
 		for _, sess := range res.Sessions {
 			if sess.Kind == "orchestrator" {
 				hiddenOrchestratorCount++
+				if sess.IsTerminated {
+					hiddenTerminatedOrchestratorCount++
+				}
 			}
 		}
 	}
@@ -783,14 +788,14 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 		}
 		return nil
 	}
-	hiddenTerminatedCount, hiddenTerminatedOrchestratorCount := 0, 0
+	hiddenTerminatedCount := 0
 	if !opts.includeTerminated {
 		terminatedCount, terminatedOrchestratorCount, err := c.countHiddenTerminated(ctx, opts.project, opts.all)
 		if err != nil {
 			return err
 		}
 		hiddenTerminatedCount = terminatedCount
-		hiddenTerminatedOrchestratorCount = terminatedOrchestratorCount
+		hiddenTerminatedOrchestratorCount += terminatedOrchestratorCount
 		hiddenOrchestratorCount += terminatedOrchestratorCount
 	}
 	prSummaries, err := c.listSessionPRSummaries(ctx, sessions)
@@ -1411,9 +1416,9 @@ func sessionActivityLabel(sess sessionDTO) string {
 	if sess.ProvisionState == "failed" {
 		return "start failed"
 	}
-	// Only where it would otherwise read plain idle: an exited or working
-	// agent says so, and `session get` still shows the error.
-	if sess.LastTurnError != "" && (sess.Activity.State == "idle" || sess.Activity.State == "") {
+	// Only where it would otherwise read idle: an exited, working or unknown
+	// ("-") agent keeps its label, and `session get` still shows the error.
+	if sess.LastTurnError != "" && sess.Activity.State == "idle" {
 		return "turn failed"
 	}
 	return emptyDash(sess.Activity.State)
