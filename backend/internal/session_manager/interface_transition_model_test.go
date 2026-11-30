@@ -118,7 +118,7 @@ func (h *transitionModel) injectFault(rt *rapid.T) (string, func()) {
 		if h.mode == domain.SessionModeTUI {
 			h.chat.startErr = errInjected
 		} else {
-			h.runtime.createErr = errInjected // the terminal runtime refuses to start
+			h.runtime.createErr = errInjected
 		}
 	case "source-stop":
 		if h.mode == domain.SessionModeTUI {
@@ -139,7 +139,6 @@ func (h *transitionModel) begin(rt *rapid.T) (domain.SessionInterfaceTransition,
 	transition, err := h.manager.StartInterfaceTransition(context.Background(), "session-1", target, policy, domain.SessionInterfaceTransitionHistoryStrict)
 	step := fmt.Sprintf("%s->%s policy=%s fault=%s", h.mode, target, policy, fault)
 	if err != nil {
-		// A refused switch must not have started anything.
 		h.steps = append(h.steps, step+" refused: "+err.Error())
 		if _, active, getErr := h.store.GetActiveSessionInterfaceTransition(context.Background(), "session-1"); getErr != nil || active {
 			rt.Fatalf("%s: refused switch left an active transition (err=%v)\nsteps:\n%s", step, getErr, strings.Join(h.steps, "\n"))
