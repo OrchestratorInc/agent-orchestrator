@@ -44,10 +44,11 @@ func TestReopenedItemKeepsItsTextAndRaisesItsRevision(t *testing.T) {
 		t.Fatalf("ended reasoning = %q %q, want completed \"a\"", activity.Status, activity.StreamedText)
 	}
 
-	// Late chunks: reasoning reports running again and both rows stream on.
+	// Late chunks, in the driver's order: the delta reaches the completed row
+	// first, then reasoning reports running again; both rows stream on.
 	h.conv.emit(
-		reasoning(ports.ChatEventActivityStarted, domain.ActivityStatusRunning, ""),
 		ports.ChatEvent{Kind: ports.ChatEventReasoningDelta, ProviderTurnID: "pt-1", ProviderItemID: "msg_1", Delta: "c"},
+		reasoning(ports.ChatEventActivityStarted, domain.ActivityStatusRunning, ""),
 		ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "pt-1", ProviderItemID: "msg_1", Delta: "d"},
 	)
 	reopened := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {

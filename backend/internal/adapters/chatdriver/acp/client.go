@@ -780,10 +780,12 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.settleFinishedCompaction(emit)
 	}
 	// inTurn: an item of this update ends the one its stream was writing,
-	// and ended collects it, to complete after this update's own events
-	// (text_items.go).
+	// and ended collects it, to complete after this update's own events;
+	// reopened collects the start of an ended item a late chunk opens again,
+	// emitted after them too (text_items.go).
 	inTurn := turnID != "" && cycle == nil && !replaying
 	var ended []endedText
+	var reopened []ports.ChatEvent
 	switch {
 	case update.AgentMessageChunk != nil:
 		if c.steerAcknowledgement(turnID, contentText(update.AgentMessageChunk.Content)) {
@@ -817,11 +819,11 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			// A steer goes to the parent turn, so a subagent's reply stays one
 			// message.
 			id := c.providerItemID(segmentedMessageID(update.AgentMessageChunk.MessageId, "assistant", itemTurn, 0))
-			follows, reopened := c.followTextItem(inTurn, parentToolUseID(update.AgentMessageChunk.Meta),
+			follows, opensAgain := c.followTextItem(inTurn, parentToolUseID(update.AgentMessageChunk.Meta),
 				textItem{itemNested, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
 			ended = append(ended, follows...)
-			if reopened {
-				emit(nestedMessageStartedEvent(turnID, id, parentID))
+			if opensAgain {
+				reopened = append(reopened, nestedMessageStartedEvent(turnID, id, parentID))
 			}
 			existed, late := c.appendItemText(cycle, itemNested, id, parentID, delta)
 			defer c.emitSettledCycle(late)
@@ -859,11 +861,11 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		id := c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
 		// A subagent's reasoning is a top-level row, but it is written in the
 		// subagent's stream.
-		follows, reopened := c.followTextItem(inTurn, parentToolUseID(update.AgentThoughtChunk.Meta),
+		follows, opensAgain := c.followTextItem(inTurn, parentToolUseID(update.AgentThoughtChunk.Meta),
 			textItem{itemThought, id}, agentNamedItem(update.AgentThoughtChunk.MessageId))
 		ended = append(ended, follows...)
-		if reopened {
-			emit(reasoningStartedEvent(turnID, id))
+		if opensAgain {
+			reopened = append(reopened, reasoningStartedEvent(turnID, id))
 		}
 		existed, late := c.appendItemText(cycle, itemThought, id, "", delta)
 		defer c.emitSettledCycle(late)
@@ -966,6 +968,9 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			emit(ports.ChatEvent{Kind: ports.ChatEventRateLimits, RateLimits: limits})
 		}
 		c.trackClaudeRateLimit(update.UsageUpdate.Meta, time.Now())
+	}
+	for _, event := range reopened {
+		emit(event)
 	}
 	c.completeEndedText(turnID, ended, emit)
 	return nil

@@ -231,7 +231,7 @@ func TestACPLateChunkReopensAnEndedItem(t *testing.T) {
 	assertTrace(t, events,
 		"+msg_1", "msg_1~a",
 		"msg_1~b", "msg_1=a",
-		"+msg_1", "msg_1~c", "msg_1=b", // reopened: it streams again
+		"msg_1~c", "+msg_1", "msg_1=b", // reopened: it streams again
 		"msg_1~d", // the stream interleaves now, so nothing ends early
 		"tool call-1 running",
 		"msg_2~e",
@@ -440,6 +440,60 @@ func TestACPEndedItemsShareTheirFrameIdentity(t *testing.T) {
 	replayed := feed(t, c, false, journaled()...)
 	if got := identities(replayed); !slices.Equal(got, want) {
 		t.Fatalf("replayed identities:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// A daemon upgraded during a turn gets the prompt replayed from its first
+// frame, and drops the identities the earlier version already projected. That
+// version never ended items early, so a late chunk's delta was the first event
+// of its frame. It keeps that identity here: the start of the item it reopens
+// comes after it, with the frame's next index, as completions do. Moved, the
+// delta would be projected a second time.
+func TestACPReopenedItemsKeepTheirDeltaIdentity(t *testing.T) {
+	updates := []acpsdk.SessionUpdate{
+		thoughtChunk("msg_1", "", "a"),
+		toolCallChunk("call-1", "", acpsdk.ToolCallStatusInProgress),
+		thoughtChunk("msg_1", "", "b"), // late reasoning, after a tool call
+		toolCallChunk("task-1", "", acpsdk.ToolCallStatusInProgress),
+		messageChunk("sub_1", "task-1", "x"),
+		toolCallChunk("sub-call", "task-1", acpsdk.ToolCallStatusInProgress),
+		messageChunk("sub_1", "task-1", "y"), // late subagent prose, after its tool call
+	}
+	journaled := frames(updates...)
+	for i := range journaled {
+		journaled[i].Meta = map[string]any{persistenthost.ACPEventIDMetaKey: fmt.Sprintf("frame-%d", i+1)}
+	}
+	// What the earlier version projected for these frames.
+	earlier := []string{
+		"frame-1:0 activity.started msg_1", "frame-1:1 reasoning.delta msg_1",
+		"frame-2:0 activity.started call-1",
+		"frame-3:0 reasoning.delta msg_1",
+		"frame-4:0 activity.started task-1",
+		"frame-5:0 activity.started sub_1", "frame-5:1 activity.text sub_1",
+		"frame-6:0 activity.started sub-call",
+		"frame-7:0 activity.text sub_1",
+	}
+	c := liveConversation()
+	var got []string
+	for _, event := range feed(t, c, false, journaled...) {
+		got = append(got, fmt.Sprintf("%s %s %s", event.ProviderEventID, event.Kind, event.ProviderItemID))
+	}
+	want := []string{
+		"frame-1:0 activity.started msg_1", "frame-1:1 reasoning.delta msg_1",
+		"frame-2:0 activity.started call-1", "frame-2:1 activity.completed msg_1",
+		"frame-3:0 reasoning.delta msg_1", "frame-3:1 activity.started msg_1",
+		"frame-4:0 activity.started task-1",
+		"frame-5:0 activity.started sub_1", "frame-5:1 activity.text sub_1",
+		"frame-6:0 activity.started sub-call", "frame-6:1 activity.completed sub_1",
+		"frame-7:0 activity.text sub_1", "frame-7:1 activity.started sub_1",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("identities:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+	for _, identity := range earlier {
+		if !slices.Contains(got, identity) {
+			t.Fatalf("the earlier version's %q moved; replayed:\n  %s", identity, strings.Join(got, "\n  "))
+		}
 	}
 }
 

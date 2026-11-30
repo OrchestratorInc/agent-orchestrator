@@ -31,13 +31,15 @@ import (
 // when it ends, and a history replay settles each turn whole, so replayed
 // events keep their identities.
 //
-// An update's completions are emitted after its own events. A host-journaled
-// update numbers its events in order (frame:index), and a host replays a
-// prompt from its first frame, with these records empty as at the prompt's
-// start, to a daemon that drops the identities it has already projected. The
-// replay ends the same items at the same frames, and the update's own events
-// keep the indices an earlier daemon version gave them, so one that projected
-// part of a turn before an upgrade is neither repeated nor lost.
+// What an update adds here, the completions it causes and the start of an item
+// it reopens, is emitted after its own events. A host-journaled update numbers
+// its events in order (frame:index), and a host replays a prompt from its
+// first frame, with these records empty as at the prompt's start, to a daemon
+// that drops the identities it has already projected. The replay ends the
+// same items at the same frames, and the update's own events, a late chunk's
+// delta among them, keep the indices an earlier daemon version gave them, so
+// one that projected part of a turn before an upgrade is neither repeated nor
+// lost.
 
 // textItem is one message, reasoning or subagent-message item.
 type textItem struct {
