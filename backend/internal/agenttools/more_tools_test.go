@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -250,5 +251,23 @@ func TestLocalOnlyToolsAreNotRemoteSafe(t *testing.T) {
 		if len(tool.Name) > 64 {
 			t.Errorf("%s is longer than 64 characters", tool.Name)
 		}
+	}
+}
+
+func TestClipKeepsWholeCharacters(t *testing.T) {
+	text := "ab" + strings.Repeat("😀", 10) // each emoji is 4 bytes
+	for limit := 0; limit <= len(text); limit++ {
+		if got := clip(text, limit); !utf8.ValidString(got) {
+			t.Fatalf("clip(%d) = %q is not valid UTF-8", limit, got)
+		}
+		if got := cutAtRune(text, limit); !utf8.ValidString(got) || len(got) > limit {
+			t.Fatalf("cutAtRune(%d) = %q", limit, got)
+		}
+	}
+	if got := clip(text, 4); got != "ab…" {
+		t.Fatalf("clip mid-emoji = %q", got)
+	}
+	if got := clip("short", 10); got != "short" {
+		t.Fatalf("clip within limit = %q", got)
 	}
 }

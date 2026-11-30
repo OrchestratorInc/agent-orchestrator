@@ -147,7 +147,7 @@ func result(v any) mcprpc.Result {
 	}
 	text := string(raw)
 	if len(text) > maxResultChars {
-		text = text[:maxResultChars] + "\n…(truncated: narrow the request, for example with a smaller limit)"
+		text = cutAtRune(text, maxResultChars) + "\n…(truncated: narrow the request, for example with a smaller limit)"
 	}
 	return mcprpc.TextResult(text, nil)
 }

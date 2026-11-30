@@ -3,6 +3,7 @@ package agenttools
 import (
 	"net/url"
 	"time"
+	"unicode/utf8"
 )
 
 // The DTOs below mirror only the daemon response fields the tools return,
@@ -147,5 +148,18 @@ func clip(text string, limit int) string {
 	if len(text) <= limit {
 		return text
 	}
-	return text[:limit] + "…"
+	return cutAtRune(text, limit) + "…"
+}
+
+// cutAtRune returns text's first limit bytes, backed up to a character
+// boundary so the cut never splits a multi-byte UTF-8 character.
+func cutAtRune(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
