@@ -39,6 +39,7 @@ export type GlobalSettingsSection =
 	| "notifications"
 	| "billing"
 	| "remoteHosts"
+	| "mcp"
 	| "coder"
 	| "mobile"
 	| "shortcuts"

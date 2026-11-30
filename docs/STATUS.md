@@ -155,6 +155,10 @@ surface (`npm run sqlc`, `npm run api`).
   kill/restore; worker reports with attention state and artifact/PR outputs.
 - Project `autoReview` defaults copied into sessions, with per-session controls
   and idle/eligible-head gating. Workspace/PR/commit inspection is separate from merge.
+- Local MCP for outside apps (ADR 0008): loopback-only `POST /api/v1/mcp` with
+  15 project, session, orchestrator and event tools, the daemon's own OAuth
+  sign-in (pairing code, PKCE, read or full access), `ao mcp pair/apps/url`, and
+  Settings → Connected apps.
 
 ### Frontend (Electron + React)
 

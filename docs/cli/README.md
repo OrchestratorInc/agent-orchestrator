@@ -139,6 +139,9 @@ the report. Re-running skips rows that already exist.
 | `ao dev import-projects`            | `POST /api/v1/dev/import-projects`             |
 | `ao browser ...`                    | `GET /api/v1/browser/status`, `POST /api/v1/browser/commands` |
 | `ao browser chrome status\|setup\|remove` | `GET`, `POST`, `DELETE /api/v1/browser/chrome` |
+| `ao mcp pair`                       | `POST /api/v1/mcp/pairing-code`; a one-time code for the MCP approval page (ADR 0008) |
+| `ao mcp apps` / `ao mcp apps revoke <id> [--yes]` | `GET /api/v1/mcp/apps`, `DELETE /api/v1/mcp/apps/{id}` |
+| `ao mcp url`                        | Reads the run file; prints the local MCP address and the `claude mcp add` command |
 | `ao hooks <agent> <event>`          | `POST /api/v1/sessions/{id}/activity` (hidden) |
 
 `ao agent ls` asks the daemon to ensure display readiness, then prints the

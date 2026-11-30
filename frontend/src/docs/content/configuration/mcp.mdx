@@ -1,0 +1,57 @@
+---
+title: Connect MCP apps
+description: Let Claude Code and other MCP apps on this computer see your projects, ask orchestrators and start workers.
+---
+
+Orchestrator serves an MCP endpoint on this computer. An MCP app you approve, such as Claude Code running in your own terminal, can then list projects and sessions, search past sessions, ask a project's orchestrator to do something, start and fork workers, message and stop sessions, start code reviews, schedule automations, and wait for changes. Agents inside Orchestrator keep using the `ao` CLI; this is for apps outside it.
+
+## Connect Claude Code
+
+1. In Orchestrator, open **Settings → Connected apps** and choose **Copy Claude Code command**, or run `ao mcp url`. Paste the command into a terminal:
+
+   ```bash
+   claude mcp add --transport http --scope user orchestrator http://localhost:3001/api/v1/mcp
+   ```
+
+   The port is your daemon's; the copied command always has the right one.
+2. In Claude Code, run `/mcp`, choose **orchestrator** and **Authenticate**. Your browser opens Orchestrator's approval page.
+3. Get an approval code: **Settings → Connected apps → Get approval code**, or run `ao mcp pair`. Type it on the page, choose **Read only** or **Full**, and approve. The code works once and expires after 10 minutes.
+
+Claude Code now lists tools such as `mcp__orchestrator__project_list` and `mcp__orchestrator__worker_spawn`. Ask it, for example, "What are my Orchestrator projects doing?" or "Ask the api project's orchestrator to fix the flaky login test and tell me when there's a PR."
+
+## Access
+
+An app approved for **Read only** gets the read tools. An app approved for **Full** gets both columns.
+
+| Area | Read only | Full adds |
+| --- | --- | --- |
+| Projects | `status`, `project_list`, `project_get` | `project_add` |
+| Sessions | `session_list`, `session_get`, `session_history`, `session_search` | `worker_spawn`, `session_send`, `session_interrupt`, `session_kill`, `session_restore`, `session_rename`, `session_fork`, `session_claim_pr` |
+| Orchestrators | | `orchestrator_ensure`, `orchestrator_ask` |
+| Reviews | `review_list` | `review_trigger`, `review_cancel` |
+| Automations | `automation_list`, `automation_get`, `automation_runs` | `automation_create`, `automation_update`, `automation_delete` |
+| Cues | `cue_list` | `cue_create` |
+| Agents | `agent_list`, `account_list` | |
+| Events | `wait_for_event` | |
+
+Each tool makes the same request the matching `ao` command or Settings screen makes, so it accepts and refuses the same things. Results never include project environment values, session metadata, or agent account emails and keys. `session_claim_pr` will not take a pull request from another live session unless the app passes `allow_takeover`. Session history is the conversation itself, so it includes anything typed into it, secrets too; approve an app for Read only only if you would let it read your chats.
+
+Every session a tool returns carries a `link` such as `ao-app://sessions/api/api-7`. Claude Code shows sessions as links, and clicking one opens that session in the Orchestrator desktop app.
+
+## Revoke an app
+
+**Settings → Connected apps** lists every approved app with its access and when it last used Orchestrator. **Revoke** ends its access at once; `ao mcp apps` and `ao mcp apps revoke <id>` do the same from a terminal. A revoked app can connect again with a new approval code.
+
+## How it is protected
+
+- The endpoint and its sign-in pages answer only on this computer's loopback address. They are not served to paired phones, other machines, or the remote-access tunnel.
+- Web pages cannot use it: requests from a browser are refused, and approving an app needs a code only Settings or `ao mcp pair` shows.
+- Sign-in follows MCP's OAuth flow with PKCE. Access tokens last an hour and renew themselves for up to 30 days; Orchestrator stores only their hashes.
+- Like the `ao` CLI, this does not guard against software already running as you on this computer.
+
+## Troubleshooting
+
+- **Claude Code says it cannot connect:** check that Orchestrator is running and that the port in the command matches `ao mcp url`.
+- **The approval page says the code is wrong:** get a new one. Each code works once, and after five wrong codes the page asks you to start the sign-in again from the app.
+- **A tool reports `NOT_IMPLEMENTED` or a daemon error code:** the same request fails from the `ao` CLI too; the message names the cause.
+- **Starting a worker or an orchestrator takes a while:** the tool returns once the session exists. Follow it with `wait_for_event` or `session_get`.
