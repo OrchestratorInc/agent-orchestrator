@@ -164,37 +164,33 @@ func (c *conflictCache) baseSHA(ctx context.Context, root, target, stamp string,
 }
 
 // probeCommit reports whether rev names a commit in root's repository, and
-// whether git answered at all. git exits non-zero for a missing object; a git
-// that could not start, or a read canceled under it, says nothing about it.
+// whether git answered at all. It asks `rev-parse --verify --quiet`, which
+// exits 1 only when the name resolves to no commit; `cat-file -e` exits 128
+// for a missing object and for a fatal error (a broken config) alike.
 func probeCommit(ctx context.Context, root, rev string) (exists, answered bool) {
-	err := workspaceGitCommand(ctx, root, "cat-file", "-e", rev+"^{commit}").Run()
-	return probeOutcome(ctx, err)
+	sha, answered := probeRef(ctx, root, rev)
+	return sha != "", answered
 }
 
 // probeRef resolves rev to a commit SHA, "" when git answers that it names
-// none, with answered as for probeCommit.
+// none. Only exit status 1 is that answer: a git that could not start, died on
+// a fatal error (exit 128), or was canceled says nothing, and nothing is
+// remembered from it.
 func probeRef(ctx context.Context, root, rev string) (sha string, answered bool) {
 	cmd := workspaceGitCommand(ctx, root, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
-	found, answered := probeOutcome(ctx, cmd.Run())
-	if !found {
-		return "", answered
-	}
-	return strings.TrimSpace(stdout.String()), true
-}
-
-func probeOutcome(ctx context.Context, err error) (ok, answered bool) {
+	err := cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
 	case ctx.Err() != nil:
-		return false, false
+		return "", false
 	case err == nil:
-		return true, true
-	case errors.As(err, &exitErr):
-		return false, true
+		return strings.TrimSpace(stdout.String()), true
+	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+		return "", true
 	default:
-		return false, false
+		return "", false
 	}
 }
 

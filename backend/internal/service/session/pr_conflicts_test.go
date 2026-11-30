@@ -294,3 +294,29 @@ func TestPRConflictFilesNeverRemembersAGitThatCouldNotRun(t *testing.T) {
 		t.Fatalf("conflict files once git runs again = %v, want %v", got, want)
 	}
 }
+
+// git exits 128 on a fatal error, such as a broken config, before it looks at
+// any ref; that is not an answer that the head or base is missing, so once the
+// config is repaired the next read computes the files with no ref change.
+func TestPRConflictFilesNeverRemembersAFatalGitError(t *testing.T) {
+	repo, head := conflictRepo(t, "x.txt")
+	config := filepath.Join(repo, ".git", "config")
+	good, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, append(append([]byte{}, good...), []byte("[broken\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{}
+	pr := domain.PullRequest{HeadSHA: head, TargetBranch: "main"}
+	if got := svc.prConflictFiles(context.Background(), repo, pr); got != nil {
+		t.Fatalf("conflict files with a broken config = %v, want nil", got)
+	}
+	if err := os.WriteFile(config, good, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := svc.prConflictFiles(context.Background(), repo, pr), []string{"x.txt"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conflict files once the config is repaired = %v, want %v", got, want)
+	}
+}
