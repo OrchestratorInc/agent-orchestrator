@@ -148,7 +148,7 @@ vi.mock("./types", async (importOriginal) => ({
 	can: () => false,
 	sendWaitsInQueue: (await importOriginal<typeof import("./types")>()).sendWaitsInQueue,
 }));
-vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation }));
+vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation, clientMessageId: () => "send-1" }));
 vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitchMenu }));
 // Whether the chat says its content is on screen, for session-open timing.
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
@@ -362,5 +362,34 @@ describe("Switching the chat's agent", () => {
 	it("offers none to a terminated orchestrator, which must be restarted first", async () => {
 		await mount({ ...(orchestrator as object), isTerminal: true } as never);
 		expect(lastEnabled()).toBe(false);
+	});
+});
+
+// A send waiting for the machine's connection says so. A plain message sent
+// while the agent is idle says it under its early copy in the conversation;
+// one with files or quotes, one sent while the agent works and a steer have no
+// early copy that can, so the waiting send shows above the composer instead.
+describe("A send waiting for the machine's connection", () => {
+	const waiting = { id: "send-1", draftText: "Ship it", text: "Ship it", kind: "send", state: "waiting", hasAttachments: false };
+
+	it("says it is waiting when no early copy of the message can", async () => {
+		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
+		await mount();
+		expect(bannerTitles()).toContain("Waiting to send…");
+	});
+
+	it("leaves it to the message's early copy for a plain message sent while the agent is idle", async () => {
+		const sendConversation = vi.fn(() => new Promise<string>(() => {}));
+		fixtures.conversation = {
+			...fixtures.conversation,
+			snapshot: { ...fixtures.conversation.snapshot, conversationId: "c-1", controller: { state: "ready" } },
+			send: sendConversation,
+		} as typeof fixtures.conversation;
+		await mount();
+		await act(async () => { void composer().props.onSend("Ship it"); });
+		expect(sendConversation).toHaveBeenCalled();
+		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
+		await rerender();
+		expect(bannerTitles()).not.toContain("Waiting to send…");
 	});
 });
