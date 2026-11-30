@@ -222,4 +222,29 @@ describe("HarnessConnectorsTab", () => {
 		expect(screen.getByRole("button", { name: /Check again/ })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Browse apps/ })).not.toBeInTheDocument();
 	});
+
+	it("says which Codex read failed instead of calling the group empty", async () => {
+		h.accounts = [codexAccount({})];
+		h.fetchConnectors.mockResolvedValue({
+			accountId: "device-codex", error: "app/list timed out", connectors: [], suggested: [],
+			mcpServers: [{ name: "blender", status: "connected", tools: 1 }],
+		});
+		renderTab(vi.fn(), "codex");
+		expect(await screen.findByText("Couldn’t check connectors")).toBeInTheDocument();
+		expect(screen.getByText("app/list timed out")).toBeInTheDocument();
+		expect(screen.queryByText("No ChatGPT apps connected")).not.toBeInTheDocument();
+		expect(screen.getByText("1 tool")).toBeInTheDocument();
+	});
+
+	it("says the MCP server read failed when only the apps came back", async () => {
+		h.accounts = [codexAccount({})];
+		h.fetchConnectors.mockResolvedValue({
+			accountId: "device-codex", error: "mcpServerStatus/list failed", connectors: [{ name: "Gmail", status: "connected" }],
+			suggested: [], mcpServers: [],
+		});
+		renderTab(vi.fn(), "codex");
+		expect(await screen.findByText("Gmail")).toBeInTheDocument();
+		expect(screen.getByText("mcpServerStatus/list failed")).toBeInTheDocument();
+		expect(screen.queryByText("No MCP servers")).not.toBeInTheDocument();
+	});
 });

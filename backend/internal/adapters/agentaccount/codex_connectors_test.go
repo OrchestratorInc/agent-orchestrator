@@ -27,13 +27,20 @@ type connectorsAccountClient struct {
 	servers    []ports.CodexMCPServer
 	serversErr error
 	closed     bool
+	// cancelOnServers ends the read's context during the server read, as a
+	// deadline would.
+	cancelOnServers context.CancelFunc
 }
 
 func (c *connectorsAccountClient) ListApps(context.Context) ([]ports.CodexApp, error) {
 	return c.apps, c.appsErr
 }
 
-func (c *connectorsAccountClient) ListMCPServers(context.Context) ([]ports.CodexMCPServer, error) {
+func (c *connectorsAccountClient) ListMCPServers(ctx context.Context) ([]ports.CodexMCPServer, error) {
+	if c.cancelOnServers != nil {
+		c.cancelOnServers()
+		return nil, ctx.Err()
+	}
 	return c.servers, c.serversErr
 }
 
@@ -114,5 +121,23 @@ func TestCodexConnectorsUnsupportedClient(t *testing.T) {
 	_, err := (&Codex{Accounts: &connectorsAccountFactory{client: &plainAccountClient{}}}).Connectors(context.Background(), "/h")
 	if !errors.Is(err, errCodexConnectorsUnsupported) {
 		t.Fatalf("err = %v, want unsupported", err)
+	}
+}
+
+// A read that runs out of time keeps the apps it read before the deadline and
+// reports the deadline.
+func TestCodexConnectorsKeepsAppsReadBeforeTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	client := &connectorsAccountClient{
+		apps:            []ports.CodexApp{{Name: "Gmail", Accessible: true, Enabled: true}},
+		cancelOnServers: cancel,
+	}
+	set, err := (&Codex{Accounts: &connectorsAccountFactory{client: client}}).Connectors(ctx, "/h")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the context's error", err)
+	}
+	if len(set.Connectors) != 1 || set.Connectors[0].Name != "Gmail" {
+		t.Fatalf("connectors = %+v, want the apps read before the deadline", set.Connectors)
 	}
 }

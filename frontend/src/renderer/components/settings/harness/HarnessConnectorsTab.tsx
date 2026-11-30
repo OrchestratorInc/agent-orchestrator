@@ -148,7 +148,9 @@ export function HarnessConnectorsTab({ provider, hostId, onOpenAccount }: { prov
 					</Button>}
 				</HarnessDetailRow>
 				: connectors.error ? <HarnessDetailRow label={t("settings.harness.connectors.loadFailed")} description={connectors.error.message} />
-				: reading?.error && reading.connectors.length === 0 && servers.length === 0 ? <HarnessDetailRow label={t("settings.harness.connectors.checkFailed")} description={reading.error} />
+				// One Codex read can fail while the other succeeds; an empty group
+				// then says the read failed rather than that there is nothing.
+				: reading?.error && reading.connectors.length === 0 ? <HarnessDetailRow label={t("settings.harness.connectors.checkFailed")} description={reading.error} />
 				: reading && reading.connectors.length === 0 ? <HarnessDetailRow
 					label={t(codex ? "settings.harness.connectors.codex.empty" : "settings.harness.connectors.empty")}
 					description={t(codex ? "settings.harness.connectors.codex.emptyDescription" : "settings.harness.connectors.emptyDescription")}
@@ -168,7 +170,8 @@ export function HarnessConnectorsTab({ provider, hostId, onOpenAccount }: { prov
 			</HarnessDetailRow>)}
 		</HarnessDetailGroup> : null}
 		{codex && reading ? <HarnessDetailGroup title={t("settings.harness.connectors.codex.mcpTitle")}>
-			{servers.length === 0 ? <HarnessDetailRow
+			{servers.length === 0 && reading.error && !reading.unavailable ? <HarnessDetailRow label={t("settings.harness.connectors.checkFailed")} description={reading.error} />
+				: servers.length === 0 ? <HarnessDetailRow
 				label={t("settings.harness.connectors.codex.mcpEmpty")}
 				description={t("settings.harness.connectors.codex.mcpEmptyDescription")}
 			/> : servers.map((server) => <McpServerRow key={server.name} server={server} />)}

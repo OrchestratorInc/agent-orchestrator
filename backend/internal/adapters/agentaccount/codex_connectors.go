@@ -48,8 +48,10 @@ func (c *Codex) Connectors(ctx context.Context, home string) (domain.AgentConnec
 	if serversErr == nil {
 		set.MCPServers = codexMCPServers(servers)
 	}
-	if ctx.Err() != nil {
-		return domain.AgentConnectorSet{}, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		// Out of time: keep what was read before the deadline, and say why the
+		// rest is missing.
+		return set, err
 	}
 	if appsErr != nil && serversErr != nil {
 		return domain.AgentConnectorSet{}, errors.Join(appsErr, serversErr)

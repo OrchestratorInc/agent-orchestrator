@@ -2,6 +2,7 @@ package codexappserver
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
@@ -25,9 +26,8 @@ var _ ports.CodexConnectorReader = (*accountClient)(nil)
 // account's connected apps marked accessible.
 func (c *accountClient) ListApps(ctx context.Context) ([]ports.CodexApp, error) {
 	var apps []ports.CodexApp
-	var cursor *string
 	limit := uint64(connectorPageSize)
-	for page := 0; page < maxConnectorPages; page++ {
+	err := listPages(codexproto.MethodAppList, func(cursor *string) (*string, error) {
 		var response codexproto.AppsListResponse
 		if err := c.conn.request(ctx, codexproto.MethodAppList, codexproto.AppsListParams{Cursor: cursor, Limit: &limit}, &response); err != nil {
 			return nil, err
@@ -35,12 +35,35 @@ func (c *accountClient) ListApps(ctx context.Context) ([]ports.CodexApp, error) 
 		for _, info := range response.Data {
 			apps = append(apps, codexApp(info))
 		}
-		if response.NextCursor == nil || *response.NextCursor == "" {
-			break
-		}
-		cursor = response.NextCursor
+		return response.NextCursor, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return apps, nil
+}
+
+// listPages calls fetch with each page's cursor, starting with none, until a
+// page has no next cursor. A cursor the server already gave, or more than
+// maxConnectorPages pages, is an error rather than a list cut short.
+func listPages(method string, fetch func(cursor *string) (next *string, err error)) error {
+	seen := map[string]struct{}{}
+	var cursor *string
+	for page := 0; page < maxConnectorPages; page++ {
+		next, err := fetch(cursor)
+		if err != nil {
+			return err
+		}
+		if next == nil || *next == "" {
+			return nil
+		}
+		if _, repeated := seen[*next]; repeated {
+			return fmt.Errorf("codex: %s returned the same page twice", method)
+		}
+		seen[*next] = struct{}{}
+		cursor = next
+	}
+	return fmt.Errorf("codex: %s has more than %d pages", method, maxConnectorPages)
 }
 
 func codexApp(info codexproto.AppInfo) ports.CodexApp {
@@ -72,10 +95,9 @@ func chatGPTPage(raw string) string {
 // ListMCPServers pages through mcpServerStatus/list with tools and auth only.
 func (c *accountClient) ListMCPServers(ctx context.Context) ([]ports.CodexMCPServer, error) {
 	var servers []ports.CodexMCPServer
-	var cursor *string
 	limit := uint64(connectorPageSize)
 	detail := codexproto.McpServerStatusDetailToolsAndAuthOnly
-	for page := 0; page < maxConnectorPages; page++ {
+	err := listPages(codexproto.MethodMcpServerStatusList, func(cursor *string) (*string, error) {
 		var response codexproto.ListMcpServerStatusResponse
 		params := codexproto.ListMcpServerStatusParams{Cursor: cursor, Limit: &limit, Detail: &detail}
 		if err := c.conn.request(ctx, codexproto.MethodMcpServerStatusList, params, &response); err != nil {
@@ -84,10 +106,10 @@ func (c *accountClient) ListMCPServers(ctx context.Context) ([]ports.CodexMCPSer
 		for _, status := range response.Data {
 			servers = append(servers, ports.CodexMCPServer{Name: status.Name, Auth: ports.CodexMCPAuth(status.AuthStatus), Tools: len(status.Tools)})
 		}
-		if response.NextCursor == nil || *response.NextCursor == "" {
-			break
-		}
-		cursor = response.NextCursor
+		return response.NextCursor, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return servers, nil
 }
