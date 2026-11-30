@@ -250,6 +250,8 @@ func TestPRConflictFilesRechecksAMissingHeadAfterABoundedWait(t *testing.T) {
 	// The head lives only in another repository at first.
 	other := t.TempDir()
 	runGit(t, other, "clone", "-q", repo, ".")
+	runGit(t, other, "config", "user.email", "ao@example.com")
+	runGit(t, other, "config", "user.name", "AO Tests")
 	runGit(t, other, "checkout", "-q", "-b", "from-elsewhere", "origin/main")
 	commitFile(t, other, "elsewhere.go")
 	head := strings.TrimSpace(runGit(t, other, "rev-parse", "HEAD"))
