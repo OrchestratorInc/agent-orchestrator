@@ -74,7 +74,7 @@ func buildMigrationSnapshots(t *testing.T, version int64, fsys fs.FS) []byte {
 			t.Fatalf("resume migration checkpoint %d: %v", migrationSnapshots.highest, err)
 		}
 	}
-	db, err := sql.Open("sqlite", "file:"+databasePath+snapshotDSN)
+	db, err := sql.Open("sqlite", databaseURI(filepath.Dir(databasePath))+snapshotDSN)
 	if err != nil {
 		t.Fatalf("open migration checkpoint: %v", err)
 	}
@@ -174,7 +174,7 @@ INSERT INTO checkpoints VALUES (20261014093000123);
 		if err := os.WriteFile(databasePath, snapshot, 0o600); err != nil {
 			t.Fatalf("copy checkpoint %d: %v", tt.requested, err)
 		}
-		db, err := sql.Open("sqlite", "file:"+databasePath+snapshotDSN)
+		db, err := sql.Open("sqlite", databaseURI(filepath.Dir(databasePath))+snapshotDSN)
 		if err != nil {
 			t.Fatalf("open checkpoint %d: %v", tt.requested, err)
 		}
