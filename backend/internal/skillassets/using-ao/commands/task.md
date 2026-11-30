@@ -88,7 +88,8 @@ With `--json` the object has three more fields, always present in this mode:
   a person starts afterwards is a new task and is not included.
   Once the orchestrator and its workers read as finished, the wait confirms
   that for about 20 seconds (the daemon delivers a worker's done report after
-  a short delay), so a report-answer turn that starts then is waited for.
+  a short delay), so a report-answer turn that starts then is waited for. A
+  timeout or interrupt inside that window exits `4`, not `0`.
   A report the daemon holds back (retrying a refused delivery, or keeping it
   for the next message) is not visible to this command, so `reply` can come
   from before the orchestrator answered it; `workers` still has each

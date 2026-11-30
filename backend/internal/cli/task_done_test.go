@@ -1146,3 +1146,44 @@ func TestTaskWaitUntilDoneHoldsThroughAFailedRead(t *testing.T) {
 		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
 	}
 }
+
+// A done orchestrator reading that has not stood for the report window when
+// the timeout ends (or the wait is cancelled) is still in progress: exit 4,
+// not success with a reply that a late report could replace.
+func TestTaskWaitUntilDoneUnsettledHoldIsInProgress(t *testing.T) {
+	setup := func(t *testing.T) {
+		d := newTaskDaemon(t)
+		d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
+		d.set("GET /api/v1/sessions/w0", 200, chatSession("w0", "waiting_input"))
+		d.set("GET /api/v1/sessions/w0/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+		d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[
+			{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w0."}],"activities":[`+spawnAct("a0", "t2", "w0")+`]}`)
+	}
+	t.Run("timeout inside the window", func(t *testing.T) {
+		setup(t)
+		out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "6s", "--json")
+		res := decodeTaskDoneResult(t, out)
+		if ExitCode(err) != 4 || res["status"] != "running" || res["reply"] != "" || !strings.Contains(res["reason"].(string), "report may still reach") {
+			t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+		}
+	})
+	t.Run("cancel inside the window", func(t *testing.T) {
+		setup(t)
+		deps := fakeClockDeps()
+		ctx, cancel := context.WithCancel(context.Background())
+		sleep := deps.Sleep
+		deps.Sleep = func(d time.Duration) { sleep(d); cancel() }
+		c := &commandContext{deps: deps.withDefaults()}
+		res := c.waitTaskDone(ctx, taskResult{TaskID: "repo-orchestrator:t2"}, time.Hour)
+		if !res.waitInterrupted || res.Status != taskStatusRunning {
+			t.Fatalf("result = %+v", res)
+		}
+	})
+	t.Run("full window is done", func(t *testing.T) {
+		setup(t)
+		out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+		if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" || res["reply"] != "Started w0." {
+			t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+		}
+	})
+}

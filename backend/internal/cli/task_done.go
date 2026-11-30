@@ -53,7 +53,10 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	for {
 		if err := ctx.Err(); err != nil {
 			if heldDone != nil {
-				return *heldDone
+				if c.deps.Now().Sub(heldSince) >= taskReportSettle {
+					return *heldDone
+				}
+				last = provisionalDone(*heldDone)
 			}
 			return interruptedDoneWait(id, last)
 		}
@@ -83,11 +86,11 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		}
 		if heldDone != nil && obs.readFailed {
 			// The read says nothing new: keep holding through the window.
-			if c.deps.Now().Sub(heldSince) < taskReportSettle && ctx.Err() == nil {
-				c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
-				continue
+			if c.deps.Now().Sub(heldSince) >= taskReportSettle {
+				return *heldDone
 			}
-			return *heldDone
+			c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
+			continue // the loop top handles a cancel or the deadline
 		}
 		heldDone = nil
 		if err := ctx.Err(); err != nil {
@@ -158,7 +161,12 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	}
 
 	if heldDone != nil {
-		return *heldDone
+		if c.deps.Now().Sub(heldSince) >= taskReportSettle {
+			return *heldDone
+		}
+		// The timeout ended inside the report window: a worker's report may
+		// still reach the orchestrator, so the task is not reported done.
+		last, anyRead = provisionalDone(*heldDone), true
 	}
 	// Re-read once, bounded, so a task that finished during the last sleep is
 	// reported as finished, not as still in progress.
@@ -169,11 +177,16 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	final := c.observeTask(finalCtx, id)
 	final.result = untilDoneView(final.result)
 	cancel()
-	if finishedReading(final) {
+	unsettled := final.result.Status == taskStatusDone && len(final.result.workers) > 0 &&
+		(heldDone == nil || c.deps.Now().Sub(heldSince) < taskReportSettle)
+	if finishedReading(final) && !unsettled {
 		return final.result
 	}
 	if err := ctx.Err(); err != nil {
 		return interruptedDoneWait(id, last)
+	}
+	if unsettled && !final.readFailed {
+		final.result = provisionalDone(final.result)
 	}
 	if !final.readFailed {
 		last = final.result
@@ -201,6 +214,15 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	}
 	out.Fix = fmt.Sprintf("keep waiting with `ao task wait %s --until done`, or check `ao task status %s`", id, id)
 	return out
+}
+
+// provisionalDone is an orchestrator task's done reading that has not yet
+// stood for taskReportSettle: still in progress, since a worker's report may
+// yet reach the orchestrator.
+func provisionalDone(res taskResult) taskResult {
+	res.Status = taskStatusRunning
+	res.Reason = "the orchestrator and its workers finished, but a worker's report may still reach the orchestrator (it is delivered after a short delay)"
+	return res
 }
 
 // taskReportSettle is how long an orchestrator task's done reading must
