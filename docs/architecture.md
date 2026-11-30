@@ -946,9 +946,9 @@ flowchart TD
 
 ```
 
-With several open PRs the most severe status wins, in this order: `ci_failed`, `changes_requested`, `commented`, `draft`, `review_pending`, `pr_open`, `approved`, `mergeable`. A PR stacked on another open PR's branch counts only for `ci_failed`, `draft`, `changes_requested` and `commented`. Merge conflicts have no status of their own; a conflicting PR reads `pr_open` unless an earlier rule applies.
+With several open PRs the most severe status wins, in this order: `ci_failed`, `changes_requested`, `commented`, `draft`, `review_pending`, `pr_open`, `approved`, `mergeable`. A PR stacked on another open PR's branch counts only for `ci_failed`, `draft`, `changes_requested` and `commented`. When that leaves no PR to count, for example two approved PRs that target each other's branches, every open PR counts again. Merge conflicts have no status of their own; a conflicting PR reads `pr_open` unless an earlier rule applies.
 
-The board's lane and card phrase come from a separate reducer, `contract.DeriveKanbanPresentation` (`backend/pkg/contract/kanban.go`). `backend/pkg/contract/testdata/kanban_column_phrases.golden` lists the phrases each lane can show, and `backend/pkg/contract/invariants_test.go` checks both reducers by exhaustive enumeration.
+The board's lane and card phrase come from a separate reducer, `contract.DeriveKanbanPresentation` (`backend/pkg/contract/kanban.go`). `backend/pkg/contract/testdata/kanban_column_phrases.golden` lists the phrases each lane can show. `backend/pkg/contract/invariants_test.go` enumerates every PR class for `DeriveKanbanPresentation`, with the session classes that set at most two flags by default and every session class when `AO_CONTRACT_EXHAUSTIVE=1` is set. For the PR statuses above it checks that every per-PR input yields a declared status, that the result does not depend on PR order, and that an idle worker with one live PR failing CI reads `ci_failed`.
 
 ---
 
