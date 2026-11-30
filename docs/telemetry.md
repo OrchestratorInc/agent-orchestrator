@@ -314,7 +314,10 @@ Orchestrator.inc sends structured events in a few broad categories:
   opening a notification, or using a core action. Phone events also carry the
   running OTA update as `update_id` (a UUID, or `embedded` for the bundle in the
   binary) and `update_channel` (`production`, `preview`, `development`, or
-  `other`), and while a desktop is paired its daemon's version as
+  `other`), the phone's RAM as the size it was sold with in
+  `device_memory_gb` (`2`, `3`, `4`, `6`, `8`, `12`, `16`, or `24` for 24 GB
+  or more; the reported amount rounded up, since phones report a little less),
+  and while a desktop is paired its daemon's version as
   `paired_daemon_version` (the desktop named by `paired_install_id`; with
   several connected, the one whose identity the phone adopted).
   `notification_opened` reports its `target` as `session`, `review`, `prs`, or
@@ -1179,8 +1182,9 @@ screenshot. There is no session replay.
 | `surface_<surface>_opens` | Times it came on screen, including returning to it |
 
 Properties on `mobile.usage.ui_performance` (`measurement_schema_version` is
-`1`; a count that stayed at 0, or a percentile with nothing measured, is left
-out):
+`2`, or `1` from a build before the `js_long_task_*` counts and for a window
+such a build started, so their absence from a version 1 event says nothing; a count that stayed at 0, or a percentile with nothing
+measured, is left out):
 
 - Session opens: `session_open_count`, counted in
   `session_open_lt500_count`, `session_open_lt1000_count`,
@@ -1198,7 +1202,17 @@ out):
   front and telemetry is on reports how late it ran. `stall_count` counts runs 100 ms or more late,
   `stall_long_count` those 500 ms or more, `stall_total_ms` their lateness and
   `stall_max_ms` the worst. A run 10 seconds or more late is the app having been
-  suspended and is not counted.
+  suspended and is not counted. The two platforms count different things here:
+  on iOS the timer runs on the JavaScript thread, so only a busy JavaScript
+  thread delays it; on Android React Native drives timers from the UI thread's
+  frame callback, so a long UI frame delays it too. Compare platforms with the
+  long-task counts below, not these.
+- JavaScript long tasks, the JavaScript thread alone on both platforms: each
+  task of 50 ms or more that React Native's `PerformanceObserver` reports while
+  the app is in front and telemetry is on. `js_long_task_count` counts them,
+  `js_long_task_ge100_count` those of 100 ms or more (the stall threshold) and
+  `js_long_task_ge500_count` those of 500 ms or more, `js_long_task_total_ms`
+  is their total duration and `js_long_task_max_ms` the longest.
 - Requests to paired machines, timed to the answer's headers:
   `request_count` (requests that got an answer), `request_lt300_count`,
   `request_lt1000_count`, `request_lt3000_count`, `request_ge3000_count`,
