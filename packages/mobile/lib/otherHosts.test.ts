@@ -73,6 +73,37 @@ describe("another paired host's live runner", () => {
 		} finally { runner.stop(); }
 	});
 
+	// An offline machine is raced again every 15s and each race takes about as
+	// long. Marking each retry as loading left the Workers board on a spinner
+	// for as long as two machines were off; it should say they are not connected.
+	it("shows loading for the first race only, not for retries of an offline machine", async () => {
+		vi.useFakeTimers();
+		const { connectToHost } = await import("./connectRuntime");
+		let answerRetry!: (result: { ok: false; reason: "none-reachable" }) => void;
+		vi.mocked(connectToHost)
+			.mockResolvedValueOnce({ ok: false, reason: "none-reachable" })
+			.mockImplementationOnce(() => new Promise((resolve) => { answerRetry = resolve; }));
+		const { emptyHostSnapshot, startOtherHost } = await import("./otherHosts");
+		let snapshot = emptyHostSnapshot(host);
+		const loadingSeen: boolean[] = [];
+		const runner = startOtherHost(host, undefined, (patch) => {
+			snapshot = { ...snapshot, ...patch };
+			if (patch.loading !== undefined) loadingSeen.push(patch.loading);
+		});
+		try {
+			await runner.refresh();
+			expect(loadingSeen).toEqual([true, false]);
+			expect(snapshot).toMatchObject({ connection: "closed", loading: false, error: "Host is unreachable" });
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(connectToHost).toHaveBeenCalledTimes(2);
+			// The retry is racing: the board keeps its answer rather than spinning.
+			expect(snapshot).toMatchObject({ connection: "connecting", loading: false, error: "Host is unreachable" });
+			answerRetry({ ok: false, reason: "none-reachable" });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(loadingSeen).toEqual([true, false, false]);
+		} finally { runner.stop(); }
+	});
+
 	it("never sends a bearer to a host with the wrong identity", async () => {
 		const { connectToHost } = await import("./connectRuntime");
 		const { getSessions } = await import("./api");

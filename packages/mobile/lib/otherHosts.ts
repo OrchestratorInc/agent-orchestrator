@@ -140,6 +140,11 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 	let upgrading = false;
 	let connected = seed?.connected ?? false;
 	let lastRaceAt = seed ? Date.now() : 0;
+	// Set once a connect attempt has failed. Retries after that keep the board's
+	// answer (the error) instead of showing a spinner again: an offline machine
+	// is retried every 15s and each race takes about as long, so marking every
+	// retry as loading kept the Workers board spinning while machines were off.
+	let failedOnce = false;
 	let lastProjects = previous?.projects ?? [];
 	let projectsKnown = previous?.projectsKnown ?? false;
 	let busy: Promise<void> | null = null;
@@ -168,7 +173,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 		// must not use its old bearer while the identity probe is still running.
 		runner.config = null;
 		connected = false;
-		update({ config: null, connection: "connecting", loading: true });
+		update({ config: null, connection: "connecting", ...(failedOnce ? {} : { loading: true }) });
 		try {
 			lastRaceAt = Date.now();
 			const result = await connectToHost(host.id);
@@ -178,6 +183,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 				const incompatible = !result.ok && result.reason === "incompatible";
 				// An incompatible host answered; nothing answering at all is a failed race.
 				record(incompatible ? "answered-error" : "no-answer");
+				failedOnce = true;
 				update({ config: null, connection: "closed", loading: false, error: incompatible ? "Orchestrator versions are incompatible. Update Orchestrator on this phone and the machine." : "Host is unreachable", errorStatus: incompatible ? 426 : null });
 				schedule(15_000);
 				return;
@@ -191,6 +197,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 			runner.config = null;
 			update({ config: null, connection: "closed", loading: false, error: userFacingError(cause), errorStatus: null });
 			record("no-answer");
+			failedOnce = true;
 			schedule(15_000);
 		}
 	};
