@@ -8277,6 +8277,12 @@ html[data-new-desktop-ui] [role="menu"]:not(:has(> [role="menuitem"]:not([aria-h
 	display: none;
 }
 
+/* A submenu row that opens a list of apps ("Open in") names no single app,
+ * so it drops the default app's logo; the apps keep theirs in the submenu. */
+html[data-new-desktop-ui] [role="menu"] [aria-haspopup] > .open-target-icon {
+	display: none;
+}
+
 /* Stay Awake's switch row wraps its icon in a span, which the rule above
  * doesn't reach; drop it too so the Mobile menu is words only. Its paused
  * warning still shows as the row's red second line and on the footer icon. */
