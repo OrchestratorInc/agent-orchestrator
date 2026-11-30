@@ -408,12 +408,13 @@ func TestHostsShareOnAddsThisMachineWhenSignedIn(t *testing.T) {
 	wantOutput(t, out, "Run `ao login`")
 }
 
-type hostCall struct{ auth, expectedHost, caller string }
+type hostCall struct{ auth, expectedHost, caller, body string }
 
 func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*calls = append(*calls, hostCall{r.Header.Get("Authorization"), r.Header.Get("X-AO-Expected-Host-ID"), r.Header.Get(caller.Header)})
+		body, _ := io.ReadAll(r.Body)
+		*calls = append(*calls, hostCall{r.Header.Get("Authorization"), r.Header.Get("X-AO-Expected-Host-ID"), r.Header.Get(caller.Header), string(body)})
 		switch {
 		case r.Header.Get("X-AO-Expected-Host-ID") != "h_b":
 			w.WriteHeader(http.StatusMisdirectedRequest)
@@ -422,6 +423,9 @@ func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Serve
 		case r.Method+" "+r.URL.Path == "GET /api/v1/projects":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"projects":[{"id":"remote-demo","name":"Remote","sessionPrefix":"rd"}]}`)
+		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions/rd-1/send":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -461,6 +465,21 @@ func TestHostFlagRunsTheCommandOnTheAccountsMachine(t *testing.T) {
 				t.Fatalf("remote call = %+v, want the account token, the expected host, and no caller session", last)
 			}
 		})
+	}
+}
+
+func TestHostFlagSendsNoSessionOfThisMachine(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok", &calls)
+	f := &linkFixture{}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok"})
+	t.Setenv("AO_SESSION_ID", "agent-1")
+	if _, err := f.exec(t, "send", "--session", "rd-1", "--message", "hi", "--host", "box"); err != nil {
+		t.Fatal(err)
+	}
+	if body := calls[len(calls)-1].body; strings.Contains(body, "agent-1") || !strings.Contains(body, `"userAuthored":true`) {
+		t.Fatalf("remote send body = %s, want no session of this machine and the user as author", body)
 	}
 }
 

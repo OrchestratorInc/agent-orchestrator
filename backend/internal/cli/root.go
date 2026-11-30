@@ -250,6 +250,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			if shouldEmitCLIInvocation(cmd) {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
+			if ctx.host != "" {
+				return os.Unsetenv("AO_SESSION_ID")
+			}
 			return nil
 		},
 	}

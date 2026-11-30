@@ -16,9 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/spf13/cobra"
 	"rsc.io/qr"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 )
 
 // The AuthKit client the desktop signs in with. It is public configuration.
@@ -313,7 +314,7 @@ func writeCLILogin(login *cliLogin) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(login)
+	data, err := json.Marshal(login) //nolint:gosec // G117: cliLogin persists the account refresh token to an owner-only 0600 file so --host and ao hosts can renew the sign-in.
 	if err != nil {
 		return err
 	}
