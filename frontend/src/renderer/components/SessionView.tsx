@@ -136,7 +136,7 @@ import {
 } from "../hooks/useWorkspaceQuery";
 import { withOptimisticSessionTitle } from "../hooks/optimistic-session-titles";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
-import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, isCloudPausedStage, isWorkspaceStartupError, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
+import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, isCloudPausedStage, isWorkspaceStartupError, nextCloudSessionOpen, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { FREESTYLE_PROVIDER, SHARE_FEATURE } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
@@ -798,10 +798,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Reading a cloud session while using it (input in this view within the
 	// idle threshold, or in its Browser tab while that is shown) counts as
 	// using it, so it is not idle-paused under someone who is watching the
-	// agent work; a view left open with nobody at it is not.
+	// agent work; a view left open with nobody at it is not. It follows the
+	// routed session, so the session dropping out of the list and coming back
+	// (a reconnect) is not an open.
 	const presenceInput = useCloudSessionPresence(
 		session?.cloud?.orgId,
-		session?.cloud ? session.id : undefined,
+		sessionId,
 		Boolean(session?.cloud),
 		browserPoppedOut || (isInspectorOpen && inspectorView === "browser"),
 	);
@@ -948,6 +950,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return () => window.clearTimeout(timer);
 	}, [showCompletedLoader]);
 	const cloudResumeRef = useRef("");
+	// This view's open of the routed session, which its Chat wakes once.
+	const sessionOpenRef = useRef({ sessionId: "", open: 0 });
+	if (sessionOpenRef.current.sessionId !== sessionId) sessionOpenRef.current = { sessionId, open: nextCloudSessionOpen() };
 	const requestCloudResume = useCallback(async (prepareWorkspace: boolean) => {
 		if (!session?.cloud) return;
 		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id);
@@ -3047,6 +3052,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							{showChatSurface && session?.cloud ? (
 								<>
 								<CloudSessionChatSurface
+									sessionOpen={sessionOpenRef.current.open}
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}

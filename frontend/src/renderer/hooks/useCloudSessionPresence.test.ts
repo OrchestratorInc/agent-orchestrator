@@ -14,8 +14,10 @@ function lastInputIdle(): number | undefined {
 }
 
 /** A session view: the hook's handlers on its root, a composer in it, and a part it portals to <body> (the maximized Files view). */
-function SessionViewProbe({ enabled = true, browserShown = false }: { enabled?: boolean; browserShown?: boolean }) {
-	const input = useCloudSessionPresence(enabled ? "org-1" : undefined, enabled ? "session-1" : undefined, enabled, browserShown);
+function SessionViewProbe({ enabled = true, browserShown = false, sessionId = "session-1" }: { enabled?: boolean; browserShown?: boolean; sessionId?: string }) {
+	// As the session view calls it: the routed session always, its org and
+	// `enabled` only while the cloud session is loaded.
+	const input = useCloudSessionPresence(enabled ? "org-1" : undefined, sessionId, enabled, browserShown);
 	return createElement(
 		"div",
 		{ ...input, "data-testid": "view" },
@@ -107,6 +109,38 @@ describe("useCloudSessionPresence", () => {
 		renderHook(() => useCloudSessionPresence(undefined, undefined, false));
 		vi.advanceTimersByTime(PRESENCE_INTERVAL_MS);
 		expect(touch).not.toHaveBeenCalled();
+	});
+
+	// When the network came back the session view's session dropped out and
+	// came back, and presence reported {"inputIdleMs":0} with nobody at the
+	// keyboard, restarting the idle clock on every network blip.
+	it("reports the true input age after the session drops out and comes back, not a fresh open", () => {
+		const view = render(createElement(SessionViewProbe));
+		expect(lastInputIdle()).toBe(0);
+		vi.advanceTimersByTime(5 * 60_000);
+		// The network drops: the session is no longer loaded.
+		view.rerender(createElement(SessionViewProbe, { enabled: false }));
+		vi.advanceTimersByTime(2 * 60_000);
+		const beats = touch.mock.calls.length;
+		// It comes back: the next beat carries the age of the last real input.
+		view.rerender(createElement(SessionViewProbe));
+		expect(touch).toHaveBeenCalledTimes(beats + 1);
+		expect(lastInputIdle()).toBe(7 * 60_000);
+		// Past the active window it stops, as for any view left alone.
+		vi.advanceTimersByTime(PRESENCE_ACTIVE_WINDOW_MS);
+		const settled = touch.mock.calls.length;
+		view.rerender(createElement(SessionViewProbe, { enabled: false }));
+		view.rerender(createElement(SessionViewProbe));
+		expect(touch).toHaveBeenCalledTimes(settled);
+	});
+
+	it("counts showing another session as opening it", () => {
+		const view = render(createElement(SessionViewProbe));
+		vi.advanceTimersByTime(PRESENCE_ACTIVE_WINDOW_MS + PRESENCE_INTERVAL_MS);
+		const beats = touch.mock.calls.length;
+		view.rerender(createElement(SessionViewProbe, { sessionId: "session-2" }));
+		expect(touch).toHaveBeenCalledTimes(beats + 1);
+		expect(touch).toHaveBeenLastCalledWith("org-1", "session-2", expect.objectContaining({ inputIdleMs: 0 }));
 	});
 });
 

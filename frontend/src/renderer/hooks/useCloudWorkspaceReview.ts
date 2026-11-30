@@ -1,4 +1,6 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { useCloudSessionInUse } from "../lib/cloud-session-use";
 import type {
 	CloudCpClient,
 	CloudCpClientEvent,
@@ -81,6 +83,11 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 	sessionId: string;
 	enabled?: boolean;
 	visible?: boolean;
+	/**
+	 * False while nobody is using the session (useCloudWorkspaceReviewPolling):
+	 * the summary is then not read again on a timer, and what was read stays.
+	 */
+	inUse?: boolean;
 }) {
 	const { client, baseUrl, orgId, sessionId } = args;
 	return {
@@ -89,7 +96,13 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 		// every other read whether the worker is still preparing the workspace.
 		queryFn: () => cloudWorkerRequest(orgId, sessionId, () => client.getWorkspaceReview(orgId, sessionId)),
 		enabled: args.enabled ?? true,
-		refetchInterval: args.visible === false ? false as const : 5_000,
+		// Read again every 5 s only while the session is shown and someone is
+		// using it, and not once the control plane said it is paused: a read
+		// does not wake it, so asking again would only be answered the same.
+		// The session list reporting it running again, the person's input
+		// (useCloudWorkspaceReviewPolling) or the window's focus reads it again.
+		refetchInterval: (query: { state: { error: unknown } }) =>
+			args.visible === false || args.inUse === false || isCloudSessionPaused(query.state.error) ? false as const : 5_000,
 		// A worker still preparing its workspace is asked again after its
 		// Retry-After (or a growing wait) while the panel keeps loading, not
 		// every poll, for as long as the session's starting budget lasts
@@ -212,6 +225,42 @@ export function cloudWorkspaceReviewRevisionQueryOptions(args: {
 	};
 }
 
+/** The control plane's answer to a workspace read of a paused session, which a read does not wake. */
+export const SESSION_PAUSED_CODE = "SESSION_PAUSED";
+
+/** Whether a workspace read was answered that the session is paused. */
+export function isCloudSessionPaused(error: unknown): boolean {
+	return error instanceof CloudCpError && error.code === SESSION_PAUSED_CODE;
+}
+
+/**
+ * Whether the session's views read its workspace on a timer: only while the
+ * person is using the session (useCloudSessionInUse: the window focused and
+ * input in the session's view within the idle threshold). A view left open
+ * with nobody at it keeps what it last read and asks the worker nothing, so it
+ * neither holds the session's machine nor adds load. When the person comes
+ * back (input after a quiet spell), the session's review summary is read again
+ * at once rather than at the next tick.
+ */
+export function useCloudWorkspaceReviewPolling(args: { baseUrl: string; orgId?: string; sessionId: string }): boolean {
+	const inUse = useCloudSessionInUse(args.sessionId);
+	const queryClient = useQueryClient();
+	const wasInUse = useRef(inUse);
+	const { baseUrl, orgId, sessionId } = args;
+	useEffect(() => {
+		const cameBack = inUse && !wasInUse.current;
+		wasInUse.current = inUse;
+		if (!cameBack || !orgId) return;
+		// Every view of the session shares the read in flight.
+		void queryClient.invalidateQueries({
+			queryKey: cloudWorkspaceReviewQueryKey(baseUrl, orgId, sessionId),
+			predicate: (query) => query.queryKey[query.queryKey.length - 1] === "summary",
+			refetchType: "active",
+		}, { cancelRefetch: false });
+	}, [baseUrl, inUse, orgId, queryClient, sessionId]);
+	return inUse;
+}
+
 /** A worker that predates views (501), or a control plane without the route (404). */
 export function isWorkspaceViewUnsupported(error: unknown): boolean {
 	return error instanceof CloudCpError && (error.status === 501 || error.status === 404);
@@ -294,7 +343,7 @@ export function invalidateCloudWorkspaceViews(queryClient: QueryClient, client: 
  * session (one repository of it: a scoped client reads a sibling's). A worker
  * without views lists no branches, so the branch menu stays hidden.
  */
-export function cloudFilesReviewDataSource({ client, baseUrl, orgId, sessionId }: { client: CloudCpClient; baseUrl: string; orgId: string; sessionId: string }): FilesReviewDataSource {
+export function cloudFilesReviewDataSource({ client, baseUrl, orgId, sessionId, inUse }: { client: CloudCpClient; baseUrl: string; orgId: string; sessionId: string; inUse?: boolean }): FilesReviewDataSource {
 	const key = repositoryKey(client, baseUrl, orgId, sessionId);
 	const history = (errorMessage: string, branch: FilesBranchTarget) => {
 		const query = branch.kind === "branch" ? { branch: branch.name.replace(/^refs\/remotes\//, "") }
@@ -319,6 +368,8 @@ export function cloudFilesReviewDataSource({ client, baseUrl, orgId, sessionId }
 	};
 	return {
 		checkedOutHistory: false,
+		// A viewed branch or PR is read again on a timer only while someone uses the session.
+		polling: inUse,
 		branches: (errorMessage) => ({
 			queryKey: [...key, "branches"],
 			queryFn: async (): Promise<WorkspaceBranches> => {

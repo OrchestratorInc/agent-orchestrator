@@ -83,7 +83,7 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
+import { cloudWorkspaceReviewSummaryQueryOptions, useCloudWorkspaceReviewPolling } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
@@ -274,6 +274,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
 	const cloudOrgId = session?.cloud?.orgId;
 	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
+	// Polled only while someone is using the session; the count stays meanwhile.
+	const cloudReviewInUse = useCloudWorkspaceReviewPolling({ baseUrl: cloudBaseUrl, orgId: cloudOrgId, sessionId: session?.id ?? "" });
 	const cloudReview = useQuery({
 		...cloudWorkspaceReviewSummaryQueryOptions({
 			client: cloudCpClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session?.id ?? "",
@@ -281,6 +283,7 @@ export const SessionInspector = memo(function SessionInspector({
 			// the Files panel: a waking or starting session's count is not polled
 			// until it is, and the count read before stays on the tab meanwhile.
 			enabled: cloudReady && session?.cloud !== undefined && cloudOrgId !== undefined && cloudWorkspaceReady,
+			inUse: cloudReviewInUse,
 		}),
 	});
 	const cloudFilesChangedCount = cloudReview.data?.summary.files;

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
-import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
+import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, isCloudSessionPaused, useCloudWorkspaceReviewEvents, useCloudWorkspaceReviewPolling } from "../../hooks/useCloudWorkspaceReview";
 import { useFileAnnotation } from "../../hooks/useFileAnnotation";
 import { useFilesReviewSelection, type FilesSelectionStore } from "../../hooks/useFilesReviewSelection";
 import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
@@ -86,8 +86,10 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const split = controlledSplit ?? internalSplit;
 	const repository = useUiStore((state) => state.inspectorSessions[session.id]?.cloudReviewRepository ?? "");
 	const setRepository = useUiStore((state) => state.setCloudReviewRepository);
+	// Read again on a timer only while someone is using the session.
+	const inUse = useCloudWorkspaceReviewPolling({ baseUrl, orgId, sessionId: session.id });
 	const mainSummaryQuery = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady, visible: true }),
+		...cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady, visible: true, inUse }),
 	});
 	const repositories = mainSummaryQuery.data?.repositories ?? [];
 	const switchable = repositories.length > 1;
@@ -101,7 +103,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const setFilter = (value: string) => setReviewUi(session.id, activeRepository, { filter: value });
 	const scopedClient = withWorkspaceRepository(client, activeRepository || undefined);
 	const siblingSummaryQuery = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true }),
+		...cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true, inUse }),
 	});
 	const summaryQuery = activeRepository !== "" ? siblingSummaryQuery : mainSummaryQuery;
 	// The branch or PR under review, picked from the same menus and rules as a
@@ -109,7 +111,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	// hidden and the review shows the worktree as before.
 	const summary = summaryQuery.data;
 	const manifest = useMemo(() => (summary ? cloudFilesManifest(summary, session.id) : undefined), [session.id, summary]);
-	const reviewDataSource = useMemo(() => cloudFilesReviewDataSource({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id }), [baseUrl, orgId, scopedClient, session.id]);
+	const reviewDataSource = useMemo(() => cloudFilesReviewDataSource({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, inUse }), [baseUrl, inUse, orgId, scopedClient, session.id]);
 	const selectionStore: FilesSelectionStore = {
 		key: `cloud:${session.id}:${activeRepository}`,
 		stored: reviewUi?.filesSelection,
@@ -179,7 +181,9 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 			</div> : null}
 			{!enabled || (summaryQuery.isPending && !workerGone) ? <PanelMessage>{t("files.loading")}</PanelMessage> : summaryQuery.isPending ? (
 				<PanelMessage action={session.isTerminated ? undefined : <RetryButton disabled={restarting} onClick={restart} />}>{restartError ?? startupProblem?.message ?? t("inspector.filesUnavailable")}</PanelMessage>
-			) : summaryQuery.isError ? <PanelMessage action={<RetryButton onClick={() => void summaryQuery.refetch()} />}>{summaryQuery.error.message}</PanelMessage> : showChanges ? (
+			) : summaryQuery.isError && !(summaryQuery.data && isCloudSessionPaused(summaryQuery.error)) ? <PanelMessage action={<RetryButton onClick={() => void summaryQuery.refetch()} />}>{summaryQuery.error.message}</PanelMessage>
+				// A session that paused keeps showing what was read before it did.
+				: !summaryQuery.data ? null : showChanges ? (
 				<CloudWorkspaceReviewPane annotation={scopedAnnotation} baseUrl={baseUrl} client={scopedClient} data={summaryQuery.data} filter={filter} key={activeRepository} onBrowseAll={() => setShowChanges(false)} onOpenFile={open} orgId={orgId!} ready={workspaceReady} repository={activeRepository || undefined} review={review} sessionId={session.id} split={split} />
 			) : <CloudFileTree baseUrl={baseUrl} client={scopedClient} filterText={filter} key={activeRepository} onOpenFile={(path) => open(path, { mode: "file" })} orgId={orgId!} ready={workspaceReady} selectedPath={selectedInRepository} sessionId={session.id} />}
 		</section>
