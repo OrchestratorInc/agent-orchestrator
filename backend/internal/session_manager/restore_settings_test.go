@@ -1,0 +1,175 @@
+package sessionmanager
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+type restoreSettingsFixture struct {
+	manager  *Manager
+	store    interface{ GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) }
+	agent    *recordingAgent
+	runtime  *fakeRuntime
+	launcher *recordingLauncher
+	rec      domain.SessionRecord
+}
+
+// newTerminatedSession spawns a Claude Code session on fable at high effort
+// and terminates it, keeping its native conversation for the restore.
+func newTerminatedSession(t *testing.T, mode domain.SessionMode) restoreSettingsFixture {
+	t.Helper()
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store, err := sqlitetest.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	project := domain.ProjectRecord{
+		ID: "rs", Path: t.TempDir(), RegisteredAt: time.Now().UTC(),
+		Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode}},
+	}
+	if err := store.UpsertProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	agent, runtime, launcher := &recordingAgent{}, &fakeRuntime{}, &recordingLauncher{}
+	messenger := &fakeMessenger{}
+	manager := New(Deps{
+		Runtime: runtime, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: t.TempDir()},
+		Store: store, Messenger: messenger, Lifecycle: lifecycle.New(store, messenger),
+		Chat: launcher, DataDir: dataDir,
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	manager.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "fable", Efforts: []string{"low", "high"}},
+		{ID: "opus", Efforts: []string{"low", "high"}},
+		{ID: "haiku", Efforts: []string{"low"}},
+		{ID: "future", RequiresVersion: "99.0.0", UnavailableReason: "needs a newer Claude Code"},
+	}}})
+	rec, _, _, err := manager.Spawn(ctx, ports.SpawnConfig{
+		ProjectID: "rs", Kind: domain.KindWorker, Prompt: "continue the task", RequestedMode: mode,
+		AgentConfig: ports.AgentConfig{Model: "fable", Effort: "high"},
+	})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	rec.IsTerminated = true
+	rec.Activity.State = domain.ActivityExited
+	runtime.exitedLaunches = map[string]bool{rec.Metadata.RuntimeLaunchID: true}
+	rec.Metadata.AgentSessionID = "native-conversation"
+	if err := store.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	*agent = recordingAgent{}
+	launcher.started = nil
+	runtime.created = 0
+	return restoreSettingsFixture{manager: manager, store: store, agent: agent, runtime: runtime, launcher: launcher, rec: rec}
+}
+
+func (f restoreSettingsFixture) launched(t *testing.T, mode domain.SessionMode) (model, effort string, ok bool) {
+	t.Helper()
+	if mode == domain.SessionModeChat {
+		if len(f.launcher.started) == 0 {
+			return "", "", false
+		}
+		return f.launcher.started[0].Model, f.launcher.started[0].Effort, true
+	}
+	if f.runtime.created == 0 {
+		return "", "", false
+	}
+	return f.agent.lastConfig.Model, f.agent.lastConfig.Effort, true
+}
+
+func TestRestoreWithSettingsRelaunchesOnNewModel(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		for _, tc := range []struct {
+			name                string
+			picks               RestoreSettings
+			wantModel, wantEffr string
+		}{
+			{name: "keeps_saved_effort", picks: RestoreSettings{Model: "opus"}, wantModel: "opus", wantEffr: "high"},
+			{name: "explicit_effort", picks: RestoreSettings{Model: "opus", Effort: "low"}, wantModel: "opus", wantEffr: "low"},
+			{name: "saved_effort_unsupported", picks: RestoreSettings{Model: "haiku"}, wantModel: "haiku", wantEffr: ""},
+		} {
+			t.Run(string(mode)+"/"+tc.name, func(t *testing.T) {
+				f := newTerminatedSession(t, mode)
+				ctx := context.Background()
+				if _, err := f.manager.RestoreWithSettings(ctx, f.rec.ID, tc.picks); err != nil {
+					t.Fatalf("restore: %v", err)
+				}
+				model, effort, ok := f.launched(t, mode)
+				if !ok || model != tc.wantModel || effort != tc.wantEffr {
+					t.Fatalf("launched=%t model=%q effort=%q, want %q %q", ok, model, effort, tc.wantModel, tc.wantEffr)
+				}
+				if mode == domain.SessionModeChat {
+					if got := f.launcher.started[0].ProviderConversationID; got != f.rec.Metadata.ProviderConversationID {
+						t.Fatalf("Chat conversation = %q, want %q", got, f.rec.Metadata.ProviderConversationID)
+					}
+				} else if f.agent.restoreCalls != 1 || f.agent.lastRestore.Session.Metadata[ports.MetadataKeyAgentSessionID] != "native-conversation" {
+					t.Fatalf("native restore lost the conversation: %+v", f.agent.lastRestore)
+				}
+				stored, _, err := f.store.GetSession(ctx, f.rec.ID)
+				if err != nil || stored.IsTerminated || stored.Metadata.Model != tc.wantModel || stored.Metadata.Effort != tc.wantEffr {
+					t.Fatalf("stored: err=%v terminated=%t model=%q effort=%q", err, stored.IsTerminated, stored.Metadata.Model, stored.Metadata.Effort)
+				}
+			})
+		}
+	}
+}
+
+func TestRestoreWithSettingsRefusesBeforeAnyChange(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		picks RestoreSettings
+		want  error
+	}{
+		{name: "unavailable_model", picks: RestoreSettings{Model: "future"}, want: ErrUnsupportedModel},
+		{name: "unsupported_effort", picks: RestoreSettings{Model: "opus", Effort: "max"}, want: ports.ErrUnsupportedEffort},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTerminatedSession(t, domain.SessionModeChat)
+			ctx := context.Background()
+			_, err := f.manager.RestoreWithSettings(ctx, f.rec.ID, tc.picks)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("restore err = %v, want %v", err, tc.want)
+			}
+			if _, _, ok := f.launched(t, domain.SessionModeChat); ok {
+				t.Fatal("a refused pick launched the agent")
+			}
+			stored, _, _ := f.store.GetSession(ctx, f.rec.ID)
+			if !stored.IsTerminated || stored.Metadata.Model != "fable" || stored.Metadata.Effort != "high" {
+				t.Fatalf("refused pick changed the session: terminated=%t model=%q effort=%q", stored.IsTerminated, stored.Metadata.Model, stored.Metadata.Effort)
+			}
+		})
+	}
+}
+
+func TestResolveRestoreSettingsRefusesModelOutsideStaticCatalog(t *testing.T) {
+	f := newTerminatedSession(t, domain.SessionModeTUI)
+	rec := f.rec
+	rec.Harness = domain.HarnessAmp
+	if _, _, err := f.manager.resolveRestoreSettings(context.Background(), rec, RestoreSettings{Model: "no-such-mode"}); !errors.Is(err, ErrUnsupportedModel) {
+		t.Fatalf("err = %v, want ErrUnsupportedModel", err)
+	}
+}
+
+func TestRestoreWithSettingsRefusesLiveSession(t *testing.T) {
+	f := newTerminatedSession(t, domain.SessionModeChat)
+	ctx := context.Background()
+	live := f.rec
+	live.IsTerminated = false
+	store := f.manager.store
+	if err := store.UpdateSession(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.RestoreWithSettings(ctx, live.ID, RestoreSettings{Model: "opus"}); !errors.Is(err, ErrNotRestorable) {
+		t.Fatalf("err = %v, want ErrNotRestorable", err)
+	}
+}
