@@ -87,7 +87,10 @@ With `--json` the object has three more fields, always present in this mode:
   another task's brief, are skipped. A turn shared with other work (a
   person's message the reports were appended to, or reports from another
   task's workers in the same batch) counts for the reply, but workers it
-  starts are not followed.
+  starts are not followed. Once a report turn has answered a worker's `done`
+  report and a turn for other work follows, that worker is done for this
+  task: if the orchestrator reuses it for the other work, its later reports
+  and turns are not this task's.
   The task reads `running` while a report from one of its workers has not
   reached the orchestrator yet (the daemon can hold a report for minutes,
   for example while another task's worker is still active) and while the

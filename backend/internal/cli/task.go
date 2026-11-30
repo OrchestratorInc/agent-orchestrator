@@ -988,6 +988,9 @@ type taskFollowUp struct {
 	// spawned are the workers the follow-up turns started; spawnedCurrent
 	// leaves out those of a follow-up attempt a retry superseded.
 	spawned, spawnedCurrent []string
+	// released are workers that finished their part of this task (a report
+	// turn answered their done report) and were then left to other work.
+	released map[string]bool
 }
 
 // workerReportState is what the daemon's report list says about a task's
@@ -1080,41 +1083,67 @@ const workerReportsHeader = "Reports since your previous turn:"
 // message when one arrives while reports wait for delivery.
 const workerReportsEnvelope = "<ao-worker-reports>"
 
-// reportsFromWorkers reports whether text is a worker-report message that
-// carries a report from one of workers (ours), and whether it also carries
-// reports from other sessions (others).
-func reportsFromWorkers(text string, workers []string) (ours, others bool) {
+// workerReportLine is one report in a worker-report message: its state and
+// the worker it came from.
+type workerReportLine struct{ state, worker string }
+
+// parseWorkerReports reads the reports in a worker-report message, from each
+// report's header line ("[state] [label](ao://sessions/<project>/<worker>)").
+// Links inside a report's note are not headers and do not count.
+func parseWorkerReports(text string) []workerReportLine {
 	// Reports arrive as their own message, or appended to a person's next
 	// message inside a <ao-worker-reports> envelope; only that part counts.
 	if _, envelope, ok := strings.Cut(text, workerReportsEnvelope); ok {
 		text = envelope
 	}
 	if !strings.HasPrefix(strings.TrimSpace(text), workerReportsHeader) {
-		return false, false
+		return nil
 	}
-	for _, m := range workerReportLink.FindAllStringSubmatch(text, -1) {
-		id, err := url.PathUnescape(m[1])
+	var lines []workerReportLine
+	for _, m := range workerReportHeaderLine.FindAllStringSubmatch(text, -1) {
+		id, err := url.PathUnescape(m[2])
 		if err != nil {
-			id = m[1]
+			id = m[2]
 		}
-		if slices.Contains(workers, id) {
-			ours = true
-		} else {
-			others = true
-		}
+		lines = append(lines, workerReportLine{state: m[1], worker: id})
 	}
-	return ours, others
+	return lines
 }
 
-// workerReportLink matches a report's worker link, "(ao://sessions/<project>/<worker>)".
-var workerReportLink = regexp.MustCompile(`\(ao://sessions/[^/()\s]+/([^/()\s]+)\)`)
+// workerReportHeaderLine matches a report's header line; the label may hold
+// escaped brackets.
+var workerReportHeaderLine = regexp.MustCompile(`(?m)^\[([a-z_]+)\] \[(?:\\.|[^\]\\])*\]\(ao://sessions/[^/()\s]+/([^/()\s]+)\)`)
+
+// classifyReportMessage says whether msg carries a report from one of
+// workers (fromUs), whether it carries anything else (foreign: a person's
+// message, or reports from other sessions), and which of workers reported
+// done in it.
+func classifyReportMessage(msg taskMessage, workers []string) (fromUs, foreign bool, done []string) {
+	if msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID) {
+		fromUs = true
+	}
+	for _, line := range parseWorkerReports(msg.Text) {
+		if !slices.Contains(workers, line.worker) {
+			foreign = true
+			continue
+		}
+		fromUs = true
+		if line.state == "done" && !slices.Contains(done, line.worker) {
+			done = append(done, line.worker)
+		}
+	}
+	if !fromUs || msg.Origin == "human" {
+		foreign = true
+	}
+	return fromUs, foreign, done
+}
 
 // workerFollowUps reads the turns after turnID that carry reports from the
 // task's workers. Turns that carry none, such as another task's brief, are
 // skipped, not a stop: a report turn can come after them. The orchestrator
 // often gives its final answer in a report turn.
 func (conv *taskConversation) workerFollowUps(turnID string, workers []string) taskFollowUp {
-	out := taskFollowUp{replySequence: -1}
+	out := taskFollowUp{replySequence: -1, released: map[string]bool{}}
 	start := -1
 	for i, turn := range conv.Turns {
 		if turn.ID == turnID {
@@ -1124,75 +1153,61 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 	if start < 0 {
 		return out
 	}
+	// A report batched into another turn's input (a steer, or a queue drain)
+	// is answered by that host turn: read it with the host's own messages.
 	batched := map[string]bool{}
-	// hostsReports: turns that answered this task's reports batched into
-	// them (a steer, or a queue drain into another turn's input).
-	hostsReports := map[string]bool{}
-	// hostsOthers: those turns also received other work batched in.
-	hostsOthers := map[string]bool{}
+	hosted := map[string][]taskMessage{}
 	for _, b := range conv.BatchedDeliveries {
 		if b.DeliveredWithTurnID == "" {
 			continue
 		}
 		batched[b.TurnID] = true
 		for _, msg := range conv.Messages {
-			if msg.TurnID != b.TurnID || msg.Role != "user" {
-				continue
-			}
-			ours, others := reportsFromWorkers(msg.Text, workers)
-			if msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID) {
-				ours = true
-			}
-			if ours {
-				hostsReports[b.DeliveredWithTurnID] = true
-			}
-			if !ours || others || msg.Origin == "human" {
-				hostsOthers[b.DeliveredWithTurnID] = true
+			if msg.TurnID == b.TurnID && msg.Role == "user" {
+				hosted[b.DeliveredWithTurnID] = append(hosted[b.DeliveredWithTurnID], msg)
 			}
 		}
 	}
 	accepted := map[string]bool{turnID: true}
 	spawnedBy := map[string][]string{}
 	superseded := map[string]bool{}
+	doneIn := map[string][]string{}
+	// finished: workers whose done report a completed report turn answered.
+	// Once a turn for other work follows, such a worker is released: an
+	// orchestrator may reuse it for that work, so its later reports are not
+	// this task's.
+	finished := map[string]bool{}
 	var order []string
 	for _, turn := range conv.Turns[start+1:] {
 		if batched[turn.ID] {
-			// Delivered with another turn's input: that turn answers it.
 			continue
 		}
+		eligible := slices.DeleteFunc(slices.Clone(workers), func(w string) bool { return out.released[w] })
 		// ours: the turn carries a report from this task's workers (or retries
-		// one that did). foreign: it also carries something else, such as a
-		// person's message the reports were appended to.
+		// one that did). foreign: it also carries something else, so what it
+		// starts may belong to that other work.
 		ours, foreign := turn.RetryOfTurnID != "" && accepted[turn.RetryOfTurnID], false
-		if hostsReports[turn.ID] {
-			ours = true
-		}
-		if hostsOthers[turn.ID] {
-			foreign = true
-		}
+		done := slices.Clone(doneIn[turn.RetryOfTurnID])
+		msgs := slices.Clone(hosted[turn.ID])
 		for _, msg := range conv.Messages {
-			if msg.TurnID != turn.ID || msg.Role != "user" {
-				continue
+			if msg.TurnID == turn.ID && msg.Role == "user" {
+				msgs = append(msgs, msg)
 			}
-			fromUs, fromOthers := reportsFromWorkers(msg.Text, workers)
-			if msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID) {
-				fromUs = true
-			}
-			if fromUs {
-				ours = true
-				// A person's message, or reports from other tasks' workers too:
-				// what the turn starts may belong to that other work.
-				if msg.Origin == "human" || fromOthers {
-					foreign = true
-				}
-			} else {
-				foreign = true
-			}
+		}
+		for _, msg := range msgs {
+			fromUs, other, d := classifyReportMessage(msg, eligible)
+			ours = ours || fromUs
+			foreign = foreign || other
+			done = append(done, d...)
 		}
 		if !ours {
+			for w := range finished {
+				out.released[w] = true
+			}
 			continue
 		}
 		accepted[turn.ID] = true
+		doneIn[turn.ID] = done
 		order = append(order, turn.ID)
 		if turn.RetryOfTurnID != "" {
 			superseded[turn.RetryOfTurnID] = true
@@ -1221,6 +1236,9 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			if reply, seq := conv.finalReply(turn.ID); reply != "" && seq > out.replySequence {
 				out.reply, out.replySequence = reply, seq
 				out.failed = "" // a later answer supersedes an earlier failure
+			}
+			for _, w := range done {
+				finished[w] = true
 			}
 		case "failed", "interrupted", "cancelled":
 			out.failed = turn.ID
@@ -1531,7 +1549,27 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 				}
 			}
 		}
-		res = c.foldTaskWorkers(ctx, res, workers, current)
+		// Workers that finished their part of this task and were then left to
+		// other work are done for it; their latest turn is that other work.
+		var released []taskWorkerReport
+		if len(follow.released) > 0 {
+			keep := func(w string) bool { return follow.released[w] }
+			for _, w := range workers {
+				if follow.released[w] {
+					released = append(released, taskWorkerReport{SessionID: w, Status: taskStatusDone,
+						Reason: "finished its part of this task (its done report was answered); its later work is not this task's"})
+				}
+			}
+			workers = slices.DeleteFunc(slices.Clone(workers), keep)
+			current = slices.DeleteFunc(slices.Clone(current), keep)
+		}
+		if len(workers) > 0 {
+			res = c.foldTaskWorkers(ctx, res, workers, current)
+		}
+		if len(released) > 0 && res.Status == taskStatusDone {
+			res.Reason = fmt.Sprintf("the orchestrator and its %d worker(s) finished", len(workers)+len(released))
+		}
+		res.workers = append(res.workers, released...)
 		res.followUp = follow
 		if id.untilDone && res.Status == taskStatusDone {
 			rs := c.pendingWorkerReports(ctx, sess.ProjectID, workers, res.workers)

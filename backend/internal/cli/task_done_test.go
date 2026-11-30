@@ -1653,3 +1653,52 @@ func TestTaskWaitUntilDoneHostOfABatchedPersonMessage(t *testing.T) {
 		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
 	}
 }
+
+// A worker the orchestrator reuses for another task after it finished this
+// one: its later reports (and its new work) are not this task's.
+func TestTaskWaitUntilDoneReusedWorkerIsNotThisTasks(t *testing.T) {
+	head := `{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1, will report back."},
+		` + reportMsg("m3", "t3", 3, "w1") + `,
+		{"id":"m3r","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL A: w1 fixed calc."},
+		{"id":"m4","turnId":"t4","sequence":5,"role":"user","origin":"human","text":"Task B: have w1 update the docs too"},
+		{"id":"m4r","turnId":"t4","sequence":6,"role":"assistant","origin":"provider","text":"Sent w1 the docs work."}`
+	for _, tc := range []struct {
+		name, t5, extra, w1 string
+	}{
+		{"B's report answered", `{"id":"t5","state":"completed"}`, `,` + reportMsg("m5", "t5", 7, "w1") + `,{"id":"m5r","turnId":"t5","sequence":8,"role":"assistant","origin":"provider","text":"FINAL B: docs updated."}`, "completed"},
+		{"B's report turn running", `{"id":"t5","state":"running"}`, `,` + reportMsg("m5", "t5", 7, "w1"), "completed"},
+		{"w1 still working on B", ``, ``, "running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			turns := `{"id":"t2","state":"completed"},{"id":"t3","state":"completed"},{"id":"t4","state":"completed"}`
+			if tc.t5 != "" {
+				turns += "," + tc.t5
+			}
+			conv := `{"turns":[` + turns + `],"messages":[` + head + tc.extra + `],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`
+			followUpFixture(t, conv, map[string]string{"w1": tc.w1})
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "2m", "--json")
+			res := decodeTaskDoneResult(t, out)
+			w := res["workers"].([]any)[0].(map[string]any)
+			if err != nil || res["status"] != "done" || res["reply"] != "FINAL A: w1 fixed calc." || w["status"] != "done" ||
+				!strings.Contains(w["reason"].(string), "finished its part of this task") {
+				t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+			}
+		})
+	}
+}
+
+// A link to another session inside a report's note is not a report header:
+// the report turn stays this task's, and the worker it starts is followed.
+func TestTaskWaitUntilDoneLinkInAReportNoteIsNotAnotherReport(t *testing.T) {
+	conv := `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [calc \\[fix\\]](ao://sessions/repo/w1)\nSee also (ao://sessions/repo/other) for the old attempt."},
+		{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"Started w2 for the tests."}],"activities":[` +
+		spawnAct("a0", "t2", "w1") + `,` + spawnAct("a1", "t3", "w2") + `]}`
+	followUpFixture(t, conv, map[string]string{"w1": "completed", "w2": "running"})
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if ExitCode(err) != 4 || res["status"] != "running" || len(res["workers"].([]any)) != 2 {
+		t.Fatalf("w2 should be followed: exit %d, result = %v", ExitCode(err), res)
+	}
+}
