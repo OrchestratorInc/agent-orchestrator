@@ -98,3 +98,38 @@ type CodexAccountClientFactory interface {
 	Open(ctx context.Context, account CodexAccountContext) (CodexAccountClient, error)
 	Capabilities(ctx context.Context) domain.CodexAccountCapabilities
 }
+
+// CodexApp is one ChatGPT app Codex's app-server lists for an account. The
+// list is ChatGPT's whole app directory; Accessible marks the apps the
+// account has connected.
+type CodexApp struct {
+	ID         string
+	Name       string
+	InstallURL string // the app's ChatGPT page, https://chatgpt.com/... only
+	Accessible bool
+	Enabled    bool // false when config.toml turns the app off
+	// OpenAICatalog marks OpenAI's own apps (Gmail, Google Drive, ...), as
+	// opposed to the third-party directory.
+	OpenAICatalog bool
+}
+
+// CodexMCPAuth is how an MCP server Codex loads authenticates.
+type CodexMCPAuth string
+
+// CodexMCPAuthNotLoggedIn means the server needs a sign-in it does not have;
+// the other values (unsupported, bearerToken, oAuth) need nothing more.
+const CodexMCPAuthNotLoggedIn CodexMCPAuth = "notLoggedIn"
+
+// CodexMCPServer is one MCP server Codex loads for an account.
+type CodexMCPServer struct {
+	Name  string
+	Auth  CodexMCPAuth
+	Tools int
+}
+
+// CodexConnectorReader lists an account's ChatGPT apps and MCP servers. It is
+// optional on a CodexAccountClient so clients without it need not stub it.
+type CodexConnectorReader interface {
+	ListApps(ctx context.Context) ([]CodexApp, error)
+	ListMCPServers(ctx context.Context) ([]CodexMCPServer, error)
+}

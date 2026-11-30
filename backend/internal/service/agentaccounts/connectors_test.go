@@ -17,14 +17,15 @@ type fakeConnectorClaude struct {
 	connectorsMu sync.Mutex
 	homes        []string // the home of every read, in order
 	connectors   []domain.AgentConnector
+	servers      []domain.AgentMCPServer
 	connectorErr error
 }
 
-func (f *fakeConnectorClaude) Connectors(_ context.Context, home string) ([]domain.AgentConnector, error) {
+func (f *fakeConnectorClaude) Connectors(_ context.Context, home string) (domain.AgentConnectorSet, error) {
 	f.connectorsMu.Lock()
 	defer f.connectorsMu.Unlock()
 	f.homes = append(f.homes, home)
-	return f.connectors, f.connectorErr
+	return domain.AgentConnectorSet{Connectors: f.connectors, MCPServers: f.servers}, f.connectorErr
 }
 
 func (f *fakeConnectorClaude) reads() []string {
@@ -172,5 +173,39 @@ func TestConnectorsRefreshRightAfterAReadReadsAgain(t *testing.T) {
 	}
 	if got := len(provider.reads()); got != 2 {
 		t.Fatalf("reads = %d, want a fresh read for the refresh", got)
+	}
+}
+
+// fakeConnectorCodex is a Codex provider whose accounts carry ChatGPT apps
+// and MCP servers.
+type fakeConnectorCodex struct{ fakeConnectorClaude }
+
+func (*fakeConnectorCodex) Provider() domain.AgentAccountProvider {
+	return domain.AgentAccountProviderCodex
+}
+
+// A Codex API key has no ChatGPT apps, but Codex still loads the MCP servers
+// its configuration adds, so those are listed next to the reason.
+func TestConnectorsCodexAPIKeyKeepsMCPServers(t *testing.T) {
+	provider := &fakeConnectorCodex{fakeConnectorClaude{
+		connectors:   []domain.AgentConnector{{Name: "Gmail", Status: domain.AgentConnectorConnected}},
+		servers:      []domain.AgentMCPServer{{Name: "blender", Status: domain.AgentConnectorConnected, Tools: 12}},
+		connectorErr: errors.New("apps need a ChatGPT sign-in"),
+	}}
+	svc, _ := connectorTestService(t, provider,
+		domain.AgentAccount{ID: "key", Provider: domain.AgentAccountProviderCodex, Home: "/accounts/key", Kind: domain.AgentAccountKindAPIKey},
+	)
+	reading, err := svc.Connectors(context.Background(), "key", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reading.Unavailable != domain.AgentConnectorsAPIKey || len(reading.Connectors) != 0 || reading.Error != "" {
+		t.Fatalf("reading = %+v, want the API-key reason without apps or an error", reading)
+	}
+	if len(reading.MCPServers) != 1 || reading.MCPServers[0].Name != "blender" {
+		t.Fatalf("servers = %+v, want blender", reading.MCPServers)
+	}
+	if got := provider.reads(); len(got) != 1 || got[0] != "/accounts/key" {
+		t.Fatalf("reads = %v, want one of the account's folder", got)
 	}
 }

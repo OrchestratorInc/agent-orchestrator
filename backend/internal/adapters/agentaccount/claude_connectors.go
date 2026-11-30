@@ -20,25 +20,25 @@ const claudeConnectorsTimeout = 90 * time.Second
 
 // Connectors lists the claude.ai connectors home's login loads, read from
 // `claude mcp list` with the same environment its sessions launch with.
-func (c *Claude) Connectors(ctx context.Context, home string) ([]domain.AgentConnector, error) {
+func (c *Claude) Connectors(ctx context.Context, home string) (domain.AgentConnectorSet, error) {
 	bin, err := c.Binary(ctx)
 	if err != nil {
-		return nil, err
+		return domain.AgentConnectorSet{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, claudeConnectorsTimeout)
 	defer cancel()
 	out, err := c.command(ctx, bin, home, "mcp", "list").Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return domain.AgentConnectorSet{}, ctx.Err()
 		}
 		// The command lists what it found even when one server fails.
 		if connectors := parseClaudeMCPList(out); len(connectors) > 0 {
-			return connectors, nil
+			return domain.AgentConnectorSet{Connectors: connectors}, nil
 		}
-		return nil, err
+		return domain.AgentConnectorSet{}, err
 	}
-	return parseClaudeMCPList(out), nil
+	return domain.AgentConnectorSet{Connectors: parseClaudeMCPList(out)}, nil
 }
 
 // parseClaudeMCPList reads the claude.ai connectors out of `claude mcp list`.

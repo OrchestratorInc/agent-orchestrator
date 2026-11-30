@@ -17904,6 +17904,10 @@ components:
       type: object
     AgentAccountConnector:
       properties:
+        connectUrl:
+          description: 'The provider page that connects or manages this connector
+            (Codex: its https://chatgpt.com app page).'
+          type: string
         name:
           type: string
         status:
@@ -17912,6 +17916,8 @@ components:
           - needs_auth
           - failed
           - unknown
+          - available
+          - disabled
           type: string
       required:
       - name
@@ -17932,9 +17938,21 @@ components:
           type: array
         error:
           type: string
+        mcpServers:
+          description: MCP servers the CLI's own configuration adds (Codex).
+          items:
+            $ref: '#/components/schemas/AgentAccountMCPServer'
+          type: array
+        suggested:
+          description: 'The provider''s own connectors the account has not connected
+            (Codex: OpenAI''s ChatGPT apps).'
+          items:
+            $ref: '#/components/schemas/AgentAccountConnector'
+          type: array
         unavailable:
-          description: 'Why the account cannot load connectors: a setup token or API
-            key carries no claude.ai account, or the provider has none.'
+          description: 'Why the account cannot load provider connectors: a setup token
+            or API key carries no claude.ai or ChatGPT account, or the provider has
+            none.'
           enum:
           - setup_token
           - api_key
@@ -17943,6 +17961,8 @@ components:
       required:
       - accountId
       - connectors
+      - suggested
+      - mcpServers
       type: object
     AgentAccountExtraUsage:
       properties:
@@ -18034,6 +18054,25 @@ components:
       required:
       - windows
       - fetchedAt
+      type: object
+    AgentAccountMCPServer:
+      properties:
+        name:
+          type: string
+        status:
+          enum:
+          - connected
+          - needs_auth
+          - failed
+          - unknown
+          type: string
+        tools:
+          minimum: 0
+          type: integer
+      required:
+      - name
+      - status
+      - tools
       type: object
     AgentAccountResponse:
       properties:

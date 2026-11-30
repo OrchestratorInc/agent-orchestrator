@@ -200,6 +200,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAgentAccountConnectorsQuery":               "AgentAccountConnectorsQuery",
 	"ControllersAgentAccountConnectorsResponse":            "AgentAccountConnectorsResponse",
 	"ControllersAgentAccountConnector":                     "AgentAccountConnector",
+	"ControllersAgentAccountMCPServer":                     "AgentAccountMCPServer",
 	"ControllersSessionAgentAccountsResponse":              "SessionAgentAccountsResponse",
 	"ControllersSwitchSessionAgentAccountRequest":          "SwitchSessionAgentAccountRequest",
 	"DomainAgentAccountLimits":                             "AgentAccountLimits",

@@ -17,7 +17,7 @@ const connectorsTTL = 10 * time.Minute
 // connectorLister is a provider whose accounts carry connectors of their own
 // provider account (Claude: claude.ai connectors).
 type connectorLister interface {
-	Connectors(ctx context.Context, home string) ([]domain.AgentConnector, error)
+	Connectors(ctx context.Context, home string) (domain.AgentConnectorSet, error)
 }
 
 // connectorCache holds the last connector reading per account. One mutex per
@@ -76,7 +76,11 @@ func (s *Service) Connectors(ctx context.Context, accountID string, refresh bool
 		return reading, nil
 	case account.APIKey():
 		reading.Unavailable = domain.AgentConnectorsAPIKey
-		return reading, nil
+		// An API key has no ChatGPT account behind it, but Codex still loads
+		// the MCP servers its configuration adds, so those are read.
+		if account.Provider != domain.AgentAccountProviderCodex {
+			return reading, nil
+		}
 	case account.SetupToken():
 		reading.Unavailable = domain.AgentConnectorsSetupToken
 		return reading, nil
@@ -98,7 +102,7 @@ func (s *Service) Connectors(ctx context.Context, accountID string, refresh bool
 	if account.Device() {
 		home = ""
 	}
-	connectors, err := lister.Connectors(ctx, home)
+	set, err := lister.Connectors(ctx, home)
 	reading.CheckedAt = s.now()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -106,7 +110,14 @@ func (s *Service) Connectors(ctx context.Context, accountID string, refresh bool
 		}
 		reading.Error = err.Error()
 	}
-	reading.Connectors = connectors
+	reading.MCPServers = set.MCPServers
+	if reading.Unavailable == "" {
+		reading.Connectors, reading.Suggested = set.Connectors, set.Suggested
+	} else if len(set.MCPServers) > 0 {
+		// The account cannot have provider connectors, so a failure to read
+		// them is expected, not news.
+		reading.Error = ""
+	}
 	s.connectors.put(reading)
 	return reading, nil
 }

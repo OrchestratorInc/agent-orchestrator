@@ -5982,9 +5982,11 @@ export interface components {
             peakDailyTokens?: null | number;
         };
         AgentAccountConnector: {
+            /** @description The provider page that connects or manages this connector (Codex: its https://chatgpt.com app page). */
+            connectUrl?: string;
             name: string;
             /** @enum {string} */
-            status: "connected" | "needs_auth" | "failed" | "unknown";
+            status: "connected" | "needs_auth" | "failed" | "unknown" | "available" | "disabled";
         };
         AgentAccountConnectorsResponse: {
             accountId: string;
@@ -5992,8 +5994,12 @@ export interface components {
             checkedAt?: null | string;
             connectors: components["schemas"]["AgentAccountConnector"][];
             error?: string;
+            /** @description MCP servers the CLI's own configuration adds (Codex). */
+            mcpServers: components["schemas"]["AgentAccountMCPServer"][];
+            /** @description The provider's own connectors the account has not connected (Codex: OpenAI's ChatGPT apps). */
+            suggested: components["schemas"]["AgentAccountConnector"][];
             /**
-             * @description Why the account cannot load connectors: a setup token or API key carries no claude.ai account, or the provider has none.
+             * @description Why the account cannot load provider connectors: a setup token or API key carries no claude.ai or ChatGPT account, or the provider has none.
              * @enum {string}
              */
             unavailable?: "setup_token" | "api_key" | "unsupported";
@@ -6032,6 +6038,12 @@ export interface components {
             fetchedAt: string;
             resetCredits?: null | number;
             windows: components["schemas"]["AgentAccountLimitWindow"][];
+        };
+        AgentAccountMCPServer: {
+            name: string;
+            /** @enum {string} */
+            status: "connected" | "needs_auth" | "failed" | "unknown";
+            tools: number;
         };
         AgentAccountResponse: {
             /** @enum {string} */

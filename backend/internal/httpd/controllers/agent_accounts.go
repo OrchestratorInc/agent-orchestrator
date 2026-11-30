@@ -256,15 +256,25 @@ func agentAccountConnectorsResponse(reading domain.AgentConnectorsReading) Agent
 	out := AgentAccountConnectorsResponse{
 		AccountID:   reading.AccountID,
 		Unavailable: string(reading.Unavailable),
-		Connectors:  make([]AgentAccountConnector, 0, len(reading.Connectors)),
 		Error:       reading.Error,
 	}
-	for _, connector := range reading.Connectors {
-		out.Connectors = append(out.Connectors, AgentAccountConnector{Name: connector.Name, Status: string(connector.Status)})
+	out.Connectors = agentAccountConnectors(reading.Connectors)
+	out.Suggested = agentAccountConnectors(reading.Suggested)
+	out.MCPServers = make([]AgentAccountMCPServer, 0, len(reading.MCPServers))
+	for _, server := range reading.MCPServers {
+		out.MCPServers = append(out.MCPServers, AgentAccountMCPServer{Name: server.Name, Status: string(server.Status), Tools: server.Tools})
 	}
 	if !reading.CheckedAt.IsZero() {
 		checked := reading.CheckedAt.UTC()
 		out.CheckedAt = &checked
+	}
+	return out
+}
+
+func agentAccountConnectors(connectors []domain.AgentConnector) []AgentAccountConnector {
+	out := make([]AgentAccountConnector, 0, len(connectors))
+	for _, connector := range connectors {
+		out = append(out, AgentAccountConnector{Name: connector.Name, Status: string(connector.Status), ConnectURL: connector.ConnectURL})
 	}
 	return out
 }

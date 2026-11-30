@@ -5015,21 +5015,33 @@ type AgentAccountConnectorsQuery struct {
 }
 
 // AgentAccountConnectorsResponse is the connectors an account's sessions load:
-// for Claude, the claude.ai connectors of its claude.ai login. Unavailable set
-// means the account cannot load any and no list was read; error set means the
-// read failed.
+// for Claude, the claude.ai connectors of its claude.ai login; for Codex, its
+// connected ChatGPT apps, OpenAI's own apps it could connect, and the MCP
+// servers its configuration adds. Unavailable set means the account cannot
+// load provider connectors (MCP servers may still be listed); error set means
+// the read failed.
 type AgentAccountConnectorsResponse struct {
 	AccountID   string                  `json:"accountId"`
-	Unavailable string                  `json:"unavailable,omitempty" enum:"setup_token,api_key,unsupported" description:"Why the account cannot load connectors: a setup token or API key carries no claude.ai account, or the provider has none."`
+	Unavailable string                  `json:"unavailable,omitempty" enum:"setup_token,api_key,unsupported" description:"Why the account cannot load provider connectors: a setup token or API key carries no claude.ai or ChatGPT account, or the provider has none."`
 	Connectors  []AgentAccountConnector `json:"connectors"`
+	Suggested   []AgentAccountConnector `json:"suggested" description:"The provider's own connectors the account has not connected (Codex: OpenAI's ChatGPT apps)."`
+	MCPServers  []AgentAccountMCPServer `json:"mcpServers" description:"MCP servers the CLI's own configuration adds (Codex)."`
 	Error       string                  `json:"error,omitempty"`
 	CheckedAt   *time.Time              `json:"checkedAt,omitempty"`
 }
 
 // AgentAccountConnector is one connector and how the CLI last found it.
 type AgentAccountConnector struct {
+	Name       string `json:"name"`
+	Status     string `json:"status" enum:"connected,needs_auth,failed,unknown,available,disabled"`
+	ConnectURL string `json:"connectUrl,omitempty" description:"The provider page that connects or manages this connector (Codex: its https://chatgpt.com app page)."`
+}
+
+// AgentAccountMCPServer is one MCP server the CLI loads and how it last found it.
+type AgentAccountMCPServer struct {
 	Name   string `json:"name"`
 	Status string `json:"status" enum:"connected,needs_auth,failed,unknown"`
+	Tools  int    `json:"tools" minimum:"0"`
 }
 
 // SessionAgentAccountsResponse is the account a session uses per provider.
