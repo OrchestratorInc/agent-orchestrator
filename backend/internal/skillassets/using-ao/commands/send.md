@@ -22,6 +22,15 @@ ao send [flags]
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
 | `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
+| `--as-me` | Send as the user: no sender note, counted as a message the user typed | Optional; only when the user asks |
+
+## Who the message is from
+
+Every message starts with a note that tells the receiving agent who sent it:
+`[from <session>]` from an Orchestrator session, `[via <agent>]` from another
+agent, and `[via ao send]` otherwise. Keep the note. Pass `--as-me` only when
+the user tells you to send their words as their own, for example "send it as
+me" or "no note".
 
 ## Steering and recovery
 

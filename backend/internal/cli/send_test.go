@@ -82,8 +82,8 @@ func TestSend_Success(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
 	}
-	if req.Message != "hello agent" {
-		t.Errorf("captured message = %q, want %q", req.Message, "hello agent")
+	if req.Message != "[via ao send] hello agent" {
+		t.Errorf("captured message = %q, want %q", req.Message, "[via ao send] hello agent")
 	}
 }
 
@@ -461,7 +461,7 @@ func TestSend_PrefixesMessageWithSenderSessionID(t *testing.T) {
 	}
 }
 
-func TestSend_BlankSenderSessionIDDoesNotPrefixMessage(t *testing.T) {
+func TestSend_BlankSenderSessionIDIsAnUnknownCaller(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", " \t ")
 	clearCallerEnv(t)
 	cfg := setConfigEnv(t)
@@ -481,8 +481,8 @@ func TestSend_BlankSenderSessionIDDoesNotPrefixMessage(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
 	}
-	if req.Message != "hello agent" {
-		t.Errorf("captured message = %q, want %q", req.Message, "hello agent")
+	if req.Message != "[via ao send] hello agent" {
+		t.Errorf("captured message = %q, want %q", req.Message, "[via ao send] hello agent")
 	}
 }
 
@@ -505,7 +505,7 @@ func TestSend_PreservesMessageWhitespace(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
 	}
-	if req.Message != "  hi  " {
+	if req.Message != "[via ao send]   hi  " {
 		t.Errorf("server received %q, want preserved whitespace", req.Message)
 	}
 }
@@ -628,12 +628,14 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		env  map[string]string
+		asMe bool
 		want sendAPIRequest
 	}{
-		{"you", nil, sendAPIRequest{Message: "continue", UserAuthored: true}},
-		{"agent session", map[string]string{"AO_SESSION_ID": "project-1"}, sendAPIRequest{Message: "[from project-1] continue", SenderSessionID: "project-1"}},
-		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, sendAPIRequest{Message: "continue", UserAuthored: true}},
-		{"outside agent", map[string]string{"CLAUDECODE": "1"}, sendAPIRequest{Message: "[via Claude Code] continue"}},
+		{"unknown caller", nil, false, sendAPIRequest{Message: "[via ao send] continue"}},
+		{"agent session", map[string]string{"AO_SESSION_ID": "project-1"}, false, sendAPIRequest{Message: "[from project-1] continue", SenderSessionID: "project-1"}},
+		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, false, sendAPIRequest{Message: "[via ao send] continue"}},
+		{"outside agent", map[string]string{"CLAUDECODE": "1"}, false, sendAPIRequest{Message: "[via Claude Code] continue"}},
+		{"as me", map[string]string{"AO_SESSION_ID": "project-1"}, true, sendAPIRequest{Message: "continue", UserAuthored: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "")
@@ -644,7 +646,11 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 			cfg := setConfigEnv(t)
 			srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
 			writeRunFileFor(t, cfg, srv)
-			_, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "demo-1", "--message", "continue")
+			args := []string{"send", "--session", "demo-1", "--message", "continue"}
+			if tc.asMe {
+				args = append(args, "--as-me")
+			}
+			_, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
 			if err != nil {
 				t.Fatalf("err=%v stderr=%s", err, stderr)
 			}

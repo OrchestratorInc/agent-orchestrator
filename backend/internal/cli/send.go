@@ -21,6 +21,7 @@ type sendOptions struct {
 	steer           bool
 	clientMessageID string
 	recoverOnly     bool
+	asMe            bool
 }
 
 // sendAPIRequest mirrors the daemon's SendSessionMessageRequest body for
@@ -69,6 +70,7 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
 	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
+	cmd.Flags().BoolVar(&opts.asMe, "as-me", false, "Send as the user: no sender note, counted as a message the user typed")
 	return cmd
 }
 
@@ -90,7 +92,10 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		return usageError{errors.New("usage: --session is required")}
 	}
 	message := opts.message
-	prefix, sender := c.sender(ctx)
+	var prefix, sender string
+	if !opts.asMe {
+		prefix, sender = c.sender(ctx)
+	}
 	if !opts.recoverOnly {
 		message = prefix + message
 	}
@@ -100,7 +105,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
 		return c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, UserAuthored: prefix == ""}, nil)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, UserAuthored: opts.asMe}, nil)
 		})
 	}
 	return c.steerMessage(ctx, path, message, sender, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly)
@@ -112,14 +117,13 @@ func (c *commandContext) sender(ctx context.Context) (prefix, session string) {
 		return "[from " + name + "] ", name
 	}
 	if name == "" {
-		match, ok := registry.DetectCaller(os.Getenv)
-		if !ok {
-			return "", ""
-		}
-		name = string(match.Harness)
-		for _, agent := range registry.Harnessed() {
-			if agent.Harness == match.Harness {
-				name = agent.Manifest.Name
+		name = "ao send"
+		if match, ok := registry.DetectCaller(os.Getenv); ok {
+			name = string(match.Harness)
+			for _, agent := range registry.Harnessed() {
+				if agent.Harness == match.Harness {
+					name = agent.Manifest.Name
+				}
 			}
 		}
 	}
