@@ -12,6 +12,7 @@ import {
 } from "../hooks/useCuesQuery";
 import { CUE_LIMITS } from "../lib/cues";
 import type { CueDTO, CueInput } from "../lib/cues";
+import type { HostId } from "../lib/hosts";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -35,6 +36,8 @@ type CuesSettingsProps = {
 	projectId: string;
 	/** A Cloud project's organization: its cues live on the control plane. */
 	cloudOrgId?: string;
+	/** A remote host whose daemon holds the project; omit it for the local daemon. */
+	hostId?: HostId;
 	onBusyChange?: (busy: boolean) => void;
 	createOnly?: boolean;
 	onCreated?: () => void;
@@ -79,18 +82,18 @@ export function CuesSettings(props: CuesSettingsProps) {
 	return <ProjectCuesSettings key={props.projectId} {...props} />;
 }
 
-function ProjectCuesSettings({ projectId, cloudOrgId, onBusyChange, createOnly = false, onCreated, onCancel, hideCueActions = false }: CuesSettingsProps) {
+function ProjectCuesSettings({ projectId, cloudOrgId, hostId, onBusyChange, createOnly = false, onCreated, onCancel, hideCueActions = false }: CuesSettingsProps) {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const cuesQuery = useProjectCuesQuery(projectId, !createOnly, cloudOrgId);
+	const cuesQuery = useProjectCuesQuery(projectId, !createOnly, cloudOrgId, hostId);
 	useEffect(() => {
 		if (!createOnly && cuesQuery.isError && !cuesQuery.isFetching) {
 			showGlobalToast(t("cues.loadFailed"), apiErrorMessage(cuesQuery.error, t("cues.loadFailed")), { tone: "error", dedupeKey: `cues.load.${projectId}` });
 		}
 	}, [projectId, createOnly, cuesQuery.isError, cuesQuery.isFetching, cuesQuery.error, showGlobalToast, t]);
-	const createMutation = useCreateCueMutation(projectId, cloudOrgId);
-	const updateMutation = useUpdateCueMutation(projectId, cloudOrgId);
-	const deleteMutation = useDeleteCueMutation(projectId, cloudOrgId);
+	const createMutation = useCreateCueMutation(projectId, cloudOrgId, hostId);
+	const updateMutation = useUpdateCueMutation(projectId, cloudOrgId, hostId);
+	const deleteMutation = useDeleteCueMutation(projectId, cloudOrgId, hostId);
 
 	const [formOpen, setFormOpen] = useState<"new" | CueDTO | null>(createOnly ? "new" : null);
 	const [deletingCue, setDeletingCue] = useState<CueDTO | null>(null);

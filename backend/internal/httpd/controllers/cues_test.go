@@ -302,7 +302,9 @@ func newCueLANTestServer(t *testing.T, svc controllers.CueService) *httptest.Ser
 	return srv
 }
 
-func TestCuesAPI_CommandAuthoringRequiresLoopback(t *testing.T) {
+// Command and agent cues are authored from a paired remote desktop as well as
+// the owning one; only running a command cue stays on the owning desktop.
+func TestCuesAPI_CommandAuthoringAllowedFromLANAndLoopback(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		lan          bool
@@ -312,9 +314,11 @@ func TestCuesAPI_CommandAuthoringRequiresLoopback(t *testing.T) {
 		wantStatus   int
 	}{
 		{"LAN create agent", true, "POST", "", `{"name":"Tests","type":"agent","prompt":"Run tests"}`, http.StatusCreated},
+		{"LAN create command", true, "POST", "", `{"name":"Tests","type":"command","command":"pnpm test"}`, http.StatusCreated},
 		{"LAN update agent", true, "PATCH", domain.CueTypeAgent, `{"name":"Tests","type":"agent","prompt":"Run tests"}`, http.StatusOK},
-		{"LAN convert agent to command", true, "PATCH", domain.CueTypeAgent, `{"name":"Tests","type":"command","command":"pnpm test"}`, http.StatusForbidden},
-		{"LAN convert command to agent", true, "PATCH", domain.CueTypeCommand, `{"name":"Tests","type":"agent","prompt":"Run tests"}`, http.StatusForbidden},
+		{"LAN update command", true, "PATCH", domain.CueTypeCommand, `{"name":"Tests","type":"command","command":"pnpm test"}`, http.StatusOK},
+		{"LAN convert agent to command", true, "PATCH", domain.CueTypeAgent, `{"name":"Tests","type":"command","command":"pnpm test"}`, http.StatusOK},
+		{"LAN convert command to agent", true, "PATCH", domain.CueTypeCommand, `{"name":"Tests","type":"agent","prompt":"Run tests"}`, http.StatusOK},
 		{"loopback create command", false, "POST", "", `{"name":"Tests","type":"command","command":"pnpm test"}`, http.StatusCreated},
 		{"loopback update command", false, "PATCH", domain.CueTypeCommand, `{"name":"Tests","type":"command","command":"pnpm test"}`, http.StatusOK},
 		{"loopback convert command to agent", false, "PATCH", domain.CueTypeCommand, `{"name":"Tests","type":"agent","prompt":"Run tests"}`, http.StatusOK},
@@ -335,22 +339,11 @@ func TestCuesAPI_CommandAuthoringRequiresLoopback(t *testing.T) {
 			if status != tc.wantStatus {
 				t.Fatalf("status=%d want=%d body=%s", status, tc.wantStatus, body)
 			}
-			wantWrites := 1
-			if tc.wantStatus == http.StatusForbidden {
-				wantWrites = 0
-				if !strings.Contains(string(body), "CUE_COMMAND_LOOPBACK_REQUIRED") || !strings.Contains(string(body), "Command cues must be configured on the owning desktop") {
-					t.Fatalf("unexpected forbidden envelope: %s", body)
-				}
+			if svc.createCalls+svc.updateCalls != 1 {
+				t.Fatalf("create calls=%d update calls=%d want one write", svc.createCalls, svc.updateCalls)
 			}
-			if svc.createCalls+svc.updateCalls != wantWrites {
-				t.Fatalf("create calls=%d update calls=%d want writes=%d", svc.createCalls, svc.updateCalls, wantWrites)
-			}
-			wantGets := 0
-			if tc.lan && tc.method == "PATCH" {
-				wantGets = 1
-			}
-			if svc.getCalls != wantGets {
-				t.Fatalf("get calls=%d want=%d", svc.getCalls, wantGets)
+			if svc.getCalls != 0 {
+				t.Fatalf("get calls=%d want=0", svc.getCalls)
 			}
 		})
 	}
@@ -367,7 +360,7 @@ func TestCuesAPI_LANUpdateMissingCueReturnsNotFound(t *testing.T) {
 		if status != http.StatusNotFound || !strings.Contains(string(response), "CUE_NOT_FOUND") {
 			t.Fatalf("status=%d body=%s", status, response)
 		}
-		if svc.getCalls != 1 || svc.updateCalls != 0 {
+		if svc.getCalls != 0 || svc.updateCalls != 1 {
 			t.Fatalf("get calls=%d update calls=%d", svc.getCalls, svc.updateCalls)
 		}
 	}
