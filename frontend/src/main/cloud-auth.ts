@@ -201,11 +201,15 @@ function authGeneration(dataDir: string): number {
   return authGenerations.get(dataDir) ?? 0;
 }
 
-export function invalidateAuthOperations(dataDir: string): number {
+function advanceAuthGeneration(dataDir: string): number {
   const generation = authGeneration(dataDir) + 1;
   authGenerations.set(dataDir, generation);
-  refreshes.delete(dataDir);
   return generation;
+}
+
+export function invalidateAuthOperations(dataDir: string): number {
+  refreshes.delete(dataDir);
+  return advanceAuthGeneration(dataDir);
 }
 
 export function withAuthMutation<T>(
@@ -750,7 +754,7 @@ export async function beginCloudSignIn(dataDir: string): Promise<void> {
       maxAge: 0,
       redirectUri: REDIRECT_URI,
     });
-  invalidateAuthOperations(dataDir);
+  advanceAuthGeneration(dataDir);
   const store = await readAuthStore(dataDir);
   await writeAuthStore(dataDir, {
     ...store,
