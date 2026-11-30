@@ -555,9 +555,14 @@ reads, which stay in the code unchanged.
   page's own `capActivityOutput`, with `outputBytes` kept. The desktop sends
   512, as its tail reads do today; opening a cut output still reads it whole.
   The range is the page's, 64 to 65,536.
-- **Frames.** At most 256 KiB raw. A larger batch is split between rows. Only
-  the last part carries the frame's `id` and `seq`, so a break mid-batch
-  replays the whole batch, which applying by revision makes harmless.
+- **Frames.** At most 256 KiB raw. A larger batch is split between rows.
+  - Every part carries the frame's `readSeq`, because all parts come from one
+    read. Each part can therefore be applied on its own by the snapshot rule
+    in section 5, even while a page read is in flight.
+  - Only the last part carries the frame's `id` and `seq`. So neither the
+    stream's cursor nor mobile's, which reads `seq` from the data, moves past
+    a part that has not arrived. A break mid-batch replays the whole batch,
+    and applying it again changes nothing.
 - **One row over the frame cap.** Rows stay whole, so a single row larger than
   256 KiB is not pushed. Its chat gets `chat_resync(too_large)` instead, and
   the page read returns the row as it does today: a page always holds at least
@@ -732,7 +737,8 @@ about 6 MB at the 100,000-row cap.
   - rows read in one transaction;
   - hidden rows never pushed;
   - output cuts equal the page's;
-  - frames split at the cap;
+  - frames split at the cap, every part with the frame's `readSeq` and only
+    the last with `id` and `seq`;
   - streams that subscribed at different times get the same frame bytes;
   - every frame carries a `readSeq` at or above its `seq`;
   - envelope fields are diffed per chat, with full fields on replay and on a
