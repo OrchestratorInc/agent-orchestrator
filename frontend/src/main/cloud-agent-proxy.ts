@@ -270,7 +270,12 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			if (!token) return "";
 			const probe = await fetch(cpUrl(target, "stats"), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8_000) })
 				.catch(() => null);
-			if (probe?.status === 409) {
+			// A paused session (SESSION_PAUSED) is not waited out: the view stops
+			// asking while the session is paused and asks again as soon as it
+			// runs, which must reach the control plane at once.
+			const paused = probe?.status === 409 &&
+				(await probe.clone().json().catch(() => null) as { code?: unknown } | null)?.code === "SESSION_PAUSED";
+			if (probe?.status === 409 && !paused) {
 				notConnectedUntil.set(sessionKey, Date.now() + retryAfterMs(probe.headers.get("retry-after")));
 			} else {
 				notConnectedUntil.delete(sessionKey);

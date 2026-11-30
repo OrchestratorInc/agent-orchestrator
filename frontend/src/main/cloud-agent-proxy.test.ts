@@ -156,6 +156,14 @@ describe("cloud agent proxy", () => {
 		expect(seen).toHaveLength(2);
 	});
 
+	it("does not wait out a paused session's answer, so a session that runs again is asked at once", async () => {
+		const { baseUrl, seen } = await startCp(() => 409, `{"code":"SESSION_PAUSED"}`);
+		proxy = createCloudAgentProxy(() => dataDir);
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		expect(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1")).toBe("");
+		expect(seen).toHaveLength(2);
+	});
+
 	it("reads Retry-After within bounds", () => {
 		expect(retryAfterMs(null)).toBe(30_000);
 		expect(retryAfterMs("soon")).toBe(30_000);

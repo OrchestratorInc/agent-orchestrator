@@ -64,8 +64,12 @@ type UseBrowserViewOptions = {
 	sessionId: string;
 	/** Source daemon for preview URLs; omitted for the local daemon. */
 	origin?: { hostId: string; sessionId: string; proxyBase: string };
-	/** A cloud session, whose agent browser the control plane serves. */
-	cloudAgentBrowser?: { baseUrl: string; orgId: string; sessionId: string };
+	/**
+	 * A cloud session, whose agent browser the control plane serves. While it
+	 * is `paused` its agent browser sleeps with its sandbox: it is not asked
+	 * for until the session runs again.
+	 */
+	cloudAgentBrowser?: { baseUrl: string; orgId: string; sessionId: string; paused?: boolean };
 	active: boolean;
 	poppedOut: boolean;
 	/**
@@ -1223,11 +1227,14 @@ export function useBrowserView({
 	// whenever the view is built or the host reconnects, not remembered: a
 	// reopened window brings it back. A host with no agent browser to show yet
 	// (starting, asleep, redeploying, not set up, or an agent that has not
-	// used it) is asked again, backing off, for as long as the view stays.
+	// used it) is asked again, backing off, for as long as the view stays. A
+	// paused cloud session is not asked at all (its agent browser sleeps with
+	// its sandbox, and the control plane would only answer that it is paused);
+	// it is asked again as soon as the session runs.
 	useEffect(() => {
 		const agentBrowserUrl = origin
 			? () => aoBridge.remotes.agentBrowserUrl(origin.hostId, origin.sessionId)
-			: cloudAgentBrowser
+			: cloudAgentBrowser && !cloudAgentBrowser.paused
 				? () => aoBridge.cloudCp.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId)
 				: undefined;
 		if (!hasNativeBrowser || !agentBrowserUrl || !viewId || viewIdRef.current !== viewId || terminated) return;
@@ -1254,7 +1261,7 @@ export function useBrowserView({
 			cancelled = true;
 			window.clearTimeout(retry);
 		};
-	}, [hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, terminated, viewId]);
+	}, [hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, cloudAgentBrowser?.paused, terminated, viewId]);
 
 	const clear = useCallback(() => {
 		if (!hasNativeBrowser) {
