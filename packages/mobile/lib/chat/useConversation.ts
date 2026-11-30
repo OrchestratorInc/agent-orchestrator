@@ -238,6 +238,8 @@ export function useMobileConversation(
 	// in, restore into or be retried from the next one.
 	const pendingKeyRef = useRef(pendingKey);
 	pendingKeyRef.current = pendingKey;
+	const cacheKeyRef = useRef(cacheKey);
+	cacheKeyRef.current = cacheKey;
 	const setPendingSendsFor = useCallback((key: string, update: (old: PendingSend[]) => PendingSend[]) => {
 		if (pendingKeyRef.current === key) setPendingSends(update);
 	}, []);
@@ -791,11 +793,15 @@ export function useMobileConversation(
 				// An agent switch during the request leaves these options the previous
 				// agent's: neither shown nor remembered for the new one.
 				if (harnessRef.current !== harness) return options;
-				// The provider's own post-change catalog: a load still in flight is older.
+				// The provider's own post-change catalog, kept for its conversation.
+				turnOptionsCache.set(cacheKey, { models, configOptions: options });
+				rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
+				// The screen moved to another conversation (it stays mounted across
+				// them): these options are not that one's to show.
+				if (cacheKeyRef.current !== cacheKey) return options;
+				// A load still in flight is older.
 				turnOptionsRequest.current++;
 				setConfigOptions(options);
-				turnOptionsCache.set(cacheKey, { models, configOptions: options });
-				rememberTurnOptions(cacheKey, { models, configOptions: options }, harnessRef.current);
 				if (options.length) turnOptionsLoaded.current = true;
 				return options;
 			}),

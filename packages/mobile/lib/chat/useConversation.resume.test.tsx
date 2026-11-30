@@ -214,3 +214,26 @@ describe("a send waiting while the screen moves to another conversation", () => 
 		expect(conversation.pendingSends).toEqual([]);
 	});
 });
+
+// Same screen, next conversation: an option changed in the first one answers
+// after the screen has moved on. Its options are the first conversation's, so
+// they must not show in the second, even with the same agent on both.
+it("never shows one conversation's changed options in the next one", async () => {
+	const answer = deferred<{ json: () => Promise<unknown> }>();
+	const deliver = fixture.request.getMockImplementation()!;
+	fixture.request.mockImplementation(async (cfg: ServerConfig, path: string, init?: RequestInit) => {
+		if (String(path).includes("/config-options/") && init?.method === "PATCH") return answer.promise;
+		return deliver(cfg, path, init);
+	});
+	await act(async () => { renderer = create(<Harness cfg={lan} machine="host.a" id="first" />); });
+	let changed: Promise<unknown> | undefined;
+	await act(async () => { changed = conversation.setConfigOption("fast", { enabled: true }); changed.catch(() => {}); });
+
+	await act(async () => renderer!.update(<Harness cfg={lan} machine="host.a" id="second" />));
+	expect(conversation.configOptions).toEqual([]);
+	await act(async () => {
+		answer.resolve({ json: async () => ({ options: [{ id: "fast", name: "Fast", type: "boolean", currentBoolean: true, choices: [] }] }) });
+		await changed;
+	});
+	expect(conversation.configOptions).toEqual([]);
+});
