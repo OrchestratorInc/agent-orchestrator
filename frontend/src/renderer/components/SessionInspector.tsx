@@ -72,7 +72,7 @@ import { latestScriptRun } from "../lib/cloud-script-runs";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
-import { CloudPRGitStepButton, PRActionButton } from "./PRActions";
+import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
 import { PRChecksGroups, PRLabelsAndReviewers } from "./PRCardDetails";
 import {
@@ -89,7 +89,7 @@ import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -1197,6 +1197,7 @@ function PRViewSummaryCard({
 	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr, { noChecks });
 	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
+	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		// Cloud sessions merge from here; a local session merges from its action button.
 		mutationFn: async () => {
@@ -1207,6 +1208,9 @@ function PRViewSummaryCard({
 			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
 			queryClient.invalidateQueries({ queryKey: workspaceKey }),
 		]),
+		// A refused merge can change what the card offers: the control plane
+		// records who may merge when GitHub refuses, and the PR may have moved.
+		onError: () => queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
 	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
@@ -1239,7 +1243,7 @@ function PRViewSummaryCard({
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
-				canMerge && asksToMerge ? (
+				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1279,6 +1283,7 @@ function PRViewSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
+			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
@@ -1341,6 +1346,25 @@ function PRViewSummaryCard({
 	);
 }
 
+/**
+ * A Cloud PR's merge control when AO can't merge it as the person (its
+ * mergeAccess): "Merge on GitHub" once it is ready, or, without write access,
+ * a note that a maintainer has to merge it while it is open. Undefined when
+ * Merge works as usual, as on every local PR.
+ */
+function cloudMergeOutsideAO(pr: SessionPRSummary, canMerge: boolean, cloudOrgId?: string): ReactNode {
+	if (!cloudOrgId) return undefined;
+	const route = prMergeRoute(pr);
+	if (route === "maintainer" && pr.state === "open") return <PRMergeOutsideAO pr={pr} route="maintainer" />;
+	if (route === "github" && canMerge) return <PRMergeOutsideAO pr={pr} route="github" />;
+	return undefined;
+}
+
+/** Why an open Cloud PR's merge is a maintainer's: the line under its merge status. */
+function cloudMaintainerMergeNotice(pr: SessionPRSummary, cloudOrgId?: string): ReactNode {
+	return cloudOrgId && pr.state === "open" && prMergeRoute(pr) === "maintainer" ? <PRMaintainerMergeNotice pr={pr} /> : undefined;
+}
+
 /** The card as it was before the PR view; shown while that preview is off. Delete with the prView flag. */
 function ClassicPRSummaryCard({
 	canOpenReviews,
@@ -1375,6 +1399,7 @@ function ClassicPRSummaryCard({
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
 	const presentation = prCardPresentation(pr);
 	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
+	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		mutationFn: async () => {
 			if (usePreviewData) return;
@@ -1411,6 +1436,9 @@ function ClassicPRSummaryCard({
 				queryClient.invalidateQueries({ queryKey: workspaceKey }),
 			]);
 		},
+		// A refused Cloud merge can change what the card offers: the control
+		// plane records who may merge when GitHub refuses.
+		onError: () => cloudOrgId ? queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }) : undefined,
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
 	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
@@ -1437,7 +1465,7 @@ function ClassicPRSummaryCard({
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
-				canMerge && asksToMerge ? (
+				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1474,6 +1502,7 @@ function ClassicPRSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
+			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}

@@ -8936,10 +8936,7 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	if err != nil {
 		return nil, fmt.Errorf("resolve ao executable: %w", err)
 	}
-	wrapped := make([]string, 0, 8+len(argv))
-	wrapped = append(wrapped, executable, "agent-process", "supervise", "--session", string(id), "--launch", launchID, "--")
-	wrapped = append(wrapped, argv...)
-	return wrapped, nil
+	return agentlaunch.WrapCommand([]string{executable, "agent-process", "supervise", "--session", string(id), "--launch", launchID, "--"}, argv), nil
 }
 
 func runtimeHandle(meta domain.SessionMetadata) ports.RuntimeHandle {

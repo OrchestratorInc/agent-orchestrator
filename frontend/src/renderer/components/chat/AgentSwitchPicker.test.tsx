@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
-import { forgetLastModels, rememberLastModel } from "../../lib/last-models";
+import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../lib/last-models";
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
 import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
@@ -31,6 +31,11 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 				? [{ id: "gpt-x", label: "GPT X", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" }, { id: "gpt-y", label: "GPT Y", efforts: ["low", "high"], defaultEffort: "high" }]
 				: agent === "cursor"
 					? ["claude-opus-4-8-high", "claude-opus-4-8-thinking-high"].map((id) => ({ id, label: id }))
+					: agent === "agy"
+						? [
+							{ id: "gemini-3-pro-high", label: "gemini-3-pro-high" },
+							{ id: "gemini-3-pro-low", label: "gemini-3-pro-low", unavailableReason: "Needs a newer AGY" },
+						]
 					: agent === "opencode"
 						? [
 							{ id: "fireworks/accounts/fireworks/models/kimi", label: "kimi" },
@@ -288,6 +293,83 @@ describe("AgentModelPicker", () => {
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		fireEvent.click(screen.getByRole("menuitemradio", { name: /^Sonnet/ }));
 		expect(JSON.parse(window.localStorage.getItem("ao.chat.lastModels") ?? "{}")).toEqual({ "claude-code": "sonnet" });
+	});
+
+	it("remembers a picked effort for that agent in every chat", async () => {
+		const user = userEvent.setup();
+		open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.click(screen.getByRole("menuitem", { name: /Effort.*High/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "Max" }));
+		expect(JSON.parse(window.localStorage.getItem("ao.chat.lastEfforts") ?? "{}")).toEqual({ "claude-code": "max" });
+	});
+
+	it("starts a switch to another agent on the model and effort last picked for it", async () => {
+		const user = userEvent.setup();
+		rememberLastModel("codex", "gpt-y");
+		rememberLastEffort("codex", "low");
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		// Codex's list is loaded once the search finds its models.
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "gpt");
+		await screen.findByRole("menuitemradio", { name: /GPT Y.*Codex/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "Codex" }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-y", effort: "low" }));
+	});
+
+	it("keeps the effort last picked for the pending agent when another of its models is picked", async () => {
+		const user = userEvent.setup();
+		rememberLastEffort("codex", "low");
+		const { onPendingChange } = open({ harness: "codex", model: "gpt-x", effort: "low", approvalMode: "bypass-permissions" });
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /^GPT Y/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({
+			harness: "codex", model: "gpt-y", effort: "low", approvalMode: "bypass-permissions",
+		}));
+	});
+
+	it("starts a switch to Cursor on the variant last picked by its own id", async () => {
+		const user = userEvent.setup();
+		// A running Cursor chat lists its variants as they are, so its pick is a variant id.
+		rememberLastModel("cursor", "claude-opus-4-8-thinking-high");
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "opus");
+		await screen.findByRole("menuitemradio", { name: /Cursor$/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "Cursor" }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "cursor", model: "claude-opus-4-8-thinking-high", thinking: true }));
+	});
+
+	it("starts a switch on the agent's defaults when its remembered variant cannot run now", async () => {
+		const user = userEvent.setup();
+		rememberLastModel("agy", "gemini-3-pro-low");
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "gemini");
+		await screen.findByRole("menuitemradio", { name: /AGY$/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "AGY" }));
+		expect(onPendingChange).toHaveBeenCalledWith({ harness: "agy" });
+	});
+
+	it("starts a switch on the agent's defaults when its remembered model is no longer offered", async () => {
+		const user = userEvent.setup();
+		rememberLastModel("codex", "gpt-gone");
+		// Codex's default model offers this effort, but it was picked with the model that is gone.
+		rememberLastEffort("codex", "low");
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "gpt");
+		await screen.findByRole("menuitemradio", { name: /GPT X.*Codex/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "Codex" }));
+		expect(onPendingChange).toHaveBeenCalledWith({ harness: "codex" });
 	});
 
 	it("lists the model last picked for another agent first when it is picked on the rail", async () => {
