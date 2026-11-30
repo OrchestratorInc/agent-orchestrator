@@ -105,7 +105,7 @@ type TerminalPaneProps = {
 	/** Reports whether the active attachment accepted a one-shot input request. */
 	onInputRequestResult?: (id: number, accepted: boolean) => void;
 	/** Provider-owned shared transport lease factory. */
-	createMux?: () => TerminalMux;
+	createMux?: (connection: { wake: boolean }) => TerminalMux;
 };
 
 type TerminalCacheDescriptor = {
@@ -138,7 +138,7 @@ type TerminalCacheController = {
 	deactivate: (cacheKey: string, slot: HTMLDivElement) => void;
 	update: (cacheKey: string, props: TerminalPaneProps) => void;
 	/** The stable transport factory for a pane: the control plane for Cloud, else the local daemon pool. */
-	resolveCreateMux: (session?: WorkspaceSession, terminalTarget?: TerminalTarget) => () => TerminalMux;
+	resolveCreateMux: (session?: WorkspaceSession, terminalTarget?: TerminalTarget) => (connection: { wake: boolean }) => TerminalMux;
 };
 
 const TerminalCacheContext = createContext<TerminalCacheController | null>(null);
@@ -388,9 +388,9 @@ export function TerminalCacheProvider({
 	// connect time rather than whatever was resolved on first render.
 	const cloudCpRef = useRef({ client: cloudClient, baseUrl: cloudBaseUrl });
 	cloudCpRef.current = { client: cloudClient, baseUrl: cloudBaseUrl };
-	const cloudMuxFactoriesRef = useRef(new Map<string, () => TerminalMux>());
+	const cloudMuxFactoriesRef = useRef(new Map<string, (connection: { wake: boolean }) => TerminalMux>());
 	const resolveCreateMux = useCallback(
-		(paneSession?: WorkspaceSession, terminalTarget?: TerminalTarget): (() => TerminalMux) => {
+		(paneSession?: WorkspaceSession, terminalTarget?: TerminalTarget): ((connection: { wake: boolean }) => TerminalMux) => {
 			const cloud = paneSession?.cloud;
 			if (!cloud) return muxPool.acquire;
 			const kind = cloudTerminalKind(terminalTarget);
@@ -418,7 +418,7 @@ export function TerminalCacheProvider({
 			// different factory and therefore its own cursor starting at 0.
 			const cursor = { value: 0 };
 			const shellHandle = terminalTarget?.kind === "shell" ? terminalTarget.handleId : undefined;
-			const factory = () => {
+			const factory = (connection?: { wake: boolean }) => {
 				// A shell a command cue opened types the cue's command once it is
 				// up. It is taken when the connection is made, not when this
 				// factory is, so a command queued after the tab rendered still goes.
@@ -429,16 +429,18 @@ export function TerminalCacheProvider({
 					terminalId: reviewerTerminalID,
 					cursor,
 					initialInput: input,
+					wake: connection?.wake === true,
 					// Both kinds open their socket directly; the CP's find-or-create
 					// OpenTerminal + starting/ready messages drive readiness. There is
 					// no agent-ready SSE wait (#4960 flashed the workspace shell only
 					// because it opened that shell first — we now open the agent
 					// terminal itself, so there is nothing to flash), and no client
 					// open timeout (readiness is server-driven).
-					mintTicket: async (ticketKind) => {
+					mintTicket: async (ticketKind, wake) => {
 						const response = await cloudCpRef.current.client.createTerminalTicket(orgId, sessionId, {
 							kind: ticketKind,
 							...(reviewerTerminalID ? { terminalId: reviewerTerminalID } : {}),
+							...(wake ? { wake: true } : {}),
 						});
 						return response.ticket;
 					},

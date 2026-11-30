@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ILink } from "@xterm/xterm";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TerminalMux } from "../lib/terminal-mux";
+import type { WorkspaceSession } from "../types/workspace";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import { useTerminalSession, type AttachableTerminal } from "../hooks/useTerminalSession";
 import { useUiStore } from "../stores/ui-store";
@@ -3519,5 +3520,78 @@ describe("XtermTerminal", () => {
 
 		listener(new MouseEvent("mousemove", { clientX: 800 }));
 		expect(state.mouseMoveListener).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("useTerminalSession cloud wake", () => {
+	// A cloud pane whose mux connections are recorded: whether each asked to
+	// wake the session, and its connection, open and input seams.
+	function cloudPane() {
+		const session = {
+			id: "cloud-1", provider: "opencode", terminalHandleId: "cloud-pane",
+			cloud: { orgId: "org-1", desiredState: "running", observedState: "running" },
+		} as unknown as WorkspaceSession;
+		const wakes: boolean[] = [];
+		const changes: Array<(state: "open" | "closed" | "waiting" | "paused") => void> = [];
+		const opened: Array<() => void> = [];
+		const sendInputs: Array<ReturnType<typeof vi.fn<TerminalMux["sendInput"]>>> = [];
+		const ready: { terminal?: AttachableTerminal } = {};
+		const createMux = vi.fn(({ wake }: { wake: boolean }): TerminalMux => {
+			const index = wakes.length;
+			wakes.push(wake);
+			sendInputs[index] = vi.fn<TerminalMux["sendInput"]>();
+			return {
+				open: vi.fn(), close: vi.fn(), resize: vi.fn(), dispose: vi.fn(), sendInput: sendInputs[index],
+				onData: () => () => {},
+				onOpened: (_id, listener) => { opened[index] = listener; return () => {}; },
+				onExit: () => () => {}, onError: () => () => {},
+				onConnectionChange: (listener) => { changes[index] = listener; return () => {}; },
+			};
+		});
+		function Pane({ visible }: { visible: boolean }) {
+			const terminal = useTerminalSession(session, { daemonReady: true, isVisible: visible, createMux });
+			return <XtermTerminal theme="dark" onReady={(attachable) => { ready.terminal = attachable; return terminal.attach(attachable); }} />;
+		}
+		const client = new QueryClient();
+		const view = render(<QueryClientProvider client={client}><Pane visible /></QueryClientProvider>);
+		const show = (visible: boolean) => view.rerender(<QueryClientProvider client={client}><Pane visible={visible} /></QueryClientProvider>);
+		return { createMux, wakes, changes, opened, sendInputs, show, ready };
+	}
+	const pastFirstRetry = () => act(() => new Promise((resolve) => setTimeout(resolve, 1_200)));
+
+	it("does not reconnect a pane off screen on its own, and reconnects asking to wake once it is shown", async () => {
+		const pane = cloudPane();
+		expect(pane.wakes).toEqual([true]);
+		act(() => pane.opened[0]());
+		pane.show(false);
+		act(() => pane.changes[0]("closed"));
+		await pastFirstRetry();
+		expect(pane.createMux).toHaveBeenCalledTimes(1);
+		pane.show(true);
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
+		expect(pane.wakes).toEqual([true, true]);
+	});
+
+	it("reconnects a shown pane by itself without asking to wake", async () => {
+		const pane = cloudPane();
+		act(() => pane.opened[0]());
+		act(() => pane.changes[0]("closed"));
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+		expect(pane.wakes).toEqual([true, false]);
+	});
+
+	it("waits on a paused session without polling, and typing in it wakes it and then delivers the keys", async () => {
+		const pane = cloudPane();
+		act(() => pane.opened[0]());
+		act(() => pane.changes[0]("closed"));
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+		act(() => pane.changes[1]("paused"));
+		await pastFirstRetry();
+		expect(pane.createMux).toHaveBeenCalledTimes(2);
+		act(() => { pane.ready.terminal!.sendUserInput("ls\r", "keyboard"); });
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(3));
+		expect(pane.wakes).toEqual([true, false, true]);
+		act(() => pane.opened[2]());
+		await waitFor(() => expect(pane.sendInputs[2]).toHaveBeenCalledWith("cloud-pane", "ls\r"));
 	});
 });

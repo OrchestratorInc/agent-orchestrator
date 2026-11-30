@@ -37,8 +37,17 @@ export interface CloudTerminalMuxOptions {
 	kind: "agent" | "workspace";
 	/** Dedicated agent terminal to attach, rather than the session's primary agent terminal. */
 	terminalId?: string;
-	/** Mints a fresh single-use terminal ticket (goes through the CP proxy). */
-	mintTicket: (kind: "agent" | "workspace") => Promise<string>;
+	/**
+	 * Mints a fresh single-use terminal ticket (goes through the CP proxy).
+	 * `wake` is this connection's `wake`.
+	 */
+	mintTicket: (kind: "agent" | "workspace", wake: boolean) => Promise<string>;
+	/**
+	 * The person asked for this connection (opened the terminal, or typed or
+	 * clicked into it): only then may its ticket wake a paused session and
+	 * count as using it. An automatic reconnect leaves it unset.
+	 */
+	wake?: boolean;
 	/**
 	 * Replay cursor shared across mux rebuilds for the same pane. The hook
 	 * discards a mux and builds a fresh one on every reconnect; without a shared
@@ -228,9 +237,16 @@ export function createCloudTerminalMux(options: CloudTerminalMuxOptions): Termin
 	const connect = async (kind: "agent" | "workspace") => {
 		let ticket: string;
 		try {
-			ticket = await options.mintTicket(kind);
+			ticket = await options.mintTicket(kind, options.wake === true);
 		} catch (error) {
 			if (disposed) return;
+			// A paused session the ticket did not ask to wake (an automatic
+			// reconnect): it stays paused until the person opens or uses the
+			// terminal, so the hook stops reconnecting instead of polling.
+			if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "SESSION_PAUSED") {
+				setConnectionState("paused");
+				return;
+			}
 			// A control plane that reports the agent terminal has exited (410
 			// TERMINAL_SESSION_EXITED) is terminal: surface it and stop, rather than
 			// looping the ticket mint forever as if the worker were merely not up yet

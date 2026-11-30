@@ -94,7 +94,7 @@ export type UseTerminalSessionOptions = {
 	 */
 	isVisible?: boolean;
 	/** Test seam: build the mux client. Defaults to a fresh socket against the current API base. */
-	createMux?: () => TerminalMux;
+	createMux?: (connection: { wake: boolean }) => TerminalMux;
 	/** Contextual terminal-close text for an intentionally short-lived pane. */
 	exitNotice?: string;
 	/**
@@ -257,6 +257,15 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		replayTailCapTimer: null as ReturnType<typeof setTimeout> | null,
 		replayTailPending: false,
 		queuedProtocolInputs: [] as string[],
+		// A cloud pane does not reconnect on its own while it is off screen or its
+		// session is paused (a reconnect nobody asked for must not wake or keep a
+		// billed session running). awaitingWake marks such a pane; it reconnects
+		// with wakeNext set (the ticket asks to wake the session) once it is shown
+		// or the person types in it, and wakeInput holds what they typed until
+		// the new connection takes input.
+		awaitingWake: false,
+		wakeNext: false,
+		wakeInput: [] as string[],
 		// The current attachment's flush, published so teardown can land buffered
 		// bytes instead of discarding them (the closure lives inside connect).
 		flushReplay: null as ((preserveBeforeTeardown?: boolean) => void) | null,
@@ -357,6 +366,9 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		r.openTimer = null;
 	}, []);
 
+	// wakeConnect (defined below, after connect) for the attachment's input
+	// listener: typing into a pane waiting on its paused session wakes it.
+	const wakeConnectRef = useRef<() => void>(() => {});
 	const scheduleReattach = useCallback((countAsCloudFailure = false) => {
 		const r = runtime.current;
 		if (r.detached || !r.terminal || !r.handle) {
@@ -367,6 +379,12 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			return;
 		}
 		transition("reattaching");
+		// A cloud pane off screen waits to be shown: reconnecting by itself would
+		// wake a paused session nobody is looking at.
+		if (sessionRef.current?.cloud && optionsRef.current.isVisible === false) {
+			r.awaitingWake = true;
+			return;
+		}
 		// Not ready → no timer; the daemonReady effect reconnects when it flips.
 		// A cloud pane targets its sandbox worker, not the local daemon, so it
 		// keeps retrying on its own backoff regardless of local daemon state.
@@ -423,7 +441,10 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		r.inputReady = false;
 		teardownMux();
 
-		const baseMux = (optionsRef.current.createMux ?? defaultCreateMux)();
+		const wake = r.wakeNext;
+		r.wakeNext = false;
+		r.awaitingWake = false;
+		const baseMux = (optionsRef.current.createMux ?? defaultCreateMux)({ wake });
 		// Cloud panes ride a real network round trip per keystroke, so wrap their
 		// mux with line-buffered local input (see lib/terminal-local-echo.ts): typed
 		// characters render in xterm immediately, then the complete line is sent
@@ -801,6 +822,15 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 					clearOpenTimer(generation);
 					r.inputReady = false;
 					scheduleReattach(connectionState === "closed");
+				} else if (connectionState === "paused") {
+					// The session is paused and this connection did not ask to wake
+					// it: wait, without polling, until the pane is shown or the
+					// person types in it (or the session wakes some other way).
+					flushReplay(false, true);
+					clearOpenTimer(generation);
+					r.inputReady = false;
+					transition("reattaching");
+					r.awaitingWake = true;
 				}
 			}),
 		);
@@ -810,6 +840,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				mux.sendInput(handle, queued);
 			}
 			r.queuedProtocolInputs = [];
+			// What the person typed into the paused pane, which woke it.
+			for (const typed of r.wakeInput) {
+				mux.sendInput(handle, typed);
+			}
+			r.wakeInput = [];
 		};
 		const input = terminal.onUserInput((data, source) => {
 			if (!isCurrentAttachment(generation, handle, mux)) {
@@ -825,6 +860,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				return true;
 			}
 			if (!r.inputReady) {
+				// Typing into a cloud pane waiting on its paused session wakes it;
+				// the keys go once the new connection takes input.
+				if (r.awaitingWake && source !== "hover" && !optionsRef.current.inputDisabled && optionsRef.current.isVisible !== false) {
+					r.wakeInput.push(data);
+					wakeConnectRef.current();
+					return true;
+				}
 				return false;
 			}
 			// Agent color-scheme bytes are not human input — forwarding them must not
@@ -957,6 +999,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.cloudConnectFailures = 0;
 			r.hasAttachedOnce = false;
 			r.connectStartedAt = Date.now();
+			// Attaching a pane that is shown is the person opening it: its ticket
+			// may wake a paused session. A pane attached off screen may not.
+			r.wakeNext = optionsRef.current.isVisible !== false;
+			r.awaitingWake = false;
+			r.wakeInput = [];
 			setError(undefined);
 			setHasAttached(false);
 			if (handle) {
@@ -1049,7 +1096,40 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		r.lastPublishedGrid = null;
 	}, []);
 
+	// Reconnect a cloud pane that waited (off screen, or its session paused) as
+	// the person asks for it: its ticket may wake the session.
+	const wakeConnect = useCallback(() => {
+		const r = runtime.current;
+		if (!r.awaitingWake || r.detached || !r.terminal || !r.handle) return;
+		if (r.retryTimer) {
+			clearTimeout(r.retryTimer);
+			r.retryTimer = null;
+		}
+		r.wakeNext = true;
+		transition("connecting");
+		connect();
+	}, [connect, transition]);
+	wakeConnectRef.current = wakeConnect;
+
 	const isVisible = options.isVisible !== false;
+	// Shown again: a pane that waited off screen or on a paused session
+	// reconnects, as the person is now looking at it.
+	useEffect(() => {
+		if (isVisible) wakeConnect();
+	}, [isVisible, wakeConnect]);
+
+	// The session woke some other way (a message, the session view's resume):
+	// a shown pane waiting on it reconnects, with nothing to wake.
+	const cloudDesiredState = session?.cloud?.desiredState;
+	useEffect(() => {
+		const r = runtime.current;
+		if (cloudDesiredState !== "running" || !r.awaitingWake || optionsRef.current.isVisible === false) return;
+		if (r.detached || !r.terminal || !r.handle) return;
+		r.wakeNext = false;
+		transition("connecting");
+		connect();
+	}, [cloudDesiredState, connect, transition]);
+
 	useLayoutEffect(() => {
 		if (!isVisible) parkOffScreen();
 	}, [isVisible, parkOffScreen]);
