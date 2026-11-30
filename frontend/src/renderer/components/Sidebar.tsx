@@ -3785,7 +3785,9 @@ function SectionDisclosure({
 				className={cn(
 					SECTION_ROW_CLASS,
 					NAV_ROW_HIGHLIGHT_HOST_CLASS,
-					"rounded-lg pr-1",
+					// The toggle takes the row's left padding and the gap before the
+					// trailing control, so the whole row toggles except that control.
+					"gap-0 rounded-lg pl-0 pr-1",
 					className,
 				)}
 			>
@@ -3793,7 +3795,7 @@ function SectionDisclosure({
 				<Pressable
 					aria-expanded={open}
 					aria-label={label}
-					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 text-left"
+					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 pl-2.5 pr-2 text-left"
 					onClick={onToggle}
 					type="button"
 				>

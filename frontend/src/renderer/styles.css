@@ -3013,9 +3013,12 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 }
 
 /* Growing NavRowHighlight owns the fill — don't paint a second focus slab on
-   the host or its inner focusable (session open button). */
+   the host or its inner focusable (session open button). The :not() copies
+   repeat the wash's opt-outs so they outrank the wash's specificity. */
 .sidebar-focusless .group\/nav-row:focus-visible,
-.sidebar-focusless .group\/nav-row :focus-visible {
+.sidebar-focusless .group\/nav-row :focus-visible,
+.sidebar-focusless .group\/nav-row:focus-visible:not(.sidebar-icon-action):not(.group\/button):not([data-sidebar-brand]):not([data-project-folder]),
+.sidebar-focusless .group\/nav-row :focus-visible:not(.sidebar-icon-action):not(.group\/button):not([data-sidebar-brand]):not([data-project-folder]) {
 	background-color: transparent !important;
 }
 
