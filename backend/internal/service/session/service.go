@@ -26,6 +26,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const maxDisplayNameLen = 100
@@ -301,6 +302,8 @@ type Service struct {
 	// githubRepos lets ClaimPR accept a PR on the repository a github.com
 	// origin was renamed or transferred to. Nil keeps exact origin matching.
 	githubRepos ports.GitHubRepositoryResolver
+	// moveNotes renders the handoff note of a session moved to AO Cloud.
+	moveNotes MoveNoter
 }
 
 // renewTaskPreparation extends a hidden preparation's expiry when its files
@@ -425,6 +428,31 @@ func (s *Service) roleCandidateLaunchable(ctx context.Context, agent domain.Agen
 		return false, nil
 	}
 	return true, nil
+}
+
+// refuseUnsupportedStartSettings refuses a starting Fast mode or auto-compaction
+// the launching agent cannot take, rather than dropping it, so the caller is
+// not left believing it took effect. The agent is the spawn's own or else the
+// project's role agent, as the manager resolves it. A spawn that asks for a
+// terminal ignores both settings, so it is not checked.
+func refuseUnsupportedStartSettings(cfg ports.SpawnConfig, project domain.ProjectRecord) error {
+	if cfg.RequestedMode == domain.SessionModeTUI {
+		return nil
+	}
+	harness := cfg.Harness
+	if harness == "" {
+		harness = roleHarness(project, cfg.Kind)
+	}
+	if harness == "" {
+		return nil
+	}
+	if problem := domain.AutoCompactWindowProblem(harness, cfg.AutoCompactWindow); problem != "" {
+		return apierr.Invalid("AUTO_COMPACT_WINDOW_UNSUPPORTED", problem, nil)
+	}
+	if cfg.FastMode && !domain.CanUseFastMode(harness) {
+		return apierr.Invalid("FAST_MODE_UNSUPPORTED", fmt.Sprintf("%s has no Fast mode", harness), nil)
+	}
+	return nil
 }
 
 // roleHarness is the agent the project names for sessions of kind.
@@ -601,6 +629,9 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if cfg.Harness == "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil)
 		}
+	}
+	if err := refuseUnsupportedStartSettings(cfg, project); err != nil {
+		return domain.Session{}, 0, 0, err
 	}
 	if s.agentReadiness != nil && cfg.Harness != "" {
 		readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(cfg.Harness), domain.AgentReadinessPurposeLaunch)
@@ -908,6 +939,9 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	if errorCode != "" {
 		payload["error_code"] = errorCode
 	}
+	if id, ok := errid.Of(err); ok {
+		payload["error_id"] = id.String()
+	}
 	if f.facts.createdBy.Valid() {
 		payload["created_by"] = string(f.facts.createdBy)
 	}
@@ -967,6 +1001,9 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 		"error_code":  "AGENT_RESUME_FAILED",
 		"fingerprint": fingerprint,
 	}
+	if errorID, ok := errid.Of(err); ok {
+		payload["error_id"] = errorID.String()
+	}
 	var projectID *domain.ProjectID
 	if rec, ok, getErr := s.store.GetSession(ctx, id); getErr == nil && ok {
 		payload["harness"] = string(rec.Harness)
@@ -977,7 +1014,10 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 	for key, value := range payload {
 		tags[key] = fmt.Sprint(value)
 	}
-	captureRelaunchError(ctx, err, tags, fingerprint)
+	// Sentry groups by the error ID when the failure has one, so each ID is its
+	// own issue. With no ID this is the same fingerprint PostHog gets.
+	sentryFingerprint := telemetrymeta.FingerprintWithID(err, "session_service", operation, relaunchErr.Step)
+	captureRelaunchError(ctx, err, tags, sentryFingerprint)
 	if s.telemetry == nil {
 		return
 	}
@@ -1972,6 +2012,21 @@ func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.Se
 	return rec, nil
 }
 
+// GetAttachmentRecord returns the stored row for a session or held task
+// preparation whose staged attachments may be previewed, renewing a
+// preparation's expiry so reading its staged files counts as use.
+func (s *Service) GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	rec, ok, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, fmt.Errorf("get %s: %w", id, err)
+	}
+	if !ok {
+		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	s.renewTaskPreparation(rec)
+	return rec, nil
+}
+
 // Get returns one session as an enriched display model, or an apierr.NotFound
 // (SESSION_NOT_FOUND) if it is absent.
 func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
@@ -2082,7 +2137,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 // equivalents; an unrecognized error passes through and surfaces as a 500.
 func toAPIError(err error) error {
 	original := ownership.Own(err, ownership.OwnerHTTP)
-	return ownership.Preserve(original, mapSessionError(original))
+	return ownership.Preserve(original, apierr.KeepID(mapSessionError(original), original))
 }
 
 func mapSessionError(err error) error {
@@ -2113,6 +2168,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, ports.ErrAgentAccountUnshared):
 		return apierr.Conflict("AGENT_ACCOUNT_UNSHARED",
 			"Orchestrator cannot link this account's folder to this computer's history.", nil)
+	case errors.Is(err, sessionmanager.ErrSessionMoved):
+		return apierr.Conflict("SESSION_MOVED", "This session moved to Orchestrator Cloud. Open it there.", nil)
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):
@@ -2203,6 +2260,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("HARNESS_INSTALL_ACTIVE", "The selected harness is currently being installed", nil)
 	case errors.Is(err, sessionmanager.ErrUnsupportedModel):
 		return apierr.Invalid("UNSUPPORTED_MODEL", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrSpawnPermissionExceedsPolicy):
+		return apierr.Invalid("SPAWN_PERMISSION_EXCEEDS_POLICY", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTerminalUnsupported):
 		return apierr.Invalid("TERMINAL_UNSUPPORTED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTargetAgentUnauthorized):
@@ -2271,6 +2330,9 @@ func mapSessionError(err error) error {
 	case errors.Is(err, ports.ErrChatProviderSessionLost):
 		return apierr.Conflict("CHAT_PROVIDER_SESSION_LOST",
 			"The agent's process lost this conversation and was stopped. Resume the agent to continue; your history is kept.", nil)
+	case errors.Is(err, ports.ErrChatUsageLimited):
+		return apierr.Conflict("CHAT_USAGE_LIMITED",
+			"The agent's account reached its usage limit. Move the session to another account, or resume it after the limit resets.", nil)
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		return apierr.Conflict("CHAT_RESUME_FAILED",
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
@@ -2286,6 +2348,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("WORKSPACE_LOCKED", err.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspacePathOccupied):
 		return apierr.Conflict("WORKSPACE_PATH_OCCUPIED", err.Error(), nil)
+	case errors.Is(err, ports.ErrWorkspaceNotARepo):
+		return projectNotARepoError(err)
 	case errors.Is(err, sessionmanager.ErrCleanupScript):
 		return apierr.Conflict("WORKSPACE_CLEANUP_FAILED", "Workspace cleanup script failed; the worktree was preserved. Fix the script and retry cleanup.", nil)
 	case errors.Is(err, context.DeadlineExceeded):
@@ -2304,12 +2368,30 @@ func mapSessionError(err error) error {
 	}
 }
 
+// projectNotARepoError turns git's raw "not a git repository" exit 128 for a
+// registered project folder (for example a project or workspace root whose .git
+// was deleted) into an actionable error that names the folder and how to
+// recover. The text is shared with asynchronous chat start failures.
+func projectNotARepoError(err error) error {
+	message, path, fix, _ := sessionmanager.ProjectNotARepoGuidance(err)
+	details := map[string]any{"suggestedFix": fix}
+	if path != "" {
+		details["path"] = path
+	}
+	return apierr.Invalid("PROJECT_NOT_A_REPO", message, details)
+}
+
 // toSpawnAPIError maps spawn failures to structured API errors so telemetry and
 // clients never land in the unclassified internal bucket when a stage sentinel
 // is present. Known inner sentinels (branch state, agent binary, chat
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
-// returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
+// returned as-is so emitSpawnFailed can classify raw or pre-mapped errors. The
+// mapped error is built from err's text, so err's error ID is carried onto it.
 func toSpawnAPIError(err error) error {
+	return apierr.KeepID(mapSpawnError(err), err)
+}
+
+func mapSpawnError(err error) error {
 	if err == nil {
 		return nil
 	}

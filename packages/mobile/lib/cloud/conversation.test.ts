@@ -36,6 +36,23 @@ describe("cloud conversation projection", () => {
 		expect(done.items[1]).toMatchObject({ streaming: false });
 	});
 
+	// A cloud Claude worker reports its quota refusal as the transport's whole
+	// failure and never marks it (the screenshot in the report).
+	it("reads a quota refusal in a failed turn's error as a usage limit", () => {
+		sequence = 0;
+		const raw = 'ACP prompt: {"code":-32603,"message":"Internal error: You\'ve hit your 5-hour limit · resets 11am (UTC)","data":{"errorKind":"rate_limit"}}: [session/query] sessionId=c8cf resume=none (node:9482) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool will not be invoked';
+		const started = [event("chat.user_message", { turnId: "t1", text: "Review it" }), event("chat.turn_started", { turnId: "t1" })];
+		const echo = event("chat.assistant_delta", { turnId: "t1", itemId: "a", text: "You've hit your 5-hour limit · resets 11am (UTC)" });
+		const failed = cloudConversationSnapshot(session(), [...started, echo, event("chat.turn_aborted", { turnId: "t1", error: raw })]);
+		expect(failed.turns[0]).toMatchObject({ state: "failed", errorMessage: "You've hit your 5-hour limit · resets 11am (UTC)", usageLimit: { autoResume: false } });
+		// The worker's echo of the refusal goes, as a local turn has no reply there.
+		expect(failed.items.map((item) => item.kind === "message" ? [item.role, item.text] : item.kind)).toEqual([["user", "Review it"]]);
+		// Any other failure keeps its text and no usage limit.
+		const other = cloudConversationSnapshot(session(), [...started, event("chat.turn_aborted", { turnId: "t1", error: "The worker exited" })]);
+		expect(other.turns[0]).toMatchObject({ state: "failed", errorMessage: "The worker exited" });
+		expect(other.turns[0].usageLimit).toBeUndefined();
+	});
+
 	it("shows a just-sent turn as running before a worker claims it", () => {
 		sequence = 0;
 		const snapshot = cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t1", text: "Go" })]);
@@ -121,6 +138,58 @@ describe("cloud conversation projection", () => {
 		expect(cloudConversationSnapshot(session(), [...base, event("chat.turn_capabilities", { turnId: "t1", steering: true })]).capabilities).toEqual(["steer"]);
 	});
 
+	it("keeps who sent a steer and whether it was deleted while the agent took it", () => {
+		sequence = 0;
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "Go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_steered", { turnId: "t1", text: "Use the staging DB", clientMessageId: "c1" }),
+			event("chat.turn_steered", { turnId: "t1", text: "Never mind", deleteRequested: true }),
+			event("chat.turn_steered", { turnId: "t1", text: "CI is red", origin: "automation", senderLabel: "Orchestrator" }),
+		]);
+		const steers = snapshot.items.flatMap((item) => item.kind === "activity" && item.detail?.event === "steer" ? [item.detail] : []);
+		expect(steers).toEqual([
+			{ event: "steer", text: "Use the staging DB", clientMessageId: "c1", origin: "human" },
+			{ event: "steer", text: "Never mind", clientMessageId: undefined, origin: "human", deliveredBeforeDelete: true },
+			{ event: "steer", text: "CI is red", clientMessageId: undefined, origin: "automation", senderDisplayName: "Orchestrator" },
+		]);
+	});
+
+	it("starts a new reply after a steer, so the steer's part of the turn has its own answer", () => {
+		sequence = 0;
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "Go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.assistant_delta", { turnId: "t1", text: "Looking" }),
+			event("chat.turn_steered", { turnId: "t1", text: "Use staging" }),
+			event("chat.assistant_delta", { turnId: "t1", text: "Switching" }),
+			event("chat.assistant_delta", { turnId: "t1", text: " to staging." }),
+			event("chat.turn_completed", { turnId: "t1" }),
+		]);
+		const groups = groupConversationByTurn(snapshot);
+		const text = (items: typeof snapshot.items) => items.map((item) => item.kind === "message" ? item.text : item.kind === "activity" ? item.detail?.event : "");
+		expect(groups.map((group) => text(group.items))).toEqual([["Go", "Looking"], ["steer", "Switching to staging."]]);
+	});
+
+	it("splits a turn at the person's steer but keeps an orchestrator's steer in the work", () => {
+		sequence = 0;
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "Go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.assistant_delta", { turnId: "t1", text: "Looking" }),
+			event("chat.turn_steered", { turnId: "t1", text: "CI is red", origin: "automation", senderLabel: "Orchestrator" }),
+			event("chat.assistant_delta", { turnId: "t1", text: "Checking CI" }),
+			event("chat.turn_steered", { turnId: "t1", text: "Use staging" }),
+			event("chat.assistant_delta", { turnId: "t1", text: "On staging." }),
+			event("chat.turn_completed", { turnId: "t1" }),
+		]);
+		const text = (items: typeof snapshot.items) => items.map((item) => item.kind === "message" ? item.text : item.kind === "activity" ? item.detail?.text : "");
+		expect(groupConversationByTurn(snapshot).map((group) => text(group.items))).toEqual([
+			["Go", "Looking", "CI is red", "Checking CI"],
+			["Use staging", "On staging."],
+		]);
+	});
+
 	it("shows automation prompts by their display text and drops Codex's stdin notice", () => {
 		sequence = 0;
 		const snapshot = cloudConversationSnapshot(session({ harness: "codex" }), [
@@ -129,6 +198,44 @@ describe("cloud conversation projection", () => {
 			event("chat.assistant_delta", { turnId: "t1", text: "Reading additional input from stdin..." }),
 		]);
 		expect(snapshot.items).toEqual([expect.objectContaining({ origin: "automation", text: "CI failed on main", senderLabel: "Orchestrator" })]);
+	});
+
+	it("carries the pull request event of Cloud feedback steered into the running turn", () => {
+		sequence = 0;
+		const automation = { kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app" } };
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_steered", { turnId: "t1", text: "Cloud's own wording", origin: "automation", senderLabel: "GitHub", automation }),
+			event("chat.turn_steered", { turnId: "t1", text: "mine", authorUserId: "u1", automation }),
+		]);
+		const steers = snapshot.items.filter((item) => item.kind === "activity" && item.detail?.event === "steer");
+		expect(steers[0]).toMatchObject({ detail: { origin: "automation", senderDisplayName: "GitHub", pullRequestEvent: { kind: "mergeConflict", pr: { number: 8717 } } } });
+		expect(steers[1]).toMatchObject({ detail: { origin: "human" } });
+		expect(steers[1]!.kind === "activity" && steers[1]!.detail?.pullRequestEvent).toBeFalsy();
+	});
+
+	it("reads the pull request event an automation message reports, and only from automation", () => {
+		sequence = 0;
+		const automation = {
+			kind: "review_comment",
+			pullRequest: { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs", repository: "acme/app" },
+			comment: { author: "whoisasx", body: "Rename this.", path: "a.ts", line: 3, url: "https://github.com/acme/app/pull/8717#discussion_r1" },
+		};
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "An unresolved review comment is on acme/app#8717.", displayText: "An unresolved review comment is on acme/app#8717.", origin: "automation", senderLabel: "GitHub", automation }),
+			event("chat.user_message", { turnId: "t2", text: "pasted", authorUserId: "u1", automation }),
+		]);
+		expect(snapshot.items[0]).toMatchObject({
+			origin: "automation", senderLabel: "GitHub",
+			pullRequestEvent: {
+				kind: "reviewComments",
+				pr: { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs" },
+				comments: [{ author: "whoisasx", body: "Rename this.", path: "a.ts", line: 3 }],
+			},
+		});
+		expect(snapshot.items[1]).toMatchObject({ origin: "human" });
+		expect(snapshot.items[1]).not.toHaveProperty("pullRequestEvent");
 	});
 
 	it("folds setup step events into one row", () => {

@@ -77,9 +77,10 @@ vi.mock("./ProjectSettingsForm", () => ({
 }));
 
 vi.mock("./GlobalSettingsForm", () => ({
-	GlobalSettingsForm: ({ focusAgentId, hostId, section }: { focusAgentId?: string; hostId?: string; section: string }) => (
+	GlobalSettingsForm: ({ focusAgentId, hostId, harnessView, onHarnessViewChange, section }: { focusAgentId?: string; hostId?: string; harnessView?: string; onHarnessViewChange?: (view: "local" | "cloud") => void; section: string }) => (
 		<>
-			<div data-focus-agent={focusAgentId} data-host={hostId} data-testid="global-settings-section">{section}</div>
+			<div data-focus-agent={focusAgentId} data-host={hostId} data-harness-view={harnessView} data-testid="global-settings-section">{section}</div>
+			{section === "harness" ? <button onClick={() => onHarnessViewChange?.("local")} type="button">Pick local agents</button> : null}
 			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span></div> : null}
 		</>
 	),
@@ -179,9 +180,12 @@ describe("SettingsDialog", () => {
 
 	afterEach(() => vi.restoreAllMocks());
 
-	function renderSettingsDialog() {
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		return render(<QueryClientProvider client={queryClient}><SettingsDialog /></QueryClientProvider>);
+	function settingsTree(props: { routedProjectIsCloud?: boolean } = {}, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+		return <QueryClientProvider client={queryClient}><SettingsDialog {...props} /></QueryClientProvider>;
+	}
+
+	function renderSettingsDialog(props: { routedProjectIsCloud?: boolean } = {}) {
+		return render(settingsTree(props));
 	}
 
 	async function swipeSettings(direction: "back" | "forward", target = screen.getByTestId("settings-page")) {
@@ -490,6 +494,61 @@ describe("SettingsDialog", () => {
 		expect(screen.getByRole("button", { name: "Agents" })).toHaveAttribute("data-active", "true");
 		// Accounts are on each harness's Account tab; there is no page of their own.
 		expect(screen.queryByRole("button", { name: "Accounts" })).toBeNull();
+	});
+
+	it("opens the Cloud agents for a Manage agents action from a Cloud project that names no view", async () => {
+		useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "codex", preserveProject: true });
+		renderSettingsDialog({ routedProjectIsCloud: true });
+		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "cloud");
+	});
+
+	it("opens the Cloud agents for a Manage agents action from a Cloud project's settings", async () => {
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		useUiStore.getState().openGlobalSettings("harness", { preserveProject: true });
+		renderSettingsDialog();
+		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "cloud");
+	});
+
+	it("keeps a remote host's Manage agents action off the routed Cloud default", async () => {
+		useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "codex", hostId: "box-a", preserveProject: true });
+		renderSettingsDialog({ routedProjectIsCloud: true });
+		const form = await screen.findByTestId("global-settings-section");
+		expect(form).toHaveAttribute("data-host", "box-a");
+		expect(form).not.toHaveAttribute("data-harness-view");
+	});
+
+	it("follows a local project's settings over a routed Cloud project for a Manage agents action", async () => {
+		localWorkspacesState.ids = ["proj-1"];
+		useUiStore.getState().openProjectSettings("proj-1");
+		useUiStore.getState().openGlobalSettings("harness", { preserveProject: true });
+		renderSettingsDialog({ routedProjectIsCloud: true });
+		expect(await screen.findByTestId("global-settings-section")).not.toHaveAttribute("data-harness-view");
+	});
+
+	it("keeps the view the user picked when the Cloud default settles later, until a new request", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		useUiStore.getState().openGlobalSettings("harness", { preserveProject: true });
+		const view = render(settingsTree({}, queryClient));
+		await userEvent.click(await screen.findByRole("button", { name: "Pick local agents" }));
+		expect(screen.getByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "local");
+
+		view.rerender(settingsTree({ routedProjectIsCloud: true }, queryClient));
+		expect(screen.getByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "local");
+
+		act(() => useUiStore.getState().openGlobalSettings("harness", { preserveProject: true }));
+		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "cloud");
+	});
+
+	it("keeps the view a Manage agents action asks for, and names none outside a Cloud project", async () => {
+		useUiStore.getState().openGlobalSettings("harness", { harnessView: "local" });
+		const first = renderSettingsDialog({ routedProjectIsCloud: true });
+		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "local");
+		first.unmount();
+
+		act(() => useUiStore.getState().openGlobalSettings("harness"));
+		renderSettingsDialog();
+		expect(await screen.findByTestId("global-settings-section")).not.toHaveAttribute("data-harness-view");
 	});
 
 	it("forwards the remote host from a Manage agents action to Agents", async () => {

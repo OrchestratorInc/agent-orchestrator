@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import type { SessionProvisionStep } from "../../types/workspace";
+import { ErrorIdNote } from "../ErrorIdNote";
 import { Button } from "../ui/button";
 import { ResponseSpinner, STEP_MARK_SLOT_CLASS } from "./ChatTimelineItems";
 
@@ -17,6 +18,8 @@ export function SessionStartup({
 	failed,
 	steps,
 	error,
+	errorDetail,
+	errorId,
 	agentName,
 	onRetry,
 	retrying,
@@ -26,6 +29,10 @@ export function SessionStartup({
 	failed: boolean;
 	steps: readonly SessionProvisionStep[];
 	error?: string;
+	/** What the failed step printed (git's output for a failed checkout), shown as is under the error. */
+	errorDetail?: string;
+	/** The failed start's error ID, shown under its reason. */
+	errorId?: string;
 	agentName: string;
 	branch?: string;
 	namingBranch?: boolean;
@@ -85,6 +92,8 @@ export function SessionStartup({
 			{failed ? (
 				<div className="mt-1 flex flex-col items-start gap-2 pl-5">
 					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
+					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
+					<ErrorIdNote errorId={errorId} />
 					<p className="text-xs leading-snug text-muted-foreground">{t("chat.startup.saved")}</p>
 					{onRetry ? (
 						<Button type="button" size="sm" variant="secondary" onClick={onRetry} disabled={retrying}>
@@ -95,6 +104,25 @@ export function SessionStartup({
 				</div>
 			) : null}
 		</section>
+	);
+}
+
+/**
+ * A failed start's output as printed (git's error and each repository's state
+ * for a failed checkout), which the error above it names: scrollable and
+ * selectable so it can be read and copied.
+ */
+export function StartupErrorDetail({ detail, className }: { detail: string; className?: string }) {
+	return (
+		<pre
+			className={cn(
+				"max-h-48 w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 text-left font-mono text-xs text-muted-foreground select-text",
+				className,
+			)}
+			data-testid="session-startup-detail"
+		>
+			{detail}
+		</pre>
 	);
 }
 
