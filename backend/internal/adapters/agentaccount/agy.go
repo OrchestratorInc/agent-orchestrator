@@ -137,7 +137,7 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 		// key billing with no account quota).
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{SignedIn: false, LoggedIn: true}}
 	}
-	if isAgyMeteredUsageError(errDetail) {
+	if (runErr != nil || !parsed || !strings.EqualFold(resp.Status, "SUCCESS")) && isAgyMeteredUsageError(errDetail) {
 		return ports.AgentAccountProbe{Identity: domain.AgentAccountIdentityCheck{SignedIn: false, LoggedIn: true}}
 	}
 	if (runErr != nil || (parsed && strings.EqualFold(resp.Status, "ERROR"))) && isAgySignedOutError(errDetail, stderrText) {

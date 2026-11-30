@@ -193,6 +193,19 @@ exit 2
 		}
 	})
 
+	t.Run("success response ignores stderr api-key notice", func(t *testing.T) {
+		bin := writeStub(t, `
+if [ "$1" = "--version" ]; then echo "1.5.20"; exit 0; fi
+echo "Warning: ignoring GEMINI_API_KEY; showing account quota." >&2
+printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8,"reset_time":"2026-11-30T15:00:00Z"}]}]}}}'
+`)
+		a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := a.ReadAccount(context.Background(), "")
+		if probe.IdentityErr != nil || !probe.Identity.SignedIn || probe.Limits == nil || len(probe.Limits.Windows) != 1 {
+			t.Fatalf("success-with-stderr probe = %+v, want signed-in with 1 window", probe)
+		}
+	})
+
 	t.Run("old version refuses without running /usage", func(t *testing.T) {
 		marker := filepath.Join(t.TempDir(), "ran-print")
 		bin := writeStub(t, `
