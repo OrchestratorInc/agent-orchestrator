@@ -69,6 +69,7 @@
     if (data.method === "ao/find-configure" && params.exceptions && Array.isArray(params.bindings)) {
       if (!findEngine) {
         findEngine = createArtifactSearchEngine(params.exceptions);
+        findEditableSelector = createArtifactSearchEngine.fieldSelector + "," + createArtifactSearchEngine.nativeFindSelector;
         if (!document.body) document.addEventListener("DOMContentLoaded", watchFind, { once: true });
       }
       findBindings = params.bindings;
@@ -81,7 +82,9 @@
       findRequest = { generation: params.generation, query: "" }; cancelFind();
     }
   });
-  var findEditableSelector = createArtifactSearchEngine.fieldSelector + "," + createArtifactSearchEngine.nativeFindSelector;
+  // Set with the engine, on the host's first configure: before that nothing here
+  // reads it, and the bootstrap must also run where no engine is bundled.
+  var findEditableSelector;
   var findEditable = false;
   function editableNode(node) {
     // Walks out of shadow roots too: an editor may sit inside a component.
