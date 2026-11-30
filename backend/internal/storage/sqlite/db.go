@@ -1076,9 +1076,14 @@ SELECT COALESCE((
 // apply upstream's auto-inject-CI migration at its canonical version.
 // prepareSessionReviewerAgentConfigMigration preserves databases that
 // already have sessions.reviewer_agent_config from an in-flight local run but
-// do not yet record the canonical 0118 migration version. Recording that
-// physically present effect prevents goose from replaying the ALTER TABLE over
-// the existing column on the next startup.
+// do not yet record its canonical migration, 0121. Recording that physically
+// present effect prevents goose from replaying the ALTER TABLE over the
+// existing column on the next startup.
+//
+// It used to record 0118, the number the migration had before it shipped as
+// 0121; main's 0118 is the cancelled-turns rebuild. A database that applied
+// 0121 before 0118 (a branch or nightly build) then never ran 0118, so heal
+// what that left behind first.
 func prepareSessionReviewerAgentConfigMigration(db *sql.DB) error {
 	var gooseTable int
 	if err := db.QueryRow(
@@ -1090,12 +1095,16 @@ func prepareSessionReviewerAgentConfigMigration(db *sql.DB) error {
 		return nil
 	}
 
+	if err := healSkippedCancelledTurnsMigration(db); err != nil {
+		return fmt.Errorf("heal skipped 0118 cancelled-turns migration: %w", err)
+	}
+
 	var applied, reviewerConfigColumn int
 	if err := db.QueryRow(`
 SELECT
     COALESCE((
         SELECT is_applied FROM goose_db_version
-        WHERE version_id = 118 ORDER BY id DESC LIMIT 1
+        WHERE version_id = 121 ORDER BY id DESC LIMIT 1
     ), 0),
     (SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'reviewer_agent_config')
 `).Scan(&applied, &reviewerConfigColumn); err != nil {
@@ -1105,8 +1114,118 @@ SELECT
 		return nil
 	}
 
-	_, err := db.Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (118, 1)`)
+	_, err := db.Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (121, 1)`)
 	return err
+}
+
+// stateCheckBefore0118 and stateCheckAfter0118 end the conversation_turns
+// state check before and after 0118 added 'cancelled'.
+const (
+	stateCheckBefore0118 = "'interrupted', 'failed')"
+	stateCheckAfter0118  = "'interrupted', 'failed', 'cancelled')"
+)
+
+// healSkippedCancelledTurnsMigration applies 0118's effects to a database that
+// records 0118 without having run it: conversation_turns accepts 'cancelled'
+// and its retry-source index is no longer unique. Later migrations added
+// columns, so the table is rebuilt from its current definition rather than by
+// replaying 0118.
+func healSkippedCancelledTurnsMigration(db *sql.DB) (err error) {
+	var applied int
+	var tableSQL sql.NullString
+	if err := db.QueryRow(`
+SELECT
+    COALESCE((
+        SELECT is_applied FROM goose_db_version
+        WHERE version_id = 118 ORDER BY id DESC LIMIT 1
+    ), 0),
+    (SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'conversation_turns')
+`).Scan(&applied, &tableSQL); err != nil {
+		return err
+	}
+	if applied == 0 || !tableSQL.Valid || strings.Contains(tableSQL.String, "'cancelled'") ||
+		!strings.Contains(tableSQL.String, stateCheckBefore0118) {
+		return nil
+	}
+	open := strings.Index(tableSQL.String, "(")
+	if open < 0 {
+		return nil
+	}
+	healedSQL := "CREATE TABLE conversation_turns_heal " +
+		strings.Replace(tableSQL.String[open:], stateCheckBefore0118, stateCheckAfter0118, 1)
+
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	// Foreign keys stay off for the rebuild, as in 0118 itself; the check
+	// below verifies the copied rows before the transaction commits.
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+		return err
+	}
+	defer func() {
+		if _, restoreErr := conn.ExecContext(ctx, `PRAGMA foreign_keys=ON`); restoreErr != nil && err == nil {
+			err = restoreErr
+		}
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	dependents, err := tableDependents(ctx, tx, "conversation_turns")
+	if err != nil {
+		return err
+	}
+	for _, stmt := range []string{
+		healedSQL,
+		`INSERT INTO conversation_turns_heal SELECT * FROM conversation_turns`,
+		`DROP TABLE conversation_turns`,
+		`ALTER TABLE conversation_turns_heal RENAME TO conversation_turns`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range dependents {
+		stmt = strings.Replace(stmt, "CREATE UNIQUE INDEX idx_conversation_turns_retry_source", "CREATE INDEX idx_conversation_turns_retry_source", 1)
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	var violations int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_foreign_key_check('conversation_turns')`).Scan(&violations); err != nil {
+		return err
+	}
+	if violations != 0 {
+		return fmt.Errorf("rebuilt conversation_turns has %d foreign key violations", violations)
+	}
+	return tx.Commit()
+}
+
+// tableDependents returns the SQL of the indexes and triggers a table owns,
+// which dropping the table removes.
+func tableDependents(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT sql FROM sqlite_master
+WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL
+ORDER BY type, name`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var stmt string
+		if err := rows.Scan(&stmt); err != nil {
+			return nil, err
+		}
+		out = append(out, stmt)
+	}
+	return out, rows.Err()
 }
 
 func prepareQueuedTurnPromotionMigration(db *sql.DB) error {
