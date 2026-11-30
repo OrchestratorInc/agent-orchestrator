@@ -1,12 +1,12 @@
+import { fieldSelector, nativeFindSelector } from "./artifact-find";
 // Contextual find belongs to the last pane used, even when clicking text did
 // not move keyboard focus. Capture once per document; readers register roots.
 const roots = new Set<HTMLElement>();
 let lastPane: Element | null = null;
-const nativeFind = ".cm-editor, .monaco-editor, .xterm, .terminal-surface, [data-editing='true']";
 export function nativeArtifactFindFocused(): boolean {
 	let focused: Element | null = document.activeElement;
 	while (focused) {
-		if (focused.closest(nativeFind) || (focused.getRootNode() instanceof ShadowRoot && focused.matches("input,textarea,select,[contenteditable]:not([contenteditable='false'])"))) return true;
+		if (focused.closest(nativeFindSelector) || (focused.getRootNode() instanceof ShadowRoot && focused.matches(fieldSelector))) return true;
 		focused = focused.shadowRoot?.activeElement ?? null;
 	}
 	return false;

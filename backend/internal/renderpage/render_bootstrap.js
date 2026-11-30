@@ -81,7 +81,7 @@
       findRequest = { generation: params.generation, query: "" }; cancelFind();
     }
   });
-  var findEditableSelector = "input,textarea,select,[contenteditable]:not([contenteditable='false']),.cm-editor,.monaco-editor,.xterm,.terminal-surface,[data-editing='true']";
+  var findEditableSelector = createArtifactSearchEngine.fieldSelector + "," + createArtifactSearchEngine.nativeFindSelector;
   var findEditable = false;
   function editableNode(node) {
     // Walks out of shadow roots too: an editor may sit inside a component.

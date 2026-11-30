@@ -5,7 +5,7 @@ import { FindBar } from "./FindBar";
 import { useAppShortcut, isSettingsPageOpen } from "../hooks/useAppShortcut";
 import { artifactFindOwner, claimArtifactFind, nativeArtifactFindFocused, registerArtifactFindRoot } from "../lib/artifact-find-focus";
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
-import { createArtifactFindEngine, foldExceptions, readArtifactFindResult, type ArtifactFindAdapter, type ArtifactFindMessage, type ArtifactFindResult } from "../lib/artifact-find";
+import { createArtifactFindEngine, foldExceptions, nativeFindSelector, readArtifactFindResult, type ArtifactFindAdapter, type ArtifactFindMessage, type ArtifactFindResult } from "../lib/artifact-find";
 import { currentShortcutBindings, useKeybindingsStore } from "../stores/keybindings-store";
 import { isEmptyFindQuery } from "../lib/chat-find";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
@@ -14,8 +14,14 @@ type RegisterAdapter = (root: HTMLElement, adapter: ArtifactFindAdapter) => () =
 const AdapterContext = createContext<RegisterAdapter | undefined>(undefined);
 export const useArtifactFindRegistration = () => useContext(AdapterContext);
 
-function visible(element: Element): boolean {
+/** Not hidden by an attribute, a closed state, or display:none. */
+function displayed(element: Element): boolean {
 	return !element.closest("[hidden], [aria-hidden='true'], [data-state='closed']") && getComputedStyle(element).display !== "none";
+}
+
+/** A message to a reader's sandboxed frame, in the bridge's JSON-RPC envelope. */
+function postToFrame(frame: HTMLIFrameElement, method: ArtifactFindMessage["method"], params: ArtifactFindMessage["params"]): void {
+	frame.contentWindow?.postMessage({ jsonrpc: "2.0", method, params } satisfies ArtifactFindMessage, "*");
 }
 
 /** One reader's search state outlives its file and rendered/source switches. */
@@ -61,11 +67,11 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 		cancel();
 		activeRange.current = undefined; setActive(0);
 		setOpen(false); setState({ phase: "idle", total: 0 });
-		if (previousFocus.current?.isConnected && visible(previousFocus.current) && previousFocus.current.getClientRects().length > 0 && !previousFocus.current.closest("[inert]")) previousFocus.current.focus({ preventScroll: true });
+		if (previousFocus.current?.isConnected && displayed(previousFocus.current) && previousFocus.current.getClientRects().length > 0 && !previousFocus.current.closest("[inert]")) previousFocus.current.focus({ preventScroll: true });
 		else if (root.current) { root.current.tabIndex = -1; root.current.focus({ preventScroll: true }); }
 	}, [setOpen, cancel]);
 	const show = useCallback(() => {
-		if (!root.current || isSettingsPageOpen() || nativeArtifactFindFocused() || Array.from(root.current.querySelectorAll("[data-editing='true'], .cm-editor")).some((node) => visible(node) && !node.closest(".hidden"))) return;
+		if (!root.current || isSettingsPageOpen() || nativeArtifactFindFocused() || Array.from(root.current.querySelectorAll(nativeFindSelector)).some((node) => displayed(node) && !node.closest(".hidden"))) return;
 		if (!current.current.open && document.activeElement instanceof HTMLElement) previousFocus.current = document.activeElement;
 		claimArtifactFind(root.current);
 		// Suspend another reader's highlights without resetting its retained query.
@@ -81,7 +87,7 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 		return () => { cancel(); unregister(); };
 	}, [enabled, identity, cancel]);
 	const ownsEscape = useCallback((event: KeyboardEvent) => enabled && open && event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !composing.current && artifactFindOwner() === root.current &&
-		!Array.from(document.querySelectorAll("[role='menu'][data-state='open']")).some((menu) => visible(menu) && menu.getClientRects().length > 0), [enabled, open]);
+		!Array.from(document.querySelectorAll("[role='menu'][data-state='open']")).some((menu) => displayed(menu) && menu.getClientRects().length > 0), [enabled, open]);
 	useEffect(() => {
 		if (!enabled || !open) return;
 		const escape = (event: KeyboardEvent) => {
@@ -113,11 +119,11 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 		if (!enabled || !element) return;
 		const configure = () => {
 			for (const frame of element.querySelectorAll("iframe")) {
-				frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ao/find-configure", params: { exceptions: foldExceptions, bindings: currentShortcutBindings("find-in-chat"), open } } satisfies ArtifactFindMessage, "*");
+				postToFrame(frame, "ao/find-configure", { exceptions: foldExceptions, bindings: currentShortcutBindings("find-in-chat"), open });
 			}
 		};
 		const message = (event: MessageEvent) => {
-			const frame = Array.from(element.querySelectorAll("iframe")).find((candidate) => candidate.contentWindow === event.source && visible(candidate));
+			const frame = Array.from(element.querySelectorAll("iframe")).find((candidate) => candidate.contentWindow === event.source && displayed(candidate));
 			if (!frame || event.data?.jsonrpc !== "2.0") return;
 			if (event.data.method === "ao/find-open" && document.activeElement === frame && artifactFindOwner() === element) { claimArtifactFind(element); show(); }
 			if (event.data.method === "ao/find-changed" && event.data.params?.generation === generation.current && current.current.open) contentChanged();
@@ -141,8 +147,8 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 		return () => {
 			observer.disconnect(); unsubscribe(); element.removeEventListener("load", loaded, true); window.removeEventListener("message", message);
 			for (const frame of element.querySelectorAll("iframe")) {
-				frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ao/find-configure", params: { exceptions: foldExceptions, bindings: [], open: false } } satisfies ArtifactFindMessage, "*");
-				frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ao/find", params: { generation: ++generation.current, query: "", active: 0, reveal: false } } satisfies ArtifactFindMessage, "*");
+				postToFrame(frame, "ao/find-configure", { exceptions: foldExceptions, bindings: [], open: false });
+				postToFrame(frame, "ao/find", { generation: ++generation.current, query: "", active: 0, reveal: false });
 			}
 		};
 	}, [enabled, open, show, close, invalidate, cancel, contentChanged]);
@@ -154,7 +160,7 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 	useEffect(() => {
 		const element = root.current;
 		if (!enabled || !open || !element || composing.current) return;
-		if (Array.from(element.querySelectorAll("[data-editing='true']")).some((node) => visible(node) && !node.closest(".hidden"))) { cancel(); setOpen(false); return; }
+		if (Array.from(element.querySelectorAll("[data-editing='true']")).some((node) => displayed(node) && !node.closest(".hidden"))) { cancel(); setOpen(false); return; }
 		const token = ++generation.current, stop = new AbortController();
 		const changed = priorIdentity.current !== identity || priorQuery.current !== query;
 		priorIdentity.current = identity; priorQuery.current = query;
@@ -170,14 +176,15 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 		if (!refresh) setState({ phase: "searching", total: 0 });
 		let dispose = () => {};
 		async function search(): Promise<ArtifactFindResult> {
-			const registered = Array.from(adapters.current).find(([node]) => visible(node) && element!.contains(node) && !node.closest(".hidden"));
+			const registered = Array.from(adapters.current).find(([node]) => displayed(node) && element!.contains(node) && !node.closest(".hidden"));
 			if (registered) return registered[1].search(query, stop.signal);
-			const frame = Array.from(element!.querySelectorAll("iframe")).find((frame) => visible(frame) && !frame.closest(".hidden"));
+			const frame = Array.from(element!.querySelectorAll("iframe")).find((frame) => displayed(frame) && !frame.closest(".hidden"));
 			if (frame?.contentWindow) {
 				return new Promise((resolve, reject) => {
 					// A failed refresh must not leave the previous search's highlights painted.
-					const clearFrame = () => { if (refresh) frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ao/find-cancel", params: { generation: token } } satisfies ArtifactFindMessage, "*"); };
-					const send = (selected: number, reveal: boolean) => frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ao/find", params: { generation: token, query, active: selected, reveal } } satisfies ArtifactFindMessage, "*");
+					const cancelFrame = () => postToFrame(frame, "ao/find-cancel", { generation: token });
+					const clearFrame = () => { if (refresh) cancelFrame(); };
+					const send = (selected: number, reveal: boolean) => postToFrame(frame, "ao/find", { generation: token, query, active: selected, reveal });
 					const onResult = (event: MessageEvent) => {
 						if (event.source !== frame!.contentWindow) return;
 						if (event.data?.jsonrpc === "2.0" && event.data.params?.generation === token) {
@@ -187,19 +194,19 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 						const data = readArtifactFindResult(event.data, token);
 						if (!data) return;
 						window.clearTimeout(timeout);
-						resolve({ total: data.total, active: data.active, paint: (selected, reveal) => { if (!stop.signal.aborted && token === generation.current) send(selected, reveal); }, clear: () => frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ao/find-cancel", params: { generation: token } } satisfies ArtifactFindMessage, "*") });
+						resolve({ total: data.total, active: data.active, paint: (selected, reveal) => { if (!stop.signal.aborted && token === generation.current) send(selected, reveal); }, clear: cancelFrame });
 					};
 					const timeout = window.setTimeout(() => { clearFrame(); reject(new AoError("ARTIFACT_FIND_FRAME_TIMEOUT", "The artifact frame did not acknowledge the search")); }, 5000);
 					dispose = () => {
 						window.clearTimeout(timeout); window.removeEventListener("message", onResult);
 						// The frame's next search replaces this one; cancelling here would wipe its highlights.
-						if (!refreshing.current) frame.contentWindow?.postMessage({ jsonrpc: "2.0", method: "ao/find-cancel", params: { generation: token } } satisfies ArtifactFindMessage, "*");
+						if (!refreshing.current) cancelFrame();
 						reject(new DOMException("Cancelled", "AbortError"));
 					};
 					window.addEventListener("message", onResult); send(index, requestedScroll.current);
 				});
 			}
-			const contents = Array.from(element!.querySelectorAll<HTMLElement>("[data-artifact-find-content]")).filter((node) => visible(node) && !node.closest(".hidden") && !node.parentElement?.closest("[data-artifact-find-content]"));
+			const contents = Array.from(element!.querySelectorAll<HTMLElement>("[data-artifact-find-content]")).filter((node) => displayed(node) && !node.closest(".hidden") && !node.parentElement?.closest("[data-artifact-find-content]"));
 			const warning = contents.find((node) => node.dataset.artifactFindUnavailable)?.dataset.artifactFindUnavailable as "partial" | "unavailable" | undefined;
 			const ranges: Awaited<ReturnType<typeof engine.search>> = [];
 			// Append one by one: spreading a large result into push() overflows the stack.

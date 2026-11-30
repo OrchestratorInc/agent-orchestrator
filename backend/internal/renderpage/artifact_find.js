@@ -2,11 +2,6 @@
 // session find Unicode fold table; no document text crosses the frame boundary.
 export function createArtifactSearchEngine(exceptions) {
   var owned;
-  function sync(iterator) {
-    var step;
-    do { step = iterator.next(); } while (!step.done);
-    return step.value;
-  }
   async function cooperate(iterator, signal) {
     var deadline = performance.now() + 8, step;
     do {
@@ -54,7 +49,9 @@ export function createArtifactSearchEngine(exceptions) {
     }
     return found;
   }
-  var excluded = "script,style,noscript,template,iframe,input,textarea,select,svg title,svg desc,svg defs,[contenteditable]:not([contenteditable='false']),[hidden],[aria-hidden='true'],[data-artifact-find-exclude],[data-excerpt-exclude],[data-selection-toolbar-header],[data-line-annotation],[data-annotation-slot],[data-column-number],[data-gutter-utility-slot],[role='search'],[role='status'],[role='alert'],.cm-editor,.monaco-editor,.xterm,.terminal-surface,[data-editing='true']";
+  // Never searched: code, controls, hidden or excluded content, the page's own fields and editors.
+  var excluded = "script,style,noscript,template,iframe,svg title,svg desc,svg defs,[hidden],[aria-hidden='true'],[data-artifact-find-exclude],[data-excerpt-exclude],[data-selection-toolbar-header],[data-line-annotation],[data-annotation-slot],[data-column-number],[data-gutter-utility-slot],[role='search'],[role='status'],[role='alert']," +
+    createArtifactSearchEngine.fieldSelector + "," + createArtifactSearchEngine.nativeFindSelector;
   function children(node) {
     if (node.nodeType === 1 && node.localName === "slot") {
       var assigned = node.assignedNodes({ flatten: true });
@@ -289,12 +286,13 @@ export function createArtifactSearchEngine(exceptions) {
     };
   }
   return {
-    occurrences: function (source, query) { return sync(occurrenceSteps(source, query)); },
     occurrencesAsync: function (source, query, signal) { return cooperate(occurrenceSteps(source, query), signal); },
-    blocks: function (root) { return sync(blockSteps(root)); },
-    range: function (nodes, start, end) { return first(sync(mapHits(nodes, [{ start: start, end: end }]))[0]); },
-    ranges: function (root, query) { return sync(searchSteps(root, query)).map(first); },
     search: function (root, query, signal) { return cooperate(searchSteps(root, query), signal); },
     anchor: anchor, retained: retained, paint: paint, clear: clear, reveal: reveal, observe: observe
   };
 }
+// Shared with the page bootstrap and the reader, so the lists cannot drift apart.
+// Focus in these keeps its own Find and Escape: code editors, terminals, an editing view.
+createArtifactSearchEngine.nativeFindSelector = ".cm-editor,.monaco-editor,.xterm,.terminal-surface,[data-editing='true']";
+// The page's own text fields, which keep their keys too.
+createArtifactSearchEngine.fieldSelector = "input,textarea,select,[contenteditable]:not([contenteditable='false'])";
