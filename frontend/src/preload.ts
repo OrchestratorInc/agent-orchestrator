@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { installRendererErrorHandlers } from "./shared/renderer-error-handlers";
 import { APP_MENU_ACTION_CHANNEL, SET_APP_MENU_AVAILABILITY_CHANNEL, type AppMenuActionId, type AppMenuAvailability, APP_SHORTCUT_CHANNEL, APP_SHORTCUT_PRESSED_CHANNEL, type AppShortcutId, CLOSE_SHELL_TERMINAL_SHORTCUT_CHANNEL, KEYBOARD_SHORTCUTS_HELP_CHANNEL, NEXT_SESSION_SHORTCUT_CHANNEL, NEXT_TAB_SHORTCUT_CHANNEL, NEW_SESSION_SHORTCUT_CHANNEL, NEW_SHELL_TERMINAL_SHORTCUT_CHANNEL, OPEN_SETTINGS_SHORTCUT_CHANNEL, PREVIOUS_SESSION_SHORTCUT_CHANNEL, PREVIOUS_TAB_SHORTCUT_CHANNEL, QUIT_CONFIRM_REQUEST_CHANNEL, QUIT_CONFIRM_RESULT_CHANNEL, SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL, SET_TERMINAL_FOCUSED_CHANNEL, TERMINAL_FONT_SIZE_SHORTCUT_CHANNEL, SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL, ARTIFACT_ZOOM_SHORTCUT_CHANNEL, SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, ARTIFACT_ESCAPE_CHANNEL, type ArtifactZoomAction, type AppShortcutEvent, type KeybindingOverrides, type QuitConfirmRequest } from "./shared/shortcuts";
 import { SCROLL_PHASE_CHANNEL, type ScrollPhase } from "./shared/scroll-phase";
+import { BROWSER_INPUT_ACTIVITY_CHANNEL } from "./shared/browser-input-activity";
 import { SIDE_CLOSE_PROTOCOL_VERSION, type SideCloseRequest, type SideCloseState } from "./shared/side-close";
 import {
 	SET_CHAT_DRAFT_RISK_CHANNEL,
@@ -851,6 +852,16 @@ const api = {
 			ipcRenderer.on("browser:pageFocus", wrapped);
 			return () => {
 				ipcRenderer.off("browser:pageFocus", wrapped);
+			};
+		},
+		/** The person used a session's Browser tab (throttled per session); the payload is the session's id. */
+		onInputActivity: (listener: (sessionId: string) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, sessionId: unknown) => {
+				if (typeof sessionId === "string" && sessionId !== "") listener(sessionId);
+			};
+			ipcRenderer.on(BROWSER_INPUT_ACTIVITY_CHANNEL, wrapped);
+			return () => {
+				ipcRenderer.off(BROWSER_INPUT_ACTIVITY_CHANNEL, wrapped);
 			};
 		},
 		onTabsState: (listener: (state: BrowserTabsState) => void) => {

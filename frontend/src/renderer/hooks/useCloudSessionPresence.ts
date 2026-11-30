@@ -39,18 +39,31 @@ export interface CloudSessionPresenceInput {
  * included (the maximized Files view, its dialogs), as React propagates
  * events through portals; input elsewhere in the window (another panel) is
  * not input in the session.
+ *
+ * The session's Browser tab is a native view whose input the window never
+ * sees: the main process relays its use (throttled), and while `browserShown`
+ * (the session's Browser tab is the one shown, or popped out) that counts as
+ * input in the session too. Focus is then in that view, not this document.
  */
 export function useCloudSessionPresence(
 	orgId: string | undefined,
 	sessionId: string | undefined,
 	enabled: boolean,
+	browserShown = false,
 ): CloudSessionPresenceInput {
 	const { client, ready } = useCloudCp();
 	const noteInputRef = useRef<() => void>(() => {});
+	const browserShownRef = useRef(browserShown);
+	browserShownRef.current = browserShown;
 	useEffect(() => {
 		if (!enabled || !ready || !orgId || !sessionId) return;
 		let controller: AbortController | null = null;
-		const focused = () => document.visibilityState === "visible" && document.hasFocus();
+		// Input relayed from the Browser tab's native view, which holds focus
+		// while the person uses it (document.hasFocus() is then false).
+		let lastBrowserInputAt = Number.NEGATIVE_INFINITY;
+		const focused = () =>
+			document.visibilityState === "visible" &&
+			(document.hasFocus() || Date.now() - lastBrowserInputAt <= PRESENCE_ACTIVE_WINDOW_MS);
 		// Opening the session (or the app coming up on it, focused) is input.
 		let lastInputAt = focused() ? Date.now() : Number.NEGATIVE_INFINITY;
 		let lastBeatAt = Number.NEGATIVE_INFINITY;
@@ -70,6 +83,11 @@ export function useCloudSessionPresence(
 			if (Date.now() - lastBeatAt >= PRESENCE_PROMPT_MS) beat();
 		};
 		noteInputRef.current = onInput;
+		const offBrowserInput = window.ao?.browser?.onInputActivity?.((usedSessionId) => {
+			if (usedSessionId !== sessionId || !browserShownRef.current) return;
+			lastBrowserInputAt = Date.now();
+			onInput();
+		});
 		beat();
 		const timer = window.setInterval(beat, PRESENCE_INTERVAL_MS);
 		const onFocus = () => beat();
@@ -79,6 +97,7 @@ export function useCloudSessionPresence(
 			window.clearInterval(timer);
 			window.removeEventListener("focus", onFocus);
 			document.removeEventListener("visibilitychange", onFocus);
+			offBrowserInput?.();
 			if (noteInputRef.current === onInput) noteInputRef.current = () => {};
 			controller?.abort();
 		};

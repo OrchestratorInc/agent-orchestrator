@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLOSE_SHELL_TERMINAL_SHORTCUT_CHANNEL, APP_MENU_ACTION_CHANNEL, APP_SHORTCUT_CHANNEL, KEYBOARD_SHORTCUTS_HELP_CHANNEL, NEXT_SESSION_SHORTCUT_CHANNEL, NEXT_TAB_SHORTCUT_CHANNEL, NEW_SESSION_SHORTCUT_CHANNEL, NEW_SHELL_TERMINAL_SHORTCUT_CHANNEL, OPEN_SETTINGS_SHORTCUT_CHANNEL, PREVIOUS_SESSION_SHORTCUT_CHANNEL, PREVIOUS_TAB_SHORTCUT_CHANNEL, SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL } from "./shared/shortcuts";
 import { SET_CHAT_DRAFT_RISK_CHANNEL } from "./shared/chat-draft-risk";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
+import { BROWSER_INPUT_ACTIVITY_CHANNEL } from "./shared/browser-input-activity";
 import type { AoBridge } from "./preload";
 
 const electronMocks = vi.hoisted(() => {
@@ -609,5 +610,20 @@ describe("preload cloud binary requests", () => {
 		electronMocks.send.mockClear();
 		window.dispatchEvent(new Event("pagehide"));
 		expect(electronMocks.send).not.toHaveBeenCalled();
+	});
+});
+
+describe("preload browser input activity bridge", () => {
+	it("delivers the session whose Browser tab the person used, and unsubscribes", () => {
+		const listener = vi.fn();
+		const dispose = exposedBridge().browser.onInputActivity(listener);
+		const relay = electronMocks.listeners.get(BROWSER_INPUT_ACTIVITY_CHANNEL);
+		relay?.({}, "session-1");
+		relay?.({}, "");
+		relay?.({}, 42);
+		expect(listener).toHaveBeenCalledTimes(1);
+		expect(listener).toHaveBeenCalledWith("session-1");
+		dispose();
+		expect(electronMocks.off).toHaveBeenCalledWith(BROWSER_INPUT_ACTIVITY_CHANNEL, relay);
 	});
 });

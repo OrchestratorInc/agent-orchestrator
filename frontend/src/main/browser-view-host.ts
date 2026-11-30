@@ -64,6 +64,8 @@ import type { BrowserHistoryStore } from "./browser-history-store";
 import type { BrowserDownloadManager } from "./browser-download-manager";
 import type { BrowserDownloadActionInput } from "../shared/browser-downloads";
 import { matchInstruction } from "./browser-act-matcher";
+import { createBrowserInputActivityRelay } from "./browser-input-activity";
+import { BROWSER_INPUT_ACTIVITY_CHANNEL } from "../shared/browser-input-activity";
 import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport, type RemoteTabReport } from "../shared/remote-tab";
 import type { ActCandidate } from "./browser-act-matcher";
@@ -1131,6 +1133,10 @@ export function createBrowserViewHost(
     options.shellWebContents ?? options.mainWindow.webContents;
   if (!shellWebContents)
     throw new Error("Browser view host requires shell WebContents");
+  const browserInputActivity = createBrowserInputActivityRelay((sessionId) => {
+    if (typeof shellWebContents.isDestroyed === "function" && shellWebContents.isDestroyed()) return;
+    shellWebContents.send(BROWSER_INPUT_ACTIVITY_CHANNEL, sessionId);
+  });
   const viewIdsBySessionId = new Map<string, string>();
   const rendererOwnersByViewId = new Map<string, Set<number>>();
   const tabsByWebContentsId = new Map<number, BrowserEntry>();
@@ -1684,6 +1690,9 @@ export function createBrowserViewHost(
       lastUsedViewId = session.viewId;
       shellWebContents.send("browser:pageFocus", session.viewId);
     });
+    // The page is a native view: tell the renderer the person used it, so a
+    // cloud session previewed here counts as in use (its presence).
+    browserInputActivity.watch(view.webContents, () => (isCurrentEntry() ? session.sessionId : undefined));
     attachBrowserShortcuts(view.webContents, () => session, true);
     // A newly-created WebContentsView reports about:blank before its renderer
     // has actually been initialized. CDP commands can hang until that initial

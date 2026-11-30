@@ -1195,5 +1195,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		runtime.current.terminal?.notifyCursorColorScheme();
 	}, [replaySettled]);
 
-	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize };
+	// wake: the person clicked into the pane; one waiting (off screen, or on a
+	// paused session) reconnects and its ticket may wake the session.
+	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize, wake: wakeConnect };
 }

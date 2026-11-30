@@ -592,10 +592,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const accountSwitchingLabel = interfaceUi.accountMoveTarget
 		? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
 		: undefined;
-	// Reading a cloud session while using it (input in this view within the
-	// idle threshold) counts as using it, so it is not idle-paused under someone
-	// who is watching the agent work; a view left open with nobody at it is not.
-	const presenceInput = useCloudSessionPresence(session?.cloud?.orgId, session?.cloud ? session.id : undefined, Boolean(session?.cloud));
 	const { draftBoundaries: chatDraftBoundaries, confirmUnsafeDraftLeave } = interfaceUi;
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const setRemoteHosts = useUiStore((state) => state.setRemoteHosts);
@@ -799,6 +795,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const browserPopOutPhase = browserPopOutState.sessionId === sessionId ? browserPopOutState.phase : "docked";
 	const browserPopOutMounted = browserPopOutPhase !== "docked";
 	const browserPoppedOut = browserPopOutPhase === "open";
+	// Reading a cloud session while using it (input in this view within the
+	// idle threshold, or in its Browser tab while that is shown) counts as
+	// using it, so it is not idle-paused under someone who is watching the
+	// agent work; a view left open with nobody at it is not.
+	const presenceInput = useCloudSessionPresence(
+		session?.cloud?.orgId,
+		session?.cloud ? session.id : undefined,
+		Boolean(session?.cloud),
+		browserPoppedOut || (isInspectorOpen && inspectorView === "browser"),
+	);
 	const mainViewVisible = useMainViewVisible();
 	const [browserPopoutTopbarHost, setBrowserPopoutTopbarHost] = useState<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {

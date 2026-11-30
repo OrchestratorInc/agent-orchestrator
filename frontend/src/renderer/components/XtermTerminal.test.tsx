@@ -3535,7 +3535,7 @@ describe("useTerminalSession cloud wake", () => {
 		const changes: Array<(state: "open" | "closed" | "waiting" | "paused") => void> = [];
 		const opened: Array<() => void> = [];
 		const sendInputs: Array<ReturnType<typeof vi.fn<TerminalMux["sendInput"]>>> = [];
-		const ready: { terminal?: AttachableTerminal } = {};
+		const ready: { terminal?: AttachableTerminal; wake?: () => void } = {};
 		const createMux = vi.fn(({ wake }: { wake: boolean }): TerminalMux => {
 			const index = wakes.length;
 			wakes.push(wake);
@@ -3550,6 +3550,7 @@ describe("useTerminalSession cloud wake", () => {
 		});
 		function Pane({ visible }: { visible: boolean }) {
 			const terminal = useTerminalSession(session, { daemonReady: true, isVisible: visible, createMux });
+			ready.wake = terminal.wake;
 			return <XtermTerminal theme="dark" onReady={(attachable) => { ready.terminal = attachable; return terminal.attach(attachable); }} />;
 		}
 		const client = new QueryClient();
@@ -3593,5 +3594,42 @@ describe("useTerminalSession cloud wake", () => {
 		expect(pane.wakes).toEqual([true, false, true]);
 		act(() => pane.opened[2]());
 		await waitFor(() => expect(pane.sendInputs[2]).toHaveBeenCalledWith("cloud-pane", "ls\r"));
+	});
+});
+
+describe("useTerminalSession cloud wake by click", () => {
+	it("wakes a pane waiting on its paused session when the person clicks into it, and does nothing for a live one", async () => {
+		const session = {
+			id: "cloud-2", provider: "opencode", terminalHandleId: "cloud-pane-2",
+			cloud: { orgId: "org-1", desiredState: "running", observedState: "running" },
+		} as unknown as WorkspaceSession;
+		const wakes: boolean[] = [];
+		const changes: Array<(state: "open" | "closed" | "waiting" | "paused") => void> = [];
+		const opened: Array<() => void> = [];
+		const createMux = vi.fn(({ wake }: { wake: boolean }): TerminalMux => {
+			const index = wakes.length;
+			wakes.push(wake);
+			return {
+				open: vi.fn(), close: vi.fn(), resize: vi.fn(), dispose: vi.fn(), sendInput: vi.fn(),
+				onData: () => () => {},
+				onOpened: (_id, listener) => { opened[index] = listener; return () => {}; },
+				onExit: () => () => {}, onError: () => () => {},
+				onConnectionChange: (listener) => { changes[index] = listener; return () => {}; },
+			};
+		});
+		const hook: { wake?: () => void } = {};
+		function Pane() {
+			const terminal = useTerminalSession(session, { daemonReady: true, isVisible: true, createMux });
+			hook.wake = terminal.wake;
+			return <XtermTerminal theme="dark" onReady={terminal.attach} />;
+		}
+		render(<QueryClientProvider client={new QueryClient()}><Pane /></QueryClientProvider>);
+		act(() => opened[0]());
+		act(() => hook.wake!());
+		expect(createMux).toHaveBeenCalledTimes(1);
+		act(() => changes[0]("paused"));
+		act(() => hook.wake!());
+		await waitFor(() => expect(createMux).toHaveBeenCalledTimes(2));
+		expect(wakes).toEqual([true, true]);
 	});
 });

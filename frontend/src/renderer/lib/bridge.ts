@@ -389,6 +389,7 @@ export const aoBridge: AoBridge =
 			onNavState: () => () => undefined,
 			onFindState: () => () => undefined,
 			onPageFocus: () => () => undefined,
+			onInputActivity: () => () => undefined,
 			onTabsState: () => () => undefined,
 			onAgentActivity: () => () => undefined,
 			onRuntimeState: () => () => undefined,
