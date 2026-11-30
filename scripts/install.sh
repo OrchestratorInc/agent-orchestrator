@@ -7,7 +7,7 @@
 #
 # Downloads the headless host package for this machine (macOS or Linux, arm64
 # or x64) from the latest GitHub release, checks its SHA-256, installs it under
-# ~/.ao/host and writes ~/.local/bin/ao, a two-line script that runs it. No
+# ~/.ao/host and writes ~/.local/bin/ao, a three-line script that runs it. No
 # sudo, nothing outside ~/.ao and that one file. Safe to re-run: each run
 # installs the newest release next to the old one and switches
 # ~/.ao/host/current to it.
@@ -32,6 +32,9 @@
 
 set -eu
 
+# Everything runs from main, called on the last line, so a download cut off
+# partway defines a function that never runs instead of running half a script.
+main() {
 REPO_URL="${AO_INSTALL_BASE_URL:-https://github.com/OrchestratorInc/agent-orchestrator/releases}"
 API_URL="${AO_INSTALL_API_URL:-https://api.github.com/repos/OrchestratorInc/agent-orchestrator}"
 HOST_ROOT="${HOME:?HOME is not set}/.ao/host"
@@ -216,10 +219,14 @@ else
 	else
 		# Older releases have no .sha256 file; GitHub's release API lists a digest for every asset.
 		release_json="$stage/release.json"
+		api_ok=true
 		case "$channel" in
-			stable) fetch "$API_URL/releases/latest" "$release_json" || true ;;
-			*) fetch "$API_URL/releases/tags/$tag" "$release_json" || true ;;
+			stable) fetch "$API_URL/releases/latest" "$release_json" 2>/dev/null || api_ok=false ;;
+			*) fetch "$API_URL/releases/tags/$tag" "$release_json" 2>/dev/null || api_ok=false ;;
 		esac
+		# An API that did not answer (it allows 60 requests an hour per address) is not
+		# the same as no checksum published.
+		"$api_ok" || die "$asset has no .sha256 file, and the GitHub API at $API_URL did not answer with its checksum (it may be rate-limiting this address). Try again in a few minutes; nothing was installed."
 		[ ! -s "$release_json" ] || expected="$(api_digest "$release_json")"
 	fi
 	[ -n "$expected" ] || die "no SHA-256 published for $asset; refusing to install an unverified download"
@@ -240,11 +247,24 @@ if grep -Ev '^resources(/|$)' "$stage/list" | grep -q . || grep -Eq '(^|/)\.\.(/
 fi
 # Links may only point inside resources/ (a link out, then a file through it, could
 # write anywhere). A link at resources/a/b points at a target relative to resources/a.
-tar -tvzf "$archive" | awk '
+# The verbose listing is split at the " -> " that follows a name from the plain
+# listing, so names and targets with spaces (or " -> " in them) are read whole; a
+# link line no name matches is refused. Hard links are refused: packages have none.
+tar -tvzf "$archive" > "$stage/vlist" || die "$asset is not a valid .tar.gz"
+awk -v list="$stage/list" '
+	BEGIN { while ((getline n < list) > 0) names[n] = 1 }
+	/^h/ || / link to / { bad = 1; exit }
 	/^l/ {
-		name = ""; target = ""
-		for (i = 1; i < NF; i++) if ($i == "->") { name = $(i - 1); target = $(i + 1) }
-		if (target == "" || substr(target, 1, 1) == "/") { bad = 1; exit }
+		name = ""; target = ""; off = 0; rest = $0
+		while (name == "" && (i = index(rest, " -> ")) > 0) {
+			pre = substr($0, 1, off + i - 1)
+			for (n in names) {
+				k = length(n)
+				if (length(pre) > k && substr(pre, length(pre) - k) == " " n) { name = n; target = substr($0, off + i + 4); break }
+			}
+			off += i + 3; rest = substr(rest, i + 4)
+		}
+		if (name == "" || target == "" || substr(target, 1, 1) == "/") { bad = 1; exit }
 		depth = split(name, parts, "/") - 1
 		n = split(target, steps, "/")
 		for (j = 1; j <= n; j++) {
@@ -254,7 +274,7 @@ tar -tvzf "$archive" | awk '
 		}
 	}
 	END { exit bad }
-' || die "$asset contains a link that points outside resources/; refusing to unpack it"
+' "$stage/vlist" || die "$asset contains a hard link, or a link that points outside resources/; refusing to unpack it"
 mkdir "$stage/unpacked"
 tar -xzf "$archive" -C "$stage/unpacked"
 resources="$stage/unpacked/resources"
@@ -285,38 +305,85 @@ runs_here "$resources/tmux/bin/tmux" -V
 # --- install --------------------------------------------------------------
 # Same layout as scripts/setup-self-hosted.sh, so either can upgrade the other.
 host_real="$(cd "$HOST_ROOT" && pwd -P)"
-# A path under ~/.ao/host, with links resolved, so it names one release folder.
+# A path with every link resolved (the file's own too), or nothing if it is missing.
+resolve_path() {
+	p="$1"; hops=0
+	while [ -L "$p" ]; do
+		hops=$((hops + 1)); [ "$hops" -le 40 ] || return 0
+		t="$(readlink "$p")" || return 0
+		case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
+	done
+	d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 0
+	[ -e "$d/${p##*/}" ] || return 0
+	printf '%s/%s\n' "$d" "${p##*/}"
+}
+# The release folder a path under ~/.ao/host/releases belongs to, links resolved.
 real_release_of() {
-	dir="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 0
-	case "$dir" in "$host_real"/releases/*) ;; *) return 0 ;; esac
-	rest="${dir#"$host_real"/releases/}"
+	real="$(resolve_path "$1")"
+	case "$real" in "$host_real"/releases/*) ;; *) return 0 ;; esac
+	rest="${real#"$host_real"/releases/}"
 	printf '%s/releases/%s\n' "$HOST_ROOT" "${rest%%/*}"
 }
 
-# The release a running daemon uses, read before `current` moves.
+# Every running ao program of this user, as "pid path", by the file it really
+# executes (links resolved). That finds a daemon whatever path started it (a link
+# outside ~/.ao/host, an old `current`) and whatever data dir it uses. Fails when
+# the process table cannot be read (no lsof, or no /proc).
+ao_processes() {
+	if [ "$os" = linux ]; then
+		readlink "/proc/$$/exe" >/dev/null 2>&1 || return 1
+		for p in /proc/[0-9]*; do
+			exe="$(readlink "$p/exe" 2>/dev/null)" || continue
+			case "${exe##*/}" in ao|ao-*|'ao (deleted)') printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; esac
+		done
+	else
+		command -v lsof >/dev/null 2>&1 || return 1
+		# lsof also exits 1 when nothing matches, so check it can read this shell first.
+		lsof -a -p "$$" -d txt -Fn 2>/dev/null | grep -q '^n/' || return 1
+		lsof -a -u "$(id -u)" -c ao -d txt -Fpn 2>/dev/null | awk '/^p/ { pid = substr($0, 2) } /^n\// { print pid " " substr($0, 2) }'
+	fi
+}
+
 running_exe=""
 running=""
 prune=true
+in_use=""
+if procs="$(ao_processes)"; then
+	while IFS=' ' read -r _ path; do
+		[ -n "$path" ] || continue
+		r="$(real_release_of "$path")"
+		[ -z "$r" ] || in_use="$in_use
+$r"
+	done <<EOF
+$procs
+EOF
+else
+	procs=""
+	prune=false
+fi
+
+# The release the daemon `ao status` reports uses, read before `current` moves.
 status_json="$("$resources/daemon/ao" status --json 2>/dev/null || true)"
 case "$status_json" in
 	*'"state":"stopped"'*|*'"state": "stopped"'*) ;;
 	*'"state":"ready"'*|*'"state": "ready"'*)
 		running_exe="$(printf '%s' "$status_json" | tr ',{}' '\n\n\n' | sed -n 's/.*"executablePath": *"\([^"]*\)".*/\1/p' | head -n 1)"
-		# On macOS the path can go through `current`, which may have moved since the
-		# daemon started; the open executable file names the release it really runs.
 		running_pid="$(printf '%s' "$status_json" | tr ',{}' '\n\n\n' | sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' | head -n 1)"
-		case "$running_exe" in
-			*/current/*)
-				opened=""
-				if [ -n "$running_pid" ] && command -v lsof >/dev/null 2>&1; then
-					opened="$(lsof -a -p "$running_pid" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/resources/daemon/ao$' | head -n 1 || true)"
-				fi
-				# Not known for sure: prune nothing this time rather than guess.
-				if [ -n "$opened" ]; then running_exe="$opened"; else prune=false; fi ;;
-		esac
-		# A path this parser could not read whole (a comma or quote in it) is unknown.
-		[ -f "$running_exe" ] || prune=false
-		[ -z "$running_exe" ] || running="$(real_release_of "$running_exe")" ;;
+		# The file it executes now. The path it reports can go through a link that has
+		# moved since it started (`current`, ~/.local/bin/ao from setup-self-hosted.sh).
+		opened=""
+		[ -z "$running_pid" ] || opened="$(printf '%s\n' "$procs" | awk -v pid="$running_pid" '$1 == pid && /\/daemon\/ao$/ { sub(/^[^ ]* /, ""); print; exit }')"
+		if [ -n "$opened" ]; then
+			running="$(real_release_of "$opened")"
+		else
+			# Not in the process table (a pid hidden by a sandbox, or no lsof): only a
+			# daemon that runs from outside ~/.ao/host, such as the app's, is known not
+			# to use a release. Otherwise prune nothing this time rather than guess.
+			exe_real="$(resolve_path "$running_exe")"
+			case "$exe_real" in
+				''|"$host_real"/*) prune=false ;;
+			esac
+		fi ;;
 	# A run file left by a daemon that is gone. On macOS a failed pid check means it
 	# is dead. On Linux the daemon's pid can be hidden (a sandbox with its own pid
 	# namespace), as `ao status` itself assumes, so it may still run: keep everything.
@@ -334,7 +401,8 @@ esac
 link="$BIN_DIR/ao"
 link_target="$HOST_ROOT/current/resources/daemon/ao"
 marker="# Orchestrator CLI (written by install.sh; safe to delete)"
-mkdir -p "$BIN_DIR" 2>/dev/null && [ -d "$BIN_DIR" ] || die "cannot create $BIN_DIR for the ao launcher (set AO_INSTALL_BIN_DIR to another folder)"
+# A missing ~/.local/bin is made like any other (0755), not with this script's umask 077.
+(umask 022 && mkdir -p "$BIN_DIR") 2>/dev/null && [ -d "$BIN_DIR" ] || die "cannot create $BIN_DIR for the ao launcher (set AO_INSTALL_BIN_DIR to another folder)"
 ours=false
 if [ ! -e "$link" ] && [ ! -L "$link" ]; then
 	ours=true
@@ -402,15 +470,20 @@ for old in "$HOST_ROOT"/releases/*; do
 	name="${old##*/}"
 	case "$name" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*) ;; *) continue ;; esac
 	[ "$old" = "$release" ] || [ "$old" = "$previous" ] || [ "$old" = "$running" ] && continue
-	in_use=false
+	# Any ao program still running from it (another daemon, another data dir).
+	case "$in_use
+" in *"
+$old
+"*) continue ;; esac
+	in_use_by_service=false
 	old_real="$host_real/releases/$name"
 	while IFS= read -r f; do
 		[ -n "$f" ] || continue
-		if grep -qF "$old/" "$f" 2>/dev/null || grep -qF "$old_real/" "$f" 2>/dev/null; then in_use=true; fi
+		if grep -qF "$old/" "$f" 2>/dev/null || grep -qF "$old_real/" "$f" 2>/dev/null; then in_use_by_service=true; fi
 	done <<EOF
 $service_files
 EOF
-	"$in_use" && continue
+	"$in_use_by_service" && continue
 	rm -rf "$old"
 done
 
@@ -478,3 +551,6 @@ printf 'Next, in your repository:\n\n    %s setup\n\n' "$ao_cmd"
 printf 'It starts the daemon, picks your coding agent and registers the project.\n'
 printf 'Then hand it work:  %s task start "<what to do>" --wait\n' "$ao_cmd"
 printf 'Want the desktop app too? https://orchestrator.inc/download\n'
+}
+
+main "$@"

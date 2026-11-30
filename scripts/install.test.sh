@@ -31,6 +31,10 @@ digest="$(sha "$bundle")"
 out="$(sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || { printf '%s\n' "$out"; fail "fresh install"; }
 printf '%s\n' "$out"
 [[ -x "$HOME/.local/bin/ao" && ! -L "$HOME/.local/bin/ao" ]] || fail "$HOME/.local/bin/ao is not an executable script"
+# A ~/.local/bin the installer creates is an ordinary 0755 folder, not 0700.
+# shellcheck disable=SC2012 # one known folder; only its mode is read
+binmode="$(ls -ld "$HOME/.local/bin" | cut -c1-10)"
+[[ "$binmode" == drwxr-xr-x ]] || fail "$HOME/.local/bin created as $binmode"
 grep -qF "exec '$HOME/.ao/host/current/resources/daemon/ao' \"\$@\"" "$HOME/.local/bin/ao" || fail "ao script target"
 [[ "$out" == *"is not on your PATH"* ]] || fail "missing PATH hint"
 [[ "$out" == *"$HOME/.local/bin/ao setup"* ]] || fail "next step should use the full path when ao is not on PATH"
@@ -323,5 +327,79 @@ HOME="$comma" AO_PORT=$((AO_PORT + 1)) sh "$installer" --bundle "$bundle" --sha2
 [[ -d "$c_first" ]] || { HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.local/bin/ao" stop >/dev/null 2>&1; fail "pruned the running daemon's release under a HOME with a comma"; }
 HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.local/bin/ao" stop >/dev/null 2>&1
 pass "running release kept when its path cannot be parsed (comma in HOME)"
+
+# 19. A daemon started through a link outside ~/.ao/host (setup-self-hosted.sh's
+# ~/.local/bin/ao link, a user's own link) keeps its release across two upgrades.
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install before the link check"
+l_first="$(readlink "$HOME/.ao/host/current")"
+mkdir -p "$root/linkbin"
+ln -s "$HOME/.ao/host/current/resources/daemon/ao" "$root/linkbin/ao"
+lport=$((AO_PORT + 2))
+AO_PORT=$lport "$root/linkbin/ao" serve --json >/dev/null 2>&1 || fail "ao serve through an outside link"
+AO_PORT=$lport sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade 1 (outside link)"
+AO_PORT=$lport sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade 2 (outside link)"
+kept=true; [[ -d "$l_first" ]] || kept=false
+AO_PORT=$lport "$root/linkbin/ao" stop >/dev/null 2>&1 || AO_PORT=$lport ao stop >/dev/null 2>&1 || true
+"$kept" || fail "pruned the release of a daemon started through a link outside ~/.ao/host"
+pass "daemon started through an outside link keeps its release"
+
+# 20. A daemon on another data dir (invisible to the default \`ao status\`) keeps its
+# release; once it stops, the next upgrade prunes it.
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install before the data-dir check"
+d_first="$(readlink "$HOME/.ao/host/current")"
+other() { AO_DATA_DIR="$root/otherdata" AO_RUN_FILE="$root/otherdata/running.json" AO_PORT=$((AO_PORT + 3)) "$d_first/resources/daemon/ao" "$@"; }
+mkdir -p "$root/otherdata"
+other serve --json >/dev/null 2>&1 || fail "ao serve on another data dir"
+[[ "$(ao status --json 2>/dev/null)" == *stopped* ]] || { other stop >/dev/null 2>&1; fail "the default ao status should not see the other daemon"; }
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade 1 (other data dir)"
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade 2 (other data dir)"
+kept=true; [[ -d "$d_first" ]] || kept=false
+# Without a readable process table (macOS: a failing lsof), nothing is pruned either.
+if [[ "$(uname -s)" == Darwin ]]; then
+	out="$(PATH="$root/nolsof:$PATH" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "upgrade with a failing lsof (other data dir)"
+	[[ "$out" == *"Kept older releases"* ]] || { other stop >/dev/null 2>&1; fail "pruned without a readable process table"; }
+fi
+other stop >/dev/null 2>&1 || true
+"$kept" || fail "pruned the release of a daemon on another data dir"
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade after the other daemon stopped"
+[[ ! -d "$d_first" ]] || fail "kept a release after its daemon stopped"
+pass "daemon on another data dir keeps its release until it stops"
+
+# 21. Links are checked whole: a target with spaces that climbs out is refused, a
+# hard link is refused, and a link with spaces that stays inside is fine.
+mkdir -p "$root/spacey/resources"
+ln -s 'x ../../../ESC' "$root/spacey/resources/l"
+tar -czf "$root/spacey.tar.gz" -C "$root/spacey" resources
+if sh "$installer" --bundle "$root/spacey.tar.gz" >"$root/spacey.out" 2>&1; then fail "accepted a link whose target with spaces climbs out"; fi
+grep -q "link that points outside resources/" "$root/spacey.out" || { cat "$root/spacey.out"; fail "spaced escaping-link message"; }
+mkdir -p "$root/hard/resources"
+echo x > "$root/hard/resources/a"
+ln "$root/hard/resources/a" "$root/hard/resources/b"
+tar -czf "$root/hard.tar.gz" -C "$root/hard" resources
+if sh "$installer" --bundle "$root/hard.tar.gz" >"$root/hard.out" 2>&1; then fail "accepted a hard link"; fi
+grep -q "contains a hard link" "$root/hard.out" || { cat "$root/hard.out"; fail "hard-link message"; }
+mkdir -p "$root/okspace"
+tar -xzf "$bundle" -C "$root/okspace"
+ln -s 'daemon' "$root/okspace/resources/a -> b"
+tar -czf "$root/okspace.tar.gz" -C "$root/okspace" resources
+sh "$installer" --bundle "$root/okspace.tar.gz" >"$root/okspace.out" 2>&1 || { cat "$root/okspace.out"; fail "refused a package with a safe link whose name has spaces and an arrow"; }
+pass "links checked whole: spaced escape and hard link refused, spaced safe link accepted"
+
+# 22. No .sha256 and an API that does not answer: says so, rather than "none published".
+mkdir -p "$root/rel/latest/download"
+ln -s "$bundle" "$root/rel/latest/download/$(basename "$bundle")"
+if AO_INSTALL_BASE_URL="file://$root/rel" AO_INSTALL_API_URL="file://$root/noapi" sh "$installer" >"$root/api.out" 2>&1; then fail "installed with no checksum"; fi
+grep -q "did not answer with its checksum" "$root/api.out" || { cat "$root/api.out"; fail "unanswered-API message"; }
+pass "an unanswered release API is reported as such"
+
+# 23. A download cut off partway runs nothing: the body only runs from main's last line.
+size="$(wc -c < "$installer" | tr -d ' ')"
+for cut in 400 $((size / 3)) $((size / 2)) $((size - 20)); do
+	cuthome="$root/cut-$cut"
+	mkdir -p "$cuthome"
+	head -c "$cut" "$installer" | HOME="$cuthome" sh -s -- --bundle "$bundle" >/dev/null 2>&1 || true
+	[[ -z "$(ls -A "$cuthome")" ]] || fail "a script cut at byte $cut of $size still did something"
+done
+pass "a truncated script does nothing"
 
 printf 'install.sh: all checks passed\n'
