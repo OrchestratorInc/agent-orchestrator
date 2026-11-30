@@ -1074,3 +1074,21 @@ func TestTaskWaitUntilDoneReportAnswerApprovalWithActiveWorker(t *testing.T) {
 		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
 	}
 }
+
+// A report-answer turn's worker found in an early discovery pass is still
+// superseded when a later pass finds that turn's retry.
+func TestTaskWaitUntilDoneSupersededAcrossDiscoveryPasses(t *testing.T) {
+	// t2 starts w0. t3 answers w0's report and starts w1. t4 also answers w0,
+	// starts old-worker and fails. Its retry t5 carries w1's report, so it is
+	// only accepted in the second pass, after w1 is known; old-worker is then
+	// superseded and its failure must not fail the task.
+	conv := `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"},{"id":"t4","state":"failed"},{"id":"t5","state":"completed","retryOfTurnId":"t4"}],"messages":[` +
+		reportMsg("m3", "t3", 3, "w0") + `,` + reportMsg("m4", "t4", 4, "w0") + `,` + reportMsg("m5", "t5", 5, "w1") +
+		`,{"id":"m6","turnId":"t5","sequence":6,"role":"assistant","origin":"provider","text":"FINAL: done."}],"activities":[` +
+		spawnAct("a0", "t2", "w0") + `,` + spawnAct("a1", "t3", "w1") + `,` + spawnAct("a2", "t4", "old-worker") + `,` + spawnAct("a3", "t5", "new-worker") + `]}`
+	followUpFixture(t, conv, map[string]string{"w0": "completed", "w1": "completed", "old-worker": "failed", "new-worker": "completed"})
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" || res["reply"] != "FINAL: done." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}

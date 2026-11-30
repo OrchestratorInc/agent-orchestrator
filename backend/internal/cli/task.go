@@ -1340,7 +1340,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 			// reports are part of the task too, and may report in turn. Each
 			// pass adds at least one new worker from a finite set, so this
 			// ends with every worker found.
-			workers, current = slices.Clone(workers), slices.Clone(current)
+			workers = slices.Clone(workers)
 			for {
 				follow = conv.workerFollowUps(eval.turnID, workers)
 				added := false
@@ -1351,13 +1351,16 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 						added = true
 					}
 				}
-				for _, w := range follow.spawnedCurrent {
-					if !slices.Contains(current, w) {
-						current = append(current, w)
-					}
-				}
 				if !added {
 					break
+				}
+			}
+			// Only the last pass knows every retry, so it alone decides which
+			// follow-up workers are current.
+			current = slices.Clone(current)
+			for _, w := range follow.spawnedCurrent {
+				if !slices.Contains(current, w) {
+					current = append(current, w)
 				}
 			}
 		}
