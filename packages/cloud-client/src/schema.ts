@@ -541,7 +541,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The caller's custom model connections in this organization, with their models, and the harnesses whose new sessions use one by default (harnessDefaults). A connection is a model API the user runs or rents (a gateway, a self-hosted server, a router) at a base URL, with an optional key; it is personal: no one else, an organization admin included, reads or uses it. Present only when /me offering.features lists custom-model-endpoints; a client never probes for it. The answer comes from what the control plane stored and never waits on the endpoint: a list older than a few hours is refreshed in the background, and the stale one is returned with its listedAt. Both the New Task and the in-session model pickers read custom models from here, never from listUserAgentModels or sessionChatModels, which list only the harness's own models. A harness in a usable connection's harnesses can start a session on it (modelConnectionId) without a native login for that harness, so a client counts it as ready. A connection is usable when its listStatus is not blocked and it offers at least one model. */
+        /** @description The caller's custom model connections in this organization, with their models, and the harnesses whose new sessions use one by default (harnessDefaults). A connection is a model API the user runs or rents (a gateway, a self-hosted server, a router) at a base URL, with an optional key; it is personal: no one else, an organization admin included, reads or uses it. Present only when the offering.features of this organization (its entry in /me organizations, matched by id) lists custom-model-endpoints; a client never probes for it. The answer comes from what the control plane stored and never waits on the endpoint: a list older than a few hours is refreshed in the background, and the stale one is returned with its listedAt. Both the New Task and the in-session model pickers read custom models from here, never from listUserAgentModels or sessionChatModels, which list only the harness's own models. When this organization's offering.features also lists custom-model-sessions, a harness in a usable connection's harnesses can start a session on it (modelConnectionId) without a native login for that harness, so a client counts it as ready; without it, a client offers the connections for management only. A connection is usable when its listStatus is not blocked and it offers at least one model. */
         get: operations["listCustomModelConnections"];
         put?: never;
         /** @description Saves a custom model connection, encrypting its key, then asks the endpoint for its models (bounded to a few seconds) and answers with what it found. The save succeeds even when listing fails: listStatus and listError say why, and the user can add model IDs by hand (manualModels). The control plane reaches only public https addresses; a host that resolves to a private, loopback, link-local or otherwise internal address is saved with listStatus blocked and is never contacted or proxied to. 400 INVALID_BASE_URL for a URL that is not https or carries a user name, password, query or fragment; 409 NAME_TAKEN for a name the caller already uses here. */
@@ -569,7 +569,7 @@ export interface paths {
         delete: operations["deleteCustomModelConnection"];
         options?: never;
         head?: never;
-        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked. Sessions running on the connection use the new key or address from their next model request. */
+        /** @description Changes any of the connection's fields; omitted ones are kept. A new base URL, protocol, auth style or key clears the listed models and lists them again, as a save does; manual models are kept, and a new base URL or protocol marks each one unchecked and sets capabilities.responses to null, so codex leaves harnesses until a verify call with probe responses succeeds on the new address. A base URL on another origin (scheme, host or port) moves the key to a different recipient, so when the connection has a key the request must also send apiKey, a new key or null to remove it; without one it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing changes. A new base URL on the same origin keeps the key. Sessions running on the connection use the new key or address from their next model request. */
         patch: operations["updateCustomModelConnection"];
         trace?: never;
     };
@@ -605,7 +605,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model, and with probe responses whether the endpoint serves the Responses API (capabilities.responses), which Codex needs. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
+        /** @description Sends the endpoint one minimal request for the model (a one-token chat or messages call, or a responses call with probe responses) and records the outcome on the model (its check, checkedAt and checkError in models or manualModels, kept on later reads), and with probe responses whether the endpoint serves the Responses API (capabilities.responses), which Codex needs. Responses support is recorded for the endpoint, not the model: once it is true, Codex may run any of the connection's models, and a client offers them all for Codex. A model the endpoint then refuses over the Responses API fails its session's turn with the control plane's message and its check becomes failed. It costs the endpoint's owner a few tokens, so a client sends it only when the user asks. */
         post: operations["verifyCustomModel"];
         delete?: never;
         options?: never;
@@ -624,7 +624,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Makes new sessions of the agent in this organization run on one of the caller's connections, with its defaultModelId, instead of the agent's own login. It applies to a create, an orchestrator's spawn or an automation run that names neither model nor modelConnectionId and has no project model for the session's role; a worker an orchestrator spawns inherits the orchestrator's model first (CreateWorkerChildInput). A session that names a model runs as it asks. Sessions already running keep their model. 422 CUSTOM_MODEL_HARNESS_UNSUPPORTED when the connection cannot run the agent (its harnesses), 422 CUSTOM_MODEL_NO_DEFAULT when the connection has no defaultModelId. */
+        /** @description Makes new sessions of the agent in this organization run on one of the caller's connections, with its defaultModelId, instead of the agent's own login. It applies to a create, an orchestrator's spawn or an automation run that names none of model, modelConnectionId and agentAccountId and has no project model for the session's role. A worker an orchestrator spawns first inherits the orchestrator's model when it can, and takes this default only after that, in the order CreateWorkerChildInput model gives. A session that names a model, a connection or an account runs as it asks. Sessions already running keep their model. Offered only when this organization's offering.features (its entry in /me organizations) lists custom-model-sessions. 422 CUSTOM_MODEL_HARNESS_UNSUPPORTED when the connection cannot run the agent (its harnesses), 422 CUSTOM_MODEL_NO_DEFAULT when the connection has no defaultModelId. */
         put: operations["setCustomModelHarnessDefault"];
         post?: never;
         /** @description New sessions of the agent run on its own login again. */
@@ -4316,7 +4316,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, and custom-model-endpoints when the organization's members may save their own model endpoints (listCustomModelConnections) and start sessions on them (modelConnectionId). Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -5537,11 +5537,11 @@ export interface components {
             sandboxProviderConnectionId?: string;
             /** @description Git branch for the worker. A branch that already exists on the remote is continued from its commits; omitted, the control plane names a new branch. A name that breaks git's branch rules or reads as another ref, the project's default branch, the session prefix, and an additional repository's base branch are refused with 422 invalid_branch; a branch a live session of the project already works on is refused with 409 branch_in_use. The error's details carry the reason and, for branch_in_use, the session id. */
             branch?: string;
-            /** @description Coding-agent model the worker runs (harness-native id). One the account cannot run is refused with MODEL_UNAVAILABLE. Omitted, the worker runs the project's worker model; without one, a worker on the orchestrator's harness runs the orchestrator's current model, else the harness default. When the orchestrator runs on a custom model connection (customModel) and the worker's harness can run it, the worker inherits the connection with that model; when it cannot, or the connection was removed, the worker runs the project's worker model or the harness default instead. */
+            /** @description Coding-agent model the worker runs (harness-native id, or with modelConnectionId one of the connection's models). One the account cannot run is refused with MODEL_UNAVAILABLE. Given without modelConnectionId, the worker runs it on the harness's own login and inherits no connection. With neither field, the worker takes the first of: the project's worker model, on the harness's own login; the orchestrator's custom model connection (customModel) with the orchestrator's model, when the connection still exists and the worker's harness is in its harnesses; the orchestrator's current model, when the worker runs on the orchestrator's harness and the orchestrator runs on that harness's own login; the orchestrator's creator's custom default for the worker's harness (setCustomModelHarnessDefault); the harness default. */
             model?: string;
             /**
              * Format: uuid
-             * @description One of the orchestrator's creator's custom model connections the worker runs on, with model one of its models, as modelConnectionId on a session create. A model given without it runs on the harness's own login.
+             * @description One of the orchestrator's creator's custom model connections the worker runs on, as modelConnectionId on a session create: with model one of its models, and without model its defaultModelId (422 CUSTOM_MODEL_NO_DEFAULT when it has none). It takes precedence over the orchestrator's connection, the project's worker model and any harness default. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
              */
             modelConnectionId?: string;
             /**
@@ -6269,7 +6269,7 @@ export interface components {
              * @enum {string}
              */
             currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
-            /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-endpoints. */
+            /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-sessions. */
             customModel?: components["schemas"]["SessionCustomModel"] | null;
             deniedCommands: string[];
             interfaceMode: components["schemas"]["SessionInterfaceMode"];
@@ -6939,7 +6939,7 @@ export interface components {
             harness: string;
             /**
              * Format: uuid
-             * @description The creator's account for harness the session runs on; the harness's default account when omitted. Accepted only by a control plane whose CurrentAccount reports agentAccounts.
+             * @description The creator's account for harness the session runs on; the harness's default account when omitted. Accepted only by a control plane whose CurrentAccount reports agentAccounts. Naming an account picks the harness's own login, so the harness's custom default (setCustomModelHarnessDefault) does not apply; sent together with modelConnectionId it is refused with 400 invalid_request.
              */
             agentAccountId?: string;
             displayName: string;
@@ -6950,7 +6950,7 @@ export interface components {
             model?: string;
             /**
              * Format: uuid
-             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. Without it, and without model, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when /me offering.features lists custom-model-endpoints.
+             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId; a connection with no defaultModelId needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests go through the control plane's model proxy, which holds the key and contacts only public https addresses: the sandbox gets a proxy credential scoped to the session, never the key, so collaborators on a shared session cannot read it. It is never sent with agentAccountId (400 invalid_request). With none of it, model and agentAccountId, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
              */
             modelConnectionId?: string;
             /**
@@ -6993,7 +6993,7 @@ export interface components {
             model?: string;
             /**
              * Format: uuid
-             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. Without it, and without model, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when /me offering.features lists custom-model-endpoints.
+             * @description One of the caller's custom model connections (listCustomModelConnections) the session runs on: model is then one of its models, and empty runs its defaultModelId; a connection with no defaultModelId needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED) and needs no login of its own; a model in neither its models nor its manualModels is refused with MODEL_UNAVAILABLE, and a connection that is not the caller's with 404 CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests go through the control plane's model proxy, which holds the key and contacts only public https addresses: the sandbox gets a proxy credential scoped to the session, never the key, so collaborators on a shared session cannot read it. Without it, and without model, the session runs the harness's custom default (setCustomModelHarnessDefault) when it has one and the project sets no model for the session's role. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions.
              */
             modelConnectionId?: string;
             /**
@@ -7381,8 +7381,9 @@ export interface components {
         };
         /** @description The settings a session's turns run with, set by its owner (its creator, or an organization owner or admin). Everyone else's messages run with them whatever they ask for. Empty fields mean the defaults. */
         SessionChatSettings: {
+            /** @description A model of the harness's own, which must match ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$ (else 400 invalid_request), or, on a custom model connection, one of its models or manualModels, as a session create accepts it. */
             model?: string;
-            /** @description The custom model connection model belongs to; null or absent for the harness's own models. Moving an opencode session onto, between or off connections takes effect from its next turn; a claude-code or codex session answers 409 CUSTOM_MODEL_RESTART_REQUIRED, and changes model only within the connection it runs on. Send it only when /me offering.features lists custom-model-endpoints. */
+            /** @description In an answer or a session.live frame, the custom model connection the session runs on now; null when it runs on the harness's own models, and absent from a control plane without custom-model-sessions. In a request it is read on its own, whatever else the request changes: absent keeps the connection the session runs on, so a model change then names one of its models (empty runs its defaultModelId), and an effort, mode or approval change keeps both; null moves to the harness's own models, with model one of them; a connection ID moves to that connection, with model one of its models. Moving an opencode session onto, between or off connections takes effect from its next turn; a claude-code or codex session answers 409 CUSTOM_MODEL_RESTART_REQUIRED, and changes model only within the connection it runs on. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions. */
             modelConnectionId?: string | null;
             /** @enum {string} */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
@@ -8208,6 +8209,15 @@ export interface components {
          * @enum {string}
          */
         CustomModelCheck: "unchecked" | "ok" | "failed";
+        /** @description A model the endpoint listed, with the outcome a verify call or a session's request recorded for it. A new listing keeps the check of a model it lists again. */
+        CustomListedModel: {
+            id: string;
+            displayName: string;
+            check: components["schemas"]["CustomModelCheck"];
+            /** Format: date-time */
+            checkedAt?: string;
+            checkError?: string;
+        };
         CustomManualModel: {
             id: string;
             displayName: string;
@@ -8242,11 +8252,11 @@ export interface components {
              * @description When the endpoint last listed its models. Absent before the first successful listing.
              */
             listedAt?: string;
-            /** @description The models the endpoint listed, at most 200. Each takes no reasoning effort. */
-            models: components["schemas"]["ChatModel"][];
+            /** @description The models the endpoint listed, at most 200. Each takes no reasoning effort. A listed model whose ID is longer than 200 characters is left out: no session, verify call or manual model takes an ID that long. */
+            models: components["schemas"]["CustomListedModel"][];
             /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
             manualModels: components["schemas"]["CustomManualModel"][];
-            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai once the endpoint served the Responses API (capabilities.responses). Never cursor. */
+            /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai while capabilities.responses is true. Never cursor. */
             harnesses: components["schemas"]["CloudAgentHarness"][];
             capabilities: components["schemas"]["CustomModelCapabilities"];
             /** Format: date-time */
@@ -8255,7 +8265,7 @@ export interface components {
             updatedAt: string;
         };
         CustomModelCapabilities: {
-            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran. */
+            /** @description Whether the endpoint serves the Responses API, from a verify call with probe responses; null until one ran, and again after a new base URL or protocol (updateCustomModelConnection). It holds for the whole endpoint: when true, Codex may run any of the connection's models. */
             responses?: boolean | null;
         };
         CustomModelHarnessDefault: {
@@ -9650,6 +9660,15 @@ export interface operations {
                     "application/json": {
                         connection: components["schemas"]["CustomModelConnection"];
                     };
+                };
+            };
+            /** @description CUSTOM_MODEL_KEY_REQUIRED. The new base URL is on another origin and the request neither sent a new key nor removed the old one. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             default: components["responses"]["Error"];
