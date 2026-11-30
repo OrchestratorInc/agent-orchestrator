@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // `--until done` waits for a task to finish instead of only confirming that
@@ -42,10 +44,12 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	// promptSince: when a timestamped terminal task with no recorded turn was
 	// first seen back at the agent's prompt after working.
 	var promptSince time.Time
-	// heldDone is an orchestrator task's first done reading, confirmed by one
-	// more read a poll later: a worker's report can reach the orchestrator as
-	// a new turn just after the worker finished.
+	// heldDone is an orchestrator task's done reading, held until it has
+	// stood for taskReportSettle: the daemon delivers a worker's report to
+	// the orchestrator as a new turn only after a debounce, so it can appear
+	// a few seconds after the worker finished.
 	var heldDone *taskResult
+	var heldSince time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			if heldDone != nil {
@@ -63,11 +67,16 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		readErr := readCtx.Err()
 		cancel()
 		if finishedReading(obs) {
-			if obs.result.Status == taskStatusDone && len(obs.result.workers) > 0 && heldDone == nil {
-				held := obs.result
-				heldDone = &held
-				c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
-				continue
+			if obs.result.Status == taskStatusDone && len(obs.result.workers) > 0 {
+				if heldDone == nil {
+					heldSince = c.deps.Now()
+				}
+				if c.deps.Now().Sub(heldSince) < taskReportSettle {
+					held := obs.result
+					heldDone = &held
+					c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
+					continue
+				}
 			}
 			// A final reading is kept even if a cancel arrived meanwhile.
 			return obs.result
@@ -188,6 +197,11 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	out.Fix = fmt.Sprintf("keep waiting with `ao task wait %s --until done`, or check `ao task status %s`", id, id)
 	return out
 }
+
+// taskReportSettle is how long an orchestrator task's done reading must
+// stand before `--until done` reports it: the daemon's debounce before it
+// delivers a worker's done report, plus a margin.
+var taskReportSettle = domain.ReportEarlyFlushDebounce + 5*time.Second
 
 // goneWorkersFailed reports an orchestrator task whose only unfinished
 // workers were deleted: no later read can show them finishing.
