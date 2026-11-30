@@ -1100,8 +1100,12 @@ describe("SessionArtifactsView", () => {
 			});
 			// jsdom lays nothing out; Find only takes a visible reader.
 			vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+			// Find focuses its input a frame after opening; slow frames, as on a loaded CI
+			// machine, must not let a later click race that focus.
+			vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 60));
 		});
 		afterEach(() => {
+			vi.unstubAllGlobals();
 			delete (document as { activeElement?: Element | null }).activeElement;
 			escape = undefined;
 			vi.restoreAllMocks();
@@ -1110,7 +1114,9 @@ describe("SessionArtifactsView", () => {
 			const page = container.querySelector("iframe")!;
 			fireEvent.pointerDown(page);
 			fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
-			expect(await screen.findByRole("searchbox", { name: "Find in artifact" })).toBeInTheDocument();
+			const input = await screen.findByRole("searchbox", { name: "Find in artifact" });
+			// Let Find finish taking focus, or that late focus would close a menu opened next.
+			await waitFor(() => expect(input).toHaveFocus());
 			// Back in the page: its cross-origin frame is this document's activeElement, and its keys reach only main.
 			Object.defineProperty(document, "activeElement", { configurable: true, get: () => page });
 			return page;
