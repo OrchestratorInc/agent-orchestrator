@@ -265,3 +265,41 @@ func TestConnectorsRefreshDuringAReadReadsAgain(t *testing.T) {
 		t.Fatalf("reads = %d, want the refresh to read again after the earlier read", got)
 	}
 }
+
+// A request cancelled while another read holds the account's lock stops
+// waiting at once, and never starts a read of its own.
+func TestConnectorsCancelledWhileWaitingStopsWaiting(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	provider := &fakeConnectorClaude{during: func(read int) {
+		if read == 1 {
+			close(entered)
+			<-release
+		}
+	}}
+	svc, _ := connectorTestService(t, provider)
+	id := domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude)
+
+	first := make(chan error, 1)
+	go func() { _, err := svc.Connectors(context.Background(), id, false); first <- err }()
+	<-entered
+
+	ctx, cancel := context.WithCancel(context.Background())
+	waiting := make(chan error, 1)
+	go func() { _, err := svc.Connectors(ctx, id, true); waiting <- err }()
+	cancel()
+	select {
+	case err := <-waiting:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancelled request kept waiting for the lock")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if got := len(provider.reads()); got != 1 {
+		t.Fatalf("reads = %d, want only the first read", got)
+	}
+}

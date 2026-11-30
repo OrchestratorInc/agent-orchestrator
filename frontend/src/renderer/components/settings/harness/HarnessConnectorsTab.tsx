@@ -30,6 +30,13 @@ const connectorTone: Record<AgentAccountConnector["status"], HarnessTone> = {
 };
 
 /**
+ * The providers whose connectors window was opened since a tab last read
+ * the list for them. It outlives the tab: the window can close while Settings
+ * shows another tab, and the next Connectors tab then reads the list again.
+ */
+const connectorsWindowsOpened = new Set<ConnectorsProvider>();
+
+/**
  * The connectors each account's sessions load: for Claude Code, its claude.ai
  * connectors (Gmail, Calendar, Drive, ...); for Codex, its connected ChatGPT
  * apps, OpenAI's own apps it could connect, and the MCP servers its
@@ -72,12 +79,30 @@ export function HarnessConnectorsTab({ provider, hostId, onOpenAccount }: { prov
 	};
 	// The provider's connector page opens in an Orchestrator window; closing it
 	// reads the list again, so a connector just added or signed in shows up.
-	const openWindow = (page?: string) => void aoBridge.app.openConnectorsWindow(provider, page);
+	// Settings can leave this tab while the window is open, so the close is
+	// missed; the window's opening is remembered instead, and the tab reads the
+	// list again when it next shows.
+	const openWindow = (page?: string) => {
+		connectorsWindowsOpened.add(provider);
+		void aoBridge.app.openConnectorsWindow(provider, page);
+	};
 	const checkAgainRef = useRef(checkAgain);
 	checkAgainRef.current = checkAgain;
 	useEffect(() => aoBridge.app.onConnectorsWindowClosed((closed) => {
-		if (closed === provider) void checkAgainRef.current();
+		if (closed !== provider) return;
+		connectorsWindowsOpened.delete(provider);
+		void checkAgainRef.current();
 	}), [provider]);
+	const refreshOnShow = useRef(false);
+	useEffect(() => {
+		if (!connectorsWindowsOpened.delete(provider)) return;
+		refreshOnShow.current = true;
+	}, [provider]);
+	useEffect(() => {
+		if (!refreshOnShow.current || !accountId) return;
+		refreshOnShow.current = false;
+		void checkAgainRef.current();
+	}, [accountId]);
 
 	if (accountsQuery.isPending) return <ConnectorsLoading label={t("settings.harness.connectors.loadingAccounts")} />;
 	if (accountsQuery.error && !accountsQuery.data) {

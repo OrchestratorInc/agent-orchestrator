@@ -20,13 +20,14 @@ type connectorLister interface {
 	Connectors(ctx context.Context, home string) (domain.AgentConnectorSet, error)
 }
 
-// connectorCache holds the last connector reading per account. One mutex per
+// connectorCache holds the last connector reading per account. One lock per
 // account serializes reads, so repeated "Check again" clicks or two open
-// settings windows never start the CLI twice at once.
+// settings windows never start the CLI twice at once. The lock is a channel so
+// a request that is cancelled while it waits stops waiting.
 type connectorCache struct {
 	mu       sync.Mutex
 	readings map[string]cachedConnectors
-	inflight map[string]*sync.Mutex
+	inflight map[string]chan struct{}
 }
 
 // cachedConnectors is a reading and when the CLI read behind it started.
@@ -35,18 +36,25 @@ type cachedConnectors struct {
 	started time.Time
 }
 
-func (c *connectorCache) lock(id string) *sync.Mutex {
+// lock takes the account's read lock, or returns ctx's error once ctx ends
+// first. The returned func releases it.
+func (c *connectorCache) lock(ctx context.Context, id string) (func(), error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.inflight == nil {
-		c.inflight = map[string]*sync.Mutex{}
+		c.inflight = map[string]chan struct{}{}
 	}
-	m := c.inflight[id]
-	if m == nil {
-		m = &sync.Mutex{}
-		c.inflight[id] = m
+	held := c.inflight[id]
+	if held == nil {
+		held = make(chan struct{}, 1)
+		c.inflight[id] = held
 	}
-	return m
+	c.mu.Unlock()
+	select {
+	case held <- struct{}{}:
+		return func() { <-held }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (c *connectorCache) get(id string) (cachedConnectors, bool) {
@@ -93,9 +101,14 @@ func (s *Service) Connectors(ctx context.Context, accountID string, refresh bool
 	}
 
 	requested := s.now()
-	inflight := s.connectors.lock(account.ID)
-	inflight.Lock()
-	defer inflight.Unlock()
+	unlock, err := s.connectors.lock(ctx, account.ID)
+	if err != nil {
+		return domain.AgentConnectorsReading{}, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return domain.AgentConnectorsReading{}, err
+	}
 	if cached, ok := s.connectors.get(account.ID); ok {
 		// A refresh reuses only a read that started after it was asked for,
 		// one it waited on behind the lock: that read is the "check again"

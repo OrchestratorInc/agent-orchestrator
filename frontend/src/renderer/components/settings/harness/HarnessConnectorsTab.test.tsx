@@ -43,12 +43,14 @@ const codexAccount = (overrides: Record<string, unknown>) => ({
 	signedIn: true, loggedIn: true, email: "me@example.com", ...overrides,
 });
 
+const renderTabWithHandle = (onOpenAccount = vi.fn(), provider: "claude" | "codex" = "claude") => render(
+	<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<TooltipProvider><HarnessConnectorsTab provider={provider} onOpenAccount={onOpenAccount} /></TooltipProvider>
+	</QueryClientProvider>,
+);
+
 const renderTab = (onOpenAccount = vi.fn(), provider: "claude" | "codex" = "claude") => {
-	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<TooltipProvider><HarnessConnectorsTab provider={provider} onOpenAccount={onOpenAccount} /></TooltipProvider>
-		</QueryClientProvider>,
-	);
+	renderTabWithHandle(onOpenAccount, provider);
 	return onOpenAccount;
 };
 
@@ -120,6 +122,24 @@ describe("HarnessConnectorsTab", () => {
 		renderTab();
 		await userEvent.click(await screen.findByRole("button", { name: /Sign in/ }));
 		expect(h.openWindow).toHaveBeenCalledWith("claude", undefined);
+		act(() => { for (const listener of h.closedListeners) listener("claude"); });
+	});
+
+	it("reads the list again when the claude.ai window closed while Settings showed another tab", async () => {
+		h.accounts = [claudeAccount({})];
+		h.fetchConnectors.mockResolvedValue({ accountId: "device-claude", connectors: [{ name: "Gmail", status: "connected" }] });
+		const { unmount } = renderTabWithHandle();
+		await userEvent.click(await screen.findByRole("button", { name: /Add or manage connectors/ }));
+		unmount();
+		expect(h.closedListeners.size).toBe(0);
+
+		h.fetchConnectors.mockResolvedValue({
+			accountId: "device-claude",
+			connectors: [{ name: "Gmail", status: "connected" }, { name: "Google Calendar", status: "connected" }],
+		});
+		renderTab();
+		expect(await screen.findByText("Google Calendar")).toBeInTheDocument();
+		expect(h.fetchConnectors).toHaveBeenLastCalledWith("device-claude", true, undefined);
 	});
 
 	it("says when an account has no connectors", async () => {
@@ -175,6 +195,7 @@ describe("HarnessConnectorsTab", () => {
 		expect(h.openWindow).toHaveBeenCalledWith("codex", "https://chatgpt.com/apps/google-calendar/c2");
 		await userEvent.click(screen.getByRole("button", { name: /Browse apps/ }));
 		expect(h.openWindow).toHaveBeenLastCalledWith("codex", undefined);
+		act(() => { for (const listener of h.closedListeners) listener("codex"); });
 	});
 
 	it("reads Codex again only when the ChatGPT window closes", async () => {
