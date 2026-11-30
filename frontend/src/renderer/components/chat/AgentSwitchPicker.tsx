@@ -327,7 +327,9 @@ export function AgentModelPicker({
 		() => railAgents.filter((agent) => !agent.unavailable || agent.id === currentHarness || agent.id === pending?.harness),
 		[railAgents, currentHarness, pending?.harness],
 	);
-	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView);
+	// A Cloud picker (its models are the Cloud org's) manages the Cloud agents, even
+	// where the caller, like a new chat in a Cloud project, names no view.
+	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
 	const [open, setOpen] = useState(false);
 	// The composer's model menu; a terminal's agent menu is not counted as one.
 	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
