@@ -55,7 +55,9 @@ export async function recoverCloudStartup(
  * caller's to ignore: the session's notice already says what is wrong.
  */
 export function checkoutOnOpen(client: RecoveryClient, orgId: string, session: CloudSession, { intervalMs = WORKER_WAIT_INTERVAL_MS }: { intervalMs?: number } = {}): Promise<unknown> | undefined {
-	if (!cloudCheckoutOnOpen(session)) return undefined;
+	// Only for a session read under this organization (one left over from
+	// before an organization switch is not this session).
+	if (session.orgId !== orgId || !cloudCheckoutOnOpen(session)) return undefined;
 	return requestCheckoutUntilWorkerAnswers(() => client.requestWorkspaceCheckout(orgId, session.id), {
 		errorCode, deadlineMs: WORKER_WAIT_MS, intervalMs,
 	});

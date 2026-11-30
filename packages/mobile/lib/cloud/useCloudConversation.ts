@@ -309,11 +309,14 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	// workspace (which retries a recorded checkout failure), as the desktop does
 	// (cloudCheckoutOnOpen). A paused session asks once its wake is accepted.
 	const askCheckout = useCallback((opened: CloudSession) => {
-		if (!orgId || checkedOut.current) return;
+		if (!orgId || checkedOut.current || opened.id !== sessionId) return;
+		const request = checkoutOnOpen(client, orgId, opened);
+		// Nothing to ask yet (no worker, no workspace failure): a later read may have one.
+		if (!request) return;
 		checkedOut.current = true;
 		// The notice already says what is wrong; a refused checkout changes nothing.
-		void checkoutOnOpen(client, orgId, opened)?.then(() => loadSession(), () => undefined);
-	}, [client, loadSession, orgId]);
+		void request.then(() => loadSession(), () => undefined);
+	}, [client, loadSession, orgId, sessionId]);
 	useEffect(() => {
 		if (!active || !session || session.isTerminated || checkedOut.current || cloudLifecycleStage(session) === "paused") return;
 		askCheckout(session);

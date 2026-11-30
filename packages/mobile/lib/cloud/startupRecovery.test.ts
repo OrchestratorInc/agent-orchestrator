@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { stepStatus } from "../session/sessionStartup";
 import { createCloudClient } from "./client";
 import { CloudError } from "./errors";
-import { recoverCloudStartup } from "./recovery";
+import { readFileSync } from "node:fs";
+import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudStartupView } from "./startup";
 import type { CloudSession } from "./types";
 
@@ -60,6 +61,38 @@ describe("a paused Cloud chat whose checkout failed", () => {
 		await recoverCloudStartup(client, "o", parked, { intervalMs: 0 });
 		expect(client.retryStartup).toHaveBeenCalledWith("o", "s1");
 		expect(client.requestWorkspaceCheckout).not.toHaveBeenCalled();
+	});
+});
+
+describe("opening a Cloud session", () => {
+	const client = () => ({ resumeSession: vi.fn(), retryStartup: vi.fn(), requestWorkspaceCheckout: vi.fn(async () => ({ requested: true })) });
+
+	it("asks for a checkout for a recorded workspace failure or a connected worker", async () => {
+		const c = client();
+		await checkoutOnOpen(c, "o", session({ desiredState: "running", observedState: "running", runtimeConnected: true }), { intervalMs: 0 });
+		expect(c.requestWorkspaceCheckout).toHaveBeenCalledWith("o", "s1");
+	});
+
+	it("asks nothing while there is nothing to ask, or for a session read under another organization", () => {
+		const c = client();
+		expect(checkoutOnOpen(c, "o", session({ desiredState: "running", observedState: "bootstrapping", startupError: undefined }))).toBeUndefined();
+		expect(checkoutOnOpen(c, "other-org", session())).toBeUndefined();
+		expect(c.requestWorkspaceCheckout).not.toHaveBeenCalled();
+	});
+
+	it("retries a parked bootstrap's working-folder failure with startup-retry", async () => {
+		const c = client();
+		const parked = session({ desiredState: "running", observedState: "terminated", runtimeState: "terminated", startupError: { code: "working_directory_unusable", at: "", message: "AO couldn't prepare the working folder." } });
+		await recoverCloudStartup(c, "o", parked, { intervalMs: 0 });
+		expect(c.retryStartup).toHaveBeenCalledWith("o", "s1");
+		expect(c.requestWorkspaceCheckout).not.toHaveBeenCalled();
+	});
+
+	// Steer acts on a turn a worker took; with only a waiting message it would
+	// send a new message instead, so the composer must not offer it.
+	it("offers Steer only for a turn a worker took", () => {
+		const screen = readFileSync(new URL("./CloudSessionScreen.tsx", import.meta.url), "utf8");
+		expect(screen).toMatch(/<ChatComposer[\s\S]*?steerUnavailable=\{!turnLifecycle\?\.runningTurnId\}[\s\S]*?\/>/);
 	});
 });
 

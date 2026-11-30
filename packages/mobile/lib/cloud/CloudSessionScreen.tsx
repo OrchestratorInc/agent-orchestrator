@@ -741,6 +741,8 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 					onSend={send}
 					onAcknowledgeSend={acknowledge}
 					onSteer={steer}
+					// Steer acts on a turn a worker took; a waiting message has none to steer.
+					steerUnavailable={!turnLifecycle?.runningTurnId}
 					// Cloud can't steer with or delete a queued message, so the
 					// queue beside the composer offers neither.
 					// Only a turn a worker took can be stopped: cancelling a queued one
