@@ -66,6 +66,8 @@ Opens the installed desktop app. If the app is missing, the legacy launcher can 
 | `--json` | Print the launch result as JSON, including the daemon's state as `daemon`. |
 | `--no-wait` | Exit right after opening the app, without waiting for the daemon. |
 
+`ao start --json` waits for the daemon too, so it can take up to 30 seconds to return. Before this release it returned as soon as the app opened. Scripts and agents that need that instant return should add `--no-wait`; the JSON then has no `daemon` field.
+
 For a new installation, download the desktop app from the [installation guide](/installation). The frozen npm package is a legacy launcher, not the current distribution channel.
 
 ### `ao stop`
