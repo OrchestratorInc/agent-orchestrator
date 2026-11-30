@@ -163,7 +163,7 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite writer: %w", err)
 	}
-	appliedBefore, err := appliedMigrationCount(writeDB)
+	receiptsBefore, err := migrationReceipts(writeDB)
 	if err != nil {
 		_ = writeDB.Close()
 		return nil, err
@@ -174,7 +174,7 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		_ = writeDB.Close()
 		return nil, err
 	}
-	appliedAfter, err := appliedMigrationCount(writeDB)
+	receiptsAfter, err := migrationReceipts(writeDB)
 	if err != nil {
 		_ = writeDB.Close()
 		return nil, err
@@ -215,8 +215,9 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		return err
 	})
 	// A table rebuild can orphan rows without failing: the migrations'
-	// PRAGMA foreign_key_check only returns rows. Check once the schema changed.
-	if appliedAfter != appliedBefore {
+	// PRAGMA foreign_key_check only returns rows. Check an existing database
+	// once a migration ran.
+	if receiptsBefore > 0 && receiptsAfter != receiptsBefore {
 		store.StartForeignKeyCheck()
 	}
 
@@ -401,22 +402,28 @@ func OpenPreMigrated(dataDir string) (*Store, error) {
 	return store, nil
 }
 
-// appliedMigrationCount counts the migrations goose records as applied. Open
-// compares it before and after migrate: a change means the schema may have been
-// rebuilt.
-func appliedMigrationCount(db *sql.DB) (int64, error) {
+// migrationReceipts returns how many migration receipts goose has ever
+// written: the goose_db_version insert counter. Open compares it before and
+// after migrate. Any receipt written in between, including one a repair deleted
+// so that goose applies its migration again, means the schema may have been
+// rebuilt. Zero means a new database, which has no rows a rebuild could orphan.
+func migrationReceipts(db *sql.DB) (int64, error) {
 	var tables int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`).Scan(&tables); err != nil {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'`).Scan(&tables); err != nil {
 		return 0, fmt.Errorf("find migration history: %w", err)
 	}
 	if tables == 0 {
 		return 0, nil
 	}
-	var applied int64
-	if err := db.QueryRow(`SELECT COUNT(*) FROM goose_db_version WHERE is_applied`).Scan(&applied); err != nil {
-		return 0, fmt.Errorf("count applied migrations: %w", err)
+	var receipts int64
+	err := db.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name = 'goose_db_version'`).Scan(&receipts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
 	}
-	return applied, nil
+	if err != nil {
+		return 0, fmt.Errorf("count migration receipts: %w", err)
+	}
+	return receipts, nil
 }
 
 func migrate(db *sql.DB) (err error) {

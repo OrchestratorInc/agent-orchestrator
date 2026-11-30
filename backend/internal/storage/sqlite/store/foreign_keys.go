@@ -19,22 +19,62 @@ type ForeignKeyViolation struct {
 // ForeignKeyViolations runs SQLite's foreign key check over the whole
 // database. A migration cannot assert this itself: PRAGMA foreign_key_check
 // reports violations as result rows and never fails the statement that runs it.
+// Each table is checked in its own statement, so no single read snapshot
+// spans the whole check and holds back WAL checkpoints for its duration.
 func (s *Store) ForeignKeyViolations(ctx context.Context) ([]ForeignKeyViolation, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT "table", parent, COUNT(*) FROM pragma_foreign_key_check GROUP BY "table", parent ORDER BY "table", parent`)
+	tables, err := s.tablesWithForeignKeys(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("check foreign keys: %w", err)
+		return nil, err
+	}
+	var found []ForeignKeyViolation
+	for _, table := range tables {
+		violations, err := s.foreignKeyViolationsIn(ctx, table)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, violations...)
+	}
+	return found, nil
+}
+
+func (s *Store) tablesWithForeignKeys(ctx context.Context) ([]string, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT m.name FROM sqlite_master AS m
+WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_foreign_key_list(m.name))
+ORDER BY m.name`)
+	if err != nil {
+		return nil, fmt.Errorf("list tables with foreign keys: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var tables []string
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			return nil, fmt.Errorf("scan table with foreign keys: %w", err)
+		}
+		tables = append(tables, table)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list tables with foreign keys: %w", err)
+	}
+	return tables, nil
+}
+
+func (s *Store) foreignKeyViolationsIn(ctx context.Context, table string) ([]ForeignKeyViolation, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT parent, COUNT(*) FROM pragma_foreign_key_check(?) GROUP BY parent ORDER BY parent`, table)
+	if err != nil {
+		return nil, fmt.Errorf("check foreign keys of %s: %w", table, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var found []ForeignKeyViolation
 	for rows.Next() {
-		var v ForeignKeyViolation
-		if err := rows.Scan(&v.Table, &v.Parent, &v.Rows); err != nil {
-			return nil, fmt.Errorf("scan foreign key check: %w", err)
+		v := ForeignKeyViolation{Table: table}
+		if err := rows.Scan(&v.Parent, &v.Rows); err != nil {
+			return nil, fmt.Errorf("scan foreign key check of %s: %w", table, err)
 		}
 		found = append(found, v)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("check foreign keys: %w", err)
+		return nil, fmt.Errorf("check foreign keys of %s: %w", table, err)
 	}
 	return found, nil
 }

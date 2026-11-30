@@ -21,33 +21,44 @@ func latestMigrationVersion(t *testing.T) int64 {
 	return migrations[len(migrations)-1].Version
 }
 
-func TestAppliedMigrationCountChangesOnlyWhenMigrationsApply(t *testing.T) {
+func TestMigrationReceiptsAdvanceWhenAMigrationRuns(t *testing.T) {
 	db, err := sql.Open("ao-sqlite", databaseURI(t.TempDir())+pragmas)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	db.SetMaxOpenConns(1)
-	migrateCounting := func() (before, after int64) {
+	receipts := func() int64 {
 		t.Helper()
-		before, err := appliedMigrationCount(db)
+		n, err := migrationReceipts(db)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := migrate(db); err != nil {
-			t.Fatal(err)
-		}
-		after, err = appliedMigrationCount(db)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return before, after
+		return n
 	}
-	if before, after := migrateCounting(); before != 0 || after == 0 {
-		t.Fatalf("first migrate: applied %d -> %d; want a change from none", before, after)
+	if got := receipts(); got != 0 {
+		t.Fatalf("receipts before any migration = %d, want 0 (a new database)", got)
 	}
-	if before, after := migrateCounting(); before != after {
-		t.Fatalf("second migrate: applied %d -> %d; want no change", before, after)
+	if err := migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	migrated := receipts()
+	if migrated == 0 {
+		t.Fatal("receipts after migrating = 0, want the migrations recorded")
+	}
+	if err := migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	if got := receipts(); got != migrated {
+		t.Fatalf("receipts after a migrate with nothing to apply = %d, want %d", got, migrated)
+	}
+	// A repair can delete a receipt so goose applies that migration again
+	// (prepareUsageCostMigration does this for migration 52). The number of
+	// receipts stays the same, but the counter must still move.
+	mustExec(t, db, `DELETE FROM goose_db_version WHERE id = (SELECT MAX(id) FROM goose_db_version)`)
+	mustExec(t, db, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, latestMigrationVersion(t))
+	if got := receipts(); got <= migrated {
+		t.Fatalf("receipts after a receipt was written again = %d, want more than %d", got, migrated)
 	}
 }
 
