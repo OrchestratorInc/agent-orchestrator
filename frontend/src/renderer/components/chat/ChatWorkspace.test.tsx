@@ -26,7 +26,7 @@ import {
 	chatFixtureThreadError,
 } from "../../lib/chat-fixture";
 import { appI18n } from "../../i18n";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { setApiBaseUrl } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
@@ -1724,6 +1724,47 @@ describe("ChatWorkspace timeline", () => {
 		expect(document.querySelector("[data-turn-worked]")?.textContent).toMatch(/Worked for\s*20s/);
 	});
 
+	// A Cloud turn its session's end cut off (an orchestrator's ao kill, a
+	// delete) was nobody's Stop: it says who ended the session, not "interrupted
+	// by you". A turn without that fact (a Stop, an older control plane) keeps
+	// the Stop's line.
+	it("says who ended the session for a turn its end cut off", () => {
+		const turnId = "turn-session-ended";
+		const snapshot = (sessionEnded?: ConversationTurn["sessionEnded"], stoppedBy?: ConversationTurn["stoppedBy"]): ConversationSnapshot => ({
+			...chatFixtureEmpty,
+			latestSequence: 1,
+			turns: [{ id: turnId, state: "interrupted", requestedAt: "2026-11-26T09:00:00Z", startedAt: "2026-11-26T09:00:01Z", completedAt: "2026-11-26T09:00:30Z", ...(sessionEnded ? { sessionEnded } : {}), ...(stoppedBy ? { stoppedBy } : {}) }],
+			items: [{
+				kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
+				role: "user", origin: "human", text: "review the PR",
+				streaming: false, createdAt: "2026-11-26T09:00:00Z",
+			}],
+		});
+		for (const [sessionEnded, label] of [
+			[{ kind: "orchestrator" }, "The orchestrator ended this session"],
+			[{ kind: "automation" }, "An automation ended this session"],
+			[{ kind: "you" }, "You ended this session"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace ended this session"],
+			[{ kind: "unknown" }, "Stopped when the session ended"],
+			[undefined, "The agent was interrupted by you"],
+		] as const) {
+			const view = render(<ChatWorkspace snapshot={snapshot(sessionEnded)} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			if (sessionEnded) expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
+			view.unmount();
+		}
+		// A person's Stop, when the control plane says who stopped it.
+		for (const [stoppedBy, label] of [
+			[{ kind: "you" }, "You stopped the agent"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace stopped the agent"],
+		] as const) {
+			const view = render(<ChatWorkspace snapshot={snapshot(undefined, stoppedBy)} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
+			view.unmount();
+		}
+	});
+
 	it("heads a turn with no work to fold with Worked for as plain text", () => {
 		const turnId = "turn-straight-to-answer";
 		const snapshot: ConversationSnapshot = {
@@ -2277,6 +2318,46 @@ describe("ChatWorkspace timeline", () => {
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent("Reconnecting… 2/10");
 			expect(screen.getByRole("button", { name: /^Building project/ })).toBeInTheDocument();
 		});
+	});
+
+	it("tells a reported artifact's row that a loaded session with no artifacts at all has read its list", () => {
+		// The daemon leaves an empty artifact list out, so the session arrives without artifactFiles.
+		vi.stubGlobal("EventSource", class {
+			addEventListener() {}
+			close() {}
+		});
+		try {
+			const turnId = "turn-with-artifact";
+			const at = "2026-08-11T10:01:00Z";
+			const snapshot: ConversationSnapshot = {
+				...chatFixtureEmpty,
+				controller: { state: "busy" },
+				latestSequence: 2,
+				turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }],
+				items: [
+					{
+						kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
+						role: "user", origin: "human", text: "Write the Q3 report",
+						streaming: false, createdAt: at,
+					},
+					{
+						kind: "activity", id: "artifact", turnId, sequence: 2, revision: 0,
+						activityKind: "system", status: "completed", summary: "report.html",
+						detail: { event: "artifact", artifact: { path: "report.html", name: "report.html", url: "/api/v1/sessions/ao-demo/artifact-files/report.html" } },
+						createdAt: at,
+					},
+				],
+			};
+			// chatSession has no artifactFiles, as the daemon sends a session with none.
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} session={chatSession} sessionRole="worker" /></QueryClientProvider>);
+
+			const row = screen.getByTestId("reported-artifact-row");
+			expect(row).toHaveTextContent("report.html");
+			expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("starts a new visual turn at a steer: earlier work settles, the steer gets its own Working row", () => {
@@ -4369,6 +4450,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Retry start" }));
 		expect(resume).toHaveBeenCalledOnce();
+	});
+
+	it("shows a failed Cloud checkout's git output as printed under its message", () => {
+		const detail = "configure repository tooling: the session branch could not be checked out: switch to ao/abc: fatal: Unable to create '/workspace/repository/.git/index.lock': File exists.\n\nRepository state:\n/workspace/repository: on main at abc1234\n  lock file .git/index.lock (3m0s old)";
+		render(
+			<ChatWorkspace
+				snapshot={{ ...startingSnapshot("queued"), controller: { state: "stopped" } }}
+				session={{
+					...chatSession,
+					provisionState: "failed",
+					provisionError: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it.",
+					provisionErrorDetail: detail,
+					provisionSteps: startingSteps("running").map((step) =>
+						step.id === "worktree" ? { ...step, status: "running", endedAt: undefined }
+							: step.id === "agent" ? { id: "agent", status: "pending" } : step,
+					),
+				}}
+				onResumeAgent={vi.fn()}
+			/>,
+		);
+		const startup = screen.getByTestId("session-startup");
+		expect(startup).toHaveTextContent("A git lock file was left behind");
+		const output = screen.getByTestId("session-startup-detail");
+		expect(startup).toContainElement(output);
+		expect(output.tagName).toBe("PRE");
+		expect(output.className).toContain("font-mono");
+		// As printed: one line per line git wrote.
+		expect(output.textContent).toBe(detail);
 	});
 
 	it("shows connecting during the controller gap, then restores the composer when ready", async () => {

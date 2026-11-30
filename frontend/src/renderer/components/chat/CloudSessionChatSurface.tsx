@@ -1,6 +1,6 @@
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChatFileReference } from "../../../shared/chat-file-reference";
+import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -19,6 +19,7 @@ import { sessionUiKey } from "../../lib/hosts";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
+import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileReferenceEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
@@ -38,7 +39,7 @@ import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRI
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SystemEventDetail, TurnSettings } from "../../types/conversation";
+import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
 import { requestWorkspaceRetry } from "../CloudSessionStartupError";
@@ -98,10 +99,15 @@ type EventPayload = {
 	epoch?: unknown;
 	/**
 	 * chat.turn_interrupted: why a turn ended before it started (deleted,
-	 * interface_switch, steered); chat.turn_aborted: author_cannot_write for a message
-	 * the control plane did not run.
+	 * interface_switch, steered), or session_ended for a turn its session's end cut
+	 * off; chat.turn_aborted: author_cannot_write for a message the control plane
+	 * did not run.
 	 */
 	reason?: unknown;
+	/** chat.turn_interrupted of reason session_ended: who ended the session, when known. */
+	endedBy?: unknown;
+	/** chat.turn_interrupted without a reason: the person whose Stop ended the turn, when known. */
+	stoppedBy?: unknown;
 	/** chat.user_message: the files the message carries. */
 	attachments?: unknown;
 	/** chat.user_message and chat.turn_steered: the people and teams it named, with their names then. */
@@ -884,7 +890,7 @@ export function cloudStartupChecklist(
 	events: readonly CloudCpClientEvent[],
 	failure: Extract<CloudStartupProblem, { phase: "failed" }> | undefined,
 	retrying: boolean,
-): Pick<WorkspaceSession, "provisionState" | "provisionSteps" | "provisionError"> | undefined {
+): Pick<WorkspaceSession, "provisionState" | "provisionSteps" | "provisionError" | "provisionErrorDetail"> | undefined {
 	if (!failure) {
 		const steps = cloudSetupStartupSteps(session, events);
 		return steps ? { provisionState: "provisioning", provisionSteps: steps } : undefined;
@@ -900,7 +906,10 @@ export function cloudStartupChecklist(
 			status: index < failedIndex ? "done" : index === failedIndex ? "running" : "pending",
 			...(id === "setup" && setupStartedAt ? { startedAt: setupStartedAt } : {}),
 		})),
-		provisionError: [failure.message, failure.detail && `Output: ${failure.detail}`].filter(Boolean).join(" "),
+		provisionError: failure.message,
+		// Git's output and the repositories' state for a failed checkout, or a
+		// step's output: shown as printed, under the message that names it.
+		...(failure.detail ? { provisionErrorDetail: failure.detail } : {}),
 	};
 }
 
@@ -928,6 +937,39 @@ export function withoutFailedSetupAttempts(items: ConversationItem[], startFaile
 		const attempt = setupAttempt(item);
 		return !attempt?.failed || (!startFailed && attempt.order > lastPassed);
 	});
+}
+
+/**
+ * Who ended the session, from a chat.turn_interrupted's endedBy: the orchestrator,
+ * the viewer, another person, or nobody known (absent, or a kind this desktop does
+ * not know).
+ */
+export function sessionEndedBy(endedBy: unknown, viewerUserId: string | undefined): SessionEndedBy {
+	if (!endedBy || typeof endedBy !== "object") return { kind: "unknown" };
+	const { kind, userId, name } = endedBy as { kind?: unknown; userId?: unknown; name?: unknown };
+	if (kind === "orchestrator") return { kind: "orchestrator" };
+	if (kind === "automation") return { kind: "automation" };
+	if (kind !== "user") return { kind: "unknown" };
+	return personActor(userId, name, viewerUserId);
+}
+
+/**
+ * Who stopped the turn, from a chat.turn_interrupted's stoppedBy: the viewer or
+ * another person, or undefined when it names nobody this desktop can read (absent,
+ * malformed, or a kind it does not know), which keeps the plain Stop line.
+ */
+export function turnStoppedBy(stoppedBy: unknown, viewerUserId: string | undefined): TurnStoppedBy | undefined {
+	if (!stoppedBy || typeof stoppedBy !== "object") return undefined;
+	const { kind, userId, name } = stoppedBy as { kind?: unknown; userId?: unknown; name?: unknown };
+	if (kind !== "user" || typeof userId !== "string" || userId === "") return undefined;
+	return personActor(userId, name, viewerUserId);
+}
+
+/** A person an event names: the viewer, or someone else with their trimmed name when given. */
+function personActor(userId: unknown, name: unknown, viewerUserId: string | undefined): { kind: "you" } | { kind: "user"; name?: string } {
+	if (viewerUserId && userId === viewerUserId) return { kind: "you" };
+	const trimmed = typeof name === "string" ? name.trim() : "";
+	return trimmed ? { kind: "user", name: trimmed } : { kind: "user" };
 }
 
 /**
@@ -1240,6 +1282,19 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const turn = turns.get(turnID)!;
 			turn.state = event.type === "chat.turn_completed" ? "completed" : event.type === "chat.turn_interrupted" ? "interrupted" : "failed";
 			turn.completedAt = event.createdAt;
+			// The session ended under the turn: nobody stopped it. A control plane
+			// that predates reasons sends none, which keeps reading as a Stop.
+			if (event.type === "chat.turn_interrupted" && eventPayload(event).reason === "session_ended") {
+				turn.sessionEnded = sessionEndedBy(eventPayload(event).endedBy, viewerUserId);
+			} else {
+				delete turn.sessionEnded;
+			}
+			// A person's Stop carries no reason; the control plane names who stopped
+			// it, so a teammate's Stop does not read as the viewer's own.
+			const stoppedBy = event.type === "chat.turn_interrupted" && eventPayload(event).reason === undefined
+				? turnStoppedBy(eventPayload(event).stoppedBy, viewerUserId) : undefined;
+			if (stoppedBy) turn.stoppedBy = stoppedBy;
+			else delete turn.stoppedBy;
 			const error = eventPayload(event).error;
 			turn.errorMessage = typeof error === "string" ? error : undefined;
 			// The cloud sends a quota refusal as its raw failure and never marks it,
@@ -1675,6 +1730,7 @@ export function CloudSessionChatSurface({
 	onOpenFiles,
 	onOpenFile,
 	onOpenArtifact,
+	onOpenFileAnnotation,
 	controllerTransitioning,
 	newWorkDisabled,
 	onConversationWorkChange,
@@ -1737,6 +1793,8 @@ export function CloudSessionChatSurface({
 	onOpenFile?: (path: string) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
+	/** Opens a sent file reference's file at its lines, once the control plane has resolved them. */
+	onOpenFileAnnotation?: OpenFileAnnotation;
 	controllerTransitioning?: boolean;
 	newWorkDisabled?: boolean;
 	onConversationWorkChange?: (state: {
@@ -1749,6 +1807,17 @@ export function CloudSessionChatSurface({
 	const openSessionLink = useSessionLinkNavigation(undefined, "cloud");
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser);
 	const { client, ready, userId, baseUrl } = useCloudCp();
+	// Sent file references resolve through the control plane. One that cannot
+	// resolve them (an older one) marks this resolver unsupported, so the chips
+	// show their captures alone and offer no opening.
+	const cloudOrgId = cloud?.orgId;
+	// A worker coming back clears the mark, as a replacement may resolve them.
+	const fileAnnotationResolver = useMemo(() => {
+		if (!cloudOrgId) return undefined;
+		const unsupported = { current: false };
+		return { queryKey: cloudFileReferenceQueryKey(baseUrl, cloudOrgId, session.id), resolve: resolveCloudFileReference(client, cloudOrgId, unsupported), unsupported };
+	}, [baseUrl, client, cloudOrgId, session.id]);
+	useCloudFileReferenceEvents({ baseUrl, orgId: cloudOrgId, sessionId: session.id, enabled: Boolean(cloudOrgId && ready), unsupported: fileAnnotationResolver?.unsupported });
 	const restoreSession = useRestoreSession();
 	// The archived session a sent message is restoring, so the composer shows the
 	// restore. Kept by id: this surface outlives the session it shows.
@@ -3000,6 +3069,8 @@ export function CloudSessionChatSurface({
 			onOpenFiles={onOpenFiles}
 			onOpenFile={openFileFromChat}
 			onOpenArtifact={onOpenArtifact}
+			onOpenFileAnnotation={onOpenFileAnnotation}
+			fileAnnotationResolver={fileAnnotationResolver}
 			onInterrupt={activeTurn ? () => interrupt.mutate() : undefined}
 			onSteer={activeTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				if (attachments?.length || splitCloudAttachmentReferences(text).attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });

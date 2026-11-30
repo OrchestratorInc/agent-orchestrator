@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // DevicePlatform names the mobile OS a simulator or emulator runs.
@@ -29,6 +30,14 @@ type DeviceInfo struct {
 	// BootID changes each time the device boots (a simulator's simctl
 	// lastUsedAt); empty when the provider cannot tell.
 	BootID string
+}
+
+// DeviceUseChecker is implemented by providers that can tell whether a tool
+// outside AO is working on a device right now: a build, a test run, an install
+// or a log stream started against its id. The device service does not put
+// such a device to sleep or shut it down to make room.
+type DeviceUseChecker interface {
+	DeviceInUse(ctx context.Context, device DeviceInfo) bool
 }
 
 // DeviceBootWatcher is implemented by providers whose stream helpers can
@@ -129,6 +138,20 @@ type DevicePlatformLister interface {
 // must not keep driving it, so RevokeControl turns that command off.
 type DeviceControlRevoker interface {
 	RevokeControl(sessionID string) error
+}
+
+// DeviceAgentActivity is implemented by a provider whose agent command drives
+// the device without going through the daemon. The device service reads when
+// the agent last used it, to leave a device in use running, and marks the
+// command asleep while the device is shut down for being idle, so the agent's
+// next command starts it again first.
+type DeviceAgentActivity interface {
+	// AgentLastUsed is when the session's agent last ran its device command,
+	// or the zero time when it never did.
+	AgentLastUsed(sessionID string) time.Time
+	// SetAgentAsleep marks the session's device asleep (shut down while its
+	// lease holds) or awake again.
+	SetAgentAsleep(sessionID string, asleep bool) error
 }
 
 // DeviceButtonPresser is implemented by a provider whose hardware buttons

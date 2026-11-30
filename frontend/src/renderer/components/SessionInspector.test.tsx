@@ -1413,6 +1413,18 @@ describe("SessionInspector PR section", () => {
       expect(within(await screen.findByTestId("pr-tab-side")).getByText(label)).toBeInTheDocument();
     });
 
+    it("says a ready PR only a maintainer can merge is ready for a maintainer, with no pass mark", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", mergeAccess: { permission: "read", via: "none" } }));
+      const side = within(await screen.findByTestId("pr-tab-side"));
+      expect(side.getByText("Ready for a maintainer")).toBeInTheDocument();
+      expect(side.queryByText("Ready to merge")).not.toBeInTheDocument();
+    });
+
+    it("says Ready to merge when the person can merge it", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", mergeAccess: { permission: "write", via: "ao" } }));
+      expect(within(await screen.findByTestId("pr-tab-side")).getByText("Ready to merge")).toBeInTheDocument();
+    });
+
     it("counts passed checks beside their label, leaving skipped ones out", async () => {
       servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [
         { name: "lint", status: "passed" }, { name: "unit", status: "passed" }, { name: "e2e", status: "failed" }, { name: "docs", status: "skipped" },
@@ -4627,6 +4639,48 @@ describe("SessionInspector summary reviews", () => {
     expect(message).toContain("src/a.ts:3");
     expect(message).toContain("Second fix.");
     expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(2);
+  });
+
+  it("marks only the comments that fit in the message as sent", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(1));
+    const message = postCallsFor("/api/v1/sessions/{sessionId}/send")[0]![1].body.message as string;
+    const listed = message.match(/^\d+\. @maya · /gm) ?? [];
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.length).toBeLessThan(60);
+    expect(message).toContain(`…and ${60 - listed.length} more open comments`);
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(listed.length));
+    // The ones left out stay unsent, so Send all is still offered for them.
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Send all open to agent" })).toBeInTheDocument();
+  });
+
+  it("sends a chat session every open comment whole, since its messages have no size limit", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { mode: "chat" })} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/conversation/messages")).toHaveLength(1));
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(0);
+    const text = postCallsFor("/api/v1/sessions/{sessionId}/conversation/messages")[0]![1].body.text as string;
+    expect(text.match(/^\d+\. @maya · /gm)).toHaveLength(60);
+    expect(text).not.toContain("more open comments");
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(60));
   });
 
   it("leaves an approval folded and out of Send all", async () => {
