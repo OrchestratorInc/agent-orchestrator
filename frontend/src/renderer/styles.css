@@ -3333,8 +3333,8 @@ html.sidebar-reordering * {
 	}
 }
 
-/* A composer attachment's corner remove button: a solid disc with a ring in the
-   composer's own fill, so it cuts cleanly out of the tile under it. Solid copies
+/* A composer attachment's corner remove button: a solid disc with the tile's
+   own hairline border. Solid copies
    because a translucent window clears the composer and button fills, which let
    the picture show through. */
 .cursor-chat-composer {
@@ -3348,7 +3348,7 @@ html.sidebar-reordering * {
 .composer-tile-remove {
 	background: color-mix(in oklch, var(--foreground) 18%, var(--composer-bg-solid, var(--color-bg-elevated)));
 	color: color-mix(in oklch, var(--foreground) 88%, transparent);
-	box-shadow: 0 0 0 2px var(--composer-bg-solid, var(--color-bg-elevated));
+	box-shadow: 0 0 0 1px var(--color-border);
 	transition: background-color 150ms ease-out, color 150ms ease-out;
 }
 
