@@ -769,8 +769,6 @@ func TestMemcodeObservationUsesCurrentRenderedScreen(t *testing.T) {
 	}
 }
 
-// Copilot's preToolUse hook fires for every tool, so an approval dialog is
-// read from the rendered screen: it must reach lifecycle as waiting for input.
 func TestPollReadsACopilotApprovalDialogAsWaitingInput(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
 	session := activeSession(now, domain.HarnessCopilot)

@@ -105,10 +105,7 @@ func TestInspectTerminalSurfaceNarrowIdle(t *testing.T) {
 	}
 }
 
-// Copilot's redraws never form a composer in the raw output stream, so its
-// terminal detectors must come with RequiresRenderedActivity: every reader
-// (activity observer, message delivery, interface switches) then passes the
-// rendered screen. A raw-output detector would stall delivery to Copilot.
+// A raw-output detector would stall delivery to Copilot.
 func TestPluginReadsTerminalActivityFromTheRenderedScreen(t *testing.T) {
 	var plugin any = New()
 	if _, ok := plugin.(ports.TerminalActivityDetector); !ok {
@@ -124,8 +121,6 @@ func TestPluginReadsTerminalActivityFromTheRenderedScreen(t *testing.T) {
 	}
 }
 
-// preToolUse no longer reports needs-input for every tool call, so an approval
-// dialog must still read as waiting for the user from the screen.
 func TestDetectTerminalActivityReadsApprovalDialogsAsNeedingInput(t *testing.T) {
 	p := New()
 	for _, tc := range []struct {
