@@ -231,6 +231,8 @@ export function createArtifactSearchEngine(exceptions) {
     // returns to the short interval as soon as a mutation is seen.
     var minDiscovery = 500, maxDiscovery = 8000, discoveryDelay = minDiscovery, scanning = false;
     function ignored(change) {
+      // A frame's own size or style says nothing about the text Find searches.
+      if (change.type === "attributes" && change.target.localName === "iframe") return true;
       var element = change.target.nodeType === 1 ? change.target : change.target.parentElement;
       if (element?.closest("[role='search'], style[data-artifact-find-style]")) return true;
       return change.type === "childList" && [...change.addedNodes, ...change.removedNodes].every(function (node) { return node.nodeType === 1 && node.matches("style[data-artifact-find-style]"); });

@@ -46,10 +46,14 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 	// Content changes never abort a running search: they mark it stale, and the
 	// next search is a refresh that keeps the old highlights until it paints.
 	const searching = useRef(false), stale = useRef(false), refreshing = useRef(false), movedDuringRefresh = useRef(false);
+	// The result a running refresh will paint over. It is still on screen, and a
+	// reader may paint with its own engine (PDF), so cancelling must clear it too.
+	const retiring = useRef<ArtifactFindResult | undefined>(undefined);
 	const cancel = useCallback(() => {
 		generation.current++;
 		stale.current = false; refreshing.current = false; movedDuringRefresh.current = false;
 		pending.current?.(); pending.current = undefined;
+		retiring.current?.clear(); retiring.current = undefined;
 		result.current?.clear(); result.current = undefined;
 		engine.clear();
 	}, [engine]);
@@ -169,7 +173,7 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 		if (!refresh) movedDuringRefresh.current = false;
 		if (changed) { setActive(0); requestedScroll.current = true; }
 		// A refresh keeps the previous highlights and count until the new result paints over them.
-		const previous = refresh ? result.current : undefined;
+		retiring.current = refresh ? result.current : undefined;
 		if (!refresh) result.current?.clear();
 		result.current = undefined;
 		if (isEmptyFindQuery(query)) { setState({ phase: "idle", total: 0 }); return; }
@@ -231,11 +235,12 @@ export function ArtifactFindScope({ children, identity, enabled = true, classNam
 			const selected = Math.min(moved ? current.current.active : found.active ?? index, Math.max(0, found.total - 1));
 			setActive(selected); setState({ phase: "ready", total: found.total, warning: found.warning });
 			found.paint(selected, requestedScroll.current || moved); requestedScroll.current = false;
+			retiring.current = undefined;
 			if (stale.current) { stale.current = false; contentChanged(); }
 		}).catch((error: unknown) => {
 			if (stop.signal.aborted || token !== generation.current) return;
 			searching.current = false; stale.current = false; movedDuringRefresh.current = false;
-			if (refresh) { previous?.clear(); engine.clear(); }
+			if (refresh) { retiring.current?.clear(); retiring.current = undefined; engine.clear(); }
 			setState({ phase: "error", total: 0, warning: error instanceof Error && error.name === "AbortError" ? undefined : "failed" });
 		});
 		return () => { release(); if (pending.current === release) pending.current = undefined; };

@@ -115,7 +115,7 @@
     }
     if (inEditor) return;
     var matches = findBindings.some(function (binding) {
-      return (String(binding.key).toLowerCase() === event.key.toLowerCase() || binding.code && binding.code === event.code) &&
+      return (String(binding.key).toLowerCase() === String(event.key || "").toLowerCase() || binding.code && binding.code === event.code) &&
         binding.ctrl === event.ctrlKey && binding.meta === event.metaKey && binding.shift === event.shiftKey && binding.alt === event.altKey;
     });
     if (matches) { event.preventDefault(); event.stopImmediatePropagation(); findPost("ao/find-open", {}); }

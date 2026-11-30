@@ -221,6 +221,17 @@ describe("find within a local artifact", () => {
 			await act(async () => { failures[1](new Error("refresh failed")); });
 			expect(clear).toHaveBeenCalled(); expect(await screen.findByText(/Could not search this artifact/)).toBeInTheDocument();
 		});
+		it("clears the highlights still on screen when Find closes before the refresh lands", async () => {
+			// A PDF paints with its own engine, so only the result it returned can clear them.
+			const { finishers, refresh } = setup();
+			await search(); await waitFor(() => expect(finishers).toHaveLength(1));
+			const clear = vi.fn();
+			await act(async () => { finishers[0]({ total: 2, paint: vi.fn(), clear }); });
+			await screen.findByText("1/2");
+			await refresh(); expect(clear).not.toHaveBeenCalled();
+			fireEvent.click(screen.getByRole("button", { name: "Close find" }));
+			expect(clear).toHaveBeenCalled(); expect(screen.queryByRole("searchbox")).toBeNull();
+		});
 		it("does not restart Find when an image inside the reader loads", async () => {
 			const { adapter, finishers } = setup();
 			await search(); await waitFor(() => expect(finishers).toHaveLength(1));

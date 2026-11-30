@@ -166,6 +166,21 @@ describe("artifact text search", () => {
 			await vi.advanceTimersByTimeAsync(150); expect(changed).toHaveBeenCalled();
 		} finally { dispose(); }
 	});
+	it("ignores a frame's own size and style changes", async () => {
+		vi.useFakeTimers();
+		document.body.innerHTML = '<p>needle</p><iframe style="height:100px"></iframe>';
+		const changed = vi.fn(), dispose = createArtifactFindEngine().observe(document.body, changed);
+		try {
+			await vi.advanceTimersByTimeAsync(50); changed.mockClear();
+			const frame = document.querySelector("iframe")!;
+			frame.style.height = "640px"; frame.className = "resized";
+			await vi.advanceTimersByTimeAsync(150);
+			expect(changed).not.toHaveBeenCalled();
+			document.querySelector("p")!.textContent = "changed";
+			await vi.advanceTimersByTimeAsync(150);
+			expect(changed).toHaveBeenCalled();
+		} finally { dispose(); }
+	});
 	it("refreshes when a reader excludes content from Find", async () => {
 		vi.useFakeTimers();
 		document.body.innerHTML = "<p>needle</p>";

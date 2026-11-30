@@ -92,6 +92,12 @@ describe("local artifact sandbox find bridge", () => {
 		h.doc.querySelector("input")!.dispatchEvent(field);
 		expect(field.defaultPrevented).toBe(false); expect(h.sent.mock.calls.some(([message]) => message.method === "ao/find-close")).toBe(false);
 	});
+	it("ignores a synthetic keydown that has no key", async () => {
+		const h = frameHarness(); await h.configure();
+		const errors = vi.fn(); h.reader.addEventListener("error", errors);
+		h.doc.body.dispatchEvent(new Event("keydown", { bubbles: true }));
+		expect(errors).not.toHaveBeenCalled();
+	});
 	it("tells the host when focus enters and leaves the page's own fields", async () => {
 		vi.useFakeTimers();
 		const h = frameHarness(); await h.configure(); h.sent.mockClear();
