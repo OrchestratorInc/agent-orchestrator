@@ -1412,6 +1412,16 @@ func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	if restored.SessionID != "ao-2" || restored.RestoreMode != "native" {
 		t.Fatalf("restore response = %#v", restored)
 	}
+	if svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+		t.Fatalf("an empty restore body picked %+v", svc.restorePicks)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":" opus ","effort":"high"}`)
+	if status != http.StatusOK || svc.restorePicks != (sessionsvc.RestoreSettings{Model: "opus", Effort: "high"}) {
+		t.Fatalf("restore on a model = %d picks=%+v body=%s", status, svc.restorePicks, body)
+	}
+	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":`); status != http.StatusBadRequest {
+		t.Fatalf("malformed restore body = %d, want 400", status)
+	}
 
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/exit-agent", "")
 	if status != http.StatusOK {
