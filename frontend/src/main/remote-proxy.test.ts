@@ -653,7 +653,15 @@ describe("startRemoteProxy", () => {
 		for (let i = 0; i < 3; i++) expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(502);
 		await vi.waitFor(() => expect(warned.join("\n")).toContain("identity check failed twice (remote identity probe returned 500); Chromium's network reached it (HTTP 403)"));
 		expect(otherFetch).toHaveBeenCalledTimes(1);
-		expect(otherFetch).toHaveBeenCalledWith(`http://127.0.0.1:${port}/api/v1/identity`, expect.anything());
+		expect(otherFetch).toHaveBeenCalledWith(`http://127.0.0.1:${port}/api/v1/identity`, expect.objectContaining({ redirect: "manual" }));
+	});
+
+	it("counts a redirect Chromium will not follow as reaching the host", async () => {
+		const { port } = await startUpstream(() => ({ status: 500, body: "{}" }));
+		const otherFetch = vi.fn(() => Promise.reject(new Error("Redirect was cancelled")));
+		proxy = await startRemoteProxy({ hostId: "h_workbox", label: "workbox", url: `http://127.0.0.1:${port}`, password: "secret" }, undefined, undefined, otherFetch);
+		for (let i = 0; i < 2; i++) expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(502);
+		await vi.waitFor(() => expect(warned.join("\n")).toContain("Chromium's network reached it (redirect)"));
 	});
 
 	it("stops forwarding after a host upgrades to an incompatible API", async () => {
