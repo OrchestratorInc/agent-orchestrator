@@ -3627,6 +3627,10 @@ export function createBrowserViewHost(
     session.networkTabId = undefined;
     session.nativeActiveTabId = undefined;
     session.snapshotDeltaBaseline = undefined;
+    // Rebuilt tabs reuse their ids and restart their document counts, so
+    // reads and typed values from the previous profile must not carry over.
+    session.actionChangeBaseline = undefined;
+    session.typedValues = undefined;
   };
 
   const savedTabsForSession = (
