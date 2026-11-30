@@ -814,7 +814,11 @@ describe("Sidebar", () => {
 		act(() => {
 			window.dispatchEvent(new Event("online"));
 		});
+		// The retried picture is new: initials stay until it loads too.
 		expect(account.querySelector("img")).not.toBeNull();
+		expect(account).toHaveTextContent("AP");
+		fireEvent.load(account.querySelector("img")!);
+		expect(account).not.toHaveTextContent("AP");
 	});
 
 	it("keeps the Cloud sign-in when the sign-out is cancelled", async () => {

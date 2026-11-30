@@ -3629,7 +3629,10 @@ function AccountAvatar({
 			referrerPolicy="no-referrer"
 			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
 			onLoad={() => markLoaded(url)}
-			onError={() => setFailedUrl(url)}
+			onError={() => {
+				setLoadedUrl(undefined);
+				setFailedUrl(url);
+			}}
 			// A cached picture can finish before React attaches onLoad.
 			ref={(node) => {
 				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
