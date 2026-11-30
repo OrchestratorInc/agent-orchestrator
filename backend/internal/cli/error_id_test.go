@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,6 +105,41 @@ func TestSpawnPrintsTheErrorIDOfABackgroundStartFailure(t *testing.T) {
 			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--agent", "codex", "--name", "worker", "--prompt", "fix it")
 			if err == nil || err.Error() != tc.want {
 				t.Fatalf("ao spawn error = %v\nwant exactly  %s", err, tc.want)
+			}
+		})
+	}
+}
+
+// `ao session get` and `ao task` report the same background start failure as
+// `ao spawn`, so they print its error ID the same way.
+func TestSessionAndTaskPrintTheErrorIDOfAFailedStart(t *testing.T) {
+	for name, tc := range map[string]struct{ idJSON, want string }{
+		"with an error id": {`,"provisionErrorId":"1418000121"`, "git worktree add failed [error 1-418-0001-21]"},
+		"without one":      {``, "git worktree add failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1" {
+					_, _ = io.WriteString(w, `{"session":{"id":"demo-1","projectId":"demo","kind":"worker","activity":{"state":"idle"},"status":"idle","provisionState":"failed","provisionError":"git worktree add failed"`+tc.idJSON+`}}`)
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "get", "demo-1")
+			if err != nil || !strings.Contains(out, "start failed: "+tc.want+"\n") {
+				t.Fatalf("session get: err=%v stderr=%s out:\n%s", err, errOut, out)
+			}
+
+			sess := taskSession{ProvisionState: "failed", ProvisionError: "git worktree add failed"}
+			if tc.idJSON != "" {
+				sess.ProvisionErrorID = "1418000121"
+			}
+			if got := evaluateLiveTask(sess, nil, "", true).reason; got != "session failed to start: "+tc.want {
+				t.Fatalf("task reason = %q, want %q", got, "session failed to start: "+tc.want)
 			}
 		})
 	}
