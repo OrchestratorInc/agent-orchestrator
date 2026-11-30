@@ -872,6 +872,7 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
+	ProvisionErrorID                 string
 }
 
 type SessionAgentAccount struct {

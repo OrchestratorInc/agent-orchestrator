@@ -6542,5 +6542,8 @@
 	"artifactComments.local.below": "ниже",
 	"artifactComments.local.pickOn": "Прокомментировать часть файла",
 	"artifactComments.local.pickOff": "Закончить комментирование",
-	"artifactComments.local.notSent": "Ещё не отправлено"
+	"artifactComments.local.notSent": "Ещё не отправлено",
+	"errorId.label": "ID ошибки",
+	"errorId.copy": "Скопировать ID ошибки",
+	"errorId.copied": "ID ошибки скопирован"
 }

@@ -10,10 +10,10 @@ import { sameJson } from "../keepUnchanged";
 import { newlyFinishedSteps } from "./sessionStartup";
 import { STARTUP_POLL_MS } from "./startupPoll";
 
-type ProvisionFields = Pick<DashboardSession, "provisionState" | "provisionSteps" | "provisionError" | "branch" | "branchNaming">;
+type ProvisionFields = Pick<DashboardSession, "provisionState" | "provisionSteps" | "provisionError" | "provisionErrorId" | "branch" | "branchNaming">;
 
 function provisionFields(session: DashboardSession): ProvisionFields {
-	return { provisionState: session.provisionState, provisionSteps: session.provisionSteps, provisionError: session.provisionError, branch: session.branch, branchNaming: session.branchNaming };
+	return { provisionState: session.provisionState, provisionSteps: session.provisionSteps, provisionError: session.provisionError, provisionErrorId: session.provisionErrorId, branch: session.branch, branchNaming: session.branchNaming };
 }
 
 /**
