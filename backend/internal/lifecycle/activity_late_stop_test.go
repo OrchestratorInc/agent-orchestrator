@@ -31,8 +31,6 @@ func hookAt(base time.Time, state domain.ActivityState, event string, at time.Du
 		LaunchID: "launch-current", AgentSessionID: "native-current", Timestamp: base.Add(at)}
 }
 
-// AO can deliver a message just as a turn stops, so that turn's Stop can reach
-// AO after the next turn's prompt. The running turn must not read as idle.
 func TestActivity_LateStopFromAnEarlierTurnDoesNotIdleARunningTurn(t *testing.T) {
 	active, idle := domain.ActivityActive, domain.ActivityIdle
 	for _, tc := range []struct {
@@ -68,8 +66,6 @@ func TestActivity_LateStopFromAnEarlierTurnDoesNotIdleARunningTurn(t *testing.T)
 		},
 		want: idle,
 	}, {
-		// Observers stamp activity when they look, not when the agent acted, so
-		// their times never fence a Stop.
 		name: "an observer's later activity does not hold back a real Stop",
 		hooks: func(b time.Time) []ports.ActivitySignal {
 			return []ports.ActivitySignal{hookAt(b, active, "user-prompt-submit", 49*time.Millisecond),
@@ -95,7 +91,6 @@ func TestActivity_LateStopFromAnEarlierTurnDoesNotIdleARunningTurn(t *testing.T)
 	}
 }
 
-// failTerminationStore fails every write that would terminate a session.
 type failTerminationStore struct{ *fakeStore }
 
 func (f failTerminationStore) UpdateSession(ctx context.Context, rec domain.SessionRecord) error {
@@ -105,8 +100,6 @@ func (f failTerminationStore) UpdateSession(ctx context.Context, rec domain.Sess
 	return f.fakeStore.UpdateSession(ctx, rec)
 }
 
-// A termination that is not stored leaves the session running, so it must keep
-// the prompt fence: turn 1's late Stop still cannot idle turn 2.
 func TestActivity_FailedTerminationKeepsTheLateStopFence(t *testing.T) {
 	_, st, id, base := lateStopFixture()
 	m := New(failTerminationStore{st}, &fakeMessenger{})
@@ -133,10 +126,8 @@ func TestActivity_FailedTerminationKeepsTheLateStopFence(t *testing.T) {
 	}
 }
 
-// Whatever order a run of turns' prompt and Stop hooks arrives in, once every
-// hook has arrived the session reads as the hook that fired last. Any hook may
-// be overtaken by up to three that fired after it. The input under
-// testdata/fuzz is the one the fuzzer found on main before this fix.
+// Prompt and Stop hooks arrive in any order, each overtaken by up to three that
+// fired after it.
 func FuzzActivityFinalStateFollowsLatestHook(f *testing.F) {
 	// In-order seeds only: the fuzzer has to find the late arrivals itself.
 	f.Add([]byte{1, 10, 10, 10, 10, 0, 0, 0, 0}, false)

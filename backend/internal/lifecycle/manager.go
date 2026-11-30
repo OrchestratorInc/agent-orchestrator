@@ -296,11 +296,10 @@ type Manager struct {
 	// kimiChildren counts each Kimi session's open child agents (see
 	// kimiChildSignalLocked). Guarded by mu.
 	kimiChildren map[domain.SessionID]kimiChildState
-	// turnStarts is each session's newest applied prompt hook, by the time it
-	// fired, so a Stop from an earlier turn cannot idle the running one (see
-	// ApplyActivitySignal). The durable row cannot hold it: a prompt on an
-	// already active row writes no activity. Memory-only: after a daemon
-	// restart a late Stop is applied as before. Guarded by mu.
+	// turnStarts is each session's newest applied prompt hook, by fire time, so
+	// a Stop from an earlier turn cannot idle the running one. Memory-only, as a
+	// prompt on an already active row writes no activity, so a daemon restart
+	// drops the fence. Guarded by mu.
 	turnStarts map[domain.SessionID]turnStart
 	// steerActive reports whether a harness can safely receive a write during an
 	// active turn (input steers the run) rather than only while idle. Supplied by
@@ -1327,10 +1326,6 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 	}
 }
 
-// isTurnBoundaryEvent reports events that reliably mean the pending dialog is
-// gone: a definitive permission reply, a new prompt, or the end of the turn or
-// session. Generic active/tool events remain insufficient to clear blocked.
-// isTurnEndEvent reports whether a hook event ends the agent's turn.
 func isTurnEndEvent(event string) bool {
 	return event == "post-agent" || event == "stop" || event == "stop-failure"
 }
@@ -1365,6 +1360,9 @@ func (m *Manager) noteTurnStartLocked(id domain.SessionID, launchID string, s po
 	m.turnStarts[id] = turnStart{launchID: launchID, at: s.Timestamp}
 }
 
+// isTurnBoundaryEvent reports events that reliably mean the pending dialog is
+// gone: a definitive permission reply, a new prompt, or the end of the turn or
+// session. Generic active/tool events remain insufficient to clear blocked.
 func isTurnBoundaryEvent(event string) bool {
 	return event == "user-prompt-submit" || event == "stop" || event == "stop-failure" || event == "interrupt" || event == "session-end" ||
 		event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
