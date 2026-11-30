@@ -2884,7 +2884,8 @@ export const ChatComposer = memo(function ChatComposer({
 				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
-						className="-mr-1 -mt-1 max-w-none pr-2.5 pt-2.5"
+						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
+						className="-mr-1 -mt-2.5 max-w-none pr-2.5 pt-2.5"
 						itemCount={stripAttachments.length + pendingAttachments.length}
 						data-testid="composer-attachments-and-annotations"
 					>

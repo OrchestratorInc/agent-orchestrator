@@ -104,7 +104,6 @@ vi.mock("./TaskComposer", () => ({
 	}),
 }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
-vi.mock("../hooks/useProjectAvatars", () => ({ useProjectAvatars: () => new Map() }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useRemoteWorkspaces: () => ({ data: [] }),
