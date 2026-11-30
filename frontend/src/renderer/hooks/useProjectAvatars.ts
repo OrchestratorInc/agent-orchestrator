@@ -118,14 +118,17 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 	const urlKey = [...new Set(urls.values())].sort().join("\n");
 	const settled = details.every((query) => !query.isPending);
 	const urlsJson = JSON.stringify(Object.fromEntries(urls));
+	// With no local projects (a remote host's picker) there is nothing to
+	// remember, and writing would erase the URLs the sidebar saved.
+	const hasProjects = projects.length > 0;
 	useEffect(() => {
-		if (!enabled || !settled) return;
+		if (!enabled || !settled || !hasProjects) return;
 		try {
 			window.localStorage.setItem(urlsKey, urlsJson);
 		} catch {
 			// A full localStorage only costs the instant first paint.
 		}
-	}, [enabled, settled, urlsJson]);
+	}, [enabled, hasProjects, settled, urlsJson]);
 
 	useEffect(() => {
 		if (!enabled) return;

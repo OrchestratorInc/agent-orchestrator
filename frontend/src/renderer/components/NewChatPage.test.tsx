@@ -104,6 +104,7 @@ vi.mock("./TaskComposer", () => ({
 	}),
 }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
+vi.mock("../hooks/useProjectAvatars", () => ({ useProjectAvatars: () => new Map() }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useRemoteWorkspaces: () => ({ data: [] }),
@@ -296,7 +297,7 @@ describe("NewChatPage", () => {
 		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "cloud-sess-1" } })));
 	});
 
-	it("offers Cloud sessions beside the local one where Cloud starts standalone agents", async () => {
+	it("offers a Cloud session beside the local one where Cloud starts standalone agents", async () => {
 		const user = userEvent.setup();
 		// The project picker sits in the composer's tray.
 		const openPicker = async () => {
@@ -305,16 +306,35 @@ describe("NewChatPage", () => {
 			const tray = h.workspace?.composerTray;
 			cleanup();
 			render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-			await user.click(screen.getByRole("button", { name: "Project: Sessions" }));
+			await user.click(screen.getByRole("button", { name: "Project: Session" }));
 		};
 		await openPicker();
-		expect(await screen.findByRole("menuitem", { name: "Sessions" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitem", { name: "Cloud sessions" })).toBeNull();
+		expect(await screen.findByRole("menuitem", { name: "Session" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Cloud session" })).toBeNull();
 
 		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["share", "standalone_agents"], maxAttachmentBytes: undefined };
 		await openPicker();
-		await user.click(await screen.findByRole("menuitem", { name: "Cloud sessions" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Cloud session" }));
 		expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: CLOUD_STANDALONE_WORKSPACE_ID }) }));
+	});
+
+	it("lists Cloud projects beside local ones from a local start, most recently active first", async () => {
+		const user = userEvent.setup();
+		h.workspaces = [
+			{ id: "idle-1", name: "Idle repo", kind: "project", sessions: [] },
+			{ id: "proj-1", name: "Local repo", kind: "project", sessions: [{ id: "s-1", updatedAt: "2026-11-01T00:00:00Z", lastInteractionAt: "2026-11-20T00:00:00Z" }] },
+			{ id: "cloud-1", name: "Cloud repo", kind: "cloud", sessions: [{ id: "s-2", updatedAt: "2026-11-25T00:00:00Z" }] },
+		];
+		render(<QueryClientProvider client={new QueryClient()}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Project: Session" }));
+		await screen.findByRole("menuitem", { name: "Local repo" });
+		// By accessible name: an avatar's letter tile is hidden from it.
+		const items = screen.getAllByRole("menuitem");
+		const order = ["Session", "Cloud repo", "Local repo", "Idle repo"].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
+		expect(order).toEqual([...order].sort((left, right) => left - right));
 	});
 
 	// A Cloud session of its own takes files as a project's task does: they
