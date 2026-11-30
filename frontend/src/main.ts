@@ -5119,11 +5119,12 @@ app.whenReady().then(async () => {
 	// Refresh the marker post-relocation so appPath records the final bundle path;
 	// the sticky installSource preserves the value captured above. Non-fatal and
 	// independent of window creation, so run in the background.
-	void writeAppStateOnLaunch().catch((err) => {
+	const appStateWritten = writeAppStateOnLaunch().catch((err) => {
 		console.error("failed to write app-state marker:", err);
 	});
 	if (cliShadowEnabled(process.env, app.isPackaged) && (process.platform !== "darwin" || app.isInApplicationsFolder())) {
-		void ensureShellEnv()
+		void appStateWritten
+			.then(ensureShellEnv)
 			.then(retryFailedEarlyShellEnvProbe)
 			.then(() => linkCliOnFirstLaunch(cachedShellEnv?.PATH))
 			.then((result) => {
