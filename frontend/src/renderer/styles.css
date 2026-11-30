@@ -2549,6 +2549,13 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .chat-md-stream [data-animated="true"] { animation: stream-char-in 300ms ease backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
 
+/* Markdown set in small text (a plan's explanation, the question dock's notes): its code
+   shrinks with it. As specific as the timeline's own code size, which it must win over. */
+.chat-md.chat-md-small :is(code, .font-mono),
+.cursor-chat-timeline .chat-md.chat-md-small :is(code, .font-mono) {
+	font-size: var(--font-size-caption);
+}
+
 @keyframes chat-working-shimmer {
 	from { background-position: -10% center, 0 0; }
 	to { background-position: 110% center, 0 0; }
