@@ -150,6 +150,13 @@ func TestMCPURL(t *testing.T) {
 		t.Fatalf("output = %s", out)
 	}
 
+	// A run-file left behind by a daemon that has stopped prints no address.
+	srv.Close()
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return false }}, "mcp", "url")
+	if !errors.Is(err, errDaemonNotRunning) || !strings.Contains(err.Error(), "stale run-file") || strings.Contains(out, "/api/v1/mcp") {
+		t.Fatalf("stale run-file: out = %q, err = %v", out, err)
+	}
+
 	setConfigEnv(t)
 	if _, _, err := executeCLI(t, Deps{}, "mcp", "url"); !errors.Is(err, errDaemonNotRunning) {
 		t.Fatalf("without a daemon: %v", err)

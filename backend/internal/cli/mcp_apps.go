@@ -7,9 +7,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
-	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
 // The `ao mcp` subcommands manage the apps approved to use the daemon's local
@@ -144,22 +141,15 @@ func newMCPAppsRevokeCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
-func newMCPURLCommand(_ *commandContext) *cobra.Command {
+func newMCPURLCommand(ctx *commandContext) *cobra.Command {
 	return &cobra.Command{
 		Use:   "url",
 		Short: "Print the MCP address and the command that connects Claude Code",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := config.Load()
+			info, err := ctx.runningDaemon(cmd.Context())
 			if err != nil {
 				return err
-			}
-			info, err := runfile.Read(cfg.RunFilePath)
-			if err != nil {
-				return err
-			}
-			if info == nil {
-				return daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
 			}
 			// OAuth clients accept plain http only for localhost.
 			address := fmt.Sprintf("http://localhost:%d/api/v1/mcp", info.Port)
