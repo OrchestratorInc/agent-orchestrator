@@ -19276,6 +19276,8 @@ components:
       type: object
     AutomationResponse:
       properties:
+        activeRun:
+          $ref: '#/components/schemas/AutomationRunSummaryResponse'
         createdAt:
           format: date-time
           type: string
@@ -19286,6 +19288,18 @@ components:
         enabled:
           type: boolean
         harness:
+          type: string
+        hookDedupeKey:
+          type: string
+        hookFilters:
+          items:
+            type: string
+          type: array
+        hookKey:
+          type: string
+        hookSecretSet:
+          type: boolean
+        hookSignatureHeader:
           type: string
         id:
           type: string
@@ -19323,6 +19337,11 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          enum:
+          - schedule
+          - call
+          type: string
         updatedAt:
           format: date-time
           type: string
@@ -19353,6 +19372,7 @@ components:
       - nextRunAt
       - createdAt
       - updatedAt
+      - trigger
       type: object
     AutomationRunResponse:
       properties:
@@ -23160,6 +23180,16 @@ components:
           - boolean
         harness:
           type: string
+        hookDedupeKey:
+          type: string
+        hookFilters:
+          items:
+            type: string
+          type: array
+        hookSecret:
+          type: string
+        hookSignatureHeader:
+          type: string
         kind:
           enum:
           - worker
@@ -23184,6 +23214,11 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          enum:
+          - schedule
+          - call
+          type: string
         useCase:
           enum:
           - pr_review
@@ -23202,7 +23237,6 @@ components:
       - displayName
       - prompt
       - kind
-      - timezone
       type: object
     CreateConversationSideChatRequest:
       properties:
@@ -23615,6 +23649,14 @@ components:
           type: string
         sessionId:
           type: string
+        starting:
+          description: AO is booting the device now.
+          type: boolean
+        suspended:
+          description: The device was shut down after going unused, to free memory.
+            The lease still holds it; opening it (or the agent's next command) starts
+            it again.
+          type: boolean
       required:
       - sessionId
       - provider
@@ -30054,6 +30096,24 @@ components:
           - "null"
           - boolean
         harness:
+          type:
+          - "null"
+          - string
+        hookDedupeKey:
+          type:
+          - "null"
+          - string
+        hookFilters:
+          items:
+            type: string
+          type:
+          - "null"
+          - array
+        hookSecret:
+          type:
+          - "null"
+          - string
+        hookSignatureHeader:
           type:
           - "null"
           - string

@@ -141,7 +141,7 @@ type APIDeps struct {
 	// AccessDevices links push registrations to device tokens.
 	AccessDevices *mobilebridge.AccessDevices
 	// MCPAuth is the OAuth server and bearer check for the local MCP endpoint
-	// (ADR 0007). Nil leaves the MCP routes answering 501.
+	// (ADR 0008). Nil leaves the MCP routes answering 501.
 	MCPAuth *mcpauth.Service
 }
 
@@ -303,7 +303,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 	}
 }
 
-// newMCPController builds the local MCP endpoint (ADR 0007). Its tools need
+// newMCPController builds the local MCP endpoint (ADR 0008). Its tools need
 // the change log for waiting; without MCPAuth the routes answer 501.
 func newMCPController(cfg config.Config, deps APIDeps, api *agenttools.RouterAPI, log *slog.Logger) *controllers.MCPController {
 	if deps.MCPAuth == nil {
@@ -520,6 +520,7 @@ func (a *API) Register(root chi.Router) {
 		a.sessions.RegisterStreams(r)
 		a.events.Register(r)
 	})
+	root.With(middleware.Timeout(timeout)).Group(a.automations.RegisterHook)
 }
 
 // sessionImportRoute covers the scan and the import: both read every chosen history.

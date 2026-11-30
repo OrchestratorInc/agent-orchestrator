@@ -1,5 +1,5 @@
 // Package mcpauth is the daemon's OAuth 2.1 authorization server for MCP
-// clients, and the bearer check on POST /api/v1/mcp (ADR 0007).
+// clients, and the bearer check on POST /api/v1/mcp (ADR 0008).
 //
 // Clients register themselves (RFC 7591), are public clients that must use
 // PKCE (RFC 7636, S256), and are approved by the user on a loopback page that

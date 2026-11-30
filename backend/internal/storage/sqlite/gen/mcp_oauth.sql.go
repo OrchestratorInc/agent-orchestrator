@@ -73,7 +73,7 @@ type InsertMCPClientParams struct {
 	CreatedAt    time.Time
 }
 
-// Clients and grants of the daemon's MCP OAuth server (ADR 0007). Grants hold
+// Clients and grants of the daemon's MCP OAuth server (ADR 0008). Grants hold
 // only token hashes.
 func (q *Queries) InsertMCPClient(ctx context.Context, arg InsertMCPClientParams) error {
 	_, err := q.db.ExecContext(ctx, insertMCPClient,

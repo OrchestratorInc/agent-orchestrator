@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// MCPScope is the access an approved MCP app holds (ADR 0007).
+// MCPScope is the access an approved MCP app holds (ADR 0008).
 type MCPScope string
 
 const (

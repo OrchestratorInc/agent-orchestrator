@@ -54,7 +54,7 @@ function formatTime(iso: string): string {
 }
 
 // McpAppsSection lets MCP clients on this computer, such as Claude Code, use
-// Orchestrator's tools (ADR 0007): how to connect, a one-time approval code,
+// Orchestrator's tools (ADR 0008): how to connect, a one-time approval code,
 // and the approved apps with a revoke action.
 export function McpAppsSection({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();

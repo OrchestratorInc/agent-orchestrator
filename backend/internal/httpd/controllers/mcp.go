@@ -19,7 +19,7 @@ import (
 const maxMCPBody = 1 << 20
 
 // MCPController serves the local MCP endpoint and the management of the apps
-// approved to use it (ADR 0007).
+// approved to use it (ADR 0008).
 type MCPController struct {
 	Auth   *mcpauth.Service
 	Server *mcprpc.Server

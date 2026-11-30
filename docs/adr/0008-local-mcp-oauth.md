@@ -1,4 +1,4 @@
-# 7. Local MCP: one token-gated route and an OAuth server on the loopback listener
+# 8. Local MCP: one token-gated route and an OAuth server on the loopback listener
 
 Date: 2026-11-28
 Status: Accepted

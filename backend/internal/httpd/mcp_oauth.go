@@ -9,7 +9,7 @@ import (
 )
 
 // mountMCPOAuth registers the daemon's OAuth server for local MCP clients
-// (ADR 0007). The routes sit outside /api/v1 at the paths OAuth clients look
+// (ADR 0008). The routes sit outside /api/v1 at the paths OAuth clients look
 // for, answer only for a loopback Host, and are blocked by path on the LAN
 // listener. A nil service mounts nothing.
 func mountMCPOAuth(r chi.Router, svc *mcpauth.Service) {

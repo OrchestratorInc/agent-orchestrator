@@ -1,4 +1,4 @@
--- Clients and grants of the daemon's MCP OAuth server (ADR 0007). Grants hold
+-- Clients and grants of the daemon's MCP OAuth server (ADR 0008). Grants hold
 -- only token hashes.
 
 -- name: InsertMCPClient :exec

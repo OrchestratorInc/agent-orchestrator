@@ -13,7 +13,7 @@ import (
 )
 
 // The `ao mcp` subcommands manage the apps approved to use the daemon's local
-// MCP endpoint (ADR 0007), as Settings → Connected apps does. The DTOs mirror
+// MCP endpoint (ADR 0008), as Settings → Connected apps does. The DTOs mirror
 // controllers.MCPApp and controllers.MCPPairingCodeResponse.
 
 type mcpAppDTO struct {

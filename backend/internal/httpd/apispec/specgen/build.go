@@ -3276,7 +3276,7 @@ func mobileDeviceOperations() []operation {
 }
 
 // mcpOperations declares the local MCP endpoint and the management of the
-// apps approved to use it (ADR 0007). Must stay 1:1 with the routes
+// apps approved to use it (ADR 0008). Must stay 1:1 with the routes
 // MCPController registers (enforced by the parity test).
 func mcpOperations() []operation {
 	return []operation{

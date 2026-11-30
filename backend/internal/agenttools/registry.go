@@ -1,5 +1,5 @@
 // Package agenttools is the set of tools the daemon's MCP endpoint offers to
-// approved outside apps (ADR 0007): projects, sessions, orchestrators and
+// approved outside apps (ADR 0008): projects, sessions, orchestrators and
 // events. Each tool replays the same daemon request the `ao` CLI would make,
 // in-process, so the two front doors behave alike.
 package agenttools

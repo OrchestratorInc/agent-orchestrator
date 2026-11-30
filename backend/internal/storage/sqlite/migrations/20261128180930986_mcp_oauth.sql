@@ -1,5 +1,5 @@
 -- +goose Up
--- MCP clients that registered with the daemon's OAuth server (ADR 0007).
+-- MCP clients that registered with the daemon's OAuth server (ADR 0008).
 -- redirect_uris is a JSON array of loopback URIs. A client with no grant was
 -- never approved and is pruned after a day.
 CREATE TABLE mcp_oauth_clients (
