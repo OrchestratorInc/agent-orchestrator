@@ -967,10 +967,17 @@ async function readProviderSwitchState(queryClient: QueryClient, sessionId: stri
 	return { harness: kept.harness, conversationId: kept.conversationId, activeBranchId: kept.activeBranchId, latestSequence: kept.latestSequence };
 }
 
+// Model and agent choices can update the active orchestrator's project defaults.
+function refreshOrchestratorDefaults(queryClient: QueryClient, hostId?: string) {
+	void queryClient.invalidateQueries({ queryKey: hostId ? ["project", hostId] : ["project"] });
+	void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId] : ["project-config"] });
+}
+
 /** Drops what was cached from a session's outgoing agent once it switched. */
 async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string, readLivePage = false) {
 	// Catalogs are keyed by AO session id, so the outgoing agent's go before the new one can show them.
 	clearConversationProviderCatalogs(queryClient, sessionId, hostId);
+	refreshOrchestratorDefaults(queryClient, hostId);
 	const workspace = queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 	try {
 		if (readLivePage) {
@@ -1393,6 +1400,7 @@ export function useConversationCommands(
 		// Confirm from the daemon's response before enabling Remember. A background
 		// snapshot refetch can be slow; it must not expose the previous permission.
 		onSuccess: async (settings, { targetSessionId }, context) => {
+			refreshOrchestratorDefaults(queryClient, hostId);
 			if (context?.write !== settingsWrites.current.latest) return;
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
 			await queryClient.cancelQueries({ queryKey });
@@ -2232,6 +2240,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			return write;
 		},
 		onSuccess: ({ controllerEpoch, options }, _variables, context) => {
+			refreshOrchestratorDefaults(queryClient, hostId);
 			if (context?.write !== writes.current.latest) return;
 			if (controllerEpoch !== conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId))) {
 				return;

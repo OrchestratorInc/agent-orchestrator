@@ -216,6 +216,38 @@ func UnwrapProviderEnv(argv []string) []string {
 	return argv
 }
 
+// WrapCommand runs argv under wrapper, keeping a leading `env NAME=VALUE ...`
+// prefix in front of the wrapper: env WRAPPER... COMMAND... rather than
+// WRAPPER... env COMMAND.... The wrapper inherits the assignments and passes
+// them to the command, so POSIX launches behave the same. Windows has no env
+// binary, and the ConPTY runtime applies the prefix itself only when it leads
+// the argv; behind a wrapper the wrapper would exec `env`, which fails or, with
+// Git's env.exe on PATH, prints the environment instead of starting the agent.
+func WrapCommand(wrapper, argv []string) []string {
+	prefix, command := splitEnvPrefix(argv)
+	wrapped := make([]string, 0, len(prefix)+len(wrapper)+len(command))
+	wrapped = append(wrapped, prefix...)
+	wrapped = append(wrapped, wrapper...)
+	return append(wrapped, command...)
+}
+
+// splitEnvPrefix splits a leading `env NAME=VALUE ...` prefix from the command
+// it runs, by the rule the ConPTY runtime uses to apply it. A prefix with no
+// command after it is not split.
+func splitEnvPrefix(argv []string) (prefix, command []string) {
+	if len(argv) == 0 || filepath.Base(argv[0]) != "env" {
+		return nil, argv
+	}
+	i := 1
+	for i < len(argv) && strings.Contains(argv[i], "=") {
+		i++
+	}
+	if i >= len(argv) {
+		return nil, argv
+	}
+	return argv[:i], argv[i:]
+}
+
 func launchBinary(argv []string) (string, bool) {
 	argv = UnwrapProviderEnv(argv)
 	if len(argv) == 0 {

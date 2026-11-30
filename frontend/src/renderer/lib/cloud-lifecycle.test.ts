@@ -10,6 +10,7 @@ import {
 	requestCloudWorkspaceCheckout,
 	restoreCloudSession,
 	resumeCloudSession,
+	retryCloudSessionStartup,
 	subscribeCloudSessionStartRequests,
 } from "./cloud-lifecycle";
 
@@ -270,6 +271,28 @@ describe("one start request per session", () => {
 		await expect(Promise.all([restoreCloudSession(client, "org", "s"), restoreCloudSession(client, "org", "s")])).rejects.toThrow("refused");
 		await expect(restoreCloudSession(client, "org", "s")).resolves.toEqual({});
 		expect(restoreSession).toHaveBeenCalledTimes(2);
+	});
+
+	it("shares a startup retry in flight between the failure card and the Files panel, and lets a failed one be sent again", async () => {
+		let answer: (value: unknown) => void = () => undefined;
+		const retrySessionStartup = vi.fn()
+			.mockRejectedValueOnce(new Error("refused"))
+			.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+		const resumeSession = vi.fn().mockResolvedValue({});
+		const client = { retrySessionStartup, resumeSession } as unknown as Parameters<typeof retryCloudSessionStartup>[0] & Parameters<typeof resumeCloudSession>[0];
+		// A retry that fails again is not kept in flight: the next Retry sends one.
+		await expect(Promise.all([retryCloudSessionStartup(client, "org", "parked"), retryCloudSessionStartup(client, "org", "parked")])).rejects.toThrow("refused");
+		expect(cloudSessionStartRequestInFlight("org", "parked")).toBe(false);
+		const card = retryCloudSessionStartup(client, "org", "parked");
+		const panel = retryCloudSessionStartup(client, "org", "parked");
+		expect(panel).toBe(card);
+		expect(retrySessionStartup).toHaveBeenCalledTimes(2);
+		// The session counts as starting, so a resume from another view waits.
+		expect(cloudSessionStartRequestInFlight("org", "parked")).toBe(true);
+		answer({});
+		await card;
+		expect(cloudSessionStartRequestInFlight("org", "parked")).toBe(false);
+		expect(resumeSession).not.toHaveBeenCalled();
 	});
 });
 
