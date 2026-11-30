@@ -12,9 +12,9 @@ package registry_test
 //     the adapter documents it as waiting for the user (attentionTurnEnds);
 //   - a tool callback never reads as needing input (8fbec78951: Cline's
 //     PreToolUse pinned sessions to needs_input);
-//   - a callback that reads as needing input has an installed tool or turn-end
-//     callback that clears it (d47999aa05: Cursor stayed Needs input after an
-//     approval; 8055c9ee01).
+//   - a callback that reads as needing input has an installed tool, turn-end
+//     or permission-resolved callback that clears it, not only the next prompt
+//     (d47999aa05: Cursor stayed Needs input after an approval; 8055c9ee01).
 //
 // Each adapter's real installer runs into a scratch workspace, data dir and
 // home, and the callbacks it wrote are read back. A deriver is checked against
@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -109,12 +110,12 @@ var knownViolations = map[string]string{
 }
 
 // attentionTurnEnds are turn-end callbacks an adapter deliberately reads as
-// needing input for some payloads. Keyed "<agent> <event>".
-var attentionTurnEnds = map[string]string{
+// needing input, with the payloads that may. Keyed "<agent> <event>".
+var attentionTurnEnds = map[string][]string{
 	// Auggie stops on an error or at its iteration limit and waits for the user
 	// to continue; #3777 designed that as attention-required (d71acca1e1,
 	// docs/superpowers/plans/2026-08-09-amp-pi-auggie-kanban-status-design.md).
-	"auggie stop": "error and max_iterations stops wait for the user",
+	"auggie stop": {`{"agent_stop_cause":"error"}`, `{"agent_stop_cause":"max_iterations"}`},
 }
 
 // installerExclusions are adapters whose installer needs more than a scratch
@@ -321,15 +322,15 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 	for _, agent := range agents {
 		derive := activitydispatch.Derivers[agent]
 		events := installed[agent]
-		// clears reports whether an installed tool or turn-end callback leaves
-		// the needs-input family for some payload.
+		// clears reports whether an installed tool, turn-end or permission-resolved
+		// callback leaves the needs-input family for some payload.
 		clears := false
 		for event := range events {
 			for _, payload := range hookPayloads {
 				state, ok := derive(event, []byte(payload))
 				class := classOf(agent, event)
 				if ok && !state.NeedsInput() && state != domain.ActivityExited &&
-					(class == hookTurnEnd || class == hookWork || class == hookResolved || class == hookTurnStart) {
+					(class == hookTurnEnd || class == hookWork || class == hookResolved) {
 					clears = true
 				}
 			}
@@ -361,7 +362,7 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 							t.Errorf("payload %s reads %s, want active", payload, state)
 						}
 					case hookTurnEnd:
-						_, attention := attentionTurnEnds[agent+" "+event]
+						attention := slices.Contains(attentionTurnEnds[agent+" "+event], payload)
 						if state != domain.ActivityIdle && (!attention || !state.NeedsInput()) {
 							t.Errorf("payload %s reads %s, want idle: the turn ended", payload, state)
 						}
@@ -379,7 +380,7 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 						}
 					}
 					if state.NeedsInput() && !clears {
-						t.Errorf("payload %s reads %s, but no installed tool or turn-end callback clears it", payload, state)
+						t.Errorf("payload %s reads %s, but no installed tool, turn-end or permission-resolved callback clears it", payload, state)
 					}
 				}
 				if !mapped && class != hookMetadata && class != hookAttention {
