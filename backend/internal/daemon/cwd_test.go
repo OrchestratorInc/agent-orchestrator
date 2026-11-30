@@ -47,9 +47,6 @@ func cleanSymlinkedPath(t *testing.T, p string) string {
 	return resolved
 }
 
-// AO_DATA_DIR=ao-data resolves against the launch directory. After the daemon
-// moves into its data dir, anything that resolves the variable again, in the
-// daemon or in a process it starts, must still name the same directory.
 func TestStabilizeWorkingDirectoryExportsTheResolvedDataDir(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)

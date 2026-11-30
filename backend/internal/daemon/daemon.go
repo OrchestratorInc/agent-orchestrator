@@ -2134,9 +2134,8 @@ func stabilizeWorkingDirectory(dataDir string) error {
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return fmt.Errorf("daemon working directory: create %s: %w", dataDir, err)
 	}
-	// Several components read AO_DATA_DIR themselves, and so do the processes
-	// the daemon starts. A relative override would resolve against the new
-	// working directory and name a nested directory, so export the resolved one.
+	// Components and child processes that read AO_DATA_DIR themselves would
+	// resolve a relative value against the new working directory.
 	if os.Getenv("AO_DATA_DIR") != "" {
 		if err := os.Setenv("AO_DATA_DIR", dataDir); err != nil {
 			return fmt.Errorf("daemon working directory: export AO_DATA_DIR: %w", err)

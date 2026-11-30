@@ -10,8 +10,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
-// GitHub's REST API reports a merged PR as closed. Whichever write path records
-// it first, the row reads back as merged only: never closed, never a draft.
 func TestFirstWriteOfAMergedPRIsNeitherClosedNorDraft(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

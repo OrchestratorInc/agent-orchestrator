@@ -725,9 +725,8 @@ func prState(r domain.PullRequest) domain.PRState {
 }
 
 // genPRParams maps a PR observation to its row. A merged row is neither draft
-// nor closed: GitHub's REST API reports a merged PR as closed, and the upsert's
-// conflict arm clears both flags once a row is merged, so a first insert must
-// agree. genLegacyPRParams does the same.
+// nor closed (GitHub's REST API reports merged PRs as closed), matching the
+// upsert's conflict arm; genLegacyPRParams does the same.
 func genPRParams(r domain.PullRequest) gen.UpsertPRParams {
 	return gen.UpsertPRParams{
 		URL:                      r.URL,
