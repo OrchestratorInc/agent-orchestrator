@@ -6340,5 +6340,18 @@
 	"artifactComments.local.notSent": "Pas encore envoyé",
 	"errorId.label": "ID d'erreur",
 	"errorId.copy": "Copier l'ID d'erreur",
-	"errorId.copied": "ID d'erreur copié"
+	"errorId.copied": "ID d'erreur copié",
+	"automations.whenCalled": "À l'appel",
+	"automations.hook.address": "Adresse",
+	"automations.hook.promptHint": "Mettez {{example}} dans le prompt pour utiliser une valeur de l'appel.",
+	"automations.hook.secret": "Secret",
+	"automations.hook.secretKept": "Secret enregistré conservé",
+	"automations.hook.signatureHeader": "En-tête de signature",
+	"automations.hook.filters": "Filtres",
+	"automations.hook.dedupeKey": "Clé de dédoublonnage",
+	"automations.hook.needsRemote": "Nécessite l'accès à distance pour obtenir une adresse publique.",
+	"automations.hook.turnOnRemote": "Configurer",
+	"automations.hook.addressAfterCreate": "Affichée après la création.",
+	"automations.hook.copyAddress": "Copier l'adresse",
+	"automations.hook.copied": "Copié"
 }

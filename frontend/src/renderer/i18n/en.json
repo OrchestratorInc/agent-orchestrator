@@ -6127,5 +6127,18 @@
 	"artifactComments.local.notSent": "Not sent yet",
 	"errorId.label": "Error ID",
 	"errorId.copy": "Copy error ID",
-	"errorId.copied": "Error ID copied"
+	"errorId.copied": "Error ID copied",
+	"automations.whenCalled": "When called",
+	"automations.hook.address": "Address",
+	"automations.hook.promptHint": "Put {{example}} in the prompt to use a value from the call.",
+	"automations.hook.secret": "Secret",
+	"automations.hook.secretKept": "Saved secret kept",
+	"automations.hook.signatureHeader": "Signature header",
+	"automations.hook.filters": "Filters",
+	"automations.hook.dedupeKey": "Dedupe key",
+	"automations.hook.needsRemote": "Needs Remote access for a public address.",
+	"automations.hook.turnOnRemote": "Set up",
+	"automations.hook.addressAfterCreate": "Shown after you create it.",
+	"automations.hook.copyAddress": "Copy address",
+	"automations.hook.copied": "Copied"
 }

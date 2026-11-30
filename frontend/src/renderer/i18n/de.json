@@ -6147,5 +6147,18 @@
 	"artifactComments.local.notSent": "Noch nicht gesendet",
 	"errorId.label": "Fehler-ID",
 	"errorId.copy": "Fehler-ID kopieren",
-	"errorId.copied": "Fehler-ID kopiert"
+	"errorId.copied": "Fehler-ID kopiert",
+	"automations.whenCalled": "Bei Aufruf",
+	"automations.hook.address": "Adresse",
+	"automations.hook.promptHint": "Mit {{example}} im Prompt nutzt du einen Wert aus dem Aufruf.",
+	"automations.hook.secret": "Secret",
+	"automations.hook.secretKept": "Gespeichertes Secret bleibt",
+	"automations.hook.signatureHeader": "Signatur-Header",
+	"automations.hook.filters": "Filter",
+	"automations.hook.dedupeKey": "Dedupe-Schlüssel",
+	"automations.hook.needsRemote": "Braucht Remote-Zugriff für eine öffentliche Adresse.",
+	"automations.hook.turnOnRemote": "Einrichten",
+	"automations.hook.addressAfterCreate": "Wird nach dem Erstellen angezeigt.",
+	"automations.hook.copyAddress": "Adresse kopieren",
+	"automations.hook.copied": "Kopiert"
 }
