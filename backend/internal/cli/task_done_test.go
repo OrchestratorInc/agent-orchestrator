@@ -1118,3 +1118,31 @@ func TestTaskWaitUntilDoneWaitsOutTheReportDebounce(t *testing.T) {
 		t.Fatalf("returned after %s, want about %s", waited, taskReportSettle)
 	}
 }
+
+// A brief daemon outage during the report debounce does not end the hold
+// early: the report turn that lands after it is still waited for.
+func TestTaskWaitUntilDoneHoldsThroughAFailedRead(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/w0", 200, chatSession("w0", "waiting_input"))
+	d.set("GET /api/v1/sessions/w0/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}]}`)
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator", func() (int, string) {
+		if e := deps.Now().Sub(start); e >= 4*time.Second && e < 8*time.Second {
+			return 503, `{"error":{"code":"UNAVAILABLE","message":"restarting"}}`
+		}
+		return 200, chatSession("repo-orchestrator", "waiting_input")
+	})
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		turns, msgs := `{"id":"t2","state":"completed"}`, `{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w0."}`
+		if deps.Now().Sub(start) >= 10*time.Second {
+			turns += `,{"id":"t3","state":"completed"}`
+			msgs += `,` + reportMsg("m3", "t3", 3, "w0") + `,{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: w0 is done."}`
+		}
+		return 200, `{"turns":[` + turns + `],"messages":[` + msgs + `],"activities":[` + spawnAct("a0", "t2", "w0") + `]}`
+	})
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["reply"] != "FINAL: w0 is done." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}

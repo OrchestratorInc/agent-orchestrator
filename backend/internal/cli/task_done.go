@@ -82,7 +82,12 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 			return obs.result
 		}
 		if heldDone != nil && obs.readFailed {
-			return *heldDone // the confirming read says nothing new
+			// The read says nothing new: keep holding through the window.
+			if c.deps.Now().Sub(heldSince) < taskReportSettle && ctx.Err() == nil {
+				c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
+				continue
+			}
+			return *heldDone
 		}
 		heldDone = nil
 		if err := ctx.Err(); err != nil {
