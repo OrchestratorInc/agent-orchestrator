@@ -750,8 +750,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	// A machine's own live chat reports the shells its agent left running.
 	const backgroundTasksShown = supportsBackgroundTasks(session, false);
-	// Read for the composer's chip and the ⋯ menu's count while this chat is open.
-	useWatchSessionTasks(config, machine, session.id, { enabled: backgroundTasksShown });
+	// Read for the composer's chip and the ⋯ menu's count while this chat is on
+	// screen: a chat left under another one stops reading, and a task page reads its own.
+	useWatchSessionTasks(config, machine, session.id, { enabled: backgroundTasksShown && chatFocused });
 	const menuBackgroundTasks = useSessionTaskCounts(machine, backgroundTasksShown ? session.id : "");
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
 	const previewReady = useSessionPreview(config, session.id);

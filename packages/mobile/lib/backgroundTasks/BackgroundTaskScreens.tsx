@@ -12,7 +12,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { gutter, iconSize, space, touchTarget, type } from "../tokens";
 import { Button, EmptyState, ListSectionHeader } from "../ui";
 import { useNow, useSessionTasks, useTaskOutput } from "./hooks";
-import { backgroundTaskName, elapsed, entryStateLabel, isLive, isRunningEntry, newestTasksFirst, type TaskEntry } from "./model";
+import { backgroundTaskName, backgroundTaskNames, elapsed, entryStateLabel, isLive, isRunningEntry, newestTasksFirst, type TaskEntry, type TaskNameSuffixes } from "./model";
 import { acknowledgeFailedTask, setOpenTask, stopSessionTask, type SessionTasks } from "./store";
 
 type ScreenProps = { config: ServerConfig | null; machine: string; sessionId: string; hostId?: string };
@@ -38,6 +38,10 @@ function TaskListPage({ sessionId, hostId, state }: ScreenProps & { state: Sessi
 	const running = newestFirst.filter(isRunningEntry);
 	const finished = newestFirst.filter((entry) => !isRunningEntry(entry));
 	const now = useNow(running.map((entry) => entry.task));
+	// Named together, so two dev servers read "Dev server · frontend" and "Dev
+	// server · backend"; a row keeps its name while it shows.
+	const suffixes = useRef<TaskNameSuffixes>(new Map());
+	const names = useMemo(() => backgroundTaskNames(newestFirst.map((entry) => entry.task), suffixes.current), [newestFirst]);
 	const open = useCallback((entry: TaskEntry) => {
 		haptics.tap();
 		router.push({ pathname: "/background-tasks/[sessionId]", params: { sessionId, hostId, taskId: entry.task.id } });
@@ -62,19 +66,18 @@ function TaskListPage({ sessionId, hostId, state }: ScreenProps & { state: Sessi
 			keyExtractor={(entry) => entry.task.id}
 			stickySectionHeadersEnabled={false}
 			renderSectionHeader={({ section }) => <ListSectionHeader label={section.label} count={section.data.length} bare />}
-			renderItem={({ item, index }) => <TaskRow entry={item} now={now} first={index === 0} onPress={() => open(item)} />}
+			renderItem={({ item, index }) => <TaskRow entry={item} name={names.get(item.task) ?? backgroundTaskName(item.task)} now={now} first={index === 0} onPress={() => open(item)} />}
 		/>
 	);
 }
 
 /** One task as a line: its mark and name, then how it stands and how long it ran. */
-function TaskRow({ entry, now, first, onPress }: { entry: TaskEntry; now: number; first: boolean; onPress(): void }) {
+function TaskRow({ entry, name, now, first, onPress }: { entry: TaskEntry; name: string; now: number; first: boolean; onPress(): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
 	// A task that ended unreported has no end time to measure to.
 	const time = entry.ended ? null : elapsed(entry.task, now);
-	const name = backgroundTaskName(entry.task);
 	const label = entryStateLabel(entry);
 	// Running and completed need no word: the section, the dot and the time say it.
 	const word = entry.ended || ["failed", "stopped", "paused"].includes(entry.task.state) ? label : null;
@@ -150,7 +153,8 @@ function TaskOutput({ config, sessionKey, sessionId, entry, state, focused }: { 
 	const output = useTaskOutput(config, sessionKey, sessionId, task, { enabled: focused, live: live && !state.stale, over: !live });
 	const shown = output.output?.availability === "ready" ? output.output : undefined;
 	const name = backgroundTaskName(task);
-	const time = elapsed(task, now);
+	// A task that ended unreported has no end time to measure to, as in the list.
+	const time = ended ? null : elapsed(task, now);
 	const command = task.command && task.command !== name ? task.command : null;
 	const stopping = state.stopping.has(task.id);
 
