@@ -31,8 +31,10 @@ export type SpawnDraftOwner = { hostId: string | null; accountId: string | null 
  * A Start's identity, kept with the draft. `model` is the model it sent when
  * that was not the person's pick (the default row's, the catalog's default), so
  * a retry sends the same body even if the catalog's default changed meanwhile.
+ * `effort` is the level it sent, for the same reason: on Cloud an unpicked
+ * level is the catalog's default.
  */
-export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string };
+export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string };
 /**
  * What was picked on the page besides the prompt: the project, an agent, a
  * model, a level, an approval mode, the session mode. Each goes into a Start,
@@ -132,24 +134,31 @@ export function requestMatches(request: SpawnDraftRequest | undefined, payload: 
 }
 
 /**
- * The model a request saved before `model` was kept sent: then a picked model
+ * The model or effort a request saved before that field was kept sent: then it
  * went only in the payload. Its retry matches that payload and reuses the id,
- * so it must send that model again: the daemon fingerprints the body.
+ * so it must send it again: the daemon fingerprints the body.
  */
-function payloadModel(payload: string): string | undefined {
+function payloadField(payload: string, key: "model" | "effort"): string | undefined {
 	try {
-		const parsed = JSON.parse(payload) as { model?: unknown } | null;
-		return parsed && typeof parsed.model === "string" && parsed.model ? parsed.model : undefined;
+		const parsed = JSON.parse(payload) as Record<string, unknown> | null;
+		const value = parsed?.[key];
+		return typeof value === "string" && value ? value : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
+function keptField(request: Partial<SpawnDraftRequest>, key: "model" | "effort"): string | undefined {
+	const value = request[key];
+	return typeof value === "string" && value ? value : value === undefined ? payloadField(request.payload ?? "", key) : undefined;
+}
+
 function readRequest(value: unknown): SpawnDraftRequest | undefined {
 	const request = value as Partial<SpawnDraftRequest> | null | undefined;
 	if (!(request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string")) return undefined;
-	const model = typeof request.model === "string" && request.model ? request.model : request.model === undefined ? payloadModel(request.payload) : undefined;
-	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}) };
+	const model = keptField(request, "model");
+	const effort = keptField(request, "effort");
+	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 function readSelections(value: unknown): SpawnDraftSelections | undefined {
