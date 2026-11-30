@@ -337,6 +337,21 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"async":             {},
 		"model":             {},
 	},
+	// Spawn pre-flight outcomes. Every value is a fixed enum: blockers is a
+	// sorted, comma-joined list of pre-flight blocker codes.
+	"ao.sessions.preflight_checked": {
+		"blocker_count": {},
+		"blockers":      {},
+		"harness":       {},
+		"kind":          {},
+		"result":        {},
+	},
+	"ao.sessions.preflight_resolved": {
+		"blocker": {},
+		"harness": {},
+		"kind":    {},
+		"method":  {},
+	},
 	"ao.session.relaunch_failed": {
 		"cause_type":  {},
 		"component":   {},

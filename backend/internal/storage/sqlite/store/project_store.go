@@ -223,6 +223,22 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 	return updated, err
 }
 
+// SetWorkspaceRepoDefaultBranch sets the base branch for one registered child
+// repo of a workspace project. It reports false when no such child exists.
+func (s *Store) SetWorkspaceRepoDefaultBranch(ctx context.Context, projectID, name, branch string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.SetWorkspaceRepoDefaultBranch(ctx, gen.SetWorkspaceRepoDefaultBranchParams{
+		DefaultBranch: branch,
+		ProjectID:     domain.ProjectID(projectID),
+		Name:          name,
+	})
+	if err != nil {
+		return false, fmt.Errorf("set workspace repo default branch %s/%s: %w", projectID, name, err)
+	}
+	return rows > 0, nil
+}
+
 // FillProjectRoleAgents gives agent to the project's worker and orchestrator
 // roles that name none, in one transaction so a concurrent settings save is
 // never overwritten. Roles that already name an agent are kept. It returns the

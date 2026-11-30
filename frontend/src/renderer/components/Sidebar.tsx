@@ -98,6 +98,7 @@ import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConv
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
+import { isSpawnPreflightCancelled } from "../lib/spawn-preflight";
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useResizable } from "../hooks/useResizable";
@@ -1851,6 +1852,8 @@ const ProjectItem = memo(function ProjectItem({
 			await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 			goOrchestrator(sessionId);
 		} catch (err) {
+			// The pre-flight dialog already explained why it could not start.
+			if (isSpawnPreflightCancelled(err)) return;
 			if (apiErrorCode(err) === "AGENT_REQUIRED") {
 				useUiStore.getState().openProjectSettings(workspace.id, { section: "agents" });
 				return;

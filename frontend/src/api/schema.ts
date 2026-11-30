@@ -2424,6 +2424,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/workspace-repos/{name}/default-branch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the base branch one child repo of a workspace project starts sessions from */
+        put: operations["setWorkspaceRepoDefaultBranch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/cues": {
         parameters: {
             query?: never;
@@ -5388,6 +5405,23 @@ export interface paths {
         get: operations["listSessionMoveTargets"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check a prospective spawn's agent, runtime, and default-branch prerequisites without spawning */
+        post: operations["checkSpawnPreflight"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9061,6 +9095,10 @@ export interface components {
         ProjectResponse: {
             project: components["schemas"]["Project"];
         };
+        ProjectSetWorkspaceRepoDefaultBranchInput: {
+            /** @description Base branch new session worktrees in this child repo start from. Empty infers the repo's Git default. */
+            defaultBranch: string;
+        };
         ProjectSummary: {
             autoSpawnPauses?: components["schemas"]["AutoSpawnPause"][];
             folderMissing: boolean;
@@ -10309,6 +10347,54 @@ export interface components {
         };
         SpawnOrchestratorResponse: {
             orchestrator: components["schemas"]["OrchestratorResponse"];
+        };
+        SpawnPreflightCheck: {
+            blocking: boolean;
+            canInstall?: boolean;
+            canStartLogin?: boolean;
+            /** @enum {string} */
+            code: "agent_not_installed" | "agent_unauthorized" | "runtime_prerequisite_missing" | "default_branch_unresolved" | "agent_required";
+            command?: string;
+            documentationUrl?: string;
+            repository?: string;
+        };
+        SpawnPreflightRequest: {
+            /** @description Harness the spawn will request. Empty resolves the project's role override, as the spawn does. */
+            harness?: string;
+            /**
+             * @description Session kind the caller is about to spawn.
+             * @enum {string}
+             */
+            kind: "orchestrator" | "worker";
+            /**
+             * @description Controller mode the spawn will request. Empty resolves the daemon default, as the spawn does.
+             * @enum {string}
+             */
+            mode?: "chat" | "tui";
+            /** @description Project the spawn targets. */
+            projectId: string;
+            resolution?: components["schemas"]["SpawnPreflightResolution"];
+        };
+        SpawnPreflightResolution: {
+            /** @description Blocker codes the previous check reported. */
+            blockers: string[];
+            /**
+             * @description What the user did before re-checking.
+             * @enum {string}
+             */
+            method: "install" | "login" | "switch_agent" | "set_default_branch" | "recheck";
+        };
+        SpawnPreflightResponse: {
+            canProceed: boolean;
+            checks: components["schemas"]["SpawnPreflightCheck"][];
+            /** @description Harness the spawn would launch. */
+            harness?: string;
+            /** @enum {string} */
+            kind: "orchestrator" | "worker";
+            /** @enum {string} */
+            mode?: "chat" | "tui";
+            /** @description True when no check failed. */
+            ready: boolean;
         };
         SpawnSessionRequest: {
             accountId?: string;
@@ -19264,6 +19350,62 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setWorkspaceRepoDefaultBranch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+                /** @description Child repository name within the workspace. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSetWorkspaceRepoDefaultBranchInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31238,6 +31380,66 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    checkSpawnPreflight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpawnPreflightRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpawnPreflightResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -12,6 +12,7 @@ import {
 	type OrchestratorSpawnSource,
 } from "../lib/spawn-orchestrator";
 import { formatOrchestratorStartupError } from "../lib/orchestrator-startup-error";
+import { isSpawnPreflightCancelled } from "../lib/spawn-preflight";
 import { addRendererExceptionStep, captureRendererException } from "../lib/telemetry";
 import { useUiStore } from "../stores/ui-store";
 import { useCanResumeAgent } from "./useCanResumeAgent";
@@ -108,6 +109,8 @@ export function useProjectOrchestratorAction({
 						? await spawnCloudOrchestrator(queryClient, projectId)
 						: await spawnOrchestrator(projectId, source, false, mode);
 			} catch (cause) {
+				// The pre-flight dialog already explained why it could not start.
+				if (isSpawnPreflightCancelled(cause)) return;
 				if (apiErrorCode(cause) !== "AGENT_REQUIRED" || activeRoute.current !== routeKey) throw cause;
 				useUiStore.getState().openProjectSettings(projectId, { hostId, section: "agents" });
 				return;

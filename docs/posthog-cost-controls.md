@@ -71,6 +71,8 @@ followed by a space:
    installs still contribute to DAU until they update.
 5. Keep low-volume reliability events: `ao.sessions.spawned`,
    `ao.sessions.spawn_failed`, `ao.sessions.spawn_cancelled`,
+   `ao.sessions.preflight_checked`, `ao.sessions.preflight_resolved` (one per
+   user-initiated start or re-check),
    `ao.session.relaunch_failed`,
    `ao.sessions.input_wait_started`, `ao.sessions.input_wait_ended`,
    `ao.http.5xx`, `ao.daemon.panic`, `ao.requests.failed`, `ao.daemon.failed`,

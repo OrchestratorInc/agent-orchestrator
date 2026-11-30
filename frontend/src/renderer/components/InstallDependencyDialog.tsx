@@ -540,7 +540,7 @@ export function InstallAction({
 	);
 }
 
-export function ManualCommand({ command, t }: { command: string; t: TFunction }) {
+export function ManualCommand({ command, t, onCopy }: { command: string; t: TFunction; onCopy?: () => void }) {
 	const [copied, setCopied] = useState(false);
 	const resetTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -549,6 +549,7 @@ export function ManualCommand({ command, t }: { command: string; t: TFunction })
 	const copy = () => {
 		void aoBridge.clipboard.writeText(command).then(
 			() => {
+				onCopy?.();
 				setCopied(true);
 				clearTimeout(resetTimer.current);
 				resetTimer.current = setTimeout(() => setCopied(false), 1_400);

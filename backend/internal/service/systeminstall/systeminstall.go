@@ -640,6 +640,47 @@ func (s *Service) AgentPlans(ctx context.Context) ([]AgentPlan, error) {
 	return out, nil
 }
 
+// AgentInstallHint is what a user needs to install one agent harness here.
+type AgentInstallHint struct {
+	// Command is a line the user can paste into a terminal, or empty when
+	// only downloaded-script installers exist: their display form names the
+	// script rather than a runnable line.
+	Command string
+	// DocsURL is the harness's setup guide.
+	DocsURL string
+	// Automatic is true when AO can run the recommended method itself
+	// through POST /api/v1/agents/{agent}/install.
+	Automatic bool
+}
+
+// AgentInstallCommand resolves an AgentInstallHint for target. The command
+// prefers the recommended method, then any other available one.
+func (s *Service) AgentInstallCommand(ctx context.Context, target Target) (AgentInstallHint, error) {
+	if !IsAgentTarget(target) {
+		return AgentInstallHint{}, fmt.Errorf("unknown agent install target %q", target)
+	}
+	planner, err := s.newRequestPlanner(ctx)
+	if err != nil {
+		return AgentInstallHint{}, err
+	}
+	plans := planner.agentMethodPlans(target, AgentOperationInstall)
+	recommended := plans[recommendedPlanIndex(plans)]
+	hint := AgentInstallHint{DocsURL: recommended.DocsURL, Automatic: !recommended.Unsupported}
+	if hint.DocsURL == "" {
+		hint.DocsURL = agentDocumentationURLs[target]
+	}
+	for _, plan := range append([]Plan{recommended}, plans...) {
+		if plan.Unsupported || plan.Script != nil {
+			continue
+		}
+		if command := copyableCommand(s.goos, plan); command != "" {
+			hint.Command = command
+			break
+		}
+	}
+	return hint, nil
+}
+
 func plansByMethod(plans []Plan) map[string]Plan {
 	out := make(map[string]Plan, len(plans))
 	for _, plan := range plans {
@@ -1785,9 +1826,42 @@ func (s *Service) resolvePlan(target Target) Plan {
 	return s.planFor(target)
 }
 
+// DisplayCommand is the copyable, display-only form of plan's command, the
+// same text the installer catalog shows. Callers never execute it.
+func DisplayCommand(plan Plan) string {
+	return displayCommand(plan)
+}
+
 // displayCommand renders the plan for display. Prepare steps are joined with
 // "; " rather than "&&": a failed step is noted and Command still runs.
 func displayCommand(plan Plan) string {
+	return renderCommand(plan, func(argv []string) string { return strings.Join(argv, " ") })
+}
+
+// copyableCommand renders plan for pasting into goos's shell: each argument
+// is quoted when needed so a path with a space stays one argument.
+func copyableCommand(goos string, plan Plan) string {
+	return renderCommand(plan, func(argv []string) string {
+		quoted := make([]string, len(argv))
+		for i, arg := range argv {
+			quoted[i] = shellArg(goos, arg)
+		}
+		return strings.Join(quoted, " ")
+	})
+}
+
+func shellArg(goos, arg string) string {
+	if arg != "" && strings.Trim(arg, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
+		return arg
+	}
+	if goos == "windows" {
+		// PowerShell and cmd both read a double-quoted word as one argument.
+		return `"` + strings.ReplaceAll(arg, `"`, `\"`) + `"`
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+}
+
+func renderCommand(plan Plan, join func([]string) string) string {
 	if plan.download != nil {
 		return "download " + plan.download.URL
 	}
@@ -1804,11 +1878,11 @@ func displayCommand(plan Plan) string {
 	}
 	steps := make([]string, 0, len(plan.Prepare)+1+len(plan.Cleanup))
 	for _, prepare := range plan.Prepare {
-		steps = append(steps, strings.Join(prepare, " "))
+		steps = append(steps, join(prepare))
 	}
-	steps = append(steps, strings.Join(argv, " "))
+	steps = append(steps, join(argv))
 	for _, cleanup := range plan.Cleanup {
-		steps = append(steps, strings.Join(cleanup, " "))
+		steps = append(steps, join(cleanup))
 	}
 	return strings.Join(steps, "; ")
 }

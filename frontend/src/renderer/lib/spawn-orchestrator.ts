@@ -6,6 +6,7 @@ import { resumeOnce } from "../hooks/useCanResumeAgent";
 import type { OrchestratorSpawnSource } from "./orchestrator-spawn-sources";
 import { captureRendererEvent } from "./telemetry";
 import { clientForSessionHost } from "./host-clients";
+import { ensureSpawnPreflight } from "./spawn-preflight";
 import { sessionUiKey } from "./hosts";
 import type { SessionMode } from "../types/conversation";
 
@@ -38,6 +39,20 @@ export class OrchestratorSpawnError extends Error {
 	}
 }
 
+/** The enum-only properties ao.orchestrators.spawn_failed carries: the
+ *  daemon's stable error code (or REQUEST_FAILED when the request never
+ *  produced one), the HTTP status when there was a response, the harness, and
+ *  the session kind. */
+export function orchestratorSpawnFailureProperties(error: unknown, harness?: string): Record<string, string | number> {
+	const spawnError = error instanceof OrchestratorSpawnError ? error : undefined;
+	return {
+		error_code: spawnError?.code || "REQUEST_FAILED",
+		kind: "orchestrator",
+		...(spawnError?.status ? { http_status: spawnError.status } : {}),
+		...(harness ? { harness } : {}),
+	};
+}
+
 export function isChatPreflightCode(code?: string): boolean {
 	return Boolean(code && CHAT_PREFLIGHT_CODES.has(code));
 }
@@ -68,6 +83,10 @@ export async function spawnOrchestrator(
 	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions",
 	hostId?: string,
 ): Promise<string> {
+	// A blocked pre-flight shows its fix dialog and resolves once cleared, or
+	// rejects with SpawnPreflightCancelledError. No spawn ran, so neither path
+	// reports a spawn failure. Remote hosts spawn unchecked.
+	const preflight = hostId ? {} : await ensureSpawnPreflight({ projectId, kind: "orchestrator", ...(mode ? { mode } : {}) });
 	try {
 		const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/orchestrators", {
 			body: { projectId, clean, ...(mode ? { mode } : {}), ...(approvalMode ? { approvalMode } : {}) },
@@ -90,8 +109,9 @@ export async function spawnOrchestrator(
 		return data.orchestrator.id;
 	} catch (err) {
 		void captureRendererEvent("ao.orchestrators.spawn_failed", {
-			project_id: projectId, source,
-			...(err instanceof OrchestratorSpawnError ? { error_code: err.code, http_status: err.status } : {}),
+			project_id: projectId,
+			source,
+			...orchestratorSpawnFailureProperties(err, preflight.harness),
 		});
 		throw err;
 	}

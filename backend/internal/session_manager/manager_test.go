@@ -1338,6 +1338,7 @@ type fakeWorkspace struct {
 	fetches     []fetchDefaultBranchCall
 	resolves    []resolveDefaultBranchCall
 	resolved    map[string]ports.WorkspaceDefaultBranch
+	resolveErr  map[string]error
 	fetchFunc   func(context.Context, string, ports.WorkspaceDefaultBranch) error
 	// resolveRemoteFunc stands in for a live remote lookup during resolution;
 	// it gets the caller's shared network deadline.
@@ -1396,6 +1397,9 @@ type resolveDefaultBranchCall struct {
 
 func (w *fakeWorkspace) ResolveDefaultBranch(_ context.Context, repoPath, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
 	w.resolves = append(w.resolves, resolveDefaultBranchCall{repoPath: repoPath, configuredBranch: configuredBranch})
+	if err := w.resolveErr[repoPath]; err != nil {
+		return ports.WorkspaceDefaultBranch{}, err
+	}
 	if target, ok := w.resolved[repoPath]; ok {
 		return target, nil
 	}

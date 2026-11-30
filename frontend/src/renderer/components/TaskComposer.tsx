@@ -15,6 +15,7 @@ import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { ensureSpawnPreflight } from "../lib/spawn-preflight";
 import { clientForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -440,6 +441,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
+			// A blocked pre-flight opens its fix dialog; dismissing it rejects
+			// before any task exists, so it is not a task-create failure.
+			const preflight = await ensureSpawnPreflight({
+				projectId: input.projectId,
+				kind: "worker",
+				...(input.agent ? { harness: input.agent } : {}),
+				...(input.mode ? { mode: input.mode } : {}),
+				hostId,
+			});
+			const agent = (preflight.harness ?? input.agent) as CreateTaskInput["agent"];
+			const sameAgent = agent === input.agent;
 			try {
 				// A file too large to inline is streamed from disk to the daemon first.
 				const wireAttachments = input.attachments?.length ? await toWireAttachments(input.attachments, hostId) : undefined;
@@ -450,16 +462,19 @@ export function useTaskLaunch({ projectId, hostId }: {
 						projectId: input.projectId,
 						brief: input.brief,
 						...(input.branch ? { branch: input.branch } : {}),
-						agent: input.agent,
-						...(input.model ? { model: input.model } : {}),
-						...(input.effort !== undefined ? { effort: input.effort } : {}),
+						agent,
+						// A model, effort, account and model toggles belong to the agent
+						// they were picked for; after a pre-flight switch the new agent
+						// uses its own defaults.
+						...(input.model && sameAgent ? { model: input.model } : {}),
+						...(input.effort !== undefined && sameAgent ? { effort: input.effort } : {}),
 						...(input.mode ? { mode: input.mode } : {}),
 						...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
-						...(input.accountId ? { accountId: input.accountId } : {}),
+						...(input.accountId && sameAgent ? { accountId: input.accountId } : {}),
 						...(wireAttachments ? { attachments: wireAttachments } : {}),
 						...(input.taskPreparation ? { taskPreparation: input.taskPreparation } : {}),
-						...(input.fastMode ? { fastMode: true } : {}),
-						...(input.autoCompactWindow ? { autoCompactWindow: input.autoCompactWindow } : {}),
+						...(input.fastMode && sameAgent ? { fastMode: true } : {}),
+						...(input.autoCompactWindow && sameAgent ? { autoCompactWindow: input.autoCompactWindow } : {}),
 					},
 				});
 				if (error) {

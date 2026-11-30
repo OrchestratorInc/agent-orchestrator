@@ -94,6 +94,7 @@ import (
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/spawnpreflight"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
@@ -1097,6 +1098,15 @@ func Run(buildVersion string) (retErr error) {
 	systemChecks.SetGitHubAuthTerminalOpener(shellTermSvc)
 	agentAuthSvc := agentauth.NewWithAgentResolver(hostCommands, agentSvc, shellTermSvc, cfg.DataDir)
 	defer agentAuthSvc.Close()
+	spawnFacts, _ := wiredSessMgr.(spawnpreflight.SpawnFacts)
+	spawnPreflight := spawnpreflight.New(spawnpreflight.Deps{
+		Facts:     spawnFacts,
+		Readiness: agentSvc,
+		Installs:  systemInstall,
+		Auth:      agentAuthSvc,
+		Telemetry: telemetrySink,
+		LookPath:  hostCommands.LookPath,
+	})
 	agentSvc.SetCodexAccountLoginTerminalOpener(shellTermSvc)
 	agentAccountSvc.SetTerminals(shellTermSvc)
 	agentAccountSvc.SetUILogin(accountUILogin{auth: agentAuthSvc})
@@ -1416,6 +1426,7 @@ func Run(buildVersion string) (retErr error) {
 		CodexAccounts:      agentSvc,
 		AgentAccounts:      freshAccountUsage{agentAccountSvc, usagePipeline},
 		SystemChecks:       systemChecks,
+		SpawnPreflight:     spawnPreflight,
 		Installer:          systemInstall,
 		ComputerUse:        computerUse,
 		Sessions:           sessionSvc,
