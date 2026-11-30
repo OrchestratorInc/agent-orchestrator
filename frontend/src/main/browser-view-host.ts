@@ -65,6 +65,7 @@ import type { BrowserDownloadManager } from "./browser-download-manager";
 import type { BrowserDownloadActionInput } from "../shared/browser-downloads";
 import { matchInstruction } from "./browser-act-matcher";
 import { type ActionChange, type TypedValue, describeSnapshotChange } from "./browser-action-change";
+import { PAGE_SETTLE, type PageSettle, type PageWatch, type SettlePage, settlePage, watchPage } from "./browser-page-settle";
 import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport, type RemoteTabReport } from "../shared/remote-tab";
 import type { ActCandidate } from "./browser-act-matcher";
@@ -429,6 +430,8 @@ type BrowserWebContents = Pick<
   closeDevTools?: () => void;
   close?: () => void;
   isFocused?: () => boolean;
+  // A navigation is waiting for its server (read by the page settle wait).
+  isWaitingForResponse?: () => boolean;
   setBackgroundThrottling?: (allowed: boolean) => void;
   isCurrentlyAudible?: () => boolean;
   session?: Pick<
@@ -820,9 +823,11 @@ type BrowserSessionEntry = {
     tabId: string;
     document: number;
     text: string;
-    // Values the agent typed into this document, never echoed in a report.
-    typed: TypedValue[];
   };
+  // Values the agent typed into each live document, by tab and document, so
+  // no change report echoes them whichever read it is measured from. A
+  // document's values are dropped once it ends.
+  typedValues?: Map<string, { tabId: string; document: number; values: TypedValue[] }>;
   nativeOperationQueue: Promise<void>;
   devtoolsPlacement: BrowserDevToolsPlacement;
 	live?: {
@@ -5145,20 +5150,49 @@ export function createBrowserViewHost(
           const document = target.documentGeneration;
           const text = await readPageForChanges();
           if (text === undefined || target.documentGeneration !== document) return undefined;
-          const baseline = { tabId: target.tabId, document, text, typed: [] as TypedValue[] };
+          const baseline = { tabId: target.tabId, document, text };
           session.actionChangeBaseline = baseline;
           return baseline;
         };
-        // What the action changed on the agent's page, read right after it
-        // and again briefly while nothing has changed yet. Never throws for a
-        // dispatched action: a report it cannot make says why instead.
+        // The values typed into a live document. Values of documents that
+        // have ended (their tab closed or navigated) are dropped here.
+        const typedValuesIn = (tabId: string, document: number): TypedValue[] => {
+          const all = session.typedValues;
+          if (!all) return [];
+          for (const [key, typed] of all) {
+            if (session.tabs.get(typed.tabId)?.documentGeneration !== typed.document) all.delete(key);
+          }
+          return all.get(`${tabId}\n${document}`)?.values ?? [];
+        };
+        // Recorded before the action is dispatched, so a report that cannot
+        // be made now never leaves the value unknown to later ones.
+        const rememberTyped = (target: BrowserEntry, value: TypedValue) => {
+          const { tabId, documentGeneration: document } = target;
+          const values = [...typedValuesIn(tabId, document), value];
+          (session.typedValues ??= new Map()).set(`${tabId}\n${document}`, { tabId, document, values });
+        };
+        // The agent's page as the settle wait sees it.
+        const settleTarget = (): SettlePage => {
+          const target = agentEntry(session);
+          return { tabId: target.tabId, document: target.documentGeneration, contents: target.view.webContents };
+        };
+        const settleAgentPage = (options: {
+          after?: { watch: PageWatch; evident: boolean };
+          capMs: number;
+          loadingCapMs: number;
+        }): Promise<PageSettle> =>
+          settlePage(settleTarget, { ...options, pause: (ms) => waitForActionPoll(signal, ms) });
+        // What the action changed on the agent's page. A page watched from
+        // before the action (`watch`) is read once it settles; any other is
+        // read right after the action and again briefly while nothing has
+        // changed yet. Never throws for a dispatched action: a report it
+        // cannot make says why instead.
         const observeActionChange = async (
           before: { tabId: string; document: number; url: string },
-          baseline: { text: string; typed: TypedValue[] } | undefined,
-          justTyped?: TypedValue,
+          baseline: { text: string } | undefined,
+          watched?: { watch: PageWatch; evident: boolean },
         ): Promise<ActionChange> => {
           const started = Date.now();
-          const typed = [...(baseline?.typed ?? []), ...(justTyped ? [justTyped] : [])];
           const navigated = (): ActionChange | undefined => {
             const now = agentEntry(session);
             if (now.tabId === before.tabId && now.documentGeneration === before.document) return undefined;
@@ -5172,6 +5206,13 @@ export function createBrowserViewHost(
             };
           };
           try {
+            const settled = watched
+              ? await settleAgentPage({ after: watched, capMs: PAGE_SETTLE.capMs, loadingCapMs: PAGE_SETTLE.capMs })
+              : undefined;
+            if (settled?.busy === "navigation" && !navigated())
+              return { status: "navigating", waitedMs: Date.now() - started };
+            const busy = settled?.busy ? { stillLoading: true as const } : {};
+            const recheckDelays = settled ? [] : ACTION_CHANGE_RECHECK_DELAYS_MS;
             for (let attempt = 0; ; attempt += 1) {
               const movedBefore = navigated();
               if (movedBefore) return movedBefore;
@@ -5183,22 +5224,23 @@ export function createBrowserViewHost(
               const url = rawURL !== before.url ? { url: sanitizeBrowserURL(rawURL) } : {};
               if (text === undefined)
                 return { status: "unavailable", reason: "Orchestrator could not read the page after the action.", ...url };
-              session.actionChangeBaseline = { tabId: now.tabId, document: now.documentGeneration, text, typed };
+              session.actionChangeBaseline = { tabId: now.tabId, document: now.documentGeneration, text };
               if (!baseline)
                 return {
                   status: "unavailable",
                   reason: "Orchestrator had no earlier read of this page to compare with; later actions on it report their changes.",
                   ...url,
                 };
+              const typed = typedValuesIn(now.tabId, now.documentGeneration);
               const change = describeSnapshotChange(baseline.text, text, undefined, typed);
               const waitedMs = Date.now() - started;
               if (change?.replaced) {
                 const { changed, added, removed } = change;
-                return { status: "replaced", changed, added, removed, ...url, waitedMs };
+                return { status: "replaced", changed, added, removed, ...url, waitedMs, ...busy };
               }
-              if (change) return { status: "changed", ...change, ...url, waitedMs };
-              if (attempt >= ACTION_CHANGE_RECHECK_DELAYS_MS.length) return { status: "unchanged", waitedMs, ...url };
-              await waitForActionPoll(signal, ACTION_CHANGE_RECHECK_DELAYS_MS[attempt]);
+              if (change) return { status: "changed", ...change, ...url, waitedMs, ...busy };
+              if (attempt >= recheckDelays.length) return { status: "unchanged", waitedMs, ...url, ...busy };
+              await waitForActionPoll(signal, recheckDelays[attempt]);
             }
           } catch (error) {
             if (signal?.aborted) throw error;
@@ -5220,8 +5262,11 @@ export function createBrowserViewHost(
             url: target.view.webContents.getURL(),
           };
           const baseline = await changeBaselineFor(target);
+          const watch = await watchPage(settleTarget());
+          if (justTyped) rememberTyped(target, justTyped);
           const result = await dispatch();
-          return { ...result, change: await observeActionChange(before, baseline, justTyped) };
+          const watched = watch ? { watch, evident: SELF_EVIDENT_ACTIONS.has(action) } : undefined;
+          return { ...result, change: await observeActionChange(before, baseline, watched) };
         };
         switch (action) {
           case "open": {
@@ -5249,6 +5294,13 @@ export function createBrowserViewHost(
           }
           case "snapshot": {
             const interactive = Boolean(args.interactive);
+            // The `ao browser` CLI asks every snapshot to wait for the page to
+            // settle first, so agents need no wait of their own before it.
+            const settled =
+              args.settle === true
+                ? await settleAgentPage({ capMs: PAGE_SETTLE.capMs, loadingCapMs: PAGE_SETTLE.loadingCapMs })
+                : undefined;
+            const settleResult = settled ? { settle: settled } : {};
             if (args.delta === true) {
               const tabId = agentTargetId(session);
               const baseline = session.snapshotDeltaBaseline;
@@ -5296,6 +5348,7 @@ export function createBrowserViewHost(
               return {
                 ...response.delta,
                 ...(response.boundary ? { _boundary: response.boundary } : {}),
+                ...settleResult,
                 untrustedExternalContent: true,
               };
             }
@@ -5312,6 +5365,7 @@ export function createBrowserViewHost(
               refs: result.refs,
               ...(result._boundary ? { _boundary: result._boundary } : {}),
               target: result.target,
+              ...settleResult,
               untrustedExternalContent: true,
             };
           }
@@ -5417,6 +5471,8 @@ export function createBrowserViewHost(
                 url: actionEntry.view.webContents.getURL(),
               };
               const changeBaseline = reportChanges ? await changeBaselineFor(actionEntry) : undefined;
+              const changeWatch = reportChanges ? await watchPage(settleTarget()) : undefined;
+              if (reportChanges && value !== undefined) rememberTyped(actionEntry, { ref: candidate.ref, text: value });
               const result = await runNative(
                 verb,
                 nativeArgsForRef(candidate.ref),
@@ -5450,7 +5506,7 @@ export function createBrowserViewHost(
                 ? await observeActionChange(
                     changeBefore,
                     changeBaseline,
-                    value !== undefined ? { ref: candidate.ref, text: value } : undefined,
+                    changeWatch ? { watch: changeWatch, evident: SELF_EVIDENT_ACTIONS.has(verb) } : undefined,
                   )
                 : undefined;
               return {
@@ -6301,9 +6357,13 @@ type ActionNativeRunner = (
 ) => Promise<Record<string, unknown>>;
 
 const ACTION_POSTCONDITION_POLL_INTERVAL_MS = 200;
-// A change report reads the page right after the action, then again after
-// these pauses while nothing has changed yet: about half a second in all.
+// A change report on a page Orchestrator cannot watch reads the page right
+// after the action, then again after these pauses while nothing has changed
+// yet. A watched page is read once, after it settles (browser-page-settle).
 const ACTION_CHANGE_RECHECK_DELAYS_MS = [150, 350];
+// Actions that change a value without changing the DOM: their effect is
+// certain, so the wait after them looks only for the page to go quiet.
+const SELF_EVIDENT_ACTIONS = new Set(["fill", "type", "select", "check", "uncheck"]);
 const ACTION_OBSERVATION_DEADLINE = Symbol("action-observation-deadline");
 
 function actionFacts(entry: BrowserEntry): Record<string, unknown> {

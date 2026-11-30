@@ -15,13 +15,27 @@ export type ActionChange =
       omitted?: number;
       url?: string;
       waitedMs: number;
+      // The page had not settled when the report was read: it was still
+      // loading or still changing at the wait's cap.
+      stillLoading?: true;
     }
   // Most of the page changed without a new document (a single-page app
   // swapping its view): only the counts, since the lines would flood the
   // report.
-  | { status: "replaced"; changed: number; added: number; removed: number; url?: string; waitedMs: number }
-  | { status: "unchanged"; waitedMs: number; url?: string }
+  | {
+      status: "replaced";
+      changed: number;
+      added: number;
+      removed: number;
+      url?: string;
+      waitedMs: number;
+      stillLoading?: true;
+    }
+  | { status: "unchanged"; waitedMs: number; url?: string; stillLoading?: true }
   | { status: "navigated"; url: string; title?: string; waitedMs: number }
+  // A navigation started and was still waiting for its server when the
+  // wait after the action ended.
+  | { status: "navigating"; waitedMs: number }
   | { status: "unavailable"; reason: string; url?: string };
 
 export type SnapshotChange = Pick<

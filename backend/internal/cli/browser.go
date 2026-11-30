@@ -137,7 +137,9 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			args := map[string]any{"interactive": interactiveOnly}
+			// The browser host waits briefly for the page to settle before
+			// reading it, so agents need no wait of their own first.
+			args := map[string]any{"interactive": interactiveOnly, "settle": true}
 			if snapshotDelta {
 				args["delta"] = true
 			}
@@ -901,6 +903,9 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 		return writeBrowserActResult(cmd, result)
 	}
 	if action == "snapshot" {
+		if err := writeBrowserSettleNote(cmd.OutOrStdout(), result); err != nil {
+			return err
+		}
 		if kind, ok := result["kind"].(string); ok {
 			return writeBrowserSnapshotDelta(cmd, kind, result)
 		}
@@ -1007,21 +1012,53 @@ func writeBrowserChange(w io.Writer, change map[string]any) error {
 		fmt.Fprintf(&b, "Most of the page changed (%d changed, %d added, %d removed); run `ao browser snapshot` to read it.\n",
 			numberInt(change["changed"]), numberInt(change["added"]), numberInt(change["removed"]))
 	case "unchanged":
-		fmt.Fprintf(&b, "No page change seen within %.1f s.\n", float64(numberInt(change["waitedMs"]))/1000)
+		fmt.Fprintf(&b, "No page change seen within %.1f s.\n", browserSeconds(change["waitedMs"]))
 	case "navigated":
 		b.WriteString("The page navigated; run `ao browser snapshot` to read it:\n" + browserUntrustedText(currentURL) + "\n")
 		currentURL = ""
+	case "navigating":
+		fmt.Fprintf(&b, "A navigation started and was still waiting for the server after %.1f s; "+
+			"run `ao browser snapshot`, which waits for the new page.\n", browserSeconds(change["waitedMs"]))
 	case "unavailable":
 		reason, _ := change["reason"].(string)
 		b.WriteString("No change report: " + reason + "\n")
 	default:
 		return nil
 	}
+	if stillLoading, _ := change["stillLoading"].(bool); stillLoading {
+		fmt.Fprintf(&b, "The page was still loading or changing after %.1f s; "+
+			"run `ao browser snapshot` to read it once it settles.\n", browserSeconds(change["waitedMs"]))
+	}
 	if currentURL != "" {
 		b.WriteString("The page URL is now:\n" + browserUntrustedText(currentURL) + "\n")
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// writeBrowserSettleNote warns that a snapshot was read before the page
+// settled: the browser host waits for that only so long.
+func writeBrowserSettleNote(w io.Writer, result map[string]any) error {
+	settle, _ := result["settle"].(map[string]any)
+	busy, _ := settle["busy"].(string)
+	seconds := browserSeconds(settle["waitedMs"])
+	var note string
+	switch busy {
+	case "navigation":
+		note = fmt.Sprintf("A navigation was still waiting for the server after %.1f s; this snapshot shows the page before it.", seconds)
+	case "loading":
+		note = fmt.Sprintf("The page was still loading after %.1f s; this snapshot may be incomplete.", seconds)
+	case "changing":
+		note = fmt.Sprintf("The page was still changing after %.1f s; this snapshot may be incomplete.", seconds)
+	default:
+		return nil
+	}
+	_, err := fmt.Fprintln(w, note)
+	return err
+}
+
+func browserSeconds(milliseconds any) float64 {
+	return float64(numberInt(milliseconds)) / 1000
 }
 
 func browserUntrustedText(value string) string {

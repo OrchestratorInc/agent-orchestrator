@@ -16,6 +16,7 @@ import {
 	sessionBrowserPartition,
 	shouldHandleAppShortcutInBrowserContext,
 } from "./browser-view-host";
+import { PAGE_SETTLE } from "./browser-page-settle";
 import { browserProfilePartition, type BrowserProfile } from "../shared/browser-profiles";
 import type { BrowserProfileStore } from "./browser-profile-store";
 import type { BrowserHistoryStore } from "./browser-history-store";
@@ -8082,7 +8083,20 @@ describe("browser action change reports", () => {
 		let last: string | Error = reads[0] ?? "";
 		let page: ReturnType<typeof setupHost>;
 		const runtime = {
-			runAction: vi.fn(async (_sessionId: string, action: string, args: Record<string, unknown>) => {
+			runAction: vi.fn(async (
+				_sessionId: string,
+				action: string,
+				args: Record<string, unknown>,
+				provider: { createTarget: (url: string) => Promise<unknown>; activateTarget: (id: string) => Promise<unknown> },
+			) => {
+				if (action === "tab-new") {
+					await provider.createTarget("about:blank");
+					return {};
+				}
+				if (action === "tab-select") {
+					await provider.activateTarget(String(args.tabId));
+					return {};
+				}
 				if (action === "snapshot" && args.interactive) {
 					return {
 						snapshot: '- button "Select seat 1" [ref=e3]',
@@ -8202,6 +8216,41 @@ describe("browser action change reports", () => {
 		]);
 	});
 
+	it("keeps a typed value masked when the read after the fill failed", async () => {
+		const field = compact('- textbox "Password" [ref=e6]', '- button "Show" [ref=e7]');
+		const filled = compact('- textbox "Password" [ref=e6]: s3cret-pw', '- button "Show" [ref=e7]');
+		const { host } = setupChangeHost([field, new Error("document changed while capturing"), filled]);
+
+		const fill = await host.execute("sess-1", "fill", { ref: "e6", text: "s3cret-pw", reportChanges: true });
+		// Measured from the read before the fill, so the filled field shows up here.
+		const show = await host.execute("sess-1", "click", { ref: "e7", reportChanges: true });
+
+		expect(fill).toMatchObject({ change: { status: "unavailable" } });
+		expect(JSON.stringify(show)).not.toContain("s3cret-pw");
+		expect((show as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6]: <typed value 1> (was: textbox "Password")',
+		]);
+	});
+
+	it("keeps a typed value masked after the agent works in another tab and comes back", async () => {
+		const field = compact('- textbox "Password" [ref=e6]', '- button "Clear" [ref=e7]');
+		const filled = compact('- textbox "Password" [ref=e6]: s3cret-pw', '- button "Clear" [ref=e7]');
+		const other = compact('- button "Next" [ref=e2]');
+		const { host } = setupChangeHost([field, filled, other, `${other}\n- heading "Done" [ref=e3]`, filled, field]);
+		const firstTab = ((await host.execute("sess-1", "tabs")) as BrowserTabsState).tabs[0]!.id;
+
+		await host.execute("sess-1", "fill", { ref: "e6", text: "s3cret-pw", reportChanges: true });
+		await host.execute("sess-1", "tab-new", {});
+		await host.execute("sess-1", "click", { ref: "e2", reportChanges: true });
+		await host.execute("sess-1", "tab-select", { tabId: firstTab });
+		const clear = await host.execute("sess-1", "click", { ref: "e7", reportChanges: true });
+
+		expect(JSON.stringify(clear)).not.toContain("s3cret-pw");
+		expect((clear as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6] (was: textbox "Password": <typed value 1>)',
+		]);
+	});
+
 	it("still returns the action's result when the page cannot be read afterwards", async () => {
 		const { host } = setupChangeHost([before, new Error("document changed while capturing")]);
 
@@ -8225,6 +8274,136 @@ describe("browser action change reports", () => {
 			outcome: "matched",
 			resolvedRef: "e3",
 			change: { status: "changed", changed: 1, added: 1 },
+		});
+	});
+
+	describe("on a page Orchestrator can watch", () => {
+		// The page watcher's answers: DOM changes so far, when the last one
+		// happened, and whether a navigation is waiting for its server.
+		function watchable(host: { webContents: object }) {
+			const page = { changes: 0, last: Date.now() - 10_000, waiting: false, churning: false };
+			const probe = vi.fn(async () => {
+				if (page.churning) {
+					page.changes += 1;
+					page.last = Date.now();
+				}
+				return { changes: page.changes, quietMs: Date.now() - page.last, loading: false };
+			});
+			Object.assign(host.webContents, {
+				executeJavaScriptInIsolatedWorld: probe,
+				isWaitingForResponse: () => page.waiting,
+			});
+			const mutate = () => {
+				page.changes += 1;
+				page.last = Date.now();
+			};
+			return { page, probe, mutate };
+		}
+		const reads = (calls: () => unknown[][]) => calls().filter(([action]) => action === "snapshot").length;
+
+		it("waits for the click's effect to settle, then reads the page once", async () => {
+			let watched: ReturnType<typeof watchable> | undefined;
+			const changeHost = setupChangeHost([before, selected], (action) => {
+				if (action === "click") watched?.mutate();
+			});
+			watched = watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as {
+				change: { status: string; waitedMs: number; stillLoading?: true };
+			};
+
+			expect(result.change).toMatchObject({ status: "changed", changed: 1, added: 1 });
+			expect(result.change.stillLoading).toBeUndefined();
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.quietMs);
+			expect(changeHost.calls()).toEqual([
+				["snapshot", { interactive: false }],
+				["click", { ref: "e3" }],
+				["snapshot", { interactive: false }],
+			]);
+		});
+
+		it("reports no change after the effect window, with a single read", async () => {
+			const changeHost = setupChangeHost([before]);
+			watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "click", { ref: "e5", reportChanges: true })) as {
+				change: { status: string; waitedMs: number };
+			};
+
+			expect(result.change.status).toBe("unchanged");
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.effectMs);
+			expect(reads(changeHost.calls)).toBe(2);
+		});
+
+		it("does not wait for an effect after a fill: its value is the effect", async () => {
+			const field = compact('- textbox "Search" [ref=e6]');
+			const changeHost = setupChangeHost([field, compact('- textbox "Search" [ref=e6]: Ramayana')]);
+			watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "fill", {
+				ref: "e6",
+				text: "Ramayana",
+				reportChanges: true,
+			})) as { change: { status: string; waitedMs: number } };
+
+			expect(result.change.status).toBe("changed");
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.quietMs);
+			expect(result.change.waitedMs).toBeLessThan(PAGE_SETTLE.effectMs);
+		});
+
+		it("says when the page was still changing at the cap", async () => {
+			let watched: ReturnType<typeof watchable> | undefined;
+			const changeHost = setupChangeHost([before, selected], (action) => {
+				if (action === "click" && watched) watched.page.churning = true;
+			});
+			watched = watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as {
+				change: { status: string; waitedMs: number; stillLoading?: true };
+			};
+
+			expect(result.change).toMatchObject({ status: "changed", stillLoading: true });
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.capMs);
+		});
+
+		it("reports a navigation still waiting for its server without reading the old page", async () => {
+			let watched: ReturnType<typeof watchable> | undefined;
+			const changeHost = setupChangeHost([before, selected], (action) => {
+				if (action === "click" && watched) watched.page.waiting = true;
+			});
+			watched = watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as {
+				change: { status: string; waitedMs: number };
+			};
+
+			expect(result.change.status).toBe("navigating");
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.capMs);
+			expect(reads(changeHost.calls)).toBe(1);
+		});
+
+		it("waits for a loading page before a snapshot when asked, and only then", async () => {
+			const changeHost = setupChangeHost([before]);
+			const { page, probe } = watchable(changeHost);
+
+			const plain = (await changeHost.host.execute("sess-1", "snapshot", {})) as Record<string, unknown>;
+			expect(probe).not.toHaveBeenCalled();
+			expect(plain.settle).toBeUndefined();
+
+			page.waiting = true;
+			setTimeout(() => {
+				page.waiting = false;
+				page.changes += 1;
+				page.last = Date.now();
+			}, 300);
+			const settled = (await changeHost.host.execute("sess-1", "snapshot", { settle: true })) as {
+				text: string;
+				settle: { waitedMs: number; busy?: string };
+			};
+
+			expect(settled.text).toBe(before);
+			expect(settled.settle.busy).toBeUndefined();
+			expect(settled.settle.waitedMs).toBeGreaterThanOrEqual(300 + PAGE_SETTLE.quietMs);
 		});
 	});
 });

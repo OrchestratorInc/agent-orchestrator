@@ -155,15 +155,24 @@ Page changes (1 changed, 1 added):
 ```
 
 `~` is an element that changed and kept its ref, `+` appeared, and `-`
-disappeared. The lines are page content inside the untrusted-content markers,
-and their refs are current: act on them directly. Orchestrator reads the page
-right after the action and again for about half a second while nothing has
-changed, so `No page change seen within 0.5 s` means the page had not reacted
-yet, not that it never will. `The page navigated` means a new document, and
-`Most of the page changed` means the page swapped its view in place: snapshot
-it before acting on it. Values you fill or type never appear: each shows as a
-placeholder such as `<typed value 1>`, so filling a different value still shows
-as a change.
+disappeared. The lines are page content inside the untrusted-content markers.
+Refs on `~` and `+` lines are current: act on them directly. A ref on a `-`
+line belonged to the element that is gone; never act on it. `The page navigated` means a
+new document, and `Most of the page changed` means the page swapped its view in
+place: snapshot it before acting on it. Values you fill or type never appear:
+each shows as a placeholder such as `<typed value 1>`, so filling a different
+value still shows as a change.
+
+Actions wait for the page themselves, so do not add `wait --ms` or
+`wait --dom-stable` after them. Each one returns once its effect has shown and
+the page has been quiet briefly, or after about a second. `No page change seen
+within 0.5 s` means the page had not reacted in that time, not that it never
+will: if you expect a slower result, wait for it with `wait --text` or
+`wait --url`. `The page was still loading or changing` means it had not settled
+within that second, and `A navigation started and was still waiting for the
+server` means a new page is on its way. In both cases run `snapshot` next:
+snapshots also wait for the page to settle, up to 5 s while a page is loading,
+so never wait before one.
 
 Element references such as `e1` are short-lived. After navigation or a substantial DOM replacement, take another snapshot. A stale reference fails explicitly and never falls through to another session or page.
 
@@ -327,10 +336,12 @@ debugging surface, not a second browser; never copy its private CDP endpoint
 into agent output. Agent commands should open or close it only when the user
 explicitly asks; use the structured console, errors, and network commands for
 agent-side diagnosis without stealing window focus.
-Use `wait --load` after navigation, `--text-gone` or `--selector-gone` for
-transient UI, and `--dom-stable <ms>` after HMR or a dynamic render. Conditional
-waits retry through brief execution-context replacement during navigation and
-fail with `WAIT_TIMEOUT` when `--timeout` expires.
+Actions and snapshots already wait briefly for the page to settle. Use `wait`
+only for a specific condition: `--text` or `--url` for a result that takes
+longer, `--text-gone` or `--selector-gone` for transient UI such as a loading
+message, `--load` when every resource must have loaded, and `--dom-stable <ms>`
+after HMR. Conditional waits retry through brief execution-context replacement
+during navigation and fail with `WAIT_TIMEOUT` when `--timeout` expires.
 
 Some sites refuse this browser: bot protection that keeps challenging it, or
 Google refusing to sign in from an embedded browser. `errors` then reports a

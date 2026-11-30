@@ -54,6 +54,22 @@ func TestBrowserActionPrintsChangeReport(t *testing.T) {
 			change: map[string]any{"status": "unavailable", "reason": "Orchestrator could not read the page after the action."},
 			want:   "Browser click completed.\nNo change report: Orchestrator could not read the page after the action.\n",
 		},
+		{
+			name:   "navigating",
+			change: map[string]any{"status": "navigating", "waitedMs": float64(1040)},
+			want: "Browser click completed.\nA navigation started and was still waiting for the server after 1.0 s; " +
+				"run `ao browser snapshot`, which waits for the new page.\n",
+		},
+		{
+			name: "changed while the page was still loading",
+			change: map[string]any{
+				"status": "changed", "added": float64(1), "stillLoading": true, "waitedMs": float64(1020),
+				"lines": []any{`+ StaticText "Please wait, while we load the seats"`},
+			},
+			want: "Browser click completed.\nPage changes (1 added):\n" +
+				block(`+ StaticText "Please wait, while we load the seats"`) +
+				"The page was still loading or changing after 1.0 s; run `ao browser snapshot` to read it once it settles.\n",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -91,6 +107,67 @@ func TestBrowserActPrintsChangeInsteadOfMatchingCaveat(t *testing.T) {
 	}
 	if strings.Contains(text, "element matching is not proof") {
 		t.Fatalf("the change report already shows the effect:\n%s", text)
+	}
+}
+
+func TestBrowserSnapshotSaysWhenThePageHadNotSettled(t *testing.T) {
+	tests := []struct {
+		name   string
+		result map[string]any
+		want   string
+	}{
+		{
+			name:   "settled",
+			result: map[string]any{"text": `- heading "Seats"`, "settle": map[string]any{"waitedMs": float64(160)}},
+			want:   browserUntrustedBegin + "\n- heading \"Seats\"\n" + browserUntrustedEnd + "\n",
+		},
+		{
+			name:   "still loading",
+			result: map[string]any{"text": `- heading "Seats"`, "settle": map[string]any{"waitedMs": float64(5010), "busy": "loading"}},
+			want: "The page was still loading after 5.0 s; this snapshot may be incomplete.\n" +
+				browserUntrustedBegin + "\n- heading \"Seats\"\n" + browserUntrustedEnd + "\n",
+		},
+		{
+			name: "navigation pending, delta",
+			result: map[string]any{
+				"kind": "unchanged", "revision": float64(3), "baseRevision": float64(3),
+				"settle": map[string]any{"waitedMs": float64(5000), "busy": "navigation"},
+			},
+			want: "A navigation was still waiting for the server after 5.0 s; this snapshot shows the page before it.\n" +
+				"Snapshot unchanged since revision 3 (now revision 3).\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&output)
+			if err := writeBrowserResult(cmd, "snapshot", test.result); err != nil {
+				t.Fatal(err)
+			}
+			if output.String() != test.want {
+				t.Fatalf("output =\n%s\nwant\n%s", output.String(), test.want)
+			}
+		})
+	}
+}
+
+func TestBrowserSnapshotsAskThePageToSettle(t *testing.T) {
+	server := &batchBrowserServer{}
+	deps := startBatchBrowserServer(t, server)
+	for _, args := range [][]string{
+		{"browser", "snapshot"},
+		{"browser", "snapshot", "--interactive", "--delta"},
+		{"browser", "click", "e2"},
+	} {
+		if _, _, err := executeCLI(t, deps, args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	for _, request := range server.requests {
+		if got, want := request.Args["settle"] == true, request.Action == "snapshot"; got != want {
+			t.Errorf("%s asked to settle = %v, want %v (args %#v)", request.Action, got, want, request.Args)
+		}
 	}
 }
 
