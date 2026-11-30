@@ -1238,9 +1238,9 @@ describe("Sidebar", () => {
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
 		// The archive button doesn't toggle the section; its wrapper's padding does.
-		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "true");
 		fireEvent.click(archiveAction as HTMLElement);
-		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
