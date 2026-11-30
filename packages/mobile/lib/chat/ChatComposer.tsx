@@ -58,8 +58,8 @@ import { afterDraftWrites } from "./pendingSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
-import { ComposerBackgroundTasks } from "../backgroundTasks/ComposerBackgroundTasks";
-import type { BackgroundTask } from "../backgroundTasks/api";
+import { useComposerTaskChip } from "../backgroundTasks/hooks";
+import { failedCount, runningCount, taskChipLabel } from "../backgroundTasks/model";
 
 const MAX_EMBEDDED_FILE_BYTES = 500_000;
 
@@ -194,11 +194,12 @@ function Composer({
 	/** The store's `machine`: keys the draft and attachments, which must survive the connection dropping. */
 	machine: string;
 	/**
-	 * Show the shells the agent left running above the composer (a machine's own
-	 * chat; Cloud has none). A row opens its output with `onOpenBackgroundTask`.
+	 * Show a chip for the shells the agent left running (a machine's own chat;
+	 * Cloud has none). It opens the one task, or the list when there are several.
+	 * The screen keeps the tasks read (useWatchSessionTasks); the chip only reads.
 	 */
 	backgroundTasks?: boolean;
-	onOpenBackgroundTask?(task: BackgroundTask): void;
+	onOpenBackgroundTask?(taskId?: string): void;
 	/** What this session changed, from git. Present only when it changed something. */
 	changes?: { files: number; additions: number; deletions: number; onOpen(): void };
 	/** The simulator or emulator this session holds, when it holds one; opens its screen. */
@@ -893,16 +894,23 @@ function Composer({
 			transform: [{ translateY: interpolate(open, [0, 1], [space.sm, 0], "clamp") }],
 		};
 	});
+	// What the agent left running: counts only, so the composer stays still while tasks run.
+	const taskChip = useComposerTaskChip(machine, sessionId, Boolean(backgroundTasks && onOpenBackgroundTask));
 	// The session's state as chips over the composer, open or not: the account's
-	// quota once that matters, its PR, what it changed, the device it holds, and
-	// how full the context is once that matters.
-	const chips = prChip || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
+	// quota once that matters, the background tasks, its PR, what it changed, the
+	// device it holds, and how full the context is once that matters.
+	const chips = prChip || changes || device || contextMeter || quotaChip || taskChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
 		<ScrollView key={fieldSize.fontScale} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
 			{/* First: the row scrolls with no indicator, and this is the only quota
 			    warning, so it must not start off screen behind the PR and changes chips. */}
 			{quotaChip ? <ComposerChip accessibilityLabel={quotaChip.accessibilityLabel} accessibilityHint="Opens context and usage" onPress={onOpenUsage}>
 				<AppSymbol name="warning" size={iconSize.xs} color={quotaChip.severity === "critical" ? t.red : t.amber} />
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.contextText, styles.tabular, { color: quotaChip.severity === "critical" ? t.red : t.amber }]}>{quotaChip.label}</Text>
+			</ComposerChip> : null}
+			{taskChip ? <ComposerChip accessibilityLabel={`Background tasks, ${taskChipLabel(taskChip)}`} accessibilityHint={taskChip.only ? "Opens its output" : "Opens the background tasks"} onPress={() => onOpenBackgroundTask?.(taskChip.only)}>
+				<AppSymbol name="terminal" size={iconSize.xs} color={taskChip.failed ? t.red : t.textSecondary} />
+				{taskChip.running ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.chipText, styles.tabular]}>{runningCount(taskChip.running)}</Text> : null}
+				{taskChip.failed ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.chipText, styles.tabular, { color: t.red }]}>{failedCount(taskChip.failed)}</Text> : null}
 			</ComposerChip> : null}
 			{prChip ? <ComposerChip accessibilityLabel={prChipAccessibilityLabel(prChip.lead, prChip.leadSummary, prChip.badge, prChip.leadMerging)} accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}>
 				<PRChipContent pr={prChip.lead} summary={prChip.leadSummary} merging={prChip.leadMerging} more={prChip.badge.more > 0 ? { count: prChip.badge.more, tone: prChip.badge.moreTone } : undefined} />
@@ -938,7 +946,6 @@ function Composer({
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
 			{localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
-			{backgroundTasks && onOpenBackgroundTask ? <ComposerBackgroundTasks config={config} machine={machine} sessionId={sessionId} onOpenTask={onOpenBackgroundTask} /> : null}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
 					const promoting = promotingQueuedTurnId === entry.turnId;

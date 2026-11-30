@@ -92,8 +92,7 @@ import { useChangeSummary } from "../files/useChangeSummary";
 import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
-import type { BackgroundTask } from "../backgroundTasks/api";
-import { useSessionTaskCounts } from "../backgroundTasks/hooks";
+import { useSessionTaskCounts, useWatchSessionTasks } from "../backgroundTasks/hooks";
 import { supportsBackgroundTasks } from "../backgroundTasks/model";
 
 type MobileChatSession = DashboardSession | OrchestratorLink;
@@ -751,6 +750,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const menuArtifactCount = "projectName" in session ? undefined : deliverableArtifacts(session.artifacts ?? []).length;
 	// A machine's own live chat reports the shells its agent left running.
 	const backgroundTasksShown = supportsBackgroundTasks(session, false);
+	// Read for the composer's chip and the ⋯ menu's count while this chat is open.
+	useWatchSessionTasks(config, machine, session.id, { enabled: backgroundTasksShown });
 	const menuBackgroundTasks = useSessionTaskCounts(machine, backgroundTasksShown ? session.id : "");
 	const menuHasPullRequest = !("projectName" in session) && Boolean(session.prs?.length || session.pr);
 	const previewReady = useSessionPreview(config, session.id);
@@ -907,10 +908,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The device the session holds opens from its chip over the composer and from
 	// the actions sheet, like the PR and the changed files.
 	const openDevice = useCallback(() => router.push({ pathname: "/device/[id]", params: { id: session.id, hostId: currentHostId } }), [currentHostId, router, session.id]);
-	// A row of the composer's strip opens that task's output.
-	const openBackgroundTask = useCallback((task: BackgroundTask) => router.push({
+	// The composer's chip opens its one task's output, or the list when there are several.
+	const openBackgroundTask = useCallback((taskId?: string) => router.push({
 		pathname: "/background-tasks/[sessionId]",
-		params: { sessionId: session.id, hostId: currentHostId, taskId: task.id },
+		params: { sessionId: session.id, hostId: currentHostId, ...(taskId ? { taskId } : {}) },
 	}), [currentHostId, router, session.id]);
 	const headerItems = useMemo(() => menuReady && !PILL_HEADER ? (
 		<Stack.Toolbar placement="right">

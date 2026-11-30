@@ -57,7 +57,7 @@ describe("watchSessionTasks", () => {
 		expect(api.getBackgroundTasks).toHaveBeenCalledTimes(2);
 	});
 
-	it("shares one poll between the strip and the task screen, fast while the screen watches", async () => {
+	it("shares one poll between the chip and the task screen, fast while the screen watches", async () => {
 		const strip = watchSessionTasks(key, config, "s1", false);
 		await settle();
 		const screen = watchSessionTasks(key, config, "s1", true);
@@ -67,7 +67,7 @@ describe("watchSessionTasks", () => {
 		expect(api.getBackgroundTasks).toHaveBeenCalledTimes(afterJoin + 1);
 		screen();
 		await vi.advanceTimersByTimeAsync(FAST_POLL_MS);
-		// Back to the strip's pace.
+		// Back to the chip's pace.
 		expect(api.getBackgroundTasks).toHaveBeenCalledTimes(afterJoin + 1);
 		await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
 		expect(api.getBackgroundTasks).toHaveBeenCalledTimes(afterJoin + 2);

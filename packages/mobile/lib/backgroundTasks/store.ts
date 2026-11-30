@@ -4,7 +4,7 @@ import { failedTaskKey, isLive, mergeOutput, syncTaskEntries, type ShownOutput, 
 
 /**
  * One session's background tasks on the phone, shared by every surface that
- * shows them (the composer strip and the task screens), so they never disagree
+ * shows them (the composer chip and the task screens), so they never disagree
  * and never poll twice. Keyed by machine and session: a session ID is only
  * unique on its own machine. In memory only, as on the desktop.
  */
@@ -15,7 +15,7 @@ export type SessionTasks = {
 	stale: boolean;
 	/** Every task the session ran, in the order first seen (see syncTaskEntries). */
 	entries: readonly TaskEntry[];
-	/** Failed runs already shown on their screen (failedTaskKey): the strip leaves them out. */
+	/** Failed runs already shown on their screen (failedTaskKey): the chip leaves them out. */
 	seenFailures: readonly string[];
 	/** Tasks with a stop in flight. */
 	stopping: ReadonlySet<string>;
@@ -25,7 +25,7 @@ export type SessionTasks = {
 
 const EMPTY: SessionTasks = { stale: false, entries: [], seenFailures: [], stopping: new Set() };
 
-/** How often a session is read: every 5 s for the strip, every 2 s while its task screen is open. */
+/** How often a session is read: every 5 s for the chip, every 2 s while its task screen is open. */
 export const SLOW_POLL_MS = 5_000;
 export const FAST_POLL_MS = 2_000;
 /** A stop whose task never leaves the live set gets its button back after this. */
@@ -173,7 +173,7 @@ function refreshNow(key: string) {
 	void tick(key, loop);
 }
 
-/** Stops one task. One stop at a time per task, shared by the strip and its screen. */
+/** Stops one task. One stop at a time per task, shared by every screen that shows it. */
 export function stopSessionTask(key: string, taskId: string): void {
 	const loop = loops.get(key);
 	const state = readSessionTasks(key);
@@ -202,7 +202,7 @@ export function stopSessionTask(key: string, taskId: string): void {
 	});
 }
 
-/** A failed run has been shown on its screen: the strip stops raising it. */
+/** A failed run has been shown on its screen: the chip stops counting it. */
 export function acknowledgeFailedTask(key: string, task: BackgroundTask): void {
 	const failure = failedTaskKey(task);
 	update(key, (state) => (state.seenFailures.includes(failure) ? state : { ...state, seenFailures: [...state.seenFailures, failure] }));
