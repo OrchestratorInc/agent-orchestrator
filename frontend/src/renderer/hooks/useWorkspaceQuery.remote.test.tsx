@@ -191,28 +191,6 @@ it("maps every artifact of every remote session in one call, in list order", asy
 	expect(remotePreviewUrls).toHaveBeenCalledTimes(1);
 });
 
-// A host's list is polled every 15 s and is mostly unchanged; the host then
-// answers 304 and the list read before is used again.
-it("reuses a remote host's last session list when the host answers 304", async () => {
-	await prepareTwoHosts();
-	const sessionRequests: Request[] = [];
-	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-		const request = input instanceof Request ? input : new Request(String(input));
-		if (request.url.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
-		sessionRequests.push(request);
-		if (request.headers.get("If-None-Match") === `"list-1"`) return new Response(null, { status: 304, headers: { ETag: `"list-1"` } });
-		return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", prs: [] }] }, { headers: { ETag: `"list-1"` } });
-	}));
-	const { result } = renderHook(() => useRemoteWorkspaces(), { wrapper });
-	await waitFor(() => expect(result.current.data[0]?.sessions[0]?.id).toBe("session-1"));
-	const before = sessionRequests.length;
-	await act(async () => { await result.current.refetch(); });
-	expect(sessionRequests.length).toBeGreaterThan(before);
-	expect(sessionRequests.at(-1)!.headers.get("If-None-Match")).toBe(`"list-1"`);
-	expect(result.current.data[0]?.sessions[0]?.id).toBe("session-1");
-	expect(result.current.failedHostIds).toEqual([]);
-});
-
 it("never keeps a remote daemon's inline artifact origin, which here would name this computer", async () => {
 	await prepareTwoHosts();
 	remotePreviewUrls.mockResolvedValue(["http://ao-preview-token.localhost:4000/q3/report.html?raw=true"]);

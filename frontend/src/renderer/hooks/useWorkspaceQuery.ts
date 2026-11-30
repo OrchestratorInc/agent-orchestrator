@@ -300,8 +300,6 @@ function toLocalWorkspaceSession(
 // and always hits the real daemon.
 type FakeAgentSeam = { snapshot: () => WorkspaceSummary[] };
 
-const LOCAL_SESSION_LIST = "local";
-
 class DaemonNotReadyError extends Error {
 	get code(): string {
 		return "DAEMON_NOT_READY_ERROR";
@@ -310,31 +308,6 @@ class DaemonNotReadyError extends Error {
 		super("Orchestrator daemon API is not ready");
 		markApiError(this);
 	}
-}
-
-type SessionList = components["schemas"]["ListSessionsResponse"];
-
-// The last session list each daemon sent, with its ETag. Every client polls the
-// list every 15 s and most polls find it unchanged: the daemon then answers 304
-// with no body and the list kept here is used again, instead of ~130 KB.
-const sessionLists = new Map<string, { etag: string; data: SessionList }>();
-
-async function getSessionList(
-	client: Pick<typeof apiClient, "GET">,
-	daemon: string,
-): Promise<{ data?: SessionList; error?: unknown; response: Response }> {
-	const kept = sessionLists.get(daemon);
-	const { data, error, response } = await (kept
-		? client.GET("/api/v1/sessions", { headers: { "If-None-Match": kept.etag } })
-		: client.GET("/api/v1/sessions"));
-	if (response?.status === 304) {
-		if (kept) return { data: kept.data, response };
-		return { error: new Error("The session list was not modified, but no earlier list is kept"), response };
-	}
-	const etag = response?.headers?.get("ETag");
-	if (data && etag) sessionLists.set(daemon, { etag, data });
-	else sessionLists.delete(daemon);
-	return { data, error, response };
 }
 
 async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
@@ -353,7 +326,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	}
 
 	const [{ data: projectsData, error: projectsError }, { data: sessionsData, error: sessionsError }] =
-		await Promise.all([apiClient.GET("/api/v1/projects"), getSessionList(apiClient, LOCAL_SESSION_LIST)]);
+		await Promise.all([apiClient.GET("/api/v1/projects"), apiClient.GET("/api/v1/sessions")]);
 
 	if (projectsError || sessionsError) {
 		throw projectsError ?? sessionsError;
@@ -407,7 +380,7 @@ async function fetchRemoteProjects(hostId: string) {
 
 async function fetchRemoteSessions(hostId: string) {
 	const readStartedAt = renameReadStarted();
-	const { data, error, response } = await getSessionList(clientForHost(hostId), hostId).catch((cause: unknown) => {
+	const { data, error, response } = await clientForHost(hostId).GET("/api/v1/sessions").catch((cause: unknown) => {
 		recheckRemoteHost(hostId);
 		throw cause;
 	});
