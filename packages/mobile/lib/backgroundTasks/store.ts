@@ -220,6 +220,9 @@ export type OutputState = { output?: ShownOutput; error: boolean };
 const NO_OUTPUT: OutputState = { error: false };
 const outputs = new Map<string, OutputState>();
 const outputListeners = new Map<string, Set<() => void>>();
+/** The newest read of each output: an older one that settles later writes nothing. */
+const outputReads = new Map<string, number>();
+let lastOutputRead = 0;
 
 /** One run's output: a rerun under the same task ID never shows the previous run's. */
 export const outputKey = (key: string, taskId: string, runId?: string) => `${key}\n${taskId}\n${runId ?? ""}`;
@@ -251,19 +254,25 @@ function releaseOutputs(sessionKey: string, kept: ReadonlySet<string>) {
 	for (const key of [...outputs.keys()]) {
 		if (!key.startsWith(prefix)) continue;
 		const taskId = key.slice(prefix.length, key.lastIndexOf("\n"));
-		if (!kept.has(taskId)) outputs.delete(key);
+		if (kept.has(taskId)) continue;
+		outputs.delete(key);
+		outputReads.delete(key);
 	}
 }
 
 /** Reads one task's output once and keeps it (see mergeOutput). */
 export async function readTaskOutput(config: ServerConfig, sessionKey: string, sessionId: string, task: BackgroundTask, over: boolean): Promise<void> {
 	const key = outputKey(sessionKey, task.id, task.runId);
+	const read = ++lastOutputRead;
+	outputReads.set(key, read);
 	const previous = readOutput(key).output;
 	try {
 		const data = await getBackgroundTaskOutput(config, sessionId, task.id);
+		if (outputReads.get(key) !== read) return;
 		setOutput(key, { output: mergeOutput(readOutput(key).output ?? previous, data, { runId: task.runId, over }), error: false });
 	} catch {
 		// A failed read keeps what was read so far, with the error.
+		if (outputReads.get(key) !== read) return;
 		setOutput(key, { output: readOutput(key).output, error: true });
 	}
 }
@@ -281,4 +290,5 @@ export function resetBackgroundTasks(): void {
 	stopTimers.clear();
 	errorTimers.clear();
 	outputs.clear();
+	outputReads.clear();
 }

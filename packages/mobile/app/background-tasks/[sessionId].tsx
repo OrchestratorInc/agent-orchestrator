@@ -27,10 +27,12 @@ function BackgroundTasksContent() {
 	if (!hostRouteMatches(routeHostId, app.currentHostId)) {
 		return <View style={styles.center}><EmptyState icon="terminal" title="These tasks belong to another machine" message="Open them from that machine's session." action={<Button title="Open board" icon={{ ios: "square.grid.2x2", android: "dashboard" }} onPress={() => router.navigate("/")} />} /></View>;
 	}
-	// A machine that refused this phone says so rather than spinning (see machineState).
-	const machine = app.config ? "ok" : machineState(app);
+	// A machine that refused this phone says so rather than spinning, even while
+	// its config is still held (see machineState). A held config only keeps
+	// "offline" away while the app reconnects.
+	const machine = machineState(app);
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
-	if (machine === "offline") return <View style={styles.center}><EmptyState icon="offline" title="Machine offline" message="Background tasks load once the app reconnects." /></View>;
+	if (machine === "offline" && !app.config) return <View style={styles.center}><EmptyState icon="offline" title="Machine offline" message="Background tasks load once the app reconnects." /></View>;
 	return <BackgroundTasksScreen config={app.config} machine={app.machine} sessionId={sessionId} hostId={routeHostId} taskId={taskId || undefined} />;
 }
 

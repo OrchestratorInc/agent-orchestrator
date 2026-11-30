@@ -1,3 +1,4 @@
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { ApiError, apiRequest } from "../api";
 import type { ServerConfig } from "../config";
 
@@ -60,7 +61,7 @@ const taskPath = (sessionId: string, taskId: string) =>
 export async function getBackgroundTasks(cfg: ServerConfig, sessionId: string, init?: Pick<RequestInit, "signal">): Promise<BackgroundTaskReading> {
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/background-tasks`, init);
 	const data: unknown = await res.json();
-	if (!isReading(data)) throw new Error("Invalid background task response");
+	if (!isReading(data)) throw new AoError("BACKGROUND_TASKS_INVALID", "Invalid background task response");
 	return reading(data);
 }
 
@@ -69,7 +70,7 @@ export async function listBackgroundTasks(cfg: ServerConfig, init?: Pick<Request
 	const res = await apiRequest(cfg, `${API}/sessions/background-tasks`, init);
 	const data = (await res.json()) as { sessions?: unknown } | null;
 	const sessions = data?.sessions;
-	if (!Array.isArray(sessions) || !sessions.every(isReading)) throw new Error("Invalid background task inventory response");
+	if (!Array.isArray(sessions) || !sessions.every(isReading)) throw new AoError("BACKGROUND_TASK_INVENTORY_INVALID", "Invalid background task inventory response");
 	return sessions.map(reading);
 }
 
@@ -91,7 +92,7 @@ export async function getBackgroundTaskOutput(cfg: ServerConfig, sessionId: stri
 	const res = await apiRequest(cfg, `${taskPath(sessionId, taskId)}/output`, init);
 	const data = (await res.json()) as Partial<BackgroundTaskOutput> | null;
 	if (!data || typeof data.output !== "string" || (data.availability !== "ready" && data.availability !== "unavailable")) {
-		throw new Error("Invalid background task output response");
+		throw new AoError("BACKGROUND_TASK_OUTPUT_INVALID", "Invalid background task output response");
 	}
 	return {
 		sessionId: String(data.sessionId ?? sessionId),

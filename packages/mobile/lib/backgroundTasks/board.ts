@@ -75,17 +75,23 @@ export function useBoardBackgroundTasks(hostIds: readonly string[], configForHos
 	const key = hostIds.filter((hostId) => !isCloudHost(hostId)).join("\n");
 	useEffect(() => {
 		if (!focused || !foreground || !key) return;
+		// A read still in flight when its poll stops must not write over a newer poll or a forgotten machine.
+		let active = true;
 		const stops = key.split("\n").map((hostId) => startSerialPoll(async () => {
 			const config = configFor.current(hostId);
 			if (!config) return;
 			try {
-				setHostReadings(hostId, await listBackgroundTasks(config));
+				const readings = await listBackgroundTasks(config);
+				if (active) setHostReadings(hostId, readings);
 			} catch (error) {
-				markHostStale(hostId);
+				if (active) markHostStale(hostId);
 				throw error;
 			}
 		}, SLOW_POLL_MS));
-		return () => stops.forEach((stop) => stop());
+		return () => {
+			active = false;
+			stops.forEach((stop) => stop());
+		};
 	}, [focused, foreground, key]);
 	// A machine the board no longer reaches drops its lines.
 	const shown = useRef<readonly string[]>([]);

@@ -149,7 +149,9 @@ const INTERPRETER_OF: Record<string, Interpreter> = {
  * Only the interpreter's own options count: in `bash ./watch.sh -c config.yml` the "-c" belongs to the script.
  */
 function unwrapInterpreter(words: Word[]): string | null {
-	const interpreter = INTERPRETER_OF[programName(words[0]?.text ?? "")];
+	// Own entries only: "constructor --help" must not find Object's constructor.
+	const name = programName(words[0]?.text ?? "");
+	const interpreter = Object.prototype.hasOwnProperty.call(INTERPRETER_OF, name) ? INTERPRETER_OF[name] : undefined;
 	if (!interpreter) return null;
 	const rest = words.slice(1);
 	for (let i = 0; i < rest.length; i++) {
