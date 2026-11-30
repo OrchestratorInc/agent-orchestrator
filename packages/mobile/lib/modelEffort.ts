@@ -31,12 +31,16 @@ export function spawnEffortChoices(model: { efforts?: readonly string[]; default
  * nothing is picked and the catalog names no default: no model is sent then,
  * and an effort with no model has nothing to resolve against (#7979). Picking
  * a level pins the stand-in, so a pick is still sent.
+ *
+ * On Cloud the level shown is always sent, as the desktop's New task does:
+ * Cloud's catalog names as a model's default the level the worker that
+ * reported it last ran at, not the level a new worker starts at.
  */
-export function spawnEffortToSend(choices: readonly EffortChoice[], picked: string | undefined, model: { efforts?: readonly string[]; defaultEffort?: string } | undefined, standIn: boolean): string | undefined {
+export function spawnEffortToSend(choices: readonly EffortChoice[], picked: string | undefined, model: { efforts?: readonly string[]; defaultEffort?: string } | undefined, standIn: boolean, cloud = false): string | undefined {
 	const shown = choices.find((choice) => choice.selected)?.value;
 	if (!shown) return undefined;
 	if (shown === picked) return shown;
-	return !standIn && shown !== model?.defaultEffort ? shown : undefined;
+	return !standIn && (cloud || shown !== model?.defaultEffort) ? shown : undefined;
 }
 
 /**

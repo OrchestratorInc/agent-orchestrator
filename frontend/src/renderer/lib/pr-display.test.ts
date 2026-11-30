@@ -11,6 +11,7 @@ import {
 	prCheckedOut,
 	prDiffSummary,
 	prHasNoChecks,
+	prMergeRoute,
 	prMergeQueueDetail,
 	prMergeQueueEntry,
 	noChecksSettlesAt,
@@ -1291,6 +1292,53 @@ describe("a PR nothing checks", () => {
 		expect(view.readinessRows?.map((row) => row.label)).toContain("No checks reported");
 		expect(view.statusRows?.map((row) => row.label)).toEqual(["Review status"]);
 		expect(prCardPresentation(unchecked()).readiness?.label).toBe("Checking merge readiness");
+	});
+});
+
+describe("prMergeRoute", () => {
+	it.each([
+		[undefined, "ao"],
+		[{ permission: "write", via: "ao" }, "ao"],
+		[{ permission: "write", via: "github" }, "github"],
+		[{ permission: "read", via: "none" }, "maintainer"],
+		// An unknown permission follows where AO says a merge can happen: AO
+		// can't merge as the person on a repository it can't write to (no App,
+		// no token of theirs), so that one merges on GitHub.
+		[{ permission: "unknown", via: "github" }, "github"],
+		[{ permission: "unknown", via: "ao" }, "ao"],
+		[{ permission: "unknown", via: "none" }, "maintainer"],
+	] as const)("maps %j to %s", (mergeAccess, route) => {
+		expect(prMergeRoute({ mergeAccess })).toBe(route);
+	});
+
+	// A newer control plane may name a permission or route this app does not
+	// know: it keeps Merge, as for an older control plane that says nothing,
+	// and the control plane still refuses a merge GitHub would refuse.
+	it.each([
+		{ permission: "admin", via: "ao" },
+		{ permission: "write", via: "queue" },
+		{ permission: "maintain", via: "elsewhere" },
+	])("keeps Merge for an unknown mergeAccess %j", (mergeAccess) => {
+		expect(prMergeRoute({ mergeAccess } as unknown as Parameters<typeof prMergeRoute>[0])).toBe("ao");
+	});
+});
+
+describe("a ready PR only a maintainer can merge", () => {
+	it("is ready for a maintainer, not ready to merge, on the card", () => {
+		const presentation = prCardPresentation(summary({ mergeAccess: { permission: "read", via: "none" } }));
+		expect(presentation.primary.label).toBe("Ready for a maintainer");
+		expect(presentation.primary.tone).toBe("neutral");
+	});
+
+	it("stays ready to merge for anyone who can merge it, here or on GitHub", () => {
+		expect(prCardPresentation(summary({ mergeAccess: { permission: "write", via: "ao" } })).primary.label).toBe("Ready to merge");
+		expect(prCardPresentation(summary({ mergeAccess: { permission: "write", via: "github" } })).primary.label).toBe("Ready to merge");
+		expect(prCardPresentation(summary()).primary.label).toBe("Ready to merge");
+	});
+
+	it("still names what blocks it first", () => {
+		const presentation = prCardPresentation(summary({ mergeAccess: { permission: "read", via: "none" }, ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [] } }));
+		expect(presentation.primary.label).toBe("Checks failing");
 	});
 });
 
