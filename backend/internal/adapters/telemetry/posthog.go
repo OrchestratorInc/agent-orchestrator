@@ -107,6 +107,9 @@ var remoteCommandTokens = map[string]struct{}{
 var remotePayloadAllowlist = map[string]map[string]struct{}{
 	"ao.automation.created":     {"use_case": {}, "template_id": {}},
 	"ao.daemon.write_lock_held": {"caller": {}, "duration_ms": {}},
+	// Rows a migration left pointing at a missing parent: schema table names
+	// and a row count, never row contents.
+	"ao.daemon.foreign_key_violations": {"rows": {}, "tables": {}},
 
 	// Artifact registrations: where they came from, their content category and
 	// size band and how many, or why the daemon refused one. Never a name,

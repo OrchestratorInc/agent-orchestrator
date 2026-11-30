@@ -25,6 +25,7 @@ import (
 // never writes change_log, it only reads it for the CDC poller.
 type Store struct {
 	stopTimestampRepair   func()
+	foreignKeys           *foreignKeyCheck
 	writeDB               *sql.DB
 	readDB                *sql.DB
 	qw                    *gen.Queries // bound to the single writer connection
@@ -221,6 +222,8 @@ func NewStore(writeDB, readDB *sql.DB) *Store {
 		qw:      gen.New(utcTimes{writeDB}),
 		qr:      gen.New(utcTimes{readDB}),
 		writeMu: newContextMutex(),
+		// A pointer, because a Store is copied into read views.
+		foreignKeys: &foreignKeyCheck{},
 	}
 }
 
@@ -248,6 +251,7 @@ func (s *Store) Close() error {
 	if s.stopTimestampRepair != nil {
 		s.stopTimestampRepair()
 	}
+	s.stopForeignKeyCheck()
 	err := s.writeDB.Close()
 	if e := s.readDB.Close(); e != nil && err == nil {
 		err = e

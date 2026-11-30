@@ -31,6 +31,10 @@ import (
 // Store is the SQLite-backed persistence layer.
 type Store = sqlitestore.Store
 
+// ForeignKeyViolation counts rows of one table whose foreign key names a
+// missing parent row.
+type ForeignKeyViolation = sqlitestore.ForeignKeyViolation
+
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
@@ -159,9 +163,19 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite writer: %w", err)
 	}
+	appliedBefore, err := appliedMigrationCount(writeDB)
+	if err != nil {
+		_ = writeDB.Close()
+		return nil, err
+	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
 	if err := migrate(writeDB); err != nil {
+		_ = writeDB.Close()
+		return nil, err
+	}
+	appliedAfter, err := appliedMigrationCount(writeDB)
+	if err != nil {
 		_ = writeDB.Close()
 		return nil, err
 	}
@@ -200,6 +214,11 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		_, err := runTimestampRepairState(ctx, writeDB, readDB, false, state)
 		return err
 	})
+	// A table rebuild can orphan rows without failing: the migrations'
+	// PRAGMA foreign_key_check only returns rows. Check once the schema changed.
+	if appliedAfter != appliedBefore {
+		store.StartForeignKeyCheck()
+	}
 
 	return store, nil
 }
@@ -380,6 +399,24 @@ func OpenPreMigrated(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	return store, nil
+}
+
+// appliedMigrationCount counts the migrations goose records as applied. Open
+// compares it before and after migrate: a change means the schema may have been
+// rebuilt.
+func appliedMigrationCount(db *sql.DB) (int64, error) {
+	var tables int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`).Scan(&tables); err != nil {
+		return 0, fmt.Errorf("find migration history: %w", err)
+	}
+	if tables == 0 {
+		return 0, nil
+	}
+	var applied int64
+	if err := db.QueryRow(`SELECT COUNT(*) FROM goose_db_version WHERE is_applied`).Scan(&applied); err != nil {
+		return 0, fmt.Errorf("count applied migrations: %w", err)
+	}
+	return applied, nil
 }
 
 func migrate(db *sql.DB) (err error) {

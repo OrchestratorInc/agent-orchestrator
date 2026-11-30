@@ -337,6 +337,7 @@ func Run(buildVersion string) (retErr error) {
 	telemetrySink, telemetryIdentity, remoteTelemetryActive := newTelemetrySink(cfg, store, log)
 	configureUsageRecording(cfg, store, telemetryIdentity)
 	recordSlowWriteLocks(store, telemetrySink)
+	recordForeignKeyViolations(store, telemetrySink)
 	defer func() { _ = telemetrySink.Close(context.Background()) }()
 	installID := ""
 	if telemetryIdentity != nil {

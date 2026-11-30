@@ -217,6 +217,11 @@ Orchestrator.inc sends structured events in a few broad categories:
   (`duration_ms`) and the names and line numbers of the four innermost code
   functions that held it (`caller`). It never includes file paths, database
   contents, or message text
+- Orphaned database rows: when the daemon applies a database upgrade and
+  then finds rows whose parent row is missing, `ao.daemon.foreign_key_violations`
+  sends how many such rows there are (`rows`) and which tables they are in and
+  point to (`tables`, as `table>parent` names from AO's own schema). It never
+  includes row contents
 - Daemon exits: when the desktop app's daemon stops on its own,
   `ao.daemon.failed` sends the failure `code`, the numeric `exit_code` or
   `signal`, and `exit_reason`, one of `already_running`, `data_dir_locked`,

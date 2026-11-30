@@ -85,6 +85,10 @@ func buildTemplateDatabase() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("migrate template: %w", err)
 	}
+	if err := checkTemplateForeignKeys(store); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
 	if err := store.Close(); err != nil {
 		return nil, fmt.Errorf("close template: %w", err)
 	}
