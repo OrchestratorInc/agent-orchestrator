@@ -1749,17 +1749,20 @@ export function useConversationCommands(
 				stopRequestedRef.current = key;
 				setStopRequestedKey(key);
 			}
-			interrupt.mutate({ targetSessionId: sessionId, turnId: activeTurnId }, {
+			// Use mutateAsync instead of per-call mutate callbacks: while a chat is
+			// kept alive in a hidden <Activity>, MutationObserver unsubscribes and
+			// drops per-call callbacks, whereas the execution promise still settles.
+			void interrupt.mutateAsync({ targetSessionId: sessionId, turnId: activeTurnId }).then(
 				// Nothing was stopping: the turn had not started, or it already ended.
 				// The refetch shows which, and Stop stays usable if it is still there.
-				onSuccess: (stopped) => {
+				(stopped) => {
 					if (key && !stopped) releaseStop(key);
 				},
 				// The Stop did not land, so the turn is still the user's to stop.
-				onError: () => {
+				() => {
 					if (key) releaseStop(key);
 				},
-			});
+			);
 		},
 		/** Stop landed for the running turn, which the agent is still winding down. */
 		stoppingTurn,
