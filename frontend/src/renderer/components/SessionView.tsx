@@ -595,8 +595,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Reading a cloud session while using it (input in this view within the
 	// idle threshold) counts as using it, so it is not idle-paused under someone
 	// who is watching the agent work; a view left open with nobody at it is not.
-	const sessionViewRef = useRef<HTMLDivElement>(null);
-	useCloudSessionPresence(session?.cloud?.orgId, session?.cloud ? session.id : undefined, Boolean(session?.cloud), sessionViewRef);
+	const presenceInput = useCloudSessionPresence(session?.cloud?.orgId, session?.cloud ? session.id : undefined, Boolean(session?.cloud));
 	const { draftBoundaries: chatDraftBoundaries, confirmUnsafeDraftLeave } = interfaceUi;
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const setRemoteHosts = useUiStore((state) => state.setRemoteHosts);
@@ -2967,7 +2966,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}
 
 	const view = (
-		<div ref={sessionViewRef} className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="session-detail">
+		<div {...presenceInput} className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="session-detail">
 			{/* Opening a cloud session reads the mentions it raised for this person, while its conversation is in front (no file or other tab over it). */}
 			{session?.cloud && !hostId ? (
 				<CloudSessionNotificationReader

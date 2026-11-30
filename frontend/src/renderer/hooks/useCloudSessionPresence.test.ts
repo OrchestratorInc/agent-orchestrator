@@ -1,4 +1,6 @@
-import { renderHook } from "@testing-library/react";
+import { fireEvent, render, renderHook } from "@testing-library/react";
+import { createElement } from "react";
+import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PRESENCE_ACTIVE_WINDOW_MS, PRESENCE_INTERVAL_MS, PRESENCE_PROMPT_MS, useCloudSessionPresence } from "./useCloudSessionPresence";
 
@@ -11,33 +13,40 @@ function lastInputIdle(): number | undefined {
 	return (touch.mock.lastCall?.[2] as { inputIdleMs?: number } | undefined)?.inputIdleMs;
 }
 
+/** A session view: the hook's handlers on its root, a composer in it, and a part it portals to <body> (the maximized Files view). */
+function SessionViewProbe({ enabled = true }: { enabled?: boolean }) {
+	const input = useCloudSessionPresence(enabled ? "org-1" : undefined, enabled ? "session-1" : undefined, enabled);
+	return createElement(
+		"div",
+		{ ...input, "data-testid": "view" },
+		createElement("textarea", { "data-testid": "composer" }),
+		createPortal(createElement("button", { "data-testid": "popout" }), document.body),
+	);
+}
+
 describe("useCloudSessionPresence", () => {
-	let view: HTMLDivElement;
 	let outside: HTMLButtonElement;
 	beforeEach(() => {
 		vi.useFakeTimers();
 		touch.mockReset().mockResolvedValue(undefined);
 		vi.spyOn(document, "hasFocus").mockReturnValue(true);
-		view = document.createElement("div");
-		view.appendChild(document.createElement("textarea"));
 		outside = document.createElement("button");
-		document.body.append(view, outside);
+		document.body.append(outside);
 	});
 	afterEach(() => {
-		view.remove();
 		outside.remove();
 		vi.useRealTimers();
 		vi.restoreAllMocks();
 	});
 
 	it("beats on mount and every interval while the person is using the session", () => {
-		const { unmount } = renderHook(() => useCloudSessionPresence("org-1", "session-1", true, { current: view }));
+		const { getByTestId, unmount } = render(createElement(SessionViewProbe));
 		expect(touch).toHaveBeenCalledTimes(1);
 		expect(touch).toHaveBeenLastCalledWith("org-1", "session-1", expect.objectContaining({ inputIdleMs: 0 }));
 		// Typing in the terminal or composer inside the view, soon after the last
 		// beat: reported at the next one, with its age.
 		vi.advanceTimersByTime(20_000);
-		view.firstChild?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }));
+		fireEvent.keyDown(getByTestId("composer"), { key: "a" });
 		vi.advanceTimersByTime(PRESENCE_INTERVAL_MS - 20_000);
 		expect(touch).toHaveBeenCalledTimes(2);
 		expect(lastInputIdle()).toBe(PRESENCE_INTERVAL_MS - 20_000);
@@ -47,7 +56,7 @@ describe("useCloudSessionPresence", () => {
 	});
 
 	it("stops once nobody has used the view for the active window, and reports the next input at once", () => {
-		renderHook(() => useCloudSessionPresence("org-1", "session-1", true, { current: view }));
+		const { getByTestId } = render(createElement(SessionViewProbe));
 		vi.advanceTimersByTime(PRESENCE_ACTIVE_WINDOW_MS);
 		const beats = touch.mock.calls.length;
 		expect(lastInputIdle()).toBeLessThanOrEqual(PRESENCE_ACTIVE_WINDOW_MS);
@@ -55,29 +64,46 @@ describe("useCloudSessionPresence", () => {
 		expect(touch).toHaveBeenCalledTimes(beats);
 
 		// Input outside the session's view is not use of the session.
-		outside.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+		fireEvent.pointerDown(outside);
 		vi.advanceTimersByTime(PRESENCE_INTERVAL_MS);
 		expect(touch).toHaveBeenCalledTimes(beats);
 
 		// Scrolling the conversation is, and is reported without waiting for the next beat.
-		view.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		fireEvent.wheel(getByTestId("view"));
 		expect(touch).toHaveBeenCalledTimes(beats + 1);
 		expect(lastInputIdle()).toBe(0);
 		// More input soon after waits for the beat.
 		vi.advanceTimersByTime(PRESENCE_PROMPT_MS / 2);
-		view.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+		fireEvent.pointerDown(getByTestId("composer"));
 		expect(touch).toHaveBeenCalledTimes(beats + 1);
+	});
+
+	it("counts input in a part of the view portaled out of it, such as the maximized Files view", () => {
+		const { getByTestId } = render(createElement(SessionViewProbe));
+		vi.advanceTimersByTime(PRESENCE_ACTIVE_WINDOW_MS + PRESENCE_INTERVAL_MS * 2);
+		const beats = touch.mock.calls.length;
+		const popout = getByTestId("popout");
+		expect(getByTestId("view").contains(popout)).toBe(false);
+		fireEvent.pointerDown(popout);
+		expect(touch).toHaveBeenCalledTimes(beats + 1);
+		expect(lastInputIdle()).toBe(0);
 	});
 
 	it("stays quiet when the window is not focused or the session is not cloud", () => {
 		vi.mocked(document.hasFocus).mockReturnValue(false);
-		const unfocused = renderHook(() => useCloudSessionPresence("org-1", "session-1", true, { current: view }));
-		view.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }));
+		const unfocused = render(createElement(SessionViewProbe));
+		fireEvent.keyDown(unfocused.getByTestId("composer"), { key: "a" });
 		vi.advanceTimersByTime(PRESENCE_INTERVAL_MS * 2);
 		expect(touch).not.toHaveBeenCalled();
 		unfocused.unmount();
 
 		vi.mocked(document.hasFocus).mockReturnValue(true);
+		const notCloud = render(createElement(SessionViewProbe, { enabled: false }));
+		fireEvent.keyDown(notCloud.getByTestId("composer"), { key: "a" });
+		vi.advanceTimersByTime(PRESENCE_INTERVAL_MS);
+		expect(touch).not.toHaveBeenCalled();
+		notCloud.unmount();
+
 		renderHook(() => useCloudSessionPresence(undefined, undefined, false));
 		vi.advanceTimersByTime(PRESENCE_INTERVAL_MS);
 		expect(touch).not.toHaveBeenCalled();

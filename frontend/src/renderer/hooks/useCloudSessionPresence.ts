@@ -1,4 +1,4 @@
-import { type RefObject, useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useCloudCp } from "./useCloudCp";
 
 /** How often a visible session in use reports that someone is using it. */
@@ -18,7 +18,12 @@ export const PRESENCE_ACTIVE_WINDOW_MS = 15 * 60_000;
  */
 export const PRESENCE_PROMPT_MS = 30_000;
 
-const INPUT_EVENTS = ["keydown", "pointerdown", "wheel"] as const;
+/** Capture handlers for the session view's root that report the person's input in it. */
+export interface CloudSessionPresenceInput {
+	onKeyDownCapture: () => void;
+	onPointerDownCapture: () => void;
+	onWheelCapture: () => void;
+}
 
 /**
  * While a cloud session is on screen, the window is focused, and the person
@@ -29,17 +34,19 @@ const INPUT_EVENTS = ["keydown", "pointerdown", "wheel"] as const;
  * it stops reporting, and the session pauses as any quiet one does. Opening
  * the session counts as input. It never wakes a paused session.
  *
- * `viewRef` is the session view's root: input outside it (another panel or
- * dialog) is not input in the session. Without it, any input in the window
- * counts.
+ * Spread the returned handlers on the session view's root. They are React
+ * events, which reach it from everything the view renders, portaled content
+ * included (the maximized Files view, its dialogs), as React propagates
+ * events through portals; input elsewhere in the window (another panel) is
+ * not input in the session.
  */
 export function useCloudSessionPresence(
 	orgId: string | undefined,
 	sessionId: string | undefined,
 	enabled: boolean,
-	viewRef?: RefObject<HTMLElement | null>,
-): void {
+): CloudSessionPresenceInput {
 	const { client, ready } = useCloudCp();
+	const noteInputRef = useRef<() => void>(() => {});
 	useEffect(() => {
 		if (!enabled || !ready || !orgId || !sessionId) return;
 		let controller: AbortController | null = null;
@@ -58,24 +65,26 @@ export function useCloudSessionPresence(
 				// Best effort: a missed beat only shortens the idle grace.
 			});
 		};
-		const onInput = (event: Event) => {
-			const view = viewRef?.current;
-			if (view && !(event.target instanceof Node && view.contains(event.target))) return;
+		const onInput = () => {
 			lastInputAt = Date.now();
 			if (Date.now() - lastBeatAt >= PRESENCE_PROMPT_MS) beat();
 		};
+		noteInputRef.current = onInput;
 		beat();
 		const timer = window.setInterval(beat, PRESENCE_INTERVAL_MS);
 		const onFocus = () => beat();
 		window.addEventListener("focus", onFocus);
 		document.addEventListener("visibilitychange", onFocus);
-		for (const type of INPUT_EVENTS) document.addEventListener(type, onInput, { capture: true, passive: true });
 		return () => {
 			window.clearInterval(timer);
 			window.removeEventListener("focus", onFocus);
 			document.removeEventListener("visibilitychange", onFocus);
-			for (const type of INPUT_EVENTS) document.removeEventListener(type, onInput, { capture: true });
+			if (noteInputRef.current === onInput) noteInputRef.current = () => {};
 			controller?.abort();
 		};
-	}, [client, enabled, orgId, ready, sessionId, viewRef]);
+	}, [client, enabled, orgId, ready, sessionId]);
+	return useMemo(() => {
+		const note = () => noteInputRef.current();
+		return { onKeyDownCapture: note, onPointerDownCapture: note, onWheelCapture: note };
+	}, []);
 }
