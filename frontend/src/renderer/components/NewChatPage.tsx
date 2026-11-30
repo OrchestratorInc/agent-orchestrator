@@ -18,7 +18,7 @@ import { labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
-import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -820,15 +820,9 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	);
 }
 
-/** When the project was last active: its newest session's last interaction
- *  (the age the sidebar shows), else that session's last update. */
+/** When the project was last active: its newest session, timed as the sidebar times it. */
 function projectActivityAt(workspace: WorkspaceSummary): number {
-	let latest = 0;
-	for (const session of workspace.sessions) {
-		const at = Date.parse(session.lastInteractionAt ?? session.lastUserMessageAt ?? session.updatedAt) || 0;
-		if (at > latest) latest = at;
-	}
-	return latest;
+	return workspace.sessions.reduce((latest, session) => Math.max(latest, sessionLastMessageTimestamp(session)), 0);
 }
 
 /** A local project wears its sidebar icon (the repository avatar, a letter tile,

@@ -322,8 +322,8 @@ describe("NewChatPage", () => {
 		const user = userEvent.setup();
 		h.workspaces = [
 			{ id: "idle-1", name: "Idle repo", kind: "project", sessions: [] },
-			{ id: "proj-1", name: "Local repo", kind: "project", sessions: [{ id: "s-1", updatedAt: "2026-11-01T00:00:00Z", lastInteractionAt: "2026-11-20T00:00:00Z" }] },
-			{ id: "cloud-1", name: "Cloud repo", kind: "cloud", sessions: [{ id: "s-2", updatedAt: "2026-11-25T00:00:00Z" }] },
+			{ id: "proj-1", name: "Local repo", kind: "project", sessions: [{ id: "s-1", updatedAt: "2026-11-30T00:00:00Z", lastInteractionAt: "2026-11-20T00:00:00Z" }] },
+			{ id: "cloud-1", name: "Cloud repo", kind: "cloud", sessions: [{ id: "s-2", updatedAt: "2026-11-25T00:00:00Z", createdAt: "2026-11-25T00:00:00Z" }] },
 			// Shared from another organization: a new task cannot launch there.
 			{ id: "cloud-shared", name: "Their repo", kind: "cloud", shared: { source: "link" }, sessions: [{ id: "s-3", updatedAt: "2026-11-28T00:00:00Z" }] },
 		];
