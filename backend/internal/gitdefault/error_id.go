@@ -1,6 +1,7 @@
 package gitdefault
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -24,10 +25,13 @@ func atCause(place errid.Causes, cause errid.Cause, err error) error {
 }
 
 // invalidBranchCause is InvalidBranch, unless the name check was stopped or
-// timed out before git could judge the name.
-func invalidBranchCause(err error) errid.Cause {
-	if typed := errid.SharedCause(err); typed == errid.CauseCancelled || typed == errid.CauseTimeout {
-		return typed
+// timed out before git could judge the name. A context that ended kills the
+// check, which then reports only "signal: killed", so ctx is read first.
+func invalidBranchCause(ctx context.Context, err error) errid.Cause {
+	for _, stop := range []error{ctx.Err(), err} {
+		if typed := errid.SharedCause(stop); typed == errid.CauseCancelled || typed == errid.CauseTimeout {
+			return typed
+		}
 	}
 	return errid.GitdefaultCauseInvalidBranch
 }

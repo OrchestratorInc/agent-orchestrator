@@ -117,7 +117,7 @@ func (r *Resolver) Inspect(ctx context.Context, repo string) (Resolution, error)
 // even when the repository default itself is unavailable.
 func (r *Resolver) FindCachedRemoteBranch(ctx context.Context, repo, branch string) (remote, ref string, ok bool, err error) {
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
-		return "", "", false, atCause(errid.GitdefaultRequestedBranchValidateCauses, invalidBranchCause(err), err)
+		return "", "", false, atCause(errid.GitdefaultRequestedBranchValidateCauses, invalidBranchCause(ctx, err), err)
 	}
 	remote, remotes, err := r.selectRemote(ctx, repo)
 	if err != nil {
@@ -153,7 +153,7 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 	var liveCause errid.Cause
 	if liveErr == nil {
 		if err := r.validateBranch(ctx, repo, branch); err != nil {
-			liveErr, liveCause = err, invalidBranchCause(err)
+			liveErr, liveCause = err, invalidBranchCause(ctx, err)
 		} else {
 			ref := remoteBranchRef(remote, branch)
 			_, fetchErr := r.run(remoteCtx, r.binary, fetchBranchArgs(repo, remote, branch)...)
@@ -226,7 +226,7 @@ func (r *Resolver) RefreshRemoteHead(ctx, remoteCtx context.Context, repo string
 		return atPlace(errid.GitdefaultRefreshHeadLookupCauses, err)
 	}
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
-		return atCause(errid.GitdefaultRefreshBranchValidateCauses, invalidBranchCause(err), err)
+		return atCause(errid.GitdefaultRefreshBranchValidateCauses, invalidBranchCause(ctx, err), err)
 	}
 	if cached, ok := r.cachedRemoteHead(ctx, repo, remote); !ok || cached.Branch != branch {
 		if _, err := r.run(remoteCtx, r.binary, fetchBranchArgs(repo, remote, branch)...); err != nil {

@@ -208,3 +208,16 @@ func TestCausesIgnoreArgumentsAndHonorContexts(t *testing.T) {
 	_, err = New("", killedLookup).Resolve(ctx, remoteCtx, repo)
 	requireID(t, "remote budget cancelled", err, errid.GitdefaultLiveDefaultResolveCancelled)
 }
+
+// A name check killed because its context ended is the context's cause.
+func TestKilledNameCheckTakesTheContextCause(t *testing.T) {
+	expired, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	killed := fmt.Errorf("invalid default branch %q: %w", "main", errors.New("signal: killed"))
+	if got := invalidBranchCause(expired, killed); got != errid.CauseTimeout {
+		t.Fatalf("expired context: cause %d, want timeout", got)
+	}
+	if got := invalidBranchCause(context.Background(), killed); got != errid.GitdefaultCauseInvalidBranch {
+		t.Fatalf("live context: cause %d, want InvalidBranch", got)
+	}
+}
