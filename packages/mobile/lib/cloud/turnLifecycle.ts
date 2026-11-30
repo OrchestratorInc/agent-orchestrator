@@ -1,4 +1,4 @@
-import type { ConversationTurn } from "../chat/types";
+import type { ConversationItem, ConversationTurn } from "../chat/types";
 import { cloudDelivery, type CloudDelivery } from "../../../shared/cloud/session-lifecycle";
 import type { CloudSession } from "./types";
 
@@ -46,4 +46,17 @@ export function cloudTurnLifecycle(session: CloudSession, turns: readonly Turn[]
 export function cloudNextTurnId(turns: readonly Turn[]): string | undefined {
 	if (turns.some((turn) => turn.state === "running")) return undefined;
 	return turns.find((turn) => turn.state === "queued")?.id;
+}
+
+/**
+ * A chat with no queue beside its composer (the reviewer chat) still shows its
+ * follow-up in the conversation. While the session takes messages it reads as
+ * sent (the worker takes it next); while delivery is held (a failed start, a
+ * pause) no worker will take it, so it shows with its "Queued" note instead.
+ */
+export function cloudFollowUpTimeline<S extends { turns: readonly Turn[]; items: readonly ConversationItem[] }>(session: CloudSession | undefined, snapshot: S): { snapshot: S; nextTurnId?: string } {
+	const next = cloudNextTurnId(snapshot.turns);
+	if (!next || !session || cloudDelivery(session).state === "open") return { snapshot, nextTurnId: next };
+	const items = snapshot.items.map((item) => item.kind === "message" && item.role === "user" && item.turnId === next ? { ...item, delivery: "queued" as const } : item);
+	return { snapshot: { ...snapshot, items }, nextTurnId: next };
 }

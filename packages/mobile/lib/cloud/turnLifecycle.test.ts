@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloudDelivery, cloudNextTurnId, cloudTurnLifecycle } from "./turnLifecycle";
+import { cloudDelivery, cloudFollowUpTimeline, cloudNextTurnId, cloudTurnLifecycle } from "./turnLifecycle";
 import type { CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -51,5 +51,29 @@ describe("cloud turn lifecycle", () => {
 		expect(cloudNextTurnId(turns({ id: "t1", state: "completed" }, { id: "t2", state: "queued" }))).toBe("t2");
 		expect(cloudNextTurnId(turns({ id: "t1", state: "running" }, { id: "t2", state: "queued" }))).toBeUndefined();
 		expect(cloudNextTurnId(turns({ id: "t1", state: "completed" }))).toBeUndefined();
+	});
+});
+
+// The reviewer chat has no queue beside its composer, so its follow-up stays in
+// the conversation: as sent while the session takes messages, as queued while
+// delivery is held (no worker will take it).
+describe("a follow-up in a chat without a queue", () => {
+	const followUp = {
+		turns: [{ id: "t1", state: "completed" as const }, { id: "t2", state: "queued" as const }],
+		items: [{ kind: "message" as const, id: "m2", role: "user" as const, origin: "human" as const, turnId: "t2", text: "And the tests?", sequence: 5, revision: 1 }],
+	};
+
+	it("reads as sent while the session takes messages", () => {
+		const shown = cloudFollowUpTimeline(session({ observedState: "running", runtimeConnected: true }), followUp as never);
+		expect(shown.nextTurnId).toBe("t2");
+		expect((shown.snapshot as typeof followUp).items[0]).not.toHaveProperty("delivery");
+	});
+
+	it("shows as queued, not sent, while delivery is held", () => {
+		const parked = session({ observedState: "terminated", runtimeState: "terminated", runtimeConnected: false, startupError: { code: "worker_never_started", message: "Never started.", at: "" } });
+		const shown = cloudFollowUpTimeline(parked, followUp as never);
+		expect(shown.nextTurnId).toBe("t2");
+		expect((shown.snapshot as typeof followUp).items[0]).toMatchObject({ turnId: "t2", delivery: "queued" });
+		expect((cloudFollowUpTimeline(session({ desiredState: "paused", observedState: "stopped" }), followUp as never).snapshot as typeof followUp).items[0]).toMatchObject({ delivery: "queued" });
 	});
 });
