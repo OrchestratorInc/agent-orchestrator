@@ -8,6 +8,7 @@ import { SideLaunchRecovery } from "./main/side-launch-recovery";
 import { launchTriageInTerminal } from "./main/triage-launch";
 import { initializeDesktopLog } from "./main/desktop-log";
 import { syncMacWindowButtons } from "./main/window-chrome";
+import { readWindowBounds, saveWindowBounds } from "./main/window-bounds";
 import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
 import { finishUpdateQuit } from "./main/update-quit";
 import { acknowledgeMacUpdateRestart } from "./main/mac-update-progress";
@@ -395,6 +396,7 @@ const desktopLaunchWorkingDirectory = process.cwd();
 const processStartedAt = process.getCreationTime() ?? performance.timeOrigin;
 const launchTiming = createLaunchTiming(processStartedAt);
 const desktopDataDir = resolveDesktopDataDir(process.env, os.homedir(), desktopLaunchWorkingDirectory, app.isPackaged);
+const windowBoundsFile = path.join(desktopDataDir, "window-bounds.json");
 // Read before the daemon can create it: no database means this launch is the
 // first run on this data directory, which ao.launches.timed reports apart.
 const firstRunAtLaunch = !existsSync(path.join(desktopDataDir, "ao.db"));
@@ -935,7 +937,7 @@ const WINDOW_SHOW_FALLBACK_MS = 2_500;
 /** Windows created hidden whose showWhenRendererLoaded has not shown them yet. */
 const windowsAwaitingFirstShow = new WeakSet<BaseWindow>();
 
-function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void {
+function showWhenRendererLoaded(window: BaseWindow, contents: WebContents, maximize: boolean): void {
 	let shown = false;
 	windowsAwaitingFirstShow.add(window);
 	const show = () => {
@@ -944,6 +946,8 @@ function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void
 		windowsAwaitingFirstShow.delete(window);
 		clearTimeout(fallback);
 		if (window.isDestroyed() || window.isVisible()) return;
+		// Before show, so the first frame on screen is already maximized.
+		if (maximize) window.maximize();
 		window.show();
 	};
 	const fallback = setTimeout(show, WINDOW_SHOW_FALLBACK_MS);
@@ -1226,9 +1230,11 @@ async function createWindowInternal(): Promise<void> {
 		fromPartition: (partition) => session.fromPartition(partition),
 	});
 	await profileImporter.initialize();
+	const savedBounds = readWindowBounds(windowBoundsFile, screen.getAllDisplays().map((display) => display.workArea));
 	const windowOptions: Electron.BaseWindowConstructorOptions = {
-		width: 1320,
-		height: 860,
+		...(savedBounds
+			? { x: savedBounds.x, y: savedBounds.y, width: savedBounds.width, height: savedBounds.height }
+			: { width: 1320, height: 860 }),
 		minWidth: 960,
 		minHeight: 640,
 		title: app.isPackaged ? APP_DISPLAY_NAME : `${APP_DISPLAY_NAME} (dev)`,
@@ -1411,6 +1417,14 @@ async function createWindowInternal(): Promise<void> {
 		desktopQuit.windowCloseCanceled();
 	});
 
+	mainWindow.on("close", () => {
+		if (!mainWindow) return;
+		try {
+			saveWindowBounds(windowBoundsFile, mainWindow);
+		} catch (error) {
+			console.warn(`AO: could not save the window size and position: ${(error as Error).message}`);
+		}
+	});
 	mainWindow.on("close", (event) => {
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
@@ -1536,7 +1550,7 @@ async function createWindowInternal(): Promise<void> {
 	}
 
 	mainWindow.once("show", () => launchTiming.mark("windowShown"));
-	showWhenRendererLoaded(mainWindow, shellWebContents);
+	showWhenRendererLoaded(mainWindow, shellWebContents, savedBounds?.maximized ?? false);
 	void shellWebContents.loadURL(rendererUrl());
 
 	if (isDev && process.env.AO_OPEN_DEVTOOLS === "1") {
