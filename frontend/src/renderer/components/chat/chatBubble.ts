@@ -5,4 +5,4 @@
  * gives them the bubble's text size, line height and (Interface v2) padding in
  * the timeline, which styles.css sets for the bubble (`.cursor-chat-human-message`).
  */
-export const CHAT_BUBBLE_SHAPE = "chat-bubble rounded-lg px-3 py-2.5 text-sm leading-body-md";
+export const CHAT_BUBBLE_SHAPE = "chat-bubble rounded-[var(--radius-chat-bubble)] px-3 py-2.5 text-sm leading-body-md";

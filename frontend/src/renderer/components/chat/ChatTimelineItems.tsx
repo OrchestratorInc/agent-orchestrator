@@ -1376,6 +1376,7 @@ export function HumanMessage({
 			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
 			data-chat-message-revision={!queued && !editing ? message.revision : undefined}
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
+			data-message-role="user"
 		>
 			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={message.createdAt} queued={queued} /> : null}
 			{message.authorName && !aside ? (
@@ -1448,6 +1449,7 @@ export function HumanMessage({
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
 							data-queued={queued ? "" : undefined}
+							data-user-message-bubble=""
 							className={cn(humanBubbleClass(queued), animateIn && "chat-human-message-enter")}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>
@@ -1699,6 +1701,7 @@ export function AssistantMessage({
 			data-chat-message-id={!live && !renderingStreaming ? message.id : undefined}
 			data-chat-message-revision={!live && !renderingStreaming ? message.revision : undefined}
 			data-chat-message-role={!live && !renderingStreaming ? message.role : undefined}
+			data-message-role="assistant"
 		>
 			<div data-chat-message-body=""><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}

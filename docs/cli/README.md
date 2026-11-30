@@ -130,6 +130,7 @@ the report. Re-running skips rows that already exist.
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
+| `ao theme [list\|show\|import\|set\|use\|mode\|delete]` | `GET /api/v1/settings/themes`, `POST /api/v1/settings/themes` (import a theme file), `DELETE /api/v1/settings/themes/{themeId}`, `PUT /api/v1/settings/theme-switch`; `set` reads the theme, changes part of it and imports the whole file again |
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
