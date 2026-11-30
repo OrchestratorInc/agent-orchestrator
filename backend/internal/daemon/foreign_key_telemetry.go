@@ -11,9 +11,7 @@ import (
 
 const foreignKeyViolationsEvent = "ao.daemon.foreign_key_violations"
 
-// recordForeignKeyViolations reports rows that a migration left pointing at a
-// missing parent. The store still opens; this makes the damage visible. Only
-// schema table names and a row count leave the machine, never row contents.
+// recordForeignKeyViolations reports rows a migration left pointing at a missing parent.
 func recordForeignKeyViolations(store *sqlite.Store, sink ports.EventSink) {
 	store.SetForeignKeyViolationObserver(func(found []sqlite.ForeignKeyViolation) {
 		sink.Emit(context.Background(), foreignKeyViolationsTelemetry(found, time.Now().UTC()))

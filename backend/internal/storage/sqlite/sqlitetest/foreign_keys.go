@@ -7,9 +7,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
-// checkTemplateForeignKeys fails the migrated template when a migration left a
-// row whose parent is missing. Production only logs such rows, so every test
-// store's template is where a migration that orphans rows fails.
+// checkTemplateForeignKeys fails the migrated template on any orphaned row:
+// production only logs them, so tests are where such a migration fails.
 func checkTemplateForeignKeys(store *sqlite.Store) error {
 	violations, err := store.ForeignKeyViolations(context.Background())
 	if err != nil {

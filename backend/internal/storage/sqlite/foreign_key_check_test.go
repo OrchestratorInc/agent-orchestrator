@@ -52,9 +52,7 @@ func TestMigrationReceiptsAdvanceWhenAMigrationRuns(t *testing.T) {
 	if got := receipts(); got != migrated {
 		t.Fatalf("receipts after a migrate with nothing to apply = %d, want %d", got, migrated)
 	}
-	// A repair can delete a receipt so goose applies that migration again
-	// (prepareUsageCostMigration does this for migration 52). The number of
-	// receipts stays the same, but the counter must still move.
+	// A deleted and rewritten receipt (as for migration 52) keeps the count but must move the counter.
 	mustExec(t, db, `DELETE FROM goose_db_version WHERE id = (SELECT MAX(id) FROM goose_db_version)`)
 	mustExec(t, db, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, latestMigrationVersion(t))
 	if got := receipts(); got <= migrated {
@@ -62,9 +60,7 @@ func TestMigrationReceiptsAdvanceWhenAMigrationRuns(t *testing.T) {
 	}
 }
 
-// A migration that rebuilds a table with foreign keys off can leave a row
-// whose parent is gone, and its PRAGMA foreign_key_check cannot fail. The open
-// that applied it must still succeed, and report the orphan.
+// Orphaned rows are reported, never a reason to refuse the open.
 func TestOpenReportsRowsLeftWithoutAParentAfterMigrating(t *testing.T) {
 	dir := t.TempDir()
 	db := openMigratedDatabaseCopyAt(t, dir, latestMigrationVersion(t)-1, noForeignKeysDSN)

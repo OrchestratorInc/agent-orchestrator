@@ -8,19 +8,17 @@ import (
 	"time"
 )
 
-// ForeignKeyViolation counts the rows of one table whose foreign key names a
-// parent row that does not exist.
+// ForeignKeyViolation counts one table's rows whose foreign key names a missing parent.
 type ForeignKeyViolation struct {
 	Table  string
 	Parent string
 	Rows   int64
 }
 
-// ForeignKeyViolations runs SQLite's foreign key check over the whole
-// database. A migration cannot assert this itself: PRAGMA foreign_key_check
-// reports violations as result rows and never fails the statement that runs it.
-// Each table is checked in its own statement, so no single read snapshot
-// spans the whole check and holds back WAL checkpoints for its duration.
+// ForeignKeyViolations checks every foreign key in the database. Migrations
+// cannot assert this themselves: PRAGMA foreign_key_check returns violations as
+// rows and never fails. Each table gets its own statement so no read snapshot
+// holds back WAL checkpoints for the whole check.
 func (s *Store) ForeignKeyViolations(ctx context.Context) ([]ForeignKeyViolation, error) {
 	tables, err := s.tablesWithForeignKeys(ctx)
 	if err != nil {
@@ -79,8 +77,6 @@ func (s *Store) foreignKeyViolationsIn(ctx context.Context, table string) ([]For
 	return found, nil
 }
 
-// foreignKeyCheck is the outcome of the check an open runs after it applied
-// migrations.
 type foreignKeyCheck struct {
 	mu       sync.Mutex
 	finished bool
@@ -89,10 +85,9 @@ type foreignKeyCheck struct {
 	stop     func()
 }
 
-// StartForeignKeyCheck runs ForeignKeyViolations in the background. The check
-// reads every row that has a foreign key, which takes about a minute on a
-// large database, so an open does not wait for it. Violations are logged and
-// handed to the observer; the store stays usable either way.
+// StartForeignKeyCheck runs ForeignKeyViolations in the background, since it
+// takes about a minute on a large database. Violations are logged and passed to
+// the observer; the store stays usable.
 func (s *Store) StartForeignKeyCheck() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -125,9 +120,8 @@ func (s *Store) StartForeignKeyCheck() {
 	}()
 }
 
-// SetForeignKeyViolationObserver receives the violations the background check
-// finds, at most once per open. A check that already finished is reported at
-// once.
+// SetForeignKeyViolationObserver receives the check's violations at most once
+// per open, immediately if the check already finished.
 func (s *Store) SetForeignKeyViolationObserver(observe func([]ForeignKeyViolation)) {
 	s.foreignKeys.mu.Lock()
 	s.foreignKeys.observe = observe

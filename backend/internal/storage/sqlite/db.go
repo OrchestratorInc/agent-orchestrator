@@ -31,8 +31,7 @@ import (
 // Store is the SQLite-backed persistence layer.
 type Store = sqlitestore.Store
 
-// ForeignKeyViolation counts rows of one table whose foreign key names a
-// missing parent row.
+// ForeignKeyViolation counts one table's rows whose foreign key names a missing parent.
 type ForeignKeyViolation = sqlitestore.ForeignKeyViolation
 
 //go:embed migrations/*.sql
@@ -214,9 +213,7 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		_, err := runTimestampRepairState(ctx, writeDB, readDB, false, state)
 		return err
 	})
-	// A table rebuild can orphan rows without failing: the migrations'
-	// PRAGMA foreign_key_check only returns rows. Check an existing database
-	// once a migration ran.
+	// Check once a migration ran; a new database has no rows to orphan.
 	if receiptsBefore > 0 && receiptsAfter != receiptsBefore {
 		store.StartForeignKeyCheck()
 	}
@@ -402,11 +399,9 @@ func OpenPreMigrated(dataDir string) (*Store, error) {
 	return store, nil
 }
 
-// migrationReceipts returns how many migration receipts goose has ever
-// written: the goose_db_version insert counter. Open compares it before and
-// after migrate. Any receipt written in between, including one a repair deleted
-// so that goose applies its migration again, means the schema may have been
-// rebuilt. Zero means a new database, which has no rows a rebuild could orphan.
+// migrationReceipts returns goose_db_version's insert counter. Unlike a count of
+// receipts, it also advances when a repair deletes a receipt so goose applies
+// that migration again. Zero means a new database.
 func migrationReceipts(db *sql.DB) (int64, error) {
 	var tables int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'`).Scan(&tables); err != nil {
