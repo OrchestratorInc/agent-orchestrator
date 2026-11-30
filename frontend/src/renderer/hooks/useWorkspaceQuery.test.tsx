@@ -1261,4 +1261,9 @@ describe("toCloudWorkspace", () => {
 		expect(workspace.cloudLayout).toBeUndefined();
 		expect(workspace.workspaceRepos).toBeUndefined();
 	});
+
+	it("keeps the main repository for the project's avatar, except on a standalone agent", () => {
+		expect(toCloudWorkspace(project({}) as never, [], "org-1").repo).toBe("https://github.com/acme/api");
+		expect(toCloudWorkspace({ ...project({}), repositoryUrl: "", standaloneAgent: true } as never, [], "org-1").repo).toBeUndefined();
+	});
 });
