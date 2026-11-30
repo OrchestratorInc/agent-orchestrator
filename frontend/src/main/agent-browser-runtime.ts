@@ -72,9 +72,15 @@ const ALLOWED_COMMANDS = new Set([
 	"diff",
 ]);
 
+// agent-browser reads its global flags anywhere in argv, so an agent's fill
+// text or ref can carry one (`fill @e3 --relaunch` relaunches the browser).
 const FORBIDDEN_FLAGS = [
 	"--cdp",
+	"--cdp-headers",
 	"--auto-connect",
+	"--no-auto-connect",
+	"--relaunch",
+	"--capture",
 	"--session",
 	"--namespace",
 	"--profile",
@@ -227,9 +233,15 @@ export class AgentBrowserRuntime {
 		}
 		const result = await this.processRunner(this.options.binaryPath, args, environment, signal, timeoutMs);
 		if (result.exitCode !== 0) {
-			throw runtimeError(
-				"AGENT_BROWSER_COMMAND_FAILED",
-				result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`,
+			// A failed --json command exits 1 with its envelope on stdout. Classify
+			// it like any other envelope so a stale ref reaches act's retry and a
+			// wait timeout reaches postcondition observation.
+			throw (
+				failedEnvelopeError(result.stdout) ??
+				runtimeError(
+					"AGENT_BROWSER_COMMAND_FAILED",
+					result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`,
+				)
 			);
 		}
 		return { ...result, command: args[0], untrustedExternalContent: true };
@@ -568,6 +580,9 @@ export class AgentBrowserRuntime {
 			AGENT_BROWSER_MAX_OUTPUT: "50000",
 			AGENT_BROWSER_IDLE_TIMEOUT_MS: "300000",
 			AGENT_BROWSER_AUTO_CONNECT: "0",
+			// The outdated-Chrome check fetches chromereleases.googleblog.com and
+			// could flag Electron's Chromium, which only updates with Electron.
+			AGENT_BROWSER_NO_VERSION_CHECK: "1",
 		});
 		return environment;
 	}
@@ -853,20 +868,32 @@ export function parseAgentBrowserJSON(stdout: string): AgentBrowserJSONResult {
 		throw runtimeError("AGENT_BROWSER_INVALID_OUTPUT", "Browser automation returned invalid structured output");
 	}
 	if (!isRecord(envelope)) throw runtimeError("AGENT_BROWSER_INVALID_OUTPUT", "Browser automation returned invalid output");
-	if (envelope.success === false) {
-		throw runtimeError(
-			staleReferenceCode(envelope.error) ?? waitTimeoutCode(envelope.error) ?? "AGENT_BROWSER_COMMAND_FAILED",
-			stringError(envelope.error) || "Browser automation failed",
-		);
-	}
+	if (envelope.success === false) throw envelopeFailure(envelope.error);
 	const boundary = validContentBoundary(envelope._boundary);
 	const result: Record<string, unknown> = isRecord(envelope.data) ? { ...envelope.data } : { value: envelope.data };
 	// `_boundary` is native-output metadata. Never forward a page-shaped field
 	// with the same name as trusted metadata, but preserve the root field emitted
-	// by agent-browser 0.38.1 so downstream adapters retain its nonce and origin.
+	// by agent-browser 0.45.0 so downstream adapters retain its nonce and origin.
 	delete result._boundary;
 	if (boundary) result._boundary = boundary;
 	return { ...result, untrustedExternalContent: true };
+}
+
+function failedEnvelopeError(stdout: string): (Error & { code: string }) | undefined {
+	let envelope: unknown;
+	try {
+		envelope = JSON.parse(stdout);
+	} catch {
+		return undefined;
+	}
+	return isRecord(envelope) && envelope.success === false ? envelopeFailure(envelope.error) : undefined;
+}
+
+function envelopeFailure(error: unknown): Error & { code: string } {
+	return runtimeError(
+		staleReferenceCode(error) ?? waitTimeoutCode(error) ?? "AGENT_BROWSER_COMMAND_FAILED",
+		stringError(error) || "Browser automation failed",
+	);
 }
 
 function nativeRef(value: string): string {
@@ -908,7 +935,12 @@ function stringError(value: unknown): string {
 	return "";
 }
 
-const STALE_REFERENCE_MESSAGE = /^(?:Unknown ref:|Could not locate element with)/;
+// agent-browser 0.45 fails a ref it cannot safely re-resolve ("Stale ref for
+// role=… name=…: the page changed since the snapshot") and a ref from a
+// replaced document ("Ref @e2 is from a document that is no longer loaded")
+// instead of acting on whatever element now matches.
+const STALE_REFERENCE_MESSAGE =
+	/^(?:Unknown ref:|Could not locate element with|Stale ref for role=|Ref @?e\d+ is from a document that is no longer loaded)/;
 const WAIT_TIMEOUT_MESSAGE = /^Wait timed out after \d+ms$/;
 
 // Preserve only the stale-reference signal needed by `act`. Other native

@@ -6352,7 +6352,9 @@ paths:
         within the grace period) is on Free, which runs no billed sessions:
         creating or waking one answers 402 PLAN_REQUIRED. Usage counts every
         running billed session per minute. Plans lists what the organization
-        can buy, cheapest first, for self-serve organizations only.
+        can buy, cheapest first, for self-serve organizations only; a plan
+        also sold yearly carries that price as yearly, and billingInterval
+        says which one the organization pays.
       parameters:
         - $ref: "#/components/parameters/OrgId"
       responses:
@@ -7430,6 +7432,10 @@ components:
         currentPeriodEnd:
           type: string
           format: date-time
+        billingInterval:
+          type: string
+          enum: [month, year]
+          description: How often the organization's subscription renews. Absent without a subscription, and from control planes that do not report it; read absent as month.
         cancelAt:
           type: string
           format: date-time
@@ -7540,6 +7546,35 @@ components:
           type: integer
           minimum: 1
           description: Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial.
+        yearly:
+          $ref: "#/components/schemas/PlanOfferPrice"
+    PlanOfferPrice:
+      type: object
+      additionalProperties: false
+      description: |
+        Another price the same plan is sold at, with the same limits: the
+        plan's yearly price. Present only when the deployment sells the plan
+        yearly. A Checkout with interval year subscribes at it; without this
+        price, a control plane refuses interval year. The price fields are
+        zero or empty when Stripe could not be read.
+      required: [id, unitAmount, currency, interval]
+      properties:
+        id:
+          type: string
+          description: The Stripe price.
+        unitAmount:
+          type: integer
+          format: int64
+          description: In the currency's smallest unit, for the whole interval.
+        currency:
+          type: string
+        interval:
+          type: string
+          description: year.
+        trialDays:
+          type: integer
+          minimum: 1
+          description: Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it.
     PutPushDeviceInput:
       type: object
       additionalProperties: false
@@ -9101,15 +9136,22 @@ components:
     ProjectSandboxDocker:
       type: boolean
       description: >-
-        Docker (Coder sandboxes): the session's agents may use Docker in a
-        Coder sandbox. Docker access amounts to root there, so while it is on,
-        saved logins are not filled into that sandbox's browser. Sandboxes whose
-        provider runs no Docker (Freestyle) ignore it. Defaults to on.
+        Docker inside the project's Coder sandboxes. New projects are created
+        with false; absent, as on a project from before the setting, means on.
+        Read when a sandbox is created, so it applies to new sandboxes. Only
+        the project's creator or an organization owner or admin may change it
+        (Project.canEditSandbox); anyone else gets 403
+        sandbox_settings_forbidden.
     ProjectAgentsCanUseSudo:
       type: boolean
       description: >-
-        The session's agents may use sudo in the cloud sandbox. While it is on,
-        saved logins are not filled into that sandbox's browser. Defaults to off.
+        The project's agents may run commands as root with sudo. Defaults to
+        off. Saved logins are turned off in a sandbox where agents can use
+        sudo. Read when a session's worker launches, so a change applies to
+        sessions started after it; a running session keeps what it started
+        with. Only the project's creator or an organization owner or admin may
+        change it (Project.canEditSandbox); anyone else gets 403
+        sandbox_settings_forbidden.
     ProjectTrackerIntake:
       type: object
       additionalProperties: false
@@ -14098,9 +14140,15 @@ components:
         detail:
           type: string
           description: >-
-            Redacted detail behind the error: operator detail for an
-            organization's own (bring-your-own) compute, and the failed
-            command's output for project_setup_failed.
+            Redacted detail behind the error, shown to the session's
+            organization members (never through a project share): operator
+            detail for an organization's own (bring-your-own) compute, and on
+            any compute the session's own workspace output the worker reports
+            for project_setup_failed (the failed command's output),
+            repository_checkout_failed (git's error, including a stash's, then
+            each of the session's repositories' state: branch, an operation
+            left in progress, lock files, commits not on origin, uncommitted
+            changes), agent_start_failed and conversation_restore_failed.
     CreateSessionInput:
       type: object
       additionalProperties: false
@@ -14568,6 +14616,32 @@ components:
           description: Their GitHub login, when they connected GitHub to AO.
         avatarUrl:
           type: string
+    PullRequestMergeAccess:
+      type: object
+      additionalProperties: false
+      required: [permission, via]
+      description: >-
+        Whether the person AO merges this pull request as may merge it, and
+        where. An older control plane omits it; a client then treats it as
+        unknown and shows merging as before.
+      properties:
+        permission:
+          type: string
+          enum: [write, read, unknown]
+          description: >-
+            That person's permission on the pull request's repository, as
+            GitHub last reported it: write (write, maintain or admin), read
+            (read or triage: they can't merge), or unknown (not read yet, or
+            no GitHub token could read it).
+        via:
+          type: string
+          enum: [ao, github, none]
+          description: >-
+            Where they can merge it: ao (AO can merge it as them, so the
+            client offers Merge), github (only on GitHub: AO can't write to
+            the repository as them, for example its GitHub App isn't installed
+            there), or none (they don't have write access: a maintainer has to
+            merge it).
     PullRequestSummary:
       type: object
       additionalProperties: false
@@ -14635,6 +14709,8 @@ components:
           $ref: "#/components/schemas/PullRequestReviewSummary"
         mergeability:
           $ref: "#/components/schemas/PullRequestMergeabilitySummary"
+        mergeAccess:
+          $ref: "#/components/schemas/PullRequestMergeAccess"
         stateChangedAt:
           type: string
           format: date-time
@@ -15183,9 +15259,115 @@ components:
                 from a control plane that predates asides.
             fromAside:
               $ref: "#/components/schemas/FromAside"
+            origin:
+              type: string
+              description: >-
+                automation for a message AO sent, not a person: the project's
+                orchestrator, a worker's report, or feedback from the session's
+                pull request. Absent for a person's message.
+            senderLabel:
+              type: string
+              description: With origin automation, who sent the message (Orchestrator, a worker, GitHub).
+            displayText:
+              type: string
+              description: >-
+                How the message reads in the transcript when text carries more
+                for the agent: an automation message without its relay
+                prefix, or a person's message without the quotes and file
+                captures inlined into text.
+            automation:
+              $ref: "#/components/schemas/ChatAutomation"
         createdAt:
           type: string
           format: date-time
+    ChatAutomation:
+      type: object
+      additionalProperties: false
+      required: [kind, pullRequest]
+      description: >-
+        With origin automation, the pull request event that made AO send the
+        message, so a client can show it as that event rather than as the
+        prompt the agent received. A client that does not know the kind shows
+        the message text.
+      properties:
+        kind:
+          type: string
+          enum: [ci_failing, review_comment, changes_requested, merge_conflict]
+          description: >-
+            ci_failing: checks failed (checks). review_comment: an unresolved
+            review comment (comment). changes_requested: a review requested
+            changes (review). merge_conflict: the branch conflicts with its
+            base.
+        pullRequest:
+          $ref: "#/components/schemas/ChatAutomationPullRequest"
+        checks:
+          type: array
+          description: ci_failing only. The checks that failed.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name]
+            properties:
+              name:
+                type: string
+              url:
+                type: string
+        comment:
+          type: object
+          additionalProperties: false
+          required: [author, body]
+          description: review_comment only.
+          properties:
+            author:
+              type: string
+              description: The commenter's forge login.
+            body:
+              type: string
+            path:
+              type: string
+              description: The commented file, relative to the repository root.
+            line:
+              type: integer
+              minimum: 1
+            url:
+              type: string
+        review:
+          type: object
+          additionalProperties: false
+          required: [body]
+          description: changes_requested only.
+          properties:
+            author:
+              type: string
+              description: The reviewer's forge login.
+            body:
+              type: string
+              description: The review's own text; empty when the reviewer wrote none.
+            url:
+              type: string
+        at:
+          type: string
+          format: date-time
+          description: When the event happened on the forge, when known.
+    ChatAutomationPullRequest:
+      type: object
+      additionalProperties: false
+      required: [number]
+      properties:
+        number:
+          type: integer
+          minimum: 1
+        url:
+          type: string
+        title:
+          type: string
+        repository:
+          type: string
+          description: owner/name on the forge.
+        sourceBranch:
+          type: string
+        targetBranch:
+          type: string
     UserMessageEditedEvent:
       type: object
       additionalProperties: false
@@ -15328,18 +15510,84 @@ components:
               description: 0 for a turn stopped while still queued, before the agent started on it.
             reason:
               type: string
-              enum: [deleted, interface_switch, steered]
+              enum: [deleted, interface_switch, session_ended, steered]
               description: >-
-                Why a turn ended before it started. deleted: the person took
+                Why the turn ended, for any end other than a person's Stop of
+                the running turn: deleted, interface_switch and steered end a
+                queued turn before it started, and session_ended ends a
+                running or queued one. deleted: the person took
                 the queued message back (cancelTurn), so a client drops it from
                 the transcript. interface_switch: a stop-now switch to the
                 terminal ended the queued message, which a client keeps, shown
                 interrupted. steered: the message was steered into the running
                 turn instead (chat.turn_steered with this turn as its
                 queuedTurnId), so a client shows it there, as the steer, and
-                drops it from the queue. Absent for a stopped running turn and for events
-                written before reasons existed; a client reads a missing or
-                unknown reason as a plain interruption and keeps the message.
+                drops it from the queue. session_ended: the turn, running or
+                queued, ended because its session ended (deleted, killed by
+                its orchestrator, or cleaned up), not because anyone stopped
+                it; endedBy says who ended the session when that is known. A
+                client keeps the message, shown interrupted. Absent for a
+                running turn a person stopped (stoppedBy says who) and for
+                events written before reasons existed; a client reads a missing
+                or unknown reason as a plain interruption and keeps the message.
+            endedBy:
+              type: object
+              additionalProperties: false
+              required: [kind]
+              description: >-
+                With reason session_ended, who ended the session. orchestrator:
+                the orchestrator session sessionId killed this worker (ao kill).
+                user: the person userId deleted the session or its project.
+                automation: the automation automationId ended its run's session
+                (its time limit, or its next run). Absent when nobody is known
+                to have ended it (a system cleanup, or a control plane that
+                does not record enders). A client reads an unknown kind as
+                nobody known.
+              properties:
+                kind:
+                  type: string
+                  enum: [automation, orchestrator, user]
+                sessionId:
+                  type: string
+                  format: uuid
+                  description: The orchestrator's session, for kind orchestrator.
+                userId:
+                  type: string
+                  format: uuid
+                  description: The person, for kind user.
+                automationId:
+                  type: string
+                  format: uuid
+                  description: The automation, for kind automation.
+                name:
+                  type: string
+                  description: >-
+                    For kind user, a snapshot of the person's display name when
+                    the session ended, as a prompt's authorName is. Absent when
+                    it could not be read.
+            stoppedBy:
+              type: object
+              additionalProperties: false
+              required: [kind, userId]
+              description: >-
+                Without a reason, the person whose Stop (cancelTurn) ended the
+                running turn, so a client tells the viewer's own Stop from a
+                teammate's. Absent when nobody asked for the stop (the agent
+                stopped by itself), and from a control plane that does not
+                record it; a client then shows the turn as interrupted, as
+                before.
+              properties:
+                kind:
+                  type: string
+                  enum: [user]
+                userId:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                  description: >-
+                    A snapshot of the person's display name when the turn
+                    stopped. Absent when it could not be read.
         createdAt:
           type: string
           format: date-time
@@ -15459,12 +15707,14 @@ components:
             origin:
               type: string
               description: >-
-                With queuedTurnId: automation for a message the project's
-                orchestrator sent (senderLabel names it), absent for a
-                person's.
+                With queuedTurnId: automation for a message AO sent (the
+                project's orchestrator, or feedback from the session's pull
+                request; senderLabel names it), absent for a person's.
             senderLabel:
               type: string
-              description: With queuedTurnId and origin automation, who sent the message (Orchestrator).
+              description: With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub).
+            automation:
+              $ref: "#/components/schemas/ChatAutomation"
             authorUserId:
               type: string
               description: With queuedTurnId, the person whose message it is.
@@ -15590,12 +15840,14 @@ components:
             origin:
               type: string
               description: >-
-                With queuedTurnId: automation for a message the project's
-                orchestrator sent (senderLabel names it), absent for a
-                person's.
+                With queuedTurnId: automation for a message AO sent (the
+                project's orchestrator, or feedback from the session's pull
+                request; senderLabel names it), absent for a person's.
             senderLabel:
               type: string
-              description: With queuedTurnId and origin automation, who sent the message (Orchestrator).
+              description: With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub).
+            automation:
+              $ref: "#/components/schemas/ChatAutomation"
             authorUserId:
               type: string
               description: With queuedTurnId, the person whose message it is.

@@ -33,6 +33,10 @@ import { ArtifactActionsMenu, openCloudArtifactsFolder } from "./ArtifactActions
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
 import { ShareArtifactButton, useHostShareLinks, useReconciledShareLinks, useShareAvailable } from "./ShareArtifactPopover";
 import { ArtifactCommentsButton, ArtifactCommentsWorkspace, artifactCommentsKind } from "./artifact-comments/ArtifactComments";
+import { ARTIFACT_VIEW_IN_CHAT_EVENT, LocalArtifactCommentsBar, LocalArtifactCommentsButton } from "./artifact-comments/LocalArtifactComments";
+import { useArtifactCommentQueue, useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { LocalArtifactPageComments } from "./artifact-comments/LocalArtifactPageComments";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFileView } from "./ArtifactFileView";
@@ -470,6 +474,7 @@ function ArtifactViewerBody({
 	artifactRoot,
 	cloud = false,
 	cloudVersions,
+	commentButton = false,
 	onAccessRefused,
 	feedbackRequestKey,
 	initialEditing,
@@ -480,6 +485,7 @@ function ArtifactViewerBody({
 	previewVersion,
 	readOnly,
 	noFeedback = false,
+	published = false,
 	save,
 	sendMessage,
 	sessionId,
@@ -497,6 +503,8 @@ function ArtifactViewerBody({
 	cloud?: boolean;
 	/** A cloud file's versions, kept by the control plane. */
 	cloudVersions?: CloudArtifactVersions;
+	/** The header shows the local Comments button, so selecting the file's text comments only in comment mode. */
+	commentButton?: boolean;
 	/** Saves an edit to the control plane, for a cloud file. */
 	save?: ArtifactSave;
 	/** Takes a fresh access link for a cloud file whose link was refused. */
@@ -511,6 +519,8 @@ function ArtifactViewerBody({
 	readOnly: boolean;
 	/** Offers no feedback to the worker, as for an archived session's files. */
 	noFeedback?: boolean;
+	/** The file has a published link: its comments are the published ones, so the local comments are off. */
+	published?: boolean;
 	/** Sends feedback to a cloud session's worker. */
 	sendMessage?: (message: string) => Promise<void>;
 	sessionId: string;
@@ -558,6 +568,9 @@ function ArtifactViewerBody({
 						rawUrl={artifact.rawUrl}
 						readOnly={readOnly}
 						noFeedback={noFeedback}
+						published={published}
+						commentsElsewhere={showingPage}
+						commentButton={commentButton && !previewing && !htmlSource}
 						save={save}
 						sendMessage={sendMessage}
 						sessionId={sessionId}
@@ -578,12 +591,14 @@ function ArtifactViewerBody({
 				) : showingPage && page ? (
 					<ArtifactZoomContext.Provider value={zoomController}>
 						<ArtifactPageFeedback
+							active={active}
 							feedbackRequestKey={feedbackRequestKey}
 							hostId={hostId}
 							menuActions={menuActions}
 							name={artifact.name}
 							onFeedbackRequestConsumed={onFeedbackRequestConsumed}
 							path={artifact.path}
+							published={published}
 							sendMessage={sendMessage}
 							sessionId={sessionId}
 						>
@@ -624,6 +639,7 @@ function ArtifactViewerBody({
  * feedback is on the file, not a selection in it.
  */
 function ArtifactPageFeedback({
+	active = true,
 	children,
 	feedbackRequestKey,
 	hostId,
@@ -631,9 +647,13 @@ function ArtifactPageFeedback({
 	name,
 	onFeedbackRequestConsumed,
 	path,
+	published = false,
+	noFeedback = false,
 	sendMessage,
 	sessionId,
 }: {
+	/** False while the view is hidden: it then holds no chat focus, so the chat sends none of its comments. */
+	active?: boolean;
 	children: ReactNode;
 	feedbackRequestKey?: number;
 	hostId?: string;
@@ -642,28 +662,45 @@ function ArtifactPageFeedback({
 	name: string;
 	onFeedbackRequestConsumed?: (key: number) => void;
 	path: string;
+	/** The page has a published link: its comments are the published ones, and feedback here goes straight to the agent. */
+	published?: boolean;
+	/** Offers no feedback to the worker, as for an archived session's files. */
+	noFeedback?: boolean;
 	/** Sends feedback to the worker; without it feedback goes through the daemon. */
 	sendMessage?: (message: string) => Promise<void>;
 	sessionId: string;
 }) {
 	const { t } = useTranslation();
-	const annotation = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
+	const boxes = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
+	// An unpublished page's comments, on its elements or the whole file, wait with the file's others until sent.
+	const local = !published && !noFeedback;
+	const queue = useArtifactCommentQueue({ focused: active && local, hostId, name, path, sendMessage, sessionId });
+	const annotation = useQueuedArtifactAnnotation(boxes, queue, local);
+	const pageRef = useRef<HTMLDivElement>(null);
+	// Comment mode ends with the page.
+	const queueKey = queue.key;
+	useEffect(() => () => {
+		if (useArtifactCommentsStore.getState().pickingFor === queueKey) useArtifactCommentsStore.getState().setPicking(null);
+	}, [queueKey]);
 	const begin = annotation.begin;
 	useEffect(() => {
 		if (feedbackRequestKey === undefined) return;
-		begin({ path, side: "file", surface: "focused" });
+		if (!noFeedback) begin({ path, side: "file", surface: "focused" });
 		onFeedbackRequestConsumed?.(feedbackRequestKey);
 	}, [feedbackRequestKey, onFeedbackRequestConsumed, path]);
 	const feedbackLabel = t("files.addFeedback");
 	useLayoutEffect(() => {
+		if (noFeedback) return;
 		menuActions.current = [{ id: "feedback", label: feedbackLabel, icon: <MessageSquarePlus aria-hidden="true" />, onSelect: () => begin({ path, side: "file", surface: "focused" }) }];
 		return () => { menuActions.current = []; };
-	}, [begin, feedbackLabel, menuActions, path]);
-	const target = annotation.targets.find((item) => item.surface !== "review" && item.path === path && item.side === "file" && item.line == null && item.quote == null);
+	}, [begin, feedbackLabel, menuActions, noFeedback, path]);
+	const target = annotation.targets.find((item) => item.surface !== "review" && item.path === path && item.side === "file" && item.line == null && item.quote == null && item.element == null);
 	return (
-		<div className="flex h-full min-h-0 flex-col">
-			{target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
-			<div className="relative min-h-0 flex-1 overflow-hidden">{children}</div>
+		<div className="relative flex h-full min-h-0 flex-col">
+			{target && !noFeedback ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
+			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
+			{local ? <LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} /> : null}
+			{local ? <LocalArtifactCommentsBar queue={queue} /> : null}
 		</div>
 	);
 }
@@ -679,16 +716,21 @@ function HostArtifactPageFrame({ title, url }: { title: string; url: string }) {
 
 /** A cloud session's HTML artifact, framed from the control plane. */
 function CloudHtmlArtifactView({
+	active,
 	artifact,
 	feedbackRequestKey,
 	menuActions,
 	onAccessRefused,
 	onFeedbackRequestConsumed,
 	onNavigate,
+	published = false,
+	noFeedback = false,
 	sendMessage,
 	sessionId,
 	url,
 }: {
+	/** False while the view is hidden. */
+	active: boolean;
 	artifact: SessionArtifact;
 	feedbackRequestKey?: number;
 	/** The header's file menu, which takes the feedback action. */
@@ -697,6 +739,10 @@ function CloudHtmlArtifactView({
 	onFeedbackRequestConsumed?: (key: number) => void;
 	/** Called with the path of another file the page opened. */
 	onNavigate: (path: string) => void;
+	/** The page has a published link, so its comments are the published ones. */
+	published?: boolean;
+	/** Offers no feedback to the worker, as for an archived session's files. */
+	noFeedback?: boolean;
 	sendMessage: (message: string) => Promise<void>;
 	sessionId: string;
 	url: string;
@@ -706,11 +752,14 @@ function CloudHtmlArtifactView({
 	const { zoom } = useArtifactZoomTarget();
 	return (
 		<ArtifactPageFeedback
+			active={active}
 			feedbackRequestKey={feedbackRequestKey}
 			menuActions={menuActions}
+			noFeedback={noFeedback}
 			name={artifact.name}
 			onFeedbackRequestConsumed={onFeedbackRequestConsumed}
 			path={artifact.path}
+			published={published}
 			sendMessage={sendMessage}
 			sessionId={sessionId}
 		>
@@ -909,6 +958,12 @@ export function SessionArtifactsView({
 		};
 	}, [reportEngaged, zoomController]);
 	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
+	// View in chat, from the sent-comments notice, needs the chat beside the viewer.
+	useEffect(() => {
+		if (!fullscreen) return;
+		window.addEventListener(ARTIFACT_VIEW_IN_CHAT_EVENT, exitFullscreen);
+		return () => window.removeEventListener(ARTIFACT_VIEW_IN_CHAT_EVENT, exitFullscreen);
+	}, [exitFullscreen, fullscreen]);
 	// A file left open whose session's list was still loading on return, until the list settles.
 	const untilListed = useRef(Boolean(initial.untilListed));
 	useEffect(() => {
@@ -1037,6 +1092,8 @@ export function SessionArtifactsView({
 		const commentsSlug = shareOwner && shareAvailable && commentsKind && publishedUrl ? sharedArtifactLinkId(publishedUrl) : null;
 		const showingComments = commentsOpen && commentsSlug !== null && commentsKind !== null && previewVersion === null && !showingHtmlSource;
 		const commentsCover = showingComments && commentsShownFor === commentsSlug;
+		// Not published: the button that turns comment mode on, which selecting the file's text then needs.
+		const localCommentButton = !commentsSlug && commentsKind !== null && !archived && !editingFile && previewVersion === null && !showingHtmlSource;
 		return (
 			<ArtifactViewerFrame fullscreen={fullscreen} label={selected.name} onEngagedChange={onViewerEngagedChange} onExitFullscreen={exitFullscreen} onKeyDown={onViewerKeyDown}>
 				{/* One header row: back, the file's name menu (its view and file actions), an edit's Save, Share, and full screen. */}
@@ -1103,6 +1160,9 @@ export function SessionArtifactsView({
 								open={showingComments}
 								slug={commentsSlug}
 							/>
+						) : localCommentButton ? (
+							// Not published: comments wait here, for this session's agent, until sent.
+							<LocalArtifactCommentsButton queueKey={artifactCommentsKey(session.id, selected.path, hostId)} />
 						) : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -1131,12 +1191,15 @@ export function SessionArtifactsView({
 					) : cloud && selected.kind === "html" && !showingHtmlSource && previewVersion === null ? (
 						<ArtifactZoomContext.Provider value={zoomController}>
 							<CloudHtmlArtifactView
+								active={active}
 								artifact={selected}
+								noFeedback={archived}
 								feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
 								menuActions={fileMenuActions}
 								onAccessRefused={accessRefused}
 								onFeedbackRequestConsumed={onRequestConsumed}
 								onNavigate={followFrame}
+								published={commentsSlug !== null}
 								sendMessage={sendCloudFeedback}
 								sessionId={session.id}
 								url={selected.rawUrl!}
@@ -1152,6 +1215,7 @@ export function SessionArtifactsView({
 							artifactRoot={cloud ? pinned.root : undefined}
 							cloud={cloud}
 							cloudVersions={cloud ? cloudVersions : undefined}
+							commentButton={localCommentButton}
 							onAccessRefused={cloud ? accessRefused : undefined}
 							feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
 							hostId={hostId}
@@ -1160,6 +1224,7 @@ export function SessionArtifactsView({
 							previewVersion={previewVersion}
 							readOnly={!owner || archived}
 							noFeedback={archived}
+							published={commentsSlug !== null}
 							save={cloud && owner && !archived ? saveCloudArtifact : undefined}
 							sendMessage={cloud ? sendCloudFeedback : undefined}
 							sessionId={session.id}
