@@ -164,6 +164,7 @@ export class AgentBrowserRuntime {
 	private runtimeRootPromise: Promise<void> | null = null;
 	private runtimeRoot: string | null = null;
 	private disposed = false;
+	private preparePromise: Promise<void> | null = null;
 	private disposePromise: Promise<void> | null = null;
 
 	constructor(private readonly options: AgentBrowserRuntimeOptions) {
@@ -178,10 +179,15 @@ export class AgentBrowserRuntime {
 	/** Reclaim confirmed-dead run roots before the browser UI is created. */
 	async prepare(): Promise<void> {
 		if (this.disposed) throw runtimeError("AGENT_BROWSER_RUNTIME_CLOSED", "Browser automation runtime is closed");
-		if (this.platform !== "win32") {
-			await scavengeBrowserSocketAliases(this.options.dataDir, this.processAlive, this.log);
+		if (!this.preparePromise) {
+			this.preparePromise = (async () => {
+				if (this.platform !== "win32") {
+					await scavengeBrowserSocketAliases(this.options.dataDir, this.processAlive, this.log);
+				}
+				await scavengeBrowserRuntime(this.options.dataDir, this.processAlive, this.log);
+			})();
 		}
-		await scavengeBrowserRuntime(this.options.dataDir, this.processAlive, this.log);
+		await this.preparePromise;
 	}
 
 	async run(
@@ -192,6 +198,9 @@ export class AgentBrowserRuntime {
 		timeoutMs = COMMAND_TIMEOUT_MS,
 	): Promise<AgentBrowserRunResult> {
 		if (this.disposed) throw runtimeError("AGENT_BROWSER_RUNTIME_CLOSED", "Browser automation runtime is closed");
+		if (this.preparePromise) {
+			await this.preparePromise.catch(() => undefined);
+		}
 		await this.assertBinary();
 		validateAgentBrowserArguments(args);
 		const runtime = await this.ensureSession(sessionId, provider);
