@@ -19,13 +19,19 @@ type fakeConnectorClaude struct {
 	connectors   []domain.AgentConnector
 	servers      []domain.AgentMCPServer
 	connectorErr error
+	during       func(read int) // runs inside each read, outside the fake's lock
 }
 
 func (f *fakeConnectorClaude) Connectors(_ context.Context, home string) (domain.AgentConnectorSet, error) {
 	f.connectorsMu.Lock()
-	defer f.connectorsMu.Unlock()
 	f.homes = append(f.homes, home)
-	return domain.AgentConnectorSet{Connectors: f.connectors, MCPServers: f.servers}, f.connectorErr
+	read, during, err := len(f.homes), f.during, f.connectorErr
+	set := domain.AgentConnectorSet{Connectors: f.connectors, MCPServers: f.servers}
+	f.connectorsMu.Unlock()
+	if during != nil {
+		during(read)
+	}
+	return set, err
 }
 
 func (f *fakeConnectorClaude) reads() []string {
@@ -207,5 +213,55 @@ func TestConnectorsCodexAPIKeyKeepsMCPServers(t *testing.T) {
 	}
 	if got := provider.reads(); len(got) != 1 || got[0] != "/accounts/key" {
 		t.Fatalf("reads = %v, want one of the account's folder", got)
+	}
+}
+
+// A refresh asked for while a read is under way waits for it, then reads
+// again: that read started before the refresh, so it may predate the change
+// the refresh is looking for, even though it finished after.
+func TestConnectorsRefreshDuringAReadReadsAgain(t *testing.T) {
+	var clockMu sync.Mutex
+	clock := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	nowCalls := 0
+	advance := func(d time.Duration) { clockMu.Lock(); clock = clock.Add(d); clockMu.Unlock() }
+	calls := func() int { clockMu.Lock(); defer clockMu.Unlock(); return nowCalls }
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	provider := &fakeConnectorClaude{during: func(read int) {
+		if read == 1 {
+			close(entered)
+			<-release
+		}
+	}}
+	svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	svc.now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); nowCalls++; return clock }
+	id := domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude)
+
+	first := make(chan error, 1)
+	go func() { _, err := svc.Connectors(context.Background(), id, false); first <- err }()
+	<-entered
+
+	advance(time.Second)
+	before := calls()
+	refreshed := make(chan error, 1)
+	go func() { _, err := svc.Connectors(context.Background(), id, true); refreshed <- err }()
+	// Wait until the refresh has noted when it was asked for, then let the
+	// first read finish after it.
+	for deadline := time.Now().Add(5 * time.Second); calls() == before; {
+		if time.Now().After(deadline) {
+			t.Fatal("the refresh never started")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	advance(4 * time.Second)
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-refreshed; err != nil {
+		t.Fatal(err)
+	}
+	if got := len(provider.reads()); got != 2 {
+		t.Fatalf("reads = %d, want the refresh to read again after the earlier read", got)
 	}
 }
