@@ -727,6 +727,23 @@ describe("Cloud project Coder template options", () => {
 });
 
 describe("Cloud project sandbox settings", () => {
+	// A control plane with sandbox settings says whether the user may edit them.
+	beforeEach(() => { project = { ...project, canEditSandbox: true }; });
+
+	it("does not claim a value when the control plane has no sandbox settings", async () => {
+		// A server from before them sends no canEditSandbox and no keys, and its
+		// agents can in fact use sudo: an off switch would say otherwise.
+		const { canEditSandbox: _absent, ...older } = project;
+		project = older;
+		mount("sandbox");
+		expect(await screen.findByText("Agents can use sudo")).toBeInTheDocument();
+		expect(await screen.findByText("Docker (Coder sandboxes)")).toBeInTheDocument();
+		expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+		expect(screen.getAllByText("Not supported by this Cloud server yet.")).toHaveLength(2);
+		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
+		expect(mocks.patch).not.toHaveBeenCalled();
+	});
+
 	it("shows Docker on when the project has no sandboxDocker key, and sudo off", async () => {
 		mount("sandbox");
 		expect(await screen.findByRole("switch", { name: "Docker (Coder sandboxes)" })).toBeChecked();
@@ -799,7 +816,7 @@ describe("Cloud project sandbox settings", () => {
 		expect(screen.getByText(/Takes effect for new sandboxes/)).toBeInTheDocument();
 	});
 
-	it("keeps the switches editable when the server does not say, and shows another 403 inline", async () => {
+	it("shows another 403 inline and keeps the switch editable", async () => {
 		mocks.patch.mockRejectedValueOnce(new CloudCpError("Forbidden by policy", { status: 403, code: "forbidden" }));
 		mount("sandbox");
 		const sudo = await screen.findByRole("switch", { name: "Agents can use sudo" });
@@ -816,6 +833,9 @@ describe("Cloud project sandbox settings", () => {
 
 	it("goes read-only when a save is refused with sandbox_settings_forbidden", async () => {
 		mocks.patch.mockRejectedValueOnce(new CloudCpError("only the project's creator or an organization owner or admin can change Docker or sudo", { status: 403, code: "sandbox_settings_forbidden" }));
+		// The read after the refusal agrees: this user may not edit.
+		let reads = 0;
+		mocks.get.mockImplementation(async () => { reads += 1; return { project: reads > 1 ? { ...project, canEditSandbox: false } : project }; });
 		mount("sandbox");
 		const sudo = await screen.findByRole("switch", { name: "Agents can use sudo" });
 		await userEvent.click(sudo);

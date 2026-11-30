@@ -152,9 +152,12 @@ type SandboxConfigKey = "sandboxDocker" | "agentsCanUseSudo";
  */
 export function CloudProjectSandboxSettings({ project, showDocker }: { project: CloudCpProject; showDocker: boolean }) {
 	const { t } = useTranslation();
-	// false means this user may not change them; absent (an older server) means
-	// unknown, so the switches stay editable and the server's 403 answers. Read
-	// from the current project: a save or refetch puts the server's answer there.
+	// The control plane that has these settings always says whether the user
+	// may change them (canEditSandbox); without it the server has none, and its
+	// agents may well have sudo, so no row claims a value. false means this user
+	// may not change them. Read from the current project: a save or refetch puts
+	// the server's answer there.
+	const serverHasSettings = typeof project.canEditSandbox === "boolean";
 	// A save refused with sandbox_settings_forbidden (a role lowered after the
 	// page loaded) makes both switches read-only and reads the project again.
 	// Once that read says whether the user may edit (canEditSandbox), it alone
@@ -169,7 +172,7 @@ export function CloudProjectSandboxSettings({ project, showDocker }: { project: 
 			if (typeof queryClient.getQueryData<CloudCpProject>(queryKey)?.canEditSandbox === "boolean") setForbidden(false);
 		}, () => undefined);
 	};
-	const rowProps = { project, readOnly: forbidden || project.canEditSandbox === false, onForbidden };
+	const rowProps = { project, serverHasSettings, readOnly: forbidden || project.canEditSandbox === false, onForbidden };
 	return <SettingsGroup title={t("settings.project.sandbox.title")} titleHidden grouped>
 		{showDocker ? <SandboxSwitchRow {...rowProps} configKey="sandboxDocker" id="project-sandbox-docker"
 			label={t("settings.project.sandbox.docker")} description={t("settings.project.sandbox.dockerDescription")}
@@ -185,8 +188,9 @@ export function CloudProjectSandboxSettings({ project, showDocker }: { project: 
  * from before the setting rejects the key; the switch then says so and stays
  * disabled instead of flipping back on every try.
  */
-function SandboxSwitchRow({ project, readOnly, onForbidden, configKey, id, label, description, checkedOf }: {
+function SandboxSwitchRow({ project, serverHasSettings, readOnly, onForbidden, configKey, id, label, description, checkedOf }: {
 	project: CloudCpProject;
+	serverHasSettings: boolean;
 	readOnly: boolean;
 	onForbidden: () => void;
 	configKey: SandboxConfigKey;
@@ -227,7 +231,7 @@ function SandboxSwitchRow({ project, readOnly, onForbidden, configKey, id, label
 	const shown = save.isPending && save.variables !== undefined ? save.variables : saved;
 	// The description stays; why the switch cannot change, or that a save
 	// failed, goes under it. The server's own words (English) are the tooltip.
-	const status = unsupported ? t("settings.project.sandbox.unsupported") : readOnly ? t("settings.project.sandbox.readOnly") : undefined;
+	const status = unsupported || !serverHasSettings ? t("settings.project.sandbox.unsupported") : readOnly ? t("settings.project.sandbox.readOnly") : undefined;
 	const shownDescription = status ? <>
 		{description}
 		<span className="block">{status}</span>
@@ -237,6 +241,7 @@ function SandboxSwitchRow({ project, readOnly, onForbidden, configKey, id, label
 			{t("settings.project.saveFailed")}
 		</span>
 	</> : description;
+	if (!serverHasSettings) return <SettingsRow label={label} description={shownDescription} />;
 	return <SettingsRow label={label} description={shownDescription}>
 		<Switch id={id} aria-label={label} checked={shown} disabled={unsupported || readOnly || anySaving}
 			onCheckedChange={(checked) => save.mutate(checked)} />
