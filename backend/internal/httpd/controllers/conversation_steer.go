@@ -41,23 +41,23 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	attachmentErr := stagedImageSteerNeedsID(req.Attachments, req.ClientMessageID)
-	attachments := req.Attachments
-	if attachmentErr == nil {
-		attachments, attachmentErr = c.stagedImages(r.Context(), chi.URLParam(r, "sessionId"), req.Attachments)
-	}
-	if attachmentErr != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			attachmentErr.code, attachmentErr.message, nil)
-		return
-	}
-	content, attachmentErr := conversationContent(SendConversationMessageRequest{
-		Attachments: attachments,
-	})
-	if attachmentErr != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			attachmentErr.code, attachmentErr.message, nil)
-		return
+	// A recovery only reads the receipt, which ignores the content, as /steer's
+	// does: its staged files may be gone by now, and reading them is wasted work.
+	var content []ports.ChatContent
+	if !req.RecoverOnly {
+		attachmentErr := stagedImageSteerNeedsID(req.Attachments, req.ClientMessageID)
+		attachments := req.Attachments
+		if attachmentErr == nil {
+			attachments, attachmentErr = c.stagedImages(r.Context(), chi.URLParam(r, "sessionId"), req.Attachments)
+		}
+		if attachmentErr == nil {
+			content, attachmentErr = conversationContent(SendConversationMessageRequest{Attachments: attachments})
+		}
+		if attachmentErr != nil {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+				attachmentErr.code, attachmentErr.message, nil)
+			return
+		}
 	}
 	result, err := svc.SteerOrSend(
 		r.Context(),

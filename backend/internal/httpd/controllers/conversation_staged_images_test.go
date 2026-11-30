@@ -170,6 +170,23 @@ func TestStagedImageSteerNeedsAClientMessageID(t *testing.T) {
 	}
 }
 
+// A steer-or-send recovery only asks for its receipt: a staged image it names
+// may be gone by now, and must not answer for the receipt.
+func TestStagedImageSteerOrSendRecoveryIgnoresTheFiles(t *testing.T) {
+	stub := &stagedImagesStub{fakeConversationService: &fakeConversationService{}, steerErr: chatsvc.ErrSteerDeliveryUncertain}
+	server := stagedImagesServer(t, stub)
+	status, body := postStagedImageJSON(t, server, "/api/v1/sessions/p1-1/conversation/steer-or-send", map[string]any{
+		"text": "look", "clientMessageId": "steer-gone", "recoverOnly": true,
+		"attachments": []map[string]string{stagedImage(".ao/attachments/attachment-ffff.png")},
+	})
+	if status != http.StatusConflict || !strings.Contains(string(body), "CHAT_STEER_UNCERTAIN") {
+		t.Fatalf("status = %d, body = %s; want the receipt's CHAT_STEER_UNCERTAIN", status, body)
+	}
+	if len(stub.steered.Content) != 0 || stub.steered.ClientMessageID != "steer-gone" {
+		t.Fatalf("recovery handed the service %+v, want only its client message id", stub.steered)
+	}
+}
+
 // A send or steer the lease triggers refused (its staged file was taken after
 // it was read) was not accepted: the client gets a definite answer.
 func TestStagedImageDiscardedBeforeAcceptanceIsADefiniteRefusal(t *testing.T) {
