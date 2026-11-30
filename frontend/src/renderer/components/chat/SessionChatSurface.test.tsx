@@ -601,6 +601,23 @@ describe("SessionChatSurface usage-limited chat", () => {
 		expect(sent.continuation).toBeUndefined();
 	});
 
+	it.each([
+		{ name: "asks for Ultracode when Claude Code is picked with it on", harness: "claude-code", ultracode: true, ultra: true },
+		{ name: "sends the plain prompt when Ultracode is off", harness: "claude-code", ultracode: false, ultra: false },
+		{ name: "sends the plain prompt to another agent even with Ultracode on", harness: "opencode", ultracode: true, ultra: false },
+	])("Resume $name", async ({ harness, ultracode, ultra }) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex", turns: [limited] } as typeof conversationState.snapshot;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness, ultracode });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		const text = (conversationCommandState.send.mock.calls[0]![0] as { text: string }).text;
+		expect(text.startsWith("Ultracode:\n")).toBe(ultra);
+	});
+
 	it("reuses one message id for a Resume whose request got no answer, and a new one for the next", async () => {
 		withTurns([limited]);
 		conversationCommandState.send = vi.fn().mockRejectedValueOnce(new Error("no answer")).mockResolvedValue(undefined);

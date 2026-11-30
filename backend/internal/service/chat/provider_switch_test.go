@@ -212,7 +212,7 @@ func TestPlainProviderSwitchMovesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T
 // not a stopped-task continuation: a usage-limit turn failed rather than stopped, so the
 // daemon has no stopped task to continue and refuses the continuation.
 func TestSwitchAndSendAMessageBehindAHeldQueueRunsOnTheNewAgent(t *testing.T) {
-	h, _, _ := newEditHarness(t, false)
+	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 	holdQueueBehindUsageLimit(t, h)
 
@@ -224,6 +224,30 @@ func TestSwitchAndSendAMessageBehindAHeldQueueRunsOnTheNewAgent(t *testing.T) {
 	}
 	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessClaudeCode {
 		t.Fatalf("session = %+v found=%v err=%v, want it on Claude", record, found, err)
+	}
+	// The new agent gets the held message first, then the one sent with the switch once that
+	// turn completes: the queue keeps its order.
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+	awaitTexts := func(n int) []string {
+		var got []string
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if got = claude.sentTexts(); len(got) >= n {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return got
+	}
+	if got := awaitTexts(1); len(got) != 1 || !strings.Contains(got[0], "queued behind it") {
+		t.Fatalf("Claude received %q, want the held message first", got)
+	}
+	claude.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
+	if got := awaitTexts(2); len(got) != 2 || !strings.Contains(got[1], "Carry on with the request above.") {
+		t.Fatalf("Claude received %q, want the message sent with the switch after the held one", got)
 	}
 }
 

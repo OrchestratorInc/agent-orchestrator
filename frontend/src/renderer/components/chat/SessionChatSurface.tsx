@@ -700,7 +700,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		? async (limitedTurnId: string) => {
 			const key = `${renderSnapshot?.conversationId}:${renderSnapshot?.activeBranchId ?? ""}:${limitedTurnId}:${pendingSwitch.harness}`;
 			if (resumeIntent.current?.key !== key) resumeIntent.current = { key, clientMessageId: crypto.randomUUID() };
-			const sent = await sendThroughPick({ text: RESUME_ON_PICKED_AGENT_PROMPT, clientMessageId: resumeIntent.current.clientMessageId });
+			// Ultracode is asked for in each message, as an ordinary send does it.
+			const text = pendingSwitch.harness === "claude-code" && pendingSwitch.ultracode
+				? withUltracode(RESUME_ON_PICKED_AGENT_PROMPT)
+				: RESUME_ON_PICKED_AGENT_PROMPT;
+			const sent = await sendThroughPick({ text, clientMessageId: resumeIntent.current.clientMessageId });
 			resumeIntent.current = undefined;
 			return sent;
 		}
