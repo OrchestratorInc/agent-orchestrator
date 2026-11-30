@@ -657,6 +657,11 @@ export type WorkspaceSummary = {
 	 * as a project.
 	 */
 	standaloneAgent?: boolean;
+	/**
+	 * A Cloud project's main repository URL. Local projects leave it unset:
+	 * their origin comes from the daemon's project details.
+	 */
+	repo?: string;
 	/** Local checkout path; empty string for cloud projects (no local folder). */
 	path: string;
 	folderMissing?: boolean;

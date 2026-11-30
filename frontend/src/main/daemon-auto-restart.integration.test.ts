@@ -115,6 +115,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
 		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit: async () => undefined,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
+		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {
