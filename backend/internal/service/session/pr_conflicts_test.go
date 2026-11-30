@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -102,15 +103,17 @@ func TestPRConflictFilesMergesOnlyOncePerPairOfCommits(t *testing.T) {
 		t.Fatalf("a repeat ran %d git processes, the first ran %d: the merge was not cached", second, first)
 	}
 
-	// A moved base is a new pair of commits and must be computed again.
+	// A moved base is a new pair of commits and must be computed again: the
+	// base is looked up afresh and merged. The head, still the same commit, is
+	// not checked again.
 	runGit(t, repo, "checkout", "main")
 	commitFile(t, repo, "later.go")
 	runGit(t, repo, "push", "origin", "main")
 	runGit(t, repo, "checkout", "feat/x")
 	before := calls()
 	svc.prConflictFiles(context.Background(), repo, pr)
-	if calls()-before < first {
-		t.Fatalf("a moved base ran %d git processes, want a fresh merge (about %d)", calls()-before, first)
+	if n := calls() - before; n < 2 {
+		t.Fatalf("a moved base ran %d git processes, want a fresh base lookup and merge (2)", n)
 	}
 }
 
@@ -139,5 +142,100 @@ func TestListPRSummariesNamesConflictFilesOnlyForAnOpenConflictingPR(t *testing.
 	}
 	if files := byNumber[3].Mergeability.ConflictFiles; len(files) != 0 {
 		t.Fatalf("mergeable PR conflict files = %+v, want none", files)
+	}
+}
+
+// The board reads every card's PRs at once, so a repeat read of an unchanged
+// conflicting PR must not start git at all: the head check and the base lookup
+// are remembered along with the merge.
+func TestPRConflictFilesRepeatReadRunsNoGit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("counts git through a shell wrapper")
+	}
+	repo, head := conflictRepo(t, "x.txt")
+	svc := &Service{}
+	pr := domain.PullRequest{HeadSHA: head, TargetBranch: "main"}
+	calls := countGitCalls(t)
+
+	first := svc.prConflictFiles(context.Background(), repo, pr)
+	if want := []string{"x.txt"}; !reflect.DeepEqual(first, want) {
+		t.Fatalf("conflict files = %v, want %v", first, want)
+	}
+	before := calls()
+	second := svc.prConflictFiles(context.Background(), repo, pr)
+	if n := calls() - before; n != 0 {
+		t.Fatalf("a repeat read ran %d git processes, want 0", n)
+	}
+	if !reflect.DeepEqual(second, first) {
+		t.Fatalf("repeat read = %v, want %v", second, first)
+	}
+}
+
+// Session workspaces are linked worktrees, whose refs live in the main
+// repository's git directory. A base moved from the main checkout must be seen
+// by the next read in the worktree.
+func TestPRConflictFilesSeesABaseMovedFromAnotherWorktree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("counts git through a shell wrapper")
+	}
+	repo, head := conflictRepo(t, "x.txt")
+	worktree := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repo, "worktree", "add", "--detach", worktree, head)
+	svc := &Service{}
+	pr := domain.PullRequest{HeadSHA: head, TargetBranch: "main"}
+	calls := countGitCalls(t)
+
+	if got, want := svc.prConflictFiles(context.Background(), worktree, pr), []string{"x.txt"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conflict files = %v, want %v", got, want)
+	}
+	before := calls()
+	svc.prConflictFiles(context.Background(), worktree, pr)
+	if n := calls() - before; n != 0 {
+		t.Fatalf("a repeat read in a linked worktree ran %d git processes, want 0", n)
+	}
+
+	// main takes the branch's side of x.txt, so the merge becomes clean.
+	runGit(t, repo, "checkout", "main")
+	writeWorkspaceFile(t, repo, "x.txt", "branch side\n")
+	runGit(t, repo, "commit", "-am", "take the branch side")
+	runGit(t, repo, "push", "origin", "main")
+
+	before = calls()
+	got := svc.prConflictFiles(context.Background(), worktree, pr)
+	if calls()-before == 0 {
+		t.Fatal("a moved base ran no git: the old base was reused")
+	}
+	if len(got) != 0 || got == nil {
+		t.Fatalf("conflict files after the base took the branch side = %v, want none", got)
+	}
+}
+
+// A head that is not local yet is checked once, and again only after a ref
+// moves, since the fetch that brings it moves one.
+func TestPRConflictFilesRechecksAMissingHeadOnlyAfterRefsMove(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("counts git through a shell wrapper")
+	}
+	repo, _ := conflictRepo(t, "x.txt")
+	svc := &Service{}
+	pr := domain.PullRequest{HeadSHA: strings.Repeat("a", 40), TargetBranch: "main"}
+	calls := countGitCalls(t)
+
+	if got := svc.prConflictFiles(context.Background(), repo, pr); got != nil {
+		t.Fatalf("conflict files = %v, want nil (head not local)", got)
+	}
+	before := calls()
+	svc.prConflictFiles(context.Background(), repo, pr)
+	if n := calls() - before; n != 0 {
+		t.Fatalf("a repeat read of a missing head ran %d git processes, want 0", n)
+	}
+
+	runGit(t, repo, "checkout", "main")
+	commitFile(t, repo, "later.go")
+	runGit(t, repo, "push", "origin", "main")
+	before = calls()
+	svc.prConflictFiles(context.Background(), repo, pr)
+	if calls()-before == 0 {
+		t.Fatal("after a ref moved, a missing head was not checked again")
 	}
 }
