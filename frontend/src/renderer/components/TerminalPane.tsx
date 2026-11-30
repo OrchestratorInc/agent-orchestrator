@@ -1198,7 +1198,7 @@ function AttachedTerminal({
 	// A shell pane has no session, so it hands the hook its handle directly
 	// instead of reading one off `attachSession`.
 	const shellTerminalHandleId = terminalTarget?.kind === "shell" ? terminalTarget.handleId : undefined;
-	const { attach, state, error, replaySettled, hasAttached, syncVisibleSize, wake } = useTerminalSession(attachSession, {
+	const { attach, state, error, replaySettled, hasAttached, syncVisibleSize, wake, paused } = useTerminalSession(attachSession, {
 		coverInitialReplay: terminalTarget?.kind !== "reviewer",
 		// Cloud workers can acknowledge a terminal before the coding agent emits
 		// its first screen. Keep the loading surface visible through that gap.
@@ -1399,9 +1399,11 @@ function AttachedTerminal({
 		Boolean(attachSession?.cloud) &&
 		!hasAttached &&
 		Boolean(error?.includes("WebSocket cannot connect"));
+	// A pane waiting on its paused session says so (a click or a key wakes it),
+	// not "reattaching".
 	const banner = isCloudConnectError
 		? undefined
-		: bannerText(state, t, hasAttached, Boolean(attachSession?.cloud), error);
+		: paused ? t("cloud.lifecycle.paused") : bannerText(state, t, hasAttached, Boolean(attachSession?.cloud), error);
 	const showEmptyState = !handleId;
 	// Cover xterm while the attachment buffers the initial replay, so the pane
 	// appears already drawn at the tail instead of visibly scrolling down to it.

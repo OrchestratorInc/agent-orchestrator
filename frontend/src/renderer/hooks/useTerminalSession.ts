@@ -206,6 +206,9 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 	// still checking in) and reserve "disconnected — reattaching" for a genuine
 	// mid-session drop.
 	const [hasAttached, setHasAttached] = useState(false);
+	// A cloud pane waiting on its paused session: it shows the session paused,
+	// and a click or a key wakes it.
+	const [paused, setPaused] = useState(false);
 
 	const sessionRef = useRef(session);
 	sessionRef.current = session;
@@ -269,6 +272,9 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// The current attachment's flush, published so teardown can land buffered
 		// bytes instead of discarding them (the closure lives inside connect).
 		flushReplay: null as ((preserveBeforeTeardown?: boolean) => void) | null,
+		// Puts the current cloud attachment into waiting on its paused session
+		// (published from connect, like flushReplay).
+		markPaused: null as (() => void) | null,
 	});
 
 	const transition = useCallback((next: TerminalSessionState) => {
@@ -444,6 +450,8 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		const wake = r.wakeNext;
 		r.wakeNext = false;
 		r.awaitingWake = false;
+		r.markPaused = null;
+		setPaused(false);
 		const baseMux = (optionsRef.current.createMux ?? defaultCreateMux)({ wake });
 		// Cloud panes ride a real network round trip per keystroke, so wrap their
 		// mux with line-buffered local input (see lib/terminal-local-echo.ts): typed
@@ -705,6 +713,24 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		};
 		r.flushReplay = (preserveBeforeTeardown = false) =>
 			flushReplay(false, preserveBeforeTeardown);
+		// Waits on the paused session: no input goes over this attachment, the
+		// pane shows the session paused, and a click or a key wakes it
+		// (wakeConnect). Also run when the session status the app tracks says the
+		// session paused while this stream is still open: the paused sandbox's
+		// socket can take minutes to end, and until then the pane would look
+		// connected and a click would do nothing.
+		let pausedHere = false;
+		const markPaused = () => {
+			if (!isCurrentAttachment(generation, handle, mux)) return;
+			pausedHere = true;
+			flushReplay(false, true);
+			clearOpenTimer(generation);
+			r.inputReady = false;
+			transition("reattaching");
+			r.awaitingWake = true;
+			setPaused(true);
+		};
+		r.markPaused = markPaused;
 
 		r.disposers.push(
 			mux.onData(handle, (bytes) => {
@@ -806,6 +832,15 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			}),
 			mux.onConnectionChange((connectionState) => {
 				if (!isCurrentAttachment(generation, handle, mux)) return;
+				// The stream of a pane already waiting on its paused session ends
+				// (the paused sandbox's socket times out): keep waiting. A
+				// reconnect now would only be refused as paused.
+				if ((connectionState === "closed" || connectionState === "waiting") && r.awaitingWake && pausedHere) {
+					flushReplay(false, true);
+					clearOpenTimer(generation);
+					r.inputReady = false;
+					return;
+				}
 				// "closed" = a genuine socket failure (ticket minted but the
 				// WebSocket dropped or never opened); "waiting" = the worker is
 				// still provisioning (mint 409), which reconnects the same way but
@@ -826,11 +861,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 					// The session is paused and this connection did not ask to wake
 					// it: wait, without polling, until the pane is shown or the
 					// person types in it (or the session wakes some other way).
-					flushReplay(false, true);
-					clearOpenTimer(generation);
-					r.inputReady = false;
-					transition("reattaching");
-					r.awaitingWake = true;
+					markPaused();
 				}
 			}),
 		);
@@ -1130,6 +1161,16 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		connect();
 	}, [cloudDesiredState, connect, transition]);
 
+	// The session paused (the session status the app tracks says so) while
+	// this pane's stream is still open: the paused sandbox's socket can take
+	// minutes to end, so the pane waits on it now, shows it paused, and wakes it
+	// on a click or a key, instead of looking connected and ignoring both.
+	useEffect(() => {
+		const r = runtime.current;
+		if (cloudDesiredState !== "paused" || r.awaitingWake || r.detached) return;
+		r.markPaused?.();
+	}, [cloudDesiredState]);
+
 	useLayoutEffect(() => {
 		if (!isVisible) parkOffScreen();
 	}, [isVisible, parkOffScreen]);
@@ -1197,5 +1238,6 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 
 	// wake: the person clicked into the pane; one waiting (off screen, or on a
 	// paused session) reconnects and its ticket may wake the session.
-	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize, wake: wakeConnect };
+	// paused: the pane waits on its paused session (a click or a key wakes it).
+	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize, wake: wakeConnect, paused };
 }

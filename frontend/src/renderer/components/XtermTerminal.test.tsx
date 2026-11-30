@@ -3633,3 +3633,73 @@ describe("useTerminalSession cloud wake by click", () => {
 		expect(wakes).toEqual([true, true]);
 	});
 });
+
+describe("useTerminalSession follows its session pausing", () => {
+	// A cloud pane whose session's desired state the test sets, as the session
+	// list reports it, with its mux connections recorded.
+	function pausablePane() {
+		const sessionFor = (desiredState: string) => ({
+			id: "cloud-3", provider: "opencode", terminalHandleId: "cloud-pane-3",
+			cloud: { orgId: "org-1", desiredState, observedState: desiredState === "paused" ? "stopped" : "running" },
+		}) as unknown as WorkspaceSession;
+		const wakes: boolean[] = [];
+		const changes: Array<(state: "open" | "closed" | "waiting" | "paused") => void> = [];
+		const opened: Array<() => void> = [];
+		const sendInputs: Array<ReturnType<typeof vi.fn<TerminalMux["sendInput"]>>> = [];
+		const createMux = vi.fn(({ wake }: { wake: boolean }): TerminalMux => {
+			const index = wakes.length;
+			wakes.push(wake);
+			sendInputs[index] = vi.fn<TerminalMux["sendInput"]>();
+			return {
+				open: vi.fn(), close: vi.fn(), resize: vi.fn(), dispose: vi.fn(), sendInput: sendInputs[index],
+				onData: () => () => {},
+				onOpened: (_id, listener) => { opened[index] = listener; return () => {}; },
+				onExit: () => () => {}, onError: () => () => {},
+				onConnectionChange: (listener) => { changes[index] = listener; return () => {}; },
+			};
+		});
+		const hook: { terminal?: AttachableTerminal; wake?: () => void; paused?: boolean } = {};
+		function Pane({ desired }: { desired: string }) {
+			const terminal = useTerminalSession(sessionFor(desired), { daemonReady: true, isVisible: true, createMux });
+			hook.wake = terminal.wake;
+			hook.paused = terminal.paused;
+			return <XtermTerminal theme="dark" onReady={(attachable) => { hook.terminal = attachable; return terminal.attach(attachable); }} />;
+		}
+		const client = new QueryClient();
+		const view = render(<QueryClientProvider client={client}><Pane desired="running" /></QueryClientProvider>);
+		const set = (desired: string) => view.rerender(<QueryClientProvider client={client}><Pane desired={desired} /></QueryClientProvider>);
+		return { createMux, wakes, changes, opened, sendInputs, hook, set };
+	}
+
+	// The paused sandbox's stream stayed open for about two minutes after the
+	// pause: the pane looked connected, showed no paused state, and a click did
+	// nothing. It now follows the session status the app tracks.
+	it("shows the session paused as soon as it pauses, though its stream is still open, and a key wakes it", async () => {
+		const pane = pausablePane();
+		act(() => pane.opened[0]());
+		expect(pane.hook.paused).toBe(false);
+		pane.set("paused");
+		await waitFor(() => expect(pane.hook.paused).toBe(true));
+		// The old stream ending later is no reason to reconnect: it would only be refused.
+		act(() => pane.changes[0]("closed"));
+		await act(() => new Promise((resolve) => setTimeout(resolve, 1_200)));
+		expect(pane.createMux).toHaveBeenCalledTimes(1);
+		// A key wakes it, and is delivered once the woken terminal takes input.
+		act(() => { pane.hook.terminal!.sendUserInput("ls\r", "keyboard"); });
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
+		expect(pane.wakes).toEqual([true, true]);
+		act(() => pane.opened[1]());
+		await waitFor(() => expect(pane.sendInputs[1]).toHaveBeenCalledWith("cloud-pane-3", "ls\r"));
+		expect(pane.hook.paused).toBe(false);
+	});
+
+	it("wakes a pane its session paused under on a click", async () => {
+		const pane = pausablePane();
+		act(() => pane.opened[0]());
+		pane.set("paused");
+		await waitFor(() => expect(pane.hook.paused).toBe(true));
+		act(() => pane.hook.wake!());
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
+		expect(pane.wakes).toEqual([true, true]);
+	});
+});
