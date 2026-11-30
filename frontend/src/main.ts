@@ -936,7 +936,11 @@ const WINDOW_SHOW_FALLBACK_MS = 2_500;
 /** Windows created hidden whose showWhenRendererLoaded has not shown them yet. */
 const windowsAwaitingFirstShow = new WeakSet<BaseWindow>();
 
-function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void {
+function showWhenRendererLoaded(
+	window: BaseWindow,
+	contents: WebContents,
+	restore?: { maximized?: boolean; fullscreen?: boolean },
+): void {
 	let shown = false;
 	windowsAwaitingFirstShow.add(window);
 	const show = () => {
@@ -946,6 +950,10 @@ function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void
 		clearTimeout(fallback);
 		if (window.isDestroyed() || window.isVisible()) return;
 		window.show();
+		// Apply maximize/fullscreen only on first show: calling maximize() on a
+		// hidden BaseWindow shows it prematurely before the renderer has loaded.
+		if (restore?.maximized) window.maximize();
+		if (restore?.fullscreen) window.setFullScreen(true);
 	};
 	const fallback = setTimeout(show, WINDOW_SHOW_FALLBACK_MS);
 	contents.once("did-finish-load", show);
@@ -1274,8 +1282,6 @@ async function createWindowInternal(): Promise<void> {
 					}),
 	};
 	mainWindow = new BaseWindow(windowOptions);
-	if (restoredWindowState?.maximized) mainWindow.maximize();
-	if (restoredWindowState?.fullscreen) mainWindow.setFullScreen(true);
 	const composition = createWindowComposition({
 		mainWindow,
 		WebContentsView,
@@ -1549,7 +1555,10 @@ async function createWindowInternal(): Promise<void> {
 	}
 
 	mainWindow.once("show", () => launchTiming.mark("windowShown"));
-	showWhenRendererLoaded(mainWindow, shellWebContents);
+	showWhenRendererLoaded(mainWindow, shellWebContents, {
+		maximized: restoredWindowState?.maximized,
+		fullscreen: restoredWindowState?.fullscreen,
+	});
 	void shellWebContents.loadURL(rendererUrl());
 
 	if (isDev && process.env.AO_OPEN_DEVTOOLS === "1") {

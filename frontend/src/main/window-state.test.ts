@@ -47,17 +47,27 @@ describe("window-state", () => {
 		expect(readWindowState(dir)).toBeNull();
 	});
 
-	it("captures normal bounds when maximized or fullscreen", () => {
+	it("captures normal bounds when maximized, fullscreen, or minimized", () => {
 		const normal = { x: 100, y: 50, width: 1280, height: 800 };
 		const full = { x: 0, y: 0, width: 2560, height: 1440 };
 		expect(
 			captureWindowState({
 				isMaximized: () => true,
+				isMinimized: () => false,
 				isFullScreen: () => false,
 				getBounds: () => full,
 				getNormalBounds: () => normal,
 			}),
 		).toEqual({ bounds: normal, maximized: true, fullscreen: false });
+		expect(
+			captureWindowState({
+				isMaximized: () => false,
+				isMinimized: () => true,
+				isFullScreen: () => false,
+				getBounds: () => full,
+				getNormalBounds: () => normal,
+			}),
+		).toEqual({ bounds: normal, maximized: false, fullscreen: false });
 	});
 
 	it("rejects saved bounds that are off-screen on current displays", () => {
@@ -70,8 +80,8 @@ describe("window-state", () => {
 		expect(resolveRestoredWindowState(offscreen, displays, { minWidth: 960, minHeight: 640 })).toBeNull();
 	});
 
-	it("clamps restored bounds to minimum dimensions when visible", () => {
-		const displays: DisplayWorkArea[] = [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
+	it("clamps restored bounds between minimum dimensions and the matched display workArea", () => {
+		const displays: DisplayWorkArea[] = [{ workArea: { x: 0, y: 0, width: 1440, height: 900 } }];
 		const small: PersistedWindowState = {
 			bounds: { x: 50, y: 50, width: 500, height: 400 },
 			maximized: false,
@@ -81,6 +91,16 @@ describe("window-state", () => {
 			bounds: { x: 50, y: 50, width: 960, height: 640 },
 			maximized: false,
 			fullscreen: true,
+		});
+		const oversized: PersistedWindowState = {
+			bounds: { x: 20, y: 20, width: 2560, height: 1440 },
+			maximized: false,
+			fullscreen: false,
+		};
+		expect(resolveRestoredWindowState(oversized, displays, { minWidth: 960, minHeight: 640 })).toEqual({
+			bounds: { x: 20, y: 20, width: 1440, height: 900 },
+			maximized: false,
+			fullscreen: false,
 		});
 	});
 });

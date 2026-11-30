@@ -20,6 +20,7 @@ export type DisplayWorkArea = {
 
 export type WindowStateSource = {
 	isMaximized(): boolean;
+	isMinimized(): boolean;
 	isFullScreen(): boolean;
 	getBounds(): WindowBounds;
 	getNormalBounds(): WindowBounds;
@@ -49,9 +50,10 @@ function isValidBounds(value: unknown): value is WindowBounds {
 export function captureWindowState(window: WindowStateSource): PersistedWindowState {
 	const maximized = window.isMaximized();
 	const fullscreen = window.isFullScreen();
-	// Maximized and fullscreen windows keep their pre-maximized normal bounds so
-	// unmaximizing after a restart restores the expected size.
-	const raw = maximized || fullscreen ? window.getNormalBounds() : window.getBounds();
+	// Maximized, fullscreen, and minimized windows keep their pre-maximized normal
+	// bounds so restoring after a restart returns to the expected size. (On macOS,
+	// Electron reports isMaximized() as false while minimized.)
+	const raw = maximized || fullscreen || window.isMinimized() ? window.getNormalBounds() : window.getBounds();
 	return {
 		bounds: {
 			x: Math.round(raw.x),
@@ -113,15 +115,22 @@ export function resolveRestoredWindowState(
 	minSize: { minWidth: number; minHeight: number },
 ): PersistedWindowState | null {
 	if (!saved) return null;
-	const bounds: WindowBounds = {
+	const candidate: WindowBounds = {
 		x: Math.round(saved.bounds.x),
 		y: Math.round(saved.bounds.y),
 		width: Math.max(minSize.minWidth, Math.round(saved.bounds.width)),
 		height: Math.max(minSize.minHeight, Math.round(saved.bounds.height)),
 	};
-	if (!displays.some((display) => overlapsWorkArea(bounds, display.workArea))) {
+	const matched = displays.find((display) => overlapsWorkArea(candidate, display.workArea));
+	if (!matched) {
 		return null;
 	}
+	const bounds: WindowBounds = {
+		x: candidate.x,
+		y: candidate.y,
+		width: Math.max(minSize.minWidth, Math.min(candidate.width, matched.workArea.width)),
+		height: Math.max(minSize.minHeight, Math.min(candidate.height, matched.workArea.height)),
+	};
 	return {
 		bounds,
 		maximized: saved.maximized,
