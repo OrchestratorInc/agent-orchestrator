@@ -3,7 +3,9 @@ package errid
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"syscall"
@@ -45,8 +47,6 @@ func SharedCause(err error) Cause {
 	var exitErr *exec.ExitError
 	// An ExitError with no ProcessState (built by hand) has no exit facts.
 	exited := errors.As(err, &exitErr) && exitErr.ProcessState != nil
-	var errno syscall.Errno
-	hasErrno := errors.As(err, &errno)
 	is := func(targets ...error) bool {
 		for _, target := range targets {
 			if errors.Is(err, target) {
@@ -55,7 +55,13 @@ func SharedCause(err error) Cause {
 		}
 		return false
 	}
-	platform := func(c Cause) bool { return hasErrno && platformCause(errno) == c }
+	// Every Windows code in the tree counts, not only the first errors.As finds.
+	platform := func(c Cause) bool {
+		return anyInTree(err, func(e error) bool {
+			errno, ok := e.(syscall.Errno) //nolint:errorlint // one tree node; anyInTree walks the tree
+			return ok && platformCause(errno) == c
+		})
+	}
 	switch {
 	case is(context.Canceled):
 		return CauseCancelled
@@ -89,9 +95,40 @@ func SharedCause(err error) Cause {
 	return 0
 }
 
+// isNetTimeout reports a node anywhere in the tree that says it timed out. A
+// raw errno (EAGAIN reports Timeout too) and wrappers that only forward their
+// inner error's answer are skipped: their inner error is checked on its own.
 func isNetTimeout(err error) bool {
-	var timeout interface{ Timeout() bool }
-	return errors.As(err, &timeout) && timeout.Timeout()
+	return anyInTree(err, func(e error) bool {
+		switch e.(type) { //nolint:errorlint // one tree node; anyInTree walks the tree
+		case syscall.Errno, *fs.PathError, *os.SyscallError, *os.LinkError, *net.OpError, *url.Error:
+			return false
+		}
+		timeout, ok := e.(interface{ Timeout() bool }) //nolint:errorlint // one tree node
+		return ok && timeout.Timeout()
+	})
+}
+
+// anyInTree reports whether match holds for err or any error it wraps, through
+// both single and multiple (errors.Join, several %w) wrapping.
+func anyInTree(err error, match func(error) bool) bool {
+	if err == nil {
+		return false
+	}
+	if match(err) {
+		return true
+	}
+	switch parent := err.(type) { //nolint:errorlint // walking the tree by hand is the point
+	case interface{ Unwrap() error }:
+		return anyInTree(parent.Unwrap(), match)
+	case interface{ Unwrap() []error }:
+		for _, child := range parent.Unwrap() {
+			if anyInTree(child, match) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isNetError(err error) bool {

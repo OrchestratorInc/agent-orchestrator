@@ -117,7 +117,7 @@ func (r *Resolver) Inspect(ctx context.Context, repo string) (Resolution, error)
 // even when the repository default itself is unavailable.
 func (r *Resolver) FindCachedRemoteBranch(ctx context.Context, repo, branch string) (remote, ref string, ok bool, err error) {
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
-		return "", "", false, atCause(errid.GitdefaultRequestedBranchValidateCauses, errid.GitdefaultCauseInvalidBranch, err)
+		return "", "", false, atCause(errid.GitdefaultRequestedBranchValidateCauses, invalidBranchCause(err), err)
 	}
 	remote, remotes, err := r.selectRemote(ctx, repo)
 	if err != nil {
@@ -153,7 +153,7 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 	var liveCause errid.Cause
 	if liveErr == nil {
 		if err := r.validateBranch(ctx, repo, branch); err != nil {
-			liveErr, liveCause = err, errid.GitdefaultCauseInvalidBranch
+			liveErr, liveCause = err, invalidBranchCause(err)
 		} else {
 			ref := remoteBranchRef(remote, branch)
 			_, fetchErr := r.run(remoteCtx, r.binary, fetchBranchArgs(repo, remote, branch)...)
@@ -194,6 +194,11 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 	if liveCause == 0 {
 		liveCause = gitCause(liveErr)
 	}
+	// A remote budget that ran out or was cancelled killed the lookup: its own
+	// cause applies. ctx is checked above, after the cached fallbacks.
+	if remoteErr := remoteCtx.Err(); remoteErr != nil && liveCause == errid.CauseKilled {
+		liveCause = errid.SharedCause(remoteErr)
+	}
 	return Resolution{}, atCause(errid.GitdefaultLiveDefaultResolveCauses, liveCause, unresolvedf(
 		"could not resolve remote %q HEAD for repository %q (%v)", remote, repo, liveErr,
 	))
@@ -221,7 +226,7 @@ func (r *Resolver) RefreshRemoteHead(ctx, remoteCtx context.Context, repo string
 		return atPlace(errid.GitdefaultRefreshHeadLookupCauses, err)
 	}
 	if err := r.validateBranch(ctx, repo, branch); err != nil {
-		return atCause(errid.GitdefaultRefreshBranchValidateCauses, errid.GitdefaultCauseInvalidBranch, err)
+		return atCause(errid.GitdefaultRefreshBranchValidateCauses, invalidBranchCause(err), err)
 	}
 	if cached, ok := r.cachedRemoteHead(ctx, repo, remote); !ok || cached.Branch != branch {
 		if _, err := r.run(remoteCtx, r.binary, fetchBranchArgs(repo, remote, branch)...); err != nil {
@@ -444,7 +449,18 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return out, fmt.Errorf("%s %s: %w: %s", binary, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return out, commandError{command: binary + " " + strings.Join(args, " "), output: strings.TrimSpace(string(out)), err: err}
 	}
 	return out, nil
 }
+
+// commandError is a failed git command. Its text names the command, so causes
+// are read from Output, git's own words, never from the arguments.
+type commandError struct {
+	command, output string
+	err             error
+}
+
+func (e commandError) Error() string  { return fmt.Sprintf("%s: %v: %s", e.command, e.err, e.output) }
+func (e commandError) Unwrap() error  { return e.err }
+func (e commandError) Output() string { return e.output }

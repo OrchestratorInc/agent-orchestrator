@@ -203,3 +203,11 @@ func TestSpawnPlacesAttachTheirErrorID(t *testing.T) {
 		t.Fatalf("err %v has ID %q, want one of SetupRun's", err, got)
 	})
 }
+
+// A setup step stopped at its time limit is a timeout, as its message says.
+func TestTimedOutSetupStepIsATimeout(t *testing.T) {
+	err := &SetupStepError{Step: 1, TimedOut: true, Err: errors.New("signal: killed")}
+	if got := spawnCause(err); got != errid.CauseTimeout {
+		t.Fatalf("spawnCause = %d, want timeout", got)
+	}
+}

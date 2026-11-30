@@ -2656,3 +2656,6 @@ func (e commandError) Error() string {
 }
 
 func (e commandError) Unwrap() error { return e.err }
+
+// Output is git's own output, without the command line.
+func (e commandError) Output() string { return e.output }

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -167,4 +169,42 @@ func TestPlacesAttachTheirErrorID(t *testing.T) {
 		err := New("", failing(" fetch ", "fatal: unable to access 'https://example.invalid/r.git/': Could not resolve host: example.invalid")).RefreshRemoteHead(ctx, ctx, repo)
 		requireID(t, "offline", err, errid.GitdefaultRefreshFetchNetwork)
 	})
+}
+
+// Review regressions: causes come from git's own output and from the context
+// that stopped the work, never from the command line.
+func TestCausesIgnoreArgumentsAndHonorContexts(t *testing.T) {
+	ctx := context.Background()
+
+	repo := filepath.Join(t.TempDir(), "timeout-repo")
+	run(t, "git", "init", "-b", "main", repo)
+	configureGit(t, repo)
+	runGit(t, repo, "commit", "--allow-empty", "-m", "seed")
+	runGit(t, repo, "switch", "--detach")
+	requireID(t, "folder named timeout", New("", nil).RecordInitialBranch(ctx, repo), errid.GitdefaultInitialBranchReadExitedNonZero)
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, repo = remoteRepo(t, "main")
+	_, _, _, err := New("", nil).FindCachedRemoteBranch(cancelled, repo, "main")
+	requireID(t, "cancelled name check", err, errid.GitdefaultRequestedBranchValidateCancelled)
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	// The remote budget runs out while ls-remote runs: the lookup is killed,
+	// and the cause is the budget's, not the kill's.
+	_, repo = remoteRepo(t, "main")
+	runGit(t, repo, "remote", "set-head", "origin", "-d")
+	remoteCtx, stopRemote := context.WithCancel(ctx)
+	killedLookup := func(runCtx context.Context, binary string, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "ls-remote") {
+			stopRemote()
+			killErr := exec.Command("sh", "-c", "kill -9 $$").Run()
+			return nil, fmt.Errorf("%s %s: %w: ", binary, strings.Join(args, " "), killErr)
+		}
+		return runCommand(runCtx, binary, args...)
+	}
+	_, err = New("", killedLookup).Resolve(ctx, remoteCtx, repo)
+	requireID(t, "remote budget cancelled", err, errid.GitdefaultLiveDefaultResolveCancelled)
 }

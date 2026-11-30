@@ -364,7 +364,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		// process observation permits clearing the descriptor and falling back to
 		// native resume in a new host.
 		if processalive.Alive(d.PID) {
-			return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostCauseOwnershipInconclusive,
+			return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, attachFailureCause(attachErr),
 				fmt.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr))
 		}
 		// Do not remove stale ownership files here. Another starter may have
@@ -426,6 +426,19 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	}
 	return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, errid.ChatdriverPersistenthostCauseHostNeverReady,
 		hostStartError{err: fmt.Errorf("start chat host: %w", lastErr)})
+}
+
+// attachFailureCause names why attaching to a live host failed: a host of
+// another version is incompatible, a stopped or timed-out attach is that, and
+// any other failure leaves ownership inconclusive.
+func attachFailureCause(err error) errid.Cause {
+	if errors.Is(err, ErrIncompatible) {
+		return errid.ChatdriverPersistenthostCauseIncompatible
+	}
+	if typed := errid.SharedCause(err); typed == errid.CauseCancelled || typed == errid.CauseTimeout {
+		return typed
+	}
+	return errid.ChatdriverPersistenthostCauseOwnershipInconclusive
 }
 
 // atCause attaches the place's ID for a cause the place decided itself.

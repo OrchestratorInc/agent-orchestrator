@@ -81,3 +81,18 @@ func TestConnectOrStartPlacesAttachTheirErrorID(t *testing.T) {
 		requireID(t, "never reachable", err, errid.ChatdriverPersistenthostHostStartWaitTimeout)
 	})
 }
+
+// A live host of another protocol version is incompatible, not inconclusive.
+func TestAttachToHostOfAnotherVersionIsIncompatible(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := writeDescriptor(dataDir, Descriptor{SessionID: "s1", Address: "127.0.0.1:1", Token: "t",
+		PID: os.Getpid(), Version: ProtocolVersion + 1, Protocol: ProtocolACP, OwnershipFingerprint: "fp"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ConnectOrStart(context.Background(), Config{SessionID: "s1", DataDir: dataDir, Workdir: t.TempDir(),
+		Protocol: ProtocolACP, OwnershipFingerprint: "fp", Argv: []string{"x"}})
+	if !errors.Is(err, ErrOwnershipInconclusive) {
+		t.Fatalf("err = %v, want the host preserved as inconclusive", err)
+	}
+	requireID(t, "other version", err, errid.ChatdriverPersistenthostExistingHostAttachIncompatible)
+}

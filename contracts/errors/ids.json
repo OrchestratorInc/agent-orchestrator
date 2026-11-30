@@ -4729,6 +4729,14 @@
               "status": "active",
               "causes": [
                 {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
                   "number": 25,
                   "name": "InvalidBranch",
                   "meaning": "The default branch name is not a valid git branch name",
@@ -4988,6 +4996,14 @@
               "meaning": "The default branch a remote named in a background refresh is not a valid branch name",
               "status": "active",
               "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
                 {
                   "number": 25,
                   "name": "InvalidBranch",

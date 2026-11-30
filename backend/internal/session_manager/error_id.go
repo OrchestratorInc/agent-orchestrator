@@ -32,6 +32,10 @@ func spawnCause(err error) errid.Cause {
 		return typed
 	}
 	var setupErr *SetupStepError
+	// A step stopped at its time limit holds only the killed process.
+	if errors.As(err, &setupErr) && setupErr.TimedOut {
+		return errid.CauseTimeout
+	}
 	switch {
 	case errors.Is(err, ErrMissingHarness):
 		return errid.SessionManagerCauseHarnessRequired

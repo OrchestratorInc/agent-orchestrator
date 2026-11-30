@@ -23,6 +23,15 @@ func atCause(place errid.Causes, cause errid.Cause, err error) error {
 	return errid.Wrap(errid.ForCause(place, cause), err)
 }
 
+// invalidBranchCause is InvalidBranch, unless the name check was stopped or
+// timed out before git could judge the name.
+func invalidBranchCause(err error) errid.Cause {
+	if typed := errid.SharedCause(err); typed == errid.CauseCancelled || typed == errid.CauseTimeout {
+		return typed
+	}
+	return errid.GitdefaultCauseInvalidBranch
+}
+
 // gitCause names why a git command failed: stopped or timed out first, then
 // what git printed (the runner keeps it in the error text, and a remote's
 // answer has no type), then the typed OS error.
@@ -34,7 +43,13 @@ func gitCause(err error) errid.Cause {
 	if errors.Is(err, errNoSymbolicHead) {
 		return errid.GitdefaultCauseNoRemoteHead
 	}
+	// git's own output only: the error text also names the command and its
+	// paths, and a repository folder called "timeout" is not a timeout.
 	text := strings.ToLower(err.Error())
+	var command interface{ Output() string }
+	if errors.As(err, &command) {
+		text = strings.ToLower(command.Output())
+	}
 	has := func(fragments ...string) bool {
 		for _, fragment := range fragments {
 			if strings.Contains(text, fragment) {

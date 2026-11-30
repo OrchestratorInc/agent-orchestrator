@@ -1239,6 +1239,10 @@ const (
 	GitdefaultCachedDefaultResolveNoCachedHead ID = "1422000422"
 	// Checking the requested branch name before looking it up on the remote failed. Cause unknown.
 	GitdefaultRequestedBranchValidate ID = "1422000500"
+	// Checking the requested branch name before looking it up on the remote failed. The operation did not finish in the time allowed.
+	GitdefaultRequestedBranchValidateTimeout ID = "1422000501"
+	// Checking the requested branch name before looking it up on the remote failed. The operation was stopped on purpose before it finished.
+	GitdefaultRequestedBranchValidateCancelled ID = "1422000502"
 	// Checking the requested branch name before looking it up on the remote failed. The default branch name is not a valid git branch name.
 	GitdefaultRequestedBranchValidateInvalidBranch ID = "1422000525"
 	// Asking the remote for its default branch failed and no cached default was left. Cause unknown.
@@ -1341,6 +1345,10 @@ const (
 	GitdefaultRefreshHeadLookupNotARepo ID = "1422001028"
 	// The default branch a remote named in a background refresh is not a valid branch name. Cause unknown.
 	GitdefaultRefreshBranchValidate ID = "1422001100"
+	// The default branch a remote named in a background refresh is not a valid branch name. The operation did not finish in the time allowed.
+	GitdefaultRefreshBranchValidateTimeout ID = "1422001101"
+	// The default branch a remote named in a background refresh is not a valid branch name. The operation was stopped on purpose before it finished.
+	GitdefaultRefreshBranchValidateCancelled ID = "1422001102"
 	// The default branch a remote named in a background refresh is not a valid branch name. The default branch name is not a valid git branch name.
 	GitdefaultRefreshBranchValidateInvalidBranch ID = "1422001125"
 	// Fetching the remote's new default branch in a background refresh failed. Cause unknown.
@@ -2054,7 +2062,7 @@ var (
 	// Reading the default branch from local repository data found none.
 	GitdefaultCachedDefaultResolveCauses = Causes{0: GitdefaultCachedDefaultResolve, GitdefaultCauseNoCachedHead: GitdefaultCachedDefaultResolveNoCachedHead}
 	// Checking the requested branch name before looking it up on the remote failed.
-	GitdefaultRequestedBranchValidateCauses = Causes{0: GitdefaultRequestedBranchValidate, GitdefaultCauseInvalidBranch: GitdefaultRequestedBranchValidateInvalidBranch}
+	GitdefaultRequestedBranchValidateCauses = Causes{0: GitdefaultRequestedBranchValidate, CauseTimeout: GitdefaultRequestedBranchValidateTimeout, CauseCancelled: GitdefaultRequestedBranchValidateCancelled, GitdefaultCauseInvalidBranch: GitdefaultRequestedBranchValidateInvalidBranch}
 	// Asking the remote for its default branch failed and no cached default was left.
 	GitdefaultLiveDefaultResolveCauses = Causes{0: GitdefaultLiveDefaultResolve, CauseTimeout: GitdefaultLiveDefaultResolveTimeout, CauseCancelled: GitdefaultLiveDefaultResolveCancelled, CauseBinaryMissing: GitdefaultLiveDefaultResolveBinaryMissing, CauseKilled: GitdefaultLiveDefaultResolveKilled, CauseExitedNonZero: GitdefaultLiveDefaultResolveExitedNonZero, CauseNetwork: GitdefaultLiveDefaultResolveNetwork, CauseNotSignedIn: GitdefaultLiveDefaultResolveNotSignedIn, GitdefaultCauseNoRemoteHead: GitdefaultLiveDefaultResolveNoRemoteHead, GitdefaultCauseInvalidBranch: GitdefaultLiveDefaultResolveInvalidBranch, GitdefaultCauseRemoteNotFound: GitdefaultLiveDefaultResolveRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultLiveDefaultResolveNotARepo}
 	// Saving the remote's default branch as its cached HEAD failed.
@@ -2066,7 +2074,7 @@ var (
 	// Asking the remote for its default branch in a background refresh failed.
 	GitdefaultRefreshHeadLookupCauses = Causes{0: GitdefaultRefreshHeadLookup, CauseTimeout: GitdefaultRefreshHeadLookupTimeout, CauseCancelled: GitdefaultRefreshHeadLookupCancelled, CauseBinaryMissing: GitdefaultRefreshHeadLookupBinaryMissing, CauseKilled: GitdefaultRefreshHeadLookupKilled, CauseExitedNonZero: GitdefaultRefreshHeadLookupExitedNonZero, CauseNetwork: GitdefaultRefreshHeadLookupNetwork, CauseNotSignedIn: GitdefaultRefreshHeadLookupNotSignedIn, GitdefaultCauseNoRemoteHead: GitdefaultRefreshHeadLookupNoRemoteHead, GitdefaultCauseRemoteNotFound: GitdefaultRefreshHeadLookupRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshHeadLookupNotARepo}
 	// The default branch a remote named in a background refresh is not a valid branch name.
-	GitdefaultRefreshBranchValidateCauses = Causes{0: GitdefaultRefreshBranchValidate, GitdefaultCauseInvalidBranch: GitdefaultRefreshBranchValidateInvalidBranch}
+	GitdefaultRefreshBranchValidateCauses = Causes{0: GitdefaultRefreshBranchValidate, CauseTimeout: GitdefaultRefreshBranchValidateTimeout, CauseCancelled: GitdefaultRefreshBranchValidateCancelled, GitdefaultCauseInvalidBranch: GitdefaultRefreshBranchValidateInvalidBranch}
 	// Fetching the remote's new default branch in a background refresh failed.
 	GitdefaultRefreshFetchCauses = Causes{0: GitdefaultRefreshFetch, CauseTimeout: GitdefaultRefreshFetchTimeout, CauseCancelled: GitdefaultRefreshFetchCancelled, CausePermissionDenied: GitdefaultRefreshFetchPermissionDenied, CauseDiskFull: GitdefaultRefreshFetchDiskFull, CauseLocked: GitdefaultRefreshFetchLocked, CauseBinaryMissing: GitdefaultRefreshFetchBinaryMissing, CauseKilled: GitdefaultRefreshFetchKilled, CauseExitedNonZero: GitdefaultRefreshFetchExitedNonZero, CauseNetwork: GitdefaultRefreshFetchNetwork, CauseNotSignedIn: GitdefaultRefreshFetchNotSignedIn, GitdefaultCauseRemoteNotFound: GitdefaultRefreshFetchRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshFetchNotARepo}
 	// The session ID cannot name a ConPTY host.
