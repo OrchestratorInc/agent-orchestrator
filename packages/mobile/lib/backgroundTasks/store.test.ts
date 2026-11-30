@@ -159,6 +159,18 @@ describe("acknowledgeFailedTask", () => {
 });
 
 describe("readTaskOutput", () => {
+	it("lets only the newest read write, whichever settles last", async () => {
+		let resolveOld!: (value: unknown) => void;
+		api.getBackgroundTaskOutput
+			.mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+			.mockResolvedValueOnce({ sessionId: "s1", taskId: "t1", availability: "ready", output: "A\nB\n" });
+		const old = readTaskOutput(config, key, "s1", task(), false);
+		await readTaskOutput(config, key, "s1", task(), true);
+		resolveOld({ sessionId: "s1", taskId: "t1", availability: "ready", output: "A\n" });
+		await old;
+		expect(readOutput(outputKey(key, "t1"))).toMatchObject({ error: false, output: { output: "A\nB\n" } });
+	});
+
 	it("keeps what was read when a later read fails", async () => {
 		api.getBackgroundTaskOutput.mockResolvedValueOnce({ sessionId: "s1", taskId: "t1", availability: "ready", output: "hello\n" });
 		await readTaskOutput(config, key, "s1", task(), false);

@@ -81,7 +81,8 @@ export function useTaskOutput(
 		const read = () => readTaskOutput(config, sessionKey, sessionId, taskRef.current, overRef.current);
 		if (live) return startSerialPoll(read, OUTPUT_POLL_MS);
 		void read();
-	}, [active, config, key, live, sessionId, sessionKey]);
+	// `over` reads once more when a task ends after a stale spell; it is false whenever `live` is true.
+	}, [active, config, key, live, over, sessionId, sessionKey]);
 	const subscribe = useCallback((listener: () => void) => subscribeOutput(key, listener), [key]);
 	const read = useCallback(() => readOutput(key), [key]);
 	return useSyncExternalStore(subscribe, read, read);

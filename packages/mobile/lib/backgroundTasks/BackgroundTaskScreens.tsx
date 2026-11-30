@@ -133,9 +133,12 @@ function TaskOutputPage({ config, sessionKey, sessionId, state, taskId, focused 
 
 	if (!entry) {
 		if (!state.reading && !state.stale) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;
+		// No reading has landed yet, so nothing says the task is gone.
+		if (!state.reading) return <View style={styles.center}><EmptyState icon="offline" title="Couldn't load this task" message="It shows up once the machine answers again." /></View>;
 		return <View style={styles.center}><EmptyState icon="terminal" title="Task not found" message="The chat no longer reports this task." /></View>;
 	}
-	return <TaskOutput config={config} sessionKey={sessionKey} sessionId={sessionId} entry={entry} state={state} focused={focused} />;
+	// One run per mount: a rerun under the same ID starts following again, never under the last run's held text.
+	return <TaskOutput key={`${entry.task.id}:${entry.task.runId ?? ""}`} config={config} sessionKey={sessionKey} sessionId={sessionId} entry={entry} state={state} focused={focused} />;
 }
 
 function TaskOutput({ config, sessionKey, sessionId, entry, state, focused }: { config: ServerConfig | null; sessionKey: string; sessionId: string; entry: TaskEntry; state: SessionTasks; focused: boolean }) {
