@@ -207,7 +207,11 @@ export default {
             // Either way, work reported after the turn's stop settles to idle.
             if (executionSessions.has(sessionID) || !reportStop(sessionID)) settleIdle(sessionID)
           } else if (data?.status?.type === "busy") {
-            if (!promptedSessions.has(sessionID)) stoppedSessions.delete(sessionID)
+            // Before a prompt is seen, busy is a status-only session's only
+            // evidence of a new turn. A session that reports executions gets
+            // that evidence from execution.started, so its busy after the stop
+            // is post-stop work and must stay reopened to settle to idle.
+            if (!promptedSessions.has(sessionID) && !executionSessions.has(sessionID)) stoppedSessions.delete(sessionID)
             report("active", sessionID)
           }
           break

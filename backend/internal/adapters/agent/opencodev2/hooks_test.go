@@ -873,7 +873,13 @@ process.stdin.on("end", () => {
 		// A status-only session that goes busy again after its stop.
 		{"ses_status", "session-start"}, {"ses_status", "user-prompt-submit"}, {"ses_status", "active"}, {"ses_status", "stop"},
 		{"ses_status", "active"}, {"ses_status", "idle"},
+		// Attached mid-turn with no prompt: busy after the stop settles to idle,
+		// and a later execution is still a new turn with its own stop.
+		{"ses_unprompted", "session-start"}, {"ses_unprompted", "active"}, {"ses_unprompted", "stop"},
+		{"ses_unprompted", "active"}, {"ses_unprompted", "idle"},
+		{"ses_unprompted", "active"}, {"ses_unprompted", "stop"},
 	}
+	wantStops := map[string]int{"ses_unprompted": 2}
 	calls := readV2HookCalls(t, capture)
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %#v, want %d", calls, len(want))
@@ -900,8 +906,12 @@ process.stdin.on("end", () => {
 		if event != "stop" && event != "idle" {
 			t.Fatalf("%s ended on %q, want stop or idle", session, event)
 		}
-		if stops[session] != 1 {
-			t.Fatalf("%s stops = %d, want exactly one", session, stops[session])
+		wantCount := wantStops[session]
+		if wantCount == 0 {
+			wantCount = 1
+		}
+		if stops[session] != wantCount {
+			t.Fatalf("%s stops = %d, want %d", session, stops[session], wantCount)
 		}
 	}
 }
@@ -1090,6 +1100,17 @@ if (mode === "single") {
   await flush();
   status("ses_status", "busy");
   status("ses_status", "idle");
+  await flush();
+  // Attached mid-turn: no prompt is ever seen. Busy after the stop is
+  // post-stop work, and a new execution still opens a new turn.
+  execution("ses_unprompted", "started");
+  execution("ses_unprompted", "succeeded");
+  await flush();
+  status("ses_unprompted", "busy");
+  status("ses_unprompted", "idle");
+  await flush();
+  execution("ses_unprompted", "started");
+  execution("ses_unprompted", "succeeded");
   await flush();
 } else if (mode === "dedupe") {
   const prompt = (sessionID, inboxID, text) => emit({
