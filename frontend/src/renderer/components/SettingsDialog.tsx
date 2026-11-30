@@ -414,8 +414,9 @@ export function SettingsProvider({ children, routedProjectIsCloud = false }: { c
 	const globalModal = settingsModal?.scope === "global" ? settingsModal : null;
 	const projectLayer = useSettingsLayer(projectModal);
 	// Agent management opened from a Cloud project, or from a Cloud project's
-	// settings, shows the Cloud agents unless the opener asked for a view.
-	const cloudContext = routedProjectIsCloud || (globalModal?.returnTo !== undefined && projectLayer.isCloudProject);
+	// settings, shows the Cloud agents unless the opener asked for a view. Over
+	// project settings, that project decides, not the one routed beneath them.
+	const cloudContext = globalModal?.returnTo !== undefined ? projectLayer.isCloudProject : routedProjectIsCloud;
 	const globalLayer = useSettingsLayer(globalModal, cloudContext ? "cloud" : undefined);
 	// Global settings is a page in the shell; project settings stays a modal.
 	const active = globalModal ? globalLayer : null;

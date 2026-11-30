@@ -506,6 +506,14 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "cloud");
 	});
 
+	it("follows a local project's settings over a routed Cloud project for a Manage agents action", async () => {
+		localWorkspacesState.ids = ["proj-1"];
+		useUiStore.getState().openProjectSettings("proj-1");
+		useUiStore.getState().openGlobalSettings("harness", { preserveProject: true });
+		renderSettingsDialog({ routedProjectIsCloud: true });
+		expect(await screen.findByTestId("global-settings-section")).not.toHaveAttribute("data-harness-view");
+	});
+
 	it("keeps the view a Manage agents action asks for, and names none outside a Cloud project", async () => {
 		useUiStore.getState().openGlobalSettings("harness", { harnessView: "local" });
 		const first = renderSettingsDialog({ routedProjectIsCloud: true });
