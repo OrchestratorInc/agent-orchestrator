@@ -30,6 +30,8 @@ describe("conversation banners", () => {
 		expect(threadBanner("closed")?.title).toBe("The agent closed this thread");
 		expect(threadBanner("active")).toBeUndefined();
 		expect(controllerStoppedBanner(true).title).toBe("This session is terminated");
+		// No workspace was ever recorded: nothing is preserved to promise.
+		expect(controllerStoppedBanner(true, undefined, false)).toEqual({ key: "stopped:unrestorable", title: "This session is terminated" });
 		expect(rolledBackBanner(2)?.title).toBe("2 turns were rolled back");
 		expect(rolledBackBanner(0)).toBeUndefined();
 		expect(errorBanner("action", "boom")).toMatchObject({ title: "That didn't work", body: "boom" });

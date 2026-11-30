@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { artifactCommentsKey, artifactCommentsSessionKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -81,8 +82,8 @@ vi.mock("./ArtifactSnapshotThumbnail", async () => {
 	return { ArtifactSnapshotThumbnail: ArtifactThumbnail };
 });
 vi.mock("./ArtifactFileView", () => ({
-	ArtifactFileView: ({ active = true, cloud, feedbackRequestKey, initialEditing, onEditingChange, path, rawUrl, readOnly, save, sendMessage }: { active?: boolean; cloud?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
-		<div data-active={active ? "true" : "false"} data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-artifact-scroll="" data-testid="artifact-view">
+	ArtifactFileView: ({ active = true, cloud, commentsElsewhere, feedbackRequestKey, initialEditing, onEditingChange, path, published, rawUrl, readOnly, save, sendMessage }: { active?: boolean; cloud?: boolean; commentsElsewhere?: boolean; published?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
+		<div data-active={active ? "true" : "false"} data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-published={published ? "true" : "false"} data-comments-elsewhere={commentsElsewhere ? "true" : "false"} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-artifact-scroll="" data-testid="artifact-view">
 			{`viewer:${path}`}
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
@@ -211,8 +212,14 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
 		await userEvent.click(screen.getByRole("menuitem", { name: "Add feedback" }));
 		await userEvent.type(screen.getByRole("textbox"), "make the chart wider");
-		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		// Enter keeps the comment; the file's bar sends its comments, after Send to agent's dialog.
+		await userEvent.keyboard("{Enter}");
+		// The bar sits above the zoom controls, both at the bottom centre, so each stays clickable.
+		expect(screen.getByRole("group", { name: "Zoom" })).toHaveClass("bottom-3");
+		expect(await screen.findByTestId("artifact-comments-bar")).toHaveClass("bottom-14");
+		await userEvent.click(within(await screen.findByTestId("artifact-comments-bar")).getByRole("button", { name: "Send to agent" }));
 
+		await waitFor(() => expect(sendSessionMessageMock).toHaveBeenCalled());
 		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: expect.stringContaining("make the chart wider") });
 		expect(sendSessionMessageMock.mock.calls[0][2].text).toContain("report.html");
 	});
@@ -229,6 +236,51 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: "send feedback" }));
 
 		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" });
+	});
+
+	it("lists a local html page's comments from its bar's Review, with the hidden file view taking none", async () => {
+		const key = artifactCommentsKey("sess-1", "report.html");
+		useArtifactCommentsStore.getState().add(key, "report.html", { place: { kind: "selection", quote: "Revenue" }, feedback: "Round these" });
+		try {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			// The file view under the page keeps no second list: two would open and close each other.
+			expect(await screen.findByTestId("artifact-view")).toHaveAttribute("data-comments-elsewhere", "true");
+			const bar = await screen.findByTestId("artifact-comments-bar");
+			await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
+			const list = await screen.findByRole("list", { name: "Comments not sent yet" });
+			expect(list).toHaveTextContent("Round these");
+			expect(useArtifactCommentsStore.getState().reviewOpenFor).toBe(key);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
+	it("keeps an archived session's html page comments off, with no bar or Add feedback", async () => {
+		const key = artifactCommentsKey("cloud-1", "report.html");
+		useArtifactCommentsStore.getState().add(key, "report.html", { place: { kind: "file" }, feedback: "Left over" });
+		try {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={{ ...cloudSession(), isTerminated: true }} />);
+			expect(await screen.findByTestId("cloud-frame")).toBeInTheDocument();
+			expect(screen.queryByTestId("artifact-comments-bar")).not.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "report.html" }));
+			expect(screen.queryByRole("menuitem", { name: "Add feedback" })).not.toBeInTheDocument();
+			// The chat carries none of the page's comments either.
+			expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]).toBeUndefined();
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
+	it("gives up the chat's focus while its html page is hidden", async () => {
+		try {
+			const view = renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={cloudSession()} />);
+			await screen.findByTestId("cloud-frame");
+			await waitFor(() => expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]?.path).toBe("report.html"));
+			view.rerender(<SessionArtifactsView active={false} request={{ key: 1, path: "report.html" }} session={cloudSession()} />);
+			await waitFor(() => expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]).toBeUndefined());
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
 	});
 
 	it("frames an html artifact from its access URL instead of the Browser panel", async () => {
@@ -1345,6 +1397,9 @@ describe("SessionArtifactsView comments", () => {
 		expect(after(comments, screen.getByRole("button", { name: "Maximize" }))).toBe(true);
 		expect(within(comments).getByTestId("artifact-comments-count")).toHaveTextContent("2");
 		expect(client.list).toHaveBeenCalledWith("notes-md", expect.anything());
+		// A published file keeps the published comment flow: no local comments on it.
+		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-published", "true");
+		expect(screen.queryByRole("button", { name: "Comment on part of this file" })).not.toBeInTheDocument();
 	});
 
 	it.each([
@@ -1357,6 +1412,8 @@ describe("SessionArtifactsView comments", () => {
 		await screen.findByRole("button", { name: path.split("/").pop()! });
 		expect(screen.queryByRole("button", { name: /^Comments/ })).not.toBeInTheDocument();
 		expect(client.list).not.toHaveBeenCalled();
+		// Without the published flow, the file takes local comments.
+		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-published", "false");
 	});
 
 	it("shows Comments for the owner's published cloud file", async () => {

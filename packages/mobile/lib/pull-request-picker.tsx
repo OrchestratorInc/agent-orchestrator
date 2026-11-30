@@ -1,6 +1,12 @@
 import { useNavigation } from "expo-router";
 import { useLayoutEffect } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type DimensionValue } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, type DimensionValue } from "react-native";
+// The list floats above the composer, outside its parent's bounds. Android's
+// own touch dispatch only reaches children inside their parent, so a native
+// ScrollView there takes taps (React Native finds those itself) but never a
+// drag. The gesture handler finds its target from the root, as the effort
+// slider's pan does, and hands the drag straight to the scroll view.
+import { ScrollView } from "react-native-gesture-handler";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import Svg, { Defs, Ellipse, RadialGradient, Stop } from "react-native-svg";
 import type { DashboardPR } from "./api";
@@ -74,7 +80,8 @@ export function PullRequestPicker({ rows, onChoose }: { rows: readonly PullReque
 			testID="pull-request-picker"
 			accessibilityLabel="Pull requests"
 			scrollEnabled={scrolls}
-			showsVerticalScrollIndicator={scrolls}
+			// The half row already says there is more.
+			showsVerticalScrollIndicator={false}
 			keyboardShouldPersistTaps="handled"
 			style={[styles.list, { maxHeight: PR_PICKER_ROW_HEIGHT * (VISIBLE_ROWS + 0.5) }]}
 			contentContainerStyle={styles.listContent}

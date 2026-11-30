@@ -497,3 +497,19 @@ describe("steers split a turn", () => {
 		expect(groups.map(ids)).toEqual([["u", "s1"]]);
 	});
 });
+
+describe("sameActivities", () => {
+	const activity = (id: string): ConversationActivity => ({ kind: "activity", id, turnId: "t", sequence: 1, revision: 1, activityKind: "command", status: "completed", summary: id, createdAt: "" } as ConversationActivity);
+	const a = activity("a");
+	const b = activity("b");
+
+	it("matches a new array holding the same activities", () => {
+		expect(timelineModel.sameActivities([a, b], [a, b])).toBe(true);
+	});
+
+	it("misses when an activity was replaced, added or moved", () => {
+		expect(timelineModel.sameActivities([a, b], [a, { ...b }])).toBe(false);
+		expect(timelineModel.sameActivities([a], [a, b])).toBe(false);
+		expect(timelineModel.sameActivities([a, b], [b, a])).toBe(false);
+	});
+});
