@@ -33,6 +33,7 @@ import { SessionPeopleStack } from "./cloud/SessionPeopleStack";
 import { isCloudHost } from "./cloud/mapping";
 import { MachineAvatar } from "./MachineIdentity";
 import { AppSymbol } from "./AppSymbol";
+import { useWorkerTaskSummary } from "./backgroundTasks/board";
 import { sharedAccessLabel } from "./cloud/shared";
 import type { MachineAppearance } from "./machineAppearance";
 
@@ -116,6 +117,8 @@ export const WorkerListRow = memo(
 	// When the worker last changed, the time the board orders it by; `nowBucket`
 	// re-renders the row as the minute turns.
 	const updated = relativeTime(eventAtOf(session));
+	// "2 shells still running", from the board's one read per machine.
+	const tasks = useWorkerTaskSummary(sessionHostId(session) ?? hostId, session);
 	useEffect(() => {
 		if (isRenaming) renameSettled.current = false;
 	}, [isRenaming]);
@@ -252,6 +255,7 @@ export const WorkerListRow = memo(
 				statusLabel: visual.label,
 				pr,
 				machine: machine?.name,
+				tasks,
 				updated,
 				unreachable,
 			})}
@@ -270,6 +274,7 @@ export const WorkerListRow = memo(
 					updated={updated}
 					harness={session.harness}
 					machine={machine}
+					tasks={tasks}
 					unreachable={unreachable}
 					isRenaming
 					renameTitle={renameTitle}
@@ -288,6 +293,7 @@ export const WorkerListRow = memo(
 					updated={updated}
 					harness={session.harness}
 					machine={machine}
+					tasks={tasks}
 					unreachable={unreachable}
 					access={access}
 					peopleSessionId={cloudRow ? session.id : undefined}
@@ -324,6 +330,7 @@ function WorkerRowContents({
 	updated,
 	harness,
 	machine,
+	tasks,
 	unreachable = false,
 	access,
 	peopleSessionId,
@@ -342,6 +349,7 @@ function WorkerRowContents({
 	updated: string;
 	harness: DashboardSession["harness"];
 	machine?: { name: string; appearance: MachineAppearance };
+	tasks?: string | null;
 	unreachable?: boolean;
 	access?: { role?: "viewer" | "editor"; via?: string };
 	/** A Cloud session's id: someone else in it shows as circles, as on the desktop's board. */
@@ -423,6 +431,13 @@ function WorkerRowContents({
 					</View>
 				) : null}
 			</View>
+			{/* What the agent left running, quiet under the subtitle, as the desktop card says it. */}
+			{tasks ? (
+				<View testID="worker-background-tasks" style={styles.tasks}>
+					<AppSymbol name="terminal" size={iconSize.xs} color={t.textTertiary} />
+					<Text style={[styles.meta, styles.shrink]} numberOfLines={1}>{tasks}</Text>
+				</View>
+			) : null}
 		</View>
 	);
 }
@@ -562,6 +577,7 @@ const makeStyles = (t: Theme) =>
 		machineChip: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1000, minWidth: 0, marginLeft: "auto", paddingLeft: space.sm },
 		machineChipWhole: { flexShrink: 0 },
 		project: { flexShrink: 1, minWidth: 0 },
+		tasks: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0 },
 		shrink: { flexShrink: 1 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
 		// Quiet, as the desktop's muted pill; a square of its height around the symbol.
