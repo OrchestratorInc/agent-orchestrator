@@ -3699,11 +3699,18 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.ProviderTurnID == "" || event.Text == "" {
 			return nil
 		}
+		// A transcript records no sender. A prompt that is, whole, AO Cloud's
+		// pull request feedback (a session moved here from AO Cloud) is AO's,
+		// and reads as the event it reports, not as the person's message.
+		origin := domain.MessageOriginHuman
+		if domain.IsCloudPullRequestFeedback(event.Text) {
+			origin = domain.MessageOriginAutomation
+		}
 		err := c.store.AppendImportedUserMessage(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationMessage{
 				ID:              c.newID(),
 				Role:            domain.MessageRoleUser,
-				Origin:          domain.MessageOriginHuman,
+				Origin:          origin,
 				Text:            event.Text,
 				ProviderItemID:  event.ProviderItemID,
 				ClientMessageID: event.ClientMessageID,

@@ -179,3 +179,49 @@ test("a tool row named by a long file path truncates inside the chat column @T0"
 	// The full path stays one hover away.
 	await expect(label).toHaveAttribute("title", `Read ${readPath}`);
 });
+
+// agy and other ACP agents title a command with the command line itself and send no
+// separate command, so the row's label is the whole line.
+test("a command row titled with a long command line truncates inside the chat column @T0", async ({ page }) => {
+	const command =
+		"ps -axo pid=,ppid=,pgid=,lstart=,command= | rg 'agent-orchestrator-265/frontend/(node_modules/.bin/electron-forge|node_modules/electron/dist/Electron)' || true; ps -axo pid=,command= | rg 'electron-forge start' || true";
+	await openConversation(page, {
+		turnState: "running",
+		messages: [],
+		activities: [
+			{
+				kind: "activity",
+				id: "command-1",
+				turnId: "turn-1",
+				sequence: 1,
+				revision: 0,
+				activityKind: "command",
+				status: "completed",
+				summary: command,
+				detail: { protocol: "acp", toolKind: "execute", output: "12345 1 12345 ps" },
+				createdAt: now,
+			},
+		],
+	});
+
+	const label = page.locator(".activity-row-toggle .activity-row-label").filter({ hasText: "ps -axo" });
+	await expect(label).toBeVisible();
+	const layout = await label.evaluate((node) => {
+		const row = node.closest(".activity-row-toggle");
+		const viewport = node.closest(".chat-scroll-viewport");
+		if (!row || !viewport) throw new Error("activity row or chat scroll viewport not found");
+		return {
+			labelRight: node.getBoundingClientRect().right,
+			rowRight: row.getBoundingClientRect().right,
+			viewportRight: viewport.getBoundingClientRect().right,
+			truncated: node.scrollWidth > node.clientWidth,
+		};
+	});
+
+	expect(layout.truncated).toBe(true);
+	expect(layout.labelRight).toBeLessThanOrEqual(layout.rowRight);
+	expect(layout.rowRight).toBeLessThanOrEqual(layout.viewportRight);
+	// The full command stays one hover away.
+	await label.hover();
+	await expect(label).toHaveAttribute("title", command);
+});
