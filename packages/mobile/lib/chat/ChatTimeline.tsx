@@ -122,6 +122,7 @@ import {
 	partitionTurnItems,
 	settledTurnItems,
 	readableConversationItems,
+	sameActivities,
 	startupPlacement,
 	summarizeActivities,
 	type ActivityNode,
@@ -1556,7 +1557,9 @@ function PlanActivity({ activity }: { activity: ConversationActivity }) {
 			><Feather name="list" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.planTitle}>{activity.summary || "Plan updated"}</Text><FoldChevron open={open} color={t.textTertiary} /></Pressable>{open ? <View style={styles.planBody}><Text style={styles.detailCopy}>{activity.detail?.text || activity.summary}</Text></View> : null}</View>;
 }
 
-function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
+// Memoised by its members: a live read re-renders the running turn, and every
+// run in it used to render again with it, though only the newest had changed.
+const ActivityRun = memo(function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
@@ -1584,7 +1587,7 @@ function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
 		</Pressable>
 		{open ? <View style={styles.runDetail}>{hierarchy.map((node) => <ActivityTree key={node.activity.id} node={node} />)}</View> : null}
 	</View>;
-}
+}, (prev, next) => sameActivities(prev.activities, next.activities));
 
 function ActivityTree({ node }: { node: ActivityNode }) {
 	return <View><ActivityRow activity={node.activity} />{node.children.length ? <NestedAgentRun nodes={node.children} /> : null}</View>;
