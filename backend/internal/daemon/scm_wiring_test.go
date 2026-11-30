@@ -54,6 +54,7 @@ func TestSCMWiring_NewMultiSCMProviderReturnsScopedResolver(t *testing.T) {
 // Config constructed in production wiring (startSCMObserver) carries a
 // non-nil ScopedIdentityResolver when a multi provider is available.
 func TestSCMWiring_ObserverConfigHasScopedResolver(t *testing.T) {
+	cliCalls := isolateSCMCredentials(t)
 	gh, err := newGitHubSCMProvider(slog.Default())
 	if err != nil {
 		t.Skipf("github provider unavailable: %v", err)
@@ -77,9 +78,14 @@ func TestSCMWiring_ObserverConfigHasScopedResolver(t *testing.T) {
 		t.Fatal("ScopedIdentityResolver is nil; production wiring must set it")
 	}
 
-	// Verify it actually resolves per-provider (github identity is available
-	// if a token was set; if not, it should still return an error, not panic).
-	_, _ = cfg.ScopedIdentityResolver.AuthenticatedIdentityForProvider(context.Background(), "github", "")
+	// It resolves per provider: with no credential available, GitHub's
+	// identity is an error, not a panic, and is never fetched from the network.
+	if _, err := cfg.ScopedIdentityResolver.AuthenticatedIdentityForProvider(context.Background(), "github", ""); err == nil {
+		t.Fatal("GitHub identity resolved without a credential")
+	}
+	if cliCalls() == 0 {
+		t.Fatal("token resolution did not reach the logged-out gh stand-in")
+	}
 }
 
 func testGitLabConfig() config.GitLabConfig {
