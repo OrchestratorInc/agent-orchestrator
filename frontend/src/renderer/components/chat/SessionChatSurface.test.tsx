@@ -618,6 +618,28 @@ describe("SessionChatSurface usage-limited chat", () => {
 		expect(text.startsWith("Ultracode:\n")).toBe(ultra);
 	});
 
+	it("clears an earlier switch failure when a later Resume goes through", async () => {
+		withTurns([limited]);
+		conversationCommandState.send = vi.fn()
+			.mockRejectedValueOnce(new switchFailure.ProviderSwitchFailed({ message: "the provider is still working" }))
+			.mockResolvedValue(undefined);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited").catch(() => undefined);
+		});
+		expect(await screen.findByText("Couldn't switch agent")).toBeInTheDocument();
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		expect(screen.queryByText("Couldn't switch agent")).toBeNull();
+	});
+
 	it("reuses one message id for a Resume whose request got no answer, and a new one for the next", async () => {
 		withTurns([limited]);
 		conversationCommandState.send = vi.fn().mockRejectedValueOnce(new Error("no answer")).mockResolvedValue(undefined);

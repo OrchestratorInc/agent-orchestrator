@@ -704,6 +704,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			const text = pendingSwitch.harness === "claude-code" && pendingSwitch.ultracode
 				? withUltracode(RESUME_ON_PICKED_AGENT_PROMPT)
 				: RESUME_ON_PICKED_AGENT_PROMPT;
+			// A new Resume replaces an earlier switch's failure, as a new message does.
+			clearSwitchError();
 			const sent = await sendThroughPick({ text, clientMessageId: resumeIntent.current.clientMessageId });
 			resumeIntent.current = undefined;
 			return sent;
