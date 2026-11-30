@@ -6337,5 +6337,18 @@
 	"artifactComments.local.below": "abajo",
 	"artifactComments.local.pickOn": "Comentar una parte de este archivo",
 	"artifactComments.local.pickOff": "Dejar de comentar",
-	"artifactComments.local.notSent": "Aún no enviado"
+	"artifactComments.local.notSent": "Aún no enviado",
+	"automations.whenCalled": "Al llamarla",
+	"automations.hook.address": "Dirección",
+	"automations.hook.promptHint": "Pon {{example}} en el prompt para usar un valor de la llamada.",
+	"automations.hook.secret": "Secreto",
+	"automations.hook.secretKept": "Se conserva el secreto guardado",
+	"automations.hook.signatureHeader": "Cabecera de firma",
+	"automations.hook.filters": "Filtros",
+	"automations.hook.dedupeKey": "Clave de duplicados",
+	"automations.hook.needsRemote": "Necesita acceso remoto para tener una dirección pública.",
+	"automations.hook.turnOnRemote": "Configurar",
+	"automations.hook.addressAfterCreate": "Se muestra después de crearla.",
+	"automations.hook.copyAddress": "Copiar dirección",
+	"automations.hook.copied": "Copiado"
 }
