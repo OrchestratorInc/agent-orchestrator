@@ -194,7 +194,9 @@ func prKanbanColumnOnItsOwn(session KanbanSessionFacts, pr KanbanPRFacts) Kanban
 	// was cancelled or failed without a verdict hands the PR to a person.
 	case pr.ReviewRun.Cancelled || (pr.ReviewRun.Failed && !pr.ReviewRun.Outcome):
 		return KanbanNeedsReview
-	case pr.Mergeability == MergeMergeable:
+	// Providers report mergeability and CI separately, so a stale mergeable
+	// reading must not put a PR with failing CI in Ready.
+	case pr.Mergeability == MergeMergeable && pr.CI != CIFailing:
 		return KanbanReady
 	// Fallthrough: the PR is in its review cycle and no AO loop is turning it,
 	// so the next turn is a person's -- give the review, answer the feedback
@@ -300,8 +302,11 @@ func prNeedsFixing(pr KanbanPRFacts) bool {
 // column stays put. Values are already renderable: clients print them as-is.
 type DisplayStatus string
 
-// DisplayStatus values shown on AO session cards. The worker phrases (Working,
-// Blocked, Needs input, Exited, No signal) can appear in any live column.
+// DisplayStatus values shown on AO session cards, grouped by the column that
+// introduced them. The worker phrases (Working, Blocked, Needs input, Exited,
+// No signal) can appear in any live column, and several review phrases appear
+// in more than one; testdata/kanban_column_phrases.golden lists the phrases
+// each column can show.
 const (
 	// Worker.
 	DisplayWorking     DisplayStatus = "Working"
@@ -348,7 +353,8 @@ type KanbanPresentation struct {
 // DeriveKanbanPresentation derives a session's board placement and the phrase
 // shown on its card, in that order. The column is chosen first from lifecycle
 // facts; the display status is then derived from the facts that column cares
-// about, so a session never shows a phrase belonging to a stage it is not in.
+// about. testdata/kanban_column_phrases.golden lists the phrases each column
+// can show, and invariants_test.go keeps that table and the column rules true.
 //
 // With several PRs the column is picked per PR and the least ready live PR
 // wins; its facts are the ones the display status reads. A merged or closed

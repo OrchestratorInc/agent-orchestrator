@@ -895,35 +895,25 @@ flowchart LR
 
 ### Display status precedence
 
-The `service.Session` computes display status from durable facts using this precedence (highest to lowest):
+`contract.DeriveStatus` (`backend/pkg/contract/status.go`) computes the display status from durable facts at read time, checking in this order:
 
 ```mermaid
 flowchart TD
     CheckTerm{is_terminated?}
-    CheckTerm -->|Yes| PRMerged{PR merged?}
-    CheckTerm -->|No| CheckWait{activity_state in<br/>waiting_input, blocked?}
+    CheckTerm -->|Yes| PRMerged{No open PR and<br/>at least one merged?}
+    CheckTerm -->|No| CheckActivity{activity_state}
 
     PRMerged -->|Yes| Merged[merged]
     PRMerged -->|No| Terminated[terminated]
 
-    CheckWait -->|Yes| NeedsInput[needs_input]
-    CheckWait -->|No| CheckPR{Has PR facts?}
+    CheckActivity -->|active| Working[working]
+    CheckActivity -->|exited| Exited[exited]
+    CheckActivity -->|waiting_input, blocked| NeedsInput[needs_input]
+    CheckActivity -->|idle| CheckPR{Open or merged PR?}
 
-    CheckPR -->|Yes| PRPipeline[PR Pipeline Check]
-    CheckPR -->|No| CheckActive{activity_state<br/>== active?}
-
-    PRPipeline --> PRState{PR State}
-    PRState -->|ci failed| CIFailed[ci_failed]
-    PRState -->|draft| Draft[draft]
-    PRState -->|changes requested| Changes[changes_requested]
-    PRState -->|not mergeable| Conflict[merge_conflict]
-    PRState -->|mergeable| Mergeable[mergeable]
-    PRState -->|approved| Approved[approved]
-    PRState -->|review pending| ReviewPending[review_pending]
-    PRState -->|open| PROpen[pr_open]
-
-    CheckActive -->|Yes| Working[working]
-    CheckActive -->|No| CheckSignal{Signal capable<br/>&& no signal?}
+    CheckPR -->|Open PRs| PRPipeline[Most severe open PR,<br/>see PR pipeline states]
+    CheckPR -->|Only merged| MergedPR[merged]
+    CheckPR -->|No| CheckSignal{Signal expected, none yet,<br/>quiet past the grace period?}
 
     CheckSignal -->|Yes| NoSignal[no_signal]
     CheckSignal -->|No| Idle[idle]
@@ -932,22 +922,33 @@ flowchart TD
 
 ### PR pipeline states
 
+Each open PR maps to the first status that applies:
+
 ```mermaid
-flowchart LR
-    PR[Open PR] --> CI{CI Status}
-    CI -->|failing| CIFailed[ci_failed]
-    CI -->|pending| CIPending[ci_pending]
-    CI -->|passing| Review{Reviews}
-
-    Review -->|changes requested| Changes[changes_requested]
-    Review -->|approved| Mergeable{Mergeable?}
-
-    Mergeable -->|conflict| Conflict[merge_conflict]
-    Mergeable -->|yes| Merged[Mergeable]
-
-    PR -.->|draft| Draft[Draft State]
+flowchart TD
+    PR[Open PR] --> CI{CI failing?}
+    CI -->|Yes| CIFailed[ci_failed]
+    CI -->|No| Draft{Draft?}
+    Draft -->|Yes| DraftStatus[draft]
+    Draft -->|No| Changes{Changes requested?}
+    Changes -->|Yes| ChangesStatus[changes_requested]
+    Changes -->|No| Comments{Unresolved review comments?}
+    Comments -->|Yes| Commented[commented]
+    Comments -->|No| Mergeable{Mergeable?}
+    Mergeable -->|Yes| MergeableStatus[mergeable]
+    Mergeable -->|No| Required{Review required?}
+    Required -->|Yes| ReviewPending[review_pending]
+    Required -->|No| Blocked{Merge blocked?}
+    Blocked -->|Yes| OpenBlocked[pr_open]
+    Blocked -->|No| Approved{Approved?}
+    Approved -->|Yes| ApprovedStatus[approved]
+    Approved -->|No| Open[pr_open]
 
 ```
+
+With several open PRs the most severe status wins, in this order: `ci_failed`, `changes_requested`, `commented`, `draft`, `review_pending`, `pr_open`, `approved`, `mergeable`. A PR stacked on another open PR's branch counts only for `ci_failed`, `draft`, `changes_requested` and `commented`. Merge conflicts have no status of their own; a conflicting PR reads `pr_open` unless an earlier rule applies.
+
+The board's lane and card phrase come from a separate reducer, `contract.DeriveKanbanPresentation` (`backend/pkg/contract/kanban.go`). `backend/pkg/contract/testdata/kanban_column_phrases.golden` lists the phrases each lane can show, and `backend/pkg/contract/invariants_test.go` checks both reducers by exhaustive enumeration.
 
 ---
 
