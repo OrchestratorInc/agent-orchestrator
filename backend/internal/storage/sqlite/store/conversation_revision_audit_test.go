@@ -32,7 +32,13 @@ var (
 // Statements that change a row without raising its revision, and why a client
 // still cannot keep a stale copy of it.
 var rowUpdatesWithoutRevision = map[string]string{
-	"SetConversationMessageDeliveryContent":  "rewrites excerpt references in rows moving to another conversation; the move gives them a new conversation and new sequences",
+	// While a session adopts its provisioning queue, rows that move get a new
+	// conversation and new sequences. A message of a turn left behind (its prompt
+	// already reached the target) keeps its coordinates, but its conversation is
+	// detached from the session in the same transaction: the session's chat is
+	// read from the adopting conversation from then on, so a client that held the
+	// row sees another conversation id and reads the whole page.
+	"SetConversationMessageDeliveryContent":  "retargets excerpts while a session adopts its provisioning queue; rows that stay behind are in a conversation detached from the session in the same transaction",
 	"MoveConversationMessages":               "moves rows to another conversation at new sequences, so a client holding them holds another conversation",
 	"MoveConversationActivities":             "moves rows to another conversation at new sequences, so a client holding them holds another conversation",
 	"MoveUndispatchedTurnMessagesToBranch":   "changes only branch_id, together with the conversation's active branch, which every tail merge compares",
