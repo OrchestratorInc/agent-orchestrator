@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Fails when code builds an error ID from a string literal. Every ID in code is
-# a constant generated from contracts/errors/ids.json by `npm run errid`, so an
-# ID that is not in the registry cannot appear. Generated and test files are
+# Fails when code builds an error ID from a string literal, including parsing
+# one (errid.Parse, parseErrorId), which accepts any ten digits. Every ID in
+# code is a constant generated from contracts/errors/ids.json by
+# `npm run errid`, so an ID that is not in the registry cannot appear. Generated and test files are
 # exempt, and so is error-id.ts, whose parser is the one place a checked string
 # becomes an ErrorId.
 #
@@ -27,7 +28,7 @@ matches() {
 
 status=0
 go_hits=$(git ls-files -z -- '*.go' ':!*_test.go' ':!*_gen.go' |
-	matches 'errid\.(?:Wrap|New|Errorf|ID)\(\s*["`]')
+	matches 'errid\.(?:Wrap|New|Errorf|ID|Parse)\(\s*["`]')
 if [ -n "$go_hits" ]; then
 	echo "$go_hits"
 	echo "::error::A Go error ID is typed by hand. Register the place in contracts/errors/ids.json, run npm run errid, and use the generated constant."
@@ -35,7 +36,7 @@ if [ -n "$go_hits" ]; then
 fi
 ts_hits=$(git ls-files -z -- '*.ts' '*.tsx' '*.mts' '*.cts' \
 	':!*.gen.ts' ':!*.test.ts' ':!*.test.tsx' ':!packages/shared/telemetry/error-id.ts' |
-	matches '\bas\s+ErrorId\b')
+	matches '\bas\s+ErrorId\b|\bparseErrorId\(\s*["\x27`]')
 if [ -n "$ts_hits" ]; then
 	echo "$ts_hits"
 	echo "::error::A TypeScript error ID is typed by hand. Use a generated constant, or parseErrorId for a value read from outside."
