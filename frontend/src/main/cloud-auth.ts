@@ -752,14 +752,16 @@ export async function beginCloudSignIn(dataDir: string): Promise<void> {
       redirectUri: REDIRECT_URI,
     });
   advanceAuthGeneration(dataDir);
-  const store = await readAuthStore(dataDir);
-  await writeAuthStore(dataDir, {
-    ...store,
-    pkce: {
-      codeVerifier,
-      state,
-      expiresAt: Date.now() + PKCE_TTL_MS,
-    },
+  await withAuthMutation(dataDir, async () => {
+    const store = await readAuthStore(dataDir);
+    await writeAuthStore(dataDir, {
+      ...store,
+      pkce: {
+        codeVerifier,
+        state,
+        expiresAt: Date.now() + PKCE_TTL_MS,
+      },
+    });
   });
   if (useLoopbackRedirect) {
     startLoopbackCallbackServer(dataDir);

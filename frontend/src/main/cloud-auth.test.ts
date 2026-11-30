@@ -970,6 +970,38 @@ describe("native WorkOS authentication", () => {
     expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
   });
 
+  it("keeps both the new sign-in and the rotated token when a refresh lands while a sign-in starts", async () => {
+    mocks.authenticateWithCode.mockResolvedValueOnce({
+      accessToken: EXPIRED_ACCESS_TOKEN,
+      refreshToken: "refresh_123",
+      user: { id: "user_123", email: "person@example.com", name: "Person Example" },
+    });
+    let finishRefresh: ((value: unknown) => void) | undefined;
+    mocks.authenticateWithRefreshToken.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRefresh = resolve;
+      }),
+    );
+    await beginCloudSignIn(dataDir);
+    await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
+    await getCloudSessionCached(dataDir);
+    await vi.waitFor(() => expect(mocks.authenticateWithRefreshToken).toHaveBeenCalledOnce());
+
+    const begin = beginCloudSignIn(dataDir);
+    finishRefresh?.({
+      accessToken: ACCESS_TOKEN,
+      refreshToken: "refresh_789",
+      user: { id: "user_123", email: "person@example.com", name: "Person Example" },
+    });
+    await begin;
+    await getCloudSession(dataDir);
+
+    expect(JSON.parse(await readFile(path.join(dataDir, "cloud-auth.bin"), "utf8"))).toMatchObject({
+      session: { accessToken: ACCESS_TOKEN, refreshToken: "refresh_789" },
+      pkce: { state: "state_123" },
+    });
+  });
+
   it("publishes signed-out state when a token request finds the auth store missing", async () => {
     await beginCloudSignIn(dataDir);
     await handleCloudDeepLink(
