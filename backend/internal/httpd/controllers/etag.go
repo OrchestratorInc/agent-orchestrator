@@ -31,7 +31,7 @@ func writeJSONWithETag(w http.ResponseWriter, r *http.Request, v any) {
 	h.Set("Cache-Control", "private, no-cache")
 	// The renderer reads the tag cross-origin.
 	h.Add("Access-Control-Expose-Headers", "ETag")
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+	if etagMatches(r.Header.Values("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -40,17 +40,38 @@ func writeJSONWithETag(w http.ResponseWriter, r *http.Request, v any) {
 	_, _ = w.Write(body.Bytes())
 }
 
-// etagMatches reports whether an If-None-Match header names etag, compared
-// weakly (a W/ prefix on either side is ignored), or is "*".
-func etagMatches(header, etag string) bool {
-	if header == "" {
-		return false
-	}
+// etagMatches reports whether the If-None-Match field values name etag,
+// compared weakly (a W/ prefix on either side is ignored), or are "*". A
+// request may send the field on several lines, and an entity-tag may contain
+// commas, so every line is read and the list is split only between quoted
+// tags. Anything malformed ends the match without one.
+func etagMatches(values []string, etag string) bool {
 	etag = strings.TrimPrefix(etag, "W/")
-	for _, candidate := range strings.Split(header, ",") {
-		candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/")
-		if candidate == "*" || candidate == etag {
-			return true
+	for _, rest := range values {
+		for {
+			rest = strings.TrimLeft(rest, " \t,")
+			if rest == "" {
+				break
+			}
+			if rest[0] == '*' {
+				after := strings.TrimLeft(rest[1:], " \t")
+				if after == "" || after[0] == ',' {
+					return true
+				}
+				break
+			}
+			rest = strings.TrimPrefix(rest, "W/")
+			if !strings.HasPrefix(rest, `"`) {
+				break
+			}
+			end := strings.IndexByte(rest[1:], '"')
+			if end < 0 {
+				break
+			}
+			if rest[:end+2] == etag {
+				return true
+			}
+			rest = rest[end+2:]
 		}
 	}
 	return false

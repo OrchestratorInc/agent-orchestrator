@@ -62,6 +62,34 @@ func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 	if stale, _ := getSessionList(t, srv, `"not-this-list"`); stale.StatusCode != http.StatusOK {
 		t.Fatalf("a different tag = %d, want 200", stale.StatusCode)
 	}
+	// Entity-tags may contain commas: a quoted "*" or a fragment of another tag
+	// is not a match, and a tag after one with commas still is.
+	for sent, want := range map[string]int{
+		`"a,*,b"`:                http.StatusOK,
+		`"x,` + etag[1:] + `,y"`: http.StatusOK,
+		`"x,y", ` + etag:         http.StatusNotModified,
+		`W/"a,b" , W/` + etag:    http.StatusNotModified,
+		`"unterminated`:          http.StatusOK,
+	} {
+		if resp, _ := getSessionList(t, srv, sent); resp.StatusCode != want {
+			t.Fatalf("If-None-Match %s = %d, want %d", sent, resp.StatusCode, want)
+		}
+	}
+	// The field may arrive on several lines; every line counts.
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Add("If-None-Match", `"other"`)
+	req.Header.Add("If-None-Match", etag)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotModified {
+		t.Fatalf("the tag on a second If-None-Match line = %d, want 304", resp.StatusCode)
+	}
 }
 
 func TestSessionsListSendsTheNewListWhenItChanged(t *testing.T) {
