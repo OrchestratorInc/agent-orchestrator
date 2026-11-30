@@ -2549,6 +2549,20 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .chat-md-stream [data-animated="true"] { animation: stream-char-in 300ms ease backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
 
+/* A chip inside markdown set in small text (a plan's explanation, the question dock's
+   notes) shrinks with it, so a link does not stand taller than its line. */
+.chat-md-small [data-chat-chip] {
+	height: 1.125rem;
+	gap: 0.1875rem;
+	padding-inline: 0.3125rem;
+	font-size: inherit;
+	line-height: 1.125rem;
+}
+.chat-md-small [data-chat-chip] :is(svg, img, [data-link-favicon]) {
+	width: 0.75rem;
+	height: 0.75rem;
+}
+
 @keyframes chat-working-shimmer {
 	from { background-position: -10% center, 0 0; }
 	to { background-position: 110% center, 0 0; }
