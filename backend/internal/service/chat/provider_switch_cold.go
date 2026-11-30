@@ -37,6 +37,31 @@ type providerSwitchSource struct {
 	autoCompactWindow string
 	permissions       ports.PermissionMode
 	chatPermissions   ports.PermissionMode
+	// recordMarker records a provider_switch timeline activity when the chat
+	// already had conversation to hand over. Switching on an untouched chat
+	// starts cleanly on the new agent without a "Switched" banner.
+	recordMarker bool
+}
+
+// hasPriorConversation reports whether a chat session has any prior turns,
+// messages, or inherited handoff context to carry across a provider switch.
+func (s *Service) hasPriorConversation(
+	ctx context.Context,
+	conversation domain.ConversationRecord,
+	activeBranch domain.ConversationBranch,
+	handoffTurns []domain.HandoffTurn,
+) (bool, error) {
+	if len(handoffTurns) > 0 || strings.TrimSpace(activeBranch.HandoffNote) != "" {
+		return true, nil
+	}
+	if s.reader == nil {
+		return conversation.LatestSequence > 0, nil
+	}
+	rows, err := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		return false, err
+	}
+	return len(rows.Turns) > 0 || len(rows.Messages) > 0, nil
 }
 
 // commitProviderSwitch is the target launch's ControllerReady: it moves the
@@ -64,23 +89,26 @@ func (s *Service) commitProviderSwitch(
 		targetRecord.Metadata.ControllerGeneration = started.ControllerGeneration
 		targetRecord.Metadata.Model, targetRecord.Metadata.Effort = request.Model, request.Effort
 		targetRecord.UpdatedAt = s.now()
-		marker := providerSwitchActivityDetail{
-			Event: "provider_switch", SourceHarness: source.harness,
-			TargetHarness: request.TargetHarness, BranchID: started.ProviderBoundary.ID,
-			SourceModel: source.model, TargetModel: request.Model, TargetEffort: request.Effort,
-			TargetAutoCompactWindow: source.autoCompactWindow,
-			PermissionMode:          source.permissions,
-		}
-		if source.chatPermissions != source.permissions {
-			marker.ChatPermissionMode = source.chatPermissions
-		}
-		detail, _ := json.Marshal(marker)
-		switchActivity := domain.ConversationActivity{
-			ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
-			Status:  domain.ActivityStatusCompleted,
-			Summary: "Switched provider from " + string(source.harness) + " to " + string(request.TargetHarness),
-			Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
-			ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
+		var switchActivity domain.ConversationActivity
+		if source.recordMarker {
+			marker := providerSwitchActivityDetail{
+				Event: "provider_switch", SourceHarness: source.harness,
+				TargetHarness: request.TargetHarness, BranchID: started.ProviderBoundary.ID,
+				SourceModel: source.model, TargetModel: request.Model, TargetEffort: request.Effort,
+				TargetAutoCompactWindow: source.autoCompactWindow,
+				PermissionMode:          source.permissions,
+			}
+			if source.chatPermissions != source.permissions {
+				marker.ChatPermissionMode = source.chatPermissions
+			}
+			detail, _ := json.Marshal(marker)
+			switchActivity = domain.ConversationActivity{
+				ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
+				Status:  domain.ActivityStatusCompleted,
+				Summary: "Switched provider from " + string(source.harness) + " to " + string(request.TargetHarness),
+				Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
+				ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
+			}
 		}
 		// The target's settings are saved with the switch, so the source never
 		// resumes with them, whether the target fails or the daemon dies first.
@@ -176,7 +204,15 @@ func (s *Service) coldSwitchProvider(
 		if err != nil {
 			return err
 		}
-		noteInput.ChangedFiles = handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+		hasPrior, err := s.hasPriorConversation(operationCtx, conversation, activeBranch, noteInput.Turns)
+		if err != nil {
+			return err
+		}
+		var handoffNote string
+		if hasPrior {
+			noteInput.ChangedFiles = handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+			handoffNote = domain.BuildHandoffNote(noteInput)
+		}
 
 		targetCfg := cloneStartConfig(base)
 		targetCfg.Harness = request.TargetHarness
@@ -184,7 +220,7 @@ func (s *Service) coldSwitchProvider(
 		targetCfg.ReconnectOnly = false
 		targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 			ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
-			SourceSequence: conversation.LatestSequence, Bootstrap: domain.BuildHandoffNote(noteInput),
+			SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
 		}
 		if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
 			targetCfg.ProviderSwitch.AutoCompactWindow = request.AutoCompactWindow
@@ -195,6 +231,7 @@ func (s *Service) coldSwitchProvider(
 			harness: record.Harness, model: cmp.Or(conversation.Settings.Model, record.Metadata.Model),
 			autoCompactWindow: targetCfg.ProviderSwitch.AutoCompactWindow,
 			permissions:       permissions, chatPermissions: chatPermissions,
+			recordMarker: hasPrior,
 		})
 		// A wake that failed before resume cleared it leaves the sleep marker on
 		// the session; the target must not start behind it, or the next send

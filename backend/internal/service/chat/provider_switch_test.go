@@ -393,7 +393,7 @@ func TestProviderSwitchFromClaudeToCodexClearsPreviousModelReroute(t *testing.T)
 		},
 	})
 	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
-		return snapshot.Conversation.ModelReroute != nil && countActivities(snapshot, domain.ActivityKindSystem) == 2
+		return snapshot.Conversation.ModelReroute != nil && countActivities(snapshot, domain.ActivityKindSystem) == 1
 	})
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessCodex,
@@ -536,6 +536,8 @@ func TestProviderSwitchQueuedBehindAnotherStartsFromItsResult(t *testing.T) {
 func TestProviderSwitchRestoredTargetKeepsItsHandoffNote(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior context", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
@@ -711,6 +713,8 @@ func TestProviderSwitchTargetPermissionMode(t *testing.T) {
 func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior turn", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
 		ApprovalMode: domain.PermissionModeAuto,
 	}); err != nil {
@@ -747,6 +751,8 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 func TestResumeStartsAnUnansweredSwitchBranchFresh(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior turn", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
@@ -1099,6 +1105,7 @@ func TestSwitchFromAnExitedAgentStartsItToHandOver(t *testing.T) {
 func TestSwitchFromAnAgentThatCannotStartHandsOverFromTheStoredTranscript(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior turn", "provider-turn-1")
 	before, _, err := h.st.GetSession(ctx, testSession)
 	if err != nil {
 		t.Fatal(err)
@@ -1347,5 +1354,131 @@ func TestProviderSwitchRecordsTheAgentChoiceOnlyWhenTheAgentChanged(t *testing.T
 	}
 	if got := choices.count(); got != 1 {
 		t.Fatalf("recorded %d choices after picking the running agent, want 1", got)
+	}
+}
+
+func TestProviderSwitchBeforeFirstMessageIsSilent(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessClaudeCode,
+		Model:          "claude-target-model",
+		Effort:         "high",
+		IdempotencyKey: "silent-initial-switch",
+	}); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+	if prompt := lastStart(driver).SystemPrompt; strings.Contains(prompt, domain.HandoffNotePrefix) {
+		t.Fatalf("initial switch injected a handoff note into an untouched chat: %q", prompt)
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatalf("ConversationForSession: %v", err)
+	}
+	if conversation.LatestSequence != 0 {
+		t.Fatalf("LatestSequence = %d, want 0 after an untouched-chat switch", conversation.LatestSequence)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	if snapshot.ActiveBranch.HandoffNote != "" {
+		t.Fatalf("active branch handoff note = %q, want empty", snapshot.ActiveBranch.HandoffNote)
+	}
+	for _, activity := range snapshot.Activities {
+		if strings.HasSuffix(activity.ID, ":provider-switch") {
+			t.Fatalf("untouched chat recorded a provider_switch activity: %+v", activity)
+		}
+	}
+	project, found, err := h.st.GetProject(ctx, string(testProject))
+	if err != nil || !found || project.Config.Orchestrator.Harness != domain.HarnessClaudeCode || project.Config.Orchestrator.AgentConfig.Model != "claude-target-model" {
+		t.Fatalf("switched orchestrator defaults = %+v, found=%v, err=%v", project.Config.Orchestrator, found, err)
+	}
+
+	// Once a turn has happened on the chosen agent, a later switch records both
+	// the handoff note and the provider_switch marker.
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hello", ClientMessageID: "msg-1"})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	claude.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID},
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: turn.ProviderTurnID, ProviderItemID: "reply-1", Text: "hi there"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted},
+	)
+	awaitIdleWithMessages(t, h, 2)
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessOpenCode,
+		IdempotencyKey: "second-switch-after-turn",
+	}); err != nil {
+		t.Fatalf("second SwitchProvider: %v", err)
+	}
+	if prompt := lastStart(driver).SystemPrompt; !strings.Contains(prompt, domain.HandoffNotePrefix) || !strings.Contains(prompt, "hello") {
+		t.Fatalf("switch after a turn missed handoff note: %q", prompt)
+	}
+	after, err := h.st.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot after second switch: %v", err)
+	}
+	if !slices.ContainsFunc(after.Activities, func(activity domain.ConversationActivity) bool {
+		return activity.RequestID == "second-switch-after-turn" && strings.HasSuffix(activity.ID, ":provider-switch")
+	}) {
+		t.Fatalf("switch after a turn did not record a provider_switch marker: %+v", after.Activities)
+	}
+}
+
+func TestSwitchProviderAndSendBeforeFirstMessageHasNoSwitchMarker(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+
+	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessClaudeCode,
+		IdempotencyKey: "initial-send-switch",
+	}, ports.ChatUserMessage{Text: "hello", ClientMessageID: "first-msg"})
+	if err != nil || !switched {
+		t.Fatalf("SwitchProviderAndSend: switched=%v err=%v", switched, err)
+	}
+	if prompt := lastStart(driver).SystemPrompt; strings.Contains(prompt, domain.HandoffNotePrefix) {
+		t.Fatalf("initial SwitchProviderAndSend injected a handoff note: %q", prompt)
+	}
+	snapshot, err := h.svc.Snapshot(ctx, testSession)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if snapshot.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("harness = %q, want claude-code", snapshot.Harness)
+	}
+	for _, activity := range snapshot.Activities {
+		if strings.HasSuffix(activity.ID, ":provider-switch") {
+			t.Fatalf("untouched SwitchProviderAndSend recorded a provider_switch activity: %+v", activity)
+		}
+	}
+	driver.mu.Lock()
+	sent := driver.fresh.sentMessages()
+	driver.mu.Unlock()
+	if len(sent) != 1 || sent[0].Text != "hello" {
+		t.Fatalf("sent messages = %+v, want [hello]", sent)
+	}
+}
+
+func awaitIdleWithMessages(t *testing.T, h *harness, wantMessages int) {
+	t.Helper()
+	ctx := context.Background()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if snapshot, err := h.svc.Snapshot(ctx, testSession); err == nil &&
+			len(snapshot.Messages) >= wantMessages &&
+			snapshot.Controller == ports.ChatControllerReady {
+			return
+		}
+		if time.Now().After(deadline) {
+			snapshot, _ := h.svc.Snapshot(ctx, testSession)
+			t.Fatalf("chat never settled idle with %d messages; last had %d messages, controller=%s",
+				wantMessages, len(snapshot.Messages), snapshot.Controller)
+		}
 	}
 }
