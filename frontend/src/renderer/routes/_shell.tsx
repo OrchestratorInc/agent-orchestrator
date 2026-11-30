@@ -62,7 +62,7 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
@@ -197,9 +197,17 @@ function useRoutedProjectIsCloud(): boolean {
 	const hostId = params.hostId ?? (typeof search.host === "string" ? search.host : undefined);
 	const projectId = params.projectId ?? (typeof search.project === "string" ? search.project : undefined);
 	const scope = useWorkspaceScope(projectId, params.sessionId, hostId);
+	// The scope shows Cloud records only once the local list has loaded, so a
+	// "Manage agents" opened before then would show Local and flip to Cloud.
+	// The Cloud lists the sidebar already keeps answer sooner, with no fetch of
+	// their own beyond what the scope reads.
+	const cloudProjects = useCloudProjectsQuery({ enabled: !hostId });
+	const cloudSessions = useCloudSessionsQuery({ enabled: !hostId });
 	if (hostId) return false;
 	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return true;
-	return scope.data?.project?.kind === CLOUD_PROJECT_KIND;
+	if (scope.data?.project?.kind === CLOUD_PROJECT_KIND) return true;
+	if (projectId && cloudProjects.data?.some((project) => project.id === projectId)) return true;
+	return Boolean(params.sessionId && cloudSessions.data?.some((session) => session.id === params.sessionId));
 }
 
 function ShellLayoutWithSettings() {

@@ -213,6 +213,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useRemoteWorkspaces: () => ({ data: shellMocks.state.remoteWorkspaces, failedHostIds: shellMocks.state.remoteFailedHostIds, loadedProjectHostIds: shellMocks.state.remoteLoadedProjectHostIds, loadedSessionHostIds: shellMocks.state.remoteLoadedSessionHostIds }),
 	useWorkspaceTraySessions: () => ({ data: [] }),
 	useWorkspaceScope: () => ({ data: undefined }),
+	useCloudProjectsQuery: () => ({ data: undefined }),
+	useCloudSessionsQuery: () => ({ data: undefined }),
 	workspaceQueryKey: ["workspaces"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	remoteProjectsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "projects"],
