@@ -532,6 +532,39 @@ func (c *Collector) reactivateSessionLocked(
 	return nil
 }
 
+// BindLiveSession attaches the session's current provider transcript to usage
+// collection. Chat provider switches do not emit a session-start hook, so this
+// is what registers the new agent's log without waiting for a daemon restart.
+// A transcript that is not on disk yet is left discovering; the pipeline's
+// existing retry attaches it when the file appears.
+func (c *Collector) BindLiveSession(ctx context.Context, sessionID domain.SessionID) error {
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer c.mu.Release(1)
+	session, ok, err := c.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if !ok || session.IsTerminated || !SupportedHarness(session.Harness) {
+		return nil
+	}
+	nativeID := usageNativeSessionID(session)
+	if nativeID != "" && nativeUsageIDPattern.MatchString(nativeID) {
+		if err := c.backfillSession(ctx, session, nativeID, false); err != nil {
+			return err
+		}
+	} else if family, ok := piFamilyForHarness(session.Harness); ok {
+		if err := c.backfillPiFamilyPaths(ctx, family, nil); err != nil {
+			return err
+		}
+	} else {
+		return nil
+	}
+	c.notifySourceInventory(true)
+	return nil
+}
+
 // RecordHook registers transcript metadata and updates collection lifecycle for
 // one native hook callback.
 func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal) error {

@@ -35,6 +35,28 @@ func (s *Service) SetAgentChoiceRecorder(recorder AgentChoiceRecorder) {
 	s.agentChoices = recorder
 }
 
+// SessionUsageBinder attaches the session's current provider transcript to Spend.
+// A Chat switch does not emit the session-start hook a fresh launch does.
+type SessionUsageBinder interface {
+	BindLiveSession(context.Context, domain.SessionID) error
+}
+
+// SetSessionUsageBinder installs the collector that should read the agent a switch just started.
+func (s *Service) SetSessionUsageBinder(binder SessionUsageBinder) {
+	s.usageBinder = binder
+}
+
+// bindSwitchedUsage asks Spend to follow the agent that just took over. A binding
+// failure leaves the switch in place; the new log stays on disk for a later pass.
+func (s *Service) bindSwitchedUsage(ctx context.Context, id domain.SessionID) {
+	if s.usageBinder == nil {
+		return
+	}
+	if err := s.usageBinder.BindLiveSession(ctx, id); err != nil {
+		s.log.Warn("bind usage after provider switch", "session", id, "error", err)
+	}
+}
+
 type providerSwitchActivityDetail struct {
 	Event         string              `json:"event"`
 	SourceHarness domain.AgentHarness `json:"sourceHarness"`
@@ -496,6 +518,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 			s.log.Warn("apply fast mode after provider switch", "session", id, "error", err)
 		}
 	}
+	s.bindSwitchedUsage(operationCtx, id)
 	return nil
 }
 

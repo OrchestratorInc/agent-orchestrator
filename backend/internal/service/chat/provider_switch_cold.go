@@ -221,6 +221,7 @@ func (s *Service) coldSwitchProvider(
 				s.log.Warn("apply fast mode after provider switch", "session", id, "error", err)
 			}
 		}
+		s.bindSwitchedUsage(operationCtx, id)
 		return nil
 	})
 	if err != nil {
