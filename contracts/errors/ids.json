@@ -1355,7 +1355,868 @@
             "backend/internal/adapters/workspace/gitworktree"
           ],
           "converted": false,
-          "places": []
+          "places": [
+            {
+              "number": 1,
+              "name": "ConfigValidate",
+              "file": "workspace.go",
+              "meaning": "Checking the worktree request (project, session and branch) failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 28,
+                  "name": "UnsafePath",
+                  "meaning": "A project, session or path name would leave the managed folder",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "RepoResolve",
+              "file": "workspace.go",
+              "meaning": "Finding the project's repository folder failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "WorktreeConfigEnable",
+              "file": "workspace.go",
+              "meaning": "Turning on per-worktree git config for the repository failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "BranchValidate",
+              "file": "workspace.go",
+              "meaning": "Checking that the branch name is valid failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 26,
+                  "name": "InvalidBranch",
+                  "meaning": "The branch name is not a valid git branch name",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "NewBranchCheck",
+              "file": "workspace.go",
+              "meaning": "Checking that the new session branch name is unused failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "BranchExists",
+                  "meaning": "The branch already exists or is checked out in another worktree",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                },
+                {
+                  "number": 29,
+                  "name": "NoFreeBranch",
+                  "meaning": "No unused branch name was found after 100 tries",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "PathBuild",
+              "file": "workspace.go",
+              "meaning": "Building the worktree path under the managed folder failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 28,
+                  "name": "UnsafePath",
+                  "meaning": "A project, session or path name would leave the managed folder",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "ExistingWorktreeCheck",
+              "file": "workspace.go",
+              "meaning": "Checking for a worktree already at the session's path failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "BaseRefsResolve",
+              "file": "workspace.go",
+              "meaning": "Resolving the ref to start the branch from and the ref to compare it against failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "RefMissing",
+                  "meaning": "The branch, ref or commit to start from does not exist locally",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "NoDefaultBranch",
+                  "meaning": "The repository's default branch could not be worked out",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "StartPointResolve",
+              "file": "workspace.go",
+              "meaning": "Resolving the commit a fresh branch starts from failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "RefMissing",
+                  "meaning": "The branch, ref or commit to start from does not exist locally",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "StartRefResolve",
+              "file": "workspace.go",
+              "meaning": "Resolving the start ref the request named failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "RefMissing",
+                  "meaning": "The branch, ref or commit to start from does not exist locally",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 11,
+              "name": "WorktreeList",
+              "file": "workspace.go",
+              "meaning": "Listing the repository's worktrees before adding one failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 12,
+              "name": "CheckoutConflictCheck",
+              "file": "workspace.go",
+              "meaning": "The branch is already checked out in another worktree",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "BranchExists",
+                  "meaning": "The branch already exists or is checked out in another worktree",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 13,
+              "name": "StaleRegistrationCheck",
+              "file": "workspace.go",
+              "meaning": "Checking whether a worktree registered at the path lost its folder failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 14,
+              "name": "OrphanedPathClear",
+              "file": "workspace.go",
+              "meaning": "Clearing a leftover folder at the worktree path failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 15,
+              "name": "LocalBranchCheck",
+              "file": "workspace.go",
+              "meaning": "Looking up the session branch in the repository failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "BranchExists",
+                  "meaning": "The branch already exists or is checked out in another worktree",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 16,
+              "name": "WorktreeAddExistingBranch",
+              "file": "workspace.go",
+              "meaning": "Adding the worktree on an existing branch (git worktree add) failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "BranchExists",
+                  "meaning": "The branch already exists or is checked out in another worktree",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "RefMissing",
+                  "meaning": "The branch, ref or commit to start from does not exist locally",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 17,
+              "name": "WorktreeAddNewBranch",
+              "file": "workspace.go",
+              "meaning": "Adding the worktree on a new branch (git worktree add -b) failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "BranchExists",
+                  "meaning": "The branch already exists or is checked out in another worktree",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "RefConflict",
+                  "meaning": "The branch name clashes with an existing ref folder",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "RefMissing",
+                  "meaning": "The branch, ref or commit to start from does not exist locally",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 18,
+              "name": "RemoteBranchCheck",
+              "file": "workspace.go",
+              "meaning": "Looking up the session branch on origin before adding the worktree failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "NotARepo",
+                  "meaning": "The project folder is not a git repository",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "UnsafeRepo",
+                  "meaning": "Git refuses the repository because another user owns it (safe.directory)",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "RepoCorrupt",
+                  "meaning": "The repository's objects, refs or index are corrupt",
+                  "status": "active"
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 419,

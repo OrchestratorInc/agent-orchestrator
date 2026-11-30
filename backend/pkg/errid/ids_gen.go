@@ -2,6 +2,345 @@
 
 package errid
 
+const (
+	// Checking the worktree request (project, session and branch) failed. Cause unknown.
+	WorkspaceGitworktreeConfigValidate ID = "1418000100"
+	// Checking the worktree request (project, session and branch) failed. A project, session or path name would leave the managed folder.
+	WorkspaceGitworktreeConfigValidateUnsafePath ID = "1418000128"
+	// Finding the project's repository folder failed. Cause unknown.
+	WorkspaceGitworktreeRepoResolve ID = "1418000200"
+	// Finding the project's repository folder failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeRepoResolvePermissionDenied ID = "1418000203"
+	// Finding the project's repository folder failed. A file or folder that should exist does not.
+	WorkspaceGitworktreeRepoResolveNotFound ID = "1418000207"
+	// Turning on per-worktree git config for the repository failed. Cause unknown.
+	WorkspaceGitworktreeWorktreeConfigEnable ID = "1418000300"
+	// Turning on per-worktree git config for the repository failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeWorktreeConfigEnableTimeout ID = "1418000301"
+	// Turning on per-worktree git config for the repository failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeWorktreeConfigEnableCancelled ID = "1418000302"
+	// Turning on per-worktree git config for the repository failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeWorktreeConfigEnablePermissionDenied ID = "1418000303"
+	// Turning on per-worktree git config for the repository failed. The file or disk can be read but not written.
+	WorkspaceGitworktreeWorktreeConfigEnableReadOnly ID = "1418000304"
+	// Turning on per-worktree git config for the repository failed. There is no free space or quota left on the disk.
+	WorkspaceGitworktreeWorktreeConfigEnableDiskFull ID = "1418000305"
+	// Turning on per-worktree git config for the repository failed. A file or folder that should exist does not.
+	WorkspaceGitworktreeWorktreeConfigEnableNotFound ID = "1418000307"
+	// Turning on per-worktree git config for the repository failed. A lock is held by another process or a stale lock file remains.
+	WorkspaceGitworktreeWorktreeConfigEnableLocked ID = "1418000310"
+	// Turning on per-worktree git config for the repository failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeWorktreeConfigEnableBinaryMissing ID = "1418000311"
+	// Turning on per-worktree git config for the repository failed. A child process was ended by a signal.
+	WorkspaceGitworktreeWorktreeConfigEnableKilled ID = "1418000312"
+	// Turning on per-worktree git config for the repository failed. A child process exited with a failure status.
+	WorkspaceGitworktreeWorktreeConfigEnableExitedNonZero ID = "1418000313"
+	// Turning on per-worktree git config for the repository failed. The project folder is not a git repository.
+	WorkspaceGitworktreeWorktreeConfigEnableNotARepo ID = "1418000321"
+	// Turning on per-worktree git config for the repository failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeWorktreeConfigEnableUnsafeRepo ID = "1418000322"
+	// Turning on per-worktree git config for the repository failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeWorktreeConfigEnableRepoCorrupt ID = "1418000323"
+	// Checking that the branch name is valid failed. Cause unknown.
+	WorkspaceGitworktreeBranchValidate ID = "1418000400"
+	// Checking that the branch name is valid failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeBranchValidateTimeout ID = "1418000401"
+	// Checking that the branch name is valid failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeBranchValidateCancelled ID = "1418000402"
+	// Checking that the branch name is valid failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeBranchValidateBinaryMissing ID = "1418000411"
+	// Checking that the branch name is valid failed. A child process was ended by a signal.
+	WorkspaceGitworktreeBranchValidateKilled ID = "1418000412"
+	// Checking that the branch name is valid failed. The branch name is not a valid git branch name.
+	WorkspaceGitworktreeBranchValidateInvalidBranch ID = "1418000426"
+	// Checking that the new session branch name is unused failed. Cause unknown.
+	WorkspaceGitworktreeNewBranchCheck ID = "1418000500"
+	// Checking that the new session branch name is unused failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeNewBranchCheckTimeout ID = "1418000501"
+	// Checking that the new session branch name is unused failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeNewBranchCheckCancelled ID = "1418000502"
+	// Checking that the new session branch name is unused failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeNewBranchCheckPermissionDenied ID = "1418000503"
+	// Checking that the new session branch name is unused failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeNewBranchCheckBinaryMissing ID = "1418000511"
+	// Checking that the new session branch name is unused failed. A child process was ended by a signal.
+	WorkspaceGitworktreeNewBranchCheckKilled ID = "1418000512"
+	// Checking that the new session branch name is unused failed. A child process exited with a failure status.
+	WorkspaceGitworktreeNewBranchCheckExitedNonZero ID = "1418000513"
+	// Checking that the new session branch name is unused failed. The branch already exists or is checked out in another worktree.
+	WorkspaceGitworktreeNewBranchCheckBranchExists ID = "1418000520"
+	// Checking that the new session branch name is unused failed. The project folder is not a git repository.
+	WorkspaceGitworktreeNewBranchCheckNotARepo ID = "1418000521"
+	// Checking that the new session branch name is unused failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeNewBranchCheckUnsafeRepo ID = "1418000522"
+	// Checking that the new session branch name is unused failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeNewBranchCheckRepoCorrupt ID = "1418000523"
+	// Checking that the new session branch name is unused failed. No unused branch name was found after 100 tries.
+	WorkspaceGitworktreeNewBranchCheckNoFreeBranch ID = "1418000529"
+	// Building the worktree path under the managed folder failed. Cause unknown.
+	WorkspaceGitworktreePathBuild ID = "1418000600"
+	// Building the worktree path under the managed folder failed. A project, session or path name would leave the managed folder.
+	WorkspaceGitworktreePathBuildUnsafePath ID = "1418000628"
+	// Checking for a worktree already at the session's path failed. Cause unknown.
+	WorkspaceGitworktreeExistingWorktreeCheck ID = "1418000700"
+	// Checking for a worktree already at the session's path failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeExistingWorktreeCheckTimeout ID = "1418000701"
+	// Checking for a worktree already at the session's path failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeExistingWorktreeCheckCancelled ID = "1418000702"
+	// Checking for a worktree already at the session's path failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeExistingWorktreeCheckPermissionDenied ID = "1418000703"
+	// Checking for a worktree already at the session's path failed. A file or folder that must be new already exists.
+	WorkspaceGitworktreeExistingWorktreeCheckAlreadyExists ID = "1418000708"
+	// Checking for a worktree already at the session's path failed. A lock is held by another process or a stale lock file remains.
+	WorkspaceGitworktreeExistingWorktreeCheckLocked ID = "1418000710"
+	// Checking for a worktree already at the session's path failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeExistingWorktreeCheckBinaryMissing ID = "1418000711"
+	// Checking for a worktree already at the session's path failed. A child process was ended by a signal.
+	WorkspaceGitworktreeExistingWorktreeCheckKilled ID = "1418000712"
+	// Checking for a worktree already at the session's path failed. A child process exited with a failure status.
+	WorkspaceGitworktreeExistingWorktreeCheckExitedNonZero ID = "1418000713"
+	// Checking for a worktree already at the session's path failed. The project folder is not a git repository.
+	WorkspaceGitworktreeExistingWorktreeCheckNotARepo ID = "1418000721"
+	// Checking for a worktree already at the session's path failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeExistingWorktreeCheckUnsafeRepo ID = "1418000722"
+	// Checking for a worktree already at the session's path failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeExistingWorktreeCheckRepoCorrupt ID = "1418000723"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. Cause unknown.
+	WorkspaceGitworktreeBaseRefsResolve ID = "1418000800"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeBaseRefsResolveTimeout ID = "1418000801"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeBaseRefsResolveCancelled ID = "1418000802"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeBaseRefsResolvePermissionDenied ID = "1418000803"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeBaseRefsResolveBinaryMissing ID = "1418000811"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. A child process was ended by a signal.
+	WorkspaceGitworktreeBaseRefsResolveKilled ID = "1418000812"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. A child process exited with a failure status.
+	WorkspaceGitworktreeBaseRefsResolveExitedNonZero ID = "1418000813"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. The project folder is not a git repository.
+	WorkspaceGitworktreeBaseRefsResolveNotARepo ID = "1418000821"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeBaseRefsResolveUnsafeRepo ID = "1418000822"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeBaseRefsResolveRepoCorrupt ID = "1418000823"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. The branch, ref or commit to start from does not exist locally.
+	WorkspaceGitworktreeBaseRefsResolveRefMissing ID = "1418000825"
+	// Resolving the ref to start the branch from and the ref to compare it against failed. The repository's default branch could not be worked out.
+	WorkspaceGitworktreeBaseRefsResolveNoDefaultBranch ID = "1418000827"
+	// Resolving the commit a fresh branch starts from failed. Cause unknown.
+	WorkspaceGitworktreeStartPointResolve ID = "1418000900"
+	// Resolving the commit a fresh branch starts from failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeStartPointResolveTimeout ID = "1418000901"
+	// Resolving the commit a fresh branch starts from failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeStartPointResolveCancelled ID = "1418000902"
+	// Resolving the commit a fresh branch starts from failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeStartPointResolveBinaryMissing ID = "1418000911"
+	// Resolving the commit a fresh branch starts from failed. A child process was ended by a signal.
+	WorkspaceGitworktreeStartPointResolveKilled ID = "1418000912"
+	// Resolving the commit a fresh branch starts from failed. A child process exited with a failure status.
+	WorkspaceGitworktreeStartPointResolveExitedNonZero ID = "1418000913"
+	// Resolving the commit a fresh branch starts from failed. The project folder is not a git repository.
+	WorkspaceGitworktreeStartPointResolveNotARepo ID = "1418000921"
+	// Resolving the commit a fresh branch starts from failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeStartPointResolveUnsafeRepo ID = "1418000922"
+	// Resolving the commit a fresh branch starts from failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeStartPointResolveRepoCorrupt ID = "1418000923"
+	// Resolving the commit a fresh branch starts from failed. The branch, ref or commit to start from does not exist locally.
+	WorkspaceGitworktreeStartPointResolveRefMissing ID = "1418000925"
+	// Resolving the start ref the request named failed. Cause unknown.
+	WorkspaceGitworktreeStartRefResolve ID = "1418001000"
+	// Resolving the start ref the request named failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeStartRefResolveTimeout ID = "1418001001"
+	// Resolving the start ref the request named failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeStartRefResolveCancelled ID = "1418001002"
+	// Resolving the start ref the request named failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeStartRefResolveBinaryMissing ID = "1418001011"
+	// Resolving the start ref the request named failed. A child process was ended by a signal.
+	WorkspaceGitworktreeStartRefResolveKilled ID = "1418001012"
+	// Resolving the start ref the request named failed. A child process exited with a failure status.
+	WorkspaceGitworktreeStartRefResolveExitedNonZero ID = "1418001013"
+	// Resolving the start ref the request named failed. The project folder is not a git repository.
+	WorkspaceGitworktreeStartRefResolveNotARepo ID = "1418001021"
+	// Resolving the start ref the request named failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeStartRefResolveUnsafeRepo ID = "1418001022"
+	// Resolving the start ref the request named failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeStartRefResolveRepoCorrupt ID = "1418001023"
+	// Resolving the start ref the request named failed. The branch, ref or commit to start from does not exist locally.
+	WorkspaceGitworktreeStartRefResolveRefMissing ID = "1418001025"
+	// Listing the repository's worktrees before adding one failed. Cause unknown.
+	WorkspaceGitworktreeWorktreeList ID = "1418001100"
+	// Listing the repository's worktrees before adding one failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeWorktreeListTimeout ID = "1418001101"
+	// Listing the repository's worktrees before adding one failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeWorktreeListCancelled ID = "1418001102"
+	// Listing the repository's worktrees before adding one failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeWorktreeListPermissionDenied ID = "1418001103"
+	// Listing the repository's worktrees before adding one failed. A file or folder that should exist does not.
+	WorkspaceGitworktreeWorktreeListNotFound ID = "1418001107"
+	// Listing the repository's worktrees before adding one failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeWorktreeListBinaryMissing ID = "1418001111"
+	// Listing the repository's worktrees before adding one failed. A child process was ended by a signal.
+	WorkspaceGitworktreeWorktreeListKilled ID = "1418001112"
+	// Listing the repository's worktrees before adding one failed. A child process exited with a failure status.
+	WorkspaceGitworktreeWorktreeListExitedNonZero ID = "1418001113"
+	// Listing the repository's worktrees before adding one failed. The project folder is not a git repository.
+	WorkspaceGitworktreeWorktreeListNotARepo ID = "1418001121"
+	// Listing the repository's worktrees before adding one failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeWorktreeListUnsafeRepo ID = "1418001122"
+	// Listing the repository's worktrees before adding one failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeWorktreeListRepoCorrupt ID = "1418001123"
+	// The branch is already checked out in another worktree. Cause unknown.
+	WorkspaceGitworktreeCheckoutConflictCheck ID = "1418001200"
+	// The branch is already checked out in another worktree. The branch already exists or is checked out in another worktree.
+	WorkspaceGitworktreeCheckoutConflictCheckBranchExists ID = "1418001220"
+	// Checking whether a worktree registered at the path lost its folder failed. Cause unknown.
+	WorkspaceGitworktreeStaleRegistrationCheck ID = "1418001300"
+	// Checking whether a worktree registered at the path lost its folder failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeStaleRegistrationCheckPermissionDenied ID = "1418001303"
+	// Checking whether a worktree registered at the path lost its folder failed. A lock is held by another process or a stale lock file remains.
+	WorkspaceGitworktreeStaleRegistrationCheckLocked ID = "1418001310"
+	// Clearing a leftover folder at the worktree path failed. Cause unknown.
+	WorkspaceGitworktreeOrphanedPathClear ID = "1418001400"
+	// Clearing a leftover folder at the worktree path failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeOrphanedPathClearTimeout ID = "1418001401"
+	// Clearing a leftover folder at the worktree path failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeOrphanedPathClearCancelled ID = "1418001402"
+	// Clearing a leftover folder at the worktree path failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeOrphanedPathClearPermissionDenied ID = "1418001403"
+	// Clearing a leftover folder at the worktree path failed. The file or disk can be read but not written.
+	WorkspaceGitworktreeOrphanedPathClearReadOnly ID = "1418001404"
+	// Clearing a leftover folder at the worktree path failed. A file path is longer than the OS allows.
+	WorkspaceGitworktreeOrphanedPathClearPathTooLong ID = "1418001406"
+	// Clearing a leftover folder at the worktree path failed. A file or folder that must be new already exists.
+	WorkspaceGitworktreeOrphanedPathClearAlreadyExists ID = "1418001408"
+	// Clearing a leftover folder at the worktree path failed. A file, folder or port is held open by another process.
+	WorkspaceGitworktreeOrphanedPathClearInUse ID = "1418001409"
+	// Clearing a leftover folder at the worktree path failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeOrphanedPathClearBinaryMissing ID = "1418001411"
+	// Clearing a leftover folder at the worktree path failed. A child process was ended by a signal.
+	WorkspaceGitworktreeOrphanedPathClearKilled ID = "1418001412"
+	// Clearing a leftover folder at the worktree path failed. A child process exited with a failure status.
+	WorkspaceGitworktreeOrphanedPathClearExitedNonZero ID = "1418001413"
+	// Looking up the session branch in the repository failed. Cause unknown.
+	WorkspaceGitworktreeLocalBranchCheck ID = "1418001500"
+	// Looking up the session branch in the repository failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeLocalBranchCheckTimeout ID = "1418001501"
+	// Looking up the session branch in the repository failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeLocalBranchCheckCancelled ID = "1418001502"
+	// Looking up the session branch in the repository failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeLocalBranchCheckBinaryMissing ID = "1418001511"
+	// Looking up the session branch in the repository failed. A child process was ended by a signal.
+	WorkspaceGitworktreeLocalBranchCheckKilled ID = "1418001512"
+	// Looking up the session branch in the repository failed. A child process exited with a failure status.
+	WorkspaceGitworktreeLocalBranchCheckExitedNonZero ID = "1418001513"
+	// Looking up the session branch in the repository failed. The branch already exists or is checked out in another worktree.
+	WorkspaceGitworktreeLocalBranchCheckBranchExists ID = "1418001520"
+	// Looking up the session branch in the repository failed. The project folder is not a git repository.
+	WorkspaceGitworktreeLocalBranchCheckNotARepo ID = "1418001521"
+	// Looking up the session branch in the repository failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeLocalBranchCheckUnsafeRepo ID = "1418001522"
+	// Looking up the session branch in the repository failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeLocalBranchCheckRepoCorrupt ID = "1418001523"
+	// Adding the worktree on an existing branch (git worktree add) failed. Cause unknown.
+	WorkspaceGitworktreeWorktreeAddExistingBranch ID = "1418001600"
+	// Adding the worktree on an existing branch (git worktree add) failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeWorktreeAddExistingBranchTimeout ID = "1418001601"
+	// Adding the worktree on an existing branch (git worktree add) failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeWorktreeAddExistingBranchCancelled ID = "1418001602"
+	// Adding the worktree on an existing branch (git worktree add) failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeWorktreeAddExistingBranchPermissionDenied ID = "1418001603"
+	// Adding the worktree on an existing branch (git worktree add) failed. The file or disk can be read but not written.
+	WorkspaceGitworktreeWorktreeAddExistingBranchReadOnly ID = "1418001604"
+	// Adding the worktree on an existing branch (git worktree add) failed. There is no free space or quota left on the disk.
+	WorkspaceGitworktreeWorktreeAddExistingBranchDiskFull ID = "1418001605"
+	// Adding the worktree on an existing branch (git worktree add) failed. A file path is longer than the OS allows.
+	WorkspaceGitworktreeWorktreeAddExistingBranchPathTooLong ID = "1418001606"
+	// Adding the worktree on an existing branch (git worktree add) failed. A file or folder that should exist does not.
+	WorkspaceGitworktreeWorktreeAddExistingBranchNotFound ID = "1418001607"
+	// Adding the worktree on an existing branch (git worktree add) failed. A file or folder that must be new already exists.
+	WorkspaceGitworktreeWorktreeAddExistingBranchAlreadyExists ID = "1418001608"
+	// Adding the worktree on an existing branch (git worktree add) failed. A file, folder or port is held open by another process.
+	WorkspaceGitworktreeWorktreeAddExistingBranchInUse ID = "1418001609"
+	// Adding the worktree on an existing branch (git worktree add) failed. A lock is held by another process or a stale lock file remains.
+	WorkspaceGitworktreeWorktreeAddExistingBranchLocked ID = "1418001610"
+	// Adding the worktree on an existing branch (git worktree add) failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeWorktreeAddExistingBranchBinaryMissing ID = "1418001611"
+	// Adding the worktree on an existing branch (git worktree add) failed. A child process was ended by a signal.
+	WorkspaceGitworktreeWorktreeAddExistingBranchKilled ID = "1418001612"
+	// Adding the worktree on an existing branch (git worktree add) failed. A child process exited with a failure status.
+	WorkspaceGitworktreeWorktreeAddExistingBranchExitedNonZero ID = "1418001613"
+	// Adding the worktree on an existing branch (git worktree add) failed. The branch already exists or is checked out in another worktree.
+	WorkspaceGitworktreeWorktreeAddExistingBranchBranchExists ID = "1418001620"
+	// Adding the worktree on an existing branch (git worktree add) failed. The project folder is not a git repository.
+	WorkspaceGitworktreeWorktreeAddExistingBranchNotARepo ID = "1418001621"
+	// Adding the worktree on an existing branch (git worktree add) failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeWorktreeAddExistingBranchUnsafeRepo ID = "1418001622"
+	// Adding the worktree on an existing branch (git worktree add) failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeWorktreeAddExistingBranchRepoCorrupt ID = "1418001623"
+	// Adding the worktree on an existing branch (git worktree add) failed. The branch, ref or commit to start from does not exist locally.
+	WorkspaceGitworktreeWorktreeAddExistingBranchRefMissing ID = "1418001625"
+	// Adding the worktree on a new branch (git worktree add -b) failed. Cause unknown.
+	WorkspaceGitworktreeWorktreeAddNewBranch ID = "1418001700"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeWorktreeAddNewBranchTimeout ID = "1418001701"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeWorktreeAddNewBranchCancelled ID = "1418001702"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The OS refused access to a file, folder or action.
+	WorkspaceGitworktreeWorktreeAddNewBranchPermissionDenied ID = "1418001703"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The file or disk can be read but not written.
+	WorkspaceGitworktreeWorktreeAddNewBranchReadOnly ID = "1418001704"
+	// Adding the worktree on a new branch (git worktree add -b) failed. There is no free space or quota left on the disk.
+	WorkspaceGitworktreeWorktreeAddNewBranchDiskFull ID = "1418001705"
+	// Adding the worktree on a new branch (git worktree add -b) failed. A file path is longer than the OS allows.
+	WorkspaceGitworktreeWorktreeAddNewBranchPathTooLong ID = "1418001706"
+	// Adding the worktree on a new branch (git worktree add -b) failed. A file or folder that should exist does not.
+	WorkspaceGitworktreeWorktreeAddNewBranchNotFound ID = "1418001707"
+	// Adding the worktree on a new branch (git worktree add -b) failed. A file or folder that must be new already exists.
+	WorkspaceGitworktreeWorktreeAddNewBranchAlreadyExists ID = "1418001708"
+	// Adding the worktree on a new branch (git worktree add -b) failed. A file, folder or port is held open by another process.
+	WorkspaceGitworktreeWorktreeAddNewBranchInUse ID = "1418001709"
+	// Adding the worktree on a new branch (git worktree add -b) failed. A lock is held by another process or a stale lock file remains.
+	WorkspaceGitworktreeWorktreeAddNewBranchLocked ID = "1418001710"
+	// Adding the worktree on a new branch (git worktree add -b) failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeWorktreeAddNewBranchBinaryMissing ID = "1418001711"
+	// Adding the worktree on a new branch (git worktree add -b) failed. A child process was ended by a signal.
+	WorkspaceGitworktreeWorktreeAddNewBranchKilled ID = "1418001712"
+	// Adding the worktree on a new branch (git worktree add -b) failed. A child process exited with a failure status.
+	WorkspaceGitworktreeWorktreeAddNewBranchExitedNonZero ID = "1418001713"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The branch already exists or is checked out in another worktree.
+	WorkspaceGitworktreeWorktreeAddNewBranchBranchExists ID = "1418001720"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The project folder is not a git repository.
+	WorkspaceGitworktreeWorktreeAddNewBranchNotARepo ID = "1418001721"
+	// Adding the worktree on a new branch (git worktree add -b) failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeWorktreeAddNewBranchUnsafeRepo ID = "1418001722"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeWorktreeAddNewBranchRepoCorrupt ID = "1418001723"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The branch name clashes with an existing ref folder.
+	WorkspaceGitworktreeWorktreeAddNewBranchRefConflict ID = "1418001724"
+	// Adding the worktree on a new branch (git worktree add -b) failed. The branch, ref or commit to start from does not exist locally.
+	WorkspaceGitworktreeWorktreeAddNewBranchRefMissing ID = "1418001725"
+	// Looking up the session branch on origin before adding the worktree failed. Cause unknown.
+	WorkspaceGitworktreeRemoteBranchCheck ID = "1418001800"
+	// Looking up the session branch on origin before adding the worktree failed. The operation did not finish in the time allowed.
+	WorkspaceGitworktreeRemoteBranchCheckTimeout ID = "1418001801"
+	// Looking up the session branch on origin before adding the worktree failed. The operation was stopped on purpose before it finished.
+	WorkspaceGitworktreeRemoteBranchCheckCancelled ID = "1418001802"
+	// Looking up the session branch on origin before adding the worktree failed. A program AO needs to run is not installed or not on the PATH.
+	WorkspaceGitworktreeRemoteBranchCheckBinaryMissing ID = "1418001811"
+	// Looking up the session branch on origin before adding the worktree failed. A child process was ended by a signal.
+	WorkspaceGitworktreeRemoteBranchCheckKilled ID = "1418001812"
+	// Looking up the session branch on origin before adding the worktree failed. A child process exited with a failure status.
+	WorkspaceGitworktreeRemoteBranchCheckExitedNonZero ID = "1418001813"
+	// Looking up the session branch on origin before adding the worktree failed. The project folder is not a git repository.
+	WorkspaceGitworktreeRemoteBranchCheckNotARepo ID = "1418001821"
+	// Looking up the session branch on origin before adding the worktree failed. Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeRemoteBranchCheckUnsafeRepo ID = "1418001822"
+	// Looking up the session branch on origin before adding the worktree failed. The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeRemoteBranchCheckRepoCorrupt ID = "1418001823"
+)
+
 // Shared causes: the same failure in every area (docs/error-ids.md).
 const (
 	// The operation did not finish in the time allowed.
@@ -36,4 +375,68 @@ const (
 	CauseNotSignedIn Cause = 15
 	// An outside service refused the request because of its rate or usage limit.
 	CauseRateLimited Cause = 16
+)
+
+// WorkspaceGitworktree causes.
+const (
+	// The branch already exists or is checked out in another worktree.
+	WorkspaceGitworktreeCauseBranchExists Cause = 20
+	// The project folder is not a git repository.
+	WorkspaceGitworktreeCauseNotARepo Cause = 21
+	// Git refuses the repository because another user owns it (safe.directory).
+	WorkspaceGitworktreeCauseUnsafeRepo Cause = 22
+	// The repository's objects, refs or index are corrupt.
+	WorkspaceGitworktreeCauseRepoCorrupt Cause = 23
+	// The branch name clashes with an existing ref folder.
+	WorkspaceGitworktreeCauseRefConflict Cause = 24
+	// The branch, ref or commit to start from does not exist locally.
+	WorkspaceGitworktreeCauseRefMissing Cause = 25
+	// The branch name is not a valid git branch name.
+	WorkspaceGitworktreeCauseInvalidBranch Cause = 26
+	// The repository's default branch could not be worked out.
+	WorkspaceGitworktreeCauseNoDefaultBranch Cause = 27
+	// A project, session or path name would leave the managed folder.
+	WorkspaceGitworktreeCauseUnsafePath Cause = 28
+	// No unused branch name was found after 100 tries.
+	WorkspaceGitworktreeCauseNoFreeBranch Cause = 29
+)
+
+// Cause tables for errid.ForCause, one per active place.
+var (
+	// Checking the worktree request (project, session and branch) failed.
+	WorkspaceGitworktreeConfigValidateCauses = Causes{0: WorkspaceGitworktreeConfigValidate, WorkspaceGitworktreeCauseUnsafePath: WorkspaceGitworktreeConfigValidateUnsafePath}
+	// Finding the project's repository folder failed.
+	WorkspaceGitworktreeRepoResolveCauses = Causes{0: WorkspaceGitworktreeRepoResolve, CausePermissionDenied: WorkspaceGitworktreeRepoResolvePermissionDenied, CauseNotFound: WorkspaceGitworktreeRepoResolveNotFound}
+	// Turning on per-worktree git config for the repository failed.
+	WorkspaceGitworktreeWorktreeConfigEnableCauses = Causes{0: WorkspaceGitworktreeWorktreeConfigEnable, CauseTimeout: WorkspaceGitworktreeWorktreeConfigEnableTimeout, CauseCancelled: WorkspaceGitworktreeWorktreeConfigEnableCancelled, CausePermissionDenied: WorkspaceGitworktreeWorktreeConfigEnablePermissionDenied, CauseReadOnly: WorkspaceGitworktreeWorktreeConfigEnableReadOnly, CauseDiskFull: WorkspaceGitworktreeWorktreeConfigEnableDiskFull, CauseNotFound: WorkspaceGitworktreeWorktreeConfigEnableNotFound, CauseLocked: WorkspaceGitworktreeWorktreeConfigEnableLocked, CauseBinaryMissing: WorkspaceGitworktreeWorktreeConfigEnableBinaryMissing, CauseKilled: WorkspaceGitworktreeWorktreeConfigEnableKilled, CauseExitedNonZero: WorkspaceGitworktreeWorktreeConfigEnableExitedNonZero, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeWorktreeConfigEnableNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeWorktreeConfigEnableUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeWorktreeConfigEnableRepoCorrupt}
+	// Checking that the branch name is valid failed.
+	WorkspaceGitworktreeBranchValidateCauses = Causes{0: WorkspaceGitworktreeBranchValidate, CauseTimeout: WorkspaceGitworktreeBranchValidateTimeout, CauseCancelled: WorkspaceGitworktreeBranchValidateCancelled, CauseBinaryMissing: WorkspaceGitworktreeBranchValidateBinaryMissing, CauseKilled: WorkspaceGitworktreeBranchValidateKilled, WorkspaceGitworktreeCauseInvalidBranch: WorkspaceGitworktreeBranchValidateInvalidBranch}
+	// Checking that the new session branch name is unused failed.
+	WorkspaceGitworktreeNewBranchCheckCauses = Causes{0: WorkspaceGitworktreeNewBranchCheck, CauseTimeout: WorkspaceGitworktreeNewBranchCheckTimeout, CauseCancelled: WorkspaceGitworktreeNewBranchCheckCancelled, CausePermissionDenied: WorkspaceGitworktreeNewBranchCheckPermissionDenied, CauseBinaryMissing: WorkspaceGitworktreeNewBranchCheckBinaryMissing, CauseKilled: WorkspaceGitworktreeNewBranchCheckKilled, CauseExitedNonZero: WorkspaceGitworktreeNewBranchCheckExitedNonZero, WorkspaceGitworktreeCauseBranchExists: WorkspaceGitworktreeNewBranchCheckBranchExists, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeNewBranchCheckNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeNewBranchCheckUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeNewBranchCheckRepoCorrupt, WorkspaceGitworktreeCauseNoFreeBranch: WorkspaceGitworktreeNewBranchCheckNoFreeBranch}
+	// Building the worktree path under the managed folder failed.
+	WorkspaceGitworktreePathBuildCauses = Causes{0: WorkspaceGitworktreePathBuild, WorkspaceGitworktreeCauseUnsafePath: WorkspaceGitworktreePathBuildUnsafePath}
+	// Checking for a worktree already at the session's path failed.
+	WorkspaceGitworktreeExistingWorktreeCheckCauses = Causes{0: WorkspaceGitworktreeExistingWorktreeCheck, CauseTimeout: WorkspaceGitworktreeExistingWorktreeCheckTimeout, CauseCancelled: WorkspaceGitworktreeExistingWorktreeCheckCancelled, CausePermissionDenied: WorkspaceGitworktreeExistingWorktreeCheckPermissionDenied, CauseAlreadyExists: WorkspaceGitworktreeExistingWorktreeCheckAlreadyExists, CauseLocked: WorkspaceGitworktreeExistingWorktreeCheckLocked, CauseBinaryMissing: WorkspaceGitworktreeExistingWorktreeCheckBinaryMissing, CauseKilled: WorkspaceGitworktreeExistingWorktreeCheckKilled, CauseExitedNonZero: WorkspaceGitworktreeExistingWorktreeCheckExitedNonZero, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeExistingWorktreeCheckNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeExistingWorktreeCheckUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeExistingWorktreeCheckRepoCorrupt}
+	// Resolving the ref to start the branch from and the ref to compare it against failed.
+	WorkspaceGitworktreeBaseRefsResolveCauses = Causes{0: WorkspaceGitworktreeBaseRefsResolve, CauseTimeout: WorkspaceGitworktreeBaseRefsResolveTimeout, CauseCancelled: WorkspaceGitworktreeBaseRefsResolveCancelled, CausePermissionDenied: WorkspaceGitworktreeBaseRefsResolvePermissionDenied, CauseBinaryMissing: WorkspaceGitworktreeBaseRefsResolveBinaryMissing, CauseKilled: WorkspaceGitworktreeBaseRefsResolveKilled, CauseExitedNonZero: WorkspaceGitworktreeBaseRefsResolveExitedNonZero, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeBaseRefsResolveNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeBaseRefsResolveUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeBaseRefsResolveRepoCorrupt, WorkspaceGitworktreeCauseRefMissing: WorkspaceGitworktreeBaseRefsResolveRefMissing, WorkspaceGitworktreeCauseNoDefaultBranch: WorkspaceGitworktreeBaseRefsResolveNoDefaultBranch}
+	// Resolving the commit a fresh branch starts from failed.
+	WorkspaceGitworktreeStartPointResolveCauses = Causes{0: WorkspaceGitworktreeStartPointResolve, CauseTimeout: WorkspaceGitworktreeStartPointResolveTimeout, CauseCancelled: WorkspaceGitworktreeStartPointResolveCancelled, CauseBinaryMissing: WorkspaceGitworktreeStartPointResolveBinaryMissing, CauseKilled: WorkspaceGitworktreeStartPointResolveKilled, CauseExitedNonZero: WorkspaceGitworktreeStartPointResolveExitedNonZero, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeStartPointResolveNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeStartPointResolveUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeStartPointResolveRepoCorrupt, WorkspaceGitworktreeCauseRefMissing: WorkspaceGitworktreeStartPointResolveRefMissing}
+	// Resolving the start ref the request named failed.
+	WorkspaceGitworktreeStartRefResolveCauses = Causes{0: WorkspaceGitworktreeStartRefResolve, CauseTimeout: WorkspaceGitworktreeStartRefResolveTimeout, CauseCancelled: WorkspaceGitworktreeStartRefResolveCancelled, CauseBinaryMissing: WorkspaceGitworktreeStartRefResolveBinaryMissing, CauseKilled: WorkspaceGitworktreeStartRefResolveKilled, CauseExitedNonZero: WorkspaceGitworktreeStartRefResolveExitedNonZero, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeStartRefResolveNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeStartRefResolveUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeStartRefResolveRepoCorrupt, WorkspaceGitworktreeCauseRefMissing: WorkspaceGitworktreeStartRefResolveRefMissing}
+	// Listing the repository's worktrees before adding one failed.
+	WorkspaceGitworktreeWorktreeListCauses = Causes{0: WorkspaceGitworktreeWorktreeList, CauseTimeout: WorkspaceGitworktreeWorktreeListTimeout, CauseCancelled: WorkspaceGitworktreeWorktreeListCancelled, CausePermissionDenied: WorkspaceGitworktreeWorktreeListPermissionDenied, CauseNotFound: WorkspaceGitworktreeWorktreeListNotFound, CauseBinaryMissing: WorkspaceGitworktreeWorktreeListBinaryMissing, CauseKilled: WorkspaceGitworktreeWorktreeListKilled, CauseExitedNonZero: WorkspaceGitworktreeWorktreeListExitedNonZero, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeWorktreeListNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeWorktreeListUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeWorktreeListRepoCorrupt}
+	// The branch is already checked out in another worktree.
+	WorkspaceGitworktreeCheckoutConflictCheckCauses = Causes{0: WorkspaceGitworktreeCheckoutConflictCheck, WorkspaceGitworktreeCauseBranchExists: WorkspaceGitworktreeCheckoutConflictCheckBranchExists}
+	// Checking whether a worktree registered at the path lost its folder failed.
+	WorkspaceGitworktreeStaleRegistrationCheckCauses = Causes{0: WorkspaceGitworktreeStaleRegistrationCheck, CausePermissionDenied: WorkspaceGitworktreeStaleRegistrationCheckPermissionDenied, CauseLocked: WorkspaceGitworktreeStaleRegistrationCheckLocked}
+	// Clearing a leftover folder at the worktree path failed.
+	WorkspaceGitworktreeOrphanedPathClearCauses = Causes{0: WorkspaceGitworktreeOrphanedPathClear, CauseTimeout: WorkspaceGitworktreeOrphanedPathClearTimeout, CauseCancelled: WorkspaceGitworktreeOrphanedPathClearCancelled, CausePermissionDenied: WorkspaceGitworktreeOrphanedPathClearPermissionDenied, CauseReadOnly: WorkspaceGitworktreeOrphanedPathClearReadOnly, CausePathTooLong: WorkspaceGitworktreeOrphanedPathClearPathTooLong, CauseAlreadyExists: WorkspaceGitworktreeOrphanedPathClearAlreadyExists, CauseInUse: WorkspaceGitworktreeOrphanedPathClearInUse, CauseBinaryMissing: WorkspaceGitworktreeOrphanedPathClearBinaryMissing, CauseKilled: WorkspaceGitworktreeOrphanedPathClearKilled, CauseExitedNonZero: WorkspaceGitworktreeOrphanedPathClearExitedNonZero}
+	// Looking up the session branch in the repository failed.
+	WorkspaceGitworktreeLocalBranchCheckCauses = Causes{0: WorkspaceGitworktreeLocalBranchCheck, CauseTimeout: WorkspaceGitworktreeLocalBranchCheckTimeout, CauseCancelled: WorkspaceGitworktreeLocalBranchCheckCancelled, CauseBinaryMissing: WorkspaceGitworktreeLocalBranchCheckBinaryMissing, CauseKilled: WorkspaceGitworktreeLocalBranchCheckKilled, CauseExitedNonZero: WorkspaceGitworktreeLocalBranchCheckExitedNonZero, WorkspaceGitworktreeCauseBranchExists: WorkspaceGitworktreeLocalBranchCheckBranchExists, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeLocalBranchCheckNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeLocalBranchCheckUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeLocalBranchCheckRepoCorrupt}
+	// Adding the worktree on an existing branch (git worktree add) failed.
+	WorkspaceGitworktreeWorktreeAddExistingBranchCauses = Causes{0: WorkspaceGitworktreeWorktreeAddExistingBranch, CauseTimeout: WorkspaceGitworktreeWorktreeAddExistingBranchTimeout, CauseCancelled: WorkspaceGitworktreeWorktreeAddExistingBranchCancelled, CausePermissionDenied: WorkspaceGitworktreeWorktreeAddExistingBranchPermissionDenied, CauseReadOnly: WorkspaceGitworktreeWorktreeAddExistingBranchReadOnly, CauseDiskFull: WorkspaceGitworktreeWorktreeAddExistingBranchDiskFull, CausePathTooLong: WorkspaceGitworktreeWorktreeAddExistingBranchPathTooLong, CauseNotFound: WorkspaceGitworktreeWorktreeAddExistingBranchNotFound, CauseAlreadyExists: WorkspaceGitworktreeWorktreeAddExistingBranchAlreadyExists, CauseInUse: WorkspaceGitworktreeWorktreeAddExistingBranchInUse, CauseLocked: WorkspaceGitworktreeWorktreeAddExistingBranchLocked, CauseBinaryMissing: WorkspaceGitworktreeWorktreeAddExistingBranchBinaryMissing, CauseKilled: WorkspaceGitworktreeWorktreeAddExistingBranchKilled, CauseExitedNonZero: WorkspaceGitworktreeWorktreeAddExistingBranchExitedNonZero, WorkspaceGitworktreeCauseBranchExists: WorkspaceGitworktreeWorktreeAddExistingBranchBranchExists, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeWorktreeAddExistingBranchNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeWorktreeAddExistingBranchUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeWorktreeAddExistingBranchRepoCorrupt, WorkspaceGitworktreeCauseRefMissing: WorkspaceGitworktreeWorktreeAddExistingBranchRefMissing}
+	// Adding the worktree on a new branch (git worktree add -b) failed.
+	WorkspaceGitworktreeWorktreeAddNewBranchCauses = Causes{0: WorkspaceGitworktreeWorktreeAddNewBranch, CauseTimeout: WorkspaceGitworktreeWorktreeAddNewBranchTimeout, CauseCancelled: WorkspaceGitworktreeWorktreeAddNewBranchCancelled, CausePermissionDenied: WorkspaceGitworktreeWorktreeAddNewBranchPermissionDenied, CauseReadOnly: WorkspaceGitworktreeWorktreeAddNewBranchReadOnly, CauseDiskFull: WorkspaceGitworktreeWorktreeAddNewBranchDiskFull, CausePathTooLong: WorkspaceGitworktreeWorktreeAddNewBranchPathTooLong, CauseNotFound: WorkspaceGitworktreeWorktreeAddNewBranchNotFound, CauseAlreadyExists: WorkspaceGitworktreeWorktreeAddNewBranchAlreadyExists, CauseInUse: WorkspaceGitworktreeWorktreeAddNewBranchInUse, CauseLocked: WorkspaceGitworktreeWorktreeAddNewBranchLocked, CauseBinaryMissing: WorkspaceGitworktreeWorktreeAddNewBranchBinaryMissing, CauseKilled: WorkspaceGitworktreeWorktreeAddNewBranchKilled, CauseExitedNonZero: WorkspaceGitworktreeWorktreeAddNewBranchExitedNonZero, WorkspaceGitworktreeCauseBranchExists: WorkspaceGitworktreeWorktreeAddNewBranchBranchExists, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeWorktreeAddNewBranchNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeWorktreeAddNewBranchUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeWorktreeAddNewBranchRepoCorrupt, WorkspaceGitworktreeCauseRefConflict: WorkspaceGitworktreeWorktreeAddNewBranchRefConflict, WorkspaceGitworktreeCauseRefMissing: WorkspaceGitworktreeWorktreeAddNewBranchRefMissing}
+	// Looking up the session branch on origin before adding the worktree failed.
+	WorkspaceGitworktreeRemoteBranchCheckCauses = Causes{0: WorkspaceGitworktreeRemoteBranchCheck, CauseTimeout: WorkspaceGitworktreeRemoteBranchCheckTimeout, CauseCancelled: WorkspaceGitworktreeRemoteBranchCheckCancelled, CauseBinaryMissing: WorkspaceGitworktreeRemoteBranchCheckBinaryMissing, CauseKilled: WorkspaceGitworktreeRemoteBranchCheckKilled, CauseExitedNonZero: WorkspaceGitworktreeRemoteBranchCheckExitedNonZero, WorkspaceGitworktreeCauseNotARepo: WorkspaceGitworktreeRemoteBranchCheckNotARepo, WorkspaceGitworktreeCauseUnsafeRepo: WorkspaceGitworktreeRemoteBranchCheckUnsafeRepo, WorkspaceGitworktreeCauseRepoCorrupt: WorkspaceGitworktreeRemoteBranchCheckRepoCorrupt}
 )

@@ -265,3 +265,46 @@ func TestRelaunchFailureCarriesTheErrorID(t *testing.T) {
 		}
 	}
 }
+
+// Every ID of every session-start place reaches the HTTP body's errorId, under
+// the stage the session manager wraps that area's errors in. Each area's own
+// tests prove its places attach these IDs.
+func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
+	for _, area := range []struct {
+		name   string
+		stage  error
+		code   string
+		places []errid.Causes
+	}{
+		{"WorkspaceGitworktree", sessionmanager.ErrWorkspaceCreate, "WORKSPACE_CREATE_FAILED", []errid.Causes{
+			errid.WorkspaceGitworktreeConfigValidateCauses, errid.WorkspaceGitworktreeRepoResolveCauses,
+			errid.WorkspaceGitworktreeWorktreeConfigEnableCauses, errid.WorkspaceGitworktreeBranchValidateCauses,
+			errid.WorkspaceGitworktreeNewBranchCheckCauses, errid.WorkspaceGitworktreePathBuildCauses,
+			errid.WorkspaceGitworktreeExistingWorktreeCheckCauses, errid.WorkspaceGitworktreeBaseRefsResolveCauses,
+			errid.WorkspaceGitworktreeStartPointResolveCauses, errid.WorkspaceGitworktreeStartRefResolveCauses,
+			errid.WorkspaceGitworktreeWorktreeListCauses, errid.WorkspaceGitworktreeCheckoutConflictCheckCauses,
+			errid.WorkspaceGitworktreeStaleRegistrationCheckCauses, errid.WorkspaceGitworktreeOrphanedPathClearCauses,
+			errid.WorkspaceGitworktreeLocalBranchCheckCauses, errid.WorkspaceGitworktreeWorktreeAddExistingBranchCauses,
+			errid.WorkspaceGitworktreeWorktreeAddNewBranchCauses, errid.WorkspaceGitworktreeRemoteBranchCheckCauses,
+		}},
+	} {
+		for _, place := range area.places {
+			for _, id := range place {
+				st := newFakeStore()
+				st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+				fc := &fakeCommander{spawnErr: fmt.Errorf("spawn mer-1: %w: %w", area.stage, errid.New(id, "boom"))}
+				svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: &fakeTelemetrySink{}})
+				_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex})
+				rec := httptest.NewRecorder()
+				envelope.WriteError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil), err)
+				var body envelope.APIError
+				if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+					t.Fatal(decodeErr)
+				}
+				if body.ErrorID != id.String() || (area.code != "" && body.Code != area.code) {
+					t.Errorf("%s %s: HTTP body = %s, want errorId %s and code %s", area.name, id, rec.Body.String(), id, area.code)
+				}
+			}
+		}
+	}
+}
