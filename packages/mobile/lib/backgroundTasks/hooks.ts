@@ -3,7 +3,7 @@ import type { ServerConfig } from "../config";
 import { startSerialPoll } from "../session/serialPoll";
 import { useForeground } from "../useForeground";
 import type { BackgroundTask } from "./api";
-import { isRunningEntry, tickInterval } from "./model";
+import { composerTaskChip, isRunningEntry, tickInterval, type TaskChip } from "./model";
 import {
 	outputKey,
 	readOutput,
@@ -27,20 +27,47 @@ export const OUTPUT_POLL_MS = 1_000;
  */
 export function useSessionTasks(config: ServerConfig | null | undefined, machine: string, sessionId: string, { enabled, fast = false }: { enabled: boolean; fast?: boolean }): { key: string; state: SessionTasks } {
 	const key = sessionTasksKey(machine, sessionId);
-	const foreground = useForeground();
-	const watching = Boolean(enabled && foreground && config && machine && sessionId);
-	useEffect(() => {
-		if (!watching || !config) return;
-		return watchSessionTasks(key, config, sessionId, fast);
-	}, [config, fast, key, sessionId, watching]);
+	useWatchSessionTasks(config, machine, sessionId, { enabled, fast });
 	const subscribe = useCallback((listener: () => void) => subscribeSessionTasks(key, listener), [key]);
 	const read = useCallback(() => readSessionTasks(key), [key]);
 	return { key, state: useSyncExternalStore(subscribe, read, read) };
 }
 
 /**
+ * Keeps a session's tasks read while `enabled` and the app is in front, without
+ * rendering anything itself. `fast` reads every 2 s, for the task screens.
+ */
+export function useWatchSessionTasks(config: ServerConfig | null | undefined, machine: string, sessionId: string, { enabled, fast = false }: { enabled: boolean; fast?: boolean }): void {
+	const key = sessionTasksKey(machine, sessionId);
+	const foreground = useForeground();
+	const watching = Boolean(enabled && foreground && config && machine && sessionId);
+	useEffect(() => {
+		if (!watching || !config) return;
+		return watchSessionTasks(key, config, sessionId, fast);
+	}, [config, fast, key, sessionId, watching]);
+}
+
+/**
+ * The composer chip for a session, from what the chat screen keeps read (see
+ * useWatchSessionTasks). Its caller renders again only when the chip changes,
+ * not on every reading, so the composer stays still while tasks run.
+ */
+export function useComposerTaskChip(machine: string, sessionId: string, enabled: boolean): TaskChip | undefined {
+	const key = sessionTasksKey(machine, sessionId);
+	const subscribe = useCallback((listener: () => void) => subscribeSessionTasks(key, listener), [key]);
+	const read = useCallback(() => {
+		if (!enabled) return "";
+		const { reading, seenFailures, stale } = readSessionTasks(key);
+		const chip = composerTaskChip(reading, seenFailures, stale);
+		return chip ? JSON.stringify(chip) : "";
+	}, [enabled, key]);
+	const snapshot = useSyncExternalStore(subscribe, read, read);
+	return useMemo(() => (snapshot ? (JSON.parse(snapshot) as TaskChip) : undefined), [snapshot]);
+}
+
+/**
  * How many tasks the session's list holds and how many still run, for the
- * actions sheet. It watches nothing itself (the composer strip reads), and its
+ * actions sheet. It watches nothing itself (the composer chip reads), and its
  * caller renders again only when a count changes, not on every reading.
  */
 export function useSessionTaskCounts(machine: string, sessionId: string): { total: number; running: number } | undefined {

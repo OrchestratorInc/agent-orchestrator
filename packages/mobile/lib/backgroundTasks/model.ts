@@ -2,9 +2,8 @@ import { shellTaskLabel } from "../../../shared/background-tasks/shell-task-labe
 import type { BackgroundTask, BackgroundTaskOutput, BackgroundTaskReading } from "./api";
 
 /**
- * The phone's background tasks, as the desktop draws them: the strip above the
- * chat composer, the session's task list and one task's output, and a line on
- * the Workers row. Pure, so the rules are unit-tested without React Native.
+ * The phone's background tasks: a chip over the chat composer, the session's
+ * task list and one task's output, and a line on the Workers row. Pure, so the rules are unit-tested without React Native.
  * Mirrors frontend/src/renderer/components/BackgroundTasks.tsx.
  */
 
@@ -86,7 +85,7 @@ export function backgroundTaskNames(tasks: readonly BackgroundTask[], suffixes: 
 }
 
 /**
- * What the composer strip shows: live work and failures not yet looked at.
+ * What the composer chip counts: live work and failures not yet looked at.
  * Subagents are left out, as on the desktop; work that completed or was stopped
  * needs no attention, and a failure leaves once its screen has shown it.
  * Failures lead, so they stay in view above the running rows.
@@ -96,6 +95,25 @@ export function composerBackgroundTasks(reading: BackgroundTaskReading | undefin
 	const tasks = reading.tasks.filter((task) => task.kind !== "agent"
 		&& (isLive(task) || (task.state === "failed" && !seenFailures.includes(failedTaskKey(task)))));
 	return [...tasks.filter((task) => !isLive(task)), ...tasks.filter(isLive)];
+}
+
+/**
+ * The composer chip: how many tasks run and how many failed unseen, and the
+ * task to open when there is just one. Undefined when there is nothing to show,
+ * or while the last read failed (it may be out of date).
+ */
+export type TaskChip = { running: number; failed: number; only?: string };
+
+export function composerTaskChip(reading: BackgroundTaskReading | undefined, seenFailures: readonly string[], stale: boolean): TaskChip | undefined {
+	const tasks = composerBackgroundTasks(stale ? undefined : reading, seenFailures);
+	if (!tasks.length) return undefined;
+	const running = tasks.filter(isLive).length;
+	return { running, failed: tasks.length - running, ...(tasks.length === 1 ? { only: tasks[0].id } : {}) };
+}
+
+/** "2 running", "1 failed", or "2 running, 1 failed", for the chip's screen-reader label. */
+export function taskChipLabel(chip: TaskChip): string {
+	return [chip.running ? runningCount(chip.running) : "", chip.failed ? failedCount(chip.failed) : ""].filter(Boolean).join(", ");
 }
 
 /** Seconds under a minute, minutes under an hour, then hours: "38s", "12m", "1h 5m". */

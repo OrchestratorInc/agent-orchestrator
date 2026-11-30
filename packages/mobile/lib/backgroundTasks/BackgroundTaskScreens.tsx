@@ -125,7 +125,7 @@ function TaskOutputPage({ config, sessionKey, sessionId, state, taskId, focused 
 		setOpenTask(sessionKey, taskId);
 		return () => setOpenTask(sessionKey, undefined);
 	}, [sessionKey, taskId]);
-	// A failure shown here no longer needs the strip to raise it.
+	// A failure shown here no longer needs the chip to count it.
 	const failedRun = entry && !entry.ended && entry.task.state === "failed" ? entry.task : undefined;
 	useEffect(() => {
 		if (focused && failedRun) acknowledgeFailedTask(sessionKey, failedRun);

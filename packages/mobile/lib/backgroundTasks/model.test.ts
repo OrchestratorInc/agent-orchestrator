@@ -5,6 +5,7 @@ import {
 	OutputUnavailableError,
 	backgroundTaskNames,
 	composerBackgroundTasks,
+	composerTaskChip,
 	elapsed,
 	entryStateLabel,
 	failedTaskKey,
@@ -13,6 +14,7 @@ import {
 	newestTasksFirst,
 	supportsBackgroundTasks,
 	syncTaskEntries,
+	taskChipLabel,
 	taskSummary,
 	tickInterval,
 	type TaskEntry,
@@ -106,6 +108,23 @@ describe("composerBackgroundTasks", () => {
 	it("shows nothing without a reading, or when the agent can't report", () => {
 		expect(composerBackgroundTasks(undefined)).toEqual([]);
 		expect(composerBackgroundTasks({ sessionId: "s1", availability: "unavailable", tasks: [task()] })).toEqual([]);
+	});
+});
+
+describe("composerTaskChip", () => {
+	const reading = (tasks: BackgroundTask[]) => ({ sessionId: "s1", availability: "ready" as const, tasks });
+
+	it("counts running and unseen failed tasks, and names the one task to open", () => {
+		expect(composerTaskChip(reading([task()]), [], false)).toEqual({ running: 1, failed: 0, only: "t1" });
+		const chip = composerTaskChip(reading([task(), task({ id: "t2", state: "failed" })]), [], false);
+		expect(chip).toEqual({ running: 1, failed: 1 });
+		expect(taskChipLabel(chip!)).toBe("1 running, 1 failed");
+	});
+
+	it("shows nothing with no work, or while the last read failed", () => {
+		expect(composerTaskChip(reading([task({ state: "completed" })]), [], false)).toBeUndefined();
+		expect(composerTaskChip(reading([task()]), [], true)).toBeUndefined();
+		expect(composerTaskChip(undefined, [], false)).toBeUndefined();
 	});
 });
 
