@@ -297,12 +297,12 @@ const api = {
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		checkGitRepository: (remoteUrl: string) => ipcRenderer.invoke("app:checkGitRepository", remoteUrl) as Promise<boolean>,
 		openExternal: (url: string) => ipcRenderer.invoke("app:openExternal", url) as Promise<void>,
-		openClaudeConnectors: () => ipcRenderer.invoke("app:openClaudeConnectors") as Promise<void>,
-		onClaudeConnectorsClosed: (listener: () => void) => {
-			const handler = () => listener();
-			ipcRenderer.on("app:claudeConnectorsClosed", handler);
+		openConnectorsWindow: (provider: "claude" | "codex", page?: string) => ipcRenderer.invoke("app:openConnectorsWindow", provider, page) as Promise<void>,
+		onConnectorsWindowClosed: (listener: (provider: "claude" | "codex") => void) => {
+			const handler = (_event: Electron.IpcRendererEvent, provider: "claude" | "codex") => listener(provider);
+			ipcRenderer.on("app:connectorsWindowClosed", handler);
 			return () => {
-				ipcRenderer.removeListener("app:claudeConnectorsClosed", handler);
+				ipcRenderer.removeListener("app:connectorsWindowClosed", handler);
 			};
 		},
 		showPrivacyGuide: (request: PrivacyGuideRequest) => ipcRenderer.invoke("app:showPrivacyGuide", request) as Promise<void>,

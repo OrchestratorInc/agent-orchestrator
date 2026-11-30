@@ -53,6 +53,7 @@ export async function fetchAgentAccounts(refresh = false, hostId?: HostId) {
 
 export type AgentAccountConnectors = components["schemas"]["AgentAccountConnectorsResponse"];
 export type AgentAccountConnector = components["schemas"]["AgentAccountConnector"];
+export type AgentAccountMCPServer = components["schemas"]["AgentAccountMCPServer"];
 
 export const agentAccountConnectorsQueryKey = (accountId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "connectors", accountId];
 

@@ -10,8 +10,8 @@ const h = vi.hoisted(() => ({
 	accountsError: undefined as Error | undefined,
 	refetchAccounts: vi.fn(),
 	fetchConnectors: vi.fn(),
-	openClaudeConnectors: vi.fn(async () => undefined),
-	closedListeners: new Set<() => void>(),
+	openWindow: vi.fn(async (_provider: string, _page?: string) => undefined),
+	closedListeners: new Set<(provider: "claude" | "codex") => void>(),
 }));
 
 vi.mock("../../../hooks/useAgentAccounts", async (importOriginal) => ({
@@ -24,8 +24,8 @@ vi.mock("../../../hooks/useAgentAccounts", async (importOriginal) => ({
 vi.mock("../../../lib/bridge", () => ({
 	aoBridge: {
 		app: {
-			openClaudeConnectors: h.openClaudeConnectors,
-			onClaudeConnectorsClosed: (listener: () => void) => {
+			openConnectorsWindow: h.openWindow,
+			onConnectorsWindowClosed: (listener: (provider: "claude" | "codex") => void) => {
 				h.closedListeners.add(listener);
 				return () => h.closedListeners.delete(listener);
 			},
@@ -38,10 +38,15 @@ const claudeAccount = (overrides: Record<string, unknown>) => ({
 	signedIn: true, loggedIn: true, email: "me@example.com", ...overrides,
 });
 
-const renderTab = (onOpenAccount = vi.fn()) => {
+const codexAccount = (overrides: Record<string, unknown>) => ({
+	id: "device-codex", provider: "codex", device: true, default: true, kind: "subscription",
+	signedIn: true, loggedIn: true, email: "me@example.com", ...overrides,
+});
+
+const renderTab = (onOpenAccount = vi.fn(), provider: "claude" | "codex" = "claude") => {
 	render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<TooltipProvider><HarnessConnectorsTab onOpenAccount={onOpenAccount} /></TooltipProvider>
+			<TooltipProvider><HarnessConnectorsTab provider={provider} onOpenAccount={onOpenAccount} /></TooltipProvider>
 		</QueryClientProvider>,
 	);
 	return onOpenAccount;
@@ -52,7 +57,7 @@ afterEach(() => {
 	h.accountsError = undefined;
 	h.refetchAccounts.mockReset();
 	h.fetchConnectors.mockReset();
-	h.openClaudeConnectors.mockClear();
+	h.openWindow.mockClear();
 	h.closedListeners.clear();
 });
 
@@ -97,14 +102,14 @@ describe("HarnessConnectorsTab", () => {
 		h.fetchConnectors.mockResolvedValue({ accountId: "device-claude", connectors: [{ name: "Gmail", status: "connected" }] });
 		renderTab();
 		await userEvent.click(await screen.findByRole("button", { name: /Add or manage connectors/ }));
-		expect(h.openClaudeConnectors).toHaveBeenCalled();
+		expect(h.openWindow).toHaveBeenCalledWith("claude", undefined);
 		expect(h.fetchConnectors).not.toHaveBeenCalledWith("device-claude", true, undefined);
 
 		h.fetchConnectors.mockResolvedValue({
 			accountId: "device-claude",
 			connectors: [{ name: "Gmail", status: "connected" }, { name: "Google Calendar", status: "connected" }],
 		});
-		act(() => { for (const listener of h.closedListeners) listener(); });
+		act(() => { for (const listener of h.closedListeners) listener("claude"); });
 		expect(await screen.findByText("Google Calendar")).toBeInTheDocument();
 		expect(h.fetchConnectors).toHaveBeenLastCalledWith("device-claude", true, undefined);
 	});
@@ -114,7 +119,7 @@ describe("HarnessConnectorsTab", () => {
 		h.fetchConnectors.mockResolvedValue({ accountId: "device-claude", connectors: [{ name: "Slack", status: "needs_auth" }] });
 		renderTab();
 		await userEvent.click(await screen.findByRole("button", { name: /Sign in/ }));
-		expect(h.openClaudeConnectors).toHaveBeenCalled();
+		expect(h.openWindow).toHaveBeenCalledWith("claude", undefined);
 	});
 
 	it("says when an account has no connectors", async () => {
@@ -142,5 +147,58 @@ describe("HarnessConnectorsTab", () => {
 		await userEvent.click(screen.getByRole("button", { name: /Check again/ }));
 		expect(await screen.findByText("Gmail")).toBeInTheDocument();
 		expect(h.fetchConnectors).toHaveBeenLastCalledWith("device-claude", true, undefined);
+	});
+
+	it("lists a Codex account's connected ChatGPT apps, OpenAI's suggestions and its MCP servers", async () => {
+		h.accounts = [codexAccount({}), claudeAccount({})];
+		h.fetchConnectors.mockResolvedValue({
+			accountId: "device-codex",
+			checkedAt: "2026-11-30T10:00:00Z",
+			connectors: [
+				{ name: "Gmail", status: "connected", connectUrl: "https://chatgpt.com/apps/gmail/c1" },
+				{ name: "Sites", status: "disabled" },
+			],
+			suggested: [{ name: "Google Calendar", status: "available", connectUrl: "https://chatgpt.com/apps/google-calendar/c2" }],
+			mcpServers: [{ name: "blender", status: "connected", tools: 12 }, { name: "linear", status: "needs_auth", tools: 0 }],
+		});
+		renderTab(vi.fn(), "codex");
+		expect(await screen.findByText("Gmail")).toBeInTheDocument();
+		expect(screen.getByText("ChatGPT apps")).toBeInTheDocument();
+		expect(screen.getByText("Turned off")).toBeInTheDocument();
+		expect(screen.getByText("Suggested apps")).toBeInTheDocument();
+		expect(screen.getByText("blender")).toBeInTheDocument();
+		expect(screen.getByText("12 tools")).toBeInTheDocument();
+		expect(screen.getByText("Needs sign-in")).toBeInTheDocument();
+		expect(h.fetchConnectors).toHaveBeenCalledWith("device-codex", false, undefined);
+
+		await userEvent.click(screen.getByRole("button", { name: /Connect/ }));
+		expect(h.openWindow).toHaveBeenCalledWith("codex", "https://chatgpt.com/apps/google-calendar/c2");
+		await userEvent.click(screen.getByRole("button", { name: /Browse apps/ }));
+		expect(h.openWindow).toHaveBeenLastCalledWith("codex", undefined);
+	});
+
+	it("reads Codex again only when the ChatGPT window closes", async () => {
+		h.accounts = [codexAccount({})];
+		h.fetchConnectors.mockResolvedValue({ accountId: "device-codex", connectors: [], suggested: [], mcpServers: [] });
+		renderTab(vi.fn(), "codex");
+		expect(await screen.findByText("No ChatGPT apps connected")).toBeInTheDocument();
+		act(() => { for (const listener of h.closedListeners) listener("claude"); });
+		expect(h.fetchConnectors).not.toHaveBeenCalledWith("device-codex", true, undefined);
+		act(() => { for (const listener of h.closedListeners) listener("codex"); });
+		await waitFor(() => expect(h.fetchConnectors).toHaveBeenCalledWith("device-codex", true, undefined));
+	});
+
+	it("keeps a Codex API-key account's MCP servers next to why it has no apps", async () => {
+		h.accounts = [codexAccount({ id: "key", device: false, kind: "api_key" })];
+		h.fetchConnectors.mockResolvedValue({
+			accountId: "key", unavailable: "api_key", connectors: [], suggested: [],
+			mcpServers: [{ name: "blender", status: "connected", tools: 1 }],
+		});
+		renderTab(vi.fn(), "codex");
+		expect(await screen.findByText("Not available with an API key")).toBeInTheDocument();
+		expect(screen.getByText(/no ChatGPT account behind it/)).toBeInTheDocument();
+		expect(screen.getByText("1 tool")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /Check again/ })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Browse apps/ })).not.toBeInTheDocument();
 	});
 });

@@ -950,7 +950,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// Import reads this computer's chat files, so other hosts have no Import tab.
 	const importable = !hostId && selectedDetails !== null && IMPORTABLE_AGENTS.has(selectedDetails.agentId);
 	// claude.ai connectors belong to a Claude account. A remote host's daemon may predate the endpoint, so this computer only.
-	const hasConnectors = !hostId && selectedDetails?.agentId === "claude-code";
+	const connectorsProvider = hostId ? undefined
+		: selectedDetails?.agentId === "claude-code" ? "claude" as const
+		: selectedDetails?.agentId === "codex" ? "codex" as const
+		: undefined;
+	const hasConnectors = connectorsProvider !== undefined;
 	const detailsOpen = Boolean(selectedDetails);
 	// The list and the open page each scroll on their own, so the layout always
 	// fills the Settings body and the body itself never scrolls. Its scrolling is
@@ -1079,7 +1083,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								/>
 							</TabsContent>
 							{hasConnectors ? <TabsContent value="connectors" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
-								<HarnessConnectorsTab hostId={hostId} onOpenAccount={() => setDetailTab("account")} />
+								<HarnessConnectorsTab key={connectorsProvider} provider={connectorsProvider!} hostId={hostId} onOpenAccount={() => setDetailTab("account")} />
 							</TabsContent> : null}
 							{importable ? <TabsContent value="import" className="min-h-0 min-w-0 overflow-hidden pt-4 data-[state=active]:flex data-[state=active]:flex-col">
 								<SessionImportPanel harness={selectedDetails.agentId} />
