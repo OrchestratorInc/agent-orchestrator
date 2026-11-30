@@ -331,6 +331,11 @@ export function continuableTurnId(snapshot: ConversationSnapshot): string {
 
 export interface ChatRetryControl {
 	retry: (turnId: string) => void | Promise<unknown>;
+	/**
+	 * Resume after a usage limit when the composer has another agent picked: the chat moves
+	 * to it and carries on there. Without it, Resume replays the prompt on the agent that hit the limit.
+	 */
+	resumeOnPick?: () => void | Promise<unknown>;
 	pending?: boolean;
 	error?: string;
 	turnId?: string;
@@ -2603,12 +2608,14 @@ function ChatWorkspaceContent({
 										key={limitedTurn.id}
 										className="justify-end"
 										usageLimit={limitedTurn.usageLimit}
-										onResume={() => { void Promise.resolve(retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
+										onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick() : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
 										onAutoResumeChange={retryControl.setAutoResume
 											? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
 											: undefined}
 										pending={retryControl.pending || retryControl.autoResumePending}
-										disabled={Boolean(durableTurn || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming)}
+										// Resume on a picked agent is a send, which the daemon takes behind queued messages
+										// (a failed turn holds them). Only a plain retry needs every turn closed.
+										disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming)}
 										error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 											(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
 									/>

@@ -326,6 +326,10 @@ type Controller struct {
 	// stopped, so the move can say on that exact turn why it ended.
 	handoffInterrupted string
 	branchHandoffDone  chan struct{}
+	// keepQueuedThroughHandoff is set when an idle handoff found queued messages
+	// waiting on a failed turn's hold. They go on with the chat, so this
+	// controller's end must not settle them as work it left behind.
+	keepQueuedThroughHandoff bool
 	// preserveProviderOnStop is set before deliberate daemon detach. It prevents
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
@@ -2638,11 +2642,18 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	if c.pendingTurnID != "" {
 		return ErrTurnRunning
 	}
-	if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
-		return ErrTurnRunning
-	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
-		return fmt.Errorf("check queue before branch handoff: %w", err)
+	// With nothing running, a queued message is only waiting on the hold a failed
+	// turn puts on the queue (a usage limit, an outage). It is not work in flight,
+	// so it must not keep the user on the agent that failed: the rows belong to the
+	// conversation, stay queued through the handoff, and the next message sent to
+	// the new agent releases them, as a message does without a switch. A queue that
+	// is only read here could not be told apart from a real error, so a read
+	// failure still refuses.
+	_, queueErr := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	if queueErr != nil && !errors.Is(queueErr, domain.ErrNoQueuedTurn) {
+		return fmt.Errorf("check queue before branch handoff: %w", queueErr)
 	}
+	c.keepQueuedThroughHandoff = queueErr == nil
 	c.handoff = controllerHandoffIdleBranch
 	c.branchHandoffDone = make(chan struct{})
 	return nil
@@ -2736,6 +2747,7 @@ func (c *Controller) AbortHandoff() {
 	branchHandoffDone := c.branchHandoffDone
 	c.branchHandoffDone = nil
 	c.handoff = controllerHandoffNone
+	c.keepQueuedThroughHandoff = false
 	c.mu.Unlock()
 	if branchHandoffDone != nil {
 		close(branchHandoffDone)
@@ -3527,6 +3539,13 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 	if c.reviewID != "" {
 		_, err := c.store.CleanupOwnedReviewControllerWork(ctx, c.reviewID, c.conversation.ID, c.generation, now)
 		return err
+	}
+	c.mu.Lock()
+	keepQueued := c.keepQueuedThroughHandoff
+	c.mu.Unlock()
+	if keepQueued {
+		// An idle handoff admitted nothing running; what is queued moves on with the chat.
+		return nil
 	}
 	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 	return err

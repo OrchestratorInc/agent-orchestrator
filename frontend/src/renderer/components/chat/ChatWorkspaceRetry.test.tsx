@@ -110,6 +110,28 @@ describe("ChatWorkspace retry", () => {
 		expect(retry).toHaveBeenCalledWith("turn-1");
 	});
 
+	it("resumes on the agent picked in the composer instead of replaying on the limited one", async () => {
+		const snapshot = limitedEventSnapshot();
+		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		const retry = vi.fn();
+		const resumeOnPick = vi.fn();
+		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry, resumeOnPick }} />);
+		await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(resumeOnPick).toHaveBeenCalledTimes(1);
+		expect(retry).not.toHaveBeenCalled();
+	});
+
+	it("lets Resume on a picked agent go ahead behind a queued message, which a plain retry cannot", () => {
+		const snapshot = limitedSnapshot();
+		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		snapshot.turns.push({ id: "queued", state: "queued", requestedAt: new Date().toISOString() });
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
+		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
+		unmount();
+		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), resumeOnPick: vi.fn() }} />);
+		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+	});
+
 	it("offers nothing on an event's limited turn once a newer turn ran", () => {
 		const snapshot = limitedEventSnapshot();
 		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();

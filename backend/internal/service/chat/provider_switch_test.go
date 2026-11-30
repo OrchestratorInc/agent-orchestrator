@@ -145,6 +145,61 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 	}
 }
 
+// A failed turn holds the queue, so the chat is idle with messages still queued.
+// The user must be able to move such a chat to another agent without Force, which
+// would cancel what is queued; the queued messages go on with the chat.
+func TestPlainProviderSwitchMovesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued behind it", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatalf("Send queued: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit),
+	})
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		states := map[domain.TurnState]int{}
+		for _, turn := range snapshot.Turns {
+			states[turn.State]++
+		}
+		return states[domain.TurnStateFailed] == 1 && states[domain.TurnStateQueued] == 1 && states[domain.TurnStateRunning] == 0
+	})
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "held-queue",
+	}); err != nil {
+		t.Fatalf("plain switch with a held queue = %v, want it to go through", err)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("session = %+v found=%v err=%v, want it on Claude", record, found, err)
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := 0
+	for _, turn := range snapshot.Turns {
+		if turn.State == domain.TurnStateQueued {
+			queued++
+		}
+	}
+	if queued != 1 {
+		for _, turn := range snapshot.Turns {
+			t.Logf("turn %s state=%s err=%q", turn.ID, turn.State, turn.ErrorMessage)
+		}
+		t.Fatalf("queued turns after the switch = %d, want the held message kept", queued)
+	}
+}
+
 func TestForcedProviderSwitchStopsTheRunningTurnAndQueue(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()

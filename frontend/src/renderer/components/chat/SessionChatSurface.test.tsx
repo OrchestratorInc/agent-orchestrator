@@ -103,6 +103,7 @@ const sideMocks = vi.hoisted(() => ({
 	activeId: "existing-side" as string | undefined,
 	attach: undefined as undefined | ((excerpt: ChatDraftExcerptReference) => Promise<void>),
 	agentSwitch: undefined as AgentSwitchProps | undefined,
+	retryControl: undefined as { resumeOnPick?: () => unknown; retry: (turnId: string) => unknown } | undefined,
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	workspaceSend: undefined as
@@ -176,6 +177,7 @@ vi.mock("./ChatWorkspace", async () => {
 		continuableTurnId: (snapshot: ConversationSnapshot) => snapshot.continueTurnId ?? "",
 		ChatWorkspace: ({
 			agentSwitch,
+			retryControl,
 			agentInputDisabled,
 			annotationNavigationRequest,
 			headerActions,
@@ -211,6 +213,7 @@ vi.mock("./ChatWorkspace", async () => {
 			findRequest?: { id: string; query: string; messageId?: string };
 			onFindRequestHandled?: (id: string) => void;
 			agentSwitch?: AgentSwitchProps;
+			retryControl?: typeof sideMocks.retryControl;
 			annotationNavigationRequest?: { id: string; text: string; messageId?: string };
 			agentInputDisabled?: boolean;
 			headerActions?: ReactNode;
@@ -232,6 +235,7 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.settingsReady = settingsReady;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
+			sideMocks.retryControl = retryControl;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
@@ -320,6 +324,7 @@ beforeEach(() => {
 	postMock.mockReset().mockResolvedValue({ data: {}, error: undefined });
 	providerSwitchMock.mockReset().mockResolvedValue({});
 	sideMocks.agentSwitch = undefined;
+	sideMocks.retryControl = undefined;
 	sideMocks.activeId = "existing-side";
 	sideMocks.attach = undefined;
 	sideMocks.stageAttachments = undefined;
@@ -552,6 +557,46 @@ describe("SessionChatSurface pending switch effort", () => {
 		}));
 		expect(providerSwitchMock).not.toHaveBeenCalled();
 		expect(conversationCommandState.echoBeforeSend).not.toHaveBeenCalled();
+	});
+});
+
+describe("SessionChatSurface usage-limited chat", () => {
+	const limited = { id: "turn-limited", state: "failed", requestedAt: "2026-08-25T09:00:00Z", usageLimit: { autoResume: false } } as const;
+	const queued = { id: "turn-queued", state: "queued", requestedAt: "2026-08-25T09:00:01Z" } as const;
+	const withTurns = (turns: unknown[]) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns } as typeof conversationState.snapshot;
+	};
+
+	it("lets the user pick another agent while messages only wait behind the failed turn", () => {
+		withTurns([limited, queued]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+	});
+
+	it.each([
+		["a turn is running", [{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
+		["the queue follows a completed turn", [{ id: "turn-done", state: "completed", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
+	])("still blocks the picker when %s", (_name, turns) => {
+		withTurns(turns);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+	});
+
+	it("resumes on the picked agent, switching in the same request", async () => {
+		withTurns([limited]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.retryControl?.resumeOnPick).toBeUndefined();
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.();
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "Continue from where you stopped.",
+			continuation: true,
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: "chosen-model" }),
+		}));
 	});
 });
 
