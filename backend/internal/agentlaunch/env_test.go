@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -165,5 +166,41 @@ func TestProcessEnvForLaunchBinaryAddsNodeForNPMLauncher(t *testing.T) {
 	}
 	if !kept {
 		t.Fatal("process environment was not preserved")
+	}
+}
+
+func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"sh", "-c", "export X=\"$Y\"; exec \"$@\"", ProviderEnvMarker, "/opt/agents/codewhale", "--resume", "id"}, "/opt/agents/codewhale"},
+		{[]string{"sh", "-c", "exec \"$@\"", ProviderEnvMarker, "env", "A=b", "prime-agent"}, "prime-agent"},
+		{[]string{"sh", "-c", "echo not-a-wrapper"}, "sh"},
+	} {
+		if got, ok := launchBinary(tc.argv); !ok || got != tc.want {
+			t.Fatalf("launchBinary(%q) = %q, %v; want %q", tc.argv, got, ok, tc.want)
+		}
+	}
+}
+
+func TestWrapCommandKeepsEnvPrefixInFront(t *testing.T) {
+	wrapper := []string{"ao", "agent-process", "supervise", "--"}
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want []string
+	}{
+		{"plain command", []string{"codex", "--model=x"}, []string{"ao", "agent-process", "supervise", "--", "codex", "--model=x"}},
+		{"env prefix", []string{"env", "A=1", "B={\"k\":\"v w\"}", "opencode", "--prompt=x"}, []string{"env", "A=1", "B={\"k\":\"v w\"}", "ao", "agent-process", "supervise", "--", "opencode", "--prompt=x"}},
+		{"absolute env", []string{"/usr/bin/env", "A=1", "opencode"}, []string{"/usr/bin/env", "A=1", "ao", "agent-process", "supervise", "--", "opencode"}},
+		{"env without command", []string{"env", "A=1"}, []string{"ao", "agent-process", "supervise", "--", "env", "A=1"}},
+		{"empty", nil, []string{"ao", "agent-process", "supervise", "--"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WrapCommand(wrapper, tc.argv); !slices.Equal(got, tc.want) {
+				t.Fatalf("WrapCommand = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

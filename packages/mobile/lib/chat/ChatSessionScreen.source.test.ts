@@ -75,6 +75,11 @@ describe("active turn controls", () => {
 		expect(screenSource).toContain('title="Session failed to start" message={failedStart}');
 		// The setup checklist reports a failed start in place, with Retry; the banner covers the rest.
 		expect(screenSource).toContain('startFailure={startupShown ? undefined : failedStart}');
+		// A terminated session the daemon cannot restore keeps the failure, without a Retry or Shell that cannot work.
+		expect(screenSource).toContain("const recoverable = !terminated || restorable;");
+		expect(screenSource).toContain('action={recoverable ? <Button title="Retry"');
+		expect(screenSource).toContain("onRetry: recoverable ? retryStart : undefined");
+		expect(screenSource).toContain('action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"}');
 		// A starting session shows its checklist while the conversation loads, not a bare spinner.
 		expect(screenSource).toContain("const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;");
 		expect(screenSource).toContain("if (awaitingConversation && startupView && !startupView.failed) {");
@@ -89,13 +94,13 @@ describe("active turn controls", () => {
 		expect(screenSource).toContain('disabled={switchingToTerminal || Boolean(failedStart)}');
 	});
 
-	it("offers a live PR review shortcut while leaving the chat composer in place", () => {
-		expect(screenSource).toContain("sessionPRReadyForReview(session)");
-		expect(screenSource).toContain("reviewPR={reviewPromptPR}");
-		expect(screenSource).toContain("reviewRouteForPR(session.id, reviewPromptPR, currentHostId)");
-		expect(screenSource).toContain("reviewRouteForSession(session, currentHostId)");
-		expect(screenSource).toContain("reviewSummaries.summaryFor(summaryConfig, session.id, reviewPromptPR.number)");
-		expect(screenSource).toContain("<ChatComposer");
+	it("offers every PR the worker raised over the chat composer, leaving it in place", () => {
+		expect(screenSource).toContain("usePRSummaries(config && hasPullRequests ? [{ config, sessionId: session.id }] : [])");
+		expect(screenSource).toContain("useSessionPullRequests(workerSession, (number) => summaryConfig ? reviewSummaries.summaryFor(summaryConfig, session.id, number) : undefined, currentHostId)");
+		expect(screenSource).toContain("pullRequests={pullRequests}");
+		expect(screenSource).toContain("onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}");
+		expect(screenSource).toContain("pullRequestListRequest={pullRequestListRequest}");
+		expect(screenSource).toContain("<StableChatComposer");
 	});
 
 });
@@ -103,7 +108,7 @@ describe("active turn controls", () => {
 describe("whole-screen states", () => {
 	it("shows loading, and failures as an alert with Retry", () => {
 		expect(screenSource).toContain('<EmptyState busy title="Loading conversation…" />');
-		expect(screenSource).toContain('onPress={() => void resume()} />}');
+		expect(screenSource).toContain('onPress={() => void resume()} /> : undefined}');
 		expect(screenSource).toContain('<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>{children}</View>');
 	});
 });
@@ -112,7 +117,7 @@ describe("stopped agents", () => {
 	it("resumes an exited agent once when its session is opened", () => {
 		expect(screenSource).toContain("const autoResumeTried = useRef<string | undefined>(undefined);");
 		expect(screenSource).toContain("shouldAutoResume(session, terminated, Boolean(config))");
-		expect(screenSource).toContain("controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error)");
+		expect(screenSource).toContain("controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error, restorable)");
 		expect(screenSource).toContain("void resume(true);");
 	});
 });
@@ -135,7 +140,7 @@ describe("the composer and the keyboard", () => {
 		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
 		expect(root).toBeGreaterThan(-1);
 		expect(follower).toBeGreaterThan(root);
-		expect(screenSource.indexOf("<ChatComposer")).toBeGreaterThan(follower);
+		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);
 	});
 	// The root padded for the keyboard shrank the list, which then chased its end
 	// from JS a frame or more behind the keys: the text lagged, then jumped up.

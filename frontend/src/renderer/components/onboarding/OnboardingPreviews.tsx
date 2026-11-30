@@ -865,6 +865,7 @@ export function PreviewBoard({
 										labels={{
 											formatTime: (timestamp) => formatTimeCompact(timestamp, { now }),
 											intakeIssue: (id) => t("shell.intakeIssue", { id }),
+											issue: (id) => t("shell.issueLink", { id }),
 											pr: prLabels,
 											updatedAt: (timestamp) => t("shell.lastMessageAt", { time: formatTimeCompact(timestamp, { now }) }),
 										}}

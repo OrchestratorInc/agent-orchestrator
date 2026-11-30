@@ -646,7 +646,7 @@ export function WorkspaceReviewPane({
 							</Pressable>
 							{onOpenFile ? (
 								<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-									<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+									<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
 								</HeaderActionTooltip>
 							) : null}
 							<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
@@ -782,8 +782,11 @@ export function WorkspaceReviewPane({
 							const fileAnnotationActive = fileAnnotationTarget != null;
 							return (
 								<Popover onOpenChange={(open) => { if (!open && fileAnnotationTarget) annotation.cancel(fileAnnotationTarget); }} open={fileAnnotationActive}>
-									{/* Lets a code selection in this file's surface find its item. */}
-									<div className="relative bg-background" data-review-item-id={item.id}>
+									{/* Lets a code selection in this file's surface find its item.
+									    The header is sticky, so it needs a solid fill: a translucent
+									    dark window clears bg-background, and the rows scrolling under
+									    the header would show through it. */}
+									<div className="relative bg-[var(--solid-bg-primary,var(--color-bg-primary))]" data-review-item-id={item.id}>
 										{/* The whole row toggles the file (the chevron just rotates);
 										    name + stats on the left, every action grouped on the right
 										    with "viewed" pinned to the far edge. */}
@@ -823,12 +826,12 @@ export function WorkspaceReviewPane({
 														) : null}
 														{onOpenFile ? (
 															<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-																<Button aria-label={t("files.openFullFileGeneric")} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+																<Button aria-label={t("files.openFullFileGeneric")} disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
 														) : null}
 														{onOpenFile && canOpenInCenter ? (
 															<HeaderActionTooltip label={t("files.openDiffInCenter")}>
-																<Button aria-label={t("files.openDiffInCenter")} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center:true })} size="icon-xs" type="button" variant="quiet"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm" /></Button>
+																<Button aria-label={t("files.openDiffInCenter")} disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center:true })} size="icon-xs" type="button" variant="quiet"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
 														) : null}
 														<HeaderActionTooltip label={t("files.addFeedback")}>

@@ -26,6 +26,7 @@ import { activeHost, loadHosts, type Host as PairedHost } from "../../lib/hosts"
 import { checkStore, openOrStartUpdate } from "../../lib/inAppUpdates";
 import { MachineRow, machineStatusTone } from "../../lib/MachineRow";
 import { canRepairWithQr } from "../../lib/machineRecovery";
+import { machineRouteId } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
 import { getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
 import { describePushToggle, describeRegisterFailure, type PushStatus } from "../../lib/pushStatus";
@@ -60,6 +61,8 @@ import { useTheme, useThemeState } from "../../lib/ThemeProvider";
 import { preferenceLabel, type ThemePreference } from "../../lib/themePreference";
 import { ToastHost, type ToastController } from "../../lib/Toast";
 import { checkAndDownload, describeUpdateRow, type UpdateOutcome } from "../../lib/updates";
+import { applyUpdate } from "../../lib/updateScreenState";
+import { reloadIntoUpdate } from "../../lib/updateResumeStore";
 import { useToast } from "../../lib/useToast";
 import { VERSION_FLOOR } from "../../lib/versionFloor";
 import { getThemeDefinition } from "../../../shared/theme/palettes";
@@ -212,7 +215,7 @@ export default function SettingsScreen() {
 							host={host}
 							status={connectionStatus(host.id)}
 							isDefault={machineCount > 1 && host.id === selectedHostId}
-							onPress={() => router.push({ pathname: "/settings/machine/[id]", params: { id: host.id } })}
+							onPress={() => router.push({ pathname: "/settings/machine/[id]", params: { id: machineRouteId(host.id) } })}
 						/>
 					))}
 					{/* Nothing behind them to open: a fake has no page. */}
@@ -459,7 +462,7 @@ function SoftwareUpdateRow() {
 			return;
 		}
 		if (row.action === "restart") {
-			try { await Updates.reloadAsync(); } catch (error) { console.warn("[updates] reload failed", error); }
+			try { await applyUpdate({ reloadAsync: reloadIntoUpdate }); } catch (error) { console.warn("[updates] reload failed", error); }
 			return;
 		}
 		if (row.action !== "check") return;
