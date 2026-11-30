@@ -332,9 +332,10 @@ describe("NewChatPage", () => {
 		render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
 		await user.click(screen.getByRole("button", { name: "Project: Session" }));
 		await screen.findByRole("menuitem", { name: "Local repo" });
-		// By accessible name: an avatar's letter tile is hidden from it.
+		// By accessible name: an avatar's letter tile is hidden from it, and a Cloud
+		// project's name ends with its Cloud mark.
 		const items = screen.getAllByRole("menuitem");
-		const order = ["Session", "Cloud repo", "Local repo", "Idle repo"].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
+		const order = [/^Session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
 		expect(order).toEqual([...order].sort((left, right) => left - right));
 		expect(screen.queryByRole("menuitem", { name: "Their repo" })).toBeNull();
 	});
