@@ -123,21 +123,22 @@ function safeName(name: string): string {
 }
 
 export type DownloadSaver = {
-	/** Fetches the file into the app's own cache. */
-	download(url: string, headers: Record<string, string>, name: string): Promise<{ uri: string }>;
+	/** Fetches the file into `folder` in the app's own cache; `size` is what arrived. */
+	download(url: string, headers: Record<string, string>, name: string, folder: string): Promise<{ uri: string; size: number }>;
 	/** Hands it to the person: the Share sheet on iOS, a folder they pick on Android. */
 	keep(uri: string, name: string): Promise<void>;
+	/** Removes the cached copy once it has been handed over (or refused). */
+	discard?(uri: string): void;
 };
 
 async function loadSaver(): Promise<DownloadSaver> {
 	const [{ Directory, File, Paths }, { Platform, Share }] = await Promise.all([import("expo-file-system"), import("react-native")]);
 	return {
-		async download(url, headers, name) {
-			const directory = new Directory(Paths.cache, "browser-downloads");
-			if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
-			const target = new File(directory, name);
-			if (target.exists) target.delete();
-			return File.downloadFileAsync(url, target, { headers, idempotent: true });
+		async download(url, headers, name, folder) {
+			const directory = new Directory(Paths.cache, "browser-downloads", folder);
+			directory.create({ intermediates: true, idempotent: true });
+			const file = await File.downloadFileAsync(url, new File(directory, name), { headers, idempotent: true });
+			return { uri: file.uri, size: file.size ?? 0 };
 		},
 		async keep(uri, name) {
 			if (Platform.OS === "ios") {
@@ -151,17 +152,38 @@ async function loadSaver(): Promise<DownloadSaver> {
 			// can't be copied over.
 			await new File(uri).copy(folder);
 		},
+		discard(uri) {
+			try { new File(uri).parentDirectory.delete(); } catch { /* the cache is cleared in time anyway */ }
+		},
 	};
 }
+
+/** Downloads being saved: a second Save of one would empty its cache file mid-copy. */
+const saving = new Set<string>();
+let saveCount = 0;
 
 export async function saveDownload(
 	download: BrowserDownload,
 	request: (id: string) => Promise<{ url: string; headers: Record<string, string> }>,
 	saver?: DownloadSaver,
 ): Promise<void> {
-	const use = saver ?? await loadSaver();
-	const name = safeName(download.name);
-	const { url, headers } = await request(download.id);
-	const file = await use.download(url, headers, name);
-	await use.keep(file.uri, name);
+	if (saving.has(download.id)) throw new TypeError(`${download.name} is already being saved.`);
+	saving.add(download.id);
+	try {
+		const use = saver ?? await loadSaver();
+		const name = safeName(download.name);
+		const { url, headers } = await request(download.id);
+		// Each save in a folder of its own, so no two ever share a file.
+		const file = await use.download(url, headers, name, `${Date.now().toString(36)}-${++saveCount}`);
+		try {
+			// A fetch cut short, or answered empty, is never handed over as the file.
+			const complete = download.size > 0 ? file.size === download.size : file.size > 0;
+			if (!complete) throw new TypeError(`The download of ${download.name} was incomplete.`);
+			await use.keep(file.uri, name);
+		} finally {
+			use.discard?.(file.uri);
+		}
+	} finally {
+		saving.delete(download.id);
+	}
 }

@@ -270,7 +270,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		const live = client.current;
 		const download = downloads.find((item) => item.id === id);
 		if (!live?.downloadRequest || !download) return;
-		saveDownload(download, (downloadId) => live.downloadRequest!(downloadId)).catch(() => showNotice(`Couldn't save ${download.name}.`));
+		// A large file takes a while to reach the phone: say so, or a second tap follows.
+		showNotice(`Saving ${download.name}…`);
+		saveDownload(download, (downloadId) => live.downloadRequest!(downloadId))
+			.catch((error: unknown) => showNotice(error instanceof TypeError && error.message ? error.message : `Couldn't save ${download.name}.`));
 	}, [downloads, showNotice]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => send({ type: "navigate", payload: { action: "open", url } }), [send]);

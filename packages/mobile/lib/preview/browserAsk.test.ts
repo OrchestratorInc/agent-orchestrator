@@ -68,16 +68,57 @@ describe("file pickers", () => {
 
 describe("saving a download", () => {
 	it("fetches it with the sign-in, then hands it to the phone", async () => {
-		const download = vi.fn(async () => ({ uri: "file:///cache/a.pdf" }));
+		const download = vi.fn(async () => ({ uri: "file:///cache/a.pdf", size: 1 }));
 		const keep = vi.fn(async () => undefined);
 		await saveDownload({ id: "g1", name: "a.pdf", size: 1 }, async () => ({ url: "https://x/download/g1", headers: { Authorization: "Bearer t" } }), { download, keep });
-		expect(download).toHaveBeenCalledWith("https://x/download/g1", { Authorization: "Bearer t" }, "a.pdf");
+		expect(download).toHaveBeenCalledWith("https://x/download/g1", { Authorization: "Bearer t" }, "a.pdf", expect.any(String));
 		expect(keep).toHaveBeenCalledWith("file:///cache/a.pdf", "a.pdf");
 	});
 
 	it("never saves under a name that leaves the folder", async () => {
-		const download = vi.fn(async () => ({ uri: "file:///cache/x" }));
+		const download = vi.fn(async () => ({ uri: "file:///cache/x", size: 1 }));
 		await saveDownload({ id: "g1", name: "../../etc/passwd", size: 1 }, async () => ({ url: "u", headers: {} }), { download, keep: vi.fn(async () => undefined) });
-		expect(download).toHaveBeenCalledWith("u", {}, "passwd");
+		expect(download).toHaveBeenCalledWith("u", {}, "passwd", expect.any(String));
+	});
+
+	// Found live on Android: a second Save of a 100 MB download, tapped while
+	// the first was still fetching, emptied the cache file the first then
+	// copied, and the person got a 0-byte file.
+	it("refuses a second save of a download still being saved", async () => {
+		let finish!: () => void;
+		const download = vi.fn(() => new Promise<{ uri: string; size: number }>((resolve) => { finish = () => resolve({ uri: "file:///cache/a", size: 3 }); }));
+		const keep = vi.fn(async () => undefined);
+		const saver = { download, keep, discard: vi.fn() };
+		const first = saveDownload({ id: "g1", name: "a", size: 3 }, async () => ({ url: "u", headers: {} }), saver);
+		await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+		await expect(saveDownload({ id: "g1", name: "a", size: 3 }, async () => ({ url: "u", headers: {} }), saver)).rejects.toThrow(/already/i);
+		expect(download).toHaveBeenCalledTimes(1);
+		finish();
+		await first;
+		expect(keep).toHaveBeenCalledTimes(1);
+		// Done: it can be saved again.
+		await saveDownload({ id: "g1", name: "a", size: 3 }, async () => ({ url: "u", headers: {} }), { ...saver, download: vi.fn(async () => ({ uri: "file:///cache/a", size: 3 })) });
+	});
+
+	it("fetches each save into a cache folder of its own", async () => {
+		const download = vi.fn(async () => ({ uri: "file:///cache/a", size: 1 }));
+		const saver = { download, keep: vi.fn(async () => undefined), discard: vi.fn() };
+		await Promise.all([
+			saveDownload({ id: "g1", name: "a", size: 1 }, async () => ({ url: "u1", headers: {} }), saver),
+			saveDownload({ id: "g2", name: "a", size: 1 }, async () => ({ url: "u2", headers: {} }), saver),
+		]);
+		const folders = download.mock.calls.map((call) => (call as unknown[])[3]);
+		expect(new Set(folders).size).toBe(2);
+	});
+
+	it("never hands over a fetch that came back empty or short, and says so", async () => {
+		for (const size of [0, 2]) {
+			const keep = vi.fn(async () => undefined);
+			const discard = vi.fn();
+			const saver = { download: vi.fn(async () => ({ uri: "file:///cache/a", size })), keep, discard };
+			await expect(saveDownload({ id: `g${size}`, name: "a", size: 3 }, async () => ({ url: "u", headers: {} }), saver)).rejects.toThrow(/incomplete/i);
+			expect(keep).not.toHaveBeenCalled();
+			expect(discard).toHaveBeenCalledWith("file:///cache/a");
+		}
 	});
 });
