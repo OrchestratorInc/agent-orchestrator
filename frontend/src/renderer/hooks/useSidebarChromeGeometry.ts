@@ -72,7 +72,15 @@ export function useSidebarChromeGeometry(ready: boolean, gapRef: RefObject<HTMLD
 		});
 		observer.observe(gap);
 		observer.observe(container);
+		// Native fullscreen widens the rail (Interface v2) and resizes the window,
+		// so re-read it then; resizes are rare, unlike the per-frame slide above.
+		const onWindowResize = () => {
+			railWidth = 0;
+			publish();
+		};
+		if (rail) window.addEventListener("resize", onWindowResize);
 		return () => {
+			if (rail) window.removeEventListener("resize", onWindowResize);
 			observer.disconnect();
 			setSidebarChromeGeometry(null);
 		};
