@@ -36,19 +36,17 @@ const conflictMissRecheck = 30 * time.Second
 // from. Both are immutable SHAs, so an entry never goes stale; a new push or a
 // moved base is a new key.
 //
-// It also remembers the two lookups every read needs before that key exists:
-// whether the PR's head commit is local, and which commit the base branch
-// names. Each was a git process on every read of a conflicting PR, and the
-// board reads every card's PRs at once. A commit that exists keeps existing. A
-// base, or a head that is not local yet, is kept only while the ref files git
-// would read for it are unchanged on disk, so a fetch or push that moves the
+// It also caches the two git lookups each read needs first, because the board
+// reads every card's PRs at once: whether the head commit is local, and which
+// commit the base branch names. A base, or a head not found, is kept only while
+// the ref files git would read are unchanged, so a fetch or push that moves the
 // base is seen on the next read.
 type conflictCache struct {
 	mu      sync.Mutex
 	files   map[string][]string
 	commits map[string]bool       // root \x00 sha: known to exist locally
 	probes  map[string]probedBase // root \x00 target branch
-	now     func() time.Time      // nil means time.Now; tests set it
+	now     func() time.Time      // nil means time.Now
 }
 
 func (c *conflictCache) clock() time.Time {
@@ -87,11 +85,8 @@ func (c *conflictCache) put(key string, files []string) {
 	c.files[key] = files
 }
 
-// headExists reports whether sha is a commit in root's repository. A commit
-// that exists is remembered for good. One git found missing is remembered under
-// the ref stamp it was checked at, since the fetch that brings it usually moves
-// a ref, and for at most conflictMissRecheck, since a fetch in another linked
-// worktree may not. A lookup git could not answer is never remembered.
+// headExists reports whether sha is a commit in root's repository. A found
+// commit is cached for good; a miss under stamp for at most conflictMissRecheck.
 func (c *conflictCache) headExists(ctx context.Context, root, target, stamp string, stamped bool, sha string) bool {
 	commitKey := root + "\x00" + sha
 	probeKey := root + "\x00" + target
@@ -151,8 +146,6 @@ func (c *conflictCache) baseSHA(ctx context.Context, root, target, stamp string,
 			break
 		}
 	}
-	// A git that could not run, or a canceled read, says nothing about the
-	// base; only an answer from git is remembered.
 	if stamped && answered {
 		c.mu.Lock()
 		p := c.probeLocked(probeKey, stamp)
@@ -173,9 +166,8 @@ func probeCommit(ctx context.Context, root, rev string) (exists, answered bool) 
 }
 
 // probeRef resolves rev to a commit SHA, "" when git answers that it names
-// none. Only exit status 1 is that answer: a git that could not start, died on
-// a fatal error (exit 128), or was canceled says nothing, and nothing is
-// remembered from it.
+// none. Only exit status 1 is that answer; a failed start, a fatal error
+// (exit 128) or a canceled read leaves answered false.
 func probeRef(ctx context.Context, root, rev string) (sha string, answered bool) {
 	cmd := workspaceGitCommand(ctx, root, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	var stdout bytes.Buffer

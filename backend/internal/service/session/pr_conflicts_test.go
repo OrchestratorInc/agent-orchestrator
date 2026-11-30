@@ -105,9 +105,8 @@ func TestPRConflictFilesMergesOnlyOncePerPairOfCommits(t *testing.T) {
 		t.Fatalf("a repeat ran %d git processes, the first ran %d: the merge was not cached", second, first)
 	}
 
-	// A moved base is a new pair of commits and must be computed again: the
-	// base is looked up afresh and merged. The head, still the same commit, is
-	// not checked again.
+	// A moved base is a new pair of commits and must be computed again: a base
+	// lookup and a merge. The unchanged head is not checked again.
 	runGit(t, repo, "checkout", "main")
 	commitFile(t, repo, "later.go")
 	runGit(t, repo, "push", "origin", "main")
@@ -147,9 +146,6 @@ func TestListPRSummariesNamesConflictFilesOnlyForAnOpenConflictingPR(t *testing.
 	}
 }
 
-// The board reads every card's PRs at once, so a repeat read of an unchanged
-// conflicting PR must not start git at all: the head check and the base lookup
-// are remembered along with the merge.
 func TestPRConflictFilesRepeatReadRunsNoGit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("counts git through a shell wrapper")
@@ -174,8 +170,7 @@ func TestPRConflictFilesRepeatReadRunsNoGit(t *testing.T) {
 }
 
 // Session workspaces are linked worktrees, whose refs live in the main
-// repository's git directory. A base moved from the main checkout must be seen
-// by the next read in the worktree.
+// repository's git directory.
 func TestPRConflictFilesSeesABaseMovedFromAnotherWorktree(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("counts git through a shell wrapper")
@@ -212,8 +207,6 @@ func TestPRConflictFilesSeesABaseMovedFromAnotherWorktree(t *testing.T) {
 	}
 }
 
-// A head that is not local yet is checked once, and again only after a ref
-// moves, since the fetch that brings it moves one.
 func TestPRConflictFilesRechecksAMissingHeadOnlyAfterRefsMove(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("counts git through a shell wrapper")
@@ -242,12 +235,8 @@ func TestPRConflictFilesRechecksAMissingHeadOnlyAfterRefsMove(t *testing.T) {
 	}
 }
 
-// Linked worktrees share one object store, so a fetch in another worktree can
-// bring a missing head without moving any ref this worktree watches. A head
-// found missing is believed missing for at most conflictMissRecheck.
 func TestPRConflictFilesRechecksAMissingHeadAfterABoundedWait(t *testing.T) {
 	repo, _ := conflictRepo(t, "x.txt")
-	// The head lives only in another repository at first.
 	other := t.TempDir()
 	runGit(t, other, "clone", "-q", repo, ".")
 	runGit(t, other, "config", "user.email", "ao@example.com")
@@ -278,14 +267,12 @@ func TestPRConflictFilesRechecksAMissingHeadAfterABoundedWait(t *testing.T) {
 	}
 }
 
-// A git that cannot run says nothing about the head or the base, so a later
-// read with git working computes the files at once.
 func TestPRConflictFilesNeverRemembersAGitThatCouldNotRun(t *testing.T) {
 	repo, head := conflictRepo(t, "x.txt")
 	svc := &Service{}
 	pr := domain.PullRequest{HeadSHA: head, TargetBranch: "main"}
 	path := os.Getenv("PATH")
-	t.Setenv("PATH", t.TempDir()) // no git on PATH
+	t.Setenv("PATH", t.TempDir())
 	if got := svc.prConflictFiles(context.Background(), repo, pr); got != nil {
 		t.Fatalf("conflict files without git = %v, want nil", got)
 	}
@@ -295,9 +282,8 @@ func TestPRConflictFilesNeverRemembersAGitThatCouldNotRun(t *testing.T) {
 	}
 }
 
-// git exits 128 on a fatal error, such as a broken config, before it looks at
-// any ref; that is not an answer that the head or base is missing, so once the
-// config is repaired the next read computes the files with no ref change.
+// Repairing the config changes no ref, so nothing may have been cached from
+// the reads that failed with exit 128.
 func TestPRConflictFilesNeverRemembersAFatalGitError(t *testing.T) {
 	repo, head := conflictRepo(t, "x.txt")
 	config := filepath.Join(repo, ".git", "config")
