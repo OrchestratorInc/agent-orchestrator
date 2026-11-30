@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 // Aliased: this file already declares its own `AppState` type for the
 // provider's context value, so the React Native app-lifecycle API imports
@@ -334,7 +335,7 @@ function cloudScope(app: AppState): AppState {
 		linkHealth: "ok",
 		getLastSyncAt: () => Date.now(),
 		refresh: () => app.refreshHost(CLOUD_HOST_ID),
-		waitForConnection: () => Promise.reject(new Error(RECONNECTING_ACTION_COPY)),
+		waitForConnection: () => Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY)),
 		spawn: (opts) => app.spawn({ ...opts, hostId: CLOUD_HOST_ID }),
 		launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, CLOUD_HOST_ID),
 		merge: (pr) => app.merge(pr, CLOUD_HOST_ID),
@@ -727,7 +728,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			recordLink("answered-error");
 			settled = true;
 			moveReach("unanswered");
-			if (attemptedHostId) connectionWaiters.reject(attemptedHostId, new Error(cause.message));
+			if (attemptedHostId) connectionWaiters.reject(attemptedHostId, new AoError("HOST_INCOMPATIBLE", cause.message, { cause }));
 			return null;
 		} finally {
 			if (resolution === configResolution.current) {
@@ -798,12 +799,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	const waitForConnection = useCallback((hostId?: string): Promise<ServerConfig> => {
 		const selected = selectedHostIdRef.current;
 		if (hostId && hostId !== selected) {
-			if (isCloudHost(hostId)) return Promise.reject(new Error(RECONNECTING_ACTION_COPY));
+			if (isCloudHost(hostId)) return Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY));
 			return otherHosts.waitForConnection(hostId);
 		}
 		const current = cfgRef.current;
 		if (current && isConfigured(current) && (!selected || current.hostId === selected)) return Promise.resolve(current);
-		if (!selected) return Promise.reject(new Error(NOT_PAIRED_ACTION_COPY));
+		if (!selected) return Promise.reject(new AoError("MACHINE_NOT_PAIRED", NOT_PAIRED_ACTION_COPY));
 		const waiting = connectionWaiters.wait(selected, () => new MachineUnreachableError(selectedHostNameRef.current));
 		if (!reachRef.current.attempting && pollActiveRef.current) void reloadConfig().catch(() => {});
 		return waiting;
