@@ -1860,8 +1860,10 @@ no synthetic throw stack. Recovered panics retain the interrupted AO function.
 Agent relaunches group by operation and failure step, with a fixed step tag
 and no HTTP route tag.
 A daemon error that carries an error ID also has an `error_id` tag (ten digits,
-anything else is dropped) and adds the ID to its grouping, so each ID is its
-own issue.
+anything else is dropped) and adds the ID to its existing grouping key (the
+method, route and error code of an HTTP fault; the operation and step of a
+relaunch). Different IDs never share an issue, but one ID can appear in several
+issues when it fails on different routes or operations.
 An event may include a bounded `git`, `db`, `agent`, or `network` area when the
 error provides evidence. Panic events keep function and line information, but
 remove stack paths, request data, project, session, repository and branch
