@@ -92,7 +92,7 @@ With `--json` the object has three more fields, always present in this mode:
   reached the orchestrator yet (the daemon can hold a report for minutes,
   for example while another task's worker is still active) and while the
   orchestrator is still answering one. It also reads `running` while the
-  report list cannot be read at all. When every worker's final report for
+  report list cannot be read. When every worker's final report for
   its latest turn has reached the orchestrator, one more poll confirms it;
   otherwise (a worker that sends no report, or an older daemon that does
   not report delivery state) the wait confirms for about 20 seconds. A timeout or interrupt

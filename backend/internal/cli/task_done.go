@@ -260,25 +260,24 @@ func settleAfter(held *taskResult, res taskResult) time.Duration {
 type reportView struct {
 	// pending: the last successful read's undelivered reports.
 	pending []string
-	// seen: some read succeeded.
-	seen bool
 }
 
-// carryPendingReports keeps the last known undelivered reports through a
-// failed report-list read, so an outage cannot make them look delivered; if
-// no read has succeeded yet, the reports' state is unknown and the task is
-// not done. It returns the view to carry into the next read.
+// carryPendingReports keeps the task from reading done on a failed
+// report-list read: the last known undelivered reports stay pending, and
+// with none known the reports' state is unknown (a report may have been
+// written since the last successful read). Only a later successful read can
+// show them delivered. It returns the view to carry into the next read.
 func carryPendingReports(res *taskResult, view reportView) reportView {
 	switch {
 	case res.reportsReadFailed:
 		if len(view.pending) > 0 {
 			res.pendingReports = view.pending
-		} else if !view.seen {
+		} else {
 			res.reportsUnknown = true
 		}
 		return view
 	case res.reportsKnown:
-		return reportView{pending: res.pendingReports, seen: true}
+		return reportView{pending: res.pendingReports}
 	}
 	return view
 }
@@ -315,7 +314,7 @@ func untilDoneView(res taskResult) taskResult {
 	}
 	if res.reportsUnknown {
 		res.Status = taskStatusRunning
-		res.Reason = "the workers finished, but whether their reports reached the orchestrator could not be read yet"
+		res.Reason = "the workers finished, but whether their reports reached the orchestrator could not be read"
 		return res
 	}
 	if len(res.pendingReports) > 0 {

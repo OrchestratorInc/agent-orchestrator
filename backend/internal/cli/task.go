@@ -1146,7 +1146,7 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			if ours {
 				hostsReports[b.DeliveredWithTurnID] = true
 			}
-			if !ours || others {
+			if !ours || others || msg.Origin == "human" {
 				hostsOthers[b.DeliveredWithTurnID] = true
 			}
 		}

@@ -1556,7 +1556,7 @@ func TestTaskWaitUntilDoneReportListFailingFromTheStart(t *testing.T) {
 	reportsFixture(t, deps, func() (int, string) { return 503, `{"error":{"code":"UNAVAILABLE","message":"busy"}}` }, interimConv, nil)
 	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
 	res := decodeTaskDoneResult(t, out)
-	if ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "could not be read yet") {
+	if ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "could not be read") {
 		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
 	}
 }
@@ -1614,6 +1614,42 @@ func TestTaskWaitUntilDoneHostOfAnotherTasksBatchedReport(t *testing.T) {
 	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
 	res := decodeTaskDoneResult(t, out)
 	if err != nil || res["reply"] != "w1 fixed calc; started wC for B." || len(res["workers"].([]any)) != 1 {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A report-list read that fails after an earlier one succeeded with nothing
+// pending still keeps the task running: a report may have been written since.
+func TestTaskWaitUntilDoneReportListFailingAfterASuccessfulRead(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	reportsFixture(t, deps, func() (int, string) {
+		if deps.Now().Sub(start) >= 3*time.Second {
+			return 503, `{"error":{"code":"UNAVAILABLE","message":"busy"}}`
+		}
+		return 200, `{"reports":[{"id":"r0","sessionId":"other","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`
+	}, interimConv, nil)
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "could not be read") {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A person's message batched into a host turn makes that turn shared: the
+// workers it starts are not this task's.
+func TestTaskWaitUntilDoneHostOfABatchedPersonMessage(t *testing.T) {
+	conv := `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"},{"id":"t4","state":"queued"}],
+		"batchedDeliveries":[{"turnId":"t4","deliveredWithTurnId":"t3"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1, will report back."},
+		` + reportMsg("m3", "t3", 3, "w1") + `,
+		{"id":"m4","turnId":"t4","sequence":4,"role":"user","origin":"human","text":"Also check the docs\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[done] [w](ao://sessions/repo/w1)\n</ao-worker-reports>"},
+		{"id":"m5","turnId":"t3","sequence":5,"role":"assistant","origin":"provider","text":"w1 fixed calc; started wD for the docs."}],"activities":[` +
+		spawnAct("a0", "t2", "w1") + `,` + spawnAct("a1", "t3", "wD") + `]}`
+	followUpFixture(t, conv, map[string]string{"w1": "completed", "wD": "running"})
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if err != nil || res["reply"] != "w1 fixed calc; started wD for the docs." || len(res["workers"].([]any)) != 1 {
 		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
 	}
 }
