@@ -25,6 +25,10 @@ vi.mock("react-native-reanimated", async () => {
 	const fade = { duration: () => fade };
 	return { default: { View: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("AnimatedView", props, children) }, FadeIn: fade, FadeOut: fade };
 });
+vi.mock("react-native-gesture-handler", async () => {
+	const React = await import("react");
+	return { ScrollView: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("GestureScrollView", props, children) };
+});
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
@@ -33,7 +37,6 @@ vi.mock("react-native", async () => {
 		StyleSheet: { create: (styles: object) => styles, absoluteFill: {} },
 		Text: host("Text"),
 		View: host("View"),
-		ScrollView: host("ScrollView"),
 		Pressable: ({ children, style, ...props }: { children?: React.ReactNode; style?: unknown }) =>
 			React.createElement("Pressable", { ...props, style: typeof style === "function" ? style({ pressed: false }) : style }, children),
 	};
@@ -103,14 +106,18 @@ describe("PullRequestPicker", () => {
 		for (const text of all) expect(text.props.numberOfLines).toBe(1);
 	});
 
-	it("scrolls past five rows, inside five and a half", () => {
+	// The list floats above the composer, outside its parent's bounds, where
+	// Android's own touch dispatch never reaches a native ScrollView: only the
+	// gesture handler's ScrollView scrolls there.
+	it("scrolls past five rows, inside five and a half, with no scroll bar", () => {
 		const seven = [...FIVE, row(8990, "Seventh", "Merged", "merged"), row(8980, "Eighth", "Merged", "merged")];
 		const { root } = render(seven);
-		const scroll = root.findByType("ScrollView" as never);
+		const scroll = root.findByType("GestureScrollView" as never);
 		expect(flat(scroll.props.style).maxHeight).toBe(PR_PICKER_ROW_HEIGHT * 5.5);
 		expect(scroll.props.scrollEnabled).toBe(true);
+		expect(scroll.props.showsVerticalScrollIndicator).toBe(false);
 		act(() => renderer!.update(<PullRequestPicker rows={FIVE.slice(0, 3)} onChoose={vi.fn()} />));
-		expect(renderer!.root.findByType("ScrollView" as never).props.scrollEnabled).toBe(false);
+		expect(renderer!.root.findByType("GestureScrollView" as never).props.scrollEnabled).toBe(false);
 	});
 
 	it("is a list of buttons, not a radio group", () => {
