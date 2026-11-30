@@ -594,14 +594,16 @@ func (s *Service) remotePage(ctx context.Context) (string, string) {
 // performance.timeOrigin, new on every navigation or reload); 0 when unread.
 func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target approval.Target, identified, partial bool, document float64) {
 	target = approval.Target{Action: gate.action, Key: gate.key, Role: gate.role, Name: gate.name}
-	var request map[string]string
+	var request map[string]interface{}
+	// An element with neither a name nor an icon cannot be judged: ask.
+	unnamedWithoutIcon := false
 	switch ref, isRef := snapshotRef(gate.selector); {
 	case gate.name != "":
 		// find: text locators match any control; role locators one role.
-		request = map[string]string{"mode": "named", "role": gate.role, "name": gate.name}
+		request = map[string]interface{}{"mode": "named", "role": gate.role, "name": gate.name}
 	case gate.action == "press":
 		// Enter and Space act on the focused element.
-		request = map[string]string{"mode": "focused"}
+		request = map[string]interface{}{"mode": "focused"}
 	case isRef:
 		// The snapshot gives only role and name; the element itself says
 		// what form it would submit.
@@ -616,27 +618,81 @@ func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target app
 		if target.Role == "" && target.Name == "" {
 			return target, false, false, 0
 		}
-		request = map[string]string{"mode": "named", "role": target.Role, "name": target.Name}
+		if target.Name == "" {
+			text, _ := data["snapshot"].(string)
+			target.Name = snapshotIconName(text, ref)
+			unnamedWithoutIcon = target.Name == ""
+		}
+		request = map[string]interface{}{"mode": "named", "role": target.Role, "name": target.Name}
+		// The engine knows the exact element behind the ref: its box finds
+		// that element on the page and no other.
+		if box, ok := s.remoteData(ctx, "get", "box", "@"+ref, "--json"); ok && positiveBox(box) {
+			request = map[string]interface{}{"mode": "box", "role": target.Role, "name": target.Name,
+				"box": map[string]interface{}{"x": box["x"], "y": box["y"], "width": box["width"], "height": box["height"]}}
+		}
 	default:
-		request = map[string]string{"mode": "selector", "selector": gate.selector}
+		request = map[string]interface{}{"mode": "selector", "selector": gate.selector}
 		if gate.nth != "" {
 			request["nth"] = gate.nth
 		}
 	}
-	named := request["mode"] == "named"
+	named := request["mode"] == "named" || request["mode"] == "box"
 	if named && target.Role == "" && gate.action != "type" {
 		target.Role = "button"
 	}
 	described, ok := s.remoteDescribe(ctx, request)
-	if !ok || described.Partial {
+	if !ok || described.Partial || unnamedWithoutIcon {
 		// A named element without its form facts may still submit one.
-		return typedEnter(gate, target), named, named, described.DocumentOrigin
+		return typedEnter(gate, target), named, named || unnamedWithoutIcon, described.DocumentOrigin
 	}
 	described.Action, described.Key = gate.action, gate.key
 	if named && described.Name == "" {
 		described.Role, described.Name = target.Role, target.Name
 	}
 	return typedEnter(gate, described.Target), described.Role != "" || described.Name != "" || described.IsSubmit, false, described.DocumentOrigin
+}
+
+// positiveBox reports whether an engine `get box` answer is a box with area.
+func positiveBox(box map[string]interface{}) bool {
+	for _, key := range []string{"x", "y", "width", "height"} {
+		if _, ok := box[key].(float64); !ok {
+			return false
+		}
+	}
+	return box["width"].(float64) > 0 && box["height"].(float64) > 0
+}
+
+// snapshotIconName is what an unnamed element shows, from the engine's
+// snapshot hint (hint="icon:icon-zoom-out; in:Seat map"), as words the gate
+// can classify ("zoom out"). Its icon, image, and id say what the control
+// does; in: only says where it sits. Empty when the hint names none.
+func snapshotIconName(text, ref string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, "[ref="+ref+"]") && !strings.Contains(line, "ref="+ref+",") {
+			continue
+		}
+		_, after, ok := strings.Cut(line, `hint="`)
+		if !ok {
+			return ""
+		}
+		hint, _, _ := strings.Cut(after, `"`)
+		var words []string
+		for _, part := range strings.Split(hint, ";") {
+			kind, value, ok := strings.Cut(strings.TrimSpace(part), ":")
+			if !ok || (kind != "icon" && kind != "img" && kind != "id") {
+				continue
+			}
+			for _, word := range strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(" _.-/", r) }) {
+				switch strings.ToLower(word) {
+				case "icon", "ico", "fa", "fas", "far", "bi", "mdi", "material", "symbol", "symbols", "btn", "svg", "png", "jpg", "img":
+					continue
+				}
+				words = append(words, word)
+			}
+		}
+		return strings.Join(words, " ")
+	}
+	return ""
 }
 
 // typedEnter classifies a typed line break as the Enter press it becomes.
@@ -654,7 +710,7 @@ type remoteFacts struct {
 }
 
 // remoteDescribe runs remoteDescribeScript for request.
-func (s *Service) remoteDescribe(ctx context.Context, request map[string]string) (remoteFacts, bool) {
+func (s *Service) remoteDescribe(ctx context.Context, request map[string]interface{}) (remoteFacts, bool) {
 	raw, _ := json.Marshal(request)
 	data, ok := s.remoteData(ctx, "eval", fmt.Sprintf(remoteDescribeScript, raw), "--json")
 	if !ok {
@@ -760,6 +816,22 @@ if (req.mode === "named") {
     .filter((c) => (!req.role || roleOf(c) === req.role) && nameOf(c).toLowerCase() === want);
   if (hits.length !== 1) return { partial: true, documentOrigin: performance.timeOrigin };
   el = hits[0];
+} else if (req.mode === "box") {
+  // The exact element the engine resolved a snapshot ref to, at the box it
+  // reported: a repeated name or a clickable div cannot hide it. Among
+  // wrappers sharing the box, the one with the ref's role or name, then the
+  // innermost.
+  const b = req.box;
+  const near = (x, y) => Math.abs(x - y) <= 1;
+  const atBox = b.width > 0 && b.height > 0 ? [...document.querySelectorAll("*")].filter((c) => {
+    const r = c.getBoundingClientRect();
+    return near(r.x, b.x) && near(r.y, b.y) && near(r.width, b.width) && near(r.height, b.height);
+  }) : [];
+  const want = clean(req.name).toLowerCase();
+  const named = atBox.filter((c) => (req.role && roleOf(c) === req.role) || (want && nameOf(c).toLowerCase() === want));
+  const pool = named.length ? named : atBox;
+  el = pool.find((c) => !pool.some((o) => o !== c && c.contains(o)));
+  if (!el) return { partial: true, documentOrigin: performance.timeOrigin };
 } else {
   if (req.mode === "focused") el = document.activeElement;
   else if (req.nth === undefined) el = document.querySelector(req.selector);

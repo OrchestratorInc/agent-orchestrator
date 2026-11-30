@@ -217,3 +217,49 @@ describe("approval press guard", () => {
 		}
 	});
 });
+
+describe("describeApprovalTarget by the engine's box", () => {
+	// Give each element its own box: data-box="x,y,w,h", or none at all.
+	beforeEach(() => {
+		Element.prototype.getBoundingClientRect = function (this: Element) {
+			const [x, y, width, height] = (this.getAttribute("data-box") ?? "0,0,0,0").split(",").map(Number);
+			return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height, toJSON() {} } as DOMRect;
+		};
+	});
+
+	it("tells repeated names apart and reads the form of the one at the box", () => {
+		const doc = page(`
+			<button data-box="10,10,40,20">2D</button>
+			<form action="/pay" method="post"><input name="cardnumber" autocomplete="cc-number" data-box="10,90,80,20">
+			<button data-box="10,60,40,20">2D</button></form>`);
+
+		const facts = describeApprovalTarget(doc, { mode: "box", box: { x: 10, y: 60, width: 40, height: 20 }, role: "button", name: "2D" });
+
+		expect(facts).toMatchObject({ role: "button", name: "2D", isSubmit: true, formHasPayment: true });
+	});
+
+	it("finds a clickable div and a link whose name the engine built from an image's alt", () => {
+		const doc = page(`
+			<div onclick="1" data-box="5,5,60,30">TUE01DEC</div>
+			<a href="/movies/ramayana" data-box="5,50,200,40"><img alt="Ramayana" data-box="5,50,40,40"> Ramayana U Hindi</a>`);
+
+		expect(describeApprovalTarget(doc, { mode: "box", box: { x: 5, y: 5, width: 60, height: 30 }, role: "generic", name: "TUE01DEC" }))
+			.toMatchObject({ tag: "div", name: "TUE01DEC", isSubmit: false });
+		expect(describeApprovalTarget(doc, { mode: "box", box: { x: 5, y: 50, width: 200, height: 40 }, role: "link", name: "Ramayana Ramayana U Hindi" }))
+			.toMatchObject({ role: "link", tag: "a", href: expect.stringContaining("/movies/ramayana") });
+	});
+
+	it("prefers the element with the snapshot's role among wrappers that share its box", () => {
+		const doc = page(`<div data-box="0,0,100,40"><span data-box="0,0,100,40"><button data-box="0,0,100,40">Pay</button></span></div>`);
+
+		expect(describeApprovalTarget(doc, { mode: "box", box: { x: 0, y: 0, width: 100, height: 40 }, role: "button", name: "Pay" }))
+			.toMatchObject({ tag: "button" });
+	});
+
+	it("finds nothing at an empty box or where no element is", () => {
+		const doc = page(`<button data-box="10,10,40,20">Go</button>`);
+
+		expect(describeApprovalTarget(doc, { mode: "box", box: { x: 0, y: 0, width: 0, height: 0 }, role: "button", name: "Go" })).toBeNull();
+		expect(describeApprovalTarget(doc, { mode: "box", box: { x: 300, y: 300, width: 40, height: 20 }, role: "button", name: "Go" })).toBeNull();
+	});
+});

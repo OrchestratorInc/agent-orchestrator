@@ -55,6 +55,7 @@ import type {
 } from "../shared/shortcuts";
 import {
   type AgentBrowserRuntime,
+  parseAgentBrowserJSON,
   validateAgentBrowserArguments,
   validateAgentEngineCommand,
 } from "./agent-browser-runtime";
@@ -6042,7 +6043,28 @@ export function createBrowserViewHost(
                     "The active tab changed while describing the action",
                   );
                 }
-                return { refs: result.refs };
+                return {
+                  refs: result.refs,
+                  ...(typeof result.snapshot === "string" ? { text: result.snapshot } : {}),
+                };
+              },
+              // The engine knows the exact element behind a ref; its box lets
+              // the page-side read find that element and no other.
+              box: async (ref) => {
+                const result = await runNative("get", {}, signal, undefined, async () => {
+                  const ran = await options.agentBrowserRuntime!.run(
+                    sessionId,
+                    ["get", "box", `@${ref}`, "--json"],
+                    agentBrowserTargets(session),
+                    signal,
+                  );
+                  return parseAgentBrowserJSON(ran.stdout);
+                });
+                if (result.target.tabId !== describeEntry.tabId) return undefined;
+                const { x, y, width, height } = result as Record<string, unknown>;
+                return [x, y, width, height].every((value) => typeof value === "number" && Number.isFinite(value))
+                  ? { x: x as number, y: y as number, width: width as number, height: height as number }
+                  : undefined;
               },
               page: {
                 url: contents.getURL(),

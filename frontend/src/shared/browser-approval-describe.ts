@@ -12,6 +12,14 @@ export type ApprovalDescribeRequest =
 	| { mode: "focused" }
 	/** The visible control whose role and accessible name match, for panel refs. */
 	| { mode: "match"; role: string; name: string }
+	/**
+	 * The element at exactly the box the engine reported for a ref (viewport
+	 * coordinates, as getBoundingClientRect gives them), so a repeated name, a
+	 * clickable div, or a name built from an image's alt text cannot hide it.
+	 * role and name are the snapshot's, to choose among wrappers that share
+	 * the box.
+	 */
+	| { mode: "box"; box: { x: number; y: number; width: number; height: number }; role: string; name: string }
 	/** The element passed alongside, for extension refs. */
 	| { mode: "element" };
 
@@ -146,6 +154,24 @@ export function describeApprovalTarget(
 		};
 		const exact = visibleCandidates.filter((candidate) => accessibleName(candidate) === clean(request.name));
 		target = exact.length > 0 ? pick(exact) : pick(visibleCandidates.filter((candidate) => normalized(accessibleName(candidate)) === wantName));
+	}
+	if (request.mode === "box") {
+		const { x, y, width, height } = request.box;
+		const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+		if (width > 0 && height > 0) {
+			const atBox = Array.from(doc.querySelectorAll("*")).filter((el) => {
+				const rect = el.getBoundingClientRect();
+				return near(rect.x, x) && near(rect.y, y) && near(rect.width, width) && near(rect.height, height);
+			});
+			// A wrapper can share the element's box exactly: prefer the one with
+			// the snapshot's role or name, then the innermost.
+			const wantName = normalized(request.name);
+			const named = atBox.filter(
+				(el) => implicitRole(el) === request.role.toLowerCase() || (wantName !== "" && normalized(accessibleName(el)) === wantName),
+			);
+			const pool = named.length > 0 ? named : atBox;
+			target = pool.find((el) => !pool.some((other) => other !== el && el.contains(other))) ?? null;
+		}
 	}
 	if (!target) return null;
 
