@@ -468,6 +468,7 @@ func (s *Service) EditMessage(
 	// Consume the replacement privately while its bootstrap prompt is recorded.
 	// The source remains the registry owner with its intake fence installed, so a
 	// concurrent ordinary send cannot become the first turn on the new branch.
+	replacement.adoptStoredRateLimits()
 	replacement.start()
 	if replayContent.Type != "" {
 		msg.Content = append([]ports.ChatContent{replayContent}, msg.Content...)
@@ -1117,6 +1118,7 @@ func (s *Service) installBranchController(
 	source, replacement *Controller,
 	sourceBranchID string,
 ) error {
+	replacement.adoptStoredRateLimits()
 	replacement.start()
 	return s.installStartedBranchController(ctx, id, source, replacement, sourceBranchID)
 }

@@ -600,7 +600,8 @@ SET rate_limit_primary_percent = ?,
     rate_limit_secondary_percent = ?,
     rate_limit_primary_resets_in = ?,
     rate_limit_secondary_resets_in = ?,
-    rate_limit_plan = ?
+    rate_limit_plan = ?,
+    rate_limit_recorded_at = ?
 WHERE id = ?;
 
 -- When the conversation's history was last summarized to reclaim context. Set

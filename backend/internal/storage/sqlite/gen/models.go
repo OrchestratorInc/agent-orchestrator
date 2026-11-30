@@ -310,6 +310,7 @@ type Conversation struct {
 	ActiveBranchID             string
 	OpencodeMode               string
 	AutoCompactWindow          string
+	RateLimitRecordedAt        sql.NullTime
 }
 
 type ConversationActivity struct {

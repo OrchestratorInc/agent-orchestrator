@@ -1468,21 +1468,50 @@ func claudeRateLimits(meta map[string]any) *ports.ChatRateLimits {
 		return nil
 	}
 	limits := &ports.ChatRateLimits{PrimaryUsedPercent: -1, SecondaryUsedPercent: -1}
-	if utilization, ok := number(value["utilization"]); ok {
-		// The Claude SDK reports utilization as 0..1.
-		limits.PrimaryUsedPercent = utilization * 100
-	}
-	if resetsAt, ok := number(value["resetsAt"]); ok {
-		remaining := int64(resetsAt) - time.Now().Unix()
-		if remaining < 0 {
-			remaining = 0
-		}
-		limits.PrimaryResetsInSeconds = remaining
-	}
-	if kind, ok := value["rateLimitType"].(string); ok {
+	kind, _ := value["rateLimitType"].(string)
+	windows := nestedMap(value, "unifiedWindows")
+	if windows == nil {
+		limits.PrimaryUsedPercent, limits.PrimaryResetsInSeconds = claudeWindow(value)
 		limits.PlanLabel = strings.ReplaceAll(kind, "_", " ")
+		return limits
 	}
+	// Only the two account-wide windows are read: any other is a per-model
+	// bucket, which may not apply to this conversation. Near a limit Claude also
+	// sends a top-level level for the window rateLimitType names, which need not
+	// be the tightest, so it only fills in for a window missing here.
+	account := func(name string) map[string]any {
+		window := nestedMap(windows, name)
+		if _, ok := number(window["utilization"]); !ok && kind == name {
+			return value
+		}
+		return window
+	}
+	limits.PrimaryUsedPercent, limits.PrimaryResetsInSeconds = claudeWindow(account("five_hour"))
+	limits.SecondaryUsedPercent, limits.SecondaryResetsInSeconds = claudeWindow(account("seven_day"))
+	limits.PlanLabel = "five hour"
 	return limits
+}
+
+// claudeWindow reads one window's level and reset; -1 means it was not
+// reported, or that its reset has already passed.
+func claudeWindow(window map[string]any) (usedPercent float64, resetsInSeconds int64) {
+	utilization, ok := number(window["utilization"])
+	if !ok {
+		return -1, 0
+	}
+	if resetsAt, ok := number(window["resetsAt"]); ok && resetsAt > 0 {
+		resetsInSeconds = int64(resetsAt) - time.Now().Unix()
+		if resetsInSeconds <= 0 {
+			return -1, 0
+		}
+	}
+	return claudePercent(utilization), resetsInSeconds
+}
+
+// claudePercent turns the SDK's 0..1 utilization into a percentage, rounded to
+// two places so 0.29 reads as 29 rather than 28.999999999999996.
+func claudePercent(utilization float64) float64 {
+	return math.Round(utilization*10000) / 100
 }
 
 const claudeUsageLimitMaxWait = 31 * 24 * time.Hour

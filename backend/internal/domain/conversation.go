@@ -202,7 +202,9 @@ type ConversationRecord struct {
 	Settings ConversationSettings `json:"settings"`
 	// Usage is how full this conversation is. Nil until the provider reports.
 	Usage *ConversationUsage `json:"usage,omitempty"`
-	// RateLimits is where the account stands. Nil until the provider reports.
+	// RateLimits is the last quota reading the provider process reported. It
+	// describes the account that process is signed in to, so only the chat
+	// controller that took it may serve it.
 	RateLimits *ConversationRateLimits `json:"rateLimits,omitempty"`
 	// CompactedAt is when the provider last summarized earlier history to reclaim
 	// context. Nil means never. Held as conversation state as well as a timeline
@@ -368,6 +370,52 @@ type ConversationRateLimits struct {
 	SecondaryResetsInSeconds int64   `json:"secondaryResetsInSeconds,omitempty"`
 	// PlanLabel is the provider's name for the account tier, when it says.
 	PlanLabel string `json:"planLabel,omitempty"`
+	// RecordedAt is when the reading was taken. The countdowns count from it.
+	// Zero when its age is unknown.
+	RecordedAt time.Time `json:"-"`
+}
+
+// At is the reading as of now: each countdown shortened by the reading's age,
+// and a window whose reset has passed marked unreported.
+func (l ConversationRateLimits) At(now time.Time) ConversationRateLimits {
+	if l.RecordedAt.IsZero() || !now.After(l.RecordedAt) {
+		return l
+	}
+	age := int64(now.Sub(l.RecordedAt) / time.Second)
+	l.PrimaryUsedPercent, l.PrimaryResetsInSeconds = windowAt(l.PrimaryUsedPercent, l.PrimaryResetsInSeconds, age)
+	l.SecondaryUsedPercent, l.SecondaryResetsInSeconds = windowAt(l.SecondaryUsedPercent, l.SecondaryResetsInSeconds, age)
+	l.RecordedAt = now
+	return l
+}
+
+func windowAt(usedPercent float64, resetsIn, age int64) (float64, int64) {
+	if resetsIn <= 0 {
+		return usedPercent, resetsIn
+	}
+	if age >= resetsIn {
+		return -1, 0
+	}
+	return usedPercent, resetsIn - age
+}
+
+// Merged is next, with each window it did not report carried over from l when
+// both readings name the same windows. A provider may report one window at a
+// time, and that says nothing about the other.
+func (l ConversationRateLimits) Merged(next ConversationRateLimits) ConversationRateLimits {
+	previous := l.At(next.RecordedAt)
+	if next.WorstUsedPercent() < 0 {
+		return previous
+	}
+	if previous.PlanLabel != next.PlanLabel {
+		return next
+	}
+	if next.PrimaryUsedPercent < 0 {
+		next.PrimaryUsedPercent, next.PrimaryResetsInSeconds = previous.PrimaryUsedPercent, previous.PrimaryResetsInSeconds
+	}
+	if next.SecondaryUsedPercent < 0 {
+		next.SecondaryUsedPercent, next.SecondaryResetsInSeconds = previous.SecondaryUsedPercent, previous.SecondaryResetsInSeconds
+	}
+	return next
 }
 
 // WorstUsedPercent is the tighter of the two windows, or -1 when neither was
