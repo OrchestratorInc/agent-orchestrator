@@ -445,7 +445,372 @@
             "backend/internal/adapters/chatdriver/acp"
           ],
           "converted": false,
-          "places": []
+          "places": [
+            {
+              "number": 1,
+              "name": "WorkspacePathCheck",
+              "file": "driver.go",
+              "meaning": "The chat start was given a workspace path that is not absolute",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 30,
+                  "name": "InvalidRequest",
+                  "meaning": "The start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "SettingsValidate",
+              "file": "driver.go",
+              "meaning": "Checking the chat start's model, effort and permission settings failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 26,
+                  "name": "CapabilityUnavailable",
+                  "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "PermissionModeUnsupported",
+                  "meaning": "The agent does not support the requested permission mode",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "EffortUnsupported",
+                  "meaning": "The agent does not support the requested effort level",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "ReadOnlyCheck",
+              "file": "driver.go",
+              "meaning": "The agent cannot honor a read-only chat start",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 26,
+                  "name": "CapabilityUnavailable",
+                  "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "ProcessOpen",
+              "file": "driver.go",
+              "meaning": "Starting the agent process, or AO's chat host for it, failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 22,
+                  "name": "Incompatible",
+                  "meaning": "The agent does not speak the protocol version or feature AO needs",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "HostNotRunning",
+                  "meaning": "AO's chat host for the session is not running",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "A chat host from an earlier start is still there and AO could not safely reuse or replace it",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "DriverUnavailable",
+                  "meaning": "The agent's chat connection could not be set up",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "StaleHostStop",
+              "file": "driver.go",
+              "meaning": "Stopping a chat host that never finished an earlier start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "A chat host from an earlier start is still there and AO could not safely reuse or replace it",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "Initialize",
+              "file": "driver.go",
+              "meaning": "The agent's ACP initialize handshake failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 16,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "AgentExited",
+                  "meaning": "The agent exited before it answered",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "AgentError",
+                  "meaning": "The agent answered the request with an error",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "Incompatible",
+                  "meaning": "The agent does not speak the protocol version or feature AO needs",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "A chat host from an earlier start is still there and AO could not safely reuse or replace it",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "FreshStartCheck",
+              "file": "driver.go",
+              "meaning": "A new chat start found a chat host that already holds a session",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "A chat host from an earlier start is still there and AO could not safely reuse or replace it",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "DirectoriesResolve",
+              "file": "session_setup.go",
+              "meaning": "Working out the extra folders the agent may use failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 26,
+                  "name": "CapabilityUnavailable",
+                  "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "MCPServersNormalize",
+              "file": "session_setup.go",
+              "meaning": "Checking the MCP servers to hand the agent failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 26,
+                  "name": "CapabilityUnavailable",
+                  "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "SessionNew",
+              "file": "driver.go",
+              "meaning": "Opening a new ACP session (session/new) failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 16,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "AgentExited",
+                  "meaning": "The agent exited before it answered",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "AgentError",
+                  "meaning": "The agent answered the request with an error",
+                  "status": "active"
+                },
+                {
+                  "number": 29,
+                  "name": "NoSessionID",
+                  "meaning": "The agent opened a session but returned no session ID",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 11,
+              "name": "LaunchOptionsApply",
+              "file": "driver.go",
+              "meaning": "Applying the agent's launch session options failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "AgentExited",
+                  "meaning": "The agent exited before it answered",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "AgentError",
+                  "meaning": "The agent answered the request with an error",
+                  "status": "active"
+                },
+                {
+                  "number": 26,
+                  "name": "CapabilityUnavailable",
+                  "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 12,
+              "name": "InitialSettingsApply",
+              "file": "driver.go",
+              "meaning": "Applying the start's model, effort and permission mode failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "AgentExited",
+                  "meaning": "The agent exited before it answered",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "AgentError",
+                  "meaning": "The agent answered the request with an error",
+                  "status": "active"
+                },
+                {
+                  "number": 26,
+                  "name": "CapabilityUnavailable",
+                  "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "PermissionModeUnsupported",
+                  "meaning": "The agent does not support the requested permission mode",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "EffortUnsupported",
+                  "meaning": "The agent does not support the requested effort level",
+                  "status": "active"
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 201,

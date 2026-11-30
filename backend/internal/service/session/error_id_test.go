@@ -293,6 +293,12 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 			errid.GitdefaultCachedHeadRecordCauses, errid.GitdefaultRecordedDefaultResolveCauses, errid.GitdefaultRecordedDefaultBackfillCauses,
 			errid.GitdefaultRefreshHeadLookupCauses, errid.GitdefaultRefreshBranchValidateCauses, errid.GitdefaultRefreshFetchCauses,
 		}},
+		{"ChatdriverAcp", sessionmanager.ErrChatController, "CHAT_CONTROLLER_FAILED", []errid.Causes{
+			errid.ChatdriverAcpWorkspacePathCheckCauses, errid.ChatdriverAcpSettingsValidateCauses, errid.ChatdriverAcpReadOnlyCheckCauses,
+			errid.ChatdriverAcpProcessOpenCauses, errid.ChatdriverAcpStaleHostStopCauses, errid.ChatdriverAcpInitializeCauses,
+			errid.ChatdriverAcpFreshStartCheckCauses, errid.ChatdriverAcpDirectoriesResolveCauses, errid.ChatdriverAcpMCPServersNormalizeCauses,
+			errid.ChatdriverAcpSessionNewCauses, errid.ChatdriverAcpLaunchOptionsApplyCauses, errid.ChatdriverAcpInitialSettingsApplyCauses,
+		}},
 	} {
 		for _, place := range area.places {
 			for _, id := range place {
