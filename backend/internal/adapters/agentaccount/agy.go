@@ -120,7 +120,7 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	if tmp, err := os.CreateTemp("", "ao-agy-usage-*.log"); err == nil {
 		logPath = tmp.Name()
 		_ = tmp.Close()
-		defer func() { _ = os.Remove(logPath) }()
+		defer func(path string) { _ = os.Remove(path) }(logPath)
 	}
 
 	stdout, stderr, runErr := runAgyPrintUsage(runCtx, bin, logPath)

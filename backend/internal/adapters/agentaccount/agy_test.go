@@ -172,9 +172,11 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 	})
 
 	t.Run("retries without --log-file when older agy rejects it", func(t *testing.T) {
+		seenLogPath := filepath.Join(t.TempDir(), "seen-log-path")
 		bin := writeStub(t, `
 if [ "$1" = "--version" ]; then echo "1.1.11"; exit 0; fi
 if [ "$1" = "--log-file" ]; then
+  printf '%s' "$2" > "`+seenLogPath+`"
   echo "flag provided but not defined: -log-file" >&2
   exit 2
 fi
@@ -187,6 +189,13 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 		}
 		if probe.Limits == nil || len(probe.Limits.Windows) != 1 || probe.Limits.Windows[0].UsedPercent != 40 {
 			t.Fatalf("limits = %+v", probe.Limits)
+		}
+		rawPath, err := os.ReadFile(seenLogPath)
+		if err != nil || strings.TrimSpace(string(rawPath)) == "" {
+			t.Fatalf("failed to record --log-file path: %q err=%v", string(rawPath), err)
+		}
+		if _, err := os.Stat(strings.TrimSpace(string(rawPath))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("temp log file %q was not removed after fallback (err=%v)", string(rawPath), err)
 		}
 	})
 
