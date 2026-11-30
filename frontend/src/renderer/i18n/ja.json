@@ -4284,7 +4284,7 @@
 	"remote.emptyHosts": "ホストがありません。下から追加してください。",
 	"remote.editHost": "{{label}} を編集",
 	"remote.removeHost": "{{label}} を削除",
-	"remote.setupHint": "別のマシンで ao remote-host pair を実行し、アドレスと 1 回限りのペアリングコードを取得してください。リモートアクセスがオフの場合は、先に ao remote-host enable を実行してください。ネットワーク外からアクセスするには --tunnel を追加します。",
+	"remote.setupHint": "別のマシンで ao hosts pair を実行し、アドレスと 1 回限りのペアリングコードを取得してください。リモートアクセスがオフの場合は、先に ao hosts share on を実行してください。ネットワーク外からアクセスするには --tunnel を追加します。",
 	"remote.keepPassword": "空欄なら現在のパスワードを維持",
 	"remote.saving": "保存中…",
 	"remote.saveHost": "ホストを保存",

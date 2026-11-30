@@ -52,17 +52,17 @@ func pairingDaemon(t *testing.T, requests *[]string) {
 	writeRunFileFor(t, cfg, srv)
 }
 
-func runRemoteHost(t *testing.T, args ...string) (string, error) {
+func runHosts(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"remote-host"}, args...)...)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"hosts"}, args...)...)
 	return out, err
 }
 
-func TestRemoteHostEnableAndPairPrintAOneTimeCode(t *testing.T) {
+func TestHostsShareAndPairPrintAOneTimeCode(t *testing.T) {
 	var requests []string
 	pairingDaemon(t, &requests)
-	for _, verb := range []string{"enable", "pair"} {
-		out, err := runRemoteHost(t, verb)
+	for _, verb := range []string{"share on", "pair"} {
+		out, err := runHosts(t, strings.Fields(verb)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,7 +77,7 @@ func TestRemoteHostEnableAndPairPrintAOneTimeCode(t *testing.T) {
 	}
 }
 
-func TestRemoteHostEnablePrintsThePasswordOnlyWithoutPairingCodes(t *testing.T) {
+func TestHostsSharePrintsThePasswordOnlyWithoutPairingCodes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status       int
 		body         string
@@ -101,7 +101,7 @@ func TestRemoteHostEnablePrintsThePasswordOnlyWithoutPairingCodes(t *testing.T) 
 			}))
 			t.Cleanup(srv.Close)
 			writeRunFileFor(t, cfg, srv)
-			out, err := runRemoteHost(t, "enable")
+			out, err := runHosts(t, "share", "on")
 			if (err == nil) != tc.wantPassword || strings.Contains(out, "pairing-secret") != tc.wantPassword {
 				t.Fatalf("out=%q err=%v", out, err)
 			}
@@ -109,10 +109,10 @@ func TestRemoteHostEnablePrintsThePasswordOnlyWithoutPairingCodes(t *testing.T) 
 	}
 }
 
-func TestRemoteHostDevicesListsAndRevokes(t *testing.T) {
+func TestHostsDevicesListsAndRevokes(t *testing.T) {
 	var requests []string
 	pairingDaemon(t, &requests)
-	out, err := runRemoteHost(t, "devices")
+	out, err := runHosts(t, "devices")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestRemoteHostDevicesListsAndRevokes(t *testing.T) {
 		"install-old": "still holds the pairing password",
 	} {
 		requests = nil
-		out, err := runRemoteHost(t, "devices", "revoke", id)
+		out, err := runHosts(t, "devices", "revoke", id)
 		if err != nil || !strings.Contains(out, want) {
 			t.Fatalf("revoke %s: %q %v, want %q", id, out, err, want)
 		}
@@ -138,7 +138,7 @@ func TestRemoteHostDevicesListsAndRevokes(t *testing.T) {
 	}
 
 	requests = nil
-	if _, err := runRemoteHost(t, "devices", "revoke", "dev_missing"); err == nil || !strings.Contains(err.Error(), "no device with ID") {
+	if _, err := runHosts(t, "devices", "revoke", "dev_missing"); err == nil || !strings.Contains(err.Error(), "no device with ID") {
 		t.Fatalf("revoke of an unknown device: %v", err)
 	}
 	for _, request := range requests {
@@ -147,13 +147,13 @@ func TestRemoteHostDevicesListsAndRevokes(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"devices", "revoke"}, {"devices", "revoke", "dev_1", "--all"}} {
-		if _, err := runRemoteHost(t, args...); err == nil {
+		if _, err := runHosts(t, args...); err == nil {
 			t.Fatalf("%v succeeded", args)
 		}
 	}
 
 	requests = nil
-	out, err = runRemoteHost(t, "devices", "revoke", "--all")
+	out, err = runHosts(t, "devices", "revoke", "--all")
 	if err != nil || !strings.Contains(out, "Revoked every device") || strings.Contains(out, "pairing-secret") {
 		t.Fatalf("revoke --all: %q %v", out, err)
 	}
@@ -162,27 +162,27 @@ func TestRemoteHostDevicesListsAndRevokes(t *testing.T) {
 	}
 }
 
-func TestRemoteHostRequireDeviceCredentials(t *testing.T) {
+func TestHostsRequireDeviceCredentials(t *testing.T) {
 	var requests []string
 	pairingDaemon(t, &requests)
-	out, err := runRemoteHost(t, "require-device-credentials", "on")
+	out, err := runHosts(t, "require-credentials", "on")
 	if err != nil || !strings.Contains(out, "no longer accepted") {
 		t.Fatalf("on: %q %v", out, err)
 	}
 	if got := requests[len(requests)-1]; got != `POST /api/v1/mobile/require-device-credentials {"enabled":true}` {
 		t.Fatalf("on sent %q", got)
 	}
-	for _, args := range [][]string{{"status"}, {"status", "--show-password"}, {"enable"}} {
-		out, err := runRemoteHost(t, args...)
+	for _, args := range [][]string{{"status"}, {"status", "--show-password"}, {"share", "on"}} {
+		out, err := runHosts(t, args...)
 		if err != nil || !strings.Contains(out, "The pairing password is off") || strings.Contains(out, "pairing-secret") {
 			t.Fatalf("%v with the password off: %q %v", args, out, err)
 		}
 	}
-	out, err = runRemoteHost(t, "require-device-credentials", "off")
+	out, err = runHosts(t, "require-credentials", "off")
 	if err != nil || !strings.Contains(out, "accepted again") {
 		t.Fatalf("off: %q %v", out, err)
 	}
-	if _, err := runRemoteHost(t, "require-device-credentials", "maybe"); err == nil {
+	if _, err := runHosts(t, "require-credentials", "maybe"); err == nil {
 		t.Fatal("an invalid value was accepted")
 	}
 }

@@ -270,7 +270,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newServeCommand(ctx))
 	root.AddCommand(newServiceCommand(ctx))
 	root.AddCommand(newSetupCommand(ctx))
-	root.AddCommand(newRemoteHostCommand(ctx))
+	root.AddCommand(newLoginCommand(ctx))
+	root.AddCommand(newLogoutCommand(ctx))
+	root.AddCommand(newHostsCommand(ctx))
 	root.AddCommand(newDoctorCommand(ctx))
 	root.AddCommand(newTriageCommand(ctx))
 	root.AddCommand(newAgentCommand(ctx))
@@ -308,11 +310,20 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newCompletionCommand())
 	root.AddCommand(newVersionCommand())
 
+	for _, cmd := range root.Commands() {
+		switch cmd.Name() {
+		case "task", "session", "project", "send", "orchestrator", "pr", "review", "automation", "cue", "search":
+			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+		}
+	}
+
 	return root
 }
 
 type commandContext struct {
 	deps Deps
+	// host is --host: the account machine this command's daemon calls go to.
+	host string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)

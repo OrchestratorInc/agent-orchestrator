@@ -4266,7 +4266,7 @@
 	"remote.emptyHosts": "还没有主机。请在下方添加。",
 	"remote.editHost": "编辑 {{label}}",
 	"remote.removeHost": "移除 {{label}}",
-	"remote.setupHint": "在另一台机器上运行 ao remote-host pair，获取地址和一次性配对码。如果远程访问已关闭，请先运行 ao remote-host enable；添加 --tunnel 可在其网络之外访问。",
+	"remote.setupHint": "在另一台机器上运行 ao hosts pair，获取地址和一次性配对码。如果远程访问已关闭，请先运行 ao hosts share on；添加 --tunnel 可在其网络之外访问。",
 	"remote.keepPassword": "留空则保留当前密码",
 	"remote.saving": "正在保存…",
 	"remote.saveHost": "保存主机",

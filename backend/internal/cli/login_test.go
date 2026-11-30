@@ -1,0 +1,506 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+)
+
+const (
+	linkTestToken   = "abababababababababababababababababababababababababababababababab"
+	linkTestHostKey = "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+	linkFixedHost   = "h-abc.useao.dev"
+	linkQuickHost   = "quick.trycloudflare.com"
+)
+
+// linkFixture fakes the three parties of `ao login`: the local daemon,
+// WorkOS's device sign-in, and AO Cloud's account machine list.
+type linkFixture struct {
+	mu sync.Mutex
+	// Daemon.
+	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed bool
+	// AO Cloud.
+	listed           string // JSON for the account's hosts
+	fixedAddresses   bool
+	refuseWithoutURL string // "<status> <code>" AO Cloud answers a registration without url
+	connectorStuck   bool   // never gets its fixed address
+	registrations    []map[string]string
+	// WorkOS answers to each poll; the last one repeats.
+	polls []string
+	// WorkOS: the refresh token it accepts now; each use rotates it.
+	refresh   string
+	refreshes int
+	cloudURL  string
+}
+
+func (f *linkFixture) start(t *testing.T) {
+	t.Helper()
+	cfg := setConfigEnv(t)
+	if f.listed == "" {
+		f.listed = "[]"
+	}
+	if len(f.polls) == 0 {
+		f.polls = []string{"ok"}
+	}
+	cloud := httptest.NewServer(http.HandlerFunc(f.cloud))
+	t.Cleanup(cloud.Close)
+	f.cloudURL = cloud.URL
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.daemon(w, r, cloud.URL) }))
+	t.Cleanup(daemon.Close)
+	writeRunFileFor(t, cfg, daemon)
+	workos := httptest.NewServer(http.HandlerFunc(f.workos))
+	t.Cleanup(workos.Close)
+	previous := workOSAPIBase
+	workOSAPIBase = workos.URL
+	t.Cleanup(func() { workOSAPIBase = previous })
+}
+
+// signIn saves a sign-in as `ao login` leaves it.
+func (f *linkFixture) signIn(t *testing.T, hosts ...accountHost) {
+	t.Helper()
+	f.refresh = "refresh-1"
+	if err := writeCLILogin(&cliLogin{CloudURL: f.cloudURL, ClientID: defaultWorkOSClientID, RefreshToken: "refresh-1", UserID: "user_1", Email: "me@example.com", Hosts: hosts}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *linkFixture) exec(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	deps := (&fakeClock{}).deps()
+	deps.ProcessAlive = func(int) bool { return true }
+	out, _, err := executeCLI(t, deps, args...)
+	if strings.Contains(out, "pairing-secret") || strings.Contains(out, linkTestToken) {
+		t.Fatalf("output leaks a credential: %q", out)
+	}
+	return out, err
+}
+
+func (f *linkFixture) run(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	f.start(t)
+	return f.exec(t, append([]string{"login", "--no-qr"}, args...)...)
+}
+
+func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/v1/settings":
+		_ = json.NewEncoder(w).Encode(map[string]string{"cloudControlPlaneUrl": cloudURL})
+		return
+	case "GET /api/v1/mobile/status":
+	case "POST /api/v1/mobile/enable-tunnel-only":
+		f.enabled, f.loopbackOnly, f.noPublicTunnel, f.tunnel = true, true, false, true
+	case "POST /api/v1/mobile/remote-access":
+		f.tunnel = f.tunnel || f.enabled
+	case "POST /api/v1/mobile/pairing-code":
+		_, _ = io.WriteString(w, `{"code":"Code1234","expiresAt":"2099-01-01T00:00:00Z"}`)
+		return
+	case "POST /api/v1/remote-host/account-token":
+		if r.Header.Get("Authorization") != "Bearer pairing-secret" || r.Header.Get("X-AO-Account-ID") != "user_1" {
+			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"hostId": "h_vm", "token": linkTestToken, "hostKey": linkTestHostKey})
+		return
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	endpoints := []map[string]any{}
+	if f.tunnel {
+		host := linkQuickHost
+		if f.fixed {
+			host = linkFixedHost
+		}
+		endpoints = append(endpoints, map[string]any{"kind": "tunnel", "host": host, "port": 443, "secure": true})
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "hostId": "h_vm", "password": "pairing-secret",
+		"tunnel":    map[string]bool{"supported": true, "running": f.tunnel, "fixed": f.fixed},
+		"endpoints": endpoints,
+	})
+}
+
+func (f *linkFixture) cloud(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer access-1" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/cloud/v1/me/hosts":
+		_, _ = io.WriteString(w, `{"hosts":`+f.listed+`,"fixedAddresses":`+map[bool]string{true: "true", false: "false"}[f.fixedAddresses]+`,"hostKeys":true}`)
+	case "PUT /api/cloud/v1/me/hosts/h_vm":
+		var registration map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&registration)
+		f.registrations = append(f.registrations, registration)
+		if status, code, ok := strings.Cut(f.refuseWithoutURL, " "); ok && registration["url"] == "" {
+			n, _ := strconv.Atoi(status)
+			w.WriteHeader(n)
+			_, _ = io.WriteString(w, `{"code":"`+code+`"}`)
+			return
+		}
+		// Listed without an address, the machine's connector gets its fixed one.
+		f.fixed = registration["url"] == "" && !f.connectorStuck
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *linkFixture) workos(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch r.URL.Path {
+	case "/user_management/authorize/device":
+		_, _ = io.WriteString(w, `{"device_code":"dev-1","user_code":"ABCD-EFGH","verification_uri_complete":"https://auth.example/device?user_code=ABCD-EFGH","expires_in":60,"interval":1}`)
+	case "/user_management/authenticate":
+		_ = r.ParseForm()
+		if r.Form.Get("grant_type") == "refresh_token" {
+			if r.Form.Get("client_id") != defaultWorkOSClientID || r.Form.Get("refresh_token") != f.refresh {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+				return
+			}
+			f.refreshes++
+			f.refresh = "refresh-" + strconv.Itoa(f.refreshes+1)
+			_, _ = io.WriteString(w, `{"access_token":"access-1","refresh_token":"`+f.refresh+`","user":{"id":"user_1","email":"me@example.com"}}`)
+			return
+		}
+		if r.Form.Get("device_code") != "dev-1" || r.Form.Get("grant_type") != "urn:ietf:params:oauth:grant-type:device_code" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+			return
+		}
+		answer := f.polls[0]
+		if len(f.polls) > 1 {
+			f.polls = f.polls[1:]
+		}
+		if answer != "ok" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"`+answer+`"}`)
+			return
+		}
+		f.refresh = "refresh-1"
+		_, _ = io.WriteString(w, `{"access_token":"access-1","refresh_token":"refresh-1","user":{"id":"user_1","email":"me@example.com"}}`)
+	}
+}
+
+// fakeClock advances only when the command sleeps, so waits and expiry
+// run instantly.
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) deps() Deps {
+	c.now = time.Unix(1_000_000, 0)
+	return Deps{Now: func() time.Time { return c.now }, Sleep: func(d time.Duration) { c.now = c.now.Add(d) }}
+}
+
+func wantOutput(t *testing.T, out string, parts ...string) {
+	t.Helper()
+	for _, part := range parts {
+		if !strings.Contains(out, part) {
+			t.Fatalf("output %q missing %q", out, part)
+		}
+	}
+}
+
+func TestLoginSignsInAndListsTheMachineInTheAccount(t *testing.T) {
+	f := &linkFixture{enabled: true, loopbackOnly: true, tunnel: true, fixedAddresses: true, polls: []string{"authorization_pending", "ok"}}
+	out, err := f.run(t, "--label", "build-vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.registrations) != 1 {
+		t.Fatalf("registrations = %v, want one", f.registrations)
+	}
+	want := map[string]string{"label": "build-vm", "token": linkTestToken, "hostKey": linkTestHostKey}
+	got := f.registrations[0]
+	if len(got) != len(want) || got["label"] != want["label"] || got["token"] != want["token"] || got["hostKey"] != want["hostKey"] {
+		t.Fatalf("registration = %v, want %v (no url: AO Cloud gives the fixed address)", got, want)
+	}
+	wantOutput(t, out, "user_code=ABCD-EFGH", `Linked "build-vm" to me@example.com`, "Address: https://"+linkFixedHost)
+	login, err := readCLILogin()
+	if err != nil || login == nil || login.RefreshToken != "refresh-1" || login.Email != "me@example.com" || login.CloudURL != f.cloudURL || login.ClientID != defaultWorkOSClientID {
+		t.Fatalf("saved sign-in = %+v, %v", login, err)
+	}
+}
+
+// AO Cloud answers 409, 429 or 502 when it cannot make the fixed address; a
+// registration with url still lists the machine (#7294, #7976).
+func TestLoginUsesTheQuickTunnelWhenAOCloudCannotMakeTheFixedAddress(t *testing.T) {
+	for _, refusal := range []string{"409 fixed_address_limit_reached", "429 tunnel_rate_limited", "502 tunnel_unavailable"} {
+		t.Run(refusal, func(t *testing.T) {
+			f := &linkFixture{enabled: true, loopbackOnly: true, tunnel: true, fixedAddresses: true, refuseWithoutURL: refusal}
+			out, err := f.run(t, "--label", "build-vm")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.registrations) != 2 || f.registrations[1]["url"] != "https://"+linkQuickHost {
+				t.Fatalf("registrations = %v, want a retry at the quick tunnel", f.registrations)
+			}
+			// The address the machine is listed at, not a wait for a fixed one that never comes.
+			wantOutput(t, out, `Linked "build-vm"`, "Address: https://"+linkQuickHost)
+			if strings.Contains(out, "not ready") {
+				t.Fatalf("output %q waited for a fixed address", out)
+			}
+		})
+	}
+}
+
+func TestLoginOnlySignsInWhenThisMachineIsNotSharedThroughATunnel(t *testing.T) {
+	for name, tc := range map[string]struct {
+		f    *linkFixture
+		flag string
+	}{
+		"not shared": {&linkFixture{}, "--tunnel-only"},
+		"LAN only":   {&linkFixture{enabled: true, noPublicTunnel: true}, "--tunnel`"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := tc.f
+			out, err := f.run(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.registrations) != 0 || f.tunnel {
+				t.Fatalf("registrations = %v, tunnel = %v; login must not share the machine", f.registrations, f.tunnel)
+			}
+			wantOutput(t, out, "Signed in as me@example.com", "ao hosts share on "+tc.flag)
+			if login, err := readCLILogin(); err != nil || login == nil {
+				t.Fatalf("sign-in not saved: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoginKeepsTheNameTheAccountHasForTheMachine(t *testing.T) {
+	f := &linkFixture{enabled: true, loopbackOnly: true, tunnel: true, fixedAddresses: true,
+		listed: `[{"hostId":"h_vm","label":"Desk name","token":"` + linkTestToken + `"}]`}
+	out, err := f.run(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.registrations) != 1 || f.registrations[0]["label"] != "Desk name" {
+		t.Fatalf("registrations = %v, want the account's name kept", f.registrations)
+	}
+	wantOutput(t, out, "already linked to me@example.com")
+
+	f = &linkFixture{enabled: true, loopbackOnly: true, tunnel: true, fixedAddresses: true,
+		listed: `[{"hostId":"h_vm","label":"Desk name","token":"` + linkTestToken + `"}]`}
+	out, err = f.run(t, "--label", "build-vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.registrations[0]["label"] != "build-vm" {
+		t.Fatalf("registrations = %v, want --label to rename it", f.registrations)
+	}
+	wantOutput(t, out, `Linked "build-vm"`)
+}
+
+func TestLoginStopsWhenTheSignInIsNotFinished(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		polls []string
+		want  string
+	}{
+		{"declined", []string{"authorization_pending", "access_denied"}, "declined"},
+		{"expired by WorkOS", []string{"expired_token"}, "expired"},
+		{"never approved", []string{"authorization_pending"}, "expired"},
+		{"slowed down, never approved", []string{"slow_down", "authorization_pending"}, "expired"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &linkFixture{fixedAddresses: true, polls: tc.polls}
+			_, err := f.run(t)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			if len(f.registrations) != 0 {
+				t.Fatalf("registrations = %v, want none", f.registrations)
+			}
+			if login, err := readCLILogin(); err != nil || login != nil {
+				t.Fatalf("saved a sign-in that did not finish: %+v %v", login, err)
+			}
+		})
+	}
+}
+
+func TestLoginSaysWhenTheFixedAddressIsNotReadyYet(t *testing.T) {
+	f := &linkFixture{enabled: true, loopbackOnly: true, tunnel: true, fixedAddresses: true, connectorStuck: true}
+	out, err := f.run(t, "--label", "build-vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Listed in the account, so not a failure; the quick address is not the one to show.
+	wantOutput(t, out, `Linked "build-vm"`, "not ready yet")
+	if strings.Contains(out, linkQuickHost) {
+		t.Fatalf("output %q shows the quick tunnel as the address", out)
+	}
+}
+
+func TestHostsListsTheAccountsMachinesAndKeepsTheRotatedSignIn(t *testing.T) {
+	f := &linkFixture{listed: `[{"hostId":"h_vm","label":"Desk","url":"https://h-abc.useao.dev","token":"t1"},{"hostId":"h_b","label":"build","url":"https://b.trycloudflare.com","token":"t2"}]`}
+	f.start(t)
+	f.signIn(t)
+	out, err := f.exec(t, "hosts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "NAME", "Desk (this machine)", "h_b", "https://b.trycloudflare.com")
+	login, err := readCLILogin()
+	if err != nil || login.RefreshToken != "refresh-2" || len(login.Hosts) != 2 {
+		t.Fatalf("saved sign-in = %+v, %v; want the rotated token and both machines", login, err)
+	}
+	if _, err := f.exec(t, "hosts"); err != nil {
+		t.Fatalf("second run with the rotated token: %v", err)
+	}
+}
+
+func TestHostsSaysWhenNotSignedInOrTheSignInExpired(t *testing.T) {
+	f := &linkFixture{}
+	f.start(t)
+	if _, err := f.exec(t, "hosts"); !errors.Is(err, errNotSignedIn) {
+		t.Fatalf("err = %v, want %v", err, errNotSignedIn)
+	}
+	f.signIn(t)
+	f.refresh = "revoked"
+	if _, err := f.exec(t, "hosts"); !errors.Is(err, errSignInExpired) {
+		t.Fatalf("err = %v, want %v", err, errSignInExpired)
+	}
+}
+
+func TestHostsShareOnAddsThisMachineWhenSignedIn(t *testing.T) {
+	f := &linkFixture{fixedAddresses: true}
+	f.start(t)
+	f.signIn(t)
+	out, err := f.exec(t, "hosts", "share", "on", "--tunnel-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.registrations) != 1 {
+		t.Fatalf("registrations = %v, want this machine added", f.registrations)
+	}
+	wantOutput(t, out, "Linked ", "Pairing code: Code1234")
+	if strings.Contains(out, "Run `ao login`") {
+		t.Fatalf("output %q asks to sign in again", out)
+	}
+
+	f = &linkFixture{fixedAddresses: true}
+	f.start(t)
+	out, err = f.exec(t, "hosts", "share", "on", "--tunnel-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.registrations) != 0 {
+		t.Fatalf("registrations = %v without a sign-in", f.registrations)
+	}
+	wantOutput(t, out, "Run `ao login`")
+}
+
+type hostCall struct{ auth, expectedHost, caller string }
+
+func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*calls = append(*calls, hostCall{r.Header.Get("Authorization"), r.Header.Get("X-AO-Expected-Host-ID"), r.Header.Get(caller.Header)})
+		switch {
+		case r.Header.Get("X-AO-Expected-Host-ID") != "h_b":
+			w.WriteHeader(http.StatusMisdirectedRequest)
+		case r.Header.Get("Authorization") != "Bearer "+token:
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.Method+" "+r.URL.Path == "GET /api/v1/projects":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"projects":[{"id":"remote-demo","name":"Remote","sessionPrefix":"rd"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestHostFlagRunsTheCommandOnTheAccountsMachine(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok-new", &calls)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusMisdirectedRequest) }))
+	t.Cleanup(other.Close)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	for name, saved := range map[string]accountHost{
+		"saved entry is current":  {URL: remote.URL, Token: "tok-new"},
+		"token rotated":           {URL: remote.URL, Token: "tok-old"},
+		"another machine answers": {URL: other.URL, Token: "tok-new"},
+		"address stopped working": {URL: gone.URL, Token: "tok-new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls = nil
+			f := &linkFixture{listed: `[{"hostId":"h_b","label":"Build Box","url":"` + remote.URL + `","token":"tok-new"}]`}
+			f.start(t)
+			saved.HostID, saved.Label = "h_b", "Build Box"
+			f.signIn(t, saved)
+			t.Setenv("AO_SESSION_ID", "agent-1")
+			t.Setenv(caller.ShellTerminalEnv, "")
+			out, err := f.exec(t, "project", "ls", "--host", "build box")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantOutput(t, out, "remote-demo")
+			last := calls[len(calls)-1]
+			if last != (hostCall{auth: "Bearer tok-new", expectedHost: "h_b"}) {
+				t.Fatalf("remote call = %+v, want the account token, the expected host, and no caller session", last)
+			}
+		})
+	}
+}
+
+func TestHostFlagNamesOneMachine(t *testing.T) {
+	for _, tc := range []struct {
+		name, listed, host, want string
+	}{
+		{"two with the name", `[{"hostId":"h_1","label":"box","url":"https://a"},{"hostId":"h_2","label":"Box","url":"https://b"}]`, "box", "pass its ID"},
+		{"no such machine", `[{"hostId":"h_1","label":"box","url":"https://a"}]`, "desk", `no machine named "desk"`},
+		{"no address yet", `[{"hostId":"h_1","label":"box"}]`, "box", "box has no address yet"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &linkFixture{listed: tc.listed}
+			f.start(t)
+			f.signIn(t)
+			_, err := f.exec(t, "project", "ls", "--host", tc.host)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	f := &linkFixture{}
+	f.start(t)
+	if _, err := f.exec(t, "project", "ls", "--host", "box"); !errors.Is(err, errNotSignedIn) {
+		t.Fatalf("err = %v, want %v", err, errNotSignedIn)
+	}
+}
+
+func TestLogoutForgetsTheSignIn(t *testing.T) {
+	f := &linkFixture{}
+	f.start(t)
+	f.signIn(t)
+	for range 2 {
+		out, err := f.exec(t, "logout")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantOutput(t, out, "Signed out.")
+	}
+	if login, err := readCLILogin(); err != nil || login != nil {
+		t.Fatalf("sign-in still saved: %+v %v", login, err)
+	}
+}

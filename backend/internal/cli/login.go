@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/spf13/cobra"
 	"rsc.io/qr"
 )
@@ -37,19 +40,38 @@ type remoteHostAccountToken struct {
 	HostKey string `json:"hostKey"`
 }
 
-type accountHostDirectory struct {
-	Hosts []struct {
-		HostID string `json:"hostId"`
-		Label  string `json:"label"`
-		Token  string `json:"token"`
-	} `json:"hosts"`
-	FixedAddresses bool `json:"fixedAddresses"`
-	HostKeys       bool `json:"hostKeys"`
+type accountHost struct {
+	HostID string `json:"hostId"`
+	Label  string `json:"label"`
+	URL    string `json:"url"`
+	Token  string `json:"token"`
 }
+
+type accountHostDirectory struct {
+	Hosts          []accountHost `json:"hosts"`
+	FixedAddresses bool          `json:"fixedAddresses"`
+	HostKeys       bool          `json:"hostKeys"`
+}
+
+// cliLogin is what `ao login` keeps so `ao hosts` and --host can reach the
+// account's machines later. The refresh token rotates on every use.
+type cliLogin struct {
+	CloudURL     string        `json:"cloudUrl"`
+	ClientID     string        `json:"clientId"`
+	RefreshToken string        `json:"refreshToken"`
+	UserID       string        `json:"userId"`
+	Email        string        `json:"email"`
+	Hosts        []accountHost `json:"hosts"`
+}
+
+var (
+	errNotSignedIn   = errors.New("not signed in; run `ao login`")
+	errSignInExpired = errors.New("your sign-in expired; run `ao login`")
+)
 
 // errTunnelNotReady means the wait ran out before the daemon reported an
 // address; the tunnel may still come up.
-var errTunnelNotReady = errors.New("the tunnel address is not ready; run `ao remote-host status`")
+var errTunnelNotReady = errors.New("the tunnel address is not ready; run `ao hosts status`")
 
 type workOSDeviceAuthorization struct {
 	DeviceCode              string `json:"device_code"`
@@ -61,41 +83,55 @@ type workOSDeviceAuthorization struct {
 }
 
 type workOSDeviceSession struct {
-	AccessToken string `json:"access_token"`
-	User        struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	User         struct {
 		ID    string `json:"id"`
 		Email string `json:"email"`
 	} `json:"user"`
 	Error string `json:"error"`
 }
 
-// newRemoteHostLinkCommand links a machine with no desktop app, such as a VM,
-// to an AO account the way a signed-in desktop links itself: the user approves
-// a sign-in code on any device, and the machine then appears on all of the
-// account's desktops and phones. The account session is used for this one
-// registration and never stored; from then on the machine speaks to AO Cloud
-// with its own credential.
-func newRemoteHostLinkCommand(ctx *commandContext) *cobra.Command {
+func newLoginCommand(ctx *commandContext) *cobra.Command {
 	var label string
 	var noQR bool
 	cmd := &cobra.Command{
-		Use:   "link",
-		Short: "Link this machine to your Orchestrator account by signing in from another device",
-		Long: "Link this machine to your Orchestrator account by signing in from another device.\n\n" +
+		Use:   "login",
+		Short: "Sign in to your Orchestrator account from another device",
+		Long: "Sign in to your Orchestrator account from another device.\n\n" +
 			"Open the printed link on any device, or scan its QR code with your phone, and sign in.\n" +
-			"This machine then appears on every desktop and phone signed in to that account,\n" +
-			"with no address or password to copy. Remote access is turned on if it is off.",
+			"Then `ao hosts` lists your account's machines, and --host runs a command on one of them.\n" +
+			"If this machine shares remote access through a tunnel, it is added to your account too.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return ctx.runRemoteHostLink(cmd.Context(), cmd.OutOrStdout(), label, !noQR)
+			return ctx.runLogin(cmd.Context(), cmd.OutOrStdout(), label, !noQR)
 		},
 	}
-	cmd.Flags().StringVar(&label, "label", "", "Name shown on your devices (default: the name your account has for it, else the hostname)")
+	cmd.Flags().StringVar(&label, "label", "", "Name your devices show for this machine (default: the name your account has for it, else the hostname)")
 	cmd.Flags().BoolVar(&noQR, "no-qr", false, "Do not print a QR code for the sign-in link")
 	return cmd
 }
 
-func (c *commandContext) runRemoteHostLink(ctx context.Context, out io.Writer, label string, showQR bool) error {
+func newLogoutCommand(*commandContext) *cobra.Command {
+	return &cobra.Command{
+		Use:   "logout",
+		Short: "Forget this machine's sign-in to your Orchestrator account",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			path, err := cliLoginPath()
+			if err != nil {
+				return err
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), "Signed out. If this machine is on your account, it stays there; `ao hosts devices revoke` removes it.")
+			return err
+		},
+	}
+}
+
+func (c *commandContext) runLogin(ctx context.Context, out io.Writer, label string, showQR bool) error {
 	// The daemon's AO Cloud, not this shell's: its connector asks that one for
 	// the machine's address.
 	var settings struct {
@@ -108,36 +144,49 @@ func (c *commandContext) runRemoteHostLink(ctx context.Context, out io.Writer, l
 	if cloudBase == "" {
 		return errors.New("no Orchestrator Cloud connection is configured on this machine")
 	}
-
-	// Nothing on this machine changes until the sign-in succeeds, so a
-	// declined or abandoned sign-in leaves remote access as it was.
-	session, err := c.signInWithDeviceCode(ctx, out, showQR)
+	clientID := strings.TrimSpace(os.Getenv("AO_WORKOS_CLIENT_ID"))
+	if clientID == "" {
+		clientID = defaultWorkOSClientID
+	}
+	session, err := c.signInWithDeviceCode(ctx, out, clientID, showQR)
 	if err != nil {
+		return err
+	}
+	directory, err := readAccountHosts(ctx, cloudBase, session.AccessToken)
+	if err != nil {
+		return err
+	}
+	login := &cliLogin{
+		CloudURL: cloudBase, ClientID: clientID, RefreshToken: session.RefreshToken,
+		UserID: session.User.ID, Email: session.User.Email, Hosts: directory.Hosts,
+	}
+	if err := writeCLILogin(login); err != nil {
 		return err
 	}
 	var status remoteHostStatus
 	if err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status); err != nil {
 		return remoteHostDaemonError(err)
 	}
-	if !status.Enabled {
-		// A machine with no screen is reached only through the tunnel, so its
-		// listener stays on loopback.
-		if err := c.doJSON(ctx, http.MethodPost, "mobile/enable-tunnel-only", nil, &status); err != nil {
-			return remoteHostDaemonError(err)
+	if !status.Enabled || status.NoPublicTunnel {
+		flag := "--tunnel-only"
+		if status.Enabled {
+			flag = "--tunnel"
 		}
+		_, err := fmt.Fprintf(out, "Run `ao hosts` to list your machines. To reach this machine from your other devices too, run `ao hosts share on %s`.\n", flag)
+		return err
 	}
-	if status.Password == "" || status.HostID == "" {
-		return errors.New("remote access did not start; run `ao remote-host status`")
-	}
-	// The account's devices reach the machine through its tunnel; this starts
-	// one on a listener that was LAN-only, as `enable --tunnel` does.
-	if err := c.doJSON(ctx, http.MethodPost, "mobile/remote-access", nil, &status); err != nil {
+	return c.linkThisMachine(ctx, out, cloudBase, session, directory, label)
+}
+
+// linkThisMachine adds this machine to the signed-in account the way a
+// signed-in desktop adds itself, so the account's desktops and phones list it.
+func (c *commandContext) linkThisMachine(ctx context.Context, out io.Writer, cloudBase string, session workOSDeviceSession, directory accountHostDirectory, label string) error {
+	var status remoteHostStatus
+	if err := c.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status); err != nil {
 		return remoteHostDaemonError(err)
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
-	var directory accountHostDirectory
-	if err := cloudJSON(ctx, client, http.MethodGet, cloudBase+"/api/cloud/v1/me/hosts", session.AccessToken, nil, &directory); err != nil {
-		return fmt.Errorf("read your Orchestrator account's machines: %w", err)
+	if status.Password == "" || status.HostID == "" {
+		return errors.New("remote access did not start; run `ao hosts status`")
 	}
 	listedLabel, listedToken := "", ""
 	for _, host := range directory.Hosts {
@@ -178,7 +227,7 @@ func (c *commandContext) runRemoteHostLink(ctx context.Context, out io.Writer, l
 	// No time limit: AO Cloud may first make or retire the machine's tunnel,
 	// which can take more than a minute, and finishes either way.
 	putClient := &http.Client{}
-	err = cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, registration, nil)
+	err := cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, registration, nil)
 	var refused *cloudError
 	if errors.As(err, &refused) && noFixedAddressNow(refused.status) && registration["url"] == "" {
 		// AO Cloud could not make the fixed address: list the machine at its
@@ -192,7 +241,7 @@ func (c *commandContext) runRemoteHostLink(ctx context.Context, out io.Writer, l
 		err = cloudJSON(ctx, putClient, http.MethodPut, put, session.AccessToken, registration, nil)
 	}
 	if err != nil {
-		return fmt.Errorf("add this machine to your Orchestrator account: %w; run `ao remote-host link` again", err)
+		return fmt.Errorf("add this machine to your Orchestrator account: %w; run `ao login` again", err)
 	}
 	message := fmt.Sprintf("Linked %q to %s.\n", label, session.User.Email)
 	if listedToken == issued.Token && listedLabel == label {
@@ -209,15 +258,139 @@ func (c *commandContext) runRemoteHostLink(ctx context.Context, out io.Writer, l
 	}
 	address, err := c.waitForTunnelAddress(ctx, directory.FixedAddresses && registration["url"] == "")
 	if errors.Is(err, errTunnelNotReady) {
-		_, err = fmt.Fprintln(out, "The address is not ready yet; run `ao remote-host status` in a minute.")
+		_, err = fmt.Fprintln(out, "The address is not ready yet; run `ao hosts status` in a minute.")
 		return err
 	}
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Address: %s\nYour desktops and phones signed in to %s list this machine within about 30 seconds.\n"+
-		"Cloudflare terminates TLS and can see the connection password and traffic.\n", address, session.User.Email)
+	_, err = fmt.Fprintf(out, "Address: %s\nYour desktops and phones signed in to %s list this machine within about 30 seconds.\n", address, session.User.Email)
 	return err
+}
+
+// linkSignedIn links this machine with the saved sign-in from `ao login`.
+func (c *commandContext) linkSignedIn(ctx context.Context, out io.Writer) error {
+	login, session, err := c.accountSession(ctx)
+	if err != nil {
+		return err
+	}
+	directory, err := readAccountHosts(ctx, login.CloudURL, session.AccessToken)
+	if err != nil {
+		return err
+	}
+	return c.linkThisMachine(ctx, out, login.CloudURL, session, directory, "")
+}
+
+func cliLoginPath() (string, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cfg.DataDir, "cli-login.json"), nil
+}
+
+func readCLILogin() (*cliLogin, error) {
+	path, err := cliLoginPath()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path) // #nosec G304 -- fixed file under the AO data dir.
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var login cliLogin
+	if err := json.Unmarshal(data, &login); err != nil {
+		return nil, fmt.Errorf("read %s: %w; run `ao login`", path, err)
+	}
+	return &login, nil
+}
+
+func writeCLILogin(login *cliLogin) error {
+	path, err := cliLoginPath()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(login)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
+// accountSession trades the saved refresh token for a fresh session and saves
+// the rotated one. A concurrent command may have rotated it first, so a
+// refused token is retried once with what the file holds now.
+func (c *commandContext) accountSession(ctx context.Context) (*cliLogin, workOSDeviceSession, error) {
+	login, err := readCLILogin()
+	if err != nil {
+		return nil, workOSDeviceSession{}, err
+	}
+	if login == nil {
+		return nil, workOSDeviceSession{}, errNotSignedIn
+	}
+	session, err := refreshWorkOSSession(ctx, login)
+	if errors.Is(err, errSignInExpired) {
+		if latest, _ := readCLILogin(); latest != nil && latest.RefreshToken != login.RefreshToken {
+			login = latest
+			session, err = refreshWorkOSSession(ctx, login)
+		}
+	}
+	if err != nil {
+		return nil, workOSDeviceSession{}, err
+	}
+	login.RefreshToken = session.RefreshToken
+	return login, session, writeCLILogin(login)
+}
+
+func refreshWorkOSSession(ctx context.Context, login *cliLogin) (workOSDeviceSession, error) {
+	form := url.Values{
+		"grant_type":    {"refresh_token"},
+		"client_id":     {login.ClientID},
+		"refresh_token": {login.RefreshToken},
+	}.Encode()
+	var session workOSDeviceSession
+	err := workOSPost(ctx, &http.Client{Timeout: 30 * time.Second}, "/user_management/authenticate", "application/x-www-form-urlencoded", strings.NewReader(form), &session)
+	switch {
+	case session.Error == "invalid_grant":
+		return workOSDeviceSession{}, errSignInExpired
+	case err != nil:
+		return workOSDeviceSession{}, fmt.Errorf("refresh your sign-in: %w", err)
+	case session.AccessToken == "" || session.RefreshToken == "":
+		return workOSDeviceSession{}, errors.New("refresh your sign-in: WorkOS returned no session")
+	}
+	return session, nil
+}
+
+// refreshAccountHosts reads the account's machines and saves them for --host.
+func (c *commandContext) refreshAccountHosts(ctx context.Context) (*cliLogin, error) {
+	login, session, err := c.accountSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	directory, err := readAccountHosts(ctx, login.CloudURL, session.AccessToken)
+	if err != nil {
+		return nil, err
+	}
+	if latest, err := readCLILogin(); err == nil && latest != nil {
+		login = latest
+	}
+	login.Hosts = directory.Hosts
+	return login, writeCLILogin(login)
+}
+
+func readAccountHosts(ctx context.Context, cloudBase, accessToken string) (accountHostDirectory, error) {
+	var directory accountHostDirectory
+	client := &http.Client{Timeout: 30 * time.Second}
+	if err := cloudJSON(ctx, client, http.MethodGet, cloudBase+"/api/cloud/v1/me/hosts", accessToken, nil, &directory); err != nil {
+		return directory, fmt.Errorf("read your Orchestrator account's machines: %w", err)
+	}
+	return directory, nil
 }
 
 // noFixedAddressNow reports AO Cloud's answers to a registration without
@@ -252,7 +425,7 @@ func (c *commandContext) waitForTunnelAddress(ctx context.Context, fixed bool) (
 			}
 		}
 		if !status.Tunnel.Supported && !status.Tunnel.Installing {
-			return "", errors.New("tunnel unavailable: install cloudflared, then rerun `ao remote-host link`")
+			return "", errors.New("tunnel unavailable: install cloudflared, then rerun `ao hosts share on --tunnel-only`")
 		}
 		if !c.deps.Now().Before(deadline) {
 			return "", errTunnelNotReady
@@ -263,11 +436,7 @@ func (c *commandContext) waitForTunnelAddress(ctx context.Context, fixed bool) (
 
 // signInWithDeviceCode runs WorkOS's device authorization flow: the user
 // approves the printed code on any signed-in browser or phone.
-func (c *commandContext) signInWithDeviceCode(ctx context.Context, out io.Writer, showQR bool) (workOSDeviceSession, error) {
-	clientID := strings.TrimSpace(os.Getenv("AO_WORKOS_CLIENT_ID"))
-	if clientID == "" {
-		clientID = defaultWorkOSClientID
-	}
+func (c *commandContext) signInWithDeviceCode(ctx context.Context, out io.Writer, clientID string, showQR bool) (workOSDeviceSession, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	var device workOSDeviceAuthorization
 	body, _ := json.Marshal(map[string]string{"client_id": clientID})
@@ -278,7 +447,7 @@ func (c *commandContext) signInWithDeviceCode(ctx context.Context, out io.Writer
 	if link == "" {
 		link = device.VerificationURI
 	}
-	if _, err := fmt.Fprintf(out, "\nTo link this machine to your Orchestrator account, open this link on any device and sign in:\n\n  %s\n\n", link); err != nil {
+	if _, err := fmt.Fprintf(out, "\nTo sign in to your Orchestrator account, open this link on any device:\n\n  %s\n\n", link); err != nil {
 		return workOSDeviceSession{}, err
 	}
 	if showQR {
@@ -322,14 +491,14 @@ func (c *commandContext) signInWithDeviceCode(ctx context.Context, out io.Writer
 		case session.Error == "access_denied":
 			return workOSDeviceSession{}, errors.New("sign-in was declined")
 		case session.Error == "expired_token":
-			return workOSDeviceSession{}, errors.New("the sign-in link expired; run `ao remote-host link` again")
+			return workOSDeviceSession{}, errors.New("the sign-in link expired; run `ao login` again")
 		case err != nil && session.Error == "":
 			// A dropped connection is retried until the code expires.
 		default:
 			return workOSDeviceSession{}, fmt.Errorf("sign-in failed: %s", session.Error)
 		}
 		if !c.deps.Now().Before(expires) {
-			return workOSDeviceSession{}, errors.New("the sign-in link expired; run `ao remote-host link` again")
+			return workOSDeviceSession{}, errors.New("the sign-in link expired; run `ao login` again")
 		}
 	}
 }

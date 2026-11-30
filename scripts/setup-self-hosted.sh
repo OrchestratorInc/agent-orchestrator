@@ -183,10 +183,18 @@ done
 	printf '%s\n' 'Orchestrator host package bundled tmux is not executable.' >&2; exit 1;
 }
 "$ao" version >/dev/null
-"$ao" remote-host --help >/dev/null || {
+if "$ao" hosts --help >/dev/null 2>&1; then
+	hosts=hosts
+	share=(hosts share on)
+	login=(login)
+elif "$ao" remote-host --help >/dev/null; then
+	hosts=remote-host
+	share=(remote-host enable)
+	login=(remote-host link)
+else
 	printf '%s\n' 'This Orchestrator build predates self-hosted remote support; use --bundle from this PR.' >&2
 	exit 1
-}
+fi
 "$node" --version >/dev/null
 
 # Do not attach a second service to a daemon owned by another AO installation.
@@ -373,7 +381,7 @@ if "$upgrade"; then
 	exit 0
 fi
 
-args=(remote-host enable)
+args=("${share[@]}")
 "$tunnel" && args+=(--tunnel-only)
 enable_output="$("$host_root/current/resources/daemon/ao" "${args[@]}")"
 addresses=()
@@ -393,7 +401,7 @@ if "$tunnel" && [[ "$enable_output" != *"Address: https://"* ]]; then
 	address=""
 	for attempt in {1..60}; do
 		[[ "$enable_output" == *"Tunnel unavailable:"* ]] && break
-		if status_output="$("$host_root/current/resources/daemon/ao" remote-host status 2>/dev/null)"; then
+		if status_output="$("$host_root/current/resources/daemon/ao" "$hosts" status 2>/dev/null)"; then
 			while IFS= read -r line; do
 				if [[ "$line" == "Address: https://"* ]]; then
 					address="$line"
@@ -408,7 +416,7 @@ if "$tunnel" && [[ "$enable_output" != *"Address: https://"* ]]; then
 	if [[ -n "$address" ]]; then
 		addresses+=("$address")
 	else
-		printf '\nTunnel address is not ready. On this host, run: %s remote-host status\n' "$host_root/current/resources/daemon/ao"
+		printf '\nTunnel address is not ready. On this host, run: %s %s status\n' "$host_root/current/resources/daemon/ao" "$hosts"
 		printf '%s\n' 'Add the host on your laptop once status shows its HTTPS address.'
 		exit 1
 	fi
@@ -420,7 +428,7 @@ fi
 # Without a terminal (an agent over SSH), say how to link instead.
 # A release without `link` exits 0 for it too, printing its parent's help, so
 # look for a flag only `link` has.
-link_help="$("$host_root/current/resources/daemon/ao" remote-host link --help 2>/dev/null || true)"
+link_help="$("$host_root/current/resources/daemon/ao" "${login[@]}" --help 2>/dev/null || true)"
 # An upgrade of a linked host keeps its account; its devices already list it.
 if "$tunnel" && [[ "$enable_output" == *"Linked to an Orchestrator account"* || "$enable_output" == *"Linked to an AO account"* ]]; then
 	printf '\n%s\n' "${addresses[@]}"
@@ -432,17 +440,17 @@ if "$tunnel" && [[ "$link_help" == *--no-qr* ]]; then
 		# Ctrl-C ends only the sign-in; this script goes on to the details.
 		trap ':' INT
 		linked=true
-		"$host_root/current/resources/daemon/ao" remote-host link || linked=false
+		"$host_root/current/resources/daemon/ao" "${login[@]}" || linked=false
 		trap - INT
 		"$linked" && exit 0
 	fi
-	printf '\nThe host is not linked to an Orchestrator account. To link it, run: %s remote-host link\n' "$host_root/current/resources/daemon/ao"
+	printf '\nThe host is not linked to an Orchestrator account. To link it, run: %s %s\n' "$host_root/current/resources/daemon/ao" "${login[*]}"
 	printf '%s\n' 'Or pair it by hand with these details.'
 fi
 # A one-time pairing code, made now so its 10 minutes start here. A release
 # without `pair` prints its parent's help, and the password is shown instead.
 code=""
-if pair_output="$("$host_root/current/resources/daemon/ao" remote-host pair 2>/dev/null)"; then
+if pair_output="$("$host_root/current/resources/daemon/ao" "$hosts" pair 2>/dev/null)"; then
 	while IFS= read -r line; do
 		[[ "$line" == "Pairing code: "* ]] && code="${line#Pairing code: }"
 	done <<< "$pair_output"
@@ -451,7 +459,7 @@ printf '\nPair this host\n\n'
 printf '%s\n' "${addresses[@]}"
 if [[ -n "$code" ]]; then
 	printf '\nPairing code: %s\n' "$code"
-	printf 'One device can use it, within 10 minutes. For another, run: %s remote-host pair\n\n' "$host_root/current/resources/daemon/ao"
+	printf 'One device can use it, within 10 minutes. For another, run: %s %s pair\n\n' "$host_root/current/resources/daemon/ao" "$hosts"
 else
 	printf '\nPassword: %s\n\n' "$password"
 fi

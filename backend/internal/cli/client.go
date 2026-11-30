@@ -143,7 +143,9 @@ func (c *commandContext) doJSON(ctx context.Context, method, path string, body, 
 }
 
 func (c *commandContext) postLoopbackJSON(ctx context.Context, path string, body any) error {
-	return c.doJSONPath(ctx, http.MethodPost, path, body, nil)
+	local := *c
+	local.host = ""
+	return local.doJSONPath(ctx, http.MethodPost, path, body, nil)
 }
 
 func (c *commandContext) doJSONPath(ctx context.Context, method, path string, body, out any) error {
@@ -166,54 +168,20 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	headers map[string]string,
 	timeout time.Duration,
 ) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	info, err := runfile.Read(cfg.RunFilePath)
-	if err != nil {
-		return err
-	}
-	if info == nil {
-		return daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
-	}
-	if !c.daemonAlive(ctx, info) {
-		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
-	}
-
-	var reader io.Reader = http.NoBody
+	var payload []byte
 	if body != nil {
-		payload, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
 			return err
 		}
-		reader = bytes.NewReader(payload)
 	}
-	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
-	req, err := http.NewRequestWithContext(ctx, method, url, reader) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	send := c.sendToDaemon
+	if c.host != "" {
+		send = c.sendToHost
+	}
+	resp, err := send(ctx, method, path, payload, headers, timeout)
 	if err != nil {
 		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for name, value := range headers {
-		req.Header.Set(name, value)
-	}
-	if callerID := callerSession(); callerID != "" {
-		req.Header.Set(caller.Header, callerID)
-	}
-	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
-		req.Header.Set("X-AO-Side-Conversation", sideID)
-	}
-
-	// Reuse the injected client's transport (keeps it stubbable in tests) but
-	// give daemon API calls far more headroom than the 2s status-probe timeout.
-	client := *c.deps.HTTPClient
-	client.Timeout = timeout
-	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
-	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
 	}
 	resp.Body = daemonResponseBody{ReadCloser: resp.Body}
 	defer func() { _ = resp.Body.Close() }()
@@ -270,6 +238,136 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		return fmt.Errorf("decode response: %w", err)
 	}
 	return nil
+}
+
+func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	info, err := runfile.Read(cfg.RunFilePath)
+	if err != nil {
+		return nil, err
+	}
+	if info == nil {
+		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
+	}
+	if !c.daemonAlive(ctx, info) {
+		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
+	}
+	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
+	req, err := newJSONRequest(ctx, method, url, payload, headers) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	if err != nil {
+		return nil, err
+	}
+	if callerID := callerSession(); callerID != "" {
+		req.Header.Set(caller.Header, callerID)
+	}
+	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
+		req.Header.Set("X-AO-Side-Conversation", sideID)
+	}
+
+	// Reuse the injected client's transport (keeps it stubbable in tests) but
+	// give daemon API calls far more headroom than the 2s status-probe timeout.
+	client := *c.deps.HTTPClient
+	client.Timeout = timeout
+	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
+	if err != nil {
+		return nil, daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+	}
+	return resp, nil
+}
+
+// sendToHost calls --host's daemon at the address and token the account lists
+// for it. A refused token, another machine at the address, or an address that
+// stopped answering is retried once if the account now lists it differently.
+func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	host, err := c.resolveHost(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.callHost(ctx, host, method, path, payload, headers, timeout)
+	if err == nil && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusMisdirectedRequest {
+		return resp, nil
+	}
+	fresh, refreshErr := c.resolveHost(ctx, true)
+	if refreshErr != nil || (fresh.URL == host.URL && (err != nil || fresh.Token == host.Token)) {
+		return resp, err
+	}
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	return c.callHost(ctx, fresh, method, path, payload, headers, timeout)
+}
+
+func (c *commandContext) callHost(ctx context.Context, host accountHost, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	req, err := newJSONRequest(ctx, method, strings.TrimRight(host.URL, "/")+path, payload, headers)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+host.Token)
+	req.Header.Set("X-AO-Expected-Host-ID", host.HostID)
+	client := *c.deps.HTTPClient
+	client.Timeout = timeout
+	resp, err := client.Do(req) // #nosec G704 -- the address is one the signed-in account lists for this machine.
+	if err != nil {
+		return nil, daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: err}
+	}
+	return resp, nil
+}
+
+// resolveHost finds --host among the account's machines by ID or name, reading
+// the account again when the saved list has no usable match.
+func (c *commandContext) resolveHost(ctx context.Context, refresh bool) (accountHost, error) {
+	var login *cliLogin
+	var err error
+	if refresh {
+		login, err = c.refreshAccountHosts(ctx)
+	} else if login, err = readCLILogin(); err == nil && login == nil {
+		err = errNotSignedIn
+	}
+	if err != nil {
+		return accountHost{}, err
+	}
+	var named []accountHost
+	for _, host := range login.Hosts {
+		if host.HostID == c.host {
+			named = []accountHost{host}
+			break
+		}
+		if strings.EqualFold(host.Label, c.host) {
+			named = append(named, host)
+		}
+	}
+	switch {
+	case len(named) > 1:
+		return accountHost{}, fmt.Errorf("%d machines on your account are named %q; pass its ID from `ao hosts`", len(named), c.host)
+	case len(named) == 1 && named[0].URL != "":
+		return named[0], nil
+	case !refresh:
+		return c.resolveHost(ctx, true)
+	case len(named) == 1:
+		return accountHost{}, fmt.Errorf("%s has no address yet; run `ao hosts status` on it", named[0].Label)
+	}
+	return accountHost{}, fmt.Errorf("no machine named %q on your account; run `ao hosts`", c.host)
+}
+
+func newJSONRequest(ctx context.Context, method, target string, payload []byte, headers map[string]string) (*http.Request, error) {
+	var reader io.Reader = http.NoBody
+	if payload != nil {
+		reader = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reader)
+	if err != nil {
+		return nil, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	return req, nil
 }
 
 // callerSession is the agent session running this command, so the daemon can
