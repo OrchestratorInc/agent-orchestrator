@@ -173,7 +173,7 @@ function sameCredential(a: StoredSession | null | undefined, b: StoredSession | 
   return !!a && !!b && a.accessToken === b.accessToken && a.refreshToken === b.refreshToken;
 }
 const storeOps = new Map<string, Promise<void>>();
-const refreshes = new Map<string, Promise<CloudAccount | null>>();
+const refreshes = new Map<string, { promise: Promise<CloudAccount | null>; generation: number }>();
 const authGenerations = new Map<string, number>();
 const authMutations = new Map<string, Promise<void>>();
 
@@ -593,24 +593,21 @@ export async function getCloudSession(
   if (isLocalSession(store.session)) return publicAccount(store.session);
   if (!workos) return null;
   const activeRefresh = refreshes.get(dataDir);
-  if (activeRefresh) return activeRefresh;
+  if (activeRefresh) return activeRefresh.promise;
   if (!store.session) return null;
   if (!tokenExpiresSoon(store.session.accessToken)) {
     return publicAccount(store.session);
   }
 
   const pendingRefresh = refreshes.get(dataDir);
-  if (pendingRefresh) return pendingRefresh;
-  const refresh = refreshCloudSession(
-    dataDir,
-    store.session,
-    authGeneration(dataDir),
-  );
-  refreshes.set(dataDir, refresh);
+  if (pendingRefresh) return pendingRefresh.promise;
+  const generation = authGeneration(dataDir);
+  const refresh = refreshCloudSession(dataDir, store.session, generation);
+  refreshes.set(dataDir, { promise: refresh, generation });
   try {
     return await refresh;
   } finally {
-    if (refreshes.get(dataDir) === refresh) refreshes.delete(dataDir);
+    if (refreshes.get(dataDir)?.promise === refresh) refreshes.delete(dataDir);
   }
 }
 
@@ -634,7 +631,7 @@ export async function getCloudSessionCached(
   if (!workos) return null;
   if (!store.session) return null;
   if (tokenExpiresSoon(store.session.accessToken)) {
-    const generation = authGeneration(dataDir);
+    const generation = refreshes.get(dataDir)?.generation ?? authGeneration(dataDir);
     void getCloudSession(dataDir)
       .then((refreshed) => {
         if (authGeneration(dataDir) === generation) notifyRenderersFn?.(refreshed);

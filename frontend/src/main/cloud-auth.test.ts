@@ -938,10 +938,10 @@ describe("native WorkOS authentication", () => {
       refreshToken: "refresh_123",
       user: { id: "user_123", email: "person@example.com", name: "Person Example" },
     });
-    let failRefresh: ((error: Error) => void) | undefined;
+    let finishRefresh: ((value: unknown) => void) | undefined;
     mocks.authenticateWithRefreshToken.mockReturnValueOnce(
-      new Promise((_, reject) => {
-        failRefresh = reject;
+      new Promise((resolve) => {
+        finishRefresh = resolve;
       }),
     );
     await beginCloudSignIn(dataDir);
@@ -952,9 +952,17 @@ describe("native WorkOS authentication", () => {
     await beginCloudSignIn(dataDir);
     await getCloudSessionCached(dataDir);
     await new Promise((resolve) => setTimeout(resolve, 20));
-
     expect(mocks.authenticateWithRefreshToken).toHaveBeenCalledOnce();
-    failRefresh?.(new Error("Request timeout after 60000ms"));
+
+    mocks.notifyRenderers.mockClear();
+    finishRefresh?.({
+      accessToken: ACCESS_TOKEN,
+      refreshToken: "refresh_789",
+      user: { id: "user_123", email: "person@example.com", name: "Person Example" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(mocks.notifyRenderers).not.toHaveBeenCalled();
   });
 
   it("publishes signed-out state when a token request finds the auth store missing", async () => {
