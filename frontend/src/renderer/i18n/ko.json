@@ -3763,7 +3763,6 @@
 	"chat.startup.status.running": "진행 중",
 	"chat.startup.status.done": "완료",
 	"chat.startup.status.failed": "실패",
-	"chat.startup.saved": "메시지는 여기에 저장되며 다시 시도하면 전송됩니다.",
 	"chat.startup.retry": "시작 다시 시도",
 	"chat.startup.retrying": "다시 시도하는 중",
 	"chat.edit.label": "메시지 편집",
