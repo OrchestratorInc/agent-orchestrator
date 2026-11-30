@@ -43,36 +43,56 @@ func writeJSONWithETag(w http.ResponseWriter, r *http.Request, v any) {
 // etagMatches reports whether the If-None-Match field values name etag,
 // compared weakly (a W/ prefix on either side is ignored), or are "*". A
 // request may send the field on several lines, and an entity-tag may contain
-// commas, so every line is read and the list is split only between quoted
-// tags. Anything malformed ends the match without one.
+// commas, so every line is parsed in full and split only between quoted tags.
+// A malformed line matches nothing: a needless 200 is safe, a wrong 304 is not.
 func etagMatches(values []string, etag string) bool {
 	etag = strings.TrimPrefix(etag, "W/")
-	for _, rest := range values {
-		for {
-			rest = strings.TrimLeft(rest, " \t,")
-			if rest == "" {
-				break
+	matched := false
+	for _, value := range values {
+		tags, ok := parseIfNoneMatch(value)
+		if !ok {
+			return false
+		}
+		for _, tag := range tags {
+			if tag == "*" || tag == etag {
+				matched = true
 			}
-			if rest[0] == '*' {
-				after := strings.TrimLeft(rest[1:], " \t")
-				if after == "" || after[0] == ',' {
-					return true
-				}
-				break
-			}
-			rest = strings.TrimPrefix(rest, "W/")
-			if !strings.HasPrefix(rest, `"`) {
-				break
-			}
-			end := strings.IndexByte(rest[1:], '"')
-			if end < 0 {
-				break
-			}
-			if rest[:end+2] == etag {
-				return true
-			}
-			rest = rest[end+2:]
 		}
 	}
-	return false
+	return matched
+}
+
+// parseIfNoneMatch splits one If-None-Match field line into its members: "*"
+// on its own, or a comma-separated list of entity-tags, each returned with its
+// quotes and without a W/ prefix. It reports false for anything else, such as
+// text between tags or a "*" inside a list.
+func parseIfNoneMatch(value string) ([]string, bool) {
+	if strings.Trim(value, " \t") == "*" {
+		return []string{"*"}, true
+	}
+	var tags []string
+	rest := value
+	for {
+		rest = strings.TrimLeft(rest, " \t")
+		if rest == "" {
+			return tags, len(tags) > 0
+		}
+		if rest[0] == ',' { // an empty list member
+			rest = rest[1:]
+			continue
+		}
+		rest = strings.TrimPrefix(rest, "W/")
+		if !strings.HasPrefix(rest, `"`) {
+			return nil, false
+		}
+		end := strings.IndexByte(rest[1:], '"')
+		if end < 0 {
+			return nil, false
+		}
+		tags = append(tags, rest[:end+2])
+		rest = strings.TrimLeft(rest[end+2:], " \t")
+		if rest != "" && rest[0] != ',' {
+			return nil, false
+		}
+	}
 }

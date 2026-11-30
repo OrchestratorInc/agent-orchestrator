@@ -70,6 +70,11 @@ func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 		`"x,y", ` + etag:         http.StatusNotModified,
 		`W/"a,b" , W/` + etag:    http.StatusNotModified,
 		`"unterminated`:          http.StatusOK,
+		// Only a well-formed list can match: a needless 200 is safe, a wrong 304 is not.
+		`"other"*`:          http.StatusOK,
+		etag + `garbage`:    http.StatusOK,
+		`"a", *`:            http.StatusOK,
+		etag + ` , "other"`: http.StatusNotModified,
 	} {
 		if resp, _ := getSessionList(t, srv, sent); resp.StatusCode != want {
 			t.Fatalf("If-None-Match %s = %d, want %d", sent, resp.StatusCode, want)
