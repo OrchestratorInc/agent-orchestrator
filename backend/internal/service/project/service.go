@@ -1282,6 +1282,7 @@ func (m *Service) archivedProjects(ctx context.Context) []domain.ProjectRecord {
 	}
 	rows, err := lister.ListArchivedProjects(ctx)
 	if err != nil {
+		m.logger.Warn("project: list archived projects for the session prefix check", "error", err)
 		return nil
 	}
 	return rows

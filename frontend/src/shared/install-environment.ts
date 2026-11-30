@@ -35,8 +35,9 @@ export interface InstallProbe {
 // both named after the package.json name.
 const PACKAGE_NAME = "agent-orchestrator";
 
-// Where the cask installs the app: a bundle directly in /Applications.
-const CASK_APP_PATH = /^\/Applications\/[^/]+\.app\/Contents\//;
+// Where the cask installs the app: a bundle directly in /Applications, or in
+// ~/Applications for a cask installed with --appdir=~/Applications.
+const CASK_APP_PATH = /^(?:\/Users\/[^/]+)?\/Applications\/[^/]+\.app\/Contents\//;
 
 /**
  * Detects the installer format from the running bundle. Returns null when the

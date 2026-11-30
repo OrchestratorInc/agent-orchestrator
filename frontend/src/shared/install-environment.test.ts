@@ -32,6 +32,8 @@ describe("detectInstallSource", () => {
 		expect(detectInstallSource(probe({ exists: cask, execPath: "/Users/x/.ao/staging/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator" }))).toBe("dmg");
 		expect(detectInstallSource(probe({ exists: cask, execPath: "/Users/x/Downloads/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator" }))).toBe("dmg");
 		expect(detectInstallSource(probe({ exists: cask, execPath: "/Applications/Tools/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator" }))).toBe("dmg");
+		// A cask installed with --appdir=~/Applications still counts.
+		expect(detectInstallSource(probe({ exists: cask, execPath: "/Users/x/Applications/Agent Orchestrator.app/Contents/MacOS/agent-orchestrator" }))).toBe("brew-cask");
 	});
 	it("reports exe on Windows", () => {
 		expect(detectInstallSource(probe({ platform: "win32", execPath: "C:\\Users\\x\\AppData\\Local\\Programs\\ao\\agent-orchestrator.exe" }))).toBe("exe");
