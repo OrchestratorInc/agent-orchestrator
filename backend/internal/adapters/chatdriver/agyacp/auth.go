@@ -75,7 +75,7 @@ func cliSignedIn(agyCLI func(context.Context) (string, error)) func(context.Cont
 
 func (b authBootstrap) run(ctx context.Context, conn *acpsdk.ClientSideConnection, init acpsdk.InitializeResponse, cfg acpdriver.LaunchConfig) error {
 	return b.bootstrap(ctx, init, cfg.Env, func(ctx context.Context, methodID string) error {
-		_, err := conn.Authenticate(ctx, acpsdk.AuthenticateRequest{MethodId: methodID})
+		_, err := conn.Authenticate(ctx, acpsdk.AuthenticateRequest{MethodId: acpsdk.AuthMethodId(methodID)})
 		return err
 	})
 }

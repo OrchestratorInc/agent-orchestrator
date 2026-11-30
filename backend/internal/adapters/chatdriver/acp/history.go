@@ -314,7 +314,7 @@ func (c *conversation) captureHistoryUserChunk(chunk *acpsdk.SessionUpdateUserMe
 	}
 	messageID := ""
 	if chunk.MessageId != nil {
-		messageID = strings.TrimSpace(*chunk.MessageId)
+		messageID = strings.TrimSpace(string(*chunk.MessageId))
 	}
 	nativeID := messageID
 
@@ -544,11 +544,11 @@ func historyUpdateTurnSeed(update acpsdk.SessionUpdate) (string, bool) {
 	}
 }
 
-func optionalMessageID(id *string) string {
+func optionalMessageID(id *acpsdk.MessageId) string {
 	if id == nil {
 		return ""
 	}
-	return strings.TrimSpace(*id)
+	return strings.TrimSpace(string(*id))
 }
 
 const (
@@ -622,11 +622,11 @@ func historicalUserContent(content acpsdk.ContentBlock) string {
 func isInternalReplayResource(content *acpsdk.ContentBlockResource) bool {
 	resource := content.Resource
 	if text := resource.TextResourceContents; text != nil {
-		internal, _ := text.Meta[aoInternalReplayMetaKey].(bool)
+		internal, _ := metaMap(text.Meta)[aoInternalReplayMetaKey].(bool)
 		return internal && text.Uri == ports.ChatInternalReplayResourceURI
 	}
 	if blob := resource.BlobResourceContents; blob != nil {
-		internal, _ := blob.Meta[aoInternalReplayMetaKey].(bool)
+		internal, _ := metaMap(blob.Meta)[aoInternalReplayMetaKey].(bool)
 		return internal && blob.Uri == ports.ChatInternalReplayResourceURI
 	}
 	return false

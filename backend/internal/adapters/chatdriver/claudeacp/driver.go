@@ -209,8 +209,11 @@ func claudeReadOnlySession(cfg acpdriver.LaunchConfig) acpdriver.ReadOnlySession
 // adapter reports as an execute call.
 func reviewerPermissionPolicy(workerSessionID string) acpdriver.PermissionPolicy {
 	return func(_ ports.PermissionMode, params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
-		if params.ToolCall.Kind != nil && *params.ToolCall.Kind == acpsdk.ToolKindExecute {
-			input, _ := params.ToolCall.RawInput.(map[string]any)
+		if kind, ok := params.ToolCall.Kind.Value(); ok && kind == acpsdk.ToolKindExecute {
+			var input map[string]any
+			if raw, ok := params.ToolCall.RawInput.Value(); ok {
+				_ = json.Unmarshal(raw, &input)
+			}
 			if command, _ := input["command"].(string); claudecode.ReviewerSubmitCommandAllowed(command, workerSessionID) {
 				if id, ok := permissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce); ok {
 					return id, true
@@ -290,7 +293,9 @@ func claudePromptResponseFailure(response acpsdk.PromptResponse, model string) e
 	if response.StopReason != acpsdk.StopReasonEndTurn {
 		return nil
 	}
-	air := claudeNestedMap(claudeNestedMap(response.Meta, "jetbrains"), "air")
+	var jetbrains map[string]any
+	_ = response.Meta.Get("jetbrains", &jetbrains)
+	air := claudeNestedMap(jetbrains, "air")
 	version, versionOK := air["version"].(float64)
 	failure := claudeNestedMap(air, "sessionFailure")
 	id, _ := failure["id"].(string)

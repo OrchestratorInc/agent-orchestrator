@@ -425,7 +425,7 @@ func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
 	}
 	request := func(kind acpsdk.ToolKind, command string) acpsdk.RequestPermissionRequest {
 		return acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
-			ToolCallId: "call-1", Kind: acpsdk.Ptr(kind), RawInput: map[string]any{"command": command},
+			ToolCallId: "call-1", Kind: acpsdk.PatchSet(kind), RawInput: acpsdk.PatchSet(rawJSON(map[string]any{"command": command})),
 		}}
 	}
 	post := `printf '%s' '{"event":"COMMENT"}' | gh api --method POST repos/acme/app/pulls/12/reviews --input - --jq '.id'`
@@ -444,21 +444,21 @@ func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
 		{"submit with a chained command", worker, request(acpsdk.ToolKindExecute, post+"; rm -rf ."), "reject"},
 		{"file edit", worker, request(acpsdk.ToolKindEdit, post), "reject"},
 		{"no input", worker, acpsdk.RequestPermissionRequest{Options: options, ToolCall: acpsdk.ToolCallUpdate{
-			ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
+			ToolCallId: "call-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindExecute),
 		}}, "reject"},
 		{"only reject always offered", worker, acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{
 			{OptionId: "never", Kind: acpsdk.PermissionOptionKindRejectAlways},
 			{OptionId: "allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
-		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)}}, "never"},
+		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindEdit)}}, "never"},
 		// Nothing selectable must still be answered, never parked for a human.
 		{"no reject option", worker, acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{
 			{OptionId: "allow_always", Kind: acpsdk.PermissionOptionKindAllowAlways},
-		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)}}, acpdriver.CancelPermission},
+		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindEdit)}}, acpdriver.CancelPermission},
 		{"submit without allow once", worker, acpsdk.RequestPermissionRequest{Options: []acpsdk.PermissionOption{
 			{OptionId: "allow_always", Kind: acpsdk.PermissionOptionKindAllowAlways},
 			{OptionId: "reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
-		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
-			RawInput: map[string]any{"command": post}}}, "reject"},
+		}, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "call-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindExecute),
+			RawInput: acpsdk.PatchSet(rawJSON(map[string]any{"command": post}))}}, "reject"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -599,7 +599,7 @@ func TestLaunchAuthBlocksAConfirmedProjectCredentialRejection(t *testing.T) {
 func TestClaudePromptResponseFailureRequiresStructuredLoginAction(t *testing.T) {
 	response := acpsdk.PromptResponse{
 		StopReason: acpsdk.StopReasonEndTurn,
-		Meta: map[string]any{"jetbrains": map[string]any{"air": map[string]any{
+		Meta: testMeta(map[string]any{"jetbrains": map[string]any{"air": map[string]any{
 			"version": float64(1),
 			"sessionFailure": map[string]any{
 				"id": "auth-expired", "severity": "error",
@@ -607,7 +607,7 @@ func TestClaudePromptResponseFailureRequiresStructuredLoginAction(t *testing.T) 
 				"details": "Run /login to sign in again.",
 				"actions": []any{"login"},
 			},
-		}}},
+		}}}),
 	}
 
 	err := claudePromptResponseFailure(response, "")
@@ -619,7 +619,7 @@ func TestClaudePromptResponseFailureRequiresStructuredLoginAction(t *testing.T) 
 func TestClaudePromptResponseFailureIgnoresAssistantAuthProse(t *testing.T) {
 	response := acpsdk.PromptResponse{
 		StopReason: acpsdk.StopReasonEndTurn,
-		Meta:       map[string]any{"assistantMessage": "Your OAuth token has expired; please run /login."},
+		Meta:       testMeta(map[string]any{"assistantMessage": "Your OAuth token has expired; please run /login."}),
 	}
 	if err := claudePromptResponseFailure(response, ""); err != nil {
 		t.Fatalf("assistant prose classified as terminal auth failure: %v", err)
@@ -640,13 +640,13 @@ func TestClaudePromptResponseFailureRecordsVersionTooOld(t *testing.T) {
 	t.Cleanup(func() { claudecode.ConfigureModelVersionRequirements("") })
 	response := acpsdk.PromptResponse{
 		StopReason: acpsdk.StopReasonEndTurn,
-		Meta: map[string]any{"jetbrains": map[string]any{"air": map[string]any{
+		Meta: testMeta(map[string]any{"jetbrains": map[string]any{"air": map[string]any{
 			"version": float64(1),
 			"sessionFailure": map[string]any{
 				"id": "bad-request", "severity": "error", "category": "bad_request",
 				"title": `API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.239 does not support this model; version 2.1.280 or newer is required. Run 'claude update', or update the Claude desktop app, then try again.","details":{"error_code":"claude_code_version_too_old"}}}`,
 			},
-		}}},
+		}}}),
 	}
 
 	err := claudePromptResponseFailure(response, "us.anthropic.claude-opus-5-5-v1:0")
@@ -772,4 +772,32 @@ func TestClaudeFamilyVersion(t *testing.T) {
 			t.Errorf("claudeFamilyVersion(%q) = %q, want %q", id, got, want)
 		}
 	}
+}
+
+func rawJSON(value any) json.RawMessage {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+func testMeta(values map[string]any) acpsdk.Meta {
+	meta, err := acpsdk.NewMeta(values)
+	if err != nil {
+		panic(err)
+	}
+	return meta
+}
+
+func testMetaMap(meta acpsdk.Meta) map[string]any {
+	out := make(map[string]any, len(meta))
+	for key, raw := range meta {
+		var value any
+		if err := json.Unmarshal(raw, &value); err != nil {
+			panic(err)
+		}
+		out[key] = value
+	}
+	return out
 }

@@ -24,26 +24,27 @@ type qwenOption struct {
 }
 
 func isQwenUserQuestion(tool acpsdk.ToolCallUpdate) bool {
-	if tool.Meta != nil {
-		if tool.Meta["qwenInteractionKind"] == "user_question" || tool.Meta["toolName"] == "ask_user_question" {
+	if meta := patchMeta(tool.Meta); meta != nil {
+		if meta["qwenInteractionKind"] == "user_question" || meta["toolName"] == "ask_user_question" {
 			return true
 		}
 	}
-	if tool.Kind != nil && string(*tool.Kind) == "ask_user_question" {
+	if kind, ok := tool.Kind.Value(); ok && string(kind) == "ask_user_question" {
 		return true
 	}
-	if raw, ok := tool.RawInput.(map[string]any); ok && raw["questions"] != nil {
-		return tool.Title != nil && strings.Contains(strings.ToLower(*tool.Title), "question")
+	if raw, ok := patchRaw(tool.RawInput).(map[string]any); ok && raw["questions"] != nil {
+		title, ok := tool.Title.Value()
+		return ok && strings.Contains(strings.ToLower(title), "question")
 	}
 	return false
 }
 
 func extractQwenQuestions(tool acpsdk.ToolCallUpdate) []qwenQuestion {
 	candidates := []any{}
-	if tool.Meta != nil {
-		candidates = append(candidates, tool.Meta["qwenQuestions"], tool.Meta["questions"])
+	if meta := patchMeta(tool.Meta); meta != nil {
+		candidates = append(candidates, meta["qwenQuestions"], meta["questions"])
 	}
-	if raw, ok := tool.RawInput.(map[string]any); ok {
+	if raw, ok := patchRaw(tool.RawInput).(map[string]any); ok {
 		candidates = append(candidates, raw["questions"])
 	}
 	for _, raw := range candidates {
@@ -140,8 +141,8 @@ func qwenQuestionsToChatInputRequest(tool acpsdk.ToolCallUpdate, questions []qwe
 	}
 
 	title := "Please answer the following question(s):"
-	if tool.Title != nil && strings.TrimSpace(*tool.Title) != "" {
-		title = strings.TrimSpace(*tool.Title)
+	if raw, ok := tool.Title.Value(); ok && strings.TrimSpace(raw) != "" {
+		title = strings.TrimSpace(raw)
 	}
 
 	return ports.ChatInputRequest{
@@ -198,7 +199,7 @@ func (c *conversation) handleQwenUserQuestion(
 	}
 
 	inputRequest := qwenQuestionsToChatInputRequest(params.ToolCall, questions)
-	requestID := stableACPRequestID(params.Meta)
+	requestID := stableACPRequestID(metaMap(params.Meta))
 	if requestID == "" {
 		requestID = string(params.ToolCall.ToolCallId)
 	}

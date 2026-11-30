@@ -112,7 +112,7 @@ func TestCursorPermissionPolicyImplementsAdvertisedModes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gotID, gotHandled := permissionPolicy(tt.mode, acpsdk.RequestPermissionRequest{
-				ToolCall: acpsdk.ToolCallUpdate{Kind: tt.kind}, Options: options,
+				ToolCall: acpsdk.ToolCallUpdate{Kind: acpsdk.PatchFromPtr(tt.kind)}, Options: options,
 			})
 			if gotID != tt.wantID || gotHandled != tt.handled {
 				t.Fatalf("selection = (%q, %v), want (%q, %v)", gotID, gotHandled, tt.wantID, tt.handled)

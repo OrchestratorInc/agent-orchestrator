@@ -119,7 +119,7 @@ func TestACPExistingToolUpdateAndNestedToolDoNotSplitUnnamedMessage(t *testing.T
 		nested := acpsdk.StartToolCall("sub-call", "nested read",
 			acpsdk.WithStartKind(acpsdk.ToolKindRead),
 			acpsdk.WithStartStatus(acpsdk.ToolCallStatusCompleted))
-		nested.ToolCall.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": "call-bg"}}
+		nested.ToolCall.Meta = sdkMeta(map[string]any{"claudeCode": map[string]any{"parentToolUseId": "call-bg"}})
 		send(nested)
 		send(acpsdk.UpdateAgentMessageText("Part 2."))
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
@@ -225,7 +225,7 @@ func TestACPExplicitMessageIDPreservedAndUnseenToolUpdateSealsUnnamed(t *testing
 		send(acpsdk.UpdateAgentMessageText("After unseen tool."))
 
 		// Explicit MessageId must keep its exact provider ID across a tool call.
-		explicitID := "provider-msg-42"
+		explicitID := acpsdk.MessageId("provider-msg-42")
 		send(acpsdk.SessionUpdate{AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
 			SessionUpdate: "agent_message_chunk",
 			MessageId:     &explicitID,

@@ -27,7 +27,7 @@ func TestBackgroundTasksSharedACPTracking(t *testing.T) {
 	input := map[string]any{"command": "sleep 1800", "run_in_background": true}
 	kind, status := acpsdk.ToolKindExecute, acpsdk.ToolCallStatusInProgress
 	c.observeBackgroundTool(c.mergeToolUpdate(&acpsdk.SessionToolCallUpdate{
-		ToolCallId: "launch", Kind: &kind, Status: &status, RawInput: input,
+		ToolCallId: "launch", Kind: acpsdk.PatchSet(kind), Status: acpsdk.PatchSet(status), RawInput: acpsdk.PatchSet(rawJSON(input)),
 	}))
 	tasks := read(1)
 	if tasks[0].Kind != "shell" || tasks[0].Description != "sleep 1800" || tasks[0].Command != "sleep 1800" {
@@ -35,7 +35,7 @@ func TestBackgroundTasksSharedACPTracking(t *testing.T) {
 	}
 	status = acpsdk.ToolCallStatusCompleted
 	c.observeBackgroundTool(c.mergeToolUpdate(&acpsdk.SessionToolCallUpdate{
-		ToolCallId: "launch", Status: &status, RawOutput: "Background command launched",
+		ToolCallId: "launch", Status: acpsdk.PatchSet(status), RawOutput: acpsdk.PatchSet(rawJSON("Background command launched")),
 	}))
 	tasks = read(1)
 	if tasks[0].State != "completed" || tasks[0].EndedAt == nil {
@@ -51,7 +51,7 @@ func TestBackgroundTasksACPLaunchResultIsNotJobCompletion(t *testing.T) {
 	c.observeBackgroundTool(tool)
 	completed := acpsdk.ToolCallStatusCompleted
 	c.observeBackgroundTool(c.mergeToolUpdate(&acpsdk.SessionToolCallUpdate{
-		ToolCallId: "launch", Status: &completed, RawOutput: map[string]any{"task_id": "native-job"},
+		ToolCallId: "launch", Status: acpsdk.PatchSet(completed), RawOutput: acpsdk.PatchSet(rawJSON(map[string]any{"task_id": "native-job"})),
 	}))
 	tasks, _ := c.BackgroundTasks(context.Background())
 	if len(tasks) != 1 || tasks[0].ID != "native-job" || tasks[0].State != "running" {
@@ -61,7 +61,7 @@ func TestBackgroundTasksACPLaunchResultIsNotJobCompletion(t *testing.T) {
 		t.Fatalf("hibernate with native job=%v %v", ready, err)
 	}
 	c.observeBackgroundTool(c.mergeToolUpdate(&acpsdk.SessionToolCallUpdate{
-		ToolCallId: "launch", RawOutput: map[string]any{"task_id": "native-job", "status": "completed"},
+		ToolCallId: "launch", RawOutput: acpsdk.PatchSet(rawJSON(map[string]any{"task_id": "native-job", "status": "completed"})),
 	}))
 	tasks, _ = c.BackgroundTasks(context.Background())
 	if len(tasks) != 1 || tasks[0].ID != "native-job" || tasks[0].State != "completed" || tasks[0].EndedAt == nil {
@@ -79,7 +79,7 @@ func TestBackgroundTasksACPExplicitTerminalStateAfterMergedUpdate(t *testing.T) 
 				completed := acpsdk.ToolCallStatusCompleted
 				// The real merge preserves the original background input flag.
 				c.observeBackgroundTool(c.mergeToolUpdate(&acpsdk.SessionToolCallUpdate{
-					ToolCallId: "job", Status: &completed, RawOutput: map[string]any{field: state},
+					ToolCallId: "job", Status: acpsdk.PatchSet(completed), RawOutput: acpsdk.PatchSet(rawJSON(map[string]any{field: state})),
 				}))
 				tasks, _ := c.BackgroundTasks(context.Background())
 				if len(tasks) != 1 || tasks[0].ID != "job" || tasks[0].State != state || tasks[0].EndedAt == nil {
@@ -149,14 +149,14 @@ func TestBackgroundTasksDeferACPHibernation(t *testing.T) {
 				c := &conversation{tools: make(map[string]*toolState)}
 				kind, started := acpsdk.ToolKindExecute, acpsdk.ToolCallStatusInProgress
 				c.observeBackgroundTool(c.mergeToolUpdate(&acpsdk.SessionToolCallUpdate{
-					ToolCallId: "job", Kind: &kind, Status: &started,
-					RawInput: map[string]any{"command": "sleep 5", "run_in_background": true},
+					ToolCallId: "job", Kind: acpsdk.PatchSet(kind), Status: acpsdk.PatchSet(started),
+					RawInput: acpsdk.PatchSet(rawJSON(map[string]any{"command": "sleep 5", "run_in_background": true})),
 				}))
 				if ready, err := c.CanHibernate(context.Background()); ready || err != nil {
 					t.Fatalf("hibernate=%v %v", ready, err)
 				}
 				c.observeBackgroundTool(c.mergeToolUpdate(&acpsdk.SessionToolCallUpdate{
-					ToolCallId: "job", Status: &status, RawOutput: tc.output,
+					ToolCallId: "job", Status: acpsdk.PatchSet(status), RawOutput: acpsdk.PatchSet(rawJSON(tc.output)),
 				}))
 				tasks, _ := c.BackgroundTasks(context.Background())
 				if len(tasks) != 1 || tasks[0].State != string(status) || tasks[0].EndedAt == nil {

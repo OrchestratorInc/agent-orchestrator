@@ -95,7 +95,7 @@ func replayUserChunk(sessionID, messageID, text string) acpsdk.SessionNotificati
 		SessionId: acpsdk.SessionId(sessionID),
 		Update: acpsdk.SessionUpdate{
 			UserMessageChunk: &acpsdk.SessionUpdateUserMessageChunk{
-				MessageId: &messageID,
+				MessageId: (*acpsdk.MessageId)(&messageID),
 				Content:   textBlock(text),
 			},
 		},
@@ -107,7 +107,7 @@ func replayAgentChunk(sessionID, messageID, text string) acpsdk.SessionNotificat
 		SessionId: acpsdk.SessionId(sessionID),
 		Update: acpsdk.SessionUpdate{
 			AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
-				MessageId: &messageID,
+				MessageId: (*acpsdk.MessageId)(&messageID),
 				Content:   textBlock(text),
 			},
 		},
@@ -530,10 +530,10 @@ func TestACPReplayDropsLiveFailureNotices(t *testing.T) {
 		SessionId: acpsdk.SessionId("session-1"),
 		Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 			SessionUpdate: "session_info_update",
-			Meta: testPromptFailureMeta(map[string]any{
+			Meta: acpsdk.PatchSet(sdkMeta(testPromptFailureMeta(map[string]any{
 				"id": "claude-turn:error", "category": "limit", "severity": "error",
 				"title": "You've hit your 5-hour limit · resets 4:50pm (Asia/Calcutta)",
-			}),
+			}))),
 		}},
 	}
 	for _, update := range []acpsdk.SessionNotification{

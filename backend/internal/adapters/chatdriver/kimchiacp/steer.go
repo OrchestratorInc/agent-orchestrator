@@ -49,8 +49,8 @@ func steeringTakesImages(init acpsdk.InitializeResponse) bool {
 
 // steeringAdvertised reads `agentCapabilities._meta["kimchi.dev"].steering`.
 func steeringAdvertised(init acpsdk.InitializeResponse) bool {
-	vendor, ok := init.AgentCapabilities.Meta[kimchiMetaKey].(map[string]any)
-	if !ok {
+	var vendor map[string]any
+	if init.AgentCapabilities.Meta.Get(kimchiMetaKey, &vendor) != nil {
 		return false
 	}
 	supported, _ := vendor["steering"].(bool)

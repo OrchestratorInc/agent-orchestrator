@@ -197,7 +197,7 @@ func TestPiReportsATurnWithoutAModelCall(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	check := buildConfig(nil, nil, nil).SessionPromptResponseFailure
 	turn := func(total int) acpsdk.PromptResponse {
-		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Usage: &acpsdk.Usage{TotalTokens: total}}
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Usage: &acpsdk.Usage{TotalTokens: int64(total)}}
 	}
 	if err := check("s1", turn(15), true); err != nil {
 		t.Fatalf("answered turn = %v, want no failure", err)

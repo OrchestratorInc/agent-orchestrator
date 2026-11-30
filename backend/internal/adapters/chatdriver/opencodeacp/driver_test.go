@@ -198,7 +198,7 @@ func TestPermissionPolicyAnswersRequestsTheWayAutoDoes(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			id, handled := permissionPolicy(test.mode, acpsdk.RequestPermissionRequest{
-				ToolCall: acpsdk.ToolCallUpdate{Kind: test.kind}, Options: options,
+				ToolCall: acpsdk.ToolCallUpdate{Kind: acpsdk.PatchFromPtr(test.kind)}, Options: options,
 			})
 			if id != test.wantID || handled != (test.wantID != "") {
 				t.Fatalf("selection = (%q, %v), want (%q, %v)", id, handled, test.wantID, test.wantID != "")

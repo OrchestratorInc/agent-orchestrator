@@ -273,7 +273,7 @@ func TestACPSteerDrainSupportComesFromTheBinding(t *testing.T) {
 	other := acpsdk.InitializeResponse{
 		AgentInfo: &acpsdk.Implementation{Name: "other"},
 		// A drain binding decides by itself; the ACP extension flag is not its signal.
-		Meta: map[string]any{"steering": map[string]any{"supported": true}},
+		Meta: sdkMeta(map[string]any{"steering": map[string]any{"supported": true}}),
 	}
 	if conversationCapabilities(nil, other, steeringFor(Config{SteerDrain: testDrain(0)})).Has(ports.ChatCapabilitySteer) {
 		t.Fatal("drain binding enabled steering for an agent it does not support")
@@ -301,7 +301,7 @@ func TestACPSteerRequestBindingReplacesTheExtension(t *testing.T) {
 	var got map[string]any
 	agent := &fakeAgent{
 		capabilities: &acpsdk.AgentCapabilities{
-			Meta:                map[string]any{"vendor": map[string]any{"steering": true}},
+			Meta:                sdkMeta(map[string]any{"vendor": map[string]any{"steering": true}}),
 			SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
 		},
 		extension: func(method string, raw json.RawMessage) (any, error) {
@@ -314,7 +314,7 @@ func TestACPSteerRequestBindingReplacesTheExtension(t *testing.T) {
 	}
 	request := &SteerRequest{
 		Supported: func(init acpsdk.InitializeResponse) bool {
-			vendor, _ := init.AgentCapabilities.Meta["vendor"].(map[string]any)
+			vendor, _ := metaMap(init.AgentCapabilities.Meta)["vendor"].(map[string]any)
 			return vendor["steering"] == true
 		},
 		Method: "_vendor/steering",
@@ -522,7 +522,7 @@ func TestACPSteerKeepsASubagentReplyInOneMessage(t *testing.T) {
 				SessionId: params.SessionId,
 				Update: acpsdk.SessionUpdate{AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
 					Content: acpsdk.TextBlock(text),
-					Meta:    map[string]any{"claudeCode": map[string]any{"parentToolUseId": "task-1"}},
+					Meta:    sdkMeta(map[string]any{"claudeCode": map[string]any{"parentToolUseId": "task-1"}}),
 				}},
 			})
 		}
@@ -725,7 +725,7 @@ func TestACPSteerRequestRefusesImagesTheAgentWouldDrop(t *testing.T) {
 func TestACPSteerKeepsAnIdentifiedReplyInOneMessage(t *testing.T) {
 	agent := &fakeAgent{
 		capabilities: &acpsdk.AgentCapabilities{
-			Meta:                map[string]any{"steering": map[string]any{"supported": true}},
+			Meta:                sdkMeta(map[string]any{"steering": map[string]any{"supported": true}}),
 			SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
 		},
 		initMeta: map[string]any{"steering": map[string]any{"supported": true}},
@@ -757,7 +757,7 @@ func TestACPSteerKeepsAnIdentifiedReplyInOneMessage(t *testing.T) {
 		if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{
 			SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
 			Update: acpsdk.SessionUpdate{AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{
-				MessageId: &messageID, Content: acpsdk.TextBlock(text),
+				MessageId: (*acpsdk.MessageId)(&messageID), Content: acpsdk.TextBlock(text),
 			}},
 		}); err != nil {
 			t.Fatalf("SessionUpdate: %v", err)

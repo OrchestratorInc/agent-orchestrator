@@ -402,7 +402,7 @@ func (c *probeCleanup) remove(
 	}
 	if init.AgentCapabilities.SessionCapabilities.Delete != nil {
 		deleteCtx, cancel := context.WithTimeout(ctx, probeDeleteTimeout)
-		_, err := conv.conn.UnstableDeleteSession(deleteCtx, acpsdk.UnstableDeleteSessionRequest{SessionId: acpsdk.SessionId(sessionID)})
+		_, err := conv.conn.DeleteSession(deleteCtx, acpsdk.DeleteSessionRequest{SessionId: acpsdk.SessionId(sessionID)})
 		cancel()
 		if err == nil {
 			return
@@ -643,7 +643,7 @@ func (d *Driver) openNewSession(
 	defer cancel()
 	sessionStarted := time.Now()
 	resp, err := conv.conn.NewSession(openCtx, acpsdk.NewSessionRequest{
-		Meta:                  meta,
+		Meta:                  sdkMeta(meta),
 		Cwd:                   launchCfg.WorkspacePath,
 		AdditionalDirectories: additional,
 		McpServers:            mcpServers,
@@ -858,7 +858,7 @@ func (d *Driver) resumeSession(
 	var historyConversation *refreshableConversation
 	if init.AgentCapabilities.LoadSession {
 		historyConversation = newRefreshableConversation(conv, acpsdk.LoadSessionRequest{
-			Meta:                  meta,
+			Meta:                  sdkMeta(meta),
 			SessionId:             acpsdk.SessionId(cfg.ProviderConversationID),
 			Cwd:                   cfg.WorkspacePath,
 			AdditionalDirectories: additional,
@@ -881,7 +881,7 @@ func (d *Driver) resumeSession(
 	} else {
 		resumeStarted := time.Now()
 		resp, err := conv.conn.ResumeSession(resumeCtx, acpsdk.ResumeSessionRequest{
-			Meta:                  meta,
+			Meta:                  sdkMeta(meta),
 			SessionId:             acpsdk.SessionId(cfg.ProviderConversationID),
 			Cwd:                   cfg.WorkspacePath,
 			AdditionalDirectories: additional,
@@ -1026,7 +1026,7 @@ func isACPPeerDisconnected(err error) bool {
 	if !errors.As(err, &requestErr) {
 		return false
 	}
-	data, _ := requestErr.Data.(map[string]any)
+	data, _ := rawValue(requestErr.Data).(map[string]any)
 	reason, _ := data["error"].(string)
 	// The handshake can also fail writing to the gone process's input.
 	for _, gone := range []string{"peer disconnected", "io: read/write on closed pipe", "broken pipe", "file already closed"} {
@@ -1119,9 +1119,9 @@ func (d *Driver) initialize(
 		airCapabilities = append(airCapabilities, "asyncTasks")
 	}
 	init, err := conv.conn.Initialize(initCtx, acpsdk.InitializeRequest{
-		Meta: map[string]any{
+		Meta: sdkMeta(map[string]any{
 			persistenthost.ACPInitialPermissionsMetaKey: string(ports.NormalizePermissionMode(cfg.Permissions)),
-		},
+		}),
 		ProtocolVersion: acpsdk.ProtocolVersionNumber,
 		ClientInfo: &acpsdk.Implementation{
 			Name:    "agent-orchestrator",
@@ -1131,7 +1131,7 @@ func (d *Driver) initialize(
 		ClientCapabilities: acpsdk.ClientCapabilities{
 			// These two Claude bridge extensions enrich the transcript. They do
 			// not grant the agent access to AO's terminal or filesystem APIs.
-			Meta: map[string]any{
+			Meta: sdkMeta(map[string]any{
 				// Cursor reports a model's effort, thinking and speed as their own
 				// settings only to a client that asks. Other agents ignore it.
 				"parameterizedModelPicker": true,
@@ -1146,12 +1146,12 @@ func (d *Driver) initialize(
 						"capabilities": airCapabilities,
 					},
 				},
-			},
+			}),
 			Elicitation: &acpsdk.ElicitationCapabilities{
 				Form: &acpsdk.ElicitationFormCapabilities{},
 				Url:  &acpsdk.ElicitationUrlCapabilities{},
 			},
-			PlanCapabilities: &acpsdk.PlanCapabilities{},
+			Plan: &acpsdk.PlanCapabilities{},
 		},
 	})
 	if err != nil {
@@ -1377,7 +1377,7 @@ func isACPPromptStalled(err error) bool {
 	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
 		return false
 	}
-	data, ok := requestErr.Data.(map[string]any)
+	data, ok := rawValue(requestErr.Data).(map[string]any)
 	if !ok {
 		return false
 	}
@@ -1394,7 +1394,7 @@ func isACPUsageLimit(err error) bool {
 	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
 		return false
 	}
-	data, _ := requestErr.Data.(map[string]any)
+	data, _ := rawValue(requestErr.Data).(map[string]any)
 	if provider, ok := data["providerData"].(map[string]any); ok {
 		data = provider
 	}
@@ -1432,7 +1432,7 @@ func isACPSessionMissing(err error) bool {
 	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
 		return false
 	}
-	data, _ := requestErr.Data.(map[string]any)
+	data, _ := rawValue(requestErr.Data).(map[string]any)
 	if provider, ok := data["providerData"].(map[string]any); ok {
 		data = provider
 	}
@@ -1466,7 +1466,7 @@ func sdkMadeRequestError(err *acpsdk.RequestError) bool {
 	if err.Code != -32603 && err.Code != -32800 {
 		return false
 	}
-	data, ok := err.Data.(map[string]any)
+	data, ok := rawValue(err.Data).(map[string]any)
 	if !ok || len(data) != 1 {
 		return false
 	}

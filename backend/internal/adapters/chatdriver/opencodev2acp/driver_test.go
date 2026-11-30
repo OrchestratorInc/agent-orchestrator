@@ -396,7 +396,7 @@ func TestApprovalModesSelectV2AgentsAndPermissionReplies(t *testing.T) {
 		{ports.PermissionModeBypassPermissions, &execute, true},
 	} {
 		id, handled := permissionPolicy(test.mode, acpsdk.RequestPermissionRequest{
-			ToolCall: acpsdk.ToolCallUpdate{Kind: test.kind}, Options: options,
+			ToolCall: acpsdk.ToolCallUpdate{Kind: acpsdk.PatchFromPtr(test.kind)}, Options: options,
 		})
 		if handled != test.handled || (handled && id != "once") {
 			t.Errorf("permissionPolicy(%q) = (%q, %v)", test.mode, id, handled)

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
-	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -167,7 +166,7 @@ const defaultSteerPromptWait = 5 * time.Second
 // AO instead of silently starting a detached turn with no durable AO turn row.
 var sessionSteeringRequest = SteerRequest{
 	Supported: func(init acpsdk.InitializeResponse) bool {
-		return extensionSupported(init.Meta, "steering")
+		return extensionSupported(metaMap(init.Meta), "steering")
 	},
 	Method: steeringMethod,
 	Params: func(sessionID string, prompt []acpsdk.ContentBlock) (any, error) {
@@ -309,7 +308,7 @@ func (c *conversation) Steer(
 		return c.steerByDrain(ctx, providerTurnID, sessionID, prompt)
 	}
 	if c.steering.prompt != nil {
-		return c.steerByPrompt(ctx, providerTurnID, sessionID, msg.ClientMessageID, prompt)
+		return c.steerByPrompt(ctx, providerTurnID, sessionID, prompt)
 	}
 	if c.steering.external != nil {
 		return c.steerByChannel(ctx, providerTurnID, sessionID, prompt)
@@ -530,7 +529,6 @@ func (c *conversation) steerByPrompt(
 	ctx context.Context,
 	providerTurnID string,
 	sessionID string,
-	clientMessageID string,
 	prompt []acpsdk.ContentBlock,
 ) (ports.ChatTurnRef, error) {
 	binding := c.steering.prompt
@@ -565,10 +563,6 @@ func (c *conversation) steerByPrompt(
 	turnCtx := c.turnCtx
 	c.mu.Unlock()
 
-	messageID := strings.TrimSpace(clientMessageID)
-	if messageID == "" {
-		messageID = uuid.NewString()
-	}
 	// A persistent host admits it into the running turn by this mark. An
 	// acknowledging agent answers the steer as a command while the turn's
 	// earlier prompt keeps the work, so that answer is never the turn's result.
@@ -596,9 +590,8 @@ func (c *conversation) steerByPrompt(
 		c.mu.Unlock()
 		resp, err := c.conn.Prompt(turnCtx, acpsdk.PromptRequest{
 			SessionId: acpsdk.SessionId(sessionID),
-			MessageId: &messageID,
 			Prompt:    prompt,
-			Meta:      meta,
+			Meta:      sdkMeta(meta),
 		})
 		if c.promptReturned != nil {
 			c.promptReturned(seq)
@@ -669,7 +662,7 @@ func steerTurnEnded(err error) bool {
 	if !errors.As(err, &requestErr) {
 		return false
 	}
-	data, _ := requestErr.Data.(map[string]any)
+	data, _ := rawValue(requestErr.Data).(map[string]any)
 	ended, _ := data[persistenthost.ACPSteerTurnEndedDataKey].(bool)
 	return ended
 }
@@ -677,10 +670,10 @@ func steerTurnEnded(err error) bool {
 // hostResultEventID returns the persistent host's receipt on a session/prompt
 // answer, or "". The host puts it only on the turn's result.
 func hostResultEventID(resp acpsdk.PromptResponse, err error) string {
-	eventID, _ := resp.Meta[persistenthost.ACPEventIDMetaKey].(string)
+	eventID, _ := metaMap(resp.Meta)[persistenthost.ACPEventIDMetaKey].(string)
 	var requestErr *acpsdk.RequestError
 	if eventID == "" && errors.As(err, &requestErr) {
-		if data, ok := requestErr.Data.(map[string]any); ok {
+		if data, ok := rawValue(requestErr.Data).(map[string]any); ok {
 			eventID, _ = data[persistenthost.ACPEventIDMetaKey].(string)
 		}
 	}

@@ -4,6 +4,7 @@ package deepseekharnessacp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,7 +46,8 @@ func promptFailureCode(err error) domain.ConversationFailureCode {
 	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
 		return ""
 	}
-	detail, _ := requestErr.Data.(string)
+	var detail string
+	_ = json.Unmarshal(requestErr.Data, &detail)
 	if detail == "" && strings.HasPrefix(requestErr.Message, "Internal error: ") {
 		detail = strings.TrimPrefix(requestErr.Message, "Internal error: ")
 	}
@@ -149,7 +151,7 @@ func permissionPolicy(
 	params acpsdk.RequestPermissionRequest,
 ) (acpsdk.PermissionOptionId, bool) {
 	mode = ports.NormalizePermissionMode(mode)
-	kind := params.ToolCall.Kind
+	kind := params.ToolCall.Kind.Ptr()
 	if mode != ports.PermissionModeAuto && (mode != ports.PermissionModeAcceptEdits || kind == nil ||
 		(*kind != acpsdk.ToolKindEdit && *kind != acpsdk.ToolKindDelete && *kind != acpsdk.ToolKindMove)) {
 		return "", false

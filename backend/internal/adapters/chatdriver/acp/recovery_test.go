@@ -212,13 +212,13 @@ func TestPersistentACPReceivedPromptReceiptSurvivesDisconnect(t *testing.T) {
 		{
 			name: "successful response",
 			response: acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn,
-				Meta: map[string]any{persistenthost.ACPEventIDMetaKey: receipt}},
+				Meta: sdkMeta(map[string]any{persistenthost.ACPEventIDMetaKey: receipt})},
 			settled: true,
 		},
 		{
 			name: "provider failure response",
 			err: &acpsdk.RequestError{Code: -32000, Message: "provider rejected prompt",
-				Data: map[string]any{persistenthost.ACPEventIDMetaKey: receipt}},
+				Data: rawJSON(map[string]any{persistenthost.ACPEventIDMetaKey: receipt})},
 			settled: true,
 		},
 		{

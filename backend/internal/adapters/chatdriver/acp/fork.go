@@ -2,7 +2,6 @@ package acp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -63,17 +62,6 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		conv.discard()
 		return nil, err
 	}
-	// The SDK gives stable and unstable MCP unions distinct Go types but the
-	// same wire shape, including HTTP/SSE transport credentials.
-	encoded, err := json.Marshal(mcpServers)
-	var forkMCP []acpsdk.UnstableMcpServer
-	if err == nil {
-		err = json.Unmarshal(encoded, &forkMCP)
-	}
-	if err != nil {
-		conv.discard()
-		return nil, fmt.Errorf("encode ACP fork MCP servers: %w", err)
-	}
 	meta := map[string]any(nil)
 	if d.cfg.SessionMeta != nil {
 		meta = d.cfg.SessionMeta(launchCfg)
@@ -92,7 +80,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 	defer cancel()
 	resp, err := conv.conn.UnstableForkSession(forkCtx, acpsdk.UnstableForkSessionRequest{
 		SessionId: acpsdk.SessionId(sourceID), Cwd: cfg.WorkspacePath,
-		Meta: meta, AdditionalDirectories: additional, McpServers: forkMCP,
+		Meta: sdkMeta(meta), AdditionalDirectories: additional, McpServers: mcpServers,
 	})
 	if release != nil {
 		defer func() {
@@ -173,7 +161,7 @@ func (c *conversation) DeleteFork(ctx context.Context, id string) error {
 	if !c.canDeleteFork {
 		return fmt.Errorf("%w: ACP agent does not advertise session/delete", ports.ErrChatCapabilityUnavailable)
 	}
-	_, err := c.conn.UnstableDeleteSession(ctx, acpsdk.UnstableDeleteSessionRequest{SessionId: acpsdk.SessionId(id)})
+	_, err := c.conn.DeleteSession(ctx, acpsdk.DeleteSessionRequest{SessionId: acpsdk.SessionId(id)})
 	if isACPResourceNotFound(err) {
 		return nil
 	}

@@ -862,8 +862,8 @@ type fakeAgent struct {
 	resumeCalls         int
 	promptParams        acpsdk.PromptRequest
 	promptNoPermission  bool
-	elicitation         *acpsdk.UnstableCreateElicitationRequest
-	elicitationResponse acpsdk.UnstableCreateElicitationResponse
+	elicitation         *acpsdk.CreateElicitationRequest
+	elicitationResponse acpsdk.CreateElicitationResponse
 	promptErr           error
 	promptResponse      *acpsdk.PromptResponse
 	promptBlock         bool
@@ -1046,7 +1046,7 @@ var _ acpsdk.Agent = (*fakeAgent)(nil)
 
 func (a *fakeAgent) Authenticate(_ context.Context, params acpsdk.AuthenticateRequest) (acpsdk.AuthenticateResponse, error) {
 	a.mu.Lock()
-	a.authMethods = append(a.authMethods, params.MethodId)
+	a.authMethods = append(a.authMethods, string(params.MethodId))
 	a.mu.Unlock()
 	return acpsdk.AuthenticateResponse{}, nil
 }
@@ -1075,7 +1075,7 @@ func (a *fakeAgent) Initialize(_ context.Context, params acpsdk.InitializeReques
 	}
 	return acpsdk.InitializeResponse{
 		ProtocolVersion:   acpsdk.ProtocolVersionNumber,
-		Meta:              meta,
+		Meta:              sdkMeta(meta),
 		AgentCapabilities: defaultCaps,
 		AgentInfo:         agentInfo,
 	}, nil
@@ -1174,11 +1174,11 @@ func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.Unsta
 	}
 	return acpsdk.UnstableForkSessionResponse{SessionId: acpsdk.SessionId(a.forkID)}, a.forkErr
 }
-func (a *fakeAgent) UnstableDeleteSession(_ context.Context, params acpsdk.UnstableDeleteSessionRequest) (acpsdk.UnstableDeleteSessionResponse, error) {
+func (a *fakeAgent) DeleteSession(_ context.Context, params acpsdk.DeleteSessionRequest) (acpsdk.DeleteSessionResponse, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.deletedForks = append(a.deletedForks, string(params.SessionId))
-	return acpsdk.UnstableDeleteSessionResponse{}, nil
+	return acpsdk.DeleteSessionResponse{}, nil
 }
 func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRequest) (acpsdk.LoadSessionResponse, error) {
 	a.mu.Lock()
@@ -1291,7 +1291,7 @@ func (a *fakeAgent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (ac
 		return acpsdk.PromptResponse{}, ctx.Err()
 	}
 	if elicitation != nil {
-		response, err := a.conn.UnstableCreateElicitation(ctx, *elicitation)
+		response, err := a.conn.CreateElicitation(ctx, *elicitation)
 		a.mu.Lock()
 		a.elicitationResponse = response
 		a.mu.Unlock()
@@ -1310,7 +1310,7 @@ func (a *fakeAgent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (ac
 	permission, err := a.conn.RequestPermission(ctx, acpsdk.RequestPermissionRequest{
 		SessionId: params.SessionId,
 		ToolCall: acpsdk.ToolCallUpdate{
-			ToolCallId: "tool-1", Title: acpsdk.Ptr("Edit file"), Kind: acpsdk.Ptr(acpsdk.ToolKindEdit),
+			ToolCallId: "tool-1", Title: acpsdk.PatchSet("Edit file"), Kind: acpsdk.PatchSet(acpsdk.ToolKindEdit),
 		},
 		Options: []acpsdk.PermissionOption{
 			{OptionId: "allow", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
@@ -1370,7 +1370,7 @@ func TestACPDriverDefersPromptUntilDurableTurnBinding(t *testing.T) {
 		t.Fatalf("provider conversation id = %q", got)
 	}
 	agent.mu.Lock()
-	meta := agent.newParams.Meta
+	meta := metaMap(agent.newParams.Meta)
 	agent.mu.Unlock()
 	if meta["systemPrompt"] == nil {
 		t.Fatal("session/new did not receive provider metadata")
@@ -1828,8 +1828,8 @@ func TestACPDriverNegotiatesRichClientCapabilitiesAndNativePromptContent(t *test
 		initParams.ClientCapabilities.Elicitation.Url == nil {
 		t.Fatalf("elicitation capabilities = %#v", initParams.ClientCapabilities.Elicitation)
 	}
-	if initParams.ClientCapabilities.Meta["subagent-transcript"] != true ||
-		initParams.ClientCapabilities.Meta["terminal_output"] != true {
+	if clientMeta := metaMap(initParams.ClientCapabilities.Meta); clientMeta["subagent-transcript"] != true ||
+		clientMeta["terminal_output"] != true {
 		t.Fatalf("client extension capabilities = %#v", initParams.ClientCapabilities.Meta)
 	}
 	if len(newParams.AdditionalDirectories) != 1 || newParams.AdditionalDirectories[0] != extra {
@@ -1867,18 +1867,14 @@ func TestACPDriverNegotiatesRichClientCapabilitiesAndNativePromptContent(t *test
 	}
 	agent.mu.Lock()
 	prompt := agent.promptParams.Prompt
-	promptMessageID := agent.promptParams.MessageId
 	agent.mu.Unlock()
 	if len(prompt) != 5 || prompt[1].Image == nil || prompt[2].ResourceLink == nil ||
 		prompt[3].Resource == nil || prompt[4].Resource == nil {
 		t.Fatalf("native prompt = %#v", prompt)
 	}
 	internalResource := prompt[4].Resource.Resource.TextResourceContents
-	if internalResource == nil || internalResource.Meta[aoInternalReplayMetaKey] != true {
+	if internalResource == nil || metaMap(internalResource.Meta)[aoInternalReplayMetaKey] != true {
 		t.Fatalf("internal replay ACP metadata = %#v", internalResource)
-	}
-	if promptMessageID == nil || *promptMessageID != "ao-client-message-1" {
-		t.Fatalf("ACP prompt message id = %v, want AO's durable client id", promptMessageID)
 	}
 }
 
@@ -1930,7 +1926,7 @@ func TestACPDriverReappliesLaunchContextWhenResuming(t *testing.T) {
 	if resumeCalls != 1 || loadCalls != 0 {
 		t.Fatalf("resume calls = %d, load calls = %d; want resume fallback", resumeCalls, loadCalls)
 	}
-	prompt, ok := resumeMeta["systemPrompt"].(map[string]any)
+	prompt, ok := metaMap(resumeMeta)["systemPrompt"].(map[string]any)
 	if !ok || prompt["append"] != "Recomputed AO instructions" {
 		t.Fatalf("session/resume metadata = %#v, want recomputed system prompt", resumeMeta)
 	}
@@ -2260,23 +2256,23 @@ func TestACPDriverRefreshesHistoryWithAnotherSessionLoad(t *testing.T) {
 	userTwoID := "33333333-3333-4333-8333-333333333333"
 	answerTwoID := "44444444-4444-4444-8444-444444444444"
 	userOne := acpsdk.UpdateUserMessageText("Inspect the repository")
-	userOne.UserMessageChunk.MessageId = &userOneID
+	userOne.UserMessageChunk.MessageId = (*acpsdk.MessageId)(&userOneID)
 	replayBlock := acpsdk.ResourceBlock(acpsdk.EmbeddedResourceResource{
 		TextResourceContents: &acpsdk.TextResourceContents{
 			Uri: ports.ChatInternalReplayResourceURI, Text: `{"kind":"approximate_conversation_context"}`,
-			Meta: map[string]any{aoInternalReplayMetaKey: true},
+			Meta: sdkMeta(map[string]any{aoInternalReplayMetaKey: true}),
 		},
 	})
 	replaySeed := acpsdk.UpdateUserMessage(replayBlock)
-	replaySeed.UserMessageChunk.MessageId = &userOneID
+	replaySeed.UserMessageChunk.MessageId = (*acpsdk.MessageId)(&userOneID)
 	answerOneA := acpsdk.UpdateAgentMessageText("The repository ")
-	answerOneA.AgentMessageChunk.MessageId = &answerOneID
+	answerOneA.AgentMessageChunk.MessageId = (*acpsdk.MessageId)(&answerOneID)
 	answerOneB := acpsdk.UpdateAgentMessageText("is ready.")
-	answerOneB.AgentMessageChunk.MessageId = &answerOneID
+	answerOneB.AgentMessageChunk.MessageId = (*acpsdk.MessageId)(&answerOneID)
 	userTwo := acpsdk.UpdateUserMessageText("Run the tests")
-	userTwo.UserMessageChunk.MessageId = &userTwoID
+	userTwo.UserMessageChunk.MessageId = (*acpsdk.MessageId)(&userTwoID)
 	answerTwo := acpsdk.UpdateAgentMessageText("All tests pass.")
-	answerTwo.AgentMessageChunk.MessageId = &answerTwoID
+	answerTwo.AgentMessageChunk.MessageId = (*acpsdk.MessageId)(&answerTwoID)
 	pendingTool := acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
 		SessionUpdate: "tool_call", ToolCallId: "history-tool", Title: "Run tests",
 		Kind: acpsdk.ToolKindExecute, Status: acpsdk.ToolCallStatusInProgress,
@@ -2326,7 +2322,7 @@ func TestACPDriverRefreshesHistoryWithAnotherSessionLoad(t *testing.T) {
 	if loadCalls != 1 || resumeCalls != 0 || loadedSession != "provider-session-1" {
 		t.Fatalf("load calls = %d, resume calls = %d, session = %q", loadCalls, resumeCalls, loadedSession)
 	}
-	prompt, ok := loadMeta["systemPrompt"].(map[string]any)
+	prompt, ok := metaMap(loadMeta)["systemPrompt"].(map[string]any)
 	if !ok || prompt["append"] != "AO load instructions" {
 		t.Fatalf("session/load metadata = %#v, want recomputed system prompt", loadMeta)
 	}
@@ -2431,7 +2427,7 @@ func TestACPDriverRefreshesHistoryWithAnotherSessionLoad(t *testing.T) {
 func TestACPDriverHistoryRefreshHonorsCancellation(t *testing.T) {
 	userID := "11111111-1111-4111-8111-111111111111"
 	user := acpsdk.UpdateUserMessageText("Inspect the repository")
-	user.UserMessageChunk.MessageId = &userID
+	user.UserMessageChunk.MessageId = (*acpsdk.MessageId)(&userID)
 	refreshStarted := make(chan struct{})
 	agent := &fakeAgent{
 		capabilities:  &acpsdk.AgentCapabilities{LoadSession: true},
@@ -2475,7 +2471,7 @@ func TestACPDriverHistoryRefreshHonorsCancellation(t *testing.T) {
 func TestACPDriverHistoryRefreshMapsProviderInternalErrorToLoadFailed(t *testing.T) {
 	userID := "11111111-1111-4111-8111-111111111111"
 	user := acpsdk.UpdateUserMessageText("Inspect the repository")
-	user.UserMessageChunk.MessageId = &userID
+	user.UserMessageChunk.MessageId = (*acpsdk.MessageId)(&userID)
 	agent := &fakeAgent{
 		capabilities: &acpsdk.AgentCapabilities{LoadSession: true},
 		loadUpdates:  []acpsdk.SessionUpdate{user},
@@ -2521,7 +2517,7 @@ func TestACPDriverHistoryRefreshMapsProviderInternalErrorToLoadFailed(t *testing
 func TestACPDriverHistoryRefreshKeepsOwnDeadlineAsContextError(t *testing.T) {
 	userID := "11111111-1111-4111-8111-111111111111"
 	user := acpsdk.UpdateUserMessageText("Inspect the repository")
-	user.UserMessageChunk.MessageId = &userID
+	user.UserMessageChunk.MessageId = (*acpsdk.MessageId)(&userID)
 	agent := &fakeAgent{
 		capabilities:  &acpsdk.AgentCapabilities{LoadSession: true},
 		loadUpdates:   []acpsdk.SessionUpdate{user},
@@ -2686,7 +2682,7 @@ func TestHistoricalUserContentSuppressesOnlyMarkedInternalReplayResources(t *tes
 		t.Fatalf("unmarked reserved resource = %q, want visible embedded context", got)
 	}
 
-	resource.Resource.Resource.TextResourceContents.Meta = map[string]any{aoInternalReplayMetaKey: true}
+	resource.Resource.Resource.TextResourceContents.Meta = sdkMeta(map[string]any{aoInternalReplayMetaKey: true})
 	if got := historicalUserContent(resource); got != "" {
 		t.Fatalf("marked internal replay resource = %q, want hidden", got)
 	}
@@ -2695,7 +2691,7 @@ func TestHistoricalUserContentSuppressesOnlyMarkedInternalReplayResources(t *tes
 func TestACPDriverClosesTrailingUserOnlyHistoryAsRecovered(t *testing.T) {
 	userID := "55555555-5555-4555-8555-555555555555"
 	user := acpsdk.UpdateUserMessageText("Work that has not produced a provider event yet")
-	user.UserMessageChunk.MessageId = &userID
+	user.UserMessageChunk.MessageId = (*acpsdk.MessageId)(&userID)
 	agent := &fakeAgent{
 		capabilities: &acpsdk.AgentCapabilities{
 			LoadSession: true,
@@ -2782,7 +2778,7 @@ func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 			modeAfterEmpty, ports.PermissionModeBypassPermissions)
 	}
 	response, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
-		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)},
+		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindEdit)},
 		Options: []acpsdk.PermissionOption{{
 			OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce,
 		}},
@@ -2845,7 +2841,7 @@ func TestACPDriverPinsReadOnlyModeAndPolicy(t *testing.T) {
 		t.Fatalf("provider mode = %q, want the read-only mode", mode)
 	}
 	response, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
-		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)},
+		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindEdit)},
 		Options: []acpsdk.PermissionOption{
 			{OptionId: "allow-once", Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce},
 			{OptionId: "reject-once", Name: "Deny", Kind: acpsdk.PermissionOptionKindRejectOnce},
@@ -2878,7 +2874,7 @@ func TestACPDriverPolicyCanCancelARequest(t *testing.T) {
 	defer opened.Close()
 	_ = nextEvent(t, opened.Events())
 	response, err := opened.(*conversation).RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
-		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)},
+		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindEdit)},
 		Options:  []acpsdk.PermissionOption{{OptionId: "allow-always", Name: "Always", Kind: acpsdk.PermissionOptionKindAllowAlways}},
 	})
 	if err != nil {
@@ -3062,12 +3058,13 @@ func TestACPDriverFallsBackFromModelUnsupportedAutoMode(t *testing.T) {
 }
 
 func TestACPDriverParksAndResolvesStructuredElicitation(t *testing.T) {
-	request := acpsdk.NewUnstableCreateElicitationRequestForm(acpsdk.UnstableElicitationSchema{
-		Type:       acpsdk.UnstableElicitationSchemaTypeObject,
-		Properties: map[string]any{"choice": map[string]any{"type": "string"}},
+	request := acpsdk.CreateElicitationRequest{Form: &acpsdk.CreateElicitationForm{RequestedSchema: acpsdk.ElicitationSchema{
+		Type:       acpsdk.ElicitationSchemaTypeObject,
+		Properties: map[string]acpsdk.ElicitationPropertySchema{"choice": {String: &acpsdk.ElicitationPropertySchemaString{}}},
 		Required:   []string{"choice"},
-	})
+	}}}
 	request.Form.Message = "Which approach?"
+	request.Form.Session = &acpsdk.ElicitationSessionScope{SessionId: "claude-session-1"}
 	agent := &fakeAgent{elicitation: &request}
 	driver := New(Config{
 		Harness:      domain.HarnessClaudeCode,
@@ -3113,7 +3110,7 @@ func TestACPDriverParksAndResolvesStructuredElicitation(t *testing.T) {
 	agent.mu.Lock()
 	response := agent.elicitationResponse
 	agent.mu.Unlock()
-	if response.Accept == nil || response.Accept.Content["choice"] != "native" {
+	if response.Accept == nil || response.Accept.Content["choice"].String == nil || *response.Accept.Content["choice"].String != "native" {
 		t.Fatalf("elicitation response = %#v", response)
 	}
 }
@@ -3121,11 +3118,12 @@ func TestACPDriverParksAndResolvesStructuredElicitation(t *testing.T) {
 // Stop closes an open question even when the provider ignores session/cancel
 // (ACP leaves answering it to the client), so the turn can end.
 func TestACPInterruptCancelsQuestionTheProviderKeepsOpen(t *testing.T) {
-	request := acpsdk.NewUnstableCreateElicitationRequestForm(acpsdk.UnstableElicitationSchema{
-		Type:       acpsdk.UnstableElicitationSchemaTypeObject,
-		Properties: map[string]any{"choice": map[string]any{"type": "string"}},
-	})
+	request := acpsdk.CreateElicitationRequest{Form: &acpsdk.CreateElicitationForm{RequestedSchema: acpsdk.ElicitationSchema{
+		Type:       acpsdk.ElicitationSchemaTypeObject,
+		Properties: map[string]acpsdk.ElicitationPropertySchema{"choice": {String: &acpsdk.ElicitationPropertySchemaString{}}},
+	}}}
 	request.Form.Message = "Which approach?"
+	request.Form.Session = &acpsdk.ElicitationSessionScope{SessionId: "claude-session-1"}
 	agent := &fakeAgent{elicitation: &request}
 	driver := New(Config{
 		Harness: domain.HarnessQwen,
@@ -3483,10 +3481,10 @@ func TestACPDriverPreservesNestedToolAndTerminalMetadata(t *testing.T) {
 		Update: acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
 			SessionUpdate: "tool_call", ToolCallId: "child-tool", Title: "Run tests",
 			Kind: acpsdk.ToolKindExecute, Status: acpsdk.ToolCallStatusPending,
-			Meta: map[string]any{
+			Meta: sdkMeta(map[string]any{
 				"claudeCode":    map[string]any{"toolName": "Bash", "parentToolUseId": "agent-tool"},
 				"terminal_info": map[string]any{"terminal_id": "child-tool"},
-			},
+			}),
 		}},
 	}); err != nil {
 		t.Fatalf("tool start: %v", err)
@@ -3500,11 +3498,11 @@ func TestACPDriverPreservesNestedToolAndTerminalMetadata(t *testing.T) {
 	if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
 		SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
 		Update: acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
-			SessionUpdate: "tool_call_update", ToolCallId: "child-tool", Status: &status,
-			Meta: map[string]any{
+			SessionUpdate: "tool_call_update", ToolCallId: "child-tool", Status: acpsdk.PatchSet(status),
+			Meta: acpsdk.PatchSet(sdkMeta(map[string]any{
 				"terminal_output": map[string]any{"terminal_id": "child-tool", "data": "ok\n"},
 				"terminal_exit":   map[string]any{"terminal_id": "child-tool", "exit_code": float64(0)},
-			},
+			})),
 		}},
 	}); err != nil {
 		t.Fatalf("tool completion: %v", err)
@@ -3553,8 +3551,8 @@ func TestACPDriverMarksPlansThatSpanTurns(t *testing.T) {
 				Update: acpsdk.SessionUpdate{Plan: &acpsdk.SessionUpdatePlan{
 					SessionUpdate: "plan",
 					Entries: []acpsdk.PlanEntry{
-						{Content: "one", Status: acpsdk.PlanEntryStatusCompleted},
-						{Content: "two", Status: acpsdk.PlanEntryStatusPending},
+						{Content: "one", Priority: acpsdk.PlanEntryPriorityMedium, Status: acpsdk.PlanEntryStatusCompleted},
+						{Content: "two", Priority: acpsdk.PlanEntryPriorityMedium, Status: acpsdk.PlanEntryStatusPending},
 					},
 				}},
 			}); err != nil {
@@ -3606,7 +3604,7 @@ func TestACPDriverNamespacesOpaqueItemIDsByProviderScope(t *testing.T) {
 
 		messageID := "reused-message"
 		message := acpsdk.UpdateAgentMessageText("working")
-		message.AgentMessageChunk.MessageId = &messageID
+		message.AgentMessageChunk.MessageId = (*acpsdk.MessageId)(&messageID)
 		if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{
 			SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: message,
 		}); err != nil {
@@ -3619,7 +3617,7 @@ func TestACPDriverNamespacesOpaqueItemIDsByProviderScope(t *testing.T) {
 			Update: acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
 				SessionUpdate: "tool_call", ToolCallId: "reused-tool", Title: "Run tests",
 				Kind: acpsdk.ToolKindExecute, Status: acpsdk.ToolCallStatusPending,
-				Meta: map[string]any{"claudeCode": map[string]any{"parentToolUseId": "reused-parent"}},
+				Meta: sdkMeta(map[string]any{"claudeCode": map[string]any{"parentToolUseId": "reused-parent"}}),
 			}},
 		}); err != nil {
 			t.Fatalf("tool update: %v", err)
@@ -3743,7 +3741,7 @@ func TestACPDriverExtractsCommandFromExecuteToolInput(t *testing.T) {
 		Update: acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
 			SessionUpdate: "tool_call", ToolCallId: "bash-1", Title: "List sessions",
 			Kind: acpsdk.ToolKindExecute, Status: acpsdk.ToolCallStatusPending,
-			RawInput: rawInput,
+			RawInput: rawJSON(rawInput),
 		}},
 	}); err != nil {
 		t.Fatalf("tool start: %v", err)
@@ -3785,7 +3783,7 @@ func TestACPToolDetailCapsInputAndDropsImageData(t *testing.T) {
 		},
 	}
 	event := (&conversation{}).toolEvent("turn-1", tool, true)
-	approval := approvalToolDetail(acpsdk.ToolCallUpdate{RawInput: page}, domain.ActivityKindMCPTool)
+	approval := approvalToolDetail(acpsdk.ToolCallUpdate{RawInput: acpsdk.PatchSet(rawJSON(page))}, domain.ActivityKindMCPTool)
 
 	for name, raw := range map[string][]byte{"tool": event.Detail, "approval": approval} {
 		if strings.Contains(string(raw), `\u003cp\u003ex\u003c/p\u003e`) || strings.Contains(string(raw), shot) {
@@ -4032,10 +4030,10 @@ func TestACPDriverMapsCostRateLimitsAndAuthRecovery(t *testing.T) {
 		SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
 		Update: acpsdk.SessionUpdate{UsageUpdate: &acpsdk.SessionUsageUpdate{
 			SessionUpdate: "usage_update", Used: 25, Size: 100, Cost: &acpsdk.Cost{Amount: 1.25, Currency: "USD"},
-			Meta: map[string]any{"_claude/rateLimit": map[string]any{
+			Meta: sdkMeta(map[string]any{"_claude/rateLimit": map[string]any{
 				"utilization": 0.8, "resetsAt": float64(time.Now().Add(time.Hour).Unix()),
 				"rateLimitType": "five_hour",
-			}},
+			}}),
 		}},
 	}); err != nil {
 		t.Fatalf("usage update: %v", err)
@@ -4166,7 +4164,7 @@ func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 	agent.mu.Lock()
 	clientMeta := agent.initParams.ClientCapabilities.Meta
 	agent.mu.Unlock()
-	jetbrains, _ := clientMeta["jetbrains"].(map[string]any)
+	jetbrains, _ := metaMap(clientMeta)["jetbrains"].(map[string]any)
 	air, _ := jetbrains["air"].(map[string]any)
 	version, versionOK := number(air["version"])
 	capabilities, _ := air["capabilities"].([]any)
@@ -4191,7 +4189,7 @@ func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 		SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
 		Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 			SessionUpdate: "session_info_update",
-			Meta: map[string]any{
+			Meta: acpsdk.PatchSet(sdkMeta(map[string]any{
 				"jetbrains": map[string]any{
 					"air": map[string]any{
 						"version": float64(1),
@@ -4206,7 +4204,7 @@ func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 						},
 					},
 				},
-			},
+			})),
 		}},
 	}); err != nil {
 		t.Fatalf("session retry update: %v", err)
@@ -4242,7 +4240,7 @@ func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 		SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
 		Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 			SessionUpdate: "session_info_update",
-			Meta: map[string]any{
+			Meta: acpsdk.PatchSet(sdkMeta(map[string]any{
 				"jetbrains": map[string]any{
 					"air": map[string]any{
 						"version": float64(1),
@@ -4256,7 +4254,7 @@ func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 						},
 					},
 				},
-			},
+			})),
 		}},
 	}); err != nil {
 		t.Fatalf("next session retry update: %v", err)
@@ -5974,7 +5972,7 @@ func compactionStatusPrompt(agent *fakeAgent, statuses ...map[string]any) func(c
 				SessionId: params.SessionId,
 				Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 					SessionUpdate: "session_info_update",
-					Meta:          map[string]any{"opencode/compaction": status},
+					Meta:          acpsdk.PatchSet(sdkMeta(map[string]any{"opencode/compaction": status})),
 				}},
 			})
 		}
@@ -6203,7 +6201,7 @@ func TestACPFinishedCompactionSettlesWhenTheAgentWritesOn(t *testing.T) {
 			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
 				SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 					SessionUpdate: "session_info_update",
-					Meta:          map[string]any{"ao/compaction": map[string]any{"status": value}},
+					Meta:          acpsdk.PatchSet(sdkMeta(map[string]any{"ao/compaction": map[string]any{"status": value}})),
 				},
 			}})
 		}
@@ -6470,12 +6468,12 @@ func TestACPCompactionOutcomeOnlyWaitsForANewerFigure(t *testing.T) {
 				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
 					SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 						SessionUpdate: "session_info_update",
-						Meta:          map[string]any{"opencode/compaction": map[string]any{"status": "completed"}},
+						Meta:          acpsdk.PatchSet(sdkMeta(map[string]any{"opencode/compaction": map[string]any{"status": "completed"}})),
 					},
 				}})
 				if test.usageAfter > 0 {
 					_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
-						UsageUpdate: &acpsdk.SessionUsageUpdate{Used: test.usageAfter, Size: 200000},
+						UsageUpdate: &acpsdk.SessionUsageUpdate{Used: int64(test.usageAfter), Size: 200000},
 					}})
 				}
 				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
@@ -6568,7 +6566,7 @@ func TestACPNextCompactionStartSettlesTheFinishedOne(t *testing.T) {
 				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
 					SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 						SessionUpdate: "session_info_update",
-						Meta:          map[string]any{"opencode/compaction": value},
+						Meta:          acpsdk.PatchSet(sdkMeta(map[string]any{"opencode/compaction": value})),
 					},
 				}})
 			}
@@ -6677,14 +6675,14 @@ func TestACPProviderCompactionRunsThenSettlesOneRow(t *testing.T) {
 			session := acpsdk.SessionId(opened.ProviderConversationID())
 			usage := func(ctx context.Context, used int) {
 				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
-					UsageUpdate: &acpsdk.SessionUsageUpdate{Used: used, Size: 200000},
+					UsageUpdate: &acpsdk.SessionUsageUpdate{Used: int64(used), Size: 200000},
 				}})
 			}
 			statusWith := func(ctx context.Context, value map[string]any) {
 				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: session, Update: acpsdk.SessionUpdate{
 					SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 						SessionUpdate: "session_info_update",
-						Meta:          map[string]any{key: value},
+						Meta:          acpsdk.PatchSet(sdkMeta(map[string]any{key: value})),
 					},
 				}})
 			}
@@ -7665,7 +7663,7 @@ func TestACPAsyncTasksRequiresBindingOptIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		agent.mu.Lock()
-		air := nestedMap(nestedMap(agent.initParams.ClientCapabilities.Meta, "jetbrains"), "air")
+		air := nestedMap(nestedMap(metaMap(agent.initParams.ClientCapabilities.Meta), "jetbrains"), "air")
 		capabilities, _ := air["capabilities"].([]any)
 		agent.mu.Unlock()
 		if got := len(capabilities) == 2 && capabilities[1] == "asyncTasks"; got != enabled {
@@ -7673,4 +7671,12 @@ func TestACPAsyncTasksRequiresBindingOptIn(t *testing.T) {
 		}
 		_ = conv.Close()
 	}
+}
+
+func rawJSON(value any) json.RawMessage {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }

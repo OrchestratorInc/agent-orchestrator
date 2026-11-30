@@ -67,7 +67,7 @@ func TestACPIsolatedForkActivatesChildAndPreservesSettings(t *testing.T) {
 			agent.mu.Lock()
 			defer agent.mu.Unlock()
 			if agent.forkCalls != 1 || agent.forkParams.SessionId != "parent" || agent.forkParams.Cwd != cfg.WorkspacePath ||
-				agent.forkParams.Meta["systemPrompt"] != cfg.SystemPrompt || len(agent.forkParams.AdditionalDirectories) != 1 ||
+				metaMap(agent.forkParams.Meta)["systemPrompt"] != cfg.SystemPrompt || len(agent.forkParams.AdditionalDirectories) != 1 ||
 				len(agent.forkParams.McpServers) != 3 || agent.forkParams.McpServers[0].Stdio.Env[0].Value != "side-host" {
 				t.Fatalf("fork request: %+v", agent.forkParams)
 			}

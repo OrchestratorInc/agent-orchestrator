@@ -28,15 +28,15 @@ func TestIsACPSessionMissing(t *testing.T) {
 		// claude-agent-acp throws Error("Session not found"); the SDK sends it as
 		// -32603 with data.details, exactly as the user-visible error reads.
 		{"adapter", &acpsdk.RequestError{Code: -32603, Message: "Internal error",
-			Data: map[string]any{"details": "Session not found"}}, true},
+			Data: rawJSON(map[string]any{"details": "Session not found"})}, true},
 		// AO's persistent host wraps prompt error data to add its event id.
 		{"host wrapped", &acpsdk.RequestError{Code: -32603, Message: "Internal error",
-			Data: map[string]any{"providerData": map[string]any{"details": "Session not found"}, "ao.persistentEventId": "e1"}}, true},
+			Data: rawJSON(map[string]any{"providerData": map[string]any{"details": "Session not found"}, "ao.persistentEventId": "e1"})}, true},
 		{"wrapped in fmt", fmt.Errorf("set ACP session option %q: %w", "model", &acpsdk.RequestError{
-			Code: -32603, Data: map[string]any{"details": "Session not found"}}), true},
-		{"other internal error", &acpsdk.RequestError{Code: -32603, Data: map[string]any{"details": "context deadline exceeded"}}, false},
+			Code: -32603, Data: rawJSON(map[string]any{"details": "Session not found"})}), true},
+		{"other internal error", &acpsdk.RequestError{Code: -32603, Data: rawJSON(map[string]any{"details": "context deadline exceeded"})}, false},
 		{"internal error without data", &acpsdk.RequestError{Code: -32603, Message: "Internal error"}, false},
-		{"other code", &acpsdk.RequestError{Code: -32602, Data: map[string]any{"details": "Session not found"}}, false},
+		{"other code", &acpsdk.RequestError{Code: -32602, Data: rawJSON(map[string]any{"details": "Session not found"})}, false},
 		{"plain error", errors.New("Session not found"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,7 +195,7 @@ func TestInterruptedPromptIntoLostSessionStillStopsProvider(t *testing.T) {
 
 func sessionNotFoundError() error {
 	return &acpsdk.RequestError{Code: -32603, Message: "Internal error",
-		Data: map[string]any{"details": "Session not found"}}
+		Data: rawJSON(map[string]any{"details": "Session not found"})}
 }
 
 // A Close that detached first (daemon shutdown) consumed closeOnce. The lost

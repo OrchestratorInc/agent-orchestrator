@@ -50,8 +50,8 @@ func TestIsACPAuthRequiredIgnoresUnrelatedFailures(t *testing.T) {
 		{"http unauthorized", &acpsdk.RequestError{Code: 401, Message: "request failed"}},
 		{"http forbidden", &acpsdk.RequestError{Code: 403, Message: "request failed"}},
 		{"provider auth prose", &acpsdk.RequestError{Code: -32603, Message: "OAuth access token is invalid."}},
-		{"provider auth data", &acpsdk.RequestError{Code: -32603, Message: "prompt failed", Data: "Invalid bearer token"}},
-		{"nil data map", &acpsdk.RequestError{Code: -32603, Message: "prompt failed", Data: map[string]any{"n": 1}}},
+		{"provider auth data", &acpsdk.RequestError{Code: -32603, Message: "prompt failed", Data: rawJSON("Invalid bearer token")}},
+		{"nil data map", &acpsdk.RequestError{Code: -32603, Message: "prompt failed", Data: rawJSON(map[string]any{"n": 1})}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -89,12 +89,13 @@ func (c *conversation) RequestPermission(
 		})
 	}
 	summary := "Permission required"
-	if params.ToolCall.Title != nil && strings.TrimSpace(*params.ToolCall.Title) != "" {
-		summary = *params.ToolCall.Title
+	if title, ok := params.ToolCall.Title.Value(); ok && strings.TrimSpace(title) != "" {
+		summary = title
 	}
-	selected, err := c.requestApproval(ctx, stableACPRequestID(params.Meta), ClientApprovalRequest{
-		Summary: summary, ActivityKind: activityKindFromTool(pointerValue(params.ToolCall.Kind)),
-		Detail:    approvalToolDetail(params.ToolCall, activityKindFromTool(pointerValue(params.ToolCall.Kind))),
+	kind := activityKindFromTool(pointerValue(params.ToolCall.Kind.Ptr()))
+	selected, err := c.requestApproval(ctx, stableACPRequestID(metaMap(params.Meta)), ClientApprovalRequest{
+		Summary: summary, ActivityKind: kind,
+		Detail:    approvalToolDetail(params.ToolCall, kind),
 		Decisions: decisions,
 	})
 	if err != nil || selected == "" {
@@ -181,13 +182,13 @@ func (c *conversation) requestApproval(
 
 func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.ActivityKind) []byte {
 	detail := map[string]any{
-		"protocol": "acp", "toolKind": pointerValue(tool.Kind),
+		"protocol": "acp", "toolKind": pointerValue(tool.Kind.Ptr()),
 		"subjectKind": string(activityKind),
 	}
-	if tool.RawInput != nil {
-		detail["input"] = cappedPayload(tool.RawInput)
+	if input := patchRaw(tool.RawInput); input != nil {
+		detail["input"] = cappedPayload(input)
 	}
-	if claude := nestedMap(tool.Meta, "claudeCode"); claude != nil {
+	if claude := nestedMap(patchMeta(tool.Meta), "claudeCode"); claude != nil {
 		copyDetail(detail, claude, "toolName", "providerToolName")
 	}
 	encoded, err := json.Marshal(detail)
@@ -197,14 +198,14 @@ func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.Activity
 	return encoded
 }
 
-// UnstableCreateElicitation bridges ACP's structured input request into AO's
+// CreateElicitation bridges ACP's structured input request into AO's
 // ordinary durable conversation/event path. The JSON-RPC call remains parked
 // until a client answers, exactly like a permission request, but it has a
 // separate response contract so form data can never be mistaken for consent.
-func (c *conversation) UnstableCreateElicitation(
+func (c *conversation) CreateElicitation(
 	ctx context.Context,
-	params acpsdk.UnstableCreateElicitationRequest,
-) (acpsdk.UnstableCreateElicitationResponse, error) {
+	params acpsdk.CreateElicitationRequest,
+) (acpsdk.CreateElicitationResponse, error) {
 	request := ports.ChatInputRequest{}
 	switch {
 	case params.Form != nil:
@@ -212,7 +213,7 @@ func (c *conversation) UnstableCreateElicitation(
 		request.Message = params.Form.Message
 		schema, err := schemaMap(params.Form.RequestedSchema)
 		if err != nil {
-			return acpsdk.NewUnstableCreateElicitationResponseCancel(), err
+			return elicitationCancel(), err
 		}
 		request.Schema = schema
 	case params.Url != nil:
@@ -221,20 +222,20 @@ func (c *conversation) UnstableCreateElicitation(
 		request.URL = params.Url.Url
 		request.ElicitationID = string(params.Url.ElicitationId)
 	default:
-		return acpsdk.NewUnstableCreateElicitationResponseCancel(), errors.New("ACP elicitation has no mode")
+		return elicitationCancel(), errors.New("ACP elicitation has no mode")
 	}
 
 	requestID := ""
 	if params.Form != nil {
-		requestID = stableACPRequestID(params.Form.Meta)
+		requestID = stableACPRequestID(metaMap(params.Form.Meta))
 	} else if params.Url != nil {
-		requestID = stableACPRequestID(params.Url.Meta)
+		requestID = stableACPRequestID(metaMap(params.Url.Meta))
 	}
 	response, err := c.requestInput(ctx, requestID, request)
 	if err != nil {
-		return acpsdk.NewUnstableCreateElicitationResponseCancel(), err
+		return elicitationCancel(), err
 	}
-	return acpInputResponse(response), nil
+	return acpInputResponse(response)
 }
 
 // RequestInput parks a provider extension on AO's durable structured-input flow.
@@ -380,30 +381,16 @@ func (c *conversation) ResolveInput(
 	return nil
 }
 
-func (c *conversation) UnstableCompleteElicitation(
+func (c *conversation) CompleteElicitation(
 	context.Context,
-	acpsdk.UnstableCompleteElicitationNotification,
+	acpsdk.CompleteElicitationNotification,
 ) error {
 	// URL completion describes provider-side progress after the user has already
 	// consented. The actionable AO request was resolved when that consent was sent.
 	return nil
 }
 
-func (c *conversation) UnstableConnectMcp(
-	context.Context,
-	acpsdk.UnstableConnectMcpRequest,
-) (acpsdk.UnstableConnectMcpResponse, error) {
-	return acpsdk.UnstableConnectMcpResponse{}, errClientCapability
-}
-
-func (c *conversation) UnstableDisconnectMcp(
-	context.Context,
-	acpsdk.UnstableDisconnectMcpRequest,
-) (acpsdk.UnstableDisconnectMcpResponse, error) {
-	return acpsdk.UnstableDisconnectMcpResponse{}, errClientCapability
-}
-
-func schemaMap(schema acpsdk.UnstableElicitationSchema) (map[string]any, error) {
+func schemaMap(schema acpsdk.ElicitationSchema) (map[string]any, error) {
 	encoded, err := json.Marshal(schema)
 	if err != nil {
 		return nil, fmt.Errorf("encode ACP elicitation schema: %w", err)
@@ -415,17 +402,29 @@ func schemaMap(schema acpsdk.UnstableElicitationSchema) (map[string]any, error) 
 	return out, nil
 }
 
-func acpInputResponse(response ports.ChatInputResponse) acpsdk.UnstableCreateElicitationResponse {
+func acpInputResponse(response ports.ChatInputResponse) (acpsdk.CreateElicitationResponse, error) {
 	switch response.Action {
 	case ports.ChatInputActionAccept:
-		result := acpsdk.NewUnstableCreateElicitationResponseAccept()
-		result.Accept.Content = response.Content
-		return result
+		result := acpsdk.CreateElicitationResponse{Accept: &acpsdk.CreateElicitationAccept{}}
+		if len(response.Content) > 0 {
+			encoded, err := json.Marshal(response.Content)
+			if err != nil {
+				return elicitationCancel(), fmt.Errorf("encode ACP elicitation content: %w", err)
+			}
+			if err := json.Unmarshal(encoded, &result.Accept.Content); err != nil {
+				return elicitationCancel(), fmt.Errorf("encode ACP elicitation content: %w", err)
+			}
+		}
+		return result, nil
 	case ports.ChatInputActionDecline:
-		return acpsdk.NewUnstableCreateElicitationResponseDecline()
+		return acpsdk.CreateElicitationResponse{Decline: &acpsdk.CreateElicitationDecline{}}, nil
 	default:
-		return acpsdk.NewUnstableCreateElicitationResponseCancel()
+		return elicitationCancel(), nil
 	}
+}
+
+func elicitationCancel() acpsdk.CreateElicitationResponse {
+	return acpsdk.CreateElicitationResponse{Cancel: &acpsdk.CreateElicitationCancel{}}
 }
 
 func validateInputResponse(request ports.ChatInputRequest, response ports.ChatInputResponse) error {
@@ -761,7 +760,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		itemTurn = cycle.id
 		defer c.armProviderCycle(cycle, update)
 	}
-	sourceID := stableACPEventID(params.Meta)
+	sourceID := stableACPEventID(metaMap(params.Meta))
 	sourceIndex := 0
 	emit := func(event ports.ChatEvent) {
 		if sourceID != "" {
@@ -786,8 +785,9 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			// already says so.
 			break
 		}
-		if turnID != "" && c.compactionMessage != nil && parentToolUseID(update.AgentMessageChunk.Meta) == "" {
-			if report, ok := c.compactionMessage(contentText(update.AgentMessageChunk.Content), update.AgentMessageChunk.Meta); ok &&
+		messageMeta := metaMap(update.AgentMessageChunk.Meta)
+		if turnID != "" && c.compactionMessage != nil && parentToolUseID(messageMeta) == "" {
+			if report, ok := c.compactionMessage(contentText(update.AgentMessageChunk.Content), messageMeta); ok &&
 				c.reportCompaction(turnID, report, emit) {
 				break
 			}
@@ -807,7 +807,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		if delta == "" {
 			break
 		}
-		parentID := c.providerItemID(parentToolUseID(update.AgentMessageChunk.Meta))
+		parentID := c.providerItemID(parentToolUseID(messageMeta))
 		if parentID != "" {
 			// A steer goes to the parent turn, so a subagent's reply stays one
 			// message.
@@ -851,15 +851,15 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		}
 		emit(ports.ChatEvent{Kind: ports.ChatEventReasoningDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
 	case update.ToolCall != nil:
-		if parentToolUseID(update.ToolCall.Meta) == "" {
+		if parentToolUseID(metaMap(update.ToolCall.Meta)) == "" {
 			c.sealUnnamed(cycle, turnID, true, true, emit)
 		}
 		tool := &toolState{
 			id: string(update.ToolCall.ToolCallId), title: update.ToolCall.Title,
 			kind: update.ToolCall.Kind, status: update.ToolCall.Status,
 			locations: update.ToolCall.Locations, content: update.ToolCall.Content,
-			rawInput: update.ToolCall.RawInput, rawOutput: update.ToolCall.RawOutput,
-			meta: cloneMeta(update.ToolCall.Meta),
+			rawInput: rawValue(update.ToolCall.RawInput), rawOutput: rawValue(update.ToolCall.RawOutput),
+			meta: metaMap(update.ToolCall.Meta),
 		}
 		c.mu.Lock()
 		c.tools[tool.id] = tool
@@ -871,11 +871,11 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.mu.Lock()
 		_, knownTool := c.tools[string(update.ToolCallUpdate.ToolCallId)]
 		c.mu.Unlock()
-		if !knownTool && parentToolUseID(update.ToolCallUpdate.Meta) == "" {
+		if !knownTool && parentToolUseID(patchMeta(update.ToolCallUpdate.Meta)) == "" {
 			c.sealUnnamed(cycle, turnID, true, true, emit)
 		}
 		tool := c.mergeToolUpdate(update.ToolCallUpdate)
-		if delta := terminalOutput(update.ToolCallUpdate.Meta); delta != "" {
+		if delta := terminalOutput(patchMeta(update.ToolCallUpdate.Meta)); delta != "" {
 			emit(ports.ChatEvent{Kind: ports.ChatEventCommandOutputDelta, ProviderTurnID: turnID,
 				ProviderItemID: c.providerItemID(tool.id), Delta: delta})
 		}
@@ -887,8 +887,9 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		plan.SpansTurns = c.plansSpanTurns
 		emit(ports.ChatEvent{Kind: ports.ChatEventPlanUpdated, ProviderTurnID: turnID, Plan: plan})
 	case update.SessionInfoUpdate != nil:
-		if update.SessionInfoUpdate.Title != nil {
-			if title, ok := providerTitle(*update.SessionInfoUpdate.Title); ok {
+		infoMeta := patchMeta(update.SessionInfoUpdate.Meta)
+		if raw, ok := update.SessionInfoUpdate.Title.Value(); ok {
+			if title, ok := providerTitle(raw); ok {
 				emit(ports.ChatEvent{Kind: ports.ChatEventThreadRenamed, Title: title})
 			}
 		}
@@ -898,15 +899,15 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			// as a new running row (direct connections give it a fresh id) on a turn
 			// that has long ended, spinning in every client.
 			if !c.historyReplayActive() {
-				if event, ok := c.sessionFailureEvent(turnID, sourceID, update.SessionInfoUpdate.Meta); ok {
+				if event, ok := c.sessionFailureEvent(turnID, sourceID, infoMeta); ok {
 					emit(event)
 				}
 			}
-			c.trackCompactionStatus(turnID, update.SessionInfoUpdate.Meta, emit)
+			c.trackCompactionStatus(turnID, infoMeta, emit)
 		} else if cycle != nil {
 			// A compaction the agent runs between prompts, as when a background
 			// task wakes it: tracked by its cycle, its row turn-less like the rest.
-			c.trackCompactionStatus(cycle.id, update.SessionInfoUpdate.Meta, emit)
+			c.trackCompactionStatus(cycle.id, infoMeta, emit)
 		}
 	case update.ConfigOptionUpdate != nil:
 		// The update is a complete replacement, not a delta. Model changes can
@@ -918,10 +919,10 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		// when its configuration changes, so retaining absent entries is wrong.
 		c.replaceAvailableCommands(update.AvailableCommandsUpdate.AvailableCommands)
 	case update.UsageUpdate != nil:
-		c.trackContext(itemTurn, int64(update.UsageUpdate.Used), int64(update.UsageUpdate.Size))
+		c.trackContext(itemTurn, update.UsageUpdate.Used, update.UsageUpdate.Size)
 		c.settleFinishedCompaction(emit)
 		usage := &ports.ChatUsage{
-			ContextUsed: int64(update.UsageUpdate.Used), ContextWindow: int64(update.UsageUpdate.Size),
+			ContextUsed: update.UsageUpdate.Used, ContextWindow: update.UsageUpdate.Size,
 			ContextKnown: true,
 		}
 		if update.UsageUpdate.Cost != nil {
@@ -930,10 +931,11 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			usage.Currency = update.UsageUpdate.Cost.Currency
 		}
 		emit(ports.ChatEvent{Kind: ports.ChatEventUsage, Usage: usage})
-		if limits := claudeRateLimits(update.UsageUpdate.Meta); limits != nil {
+		usageMeta := metaMap(update.UsageUpdate.Meta)
+		if limits := claudeRateLimits(usageMeta); limits != nil {
 			emit(ports.ChatEvent{Kind: ports.ChatEventRateLimits, RateLimits: limits})
 		}
-		c.trackClaudeRateLimit(update.UsageUpdate.Meta, time.Now())
+		c.trackClaudeRateLimit(usageMeta, time.Now())
 	}
 	return nil
 }
@@ -970,11 +972,11 @@ func (c *conversation) resolveStreamItemID(
 	cycle *providerCycle,
 	turnID, itemTurn string,
 	kind itemKind,
-	rawID *string,
+	rawID *acpsdk.MessageId,
 	emit func(ports.ChatEvent),
 ) string {
 	if rawID != nil && *rawID != "" {
-		return c.providerItemID(*rawID)
+		return c.providerItemID(string(*rawID))
 	}
 	prefix := "assistant"
 	if kind == itemThought {
@@ -1120,9 +1122,9 @@ func (c *conversation) sealUnnamed(
 // id streams without provider-assigned ids, so each steer or interleaving item
 // starts a new segment: otherwise later prose would grow an earlier message
 // above the steer or tool calls in the timeline.
-func segmentedMessageID(id *string, prefix, turnID string, segment int) string {
+func segmentedMessageID(id *acpsdk.MessageId, prefix, turnID string, segment int) string {
 	if id != nil && *id != "" {
-		return *id
+		return string(*id)
 	}
 	if segment > 0 {
 		return fmt.Sprintf("%s-%s-%d", prefix, turnID, segment)
@@ -1139,29 +1141,30 @@ func (c *conversation) mergeToolUpdate(update *acpsdk.SessionToolCallUpdate) *to
 		tool = &toolState{id: id}
 		c.tools[id] = tool
 	}
-	if update.Title != nil {
-		tool.title = *update.Title
+	if title, ok := update.Title.Value(); ok {
+		tool.title = title
 	}
-	if update.Kind != nil {
-		tool.kind = *update.Kind
+	if kind, ok := update.Kind.Value(); ok {
+		tool.kind = kind
 	}
-	if update.Status != nil {
-		tool.status = *update.Status
+	if status, ok := update.Status.Value(); ok {
+		tool.status = status
 	}
-	if update.Locations != nil {
-		tool.locations = update.Locations
+	if locations, ok := update.Locations.Value(); ok {
+		tool.locations = locations
 	}
-	if update.Content != nil {
-		tool.content = update.Content
+	if content, ok := update.Content.Value(); ok {
+		tool.content = content
 	}
-	if update.RawInput != nil {
-		tool.rawInput = update.RawInput
+	if input := patchRaw(update.RawInput); input != nil {
+		tool.rawInput = input
 	}
-	if update.RawOutput != nil {
-		tool.rawOutput = update.RawOutput
+	if output := patchRaw(update.RawOutput); output != nil {
+		tool.rawOutput = output
 	}
-	tool.meta = mergeMeta(tool.meta, update.Meta)
-	if delta := terminalOutput(update.Meta); delta != "" {
+	meta := patchMeta(update.Meta)
+	tool.meta = mergeMeta(tool.meta, meta)
+	if delta := terminalOutput(meta); delta != "" {
 		tool.terminalOutput += delta
 	}
 	snapshot := *tool
@@ -1606,10 +1609,6 @@ func (c *conversation) completeProviderFailure(turnID string, emit func(ports.Ch
 	emit(event)
 }
 
-func cloneMeta(meta map[string]any) map[string]any {
-	return mergeMeta(nil, meta)
-}
-
 func mergeMeta(existing, update map[string]any) map[string]any {
 	if len(existing) == 0 && len(update) == 0 {
 		return nil
@@ -1818,4 +1817,38 @@ func pointerValue[T any](value *T) T {
 		return zero
 	}
 	return *value
+}
+
+func metaMap(meta acpsdk.Meta) map[string]any {
+	if len(meta) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(meta))
+	for key, raw := range meta {
+		out[key] = rawValue(raw)
+	}
+	return out
+}
+
+func sdkMeta(values map[string]any) acpsdk.Meta {
+	meta, _ := acpsdk.NewMeta(values)
+	return meta
+}
+
+func patchMeta(meta acpsdk.Patch[acpsdk.Meta]) map[string]any {
+	value, _ := meta.Value()
+	return metaMap(value)
+}
+
+func rawValue(raw json.RawMessage) any {
+	var value any
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+		return nil
+	}
+	return value
+}
+
+func patchRaw(raw acpsdk.Patch[json.RawMessage]) any {
+	value, _ := raw.Value()
+	return rawValue(value)
 }

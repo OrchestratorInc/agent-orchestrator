@@ -121,10 +121,7 @@ func permissionPolicy(
 ) (acpsdk.PermissionOptionId, bool) {
 	mode = ports.NormalizePermissionMode(mode)
 	if mode == ports.PermissionModeAcceptEdits {
-		kind := acpsdk.ToolKind("")
-		if params.ToolCall.Kind != nil {
-			kind = *params.ToolCall.Kind
-		}
+		kind, _ := params.ToolCall.Kind.Value()
 		if kind != acpsdk.ToolKindEdit && kind != acpsdk.ToolKindDelete && kind != acpsdk.ToolKindMove {
 			return "", false
 		}

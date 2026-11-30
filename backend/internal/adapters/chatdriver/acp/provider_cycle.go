@@ -83,7 +83,7 @@ func (c *conversation) enterProviderCycleLocked(update acpsdk.SessionUpdate) (*p
 		output = true
 	}
 	if update.SessionInfoUpdate != nil {
-		if compaction := compactionStatusMeta(update.SessionInfoUpdate.Meta); compaction != nil {
+		if compaction := compactionStatusMeta(patchMeta(update.SessionInfoUpdate.Meta)); compaction != nil {
 			// So is a compaction the agent runs on its own, which it can start
 			// before it writes anything. Only its start, or a step of one under
 			// way, counts: an outcome with nothing open is the late report of a

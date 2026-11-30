@@ -49,7 +49,7 @@ func New(plugin piPlugin, log *slog.Logger) ports.ChatDriver {
 }
 
 func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpdriver.Config {
-	totals := &sessionTotals{totals: map[string]int{}}
+	totals := &sessionTotals{totals: map[string]int64{}}
 	agentDirs := &piAgentDirs{}
 	return acpdriver.Config{
 		Harness:     domain.HarnessPi,
@@ -140,12 +140,12 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 // reports a session's totals, not a turn's.
 type sessionTotals struct {
 	mu     sync.Mutex
-	totals map[string]int
+	totals map[string]int64
 }
 
 // swap records response's total for sessionID and returns the one before it,
 // and whether there was one: totals are kept in memory, so not across restarts.
-func (s *sessionTotals) swap(sessionID string, response acpsdk.PromptResponse) (int, bool) {
+func (s *sessionTotals) swap(sessionID string, response acpsdk.PromptResponse) (int64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous, seen := s.totals[sessionID]

@@ -284,7 +284,7 @@ func TestACPProviderCycleCompactionGetsATurnlessRow(t *testing.T) {
 					SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
 					Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 						SessionUpdate: "session_info_update",
-						Meta:          map[string]any{"opencode/compaction": value},
+						Meta:          acpsdk.PatchSet(sdkMeta(map[string]any{"opencode/compaction": value})),
 					}},
 				}); err != nil {
 					t.Fatalf("session/update: %v", err)
@@ -500,7 +500,7 @@ func TestACPProviderCycleDropsLateCompactionFailure(t *testing.T) {
 			SessionId: acpsdk.SessionId(opened.ProviderConversationID()),
 			Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
 				SessionUpdate: "session_info_update",
-				Meta:          map[string]any{"opencode/compaction": value},
+				Meta:          acpsdk.PatchSet(sdkMeta(map[string]any{"opencode/compaction": value})),
 			}},
 		}); err != nil {
 			t.Fatalf("session/update: %v", err)

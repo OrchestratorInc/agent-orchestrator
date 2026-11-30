@@ -17,7 +17,8 @@ var qwenHiddenBuiltins = map[string]struct{}{
 // one. A user's file command may replace a built-in of the same name, and that
 // command is the user's own, so it stays.
 func hiddenCommand(command acpsdk.AvailableCommand) bool {
-	if source, _ := command.Meta["source"].(string); source != "builtin-command" {
+	var source string
+	if _ = command.Meta.Get("source", &source); source != "builtin-command" {
 		return false
 	}
 	_, hidden := qwenHiddenBuiltins[command.Name]

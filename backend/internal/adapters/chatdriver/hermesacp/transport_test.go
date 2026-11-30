@@ -579,8 +579,8 @@ func (a *fakeHermesAgent) Prompt(ctx context.Context, params acpsdk.PromptReques
 		response, err := a.conn.RequestPermission(ctx, acpsdk.RequestPermissionRequest{
 			SessionId: params.SessionId,
 			ToolCall: acpsdk.ToolCallUpdate{
-				ToolCallId: "perm-check-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute),
-				Title: acpsdk.Ptr(dangerousCommand),
+				ToolCallId: "perm-check-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindExecute),
+				Title: acpsdk.PatchSet(dangerousCommand),
 			},
 			Options: hermesAdvertisedPermissionOptions(),
 		})
@@ -690,8 +690,8 @@ func (a *fakeHermesAgent) UnstableForkSession(context.Context, acpsdk.UnstableFo
 	return acpsdk.UnstableForkSessionResponse{}, nil
 }
 
-func (a *fakeHermesAgent) UnstableDeleteSession(context.Context, acpsdk.UnstableDeleteSessionRequest) (acpsdk.UnstableDeleteSessionResponse, error) {
-	return acpsdk.UnstableDeleteSessionResponse{}, nil
+func (a *fakeHermesAgent) DeleteSession(context.Context, acpsdk.DeleteSessionRequest) (acpsdk.DeleteSessionResponse, error) {
+	return acpsdk.DeleteSessionResponse{}, nil
 }
 
 func (a *fakeHermesAgent) ListSessions(context.Context, acpsdk.ListSessionsRequest) (acpsdk.ListSessionsResponse, error) {

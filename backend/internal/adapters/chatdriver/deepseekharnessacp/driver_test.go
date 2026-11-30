@@ -2,6 +2,7 @@ package deepseekharnessacp
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -33,11 +34,11 @@ func TestPromptFailureCodeOnlyRecognizesDeepSeekMissingRouteKey(t *testing.T) {
 		err  error
 		want domain.ConversationFailureCode
 	}{
-		{"observed missing key", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: detail}, domain.ConversationFailureProviderKeyMissing},
+		{"observed missing key", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: rawJSON(detail)}, domain.ConversationFailureProviderKeyMissing},
 		{"message-only diagnostic", &acpsdk.RequestError{Code: -32603, Message: "Internal error: " + detail}, domain.ConversationFailureProviderKeyMissing},
-		{"other route", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: `turn failed: llm-deepseek: no API key for provider route "other";`}, ""},
-		{"unrelated internal error", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: "model service unavailable"}, ""},
-		{"auth code", &acpsdk.RequestError{Code: -32000, Message: "Authentication required", Data: detail}, ""},
+		{"other route", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: rawJSON(`turn failed: llm-deepseek: no API key for provider route "other";`)}, ""},
+		{"unrelated internal error", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: rawJSON("model service unavailable")}, ""},
+		{"auth code", &acpsdk.RequestError{Code: -32000, Message: "Authentication required", Data: rawJSON(detail)}, ""},
 		{"unstructured error", &acpsdk.RequestError{Code: -32603, Message: detail}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,7 +141,7 @@ func TestPermissionPolicyAnswersOnceForAutoAndEdits(t *testing.T) {
 	edit := acpsdk.ToolKindEdit
 	params := func(kind *acpsdk.ToolKind) acpsdk.RequestPermissionRequest {
 		return acpsdk.RequestPermissionRequest{
-			ToolCall: acpsdk.ToolCallUpdate{Kind: kind},
+			ToolCall: acpsdk.ToolCallUpdate{Kind: acpsdk.PatchFromPtr(kind)},
 			Options: []acpsdk.PermissionOption{
 				{OptionId: "reject", Kind: acpsdk.PermissionOptionKindRejectOnce},
 				{OptionId: "allow", Kind: allow},
@@ -182,4 +183,12 @@ func TestHarnessConstantMatchesTheRegistryKey(t *testing.T) {
 	if domain.HarnessDeepSeek != "deepseek-harness" {
 		t.Fatalf("harness = %q", domain.HarnessDeepSeek)
 	}
+}
+
+func rawJSON(value any) json.RawMessage {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return raw
 }

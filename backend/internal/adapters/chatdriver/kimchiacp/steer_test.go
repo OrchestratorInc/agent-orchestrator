@@ -22,7 +22,7 @@ func TestSteeringAdvertisedReadsKimchiCapabilityMeta(t *testing.T) {
 		"acp extension flag": {meta: map[string]any{"steering": map[string]any{"supported": true}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			init := acpsdk.InitializeResponse{AgentCapabilities: acpsdk.AgentCapabilities{Meta: tc.meta}}
+			init := acpsdk.InitializeResponse{AgentCapabilities: acpsdk.AgentCapabilities{Meta: testMeta(tc.meta)}}
 			if got := steeringAdvertised(init); got != tc.want {
 				t.Fatalf("steeringAdvertised = %v, want %v", got, tc.want)
 			}
@@ -105,4 +105,12 @@ func TestSteeringTakesImagesFromKimchi120(t *testing.T) {
 	if steeringTakesImages(acpsdk.InitializeResponse{}) {
 		t.Error("steeringTakesImages with no agentInfo = true, want false")
 	}
+}
+
+func testMeta(values map[string]any) acpsdk.Meta {
+	meta, err := acpsdk.NewMeta(values)
+	if err != nil {
+		panic(err)
+	}
+	return meta
 }

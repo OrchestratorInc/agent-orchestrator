@@ -22,7 +22,7 @@ func TestNormalizeACPErrorMarksWatchdogStalls(t *testing.T) {
 		"top level": map[string]any{persistenthost.ACPPromptStalledDataKey: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := normalizeACPError("ACP session/prompt", &acpsdk.RequestError{Code: -32603, Message: message, Data: data})
+			err := normalizeACPError("ACP session/prompt", &acpsdk.RequestError{Code: -32603, Message: message, Data: rawJSON(data)})
 			if !errors.Is(err, ports.ErrChatPromptStalled) {
 				t.Fatalf("error %v is not ErrChatPromptStalled", err)
 			}
@@ -36,8 +36,8 @@ func TestNormalizeACPErrorMarksWatchdogStalls(t *testing.T) {
 func TestNormalizeACPErrorLeavesProviderErrorsAlone(t *testing.T) {
 	for name, requestErr := range map[string]*acpsdk.RequestError{
 		"no data":              {Code: -32603, Message: "internal error"},
-		"unrelated data":       {Code: -32603, Message: "internal error", Data: map[string]any{"providerData": map[string]any{"detail": "x"}}},
-		"marker on other code": {Code: -32602, Message: "bad params", Data: map[string]any{persistenthost.ACPPromptStalledDataKey: true}},
+		"unrelated data":       {Code: -32603, Message: "internal error", Data: rawJSON(map[string]any{"providerData": map[string]any{"detail": "x"}})},
+		"marker on other code": {Code: -32602, Message: "bad params", Data: rawJSON(map[string]any{persistenthost.ACPPromptStalledDataKey: true})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := normalizeACPError("ACP session/prompt", requestErr); errors.Is(err, ports.ErrChatPromptStalled) {
@@ -53,10 +53,10 @@ func TestUsageLimitedOrMarksResume429s(t *testing.T) {
 		err  error
 		want bool
 	}{
-		"top level":         {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": details}}, true},
-		"wrapped by relay":  {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"providerData": map[string]any{"details": details}}}, true},
-		"other api error":   {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": "API error: 500 · model not changed"}}, false},
-		"429 on other code": {&acpsdk.RequestError{Code: -32602, Message: "bad params", Data: map[string]any{"details": details}}, false},
+		"top level":         {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: rawJSON(map[string]any{"details": details})}, true},
+		"wrapped by relay":  {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: rawJSON(map[string]any{"providerData": map[string]any{"details": details}})}, true},
+		"other api error":   {&acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: rawJSON(map[string]any{"details": "API error: 500 · model not changed"})}, false},
+		"429 on other code": {&acpsdk.RequestError{Code: -32602, Message: "bad params", Data: rawJSON(map[string]any{"details": details})}, false},
 		"plain error":       {errors.New(details), false},
 		"no data":           {&acpsdk.RequestError{Code: -32603, Message: "Internal error"}, false},
 	} {

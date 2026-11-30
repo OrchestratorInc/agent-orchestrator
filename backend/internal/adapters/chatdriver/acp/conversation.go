@@ -51,9 +51,8 @@ var (
 )
 
 type preparedTurn struct {
-	id              string
-	clientMessageID string
-	prompt          []acpsdk.ContentBlock
+	id     string
+	prompt []acpsdk.ContentBlock
 	// endedCycle is the agent's own cycle this turn ended, settled when the
 	// turn runs (see settleEndedCycle).
 	endedCycle *providerCycle
@@ -367,7 +366,6 @@ var _ ports.ChatLiveReconnectActivator = (*conversation)(nil)
 var _ ports.ChatProviderEventAcknowledger = (*conversation)(nil)
 var _ ports.ChatCompactor = (*conversation)(nil)
 var _ acpsdk.Client = (*conversation)(nil)
-var _ acpsdk.ClientExperimental = (*conversation)(nil)
 var _ acpsdk.ExtensionMethodHandler = (*conversation)(nil)
 
 func newConversation(
@@ -667,7 +665,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
 	}
 	id := uuid.NewString()
-	c.prepared = &preparedTurn{id: id, clientMessageID: msg.ClientMessageID, prompt: prompt}
+	c.prepared = &preparedTurn{id: id, prompt: prompt}
 	return ports.ChatTurnRef{ProviderTurnID: id}, nil
 }
 
@@ -1162,18 +1160,8 @@ func (c *conversation) runTurn(ctx context.Context, sessionID string, turn prepa
 	c.settleEndedCycle(turn.endedCycle)
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.id})
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerBusy})
-	// ACP message ids are opaque idempotency/correlation keys. Preserve AO's
-	// durable client id when possible so an agent that echoes it from session/load
-	// can be reconciled without provider-specific knowledge. Some agents (notably
-	// claude-agent-acp) assign their own persisted user uuid; the service's history
-	// reconciliation is the fallback for those conforming-but-different agents.
-	messageID := strings.TrimSpace(turn.clientMessageID)
-	if messageID == "" {
-		messageID = uuid.NewString()
-	}
 	resp, err := c.conn.Prompt(ctx, acpsdk.PromptRequest{
 		SessionId: acpsdk.SessionId(sessionID),
-		MessageId: &messageID,
 		Prompt:    turn.prompt,
 	})
 
@@ -1306,7 +1294,7 @@ func (c *conversation) finishPrompt(
 			turnErr = errors.New(compactionFailure)
 		}
 		if resp.Usage != nil {
-			cached := 0
+			cached := int64(0)
 			if resp.Usage.CachedReadTokens != nil {
 				cached += *resp.Usage.CachedReadTokens
 			}
@@ -1314,8 +1302,8 @@ func (c *conversation) finishPrompt(
 				cached += *resp.Usage.CachedWriteTokens
 			}
 			c.emit(ports.ChatEvent{Kind: ports.ChatEventUsage, Usage: &ports.ChatUsage{
-				InputTokens: int64(resp.Usage.InputTokens), OutputTokens: int64(resp.Usage.OutputTokens),
-				CachedTokens: int64(cached), TotalTokens: int64(resp.Usage.TotalTokens),
+				InputTokens: resp.Usage.InputTokens, OutputTokens: resp.Usage.OutputTokens,
+				CachedTokens: cached, TotalTokens: resp.Usage.TotalTokens,
 				TotalsKnown: true,
 			}})
 		}
@@ -1515,13 +1503,11 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 }
 
 func (c *conversation) runCompactionTurn(ctx context.Context, sessionID, turnID string) {
-	messageID := uuid.NewString()
 	prompt := []acpsdk.ContentBlock{
 		acpsdk.TextBlock("/compact"),
 	}
 	resp, err := c.conn.Prompt(ctx, acpsdk.PromptRequest{
 		SessionId: acpsdk.SessionId(sessionID),
-		MessageId: &messageID,
 		Prompt:    prompt,
 	})
 
@@ -2106,7 +2092,7 @@ func (c *conversation) ResolveRequest(
 func (c *conversation) discard() {
 	if c.unadoptedForkID != "" && c.canDeleteFork {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, err := c.conn.UnstableDeleteSession(ctx, acpsdk.UnstableDeleteSessionRequest{SessionId: acpsdk.SessionId(c.unadoptedForkID)})
+		_, err := c.conn.DeleteSession(ctx, acpsdk.DeleteSessionRequest{SessionId: acpsdk.SessionId(c.unadoptedForkID)})
 		if err != nil {
 			c.log.Warn("failed to delete unadopted ACP fork", "error", err)
 		}
@@ -2521,7 +2507,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 				Uri: item.URI, Text: item.Text, MimeType: mimeType,
 			}
 			if item.Internal {
-				resource.Meta = map[string]any{aoInternalReplayMetaKey: true}
+				resource.Meta = sdkMeta(map[string]any{aoInternalReplayMetaKey: true})
 			}
 			prompt = append(prompt, acpsdk.ResourceBlock(acpsdk.EmbeddedResourceResource{
 				TextResourceContents: resource,

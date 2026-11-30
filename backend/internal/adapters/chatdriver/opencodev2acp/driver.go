@@ -119,7 +119,7 @@ func permissionPolicy(
 	params acpsdk.RequestPermissionRequest,
 ) (acpsdk.PermissionOptionId, bool) {
 	mode = ports.NormalizePermissionMode(mode)
-	kind := params.ToolCall.Kind
+	kind := params.ToolCall.Kind.Ptr()
 	if mode != ports.PermissionModeAuto && mode != ports.PermissionModeBypassPermissions &&
 		(mode != ports.PermissionModeAcceptEdits || kind == nil ||
 			(*kind != acpsdk.ToolKindEdit && *kind != acpsdk.ToolKindDelete && *kind != acpsdk.ToolKindMove)) {

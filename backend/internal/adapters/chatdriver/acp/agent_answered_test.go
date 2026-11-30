@@ -13,7 +13,7 @@ import (
 // Spawn telemetry tells an agent that refused the start apart from one that
 // went away: only an error the agent sent back is marked agent_error.
 func TestMarkAgentAnsweredOnlyMarksErrorsTheAgentSent(t *testing.T) {
-	answered := &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": "model not found"}}
+	answered := &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: rawJSON(map[string]any{"details": "model not found"})}
 	for _, tc := range []struct {
 		name string
 		err  error

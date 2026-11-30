@@ -28,7 +28,7 @@ func TestControllerReadyReleasesActiveTurn(t *testing.T) {
 	go func() {
 		conv.finishPrompt("turn-1", acpsdk.PromptResponse{
 			StopReason: acpsdk.StopReasonEndTurn,
-			Meta:       map[string]any{persistenthost.ACPEventIDMetaKey: "terminal-event-1"},
+			Meta:       sdkMeta(map[string]any{persistenthost.ACPEventIDMetaKey: "terminal-event-1"}),
 		}, nil)
 		close(done)
 	}()
@@ -108,7 +108,7 @@ func TestACPDriverPromptResponseFailure(t *testing.T) {
 			})
 			meta[persistenthost.ACPEventIDMetaKey] = "terminal-event-1"
 			agent := &fakeAgent{promptResponse: &acpsdk.PromptResponse{
-				StopReason: acpsdk.StopReasonEndTurn, Meta: meta,
+				StopReason: acpsdk.StopReasonEndTurn, Meta: sdkMeta(meta),
 				Usage: &acpsdk.Usage{InputTokens: 12, OutputTokens: 3, TotalTokens: 15},
 			}}
 			driver := New(Config{
@@ -116,7 +116,7 @@ func TestACPDriverPromptResponseFailure(t *testing.T) {
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 				PromptResponseFailure: func(response acpsdk.PromptResponse, _ string) error {
-					return promptResponseFailure(response.Meta)
+					return promptResponseFailure(metaMap(response.Meta))
 				},
 				OnAuthRejected: func() {
 					authRejected++
@@ -228,7 +228,9 @@ func TestPromptFailureLetsTurnSettlementCloseActiveRetry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := &conversation{
 				activeTurn: "turn-1", events: make(chan ports.ChatEvent, 16), log: slog.New(slog.DiscardHandler),
-				promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error { return promptResponseFailure(response.Meta) },
+				promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error {
+					return promptResponseFailure(metaMap(response.Meta))
+				},
 			}
 			_, ok := conv.sessionFailureEvent("turn-1", "", testPromptFailureMeta(map[string]any{
 				"id": tc.incident, "severity": "warning", "title": "Retrying",
@@ -239,9 +241,9 @@ func TestPromptFailureLetsTurnSettlementCloseActiveRetry(t *testing.T) {
 			if tc.recovered {
 				conv.completeProviderFailure("turn-1", conv.emit)
 			}
-			conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: testPromptFailureMeta(map[string]any{
+			conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: sdkMeta(testPromptFailureMeta(map[string]any{
 				"id": "failure-1", "severity": "error", "title": "Provider unavailable",
-			})}, tc.promptErr)
+			}))}, tc.promptErr)
 			close(conv.events)
 			completions := 0
 			for event := range conv.events {
@@ -288,7 +290,9 @@ func TestRetryEpisodesKeepRecoveredDiagnosticsAndReplayIdentity(t *testing.T) {
 	for range 2 { // Replaying the same host events reconstructs the same row IDs.
 		conv := &conversation{
 			activeTurn: "turn-1", events: make(chan ports.ChatEvent, 16), log: slog.New(slog.DiscardHandler),
-			promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error { return promptResponseFailure(response.Meta) },
+			promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error {
+				return promptResponseFailure(metaMap(response.Meta))
+			},
 		}
 		meta := testPromptFailureMeta(map[string]any{"id": "reused-incident", "severity": "warning", "title": "Retrying"})
 		first, _ := conv.sessionFailureEvent("turn-1", "host:1", meta)
@@ -298,9 +302,9 @@ func TestRetryEpisodesKeepRecoveredDiagnosticsAndReplayIdentity(t *testing.T) {
 		if first.ProviderItemID != "session-failure:host:1" || attempt.ProviderItemID != first.ProviderItemID || second.ProviderItemID != "session-failure:host:4" {
 			t.Fatalf("episode identities: first=%q attempt=%q second=%q", first.ProviderItemID, attempt.ProviderItemID, second.ProviderItemID)
 		}
-		conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: testPromptFailureMeta(map[string]any{
+		conv.finishPrompt("turn-1", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: sdkMeta(testPromptFailureMeta(map[string]any{
 			"id": "reused-incident", "severity": "error", "title": "Failed",
-		})}, nil)
+		}))}, nil)
 		close(conv.events)
 		var settled []string
 		for event := range conv.events {
@@ -405,14 +409,16 @@ func TestACPReplayedPromptFailure(t *testing.T) {
 	})
 	for _, cancelled := range []bool{false, true} {
 		for _, replay := range []bool{false, true} {
-			response := acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: meta}
+			response := acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn, Meta: sdkMeta(meta)}
 			if cancelled {
 				response.StopReason = acpsdk.StopReasonCancelled
 			}
 			conv := &conversation{
 				activeTurn: "durable-turn", events: make(chan ports.ChatEvent, 16),
-				log:                   slog.New(slog.NewTextHandler(io.Discard, nil)),
-				promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error { return promptResponseFailure(response.Meta) },
+				log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				promptResponseFailure: func(response acpsdk.PromptResponse, _ string) error {
+					return promptResponseFailure(metaMap(response.Meta))
+				},
 			}
 			if replay {
 				payload, err := json.Marshal(map[string]any{"eventId": "host:1", "result": response})

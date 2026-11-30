@@ -47,7 +47,7 @@ func TestClaudeNativeQuotaMetadata(t *testing.T) {
 				t.Fatalf("native failure = %v, want failure=%v without login", failure, tc.failure)
 			}
 			if failure != nil {
-				meta := claudeNestedMap(claudeNestedMap(response.Meta, "jetbrains"), "air")
+				meta := claudeNestedMap(claudeNestedMap(testMetaMap(response.Meta), "jetbrains"), "air")
 				if title := claudeNestedMap(meta, "sessionFailure")["title"]; failure.Error() != title {
 					t.Fatalf("native title changed: %v, want %s", failure, title)
 				}
@@ -190,7 +190,7 @@ func serveClaudeUsageLimitFixture(firstResponse string) error {
 			if err := json.Unmarshal(request.Params, &params); err != nil {
 				return err
 			}
-			air := claudeNestedMap(claudeNestedMap(params.ClientCapabilities.Meta, "jetbrains"), "air")
+			air := claudeNestedMap(claudeNestedMap(testMetaMap(params.ClientCapabilities.Meta), "jetbrains"), "air")
 			capabilities, _ := air["capabilities"].([]any)
 			if air["version"] != float64(1) || len(capabilities) != 2 || capabilities[0] != "sessionFailure" || capabilities[1] != "asyncTasks" {
 				return errors.New("Claude sessionFailure extension was not negotiated")

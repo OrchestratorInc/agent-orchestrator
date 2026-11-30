@@ -20,30 +20,30 @@ func TestIsQwenUserQuestion(t *testing.T) {
 	}{
 		{
 			name: "meta qwenInteractionKind",
-			tool: acpsdk.ToolCallUpdate{Meta: map[string]any{"qwenInteractionKind": "user_question"}},
+			tool: acpsdk.ToolCallUpdate{Meta: acpsdk.PatchSet(sdkMeta(map[string]any{"qwenInteractionKind": "user_question"}))},
 			want: true,
 		},
 		{
 			name: "meta toolName ask_user_question",
-			tool: acpsdk.ToolCallUpdate{Meta: map[string]any{"toolName": "ask_user_question"}},
+			tool: acpsdk.ToolCallUpdate{Meta: acpsdk.PatchSet(sdkMeta(map[string]any{"toolName": "ask_user_question"}))},
 			want: true,
 		},
 		{
 			name: "kind ask_user_question",
-			tool: acpsdk.ToolCallUpdate{Kind: acpsdk.Ptr(acpsdk.ToolKind("ask_user_question"))},
+			tool: acpsdk.ToolCallUpdate{Kind: acpsdk.PatchSet(acpsdk.ToolKind("ask_user_question"))},
 			want: true,
 		},
 		{
 			name: "rawInput questions with question title",
 			tool: acpsdk.ToolCallUpdate{
-				Title:    acpsdk.Ptr("Please answer question(s)"),
-				RawInput: map[string]any{"questions": []any{map[string]any{"question": "Q"}}},
+				Title:    acpsdk.PatchSet("Please answer question(s)"),
+				RawInput: acpsdk.PatchSet(rawJSON(map[string]any{"questions": []any{map[string]any{"question": "Q"}}})),
 			},
 			want: true,
 		},
 		{
 			name: "regular bash command",
-			tool: acpsdk.ToolCallUpdate{Kind: acpsdk.Ptr(acpsdk.ToolKindExecute), Meta: map[string]any{"toolName": "bash"}},
+			tool: acpsdk.ToolCallUpdate{Kind: acpsdk.PatchSet(acpsdk.ToolKindExecute), Meta: acpsdk.PatchSet(sdkMeta(map[string]any{"toolName": "bash"}))},
 			want: false,
 		},
 	}
@@ -59,7 +59,7 @@ func TestIsQwenUserQuestion(t *testing.T) {
 
 func TestExtractQwenQuestions(t *testing.T) {
 	tool := acpsdk.ToolCallUpdate{
-		Meta: map[string]any{
+		Meta: acpsdk.PatchSet(sdkMeta(map[string]any{
 			"qwenQuestions": []any{
 				map[string]any{
 					"header":      "Header 1",
@@ -71,7 +71,7 @@ func TestExtractQwenQuestions(t *testing.T) {
 					},
 				},
 			},
-		},
+		})),
 	}
 
 	qs := extractQwenQuestions(tool)
@@ -178,7 +178,7 @@ func TestQwenUserQuestion_RequestPermissionInteraction(t *testing.T) {
 		SessionId: "s1",
 		ToolCall: acpsdk.ToolCallUpdate{
 			ToolCallId: "call-99",
-			Meta: map[string]any{
+			Meta: acpsdk.PatchSet(sdkMeta(map[string]any{
 				"qwenInteractionKind": "user_question",
 				"qwenQuestions": []any{
 					map[string]any{
@@ -186,7 +186,7 @@ func TestQwenUserQuestion_RequestPermissionInteraction(t *testing.T) {
 						"options":  []any{map[string]any{"label": "Path A"}, map[string]any{"label": "Path B"}},
 					},
 				},
-			},
+			})),
 		},
 		Options: []acpsdk.PermissionOption{
 			{OptionId: "proceed_once", Kind: acpsdk.PermissionOptionKindAllowOnce},
@@ -219,7 +219,7 @@ func TestQwenUserQuestion_YOLOShouldNotBypass(t *testing.T) {
 
 	// 1. Regular tool is auto-approved in YOLO mode
 	regular := acpsdk.RequestPermissionRequest{
-		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "exec-1", Kind: acpsdk.Ptr(acpsdk.ToolKindExecute)},
+		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "exec-1", Kind: acpsdk.PatchSet(acpsdk.ToolKindExecute)},
 		Options:  []acpsdk.PermissionOption{{OptionId: "proceed_once", Kind: acpsdk.PermissionOptionKindAllowOnce}},
 	}
 	resp, err := conv.RequestPermission(context.Background(), regular)
@@ -231,10 +231,10 @@ func TestQwenUserQuestion_YOLOShouldNotBypass(t *testing.T) {
 	qwenTool := acpsdk.RequestPermissionRequest{
 		ToolCall: acpsdk.ToolCallUpdate{
 			ToolCallId: "qwen-1",
-			Meta: map[string]any{
+			Meta: acpsdk.PatchSet(sdkMeta(map[string]any{
 				"qwenInteractionKind": "user_question",
 				"qwenQuestions":       []any{map[string]any{"question": "Q?", "options": []any{map[string]any{"label": "A"}}}},
-			},
+			})),
 		},
 		Options: []acpsdk.PermissionOption{{OptionId: "proceed_once", Kind: acpsdk.PermissionOptionKindAllowOnce}},
 	}

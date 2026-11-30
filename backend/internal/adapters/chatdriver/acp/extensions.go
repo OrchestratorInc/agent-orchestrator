@@ -115,10 +115,7 @@ func (c *conversation) HandleExtensionMethod(
 			return nil, err
 		}
 		response, promptErr := answer.resp, answer.err
-		if response.Meta == nil {
-			response.Meta = make(map[string]any)
-		}
-		response.Meta[persistenthost.ACPEventIDMetaKey] = eventID
+		_ = response.Meta.Set(persistenthost.ACPEventIDMetaKey, eventID)
 		c.mu.Lock()
 		turnID := c.activeTurn
 		adopted := c.adoptedPrompt
