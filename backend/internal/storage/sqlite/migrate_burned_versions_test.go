@@ -300,6 +300,7 @@ var shippedMigrations = map[int64]string{
 	20261126171748993: "20261126171748993_add_session_moved_to.sql",
 	20261126171749183: "20261126171749183_add_session_move_conversation_placed.sql",
 	20261126171749354: "20261126171749354_add_session_move_started.sql",
+	20261126224834572: "20261126224834572_automation_call_trigger.sql",
 	20261127085740884: "20261127085740884_session_version_moves.sql",
 	20261127183058106: "20261127183058106_repair_open_usage_harness_checks.sql",
 	20261127190513090: "20261127190513090_device_agent_account_identity.sql",

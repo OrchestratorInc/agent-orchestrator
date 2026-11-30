@@ -144,7 +144,7 @@ function splitAtSteers(group: ConversationGroup): ConversationGroup[] {
 		const items = group.items.slice(from, to);
 		const last = to === group.items.length;
 		const part: ConversationGroup = {
-			key: opens(from) ? group.key : `${group.key}:steer:${items[0].id}`,
+			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
@@ -177,6 +177,15 @@ function segmentTurn(turn: ConversationTurn, last: boolean, startedAt: string | 
 		views.set(key, view);
 	}
 	return view;
+}
+
+/**
+ * What a steer's part is keyed by: the send's own key when the steer carries
+ * one, so the part keeps its row when the timeline's early copy of a steer just
+ * sent (ChatTimeline's optimistic item) gives way to the real one.
+ */
+function steerKey(item: ConversationItem): string {
+	return item.kind === "activity" && typeof item.detail?.clientMessageId === "string" && item.detail.clientMessageId ? item.detail.clientMessageId : item.id;
 }
 
 /** A steer the person typed: not one another session or a labelled automation sent. */
@@ -370,6 +379,16 @@ export function sameEditableTurns(
 	if (!a || !b) return a === b;
 	const same = (x: ReadonlySet<string>, y: ReadonlySet<string>) => x.size === y.size && [...x].every((id) => y.has(id));
 	return same(a.editable, b.editable) && same(a.reconstructed, b.reconstructed);
+}
+
+/**
+ * Whether two runs of activities are the same objects in the same order. A
+ * live read keeps every unchanged activity's object (reuseUnchangedRows), but
+ * each render groups them into a new array, so a run is compared by its
+ * members: only the runs a read changed render again.
+ */
+export function sameActivities(a: ReadonlyArray<ConversationActivity>, b: ReadonlyArray<ConversationActivity>): boolean {
+	return a === b || (a.length === b.length && a.every((activity, index) => activity === b[index]));
 }
 
 export function canRollbackTurn(snapshot: ConversationSnapshot, turn: ConversationTurn): boolean {

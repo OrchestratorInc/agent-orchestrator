@@ -178,6 +178,9 @@ export function FirstRunOnboarding() {
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
 	const [open, setOpen] = useState(false);
+	// The page the flow shows now, reported by the flow itself (storage only
+	// resumes a run and can fail to write).
+	const [liveStep, setLiveStep] = useState<Step | null>(null);
 	const setOnboardingOpen = useUiStore((state) => state.setFirstRunOnboardingOpen);
 	useEffect(() => {
 		setOnboardingOpen(open);
@@ -246,10 +249,23 @@ export function FirstRunOnboarding() {
 		setOpen(true);
 	}, [replayRequest]);
 
+	// A project registered from outside the app while the welcome page is up
+	// (`ao setup` or `ao project add` in a terminal, often run by a coding
+	// agent) means setup already happened: close the flow instead of walking
+	// the person through it. Only on the first page, so a person who has
+	// started the flow is never interrupted, and never during a replay.
+	useEffect(() => {
+		if (!open || runKind.current === "replay" || projectCount === 0 || liveStep !== "welcome") return;
+		supersedeOnboardingRun();
+		setOpen(false);
+		markSeen();
+	}, [open, projectCount, liveStep]);
+
 	if (!open) return null;
 	return (
 		<OnboardingFlow
 			runKind={runKind.current}
+			onStepChange={setLiveStep}
 			onFinish={({ skipped = false } = {}) => {
 				completeOnboardingRun(skipped ? "skipped_setup" : "finished");
 				setOpen(false);
@@ -268,7 +284,7 @@ export function FirstRunOnboarding() {
 	);
 }
 
-function OnboardingFlow({ runKind, onFinish }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void }) {
+function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void; onStepChange?: (step: Step) => void }) {
 	const { t } = useTranslation();
 	// Settings open over the app (a harness's installers, from Your tools).
 	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global");
@@ -276,7 +292,13 @@ function OnboardingFlow({ runKind, onFinish }: { runKind: OnboardingRunKind; onF
 	const setStep = (next: Step) => {
 		storeStep(next);
 		setStepState(next);
+		// Tell the parent right away, so its close-on-project check never
+		// acts on the page the person just left.
+		onStepChange?.(next);
 	};
+	useEffect(() => {
+		onStepChange?.(step);
+	}, [onStepChange, step]);
 	const index = STEPS.indexOf(step);
 	// Started, or resumed on a later launch, before any page reports its view.
 	const openedOn = useRef(step);

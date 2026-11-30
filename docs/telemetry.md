@@ -118,6 +118,10 @@ reported its version and they are all the same. A failed daemon request is named
 `ao.operation`, such as `POST /api/v1/sessions/:id/send`: only the app's fixed
 route words are kept, every other path segment becomes `:id`, and a workspace
 file path becomes `*`, so no session, project, branch or file name is sent.
+It also carries the HTTP status as `ao.http_status` and the kind of route the
+request went over as `ao.transport` (`lan`, `tailscale`, `tunnel` or `relay`,
+never the address). The same route, status, code and desktop is reported at
+most once every 30 seconds, so a poll that keeps failing sends one event.
 The request ID is not sent. The sender excludes request bodies and account identity. Its `user.id` is the authenticated paired
 desktop installation ID only. It is absent before pairing, during repair, and
 after unpairing or a failed identity refresh. The phone retains its separate
@@ -1151,12 +1155,13 @@ screenshot. There is no session replay.
   `shell`, `cloud_terminal`, `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
-  `settings_theme`, `settings_machine`, `settings_cloud`, or `other` for a
-  screen added later.
+  `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
+  to a route the app does not have), or `other` for a screen added later.
 - `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
   `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,
-  `server_error`, `phone_offline`, `cloud_unavailable`, or `action_failed` (a
-  warning toast after an action).
+  `server_error`, `phone_offline`, `cloud_unavailable`, `action_failed` (a
+  warning toast after an action), or `route_not_found` (a link to a route the
+  app does not have; the path itself is not sent).
 
 `mobile.ui.usage_summary` properties (a counter that stayed at 0 is left out):
 

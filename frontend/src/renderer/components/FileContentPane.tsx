@@ -468,7 +468,8 @@ export function FileContentPane({
 		&& target.path === detail.path
 		&& target.side === "file"
 		&& target.line == null
-		&& target.quote == null);
+		&& target.quote == null
+		&& target.element == null);
 	const compactModeButton = (mode: FileViewMode, label: string, icon: React.ReactNode) => (
 		<Tooltip key={mode}>
 			<TooltipTrigger asChild>

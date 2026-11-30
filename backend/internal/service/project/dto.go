@@ -101,6 +101,9 @@ type InitializeRepositoryResult struct {
 
 // UpdateSettingsInput is the body shape for PUT /api/v1/projects/{id}. It
 // atomically replaces the user-facing display name and per-project config.
+// While an orchestrator owns an active Chat conversation, its agent and model
+// are Chat-owned: storage retains the committed selection over this snapshot.
+// Use the session provider-switch/settings APIs to change those fields.
 type UpdateSettingsInput struct {
 	DisplayName string               `json:"displayName" minLength:"1" maxLength:"100"`
 	Config      domain.ProjectConfig `json:"config"`
