@@ -9,11 +9,8 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// A branch or nightly build that applied 0121 (sessions.reviewer_agent_config)
-// before 0118 reached main led the reviewer-config repair to record 0118, the
-// migration's pre-merge number. 0118, which lets conversation_turns hold
-// 'cancelled' and relaxes its retry-source index, then never ran, and
-// withdrawing a queued turn failed on the CHECK constraint.
+// Recording 0121 as 0118 skipped main's 0118, so withdrawing a queued turn
+// failed on conversation_turns' CHECK constraint.
 
 func TestMigrateRunsTheCancelledTurnsRebuildAfterAnEarlyReviewerConfig(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 115)
@@ -28,7 +25,7 @@ func TestMigrateHealsADatabaseThatSkippedTheCancelledTurnsRebuild(t *testing.T) 
 	db := openMigratedDatabaseCopy(t, 115)
 	seedConversationTurn(t, db)
 	applyMigrationEarly(t, db, 121)
-	// What the old repair did, then an older build migrating to head.
+	// The 0118 entry earlier builds recorded for the column.
 	mustExec(t, db, `INSERT INTO goose_db_version (version_id, is_applied) VALUES (118, 1)`)
 	gooseUpWithoutRepairs(t, db)
 	var before string
@@ -56,8 +53,7 @@ func TestMigrateHealsADatabaseThatSkippedTheCancelledTurnsRebuild(t *testing.T) 
 	}
 }
 
-// The case the repair exists for: a local run added the column without
-// recording its migration. Goose must not replay the ALTER TABLE.
+// Goose must not replay the ALTER TABLE over a column a local run added.
 func TestReviewerConfigRepairRecordsAnUnrecordedColumnAt0121(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 120)
 	mustExec(t, db, `ALTER TABLE sessions ADD COLUMN reviewer_agent_config TEXT NOT NULL DEFAULT ''`)

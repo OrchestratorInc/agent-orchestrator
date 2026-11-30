@@ -1080,10 +1080,8 @@ SELECT COALESCE((
 // present effect prevents goose from replaying the ALTER TABLE over the
 // existing column on the next startup.
 //
-// It used to record 0118, the number the migration had before it shipped as
-// 0121; main's 0118 is the cancelled-turns rebuild. A database that applied
-// 0121 before 0118 (a branch or nightly build) then never ran 0118, so heal
-// what that left behind first.
+// Earlier builds recorded the column as 0118, which on main is the
+// cancelled-turns rebuild, so first heal databases that skipped that rebuild.
 func prepareSessionReviewerAgentConfigMigration(db *sql.DB) error {
 	var gooseTable int
 	if err := db.QueryRow(
