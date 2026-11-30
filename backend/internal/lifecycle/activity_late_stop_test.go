@@ -1,6 +1,8 @@
 package lifecycle
 
 import (
+	"context"
+	"errors"
 	"sort"
 	"testing"
 	"time"
@@ -90,6 +92,44 @@ func TestActivity_LateStopFromAnEarlierTurnDoesNotIdleARunningTurn(t *testing.T)
 				t.Fatalf("activity = %s, want %s", got.Activity.State, tc.want)
 			}
 		})
+	}
+}
+
+// failTerminationStore fails every write that would terminate a session.
+type failTerminationStore struct{ *fakeStore }
+
+func (f failTerminationStore) UpdateSession(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.IsTerminated {
+		return errors.New("disk full")
+	}
+	return f.fakeStore.UpdateSession(ctx, rec)
+}
+
+// A termination that is not stored leaves the session running, so it must keep
+// the prompt fence: turn 1's late Stop still cannot idle turn 2.
+func TestActivity_FailedTerminationKeepsTheLateStopFence(t *testing.T) {
+	_, st, id, base := lateStopFixture()
+	m := New(failTerminationStore{st}, &fakeMessenger{})
+	for _, s := range []ports.ActivitySignal{
+		hookAt(base, domain.ActivityActive, "user-prompt-submit", 49*time.Millisecond),
+		hookAt(base, domain.ActivityActive, "user-prompt-submit", 147*time.Millisecond),
+	} {
+		if err := m.ApplyActivitySignal(ctx, id, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.MarkTerminated(ctx, id); err == nil {
+		t.Fatal("termination was stored; want the injected write failure")
+	}
+	if err := m.ApplyActivitySignal(ctx, id, hookAt(base, domain.ActivityIdle, "stop", 98*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := st.GetSession(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IsTerminated || got.Activity.State != domain.ActivityActive {
+		t.Fatalf("terminated=%v activity=%s, want a running session still active", got.IsTerminated, got.Activity.State)
 	}
 }
 

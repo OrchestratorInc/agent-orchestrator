@@ -554,7 +554,6 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		delete(m.flights, id)
 		delete(m.steps, id)
 		delete(m.kimiChildren, id)
-		delete(m.turnStarts, id)
 		terminated = true
 		beforeEnd = cur
 		return next, true
@@ -563,6 +562,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		return err
 	}
 	if terminated {
+		m.forgetTurnStart(id, beforeEnd.Metadata.RuntimeLaunchID)
 		m.delivery.SessionEnded(ctx, beforeEnd, deliverytelemetry.EndRuntimeDied)
 		// Route reaper-observed death through the same container-reap hook as
 		// every other terminal path (#2652): a crash/SIGKILL detected by the
@@ -1341,6 +1341,17 @@ type turnStart struct {
 	at       time.Time
 }
 
+// forgetTurnStart drops a terminated launch's turn start. It runs after the
+// termination is stored, so a failed write keeps the fence, and it leaves a
+// newer launch's entry alone. Caller must not hold m.mu.
+func (m *Manager) forgetTurnStart(id domain.SessionID, launchID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if start, ok := m.turnStarts[id]; ok && start.launchID == launchID {
+		delete(m.turnStarts, id)
+	}
+}
+
 // noteTurnStartLocked records an applied prompt hook's fire time as the
 // session's turn start when it is the newest for the launch. Caller must hold
 // m.mu.
@@ -1939,7 +1950,6 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 				delete(m.flights, id) // runs under m.mu (mutate holds it)
 				delete(m.steps, id)
 				delete(m.kimiChildren, id)
-				delete(m.turnStarts, id)
 				outcome = terminationApplied
 				return cur, true
 			}
@@ -1949,6 +1959,7 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		}
 		switch outcome {
 		case terminationApplied, terminationAlreadyApplied:
+			m.forgetTurnStart(id, launchID)
 			m.reapSessionContainers(ctx, id)
 			return nil
 		case terminationLaunchChanged:
