@@ -22,6 +22,7 @@ func TestDeriveActivityState(t *testing.T) {
 		{"permission blocked", "permission-blocked", domain.ActivityBlocked, true},
 		{"permission resolved", "permission-resolved", domain.ActivityActive, true},
 		{"settled turn", "stop", domain.ActivityIdle, true},
+		{"work after a settled turn", "idle", domain.ActivityIdle, true},
 		{"unknown event", "unknown", "", false},
 	}
 	for _, tt := range tests {

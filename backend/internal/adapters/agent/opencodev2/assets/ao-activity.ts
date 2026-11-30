@@ -48,6 +48,11 @@ export default {
     // Until the plugin has seen a prompt (for example when it subscribed
     // mid-turn), a new execution segment is the only evidence of a new turn.
     const promptedSessions = new Set()
+    // Sessions that reported work after their turn's stop without a new prompt
+    // (a compaction, a synthetic continuation, a queued prompt run as its own
+    // execution). That work reads as active, and its end cannot be a second
+    // stop, so it is settled with a non-boundary `idle` instead.
+    const reopenedSessions = new Set()
     const controller = new AbortController()
 
     let queue = Promise.resolve()
@@ -78,6 +83,7 @@ export default {
     // Activity is observational: report in order but asynchronously so it never blocks OpenCode.
     function report(event, sessionID, payload = {}) {
       if (!sessionID) return
+      if (event !== "stop" && event !== "idle" && stoppedSessions.has(sessionID)) reopenedSessions.add(sessionID)
       queue = queue.then(() => send(event, sessionID, payload))
     }
 
@@ -89,10 +95,20 @@ export default {
 
     // A second stop in the same turn would mark the completed conversation
     // checkpoint unsettled, so the turn boundary is emitted at most once.
+    // Returns whether this call reported it.
     function reportStop(sessionID) {
-      if (!sessionID || stoppedSessions.has(sessionID)) return
+      if (!sessionID || stoppedSessions.has(sessionID)) return false
       stoppedSessions.add(sessionID)
+      reopenedSessions.delete(sessionID)
       report("stop", sessionID)
+      return true
+    }
+
+    // End work reported after the turn's stop. `idle` is not a turn boundary,
+    // so it returns the session to idle without touching AO's checkpoint.
+    function settleIdle(sessionID) {
+      if (!reopenedSessions.delete(sessionID)) return
+      report("idle", sessionID)
     }
 
     function isChildSession(sessionID) {
@@ -176,7 +192,7 @@ export default {
           // after hook: close it as failed before the turn boundary.
           runningExecutions.delete(sessionID)
           failOpenTools(sessionID)
-          reportStop(sessionID)
+          if (!reportStop(sessionID)) settleIdle(sessionID)
           break
         case "session.status":
           if (!sessionID || isChildSession(sessionID)) break
@@ -188,8 +204,8 @@ export default {
             // A status-only session (no execution lifecycle on its bus) still
             // gets its boundary, but a session that reports executions is
             // stopped by their terminal so a mid-turn idle cannot end the turn.
-            if (executionSessions.has(sessionID)) break
-            reportStop(sessionID)
+            // Either way, work reported after the turn's stop settles to idle.
+            if (executionSessions.has(sessionID) || !reportStop(sessionID)) settleIdle(sessionID)
           } else if (data?.status?.type === "busy") {
             if (!promptedSessions.has(sessionID)) stoppedSessions.delete(sessionID)
             report("active", sessionID)
@@ -211,6 +227,7 @@ export default {
           ensureSession(root)
           promptedSessions.add(root)
           stoppedSessions.delete(root)
+          reopenedSessions.delete(root)
           // Forward only the prompt text; files and metadata stay native.
           const text = typeof item.payload?.text === "string" ? item.payload.text : ""
           report("user-prompt-submit", root, { prompt: text })

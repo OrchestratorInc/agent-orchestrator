@@ -642,8 +642,9 @@ func TestManagedV2PluginReportsUserPrompts(t *testing.T) {
 	}
 	// A turn's boundary is its execution terminal. Status idle can land between
 	// the steps of a running execution, so it may not end the turn once the
-	// session reports executions, and only a prompt may reopen a seen turn.
-	for _, marker := range []string{"executionSessions", "promptedSessions", "if (executionSessions.has(sessionID)) break"} {
+	// session reports executions, and only a prompt may reopen a seen turn. Work
+	// reported after the stop settles with a non-boundary idle instead.
+	for _, marker := range []string{"executionSessions", "promptedSessions", "reopenedSessions", `report("idle"`} {
 		if !strings.Contains(v2PluginSource, marker) {
 			t.Fatalf("managed v2 plugin missing turn-boundary wiring %q", marker)
 		}
@@ -770,11 +771,12 @@ process.stdin.on("end", () => {
 	}
 
 	// A mid-turn idle is not a stop, the execution terminal is, a trailing idle
-	// and a second segment add nothing, and the next prompt opens the next turn.
-	// A session without execution events still stops on its idle status.
+	// adds nothing, a second segment settles with a non-boundary idle instead of
+	// a second stop, and the next prompt opens the next turn. A session without
+	// execution events still stops on its idle status.
 	calls := readV2HookCalls(t, capture)
 	wantEvents := []string{
-		"session-start", "user-prompt-submit", "active", "active", "stop", "active",
+		"session-start", "user-prompt-submit", "active", "active", "stop", "active", "idle",
 		"user-prompt-submit", "active", "stop",
 		"session-start", "user-prompt-submit", "active", "stop", "user-prompt-submit", "stop",
 	}
@@ -804,6 +806,102 @@ process.stdin.on("end", () => {
 	for _, sessionID := range []string{"ses_dedupe", "ses_status_only"} {
 		if stops[sessionID] != prompts[sessionID] {
 			t.Fatalf("%s stops = %d, want one per prompt (%d) (%#v)", sessionID, stops[sessionID], prompts[sessionID], wantEvents)
+		}
+	}
+}
+
+func TestManagedV2PluginSettlesQueuedPromptsAndWorkAfterStop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake ao executable fixture uses a Unix shebang")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to execute the OpenCode 2 plugin fixture")
+	}
+
+	workspace := t.TempDir()
+	if err := New().GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace}); err != nil {
+		t.Fatal(err)
+	}
+	fixture := t.TempDir()
+	modulePath := filepath.Join(fixture, "ao-activity.mjs")
+	source, err := os.ReadFile(v2PluginPath(workspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = []byte(strings.Replace(string(source), "const HOOK_TIMEOUT_MS = 1_250", "const HOOK_TIMEOUT_MS = 10_000", 1))
+	writeV2TestFile(t, modulePath, string(source), 0o600)
+	capture := filepath.Join(fixture, "calls.jsonl")
+	writeV2TestFile(t, filepath.Join(fixture, "ao"), `#!/usr/bin/env node
+const fs = require("node:fs");
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", chunk => input += chunk);
+process.stdin.on("end", () => {
+  fs.appendFileSync(process.env.AO_TEST_CAPTURE, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), input, launch: process.env.AO_RUNTIME_LAUNCH_ID }) + "\n");
+  process.exit(9);
+});
+`, 0o755)
+	harness := writeV2Harness(t, fixture)
+	cmd := exec.CommandContext(context.Background(), node, harness, modulePath, workspace, "queued")
+	cmd.Env = append(os.Environ(),
+		"PATH="+fixture+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"AO_TEST_CAPTURE="+capture,
+		"AO_RUNTIME_LAUNCH_ID=launch-v2-7",
+	)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("plugin harness failed: %v\n%s", err, output)
+	}
+
+	type hookCall struct{ session, event string }
+	want := []hookCall{
+		// A prompt queued during a running execution that drains into the same
+		// execution: one terminal, one stop, nothing left active.
+		{"ses_coalesced", "session-start"}, {"ses_coalesced", "user-prompt-submit"}, {"ses_coalesced", "active"},
+		{"ses_coalesced", "user-prompt-submit"}, {"ses_coalesced", "stop"},
+		// The same prompt run as its own execution: the first terminal is the
+		// stop, so the second execution must settle with idle, not a second stop
+		// (which would unsettle the checkpoint) and not a bare active.
+		{"ses_separate", "session-start"}, {"ses_separate", "user-prompt-submit"}, {"ses_separate", "active"},
+		{"ses_separate", "user-prompt-submit"}, {"ses_separate", "stop"},
+		{"ses_separate", "active"}, {"ses_separate", "pre-tool-use"}, {"ses_separate", "post-tool-use"}, {"ses_separate", "idle"},
+		// A compaction after the turn's stop is not a prompt, so it cannot reopen
+		// the turn, and neither can a later busy status; both end idle.
+		{"ses_compact", "session-start"}, {"ses_compact", "user-prompt-submit"}, {"ses_compact", "active"}, {"ses_compact", "stop"},
+		{"ses_compact", "active"}, {"ses_compact", "idle"},
+		{"ses_compact", "active"}, {"ses_compact", "idle"},
+		// A status-only session that goes busy again after its stop.
+		{"ses_status", "session-start"}, {"ses_status", "user-prompt-submit"}, {"ses_status", "active"}, {"ses_status", "stop"},
+		{"ses_status", "active"}, {"ses_status", "idle"},
+	}
+	calls := readV2HookCalls(t, capture)
+	if len(calls) != len(want) {
+		t.Fatalf("calls = %#v, want %d", calls, len(want))
+	}
+	last := map[string]string{}
+	stops := map[string]int{}
+	for i, w := range want {
+		if !reflect.DeepEqual(calls[i].Args, []string{"hooks", "opencode-v2", w.event}) {
+			t.Fatalf("call %d args = %#v, want hooks/opencode-v2/%s", i, calls[i].Args, w.event)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(calls[i].Input)), &payload); err != nil {
+			t.Fatalf("call %d payload: %v", i, err)
+		}
+		if payload["session_id"] != w.session {
+			t.Fatalf("call %d session_id = %#v, want %s", i, payload["session_id"], w.session)
+		}
+		last[w.session] = w.event
+		if w.event == "stop" {
+			stops[w.session]++
+		}
+	}
+	for session, event := range last {
+		if event != "stop" && event != "idle" {
+			t.Fatalf("%s ended on %q, want stop or idle", session, event)
+		}
+		if stops[session] != 1 {
+			t.Fatalf("%s stops = %d, want exactly one", session, stops[session])
 		}
 	}
 }
@@ -935,6 +1033,63 @@ if (mode === "single") {
   emit({ type: "session.execution.started", data: { sessionID: "ses_prompts" } });
   emit({ type: "session.execution.succeeded", data: { sessionID: "ses_prompts" } });
   emit({ type: "session.status", data: { sessionID: "ses_prompts", status: { type: "idle" } } });
+  await flush();
+} else if (mode === "queued") {
+  const prompt = (sessionID, inboxID) => emit({
+    type: "session.inbox.enqueued",
+    data: { inboxID, sessionID, item: { type: "user", payload: { text: inboxID } } },
+  });
+  const execution = (sessionID, phase) => emit({ type: "session.execution." + phase, data: { sessionID } });
+  const status = (sessionID, type) => emit({ type: "session.status", data: { sessionID, status: { type } } });
+  // Prompt B is admitted while A runs and drains into the same execution.
+  emit({ type: "session.created", data: { sessionID: "ses_coalesced" } });
+  prompt("ses_coalesced", "inbox_ca");
+  execution("ses_coalesced", "started");
+  await flush();
+  prompt("ses_coalesced", "inbox_cb");
+  await flush();
+  execution("ses_coalesced", "succeeded");
+  status("ses_coalesced", "idle");
+  await flush();
+  // Prompt B is admitted while A runs, then runs as its own execution.
+  emit({ type: "session.created", data: { sessionID: "ses_separate" } });
+  prompt("ses_separate", "inbox_sa");
+  execution("ses_separate", "started");
+  await flush();
+  prompt("ses_separate", "inbox_sb");
+  await flush();
+  execution("ses_separate", "succeeded");
+  await flush();
+  execution("ses_separate", "started");
+  await flush();
+  await callbacks["tool:execute.before"]({ sessionID: "ses_separate", tool: "read", id: "call_b" });
+  await callbacks["tool:execute.after"]({ sessionID: "ses_separate", tool: "read", id: "call_b", status: "completed" });
+  execution("ses_separate", "succeeded");
+  status("ses_separate", "idle");
+  await flush();
+  // A compaction runs its own execution after the turn's stop, then the
+  // session reports busy and idle again without a prompt.
+  emit({ type: "session.created", data: { sessionID: "ses_compact" } });
+  prompt("ses_compact", "inbox_pa");
+  execution("ses_compact", "started");
+  execution("ses_compact", "succeeded");
+  await flush();
+  emit({ type: "session.inbox.enqueued", data: { inboxID: "inbox_compaction", sessionID: "ses_compact", item: { type: "compaction", payload: {} } } });
+  execution("ses_compact", "started");
+  execution("ses_compact", "succeeded");
+  status("ses_compact", "idle");
+  await flush();
+  status("ses_compact", "busy");
+  status("ses_compact", "idle");
+  await flush();
+  // A status-only session goes busy again after its stop.
+  emit({ type: "session.created", data: { sessionID: "ses_status" } });
+  prompt("ses_status", "inbox_st");
+  status("ses_status", "busy");
+  status("ses_status", "idle");
+  await flush();
+  status("ses_status", "busy");
+  status("ses_status", "idle");
   await flush();
 } else if (mode === "dedupe") {
   const prompt = (sessionID, inboxID, text) => emit({

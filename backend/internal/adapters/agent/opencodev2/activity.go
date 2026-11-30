@@ -10,7 +10,8 @@ func DeriveActivityState(event string, _ []byte) (domain.ActivityState, bool) {
 		return domain.ActivityActive, true
 	case "permission-blocked":
 		return domain.ActivityBlocked, true
-	case "stop":
+	// idle ends work reported after a turn's stop without being a turn boundary.
+	case "stop", "idle":
 		return domain.ActivityIdle, true
 	default:
 		return "", false
