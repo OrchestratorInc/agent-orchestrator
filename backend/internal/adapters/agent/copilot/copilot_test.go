@@ -1123,7 +1123,8 @@ func TestCopilotManagedHooksUseDocumentedEventNames(t *testing.T) {
 	wantEventByCommand := map[string]string{
 		"session-start":      "sessionStart",
 		"user-prompt-submit": "userPromptSubmitted",
-		"permission-request": "preToolUse",
+		"pre-tool-use":       "preToolUse",
+		"post-tool-use":      "postToolUse",
 		"stop":               "agentStop",
 	}
 	if len(copilotManagedHooks) != len(wantEventByCommand) {

@@ -5,14 +5,49 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// Copilot deliberately implements only TerminalSurfaceInspector, which AO
-// feeds the rendered screen. TerminalActivityDetector and EmptyComposerDetector
-// receive the raw output stream, where Copilot's cursor-positioned redraws
-// never form a composer, so declaring them would stall message delivery.
-var _ ports.TerminalSurfaceInspector = (*Plugin)(nil)
+// Copilot's cursor-positioned redraws never form a composer in the raw output
+// stream, so its terminal detectors declare RequiresRenderedActivity: the
+// activity observer, message delivery and interface switches all read the
+// rendered screen InspectTerminalSurface understands.
+var (
+	_ ports.TerminalSurfaceInspector           = (*Plugin)(nil)
+	_ ports.TerminalActivityDetector           = (*Plugin)(nil)
+	_ ports.ContinuousTerminalActivityDetector = (*Plugin)(nil)
+	_ ports.EmptyComposerDetector              = (*Plugin)(nil)
+)
+
+// RequiresRenderedActivity asks every terminal reader for the rendered screen.
+func (*Plugin) RequiresRenderedActivity() bool { return true }
+
+// ContinuouslyDetectTerminalActivity reads the screen on every pass: an
+// approval dialog fires no hook, so the screen is the only evidence of it.
+func (*Plugin) ContinuouslyDetectTerminalActivity() bool { return true }
+
+// DetectTerminalActivity maps a recognized frame onto activity: an approval or
+// folder-trust dialog waits for the user, the busy footer is a running turn,
+// and an empty composer under the idle footer is idle. Any other frame is
+// unknown.
+func (p *Plugin) DetectTerminalActivity(output string) (domain.ActivityState, bool) {
+	switch p.InspectTerminalSurface(output).Work {
+	case ports.TerminalSurfaceWorkWaitingInput:
+		return domain.ActivityWaitingInput, true
+	case ports.TerminalSurfaceWorkActive:
+		return domain.ActivityActive, true
+	case ports.TerminalSurfaceWorkIdle:
+		return domain.ActivityIdle, true
+	default:
+		return "", false
+	}
+}
+
+// ComposerIsEmpty reports a recognized composer that holds no human draft.
+func (p *Plugin) ComposerIsEmpty(output string) bool {
+	return p.InspectTerminalSurface(output).Composer == ports.TerminalComposerEmpty
+}
 
 // copilotFooterScan bounds how far up from the bottom dialogs are looked for.
 // Copilot paints its composer and dialogs at the bottom of the viewport.
