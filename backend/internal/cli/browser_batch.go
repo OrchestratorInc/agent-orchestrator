@@ -50,6 +50,9 @@ type browserBatchStepResult struct {
 	// remote marks a step forwarded to a remote agent browser, whose query
 	// commands (is, eval, cookies, ...) answer only in their output.
 	remote bool
+	// changed marks a step whose output reports what it changed on the page,
+	// which is worth showing like a read step's output.
+	changed bool
 }
 
 type browserBatchResult struct {
@@ -460,6 +463,11 @@ func (c *commandContext) runBrowserBatch(ctx context.Context, steps [][]string, 
 		stepResult.Output = output
 		summary, failure := browserBatchAssess(observations)
 		stepResult.Summary = summary
+		for _, observation := range observations {
+			if _, ok := observation.result["change"].(map[string]any); ok {
+				stepResult.changed = true
+			}
+		}
 		switch {
 		case err != nil:
 			stepResult.Status = "failed"
@@ -630,7 +638,7 @@ func writeBrowserBatchStep(w io.Writer, step browserBatchStepResult, verbose boo
 		fmt.Fprintf(&b, "\n    error: %s", step.Error)
 	}
 	b.WriteString("\n")
-	showOutput := step.Status == "failed" || (step.Status == "ok" && (verbose || step.remote || browserBatchIsReadStep(step.Args)))
+	showOutput := step.Status == "failed" || (step.Status == "ok" && (verbose || step.remote || step.changed || browserBatchIsReadStep(step.Args)))
 	if output := strings.TrimRight(step.Output, "\n"); showOutput && output != "" {
 		b.WriteString(output + "\n")
 	}

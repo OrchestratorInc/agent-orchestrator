@@ -853,7 +853,23 @@ func withApprovalHint(stderr io.Writer, run func() error) error {
 	return err
 }
 
+// browserChangeReportingActions are page actions whose result can report what
+// they changed on the page. The CLI asks for that report on every one, so an
+// agent sees an action's effect without another snapshot.
+var browserChangeReportingActions = map[string]bool{
+	"click": true, "dblclick": true, "check": true, "uncheck": true, "fill": true,
+	"type": true, "select": true, "press": true, "drag": true, "act": true,
+}
+
 func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, args map[string]any, jsonOutput bool) error {
+	if browserChangeReportingActions[action] {
+		withReport := make(map[string]any, len(args)+1)
+		for key, value := range args {
+			withReport[key] = value
+		}
+		withReport["reportChanges"] = true
+		args = withReport
+	}
 	var resp browserCommandResponseDTO
 	call := func() (err error) {
 		resp, err = c.browserAction(cmd.Context(), action, args)
@@ -949,11 +965,62 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 	if strings.HasPrefix(action, "network-") {
 		return writeBrowserNetworkResult(cmd, action, result)
 	}
+	if change, ok := result["change"].(map[string]any); ok {
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Browser "+action+" completed."); err != nil {
+			return err
+		}
+		return writeBrowserChange(cmd.OutOrStdout(), change)
+	}
 	if currentURL, ok := result["url"].(string); ok && currentURL != "" {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), browserUntrustedText(currentURL))
 		return err
 	}
 	_, err := fmt.Fprintln(cmd.OutOrStdout(), "Browser "+action+" completed.")
+	return err
+}
+
+// writeBrowserChange prints what an action changed on the page, as the
+// browser host reported it. Page text stays inside the untrusted markers.
+func writeBrowserChange(w io.Writer, change map[string]any) error {
+	status, _ := change["status"].(string)
+	currentURL, _ := change["url"].(string)
+	var b strings.Builder
+	switch status {
+	case "changed":
+		var counts []string
+		for _, key := range []string{"changed", "added", "removed"} {
+			if n := numberInt(change[key]); n > 0 {
+				counts = append(counts, fmt.Sprintf("%d %s", n, key))
+			}
+		}
+		var lines []string
+		for _, raw := range anySlice(change["lines"]) {
+			if line, ok := raw.(string); ok {
+				lines = append(lines, line)
+			}
+		}
+		fmt.Fprintf(&b, "Page changes (%s):\n%s\n", strings.Join(counts, ", "), browserUntrustedText(strings.Join(lines, "\n")))
+		if omitted := numberInt(change["omitted"]); omitted > 0 {
+			fmt.Fprintf(&b, "%d more change lines not shown; run `ao browser snapshot` to read the whole page.\n", omitted)
+		}
+	case "replaced":
+		fmt.Fprintf(&b, "Most of the page changed (%d changed, %d added, %d removed); run `ao browser snapshot` to read it.\n",
+			numberInt(change["changed"]), numberInt(change["added"]), numberInt(change["removed"]))
+	case "unchanged":
+		fmt.Fprintf(&b, "No page change seen within %.1f s.\n", float64(numberInt(change["waitedMs"]))/1000)
+	case "navigated":
+		b.WriteString("The page navigated; run `ao browser snapshot` to read it:\n" + browserUntrustedText(currentURL) + "\n")
+		currentURL = ""
+	case "unavailable":
+		reason, _ := change["reason"].(string)
+		b.WriteString("No change report: " + reason + "\n")
+	default:
+		return nil
+	}
+	if currentURL != "" {
+		b.WriteString("The page URL is now:\n" + browserUntrustedText(currentURL) + "\n")
+	}
+	_, err := io.WriteString(w, b.String())
 	return err
 }
 
@@ -1038,6 +1105,12 @@ func writeBrowserActResult(cmd *cobra.Command, result map[string]any) error {
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Element matched; input dispatched: %s [ref=%s]%s\n%s\n", role, ref, suffix, browserUntrustedText(name)); err != nil {
 			return err
 		}
+		change, hasChange := result["change"].(map[string]any)
+		if hasChange {
+			if err := writeBrowserChange(cmd.OutOrStdout(), change); err != nil {
+				return err
+			}
+		}
 		if postcondition, ok := result["postcondition"].(map[string]any); ok {
 			status, _ := postcondition["status"].(string)
 			kind, _ := postcondition["kind"].(string)
@@ -1056,6 +1129,10 @@ func writeBrowserActResult(cmd *cobra.Command, result map[string]any) error {
 				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Navigation: cancelled (%s)\n", reason)
 				return err
 			}
+		}
+		// A change report already shows what the action did on the page.
+		if hasChange {
+			return nil
 		}
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), "No application postcondition requested; element matching is not proof of application success.")
 		return err

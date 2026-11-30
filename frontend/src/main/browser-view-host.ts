@@ -64,6 +64,7 @@ import type { BrowserHistoryStore } from "./browser-history-store";
 import type { BrowserDownloadManager } from "./browser-download-manager";
 import type { BrowserDownloadActionInput } from "../shared/browser-downloads";
 import { matchInstruction } from "./browser-act-matcher";
+import { type ActionChange, type TypedValue, describeSnapshotChange } from "./browser-action-change";
 import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport, type RemoteTabReport } from "../shared/remote-tab";
 import type { ActCandidate } from "./browser-act-matcher";
@@ -811,6 +812,16 @@ type BrowserSessionEntry = {
     tabId: string;
     interactive: boolean;
     revision: number;
+  };
+  // Orchestrator's own last compact read of the agent's page, which the next
+  // action's change report is measured from. Separate from the agent's
+  // snapshots and their delta baseline.
+  actionChangeBaseline?: {
+    tabId: string;
+    document: number;
+    text: string;
+    // Values the agent typed into this document, never echoed in a report.
+    typed: TypedValue[];
   };
   nativeOperationQueue: Promise<void>;
   devtoolsPlacement: BrowserDevToolsPlacement;
@@ -5114,6 +5125,104 @@ export function createBrowserViewHost(
             nativeSignal,
           );
         };
+        // Compact snapshot text (with refs and visible text) for change
+        // reports; undefined when the page cannot be read right now.
+        const readPageForChanges = async (): Promise<string | undefined> => {
+          try {
+            const read = await runNative("snapshot", { interactive: false });
+            return typeof read.snapshot === "string" ? read.snapshot : undefined;
+          } catch (error) {
+            if (signal?.aborted) throw error;
+            return undefined;
+          }
+        };
+        // The read a change report is measured from: Orchestrator's last read
+        // of this document, or a fresh one before the action.
+        const changeBaselineFor = async (target: BrowserEntry) => {
+          const current = session.actionChangeBaseline;
+          if (current && current.tabId === target.tabId && current.document === target.documentGeneration)
+            return current;
+          const document = target.documentGeneration;
+          const text = await readPageForChanges();
+          if (text === undefined || target.documentGeneration !== document) return undefined;
+          const baseline = { tabId: target.tabId, document, text, typed: [] as TypedValue[] };
+          session.actionChangeBaseline = baseline;
+          return baseline;
+        };
+        // What the action changed on the agent's page, read right after it
+        // and again briefly while nothing has changed yet. Never throws for a
+        // dispatched action: a report it cannot make says why instead.
+        const observeActionChange = async (
+          before: { tabId: string; document: number; url: string },
+          baseline: { text: string; typed: TypedValue[] } | undefined,
+          justTyped?: TypedValue,
+        ): Promise<ActionChange> => {
+          const started = Date.now();
+          const typed = [...(baseline?.typed ?? []), ...(justTyped ? [justTyped] : [])];
+          const navigated = (): ActionChange | undefined => {
+            const now = agentEntry(session);
+            if (now.tabId === before.tabId && now.documentGeneration === before.document) return undefined;
+            session.actionChangeBaseline = undefined;
+            const title = sanitizeBrowserTitle(now.view.webContents.getTitle());
+            return {
+              status: "navigated",
+              url: sanitizeBrowserURL(now.view.webContents.getURL()),
+              ...(title ? { title } : {}),
+              waitedMs: Date.now() - started,
+            };
+          };
+          try {
+            for (let attempt = 0; ; attempt += 1) {
+              const movedBefore = navigated();
+              if (movedBefore) return movedBefore;
+              const text = await readPageForChanges();
+              const movedAfter = navigated();
+              if (movedAfter) return movedAfter;
+              const now = agentEntry(session);
+              const rawURL = now.view.webContents.getURL();
+              const url = rawURL !== before.url ? { url: sanitizeBrowserURL(rawURL) } : {};
+              if (text === undefined)
+                return { status: "unavailable", reason: "Orchestrator could not read the page after the action.", ...url };
+              session.actionChangeBaseline = { tabId: now.tabId, document: now.documentGeneration, text, typed };
+              if (!baseline)
+                return {
+                  status: "unavailable",
+                  reason: "Orchestrator had no earlier read of this page to compare with; later actions on it report their changes.",
+                  ...url,
+                };
+              const change = describeSnapshotChange(baseline.text, text, undefined, typed);
+              const waitedMs = Date.now() - started;
+              if (change?.replaced) {
+                const { changed, added, removed } = change;
+                return { status: "replaced", changed, added, removed, ...url, waitedMs };
+              }
+              if (change) return { status: "changed", ...change, ...url, waitedMs };
+              if (attempt >= ACTION_CHANGE_RECHECK_DELAYS_MS.length) return { status: "unchanged", waitedMs, ...url };
+              await waitForActionPoll(signal, ACTION_CHANGE_RECHECK_DELAYS_MS[attempt]);
+            }
+          } catch (error) {
+            if (signal?.aborted) throw error;
+            return { status: "unavailable", reason: "Orchestrator could not read the page after the action." };
+          }
+        };
+        // The `ao browser` CLI asks every page action for a change report.
+        const reportChanges = args.reportChanges === true;
+        // Runs a page action and, when asked, attaches what it changed.
+        const withActionChange = async <T extends Record<string, unknown>>(
+          dispatch: () => Promise<T>,
+          justTyped?: TypedValue,
+        ): Promise<T & { change?: ActionChange }> => {
+          if (!reportChanges) return dispatch();
+          const target = agentEntry(session);
+          const before = {
+            tabId: target.tabId,
+            document: target.documentGeneration,
+            url: target.view.webContents.getURL(),
+          };
+          const baseline = await changeBaselineFor(target);
+          const result = await dispatch();
+          return { ...result, change: await observeActionChange(before, baseline, justTyped) };
+        };
         switch (action) {
           case "open": {
             const url = stringArg(
@@ -5302,6 +5411,12 @@ export function createBrowserViewHost(
                     runNative,
                   )
                 : false;
+              const changeBefore = {
+                tabId: actionEntry.tabId,
+                document: actionEntry.documentGeneration,
+                url: actionEntry.view.webContents.getURL(),
+              };
+              const changeBaseline = reportChanges ? await changeBaselineFor(actionEntry) : undefined;
               const result = await runNative(
                 verb,
                 nativeArgsForRef(candidate.ref),
@@ -5330,6 +5445,14 @@ export function createBrowserViewHost(
                       generations.blockedNavigationGeneration
                     ? { status: "cancelled", reason: "beforeunload" }
                     : { status: "not-observed" };
+              const after = actionFacts(resultEntry);
+              const change = reportChanges
+                ? await observeActionChange(
+                    changeBefore,
+                    changeBaseline,
+                    value !== undefined ? { ref: candidate.ref, text: value } : undefined,
+                  )
+                : undefined;
               return {
                 // "matched" remains element-resolution status. inputDispatched and
                 // postcondition report the distinct action/application outcomes.
@@ -5339,9 +5462,10 @@ export function createBrowserViewHost(
                 result,
                 inputDispatched: true,
                 before,
-                after: actionFacts(resultEntry),
+                after,
                 navigation,
                 ...(observed ? { postcondition: observed } : {}),
+                ...(change ? { change } : {}),
                 retried,
                 untrustedExternalContent: true,
               };
@@ -5399,24 +5523,36 @@ export function createBrowserViewHost(
               );
             }
           }
-          case "click":
+          case "click": {
             if (args.human === true) assertPanelPainted(session);
-            return runNative(action, {
-              ref: stringArg(
-                args,
-                "ref",
-                "REFERENCE_REQUIRED",
-                "ref is required",
-              ),
-              ...(args.human === true ? { human: true } : {}),
-            }, signal, args.human === true ? async () => assertPanelPainted(session) : undefined);
+            const ref = stringArg(
+              args,
+              "ref",
+              "REFERENCE_REQUIRED",
+              "ref is required",
+            );
+            return withActionChange(() =>
+              runNative(action, {
+                ref,
+                ...(args.human === true ? { human: true } : {}),
+              }, signal, args.human === true ? async () => assertPanelPainted(session) : undefined),
+            );
+          }
           case "dblclick":
+          case "check":
+          case "uncheck": {
+            const ref = stringArg(
+              args,
+              "ref",
+              "REFERENCE_REQUIRED",
+              "ref is required",
+            );
+            return withActionChange(() => runNative(action, { ref }));
+          }
           case "focus":
           case "hover":
           case "highlight":
           case "scrollintoview":
-          case "check":
-          case "uncheck":
             return runNative(action, {
               ref: stringArg(
                 args,
@@ -5426,8 +5562,8 @@ export function createBrowserViewHost(
               ),
             });
           case "fill":
-          case "type":
-            return runNative(action, {
+          case "type": {
+            const nativeArgs = {
               ref: stringArg(
                 args,
                 "ref",
@@ -5441,7 +5577,12 @@ export function createBrowserViewHost(
                 "text is required",
                 true,
               ),
+            };
+            return withActionChange(() => runNative(action, nativeArgs), {
+              ref: nativeArgs.ref,
+              text: nativeArgs.text,
             });
+          }
           case "press": {
             // Backspace or Delete in a filled field would leave a value the
             // redactor no longer recognises; such keys never reach it.
@@ -5456,23 +5597,19 @@ export function createBrowserViewHost(
               if (locked) throw browserError("BROWSER_SECRET_FIELD_LOCKED", locked);
             };
             await refuseIfFilledFieldFocused(agentEntry(session));
-            return runNative(
-              action,
-              {
-                key: stringArg(
-                  args,
-                  "key",
-                  "INVALID_ARGUMENT",
-                  "key is required",
-                ),
-              },
-              signal,
-              refuseIfFilledFieldFocused,
+            const key = stringArg(
+              args,
+              "key",
+              "INVALID_ARGUMENT",
+              "key is required",
+            );
+            return withActionChange(() =>
+              runNative(action, { key }, signal, refuseIfFilledFieldFocused),
             );
           }
-          case "drag":
+          case "drag": {
             if (args.human === true) assertPanelPainted(session);
-            return runNative(action, {
+            const nativeArgs = {
               ref: stringArg(
                 args,
                 "ref",
@@ -5486,7 +5623,11 @@ export function createBrowserViewHost(
                 "target ref is required",
               ),
               ...(args.human === true ? { human: true } : {}),
-            }, signal, args.human === true ? async () => assertPanelPainted(session) : undefined);
+            };
+            return withActionChange(() =>
+              runNative(action, nativeArgs, signal, args.human === true ? async () => assertPanelPainted(session) : undefined),
+            );
+          }
           case "unhighlight":
             return agentURLResult(await unhighlightEntry(entry));
           case "tabs":
@@ -5544,8 +5685,8 @@ export function createBrowserViewHost(
               ),
               amount: numberArg(args.amount, 1, 5_000) || 600,
             });
-          case "select":
-            return runNative(action, {
+          case "select": {
+            const nativeArgs = {
               ref: stringArg(
                 args,
                 "ref",
@@ -5559,7 +5700,9 @@ export function createBrowserViewHost(
                 "value is required",
                 true,
               ),
-            });
+            };
+            return withActionChange(() => runNative(action, nativeArgs));
+          }
           case "get": {
             const property = stringArg(
               args,
@@ -6158,6 +6301,9 @@ type ActionNativeRunner = (
 ) => Promise<Record<string, unknown>>;
 
 const ACTION_POSTCONDITION_POLL_INTERVAL_MS = 200;
+// A change report reads the page right after the action, then again after
+// these pauses while nothing has changed yet: about half a second in all.
+const ACTION_CHANGE_RECHECK_DELAYS_MS = [150, 350];
 const ACTION_OBSERVATION_DEADLINE = Symbol("action-observation-deadline");
 
 function actionFacts(entry: BrowserEntry): Record<string, unknown> {

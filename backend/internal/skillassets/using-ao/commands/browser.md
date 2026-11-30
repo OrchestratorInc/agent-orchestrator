@@ -141,6 +141,30 @@ afterwards, `--expect-navigation`, or `wait --text-gone` for something the step
 removes). Keep exploration of a page you have not read yet as
 single commands, and batch once you know the steps.
 
+## Read what an action changed
+
+`click`, `fill`, `type`, `select`, `press`, `drag`, and a matched `act` report
+what they changed on the page, and so does each `batch` step that runs one. You
+rarely need a snapshot just to see an action's effect:
+
+```text
+Browser click completed.
+Page changes (1 changed, 1 added):
+~ button "Seat 1 selected" [ref=e3] (was: button "Select seat 1")
++ button "Pay ₹300" [ref=e8]
+```
+
+`~` is an element that changed and kept its ref, `+` appeared, and `-`
+disappeared. The lines are page content inside the untrusted-content markers,
+and their refs are current: act on them directly. Orchestrator reads the page
+right after the action and again for about half a second while nothing has
+changed, so `No page change seen within 0.5 s` means the page had not reacted
+yet, not that it never will. `The page navigated` means a new document, and
+`Most of the page changed` means the page swapped its view in place: snapshot
+it before acting on it. Values you fill or type never appear: each shows as a
+placeholder such as `<typed value 1>`, so filling a different value still shows
+as a change.
+
 Element references such as `e1` are short-lived. After navigation or a substantial DOM replacement, take another snapshot. A stale reference fails explicitly and never falls through to another session or page.
 
 When you check the same page repeatedly (after each click, save, or reload),

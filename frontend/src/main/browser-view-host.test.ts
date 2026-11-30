@@ -8069,3 +8069,162 @@ describe("remote session partitions", () => {
 		expect(sessionBrowserPartition(null, "h_box")).not.toContain("-host-");
 	});
 });
+
+describe("browser action change reports", () => {
+	const compact = (...lines: string[]) => lines.join("\n");
+	// Compact reads (snapshot without --interactive) answer from `pages` in
+	// order, repeating the last one; interactive snapshots serve act matching.
+	function setupChangeHost(
+		pages: (string | Error)[],
+		onAction?: (action: string, host: ReturnType<typeof setupHost>) => void,
+	) {
+		const reads = [...pages];
+		let last: string | Error = reads[0] ?? "";
+		let page: ReturnType<typeof setupHost>;
+		const runtime = {
+			runAction: vi.fn(async (_sessionId: string, action: string, args: Record<string, unknown>) => {
+				if (action === "snapshot" && args.interactive) {
+					return {
+						snapshot: '- button "Select seat 1" [ref=e3]',
+						refs: { e3: { role: "button", name: "Select seat 1" } },
+					};
+				}
+				if (action === "snapshot") {
+					if (reads.length) last = reads.shift()!;
+					if (last instanceof Error) throw last;
+					return { snapshot: last, refs: {} };
+				}
+				onAction?.(action, page);
+				return { clicked: true };
+			}),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		page = setupHost(runtime);
+		const calls = () =>
+			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls
+				.filter((call: unknown[]) => call[1] !== "tab-list")
+				.map((call: unknown[]) => [call[1], call[2]]);
+		return { ...page, calls };
+	}
+	const before = compact('- button "Select seat 1" [ref=e3]', '- button "Close picker" [ref=e5]');
+	const selected = compact(
+		'- button "Seat 1 selected" [ref=e3]',
+		'- button "Close picker" [ref=e5]',
+		'- button "Pay ₹300" [ref=e8]',
+	);
+
+	it("reads the page before and after a click and reports what changed", async () => {
+		const { host, calls } = setupChangeHost([before, selected]);
+
+		const result = (await host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as Record<string, unknown>;
+
+		expect(result.change).toMatchObject({
+			status: "changed",
+			changed: 1,
+			added: 1,
+			removed: 0,
+			lines: ['~ button "Seat 1 selected" [ref=e3] (was: button "Select seat 1")', '+ button "Pay ₹300" [ref=e8]'],
+		});
+		expect(calls()).toEqual([
+			["snapshot", { interactive: false }],
+			["click", { ref: "e3" }],
+			["snapshot", { interactive: false }],
+		]);
+	});
+
+	it("measures the next action from the last read instead of reading again first", async () => {
+		const cleared = compact('- button "Select seat 1" [ref=e3]', '- button "Close picker" [ref=e5]');
+		const { host, calls } = setupChangeHost([before, selected, cleared]);
+
+		await host.execute("sess-1", "click", { ref: "e3", reportChanges: true });
+		const result = (await host.execute("sess-1", "click", { ref: "e5", reportChanges: true })) as Record<string, unknown>;
+
+		expect(result.change).toMatchObject({
+			status: "changed",
+			lines: ['~ button "Select seat 1" [ref=e3] (was: button "Seat 1 selected")', '- button "Pay ₹300" [ref=e8]'],
+		});
+		expect(calls().filter(([action]) => action === "snapshot")).toHaveLength(3);
+	});
+
+	it("checks again briefly before reporting that nothing changed", async () => {
+		const { host, calls } = setupChangeHost([before]);
+
+		const result = (await host.execute("sess-1", "click", { ref: "e5", reportChanges: true })) as Record<string, unknown>;
+
+		expect(result.change).toMatchObject({ status: "unchanged" });
+		expect((result.change as { waitedMs: number }).waitedMs).toBeGreaterThanOrEqual(450);
+		// One read before, then three after: right away and after two pauses.
+		expect(calls().filter(([action]) => action === "snapshot")).toHaveLength(4);
+	});
+
+	it("reports a new document as navigation and reads it afresh before the next action", async () => {
+		let navigations = 0;
+		const next = '- heading "Next" [ref=e1]';
+		const { host, calls } = setupChangeHost([before, next, `${next}\n- StaticText "Saved"`], (action, page) => {
+			if (action !== "click" || navigations++ > 0) return;
+			page.setCurrentURL("http://localhost:5173/next");
+			page.webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/next" as never);
+		});
+
+		const result = (await host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as Record<string, unknown>;
+		await host.execute("sess-1", "click", { ref: "e1", reportChanges: true });
+
+		expect(result.change).toMatchObject({ status: "navigated", url: "http://localhost:5173/next" });
+		// The navigation report diffs nothing; the next action reads the new page first.
+		expect(calls().map(([action]) => action)).toEqual(["snapshot", "click", "snapshot", "click", "snapshot"]);
+	});
+
+	it("reads nothing extra and reports nothing unless asked", async () => {
+		const { host, calls } = setupChangeHost([before, selected]);
+
+		const result = (await host.execute("sess-1", "click", { ref: "e3" })) as Record<string, unknown>;
+
+		expect(result.change).toBeUndefined();
+		expect(calls()).toEqual([["click", { ref: "e3" }]]);
+	});
+
+	it("never echoes a typed value, then or in a later report on the same page", async () => {
+		const field = compact('- textbox "Password" [ref=e6]', '- button "Clear" [ref=e7]');
+		const filled = compact('- textbox "Password" [ref=e6]: s3cret-pw', '- button "Clear" [ref=e7]');
+		const { host } = setupChangeHost([field, filled, field]);
+
+		const fill = await host.execute("sess-1", "fill", { ref: "e6", text: "s3cret-pw", reportChanges: true });
+		const clear = await host.execute("sess-1", "click", { ref: "e7", reportChanges: true });
+
+		expect(JSON.stringify([fill, clear])).not.toContain("s3cret-pw");
+		expect((fill as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6]: <typed value 1> (was: textbox "Password")',
+		]);
+		expect((clear as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6] (was: textbox "Password": <typed value 1>)',
+		]);
+	});
+
+	it("still returns the action's result when the page cannot be read afterwards", async () => {
+		const { host } = setupChangeHost([before, new Error("document changed while capturing")]);
+
+		const result = (await host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as Record<string, unknown>;
+
+		expect(result).toMatchObject({
+			clicked: true,
+			change: { status: "unavailable", reason: "Orchestrator could not read the page after the action." },
+		});
+	});
+
+	it("attaches the change to a matched act", async () => {
+		const { host } = setupChangeHost([before, selected]);
+
+		const result = (await host.execute("sess-1", "act", {
+			instruction: "select seat 1",
+			reportChanges: true,
+		})) as Record<string, unknown>;
+
+		expect(result).toMatchObject({
+			outcome: "matched",
+			resolvedRef: "e3",
+			change: { status: "changed", changed: 1, added: 1 },
+		});
+	});
+});
