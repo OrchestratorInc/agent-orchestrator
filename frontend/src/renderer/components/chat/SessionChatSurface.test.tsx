@@ -103,7 +103,7 @@ const sideMocks = vi.hoisted(() => ({
 	activeId: "existing-side" as string | undefined,
 	attach: undefined as undefined | ((excerpt: ChatDraftExcerptReference) => Promise<void>),
 	agentSwitch: undefined as AgentSwitchProps | undefined,
-	retryControl: undefined as { resumeOnPick?: () => unknown; retry: (turnId: string) => unknown } | undefined,
+	retryControl: undefined as { resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	workspaceSend: undefined as
@@ -590,13 +590,41 @@ describe("SessionChatSurface usage-limited chat", () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
 		});
 		await act(async () => {
-			await sideMocks.retryControl?.resumeOnPick?.();
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
 		});
-		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
-			text: "Continue from where you stopped.",
-			continuation: true,
+		// A plain message: the daemon refuses to continue a task that failed instead of stopping.
+		const sent = conversationCommandState.send.mock.calls[0]![0];
+		expect(sent).toEqual(expect.objectContaining({
+			text: expect.stringContaining("usage limit"),
 			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: "chosen-model" }),
 		}));
+		expect(sent.continuation).toBeUndefined();
+	});
+
+	it("reuses one message id for a Resume whose request got no answer, and a new one for the next", async () => {
+		withTurns([limited]);
+		conversationCommandState.send = vi.fn().mockRejectedValueOnce(new Error("no answer")).mockResolvedValue(undefined);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited").catch(() => undefined);
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		const [first, second] = conversationCommandState.send.mock.calls.map(([input]) => (input as { clientMessageId: string }).clientMessageId);
+		expect(first).toBeTruthy();
+		expect(second).toBe(first);
+		// Resolved: the next Resume, for another turn, is a new message.
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
+		});
+		expect((conversationCommandState.send.mock.calls[2]![0] as { clientMessageId: string }).clientMessageId).not.toBe(first);
 	});
 });
 

@@ -117,7 +117,7 @@ describe("ChatWorkspace retry", () => {
 		const resumeOnPick = vi.fn();
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry, resumeOnPick }} />);
 		await userEvent.click(screen.getByRole("button", { name: "Resume" }));
-		expect(resumeOnPick).toHaveBeenCalledTimes(1);
+		expect(resumeOnPick).toHaveBeenCalledWith("turn-1");
 		expect(retry).not.toHaveBeenCalled();
 	});
 

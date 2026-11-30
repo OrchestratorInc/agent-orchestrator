@@ -145,11 +145,10 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 	}
 }
 
-// A failed turn holds the queue, so the chat is idle with messages still queued.
-// The user must be able to move such a chat to another agent without Force, which
-// would cancel what is queued; the queued messages go on with the chat.
-func TestPlainProviderSwitchMovesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T) {
-	h, _, _ := newEditHarness(t, false)
+// holdQueueBehindUsageLimit leaves the chat idle with a failed usage-limit turn and one
+// message queued behind it, the state a limited chat is in.
+func holdQueueBehindUsageLimit(t *testing.T, h *harness) {
+	t.Helper()
 	ctx := context.Background()
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman}); err != nil {
 		t.Fatalf("Send: %v", err)
@@ -169,6 +168,15 @@ func TestPlainProviderSwitchMovesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T
 		}
 		return states[domain.TurnStateFailed] == 1 && states[domain.TurnStateQueued] == 1 && states[domain.TurnStateRunning] == 0
 	})
+}
+
+// A failed turn holds the queue, so the chat is idle with messages still queued.
+// The user must be able to move such a chat to another agent without Force, which
+// would cancel what is queued; the queued messages go on with the chat.
+func TestPlainProviderSwitchMovesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	holdQueueBehindUsageLimit(t, h)
 
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "held-queue",
@@ -197,6 +205,38 @@ func TestPlainProviderSwitchMovesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T
 			t.Logf("turn %s state=%s err=%q", turn.ID, turn.State, turn.ErrorMessage)
 		}
 		t.Fatalf("queued turns after the switch = %d, want the held message kept", queued)
+	}
+}
+
+// Resume on a picked agent goes out as a message with the switch. It is a plain message,
+// not a stopped-task continuation: a usage-limit turn failed rather than stopped, so the
+// daemon has no stopped task to continue and refuses the continuation.
+func TestSwitchAndSendAMessageBehindAHeldQueueRunsOnTheNewAgent(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	holdQueueBehindUsageLimit(t, h)
+
+	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "resume-on-pick"},
+		ports.ChatUserMessage{Text: "Carry on with the request above.", Origin: domain.MessageOriginHuman, ClientMessageID: "resume-1"})
+	if err != nil || !switched {
+		t.Fatalf("switch and send behind a held queue = switched %v, err %v", switched, err)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("session = %+v found=%v err=%v, want it on Claude", record, found, err)
+	}
+}
+
+func TestSwitchAndSendAContinuationRefusesAfterAUsageLimit(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	holdQueueBehindUsageLimit(t, h)
+
+	_, _, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "continue-on-pick"},
+		ports.ChatUserMessage{Text: "Continue from where you stopped.", Origin: domain.MessageOriginHuman, Continuation: true, ClientMessageID: "continue-1"})
+	if !errors.Is(err, chatsvc.ErrContinuationUnavailable) {
+		t.Fatalf("continuation after a usage limit = %v, want ErrContinuationUnavailable", err)
 	}
 }
 

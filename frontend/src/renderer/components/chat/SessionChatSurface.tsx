@@ -79,6 +79,9 @@ export interface ConversationWorkState {
 	queuedTurnCount: number;
 }
 
+/** What Resume sends with the agent picked after a usage limit; the new agent reads the chat's history from the switch's handoff note. */
+const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the latest request in this conversation.";
+
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
 	onSideChatsChange,
@@ -689,8 +692,18 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	};
 	// Resume after a usage limit goes to the agent picked in the composer, as a message would.
 	// The old agent is out of quota, so replaying the failed prompt on it would only fail again.
+	// It is a plain message, not a stopped-task continuation: a limited turn failed rather than
+	// stopped, and the daemon refuses to continue a task that was not stopped. One id serves the
+	// same unresolved Resume, so a click after an unanswered request cannot send it twice.
+	const resumeIntent = useRef<{ key: string; clientMessageId: string }>(undefined);
 	const resumeOnPickedAgent = pendingSwitch
-		? () => sendThroughPick({ text: CONTINUE_STOPPED_TURN_PROMPT, continuation: true, clientMessageId: crypto.randomUUID() })
+		? async (limitedTurnId: string) => {
+			const key = `${renderSnapshot?.conversationId}:${renderSnapshot?.activeBranchId ?? ""}:${limitedTurnId}:${pendingSwitch.harness}`;
+			if (resumeIntent.current?.key !== key) resumeIntent.current = { key, clientMessageId: crypto.randomUUID() };
+			const sent = await sendThroughPick({ text: RESUME_ON_PICKED_AGENT_PROMPT, clientMessageId: resumeIntent.current.clientMessageId });
+			resumeIntent.current = undefined;
+			return sent;
+		}
 		: undefined;
 	// A held search match is applied to the conversation the daemon holds. An
 	// orchestrator with nothing cached, and a switch from the terminal, first

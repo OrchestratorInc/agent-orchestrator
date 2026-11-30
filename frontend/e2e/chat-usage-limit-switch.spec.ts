@@ -154,8 +154,10 @@ test("Resume goes to the agent picked in the composer, not the one that hit the 
 	await expect.poll(() => requests.length).toBe(1);
 	expect(requests[0]).toMatchObject({
 		targetHarness: "claude-code",
-		message: { text: "Continue from where you stopped.", continuation: true },
+		message: { text: expect.stringContaining("usage limit") },
 	});
+	// Not a stopped-task continuation: the daemon refuses one for a turn that failed.
+	expect(requests[0]!.message?.continuation).toBeUndefined();
 	// It did not retry the failed prompt on Codex, which has no quota left.
 	expect(retries).toEqual([]);
 });
