@@ -71,8 +71,7 @@ describe("agentAccountLabel", () => {
 	});
 
 	it("tells the CLI login from the other organization's account of its email", () => {
-		// One email in two organizations, all signed in. The daemon links the CLI login to the
-		// first (Acme), so a session on the CLI login lists it beside Gamma.
+		// The daemon links the CLI login to the first same-email account (Acme), so it lists beside Gamma.
 		const acmeAccount = { id: "acct-0", provider: "claude" as const, device: false, email: "a@example.com", orgId: "0a1b2c3d-1111-4111-8111-111111111111", orgName: "Acme", signedIn: true };
 		const gamma = { id: "acct-1", provider: "claude" as const, device: false, email: "A@Example.com", orgName: "Gamma", signedIn: true };
 		const cli = { id: "device-claude", provider: "claude" as const, device: true, email: "A@Example.com", signedIn: true, sameLoginAs: "acct-0" };

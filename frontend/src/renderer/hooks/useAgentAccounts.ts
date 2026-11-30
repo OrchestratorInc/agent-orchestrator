@@ -118,9 +118,8 @@ export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "
 	const orgKnown = (peer: Pick<AgentAccount, "orgId" | "orgName">) => Boolean(peer.orgId || peer.orgName);
 	const twins = email ? peers.filter((peer) => peer.id !== account.id && peer.email?.toLowerCase() === email && orgKnown(peer) === orgKnown(account)) : [];
 	if (twins.length === 0) {
-		// A same-email account whose organization only one side knows is not compared above,
-		// yet both would read as the bare email. The CLI's login keeps its tag; another account
-		// shows its organization when it knows it.
+		// The twin check skips a same-email account when only one side knows its organization, yet
+		// both would read as the bare email: the CLI login keeps its tag, others show their organization.
 		if (!email || !peers.some((peer) => peer.id !== account.id && peer.email?.toLowerCase() === email)) return name;
 		const suffix = account.device
 			? t("settings.agentAccounts.cliLoginOf", { provider: agentAccountProviderNames[account.provider] })
