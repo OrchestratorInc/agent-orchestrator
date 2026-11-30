@@ -35,12 +35,14 @@ import {
 	type ConversationPage,
 } from "./api";
 import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource, ChatSkill, ConversationSnapshot, TurnSettings } from "./types";
-import { cacheConversationPages, cachedConversationState, createMobileConversationPageCache, discardHistoricalPages, olderPageFits, withLivePage } from "./snapshot";
+import { cacheConversationPages, cachedConversationState, createMobileConversationPageCache, discardHistoricalPages, olderPageFits, streamingTextChanges, withLivePage } from "./snapshot";
+import { createLiveReplies, type LiveReplies } from "./liveReplies";
 import { conversationActionError, conversationErrorCode, conversationErrorIsPermanent, ignoreStaleApproval } from "./conversationErrors";
 import { subscribeConversationEvents } from "./conversationEvents";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
 import { createRefreshQueue } from "./refreshQueue";
+import { monotonicNow, nextRefreshCost, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
 import { conversationSaver, loadSavedConversation } from "./savedConversations";
 import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
@@ -49,17 +51,12 @@ import { NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionE
 import { excerptDraftText } from "./responseQuotes";
 import { clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
 
-/**
- * The most often a changing chat is re-read. The daemon reports a change
- * about every 100 ms while an agent writes; the first one is read at once and
- * the rest at this pace, so a steady reply shows a few times a second rather
- * than waiting for a pause that never comes (a debounce that restarted on
- * every change held a streaming reply back until it stopped).
- */
-export const REFRESH_INTERVAL_MS = 250;
+// The base pace lives with the pacing rule; tests read it from here.
+export { REFRESH_INTERVAL_MS };
 const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);
+const NO_SKILLS: ChatSkill[] = [];
 
 export type PendingSend = {
 	id: string;
@@ -96,6 +93,11 @@ export type ConversationAction =
 export type MobileConversation = {
 	snapshot?: ConversationSnapshot;
 	/**
+	 * Streaming replies' newer text than `snapshot` holds: a read that changed
+	 * nothing but that text is published here rather than re-rendering the screen.
+	 */
+	liveReplies: LiveReplies;
+	/**
 	 * The snapshot is the page saved on the phone (see savedPageView), shown
 	 * read-only until the first live read replaces it.
 	 */
@@ -109,6 +111,8 @@ export type MobileConversation = {
 	skills: ChatSkill[];
 	pendingSends: PendingSend[];
 	completedRetry?: { id: string; draftText: string };
+	/** The last plain send discarded from its banner, whose text the composer takes back. */
+	discardedSend?: { id: string; text: string };
 	pendingActions: readonly ConversationAction[];
 	actionError?: string;
 	actionErrors: Partial<Record<ConversationAction, string>>;
@@ -122,11 +126,12 @@ export type MobileConversation = {
 	loadTurnOptions(options?: { refresh?: boolean; ifMissing?: boolean }): Promise<{ models: ChatModel[]; configOptions: ChatConfigOption[] }>;
 	loadSkills(): Promise<ChatSkill[]>;
 	/** With `providerSwitch`, the chat switches to that agent and sends to it in one request. */
-	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput): Promise<string>;
+	/** `id` is the send's `clientMessageId` when the caller needs it up front (see ChatTimeline's optimistic message). */
+	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, id?: string): Promise<string>;
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
-	steer(text: string): Promise<string>;
+	steer(text: string, id?: string): Promise<string>;
 	promoteQueuedTurn(turnId: string): Promise<void>;
 	cancelQueuedTurn(turnId: string): Promise<void>;
 	interrupt(): Promise<void>;
@@ -172,6 +177,15 @@ export function useMobileConversation(
 		? cachedConversationState(conversationPageCache, cacheKey)
 		: { pages: [] as ConversationPage[], loading: true });
 	const [pages, setPages] = useState<ConversationPage[]>(initialState.pages);
+	// The newest pages: `pages`, or ahead of it by streaming text published to
+	// `liveReplies` alone. Each read builds on these.
+	const newestPages = useRef(pages);
+	const shownPages = useRef(pages);
+	if (shownPages.current !== pages) {
+		shownPages.current = pages;
+		newestPages.current = pages;
+	}
+	const [liveReplies] = useState(createLiveReplies);
 	const [loading, setLoading] = useState(initialState.loading);
 	// The page loaded from the phone, and whether no live read has answered since.
 	const [savedShown, setSavedShown] = useState(false);
@@ -184,9 +198,11 @@ export function useMobileConversation(
 	const [initialCatalog] = useState(() => rememberedTurnOptions(cacheKey, initialState.pages.length ? mergeConversationPages(initialState.pages)?.harness : undefined));
 	const [models, setModels] = useState<ChatModel[]>(() => initialCatalog?.models ?? []);
 	const [configOptions, setConfigOptions] = useState<ChatConfigOption[]>(() => initialCatalog?.configOptions ?? []);
-	const [skills, setSkills] = useState<ChatSkill[]>([]);
+	// With the agent that reported them: see `skills` below.
+	const [reportedSkills, setReportedSkills] = useState<{ harness?: string; skills: ChatSkill[] }>({ skills: NO_SKILLS });
 	const [pendingSends, setPendingSends] = useState<PendingSend[]>([]);
 	const [completedRetry, setCompletedRetry] = useState<{ id: string; draftText: string }>();
+	const [discardedSend, setDiscardedSend] = useState<{ id: string; text: string }>();
 	const [pendingActions, setPendingActions] = useState<ConversationAction[]>([]);
 	const [actionError, setActionError] = useState<string>();
 	const [actionErrors, setActionErrors] = useState<Partial<Record<ConversationAction, string>>>({});
@@ -199,7 +215,13 @@ export function useMobileConversation(
 	const turnOptionsRequest = useRef(0);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
 	const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const lastRefreshAt = useRef(0);
+	// When the last read started (monotonicNow); unset until the first, which is read at once.
+	const lastRefreshAt = useRef<number | null>(null);
+	// What showing a read costs (render, commit and layout), which paces the
+	// reads after it (see refreshPacing). `shownFrom` is set when a read changed
+	// the pages and is cleared once the change is on screen.
+	const refreshCost = useRef(0);
+	const shownFrom = useRef<number | null>(null);
 	const refreshQueue = useRef(createRefreshQueue()).current;
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
@@ -213,6 +235,10 @@ export function useMobileConversation(
 	// clearConversationProviderCatalogs).
 	const harnessShown = useRef<{ cacheKey: string; harness: string } | undefined>(undefined);
 	const snapshotHarness = snapshot?.harness;
+	// Only the chat's current agent's: in the render that first names a new agent
+	// the outgoing agent's list would otherwise still be here, and the screen
+	// would remember it for the new agent (rememberedSkills).
+	const skills = reportedSkills.harness === snapshotHarness ? reportedSkills.skills : NO_SKILLS;
 	useEffect(() => {
 		if (!snapshotHarness) return;
 		const previous = harnessShown.current;
@@ -232,6 +258,9 @@ export function useMobileConversation(
 		turnOptionsCache.delete(cacheKey);
 		setModels([]);
 		setConfigOptions([]);
+		// Its "/" list too, which the New task page reuses (rememberedSkills).
+		skillsCache.delete(cacheKey);
+		setReportedSkills({ skills: NO_SKILLS });
 	}, [cacheKey, snapshotHarness]);
 
 	const refresh = useCallback(async () => {
@@ -245,13 +274,28 @@ export function useMobileConversation(
 					? await getReviewerConversationPage(cfg, options.reviewId)
 					: await getConversationPage(cfg, sessionId);
 				if (!mounted.current || !isCurrent()) return;
-				setPages((old) => {
-					const next = withLivePage(old, live);
-					cacheConversationPages(conversationPageCache, cacheKey, old, next);
+				const old = newestPages.current;
+				const next = withLivePage(old, live);
+				cacheConversationPages(conversationPageCache, cacheKey, old, next);
+				if (next !== old) {
 					// Also on the phone, for after the app is closed (see savedConversations).
-					if (next !== old) conversationSaver.schedule(cacheKey, next[0]);
-					return next;
-				});
+					conversationSaver.schedule(cacheKey, next[0]);
+					newestPages.current = next;
+					// Only a streaming reply's text grew: only that reply renders.
+					const grown = old[0] && next[0] && next.length === old.length && next.every((page, index) => index === 0 || page === old[index])
+						? streamingTextChanges(old[0], next[0])
+						: null;
+					if (grown) {
+						liveReplies.publish(grown);
+						// Only the reply renders, which is cheap: the reads speed back up.
+						refreshCost.current = nextRefreshCost(refreshCost.current, 0);
+					} else {
+						// The screen renders the new pages: what that costs paces the next reads.
+						shownFrom.current = monotonicNow();
+						// From the state itself: another update (older history) may have landed since.
+						setPages((state) => state === old ? next : withLivePage(state, live));
+					}
+				}
 				setSavedShown(false);
 				setUnavailable(undefined);
 				setError(undefined);
@@ -266,26 +310,46 @@ export function useMobileConversation(
 		});
 	}, [cacheKey, cfg, options?.reviewId, refreshQueue, sessionId]);
 
+	// A read that changed the pages is on screen once this runs: what it took
+	// from the read's answer to here paces the reads after it.
+	useEffect(() => {
+		if (shownFrom.current === null) return;
+		refreshCost.current = nextRefreshCost(refreshCost.current, monotonicNow() - shownFrom.current);
+		shownFrom.current = null;
+	}, [pages]);
+
 	// The first change is read at once; changes after it at most every
-	// REFRESH_INTERVAL_MS. One timer covers every change made while it waits.
+	// REFRESH_INTERVAL_MS, or longer when showing a read costs a lot
+	// (refreshGapFor). One timer covers every change made while it waits. The
+	// gap is checked again when the timer fires: the last read's cost may have
+	// been measured after the timer was set, and then the read waits longer.
 	const scheduleRefresh = useCallback(() => {
 		if (refreshTimer.current) return;
-		const wait = Math.max(0, lastRefreshAt.current + REFRESH_INTERVAL_MS - Date.now());
-		refreshTimer.current = setTimeout(() => {
+		const remaining = () => lastRefreshAt.current === null
+			? 0
+			: Math.max(0, lastRefreshAt.current + refreshGapFor(refreshCost.current) - monotonicNow());
+		const fire = () => {
+			const wait = remaining();
+			if (wait > 0) {
+				refreshTimer.current = setTimeout(fire, wait);
+				return;
+			}
 			refreshTimer.current = null;
-			lastRefreshAt.current = Date.now();
+			lastRefreshAt.current = monotonicNow();
 			void refresh();
-		}, wait);
+		};
+		refreshTimer.current = setTimeout(fire, remaining());
 	}, [refresh]);
 
 	const loadOlder = useCallback(async () => {
 		if (!cfg || !snapshot?.hasMoreBefore || loadingOlder) return;
 		setLoadingOlder(true);
+		const before = snapshot.oldestSequence;
 		try {
 			const older = options?.reviewId
-				? await getReviewerConversationPage(cfg, options.reviewId, snapshot.oldestSequence)
-				: await getConversationPage(cfg, sessionId, snapshot.oldestSequence);
-			if (mounted.current) setPages((old) => olderPageFits(old, older) ? [...old, older] : old);
+				? await getReviewerConversationPage(cfg, options.reviewId, before)
+				: await getConversationPage(cfg, sessionId, before);
+			if (mounted.current) setPages((old) => olderPageFits(old, older, before) ? [...old, older] : old);
 		} catch (cause) {
 			if (mounted.current) setActionError(conversationActionError(cause));
 		} finally {
@@ -301,6 +365,7 @@ export function useMobileConversation(
 			? cachedConversationState(conversationPageCache, cacheKey)
 			: { pages: [] as ConversationPage[], loading: true };
 		setPages(cached.pages);
+		liveReplies.clear();
 		setLoading(cached.loading);
 		setUnavailable(undefined);
 		setSavedShown(false);
@@ -316,7 +381,7 @@ export function useMobileConversation(
 			setLoading(false);
 		});
 		return () => { active = false; };
-	}, [cacheKey]);
+	}, [cacheKey, liveReplies]);
 
 	// Asks the machine whenever a verified connection to it is (again) available.
 	useEffect(() => {
@@ -333,6 +398,7 @@ export function useMobileConversation(
 	useEffect(() => {
 		setPendingSends([]);
 		setCompletedRetry(undefined);
+		setDiscardedSend(undefined);
 		if (!pendingKey) return;
 		let active = true;
 		void readPendingSend(pendingKey).then((saved) => {
@@ -390,9 +456,15 @@ export function useMobileConversation(
 
 	const loadSkills = useCallback(async () => {
 		if (!cfg || unavailable || !hasConversation) return skills;
+		const harness = harnessRef.current;
 		try {
 			const next = await skillsCache.load(cacheKey, () => getConversationSkills(cfg, sessionId));
-			if (mounted.current) setSkills(next);
+			// A list read for the agent the chat has since switched from is not this one's.
+			if (harnessRef.current !== harness) {
+				skillsCache.delete(cacheKey);
+				return [];
+			}
+			if (mounted.current) setReportedSkills({ harness, skills: next });
 			return next;
 		} catch {
 			return skills;
@@ -485,19 +557,21 @@ export function useMobileConversation(
 				const message = conversationActionError(cause);
 				if (pending.kind === "steer") setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
 				setPendingSends((old) => upsertPending(old, { ...pending, state: "failed", error: message }));
-				throw new Error(message);
+				// The record stays for the banner's Retry, which resends it under the
+				// same key: the composer leaves it to that (ChatComposer's `deliveryUncertain`).
+				throw Object.assign(new Error(message), { deliveryUncertain: true });
 			}
 		},
 		[cfg, offline, options?.reviewId, sessionId, refresh],
 	);
 
 	const send = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput) => {
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 			// Before anything is reserved: a record written here that never reaches
 			// `pendingSends` would block the next send with nothing to resolve.
 			if (!cfg) throw new Error(offline);
-			const id = clientMessageId();
+			const id = requestedId ?? clientMessageId();
 			let message = text;
 			let nativeAttachments = attachments;
 			if (attachments?.length) {
@@ -535,17 +609,20 @@ export function useMobileConversation(
 	);
 
 	const discardSend = useCallback(async (id: string) => {
+		const discarded = pendingSends.find((item) => item.id === id);
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSends((old) => old.filter((item) => item.id !== id));
-	}, [pendingKey]);
+		// Plain text only: one with files or quotes cannot come back whole.
+		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: discarded.draftText });
+	}, [pendingKey, pendingSends]);
 	const acknowledgeSend = useCallback(async (id: string) => {
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
 	}, [pendingKey]);
-	const steer = useCallback(async (text: string) => {
+	const steer = useCallback(async (text: string, requestedId?: string) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		if (!cfg) throw new Error(offline);
-		const id = clientMessageId();
+		const id = requestedId ?? clientMessageId();
 		const saved = await reservePendingSend(pendingKey, { id, draftText: text, text, hasAttachments: false, kind: "steer" });
 		await deliver({ ...saved, state: "sending", restored: saved.id !== id });
 		setActionCodes((old) => ({ ...old, steer: undefined }));
@@ -628,7 +705,7 @@ export function useMobileConversation(
 		async () => {
 			await runAction("mcp", () => requireConfig(cfg, offline, (c) => reloadMcpServers(c, sessionId)));
 			skillsCache.delete(cacheKey);
-			setSkills([]);
+			setReportedSkills({ skills: NO_SKILLS });
 		},
 		[cacheKey, cfg, offline, runAction, sessionId],
 	);
@@ -639,6 +716,7 @@ export function useMobileConversation(
 
 	return {
 		snapshot,
+		liveReplies,
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
 		loading,
 		loadingOlder,
@@ -649,6 +727,7 @@ export function useMobileConversation(
 		skills,
 		pendingSends,
 		completedRetry,
+		discardedSend,
 		pendingActions,
 		actionError,
 		actionErrors,

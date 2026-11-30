@@ -29,6 +29,7 @@ import type { DiffRun } from "../lib/diff-highlight";
 import { Button } from "./ui/button";
 import { ImageDiffView } from "./ImageDiffView";
 import "./chat/code-theme.css";
+import { primaryModifierPrefix } from "../lib/platform";
 
 type WorkspaceFileStatus = WorkspaceFileSummary["status"];
 
@@ -54,6 +55,13 @@ export type FileAnnotationModel = {
 	cancel: (target?: ActiveFileAnnotationTarget) => void;
 	/** Sends the comment on `target` (`text` is that box's local draft), or every written comment when no target is given. */
 	submit: (target?: ActiveFileAnnotationTarget, text?: string) => Promise<void>;
+	/**
+	 * Keeps the comment on `target` to send later with the others, and closes its
+	 * box. Present where comments wait to be sent together (an artifact's); the
+	 * box then offers Add comment (Enter), with Send to agent (Cmd/Ctrl+Enter),
+	 * which sends that comment straight away, beside it; Esc closes it.
+	 */
+	add?: (target: ActiveFileAnnotationTarget, text: string) => void;
 };
 
 /** Closes every open box that `match` picks out, leaving comments elsewhere alone. */
@@ -62,7 +70,12 @@ export function cancelFileAnnotations(annotation: FileAnnotationModel, match: (t
 }
 
 export function fileAnnotationKey(target: ActiveFileAnnotationTarget): string {
-	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? ""].join("\u0000");
+	return [target.surface ?? "", target.scope ?? "", target.side, target.line ?? "", target.path, target.quote ?? "", target.element ?? ""].join("\u0000");
+}
+
+/** A box on part of a rendered file: selected text, or a picked element with no text. */
+export function isPickedTarget(target: ActiveFileAnnotationTarget): boolean {
+	return target.quote != null || target.element != null;
 }
 
 // Split (old | new) view only means something when both sides have content to
@@ -738,7 +751,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 	}, [fitHeight, target]);
 	const side = target.side === "file" ? "" : t(target.side === "old" ? "files.oldSide" : "files.newSide");
 	const targetLabel =
-		target.quote != null
+		isPickedTarget(target)
 			? t("files.selectionFeedbackTarget", { file: target.path })
 			: target.side === "file"
 			? t("files.fileFeedbackTarget", { file: target.path })
@@ -759,6 +772,11 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 		if (sending || sent) return;
 		annotation.setDraft(target, text);
 		void annotation.submit();
+	};
+	const add = annotation.add;
+	const addComment = () => {
+		if (!add || !text.trim() || sending || sent) return;
+		add(target, text);
 	};
 
 	return (
@@ -800,6 +818,11 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 						if (event.key === "Escape") {
 							event.preventDefault();
 							annotation.cancel(target);
+						} else if (add && event.key === "Enter" && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
+							// Enter keeps the comment with the others; Cmd/Ctrl+Enter sends it now.
+							event.preventDefault();
+							if (event.metaKey || event.ctrlKey) submit();
+							else addComment();
 						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
 							event.preventDefault();
 							submitAll();
@@ -823,7 +846,9 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				) : null}
 				<div className="mt-1 flex items-center justify-end gap-1">
 					{/* Truncates rather than squeezing the buttons in a narrow split column. */}
-					<span className="mr-auto min-w-0 truncate text-caption text-passive">{writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
+					<span className="mr-auto min-w-0 truncate text-caption text-passive">{add ? t("artifactComments.local.shortcut", { mod: primaryModifierPrefix() }) : writtenCount > 1 ? t("files.feedbackShortcutAll") : t("files.feedbackShortcut")}</span>
+					{/* Where comments wait to be sent together, Esc cancels: no Cancel button. */}
+					{add ? null : (
 					<Button
 						className="px-2"
 						disabled={sending}
@@ -834,17 +859,29 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 					>
 						{t("files.cancelFeedback")}
 					</Button>
-					<Button
-						aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
-						className="disabled:opacity-100"
-						disabled={!text.trim() || sending || sent}
-						size="icon-sm"
-						title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
-						type="submit"
-						variant="quiet"
-					>
-						{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
-					</Button>
+					)}
+					{add ? (
+						<>
+							<Button className="px-2" disabled={!text.trim() || sending || sent} size="sm" type="submit" variant="quiet">
+								{t("artifactComments.local.send")}
+							</Button>
+							<Button className="px-2" disabled={!text.trim() || sending || sent} onClick={addComment} size="sm" type="button" variant="primary">
+								{t("artifactComments.local.add")}
+							</Button>
+						</>
+					) : (
+						<Button
+							aria-label={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+							className="disabled:opacity-100"
+							disabled={!text.trim() || sending || sent}
+							size="icon-sm"
+							title={sent ? t("files.feedbackSent") : t("files.sendFeedback")}
+							type="submit"
+							variant="quiet"
+						>
+							{sending ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : sent ? <Check aria-hidden="true" className="text-success" /> : <SendIcon aria-hidden="true" className={cn(!text.trim() && "opacity-50")} />}
+						</Button>
+					)}
 				</div>
 			</form>
 		</div>
@@ -935,10 +972,10 @@ export function EmptyMessage({ icon: Icon, title, action }: { icon: AppIcon; tit
 	);
 }
 
-export function RetryButton({ onClick }: { onClick: () => void }) {
+export function RetryButton({ onClick, disabled = false }: { onClick: () => void; disabled?: boolean }) {
 	const { t } = useTranslation();
 	return (
-		<Button onClick={onClick} size="sm" type="button" variant="secondary">
+		<Button disabled={disabled} onClick={onClick} size="sm" type="button" variant="secondary">
 			{t("files.retry")}
 		</Button>
 	);
