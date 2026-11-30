@@ -5,7 +5,6 @@ import type { Endpoint } from "./endpoints";
 import type { MachineAppearance } from "./machineAppearance";
 import { clearConfig, loadConfig, saveConfig, type ServerConfig } from "./config";
 import { pairSavedChatMachines, savedConversationMachines } from "./chat/savedChatMachines";
-import { AoError } from "../../shared/telemetry/ao-error";
 
 /**
  * A paired machine.
