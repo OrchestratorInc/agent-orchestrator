@@ -510,6 +510,14 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-harness-view", "cloud");
 	});
 
+	it("keeps a remote host's Manage agents action off the routed Cloud default", async () => {
+		useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "codex", hostId: "box-a", preserveProject: true });
+		renderSettingsDialog({ routedProjectIsCloud: true });
+		const form = await screen.findByTestId("global-settings-section");
+		expect(form).toHaveAttribute("data-host", "box-a");
+		expect(form).not.toHaveAttribute("data-harness-view");
+	});
+
 	it("follows a local project's settings over a routed Cloud project for a Manage agents action", async () => {
 		localWorkspacesState.ids = ["proj-1"];
 		useUiStore.getState().openProjectSettings("proj-1");
