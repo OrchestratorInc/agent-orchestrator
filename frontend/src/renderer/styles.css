@@ -3521,26 +3521,6 @@ html.sidebar-reordering * {
 	.chat-header-slide-in { animation: none; }
 }
 
-/* Setup steps arrive one after another on a fresh start. */
-@keyframes session-startup-step-in {
-	from {
-		opacity: 0;
-		transform: translateY(4px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-.session-startup-step-in {
-	animation: session-startup-step-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.session-startup-step-in { animation: none; }
-}
-
 @keyframes queue-dock-in {
 	from {
 		opacity: 0;
@@ -8272,8 +8252,16 @@ html[data-new-desktop-ui] [role="menu"] :is([role="menuitem"], [role="menuitemch
  * start on one edge and the letter keys carry the scanning. A submenu's
  * chevron (pushed right with ml-auto) stays, and so does an app's logo
  * ("Open in" and its apps), which names the row faster than its word. A
- * menu that lists apps keeps every row's icon, so "Copy path" lines up. */
-html[data-new-desktop-ui] [role="menu"]:not(:has(> [role="menuitem"]:not([aria-haspopup]) > .open-target-icon)) .action-menu-item > svg:not(.ml-auto, .open-target-icon) {
+ * menu that lists apps keeps every row's icon, so "Copy path" lines up, and so
+ * does one that marks itself with .menu-keeps-icons (the new chat's project
+ * picker, whose avatars name each project). */
+html[data-new-desktop-ui] [role="menu"]:not(:has(> [role="menuitem"]:not([aria-haspopup]) > .open-target-icon), .menu-keeps-icons) .action-menu-item > svg:not(.ml-auto, .open-target-icon) {
+	display: none;
+}
+
+/* A submenu row that opens a list of apps ("Open in") names no single app,
+ * so it drops the default app's logo; the apps keep theirs in the submenu. */
+html[data-new-desktop-ui] [role="menu"] [aria-haspopup] > .open-target-icon {
 	display: none;
 }
 

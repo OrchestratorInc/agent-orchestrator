@@ -19,7 +19,7 @@ import { labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
-import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
@@ -751,21 +751,22 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	// this machine's Cloud workspace starts them.
 	const offering = useCloudOffering(!hostId);
 	const cloudStandalone = !hostId && offering.ready && Boolean(offering.org) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
-	// A Cloud project's page lists Cloud projects beside local ones; a local
-	// project's page lists local projects only, as it always has.
-	const onCloudProject = projectId === CLOUD_STANDALONE_WORKSPACE_ID ||
-		workspaces.some((workspace) => workspace.id === projectId && workspace.kind === CLOUD_PROJECT_KIND);
-	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick.
-	const projects = workspaces.filter(
-		(workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) &&
-			(onCloudProject || workspace.kind !== CLOUD_PROJECT_KIND),
-	);
+	// Local and Cloud projects together, wherever the chat starts, most recently
+	// active first; projects with no activity keep their listed order at the end.
+	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick,
+	// nor a Cloud project shared from another organization: a new task launches only in
+	// the person's own Cloud projects (useTaskLaunch).
+	const projects = workspaces
+		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared)
+		.map((workspace) => ({ workspace, at: projectActivityAt(workspace) }))
+		.sort((left, right) => right.at - left.at)
+		.map(({ workspace }) => workspace);
 	const cloudProjectIds = new Set([
 		CLOUD_STANDALONE_WORKSPACE_ID,
 		...projects.filter((project) => project.kind === CLOUD_PROJECT_KIND).map((project) => project.id),
 	]);
 	const projectOptions = [
-		{ value: STANDALONE_WORKSPACE_ID, label: t("standalone.workspaceName") },
+		{ value: STANDALONE_WORKSPACE_ID, label: t("standalone.sessionOption") },
 		...(cloudStandalone || projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? [{ value: CLOUD_STANDALONE_WORKSPACE_ID, label: t("standalone.cloudWorkspaceName") }]
 			: []),
@@ -774,16 +775,16 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	// A project that is not (or not yet) listed, such as one still loading or deleted,
 	// reads as unselected rather than as the scratchpad.
 	const selectedProjectName = projectId === STANDALONE_WORKSPACE_ID
-		? t("standalone.workspaceName")
+		? t("standalone.sessionOption")
 		: projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? t("standalone.cloudWorkspaceName")
 			: projects.find((project) => project.id === projectId)?.name ?? t("newTask.selectProject");
 	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const projectAvatars = useProjectAvatars(projects);
-	const projectIcon = (id: string, className?: string) => {
+	const projectIcon = (id: string, size: string, className?: string) => {
 		const project = projects.find((candidate) => candidate.id === id);
-		return <NewChatProjectIcon project={project} projectId={id} avatarUrl={project ? projectAvatars.get(projectAvatarKey(project)) : undefined} className={className} />;
+		return <NewChatProjectIcon project={project} projectId={id} avatarUrl={project ? projectAvatars.get(projectAvatarKey(project)) : undefined} size={size} className={className} />;
 	};
 	return (
 		<SettingsOptionMenu
@@ -793,7 +794,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			onChange={onChange}
 			disabled={disabled}
 			menuAlign="start"
-			menuClassName="w-48 max-h-72"
+			menuClassName="menu-keeps-icons w-48 max-h-72"
 			triggerVariant="ghost"
 			triggerClassName={cn(TRIGGER_CLASS, "w-fit shrink-0")}
 			showCaret={false}
@@ -807,7 +808,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			}}
 			renderTrigger={() => (
 				<span className="inline-flex min-w-0 items-center gap-1.5">
-					{projectIcon(projectId, "text-muted-foreground")}
+					{projectIcon(projectId, "size-icon-md", "text-muted-foreground")}
 					<span className="min-w-0 truncate">{selectedProjectName}</span>
 					{cloudProjectIds.has(projectId) && projectId !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark /> : null}
 					{hostLabel ? <span className="shrink-0 text-muted-foreground">· {hostLabel}</span> : null}
@@ -815,7 +816,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			)}
 			renderMenuItem={(option) => (
 				<>
-					{projectIcon(option.value)}
+					{projectIcon(option.value, "size-icon-lg")}
 					<span className="min-w-0 truncate">{option.label}</span>
 					{cloudProjectIds.has(option.value) && option.value !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark className="ml-auto" /> : null}
 				</>
@@ -824,14 +825,20 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	);
 }
 
+/** When the project was last active: its newest session, timed as the sidebar times it. */
+function projectActivityAt(workspace: WorkspaceSummary): number {
+	return workspace.sessions.reduce((latest, session) => Math.max(latest, sessionLastMessageTimestamp(session)), 0);
+}
+
 // A project draws the sidebar's icon (its repository owner's avatar, or the
-// letter tile or folder); the scratchpads keep their own glyphs.
-function NewChatProjectIcon({ project, projectId, avatarUrl, className }: { project?: WorkspaceSummary; projectId: string; avatarUrl?: string; className?: string }) {
-	if (projectId === STANDALONE_WORKSPACE_ID) return <StickyNote aria-hidden="true" className={cn("size-icon-md shrink-0", className)} />;
-	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return <Cloud aria-hidden="true" className={cn("size-icon-md shrink-0", className)} />;
-	if (!project) return <Folder aria-hidden="true" className={cn("size-icon-md shrink-0", className)} />;
+// letter tile or folder); the scratchpads keep their own glyphs. `size` is a
+// size-icon-* class: menu rows size their icons to size-icon-lg, so labels line up.
+function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: { project?: WorkspaceSummary; projectId: string; avatarUrl?: string; size: string; className?: string }) {
+	if (projectId === STANDALONE_WORKSPACE_ID) return <StickyNote aria-hidden="true" className={cn(size, "shrink-0", className)} />;
+	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return <Cloud aria-hidden="true" className={cn(size, "shrink-0", className)} />;
+	if (!project) return <Folder aria-hidden="true" className={cn(size, "shrink-0", className)} />;
 	return (
-		<span aria-hidden="true" className={cn("inline-flex size-icon-md shrink-0 [&>svg]:size-full", className)}>
+		<span aria-hidden="true" className={cn("inline-flex shrink-0 [&>svg]:size-full", size, className)}>
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={project.name} seed={project.path || project.id} />
 		</span>
 	);
