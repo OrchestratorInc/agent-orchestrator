@@ -412,7 +412,7 @@ func acpInputResponse(response ports.ChatInputResponse) (acpsdk.CreateElicitatio
 				return elicitationCancel(), fmt.Errorf("encode ACP elicitation content: %w", err)
 			}
 			if err := json.Unmarshal(encoded, &result.Accept.Content); err != nil {
-				return elicitationCancel(), fmt.Errorf("encode ACP elicitation content: %w", err)
+				return elicitationCancel(), fmt.Errorf("convert ACP elicitation content: %w", err)
 			}
 		}
 		return result, nil

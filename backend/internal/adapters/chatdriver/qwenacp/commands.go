@@ -18,7 +18,8 @@ var qwenHiddenBuiltins = map[string]struct{}{
 // command is the user's own, so it stays.
 func hiddenCommand(command acpsdk.AvailableCommand) bool {
 	var source string
-	if _ = command.Meta.Get("source", &source); source != "builtin-command" {
+	_ = command.Meta.Get("source", &source)
+	if source != "builtin-command" {
 		return false
 	}
 	_, hidden := qwenHiddenBuiltins[command.Name]
