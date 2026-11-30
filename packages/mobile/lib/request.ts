@@ -1,3 +1,5 @@
+import { AoError } from "../../shared/telemetry/ao-error";
+
 // Every network request the app makes goes through here (see
 // request.source.test.ts for the few deliberate exceptions).
 //
@@ -25,7 +27,8 @@ export function isTimeoutError(error: unknown): error is TimeoutError {
 }
 
 function abortError(): Error {
-	return Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+	// Named AbortError, the name callers (and fetch) use for a cancellation.
+	return Object.assign(new AoError("REQUEST_CANCELLED", "Request cancelled"), { name: "AbortError" });
 }
 
 export function isAbortError(error: unknown): boolean {

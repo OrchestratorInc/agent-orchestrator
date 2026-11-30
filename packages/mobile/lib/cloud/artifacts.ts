@@ -9,6 +9,7 @@ import type { CloudClient } from "./client";
 import type { CloudArtifact, CloudArtifactShare } from "./types";
 import { cloudErrorMessage } from "./errors";
 import { request } from "../request";
+import { AoError } from "../../../shared/telemetry/ao-error";
 
 const ARTIFACT_FILE_TIMEOUT_MS = 30_000;
 
@@ -186,18 +187,18 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 	 */
 	const fetchFile = async <T,>(path: string, read: (response: Response) => Promise<T>, signal?: AbortSignal): Promise<T> => {
 		const url = urlOf(path);
-		if (!url) throw new Error("This artifact's path can't be opened.");
+		if (!url) throw new AoError("CLOUD_ARTIFACT_PATH_INVALID", "This artifact's path can't be opened.");
 		const load = (at: string) => request(at, { signal, timeoutMs: ARTIFACT_FILE_TIMEOUT_MS }, async (response) => {
 			if (response.status === 401 || response.status === 403) return { refused: true as const };
-			if (response.status === 404) throw new Error("That file is no longer in this session's artifacts.");
-			if (!response.ok) throw new Error(`Orchestrator Cloud couldn't send this file (${response.status}).`);
+			if (response.status === 404) throw new AoError("CLOUD_ARTIFACT_GONE", "That file is no longer in this session's artifacts.");
+			if (!response.ok) throw new AoError("CLOUD_ARTIFACT_SEND_FAILED", `Orchestrator Cloud couldn't send this file (${response.status}).`);
 			return { refused: false as const, value: await read(response) };
 		});
 		let loaded = await load(url);
 		if (loaded.refused) {
 			const fresh = await cloudArtifactAccess(client, orgId, sessionId, { renew: true });
 			loaded = await load(urlOf(path, fresh.root)!);
-			if (loaded.refused) throw new Error("Orchestrator Cloud refused this file.");
+			if (loaded.refused) throw new AoError("CLOUD_ARTIFACT_REFUSED", "Orchestrator Cloud refused this file.");
 		}
 		return loaded.value;
 	};

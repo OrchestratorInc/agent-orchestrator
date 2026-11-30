@@ -3,6 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useSyncExternalStore } from "react";
 import { isTimeoutError, request, TimeoutError } from "./request";
+import { AoError } from "../../shared/telemetry/ao-error";
 
 // The production AuthKit client (auth.orchestrator.inc), the same one desktop
 // release builds get from the VITE_WORKOS_CLIENT_ID repository variable, so a
@@ -97,7 +98,7 @@ async function authenticate(body: Record<string, string>): Promise<TokenResponse
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ client_id: CLIENT_ID, ...body }),
 		}, async (response) => ({ ok: response.ok, result: await response.json() as TokenResponse }));
-		if (!ok) throw result.error === "invalid_grant" ? new SessionExpiredError() : new Error("Orchestrator sign-in failed. Try again.");
+		if (!ok) throw result.error === "invalid_grant" ? new SessionExpiredError() : new AoError("ACCOUNT_SIGN_IN_FAILED", "Orchestrator sign-in failed. Try again.");
 		return result;
 	} catch (error) {
 		if (isTimeoutError(error)) throw new TimeoutError("Orchestrator sign-in", { cause: error });
@@ -278,11 +279,11 @@ export async function signInToAccount(): Promise<Account | null> {
 		}
 		const callback = new URL(result.url);
 		if (callback.protocol !== "ao-app:" || callback.hostname !== "callback" || callback.searchParams.get("state") !== sessionState) {
-			throw new Error("Orchestrator sign-in response could not be verified.");
+			throw new AoError("ACCOUNT_SIGN_IN_UNVERIFIED", "Orchestrator sign-in response could not be verified.");
 		}
-		if (callback.searchParams.has("error")) throw new Error("Orchestrator sign-in was not completed.");
+		if (callback.searchParams.has("error")) throw new AoError("ACCOUNT_SIGN_IN_INCOMPLETE", "Orchestrator sign-in was not completed.");
 		const code = callback.searchParams.get("code");
-		if (!code) throw new Error("Orchestrator sign-in did not return a code.");
+		if (!code) throw new AoError("ACCOUNT_SIGN_IN_NO_CODE", "Orchestrator sign-in did not return a code.");
 		const session = await authenticate({ grant_type: "authorization_code", code, code_verifier: verifier });
 		const account = await mutateCredentials(async () => generation === accountGeneration ? saveAccount(session, generation) : null);
 		if (!account) return null;
