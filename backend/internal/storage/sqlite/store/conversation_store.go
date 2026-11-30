@@ -607,6 +607,9 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
 			return fmt.Errorf("update switched session: %w", err)
 		}
+		if err := syncOrchestratorDefaults(ctx, q, rec.ID, settings.Model); err != nil {
+			return fmt.Errorf("save switched orchestrator defaults: %w", err)
+		}
 		if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
 			Model: nullableString(settings.Model), ReasoningEffort: nullableString(settings.ReasoningEffort),
 			ApprovalMode: nullableString(string(settings.ApprovalMode)), OpencodeMode: settings.OpenCodeMode,
@@ -1630,7 +1633,7 @@ func (s *Store) AppendImportedUserMessage(
 		TurnID:              sql.NullString{String: turn.ID, Valid: true},
 		Sequence:            sequence,
 		Role:                domain.MessageRoleUser,
-		Origin:              domain.MessageOriginHuman,
+		Origin:              importedUserOrigin(msg.Origin),
 		Text:                msg.Text,
 		ProviderItemID:      msg.ProviderItemID,
 		ClientMessageID:     msg.ClientMessageID,
@@ -1641,6 +1644,15 @@ func (s *Store) AppendImportedUserMessage(
 		return fmt.Errorf("insert imported user message for turn %s: %w", providerTurnID, err)
 	}
 	return nil
+}
+
+// importedUserOrigin is who an imported prompt is from: AO's automation when
+// the caller recognised it as such, else the person.
+func importedUserOrigin(origin domain.MessageOrigin) domain.MessageOrigin {
+	if origin == domain.MessageOriginAutomation {
+		return origin
+	}
+	return domain.MessageOriginHuman
 }
 
 // MarkTurnDispatching removes a turn from automatic queue replay before any
@@ -2136,21 +2148,33 @@ func (s *Store) SetConversationSettings(
 	settings domain.ConversationSettings,
 	now time.Time,
 ) error {
-	q, unlock := s.conversationWriter(ctx)
+	_, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
-		Model:           nullableString(settings.Model),
-		ReasoningEffort: nullableString(settings.ReasoningEffort),
-		ApprovalMode:    nullableString(string(settings.ApprovalMode)),
-		OpencodeMode:    settings.OpenCodeMode,
-		UpdatedAt:       now,
-		ID:              conversationID,
+	return s.inTx(ctx, "set conversation settings", func(q *gen.Queries) error {
+		if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
+			Model:           nullableString(settings.Model),
+			ReasoningEffort: nullableString(settings.ReasoningEffort),
+			ApprovalMode:    nullableString(string(settings.ApprovalMode)),
+			OpencodeMode:    settings.OpenCodeMode,
+			UpdatedAt:       now,
+			ID:              conversationID,
 
-		AutoCompactWindow: settings.AutoCompactWindow,
-	}); err != nil {
-		return fmt.Errorf("set conversation settings for %s: %w", conversationID, err)
-	}
-	return nil
+			AutoCompactWindow: settings.AutoCompactWindow,
+		}); err != nil {
+			return fmt.Errorf("set conversation settings for %s: %w", conversationID, err)
+		}
+		conversation, err := q.SelectConversationByID(ctx, conversationID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if conversation.CurrentSessionID == nil {
+			return nil
+		}
+		return syncOrchestratorDefaults(ctx, q, *conversation.CurrentSessionID, settings.Model)
+	})
 }
 
 // MarkCompacted records that the conversation's history was summarized to reclaim

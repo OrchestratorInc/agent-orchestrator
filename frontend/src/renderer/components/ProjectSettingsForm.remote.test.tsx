@@ -134,23 +134,34 @@ it("saves the full Project form on its owning host", async () => {
 	await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project-config", "box-b", "shared"] }));
 });
 
-it("replaces and retries the orchestrator on the selected host", async () => {
+it("switches and retries the existing orchestrator on the selected host", async () => {
 	connect("box-b");
+	const originalGet = mocks.get.getMockImplementation()!;
+	mocks.get.mockImplementation(async (hostId: string, path: string, options?: unknown) => {
+		if (path === "/api/v1/sessions") return { data: { sessions: [{ id: "existing-orchestrator", projectId: "shared", kind: "orchestrator", harness: "claude-code", mode: "chat", activity: { state: "idle" }, createdAt: "2026-09-28T00:00:00Z", updatedAt: "2026-09-28T00:00:00Z", status: "idle" }] } };
+		if (path === "/api/v1/sessions/{sessionId}/conversation/models") return { data: { selected: { model: "target-model" } } };
+		return originalGet(hostId, path, options);
+	});
 	let attempts = 0;
 	mocks.post.mockImplementation(async (_hostId: string, path: string) => {
 		if (path === "/api/v1/agents/readiness/ensure") return { data: agents };
 		attempts += 1;
-		return attempts === 1 ? { error: { message: "startup failed" }, response: { status: 500 } } : { data: { orchestrator: { id: "new-orchestrator" } } };
+		return attempts === 1 ? { error: { message: "startup failed" }, response: { status: 500 } } : { data: { status: "ok" } };
 	});
 	const onSaveState = vi.fn<(state: ProjectSettingsSaveState) => void>();
 	renderForm("box-b", "agents", onSaveState);
 	await userEvent.click(await screen.findByRole("button", { name: "Orchestrator agent" }));
 	await userEvent.click(await screen.findByRole("menuitem", { name: /^Codex/ }));
 	fireEvent.submit(document.getElementById("project-settings-form")!);
-	await waitFor(() => expect(onSaveState.mock.lastCall?.[0].replacementError).toBe("startup failed"));
-	expect(mocks.post).toHaveBeenCalledWith("box-b", "/api/v1/orchestrators", { body: { projectId: "shared", clean: true } });
+	await waitFor(() => expect(onSaveState.mock.lastCall?.[0].error).toBe("startup failed"));
+	expect(mocks.put).not.toHaveBeenCalled();
+	expect(mocks.post).toHaveBeenCalledWith("box-b", "/api/v1/sessions/{sessionId}/provider-switch", {
+		params: { path: { sessionId: "existing-orchestrator" } },
+		body: { targetHarness: "codex", model: undefined, idempotencyKey: expect.any(String) },
+	});
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(attempts).toBe(2));
+	await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(1));
 	expect(mocks.localPost).not.toHaveBeenCalled();
 });
 

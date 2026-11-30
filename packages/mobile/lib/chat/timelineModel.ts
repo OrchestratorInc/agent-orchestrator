@@ -381,6 +381,16 @@ export function sameEditableTurns(
 	return same(a.editable, b.editable) && same(a.reconstructed, b.reconstructed);
 }
 
+/**
+ * Whether two runs of activities are the same objects in the same order. A
+ * live read keeps every unchanged activity's object (reuseUnchangedRows), but
+ * each render groups them into a new array, so a run is compared by its
+ * members: only the runs a read changed render again.
+ */
+export function sameActivities(a: ReadonlyArray<ConversationActivity>, b: ReadonlyArray<ConversationActivity>): boolean {
+	return a === b || (a.length === b.length && a.every((activity, index) => activity === b[index]));
+}
+
 export function canRollbackTurn(snapshot: ConversationSnapshot, turn: ConversationTurn): boolean {
 	return snapshot.controller.state !== "hibernated" && snapshot.capabilities?.includes("rollback") === true &&
 		!snapshot.turns.some((candidate) => candidate.state === "running" || candidate.state === "queued") &&
