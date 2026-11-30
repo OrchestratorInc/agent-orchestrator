@@ -32,6 +32,7 @@ type BrowserService interface {
 	Status(ctx context.Context, sessionID domain.SessionID, capability string) (browserruntime.Status, error)
 	Execute(ctx context.Context, sessionID domain.SessionID, capability, action string, args map[string]interface{}) (browserruntime.Result, string, error)
 	ExecuteRemote(ctx context.Context, sessionID domain.SessionID, capability string, args []string, files map[string]string) (browsersvc.RemoteResponse, error)
+	ExecuteEngine(ctx context.Context, sessionID domain.SessionID, capability string, args []string) (browsersvc.RemoteResponse, error)
 }
 
 // BrowserChromeService installs and reports Chrome mode: the native host
@@ -51,6 +52,7 @@ type BrowserController struct {
 // Register adds browser status, command, and Chrome-mode routes to the API router.
 func (c *BrowserController) Register(r chi.Router) {
 	r.Post("/browser/remote-commands", c.executeRemote)
+	r.Post("/browser/engine-commands", c.executeEngine)
 	r.Get("/browser/status", c.status)
 	r.Post("/browser/commands", c.execute)
 	r.Get("/browser/chrome", c.chromeStatus)
@@ -187,6 +189,30 @@ func (c *BrowserController) executeRemote(w http.ResponseWriter, r *http.Request
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, BrowserRemoteCommandResponse{Output: out.Output, Error: out.Error, Files: out.Files})
+}
+
+// executeEngine runs a command in agent-browser's own syntax on the session's
+// Browser panel, after the approval gate.
+func (c *BrowserController) executeEngine(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/browser/engine-commands")
+		return
+	}
+	var in BrowserRemoteCommandRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.SessionID == "" || len(in.Args) == 0 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ARGUMENT", "sessionId and args are required", nil)
+		return
+	}
+	out, err := c.Svc.ExecuteEngine(r.Context(), in.SessionID, r.Header.Get(browserCapabilityHeader), in.Args)
+	if err != nil {
+		writeBrowserError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, BrowserRemoteCommandResponse{Output: out.Output, Error: out.Error})
 }
 
 func browserTelemetryAction(action string) string {

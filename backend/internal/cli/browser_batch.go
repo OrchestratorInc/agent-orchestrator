@@ -29,6 +29,7 @@ const maxBrowserBatchSteps = 50
 var browserBatchReadCommands = map[string]bool{
 	"get": true, "snapshot": true, "tabs": true, "console": true, "errors": true,
 	"screenshot": true, "status": true, "network": true, "dialog": true,
+	"find": true, "is": true, "diff": true,
 }
 
 // browserBatchForbiddenCommands are not page actions: nesting, and commands
@@ -361,7 +362,9 @@ func validateBrowserBatchStep(step []string, checkTree bool) error {
 			return errors.New("help is not a batch step")
 		}
 	}
-	if !checkTree {
+	// The panel checks a step in the engine's own syntax when it runs, as a
+	// remote host does.
+	if !checkTree || isBrowserEngineCommand(step) {
 		return nil
 	}
 	tree := newBrowserCommand(&commandContext{})
@@ -560,6 +563,12 @@ func (c *commandContext) runBrowserBatchStep(ctx context.Context, step []string)
 		// the approval hint passes through to the batch's stderr.
 		deps.Out, deps.Err = &out, browserBatchHintWriter{c.batchStderr()}
 		err := runRemoteBrowserCommand(ctx, deps, *remote, rest)
+		return out.String(), nil, err
+	}
+	if isBrowserEngineCommand(step) {
+		deps := c.deps
+		deps.Out, deps.Err = &out, browserBatchHintWriter{c.batchStderr()}
+		err := runBrowserEngineCommand(ctx, deps, step)
 		return out.String(), nil, err
 	}
 	var observations []browserBatchObservation

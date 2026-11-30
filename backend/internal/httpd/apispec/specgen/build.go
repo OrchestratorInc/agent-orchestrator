@@ -1502,6 +1502,21 @@ func browserOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/browser/engine-commands", id: "executeEngineBrowserCommand", tag: "browser",
+			summary:    "Run a command in agent-browser's own syntax on a session's Browser panel, after the approval gate",
+			pathParams: []any{controllers.BrowserCapabilityHeader{}},
+			reqBody:    controllers.BrowserRemoteCommandRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.BrowserRemoteCommandResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/browser/commands", id: "executeBrowserCommand", tag: "browser",
 			summary:    "Execute a target-scoped command in a session's desktop browser",
 			pathParams: []any{controllers.BrowserCapabilityHeader{}},

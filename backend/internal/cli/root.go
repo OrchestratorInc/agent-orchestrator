@@ -41,6 +41,11 @@ func executeWithDeps(deps Deps, args []string) error {
 		}
 		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
+	// A command in agent-browser's own syntax goes to the Browser panel as
+	// written; Orchestrator's browser commands go through Cobra.
+	if len(args) > 1 && args[0] == "browser" && isBrowserEngineCommand(args[1:]) {
+		return runBrowserEngineCommand(context.Background(), deps, args[1:])
+	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
 	err := cmd.Execute()

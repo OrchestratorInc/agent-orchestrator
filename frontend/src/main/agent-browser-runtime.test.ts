@@ -13,6 +13,7 @@ import {
 	scavengeBrowserRuntime,
 	scavengeBrowserSocketAliases,
 	validateAgentBrowserArguments,
+	validateAgentEngineCommand,
 } from "./agent-browser-runtime";
 
 const shortTempDir = process.platform === "win32" ? os.tmpdir() : "/tmp";
@@ -36,6 +37,29 @@ describe("agent-browser command policy", () => {
 			["network", "route", "*", "--abort"],
 		]) {
 			expect(() => validateAgentBrowserArguments(args)).toThrow();
+		}
+	});
+
+	it("lets agents send only the engine commands Orchestrator does not wrap, without script", () => {
+		for (const args of [
+			["find", "role", "button", "click", "--name", "Save"],
+			["is", "visible", "e3"],
+			["get", "box", "@e3"],
+			["diff", "snapshot"],
+			["wait", "--text", "Saved"],
+		]) {
+			expect(() => validateAgentEngineCommand(args)).not.toThrow();
+		}
+		for (const args of [
+			["click", "@e3"],
+			["tab", "new"],
+			["snapshot", "-i"],
+			["wait", "--fn", "window.ready"],
+			["wait", "-f=window.ready"],
+			["eval", "document.title"],
+			["find", "role", "button", "click", "--cdp", "9222"],
+		]) {
+			expect(() => validateAgentEngineCommand(args)).toThrow();
 		}
 	});
 

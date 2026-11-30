@@ -694,7 +694,7 @@ func (s *Service) remoteData(ctx context.Context, args ...string) (map[string]in
 	if scope, _ := ctx.Value(remoteScopeKey{}).([]string); len(scope) > 0 {
 		args = append(slices.Clone(scope), args...)
 	}
-	resp, err := s.remote.Forward(ctx, args, nil)
+	resp, err := s.engineFor(ctx).Forward(ctx, args, nil)
 	if err != nil || resp.Error != "" {
 		return nil, false
 	}

@@ -8428,3 +8428,76 @@ describe("browser action change reports", () => {
 		});
 	});
 });
+
+describe("browser engine commands", () => {
+	// A runtime whose raw engine runs answer `outputs` by command word.
+	function setupEngineHost(outputs: Record<string, string>, extra: Partial<Parameters<typeof setupHost>[1]> = {}) {
+		const run = vi.fn(async (_sessionId: string, argv: string[]) => ({
+			command: argv[0],
+			stdout: outputs[argv[0]!] ?? "",
+			stderr: "",
+			exitCode: 0,
+			untrustedExternalContent: true as const,
+		}));
+		const runtime = {
+			run,
+			runAction: vi.fn(async () => ({})),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const page = setupHost(runtime, extra);
+		return { ...page, run };
+	}
+
+	it("runs an agent's engine command on its tab as written and redacts addresses in the output", async () => {
+		const { host, run } = setupEngineHost({ get: "https://shop.example/pay?token=s3cret" });
+		await host.execute("sess-1", "tabs");
+
+		const result = (await host.execute("sess-1", "engine", { argv: ["get", "attr", "e3", "href"] })) as Record<string, unknown>;
+
+		expect(run).toHaveBeenCalledWith("sess-1", ["get", "attr", "e3", "href"], expect.anything(), undefined);
+		expect(result).toEqual({ output: "https://shop.example/pay?token=%5Bredacted%5D", untrustedExternalContent: true });
+	});
+
+	it("checks without running, and refuses what agents cannot send", async () => {
+		const { host, run } = setupEngineHost({});
+		await host.execute("sess-1", "tabs");
+
+		await expect(host.execute("sess-1", "engine", { argv: ["is", "visible", "e3"], check: true })).resolves.toEqual({ ok: true });
+		for (const argv of [["click", "e3"], ["eval", "document.cookie"], ["wait", "--fn", "1"]]) {
+			await expect(host.execute("sess-1", "engine", { argv })).rejects.toMatchObject({ code: "AGENT_BROWSER_COMMAND_BLOCKED" });
+		}
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it("runs the approval gate's describe script in the approval world, never through the engine", async () => {
+		const { host, run, webContents } = setupEngineHost({});
+		const describe = vi.fn(async () => ({ role: "button", name: "Place order" }));
+		Object.assign(webContents, { executeJavaScriptInIsolatedWorld: describe });
+		await host.execute("sess-1", "tabs");
+
+		const result = (await host.execute("sess-1", "engine", {
+			argv: ["eval", "(() => ({}))()", "--json"],
+			internal: true,
+		})) as { output: string };
+
+		expect(describe).toHaveBeenCalledWith(1013, [{ code: "(() => ({}))()" }]);
+		expect(JSON.parse(result.output)).toEqual({ success: true, data: { result: { role: "button", name: "Place order" } } });
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it("refuses a word that tests a value while the page holds a filled secret", async () => {
+		const selectorProbeBlocked = vi.fn((_s: string, _d: string, args: Record<string, unknown>) =>
+			String(args.selector).includes("value") ? "Selectors that test a value are refused" : undefined,
+		);
+		const filler = { scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, selectorProbeBlocked, forget: () => undefined };
+		const { host, run } = setupEngineHost({}, { credentialFiller: filler as never });
+		await host.execute("sess-1", "tabs");
+
+		await expect(
+			host.execute("sess-1", "engine", { argv: ["get", "count", "input[value^='a']"] }),
+		).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+		expect(run).not.toHaveBeenCalled();
+	});
+});

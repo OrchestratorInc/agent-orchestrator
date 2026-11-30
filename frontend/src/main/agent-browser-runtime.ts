@@ -966,6 +966,45 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 	return { nonce: value.nonce, origin: value.origin };
 }
 
+// Engine commands an agent may send in the engine's own syntax (`ao browser
+// find …`). The rest of ALLOWED_COMMANDS stay behind Orchestrator's commands,
+// which add what the engine lacks (tab ownership, approvals bound to an
+// element, the vault, change reports).
+const AGENT_ENGINE_COMMANDS = new Set([
+	"find",
+	"is",
+	"get",
+	"wait",
+	"hover",
+	"focus",
+	"scrollintoview",
+	"scroll",
+	"diff",
+]);
+
+// Flags that run script in the page. Agents cannot run script in the Browser
+// panel: it could read a password Orchestrator filled.
+const SCRIPT_FLAGS = ["--fn", "-f"];
+
+/**
+ * Checks a command an agent sends in the engine's syntax: one of
+ * AGENT_ENGINE_COMMANDS, without script, then the engine-wide limits.
+ */
+export function validateAgentEngineCommand(args: string[]): void {
+	validateAgentBrowserArguments(args);
+	const command = args[0].toLowerCase();
+	if (!AGENT_ENGINE_COMMANDS.has(command)) {
+		throw runtimeError(
+			"AGENT_BROWSER_COMMAND_BLOCKED",
+			`\`${command}\` is not available in the engine's syntax here; use \`ao browser ${command}\` as the Orchestrator browser guide describes`,
+		);
+	}
+	if (command === "wait" && args.some((arg) => SCRIPT_FLAGS.includes(arg.toLowerCase().split("=")[0]!))) {
+		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", "wait --fn runs script in the page, which agents cannot do here");
+	}
+}
+
+/** The engine-wide limits for any command Orchestrator runs. */
 export function validateAgentBrowserArguments(args: string[]): void {
 	if (args.length === 0) throw runtimeError("INVALID_ARGUMENT", "An agent-browser command is required");
 	if (args.length > MAX_ARGUMENTS) throw runtimeError("INVALID_ARGUMENT", "Too many agent-browser arguments");

@@ -190,6 +190,27 @@ browser's delta history no longer matches what it last returned. If you did not
 receive that previous result — a failed or interrupted command, or another
 agent sharing this session — run `--delta --full` instead of guessing.
 
+## Engine commands
+
+Orchestrator's browser runs on agent-browser. These of its commands run in the
+Browser panel exactly as agent-browser documents them:
+
+```bash
+ao browser find role button click --name "Save"   # find an element and act on it in one call
+ao browser find text "Sign in" click
+ao browser find label "Email" fill "ada@example.test"
+ao browser is visible e3                         # also: is enabled, is checked
+ao browser get box e3                            # also: get attr e3 href, get html e3, get count ".item", get styles e3
+ao browser diff snapshot                         # what changed since your last snapshot
+```
+
+Refs work with or without `@` (`e3` or `@e3`). Their output is agent-browser's
+own, inside the untrusted-content markers; `--json` prints its JSON. A `find`
+that clicks, presses Enter, or fills follows the same approval rules as
+`click`. Script (`eval`, `wait --fn`) is not available, and these commands do
+not run in Chrome mode yet. `get url`, `get title`, `get text`, `get value`, and
+`get checked` stay Orchestrator's own `get` below.
+
 `act` reports one of three element-resolution outcomes instead of guessing.
 `matched` means Orchestrator found the element and the input command was dispatched; it
 does **not** prove the application accepted the action. For consequential

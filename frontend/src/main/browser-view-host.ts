@@ -53,7 +53,11 @@ import type {
   KeybindingOverrides,
   ShortcutChord,
 } from "../shared/shortcuts";
-import type { AgentBrowserRuntime } from "./agent-browser-runtime";
+import {
+  type AgentBrowserRuntime,
+  validateAgentBrowserArguments,
+  validateAgentEngineCommand,
+} from "./agent-browser-runtime";
 import type { CredentialFiller } from "./browser-vault-fill";
 import type {
   AgentBrowserTarget,
@@ -4977,6 +4981,9 @@ export function createBrowserViewHost(
           // Runs in the queued operation right before dispatch, against the
           // tab the action will reach; throw to refuse it.
           beforeDispatch?: (target: BrowserEntry) => Promise<void>,
+          // Sends the command itself, for commands in the engine's own syntax;
+          // the default maps nativeAction and nativeArgs to it.
+          dispatch?: () => Promise<Record<string, unknown>>,
         ): Promise<
           Record<string, unknown> & {
             target: { tabId: string; url: string; origin: string };
@@ -5060,13 +5067,15 @@ export function createBrowserViewHost(
               // the agent's: createTarget opens it behind the person's tab.
               if (nativeAction === "tab-new") session.agentOpeningTab = true;
               try {
-                result = await options.agentBrowserRuntime!.runAction(
-                  sessionId,
-                  nativeAction,
-                  nativeArgs,
-                  agentBrowserTargets(session),
-                  nativeSignal,
-                );
+                result = dispatch
+                  ? await dispatch()
+                  : await options.agentBrowserRuntime!.runAction(
+                      sessionId,
+                      nativeAction,
+                      nativeArgs,
+                      agentBrowserTargets(session),
+                      nativeSignal,
+                    );
               } catch (error) {
                 if (
                   nativeAction === "tab-select" &&
@@ -5799,6 +5808,48 @@ export function createBrowserViewHost(
               value: safeValue,
             };
           }
+          case "engine": {
+            // A command in agent-browser's own syntax, run on the agent's tab
+            // as is. `internal` is the daemon's own read for the approval gate;
+            // `check` only validates, so the daemon never asks the user about
+            // a command that would be refused anyway.
+            const argv = Array.isArray(args.argv) ? args.argv : [];
+            if (!argv.every((word): word is string => typeof word === "string")) {
+              throw browserError("INVALID_ARGUMENT", "argv must be a list of strings");
+            }
+            const internal = args.internal === true;
+            if (internal && argv[0] === "eval" && typeof argv[1] === "string") {
+              // The gate's describe script runs in the approval world, where
+              // page scripts cannot patch the DOM APIs it reads; the engine's
+              // eval would run it in the page's own world.
+              const value = await describeInApprovalWorld(agentEntry(session), argv[1], signal);
+              return { output: JSON.stringify({ success: true, data: { result: value } }) };
+            }
+            if (internal) validateAgentBrowserArguments(argv);
+            else validateAgentEngineCommand(argv);
+            if (args.check === true) return { ok: true };
+            const filler = options.credentialFiller;
+            if (filler && !internal) {
+              const documentKey = vaultDocumentKey(agentEntry(session));
+              for (const word of argv) {
+                const probed = filler.selectorProbeBlocked(sessionId, documentKey, { selector: word });
+                if (probed) throw browserError("BROWSER_SECRET_FIELD_LOCKED", probed);
+              }
+            }
+            const ran = await runNative(argv[0]!, {}, signal, undefined, async () => {
+              const result = await options.agentBrowserRuntime!.run(
+                sessionId,
+                argv,
+                agentBrowserTargets(session),
+                signal,
+              );
+              return { output: result.stdout };
+            });
+            return {
+              output: sanitizeURLsInText(typeof ran.output === "string" ? ran.output : ""),
+              untrustedExternalContent: true,
+            };
+          }
           case "wait":
             return runNative(action, args);
           case "frame":
@@ -6435,6 +6486,30 @@ function actionPostcondition(
     ...(value !== undefined ? { value } : {}),
     timeoutMs: requestedTimeout,
   };
+}
+
+// Runs the approval gate's element description in the approval world. A page
+// that a dialog blocks never answers, so the request's own deadline (signal)
+// bounds it.
+async function describeInApprovalWorld(
+  entry: BrowserEntry,
+  code: string,
+  signal: AbortSignal | undefined,
+): Promise<unknown> {
+  throwIfAborted(signal);
+  const described = entry.view.webContents.executeJavaScriptInIsolatedWorld(APPROVAL_DESCRIBE_WORLD_ID, [{ code }]);
+  described.catch(() => undefined);
+  if (!signal) return described;
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([described, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
 }
 
 function waitForActionPoll(

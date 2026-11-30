@@ -42,6 +42,22 @@ func startBatchBrowserServer(t *testing.T, s *batchBrowserServer) Deps {
 	t.Setenv(envAgentBrowserToken, "")
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/browser/engine-commands" {
+			// A command in the engine's own syntax: recorded as action
+			// "engine" with its words in Args["argv"].
+			var body struct {
+				Args []string `json:"args"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode engine command: %v", err)
+			}
+			s.mu.Lock()
+			s.requests = append(s.requests, browserCommandRequestDTO{Action: "engine", Args: map[string]any{"argv": body.Args}})
+			s.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"output":"true\n"}`)
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/browser/commands" {
 			http.NotFound(w, r)
 			return
