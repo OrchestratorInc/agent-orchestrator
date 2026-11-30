@@ -1369,6 +1369,72 @@ const (
 	GitdefaultRefreshFetchRemoteNotFound ID = "1422001227"
 	// Fetching the remote's new default branch in a background refresh failed. The project folder is not a git repository.
 	GitdefaultRefreshFetchNotARepo ID = "1422001228"
+	// The session ID cannot name a ConPTY host. Cause unknown.
+	RuntimeConptySessionIDCheck ID = "1500000100"
+	// The session ID cannot name a ConPTY host. The terminal start request is malformed.
+	RuntimeConptySessionIDCheckInvalidRequest ID = "1500000120"
+	// The terminal start request has no workspace path. Cause unknown.
+	RuntimeConptyWorkspaceCheck ID = "1500000200"
+	// The terminal start request has no workspace path. The terminal start request is malformed.
+	RuntimeConptyWorkspaceCheckInvalidRequest ID = "1500000220"
+	// The terminal start request has no launch command. Cause unknown.
+	RuntimeConptyArgvCheck ID = "1500000300"
+	// The terminal start request has no launch command. The terminal start request is malformed.
+	RuntimeConptyArgvCheckInvalidRequest ID = "1500000320"
+	// A PTY host already exists for the session. Cause unknown.
+	RuntimeConptyExistingSessionCheck ID = "1500000400"
+	// A PTY host already exists for the session. A file or folder that must be new already exists.
+	RuntimeConptyExistingSessionCheckAlreadyExists ID = "1500000408"
+	// Reading who owns an earlier PTY host for the session failed. Cause unknown.
+	RuntimeConptyOwnershipInspect ID = "1500000500"
+	// Reading who owns an earlier PTY host for the session failed. The operation did not finish in the time allowed.
+	RuntimeConptyOwnershipInspectTimeout ID = "1500000501"
+	// Reading who owns an earlier PTY host for the session failed. The operation was stopped on purpose before it finished.
+	RuntimeConptyOwnershipInspectCancelled ID = "1500000502"
+	// Reading who owns an earlier PTY host for the session failed. The OS refused access to a file, folder or action.
+	RuntimeConptyOwnershipInspectPermissionDenied ID = "1500000503"
+	// Reading who owns an earlier PTY host for the session failed. A file or folder that should exist does not.
+	RuntimeConptyOwnershipInspectNotFound ID = "1500000507"
+	// Reserving PTY host ownership for the session failed. Cause unknown.
+	RuntimeConptyOwnershipReserve ID = "1500000600"
+	// Reserving PTY host ownership for the session failed. The operation did not finish in the time allowed.
+	RuntimeConptyOwnershipReserveTimeout ID = "1500000601"
+	// Reserving PTY host ownership for the session failed. The operation was stopped on purpose before it finished.
+	RuntimeConptyOwnershipReserveCancelled ID = "1500000602"
+	// Reserving PTY host ownership for the session failed. The OS refused access to a file, folder or action.
+	RuntimeConptyOwnershipReservePermissionDenied ID = "1500000603"
+	// Reserving PTY host ownership for the session failed. There is no free space or quota left on the disk.
+	RuntimeConptyOwnershipReserveDiskFull ID = "1500000605"
+	// Reserving PTY host ownership for the session failed. A lock is held by another process or a stale lock file remains.
+	RuntimeConptyOwnershipReserveLocked ID = "1500000610"
+	// Starting the PTY host process for the agent failed. Cause unknown.
+	RuntimeConptyHostSpawn ID = "1500000700"
+	// Starting the PTY host process for the agent failed. The operation did not finish in the time allowed.
+	RuntimeConptyHostSpawnTimeout ID = "1500000701"
+	// Starting the PTY host process for the agent failed. The operation was stopped on purpose before it finished.
+	RuntimeConptyHostSpawnCancelled ID = "1500000702"
+	// Starting the PTY host process for the agent failed. The OS refused access to a file, folder or action.
+	RuntimeConptyHostSpawnPermissionDenied ID = "1500000703"
+	// Starting the PTY host process for the agent failed. A file or folder that should exist does not.
+	RuntimeConptyHostSpawnNotFound ID = "1500000707"
+	// Starting the PTY host process for the agent failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimeConptyHostSpawnBinaryMissing ID = "1500000711"
+	// Starting the PTY host process for the agent failed. A child process was ended by a signal.
+	RuntimeConptyHostSpawnKilled ID = "1500000712"
+	// Starting the PTY host process for the agent failed. A child process exited with a failure status.
+	RuntimeConptyHostSpawnExitedNonZero ID = "1500000713"
+	// Recording the started PTY host for the session failed. Cause unknown.
+	RuntimeConptyHostRegister ID = "1500000800"
+	// Recording the started PTY host for the session failed. The operation did not finish in the time allowed.
+	RuntimeConptyHostRegisterTimeout ID = "1500000801"
+	// Recording the started PTY host for the session failed. The operation was stopped on purpose before it finished.
+	RuntimeConptyHostRegisterCancelled ID = "1500000802"
+	// Recording the started PTY host for the session failed. The OS refused access to a file, folder or action.
+	RuntimeConptyHostRegisterPermissionDenied ID = "1500000803"
+	// Recording the started PTY host for the session failed. There is no free space or quota left on the disk.
+	RuntimeConptyHostRegisterDiskFull ID = "1500000805"
+	// Recording the started PTY host for the session failed. A lock is held by another process or a stale lock file remains.
+	RuntimeConptyHostRegisterLocked ID = "1500000810"
 	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. Cause unknown.
 	RuntimeRuntimeselectHybridCreate ID = "1503000100"
 	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. The operation did not finish in the time allowed.
@@ -1733,6 +1799,12 @@ const (
 	GitdefaultCauseNotARepo Cause = 28
 )
 
+// RuntimeConpty causes.
+const (
+	// The terminal start request is malformed.
+	RuntimeConptyCauseInvalidRequest Cause = 20
+)
+
 // RuntimeRuntimeselect causes.
 const (
 	// The terminal runtime in use cannot do this.
@@ -1985,6 +2057,22 @@ var (
 	GitdefaultRefreshBranchValidateCauses = Causes{0: GitdefaultRefreshBranchValidate, GitdefaultCauseInvalidBranch: GitdefaultRefreshBranchValidateInvalidBranch}
 	// Fetching the remote's new default branch in a background refresh failed.
 	GitdefaultRefreshFetchCauses = Causes{0: GitdefaultRefreshFetch, CauseTimeout: GitdefaultRefreshFetchTimeout, CauseCancelled: GitdefaultRefreshFetchCancelled, CausePermissionDenied: GitdefaultRefreshFetchPermissionDenied, CauseDiskFull: GitdefaultRefreshFetchDiskFull, CauseLocked: GitdefaultRefreshFetchLocked, CauseBinaryMissing: GitdefaultRefreshFetchBinaryMissing, CauseKilled: GitdefaultRefreshFetchKilled, CauseExitedNonZero: GitdefaultRefreshFetchExitedNonZero, CauseNetwork: GitdefaultRefreshFetchNetwork, CauseNotSignedIn: GitdefaultRefreshFetchNotSignedIn, GitdefaultCauseRemoteNotFound: GitdefaultRefreshFetchRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshFetchNotARepo}
+	// The session ID cannot name a ConPTY host.
+	RuntimeConptySessionIDCheckCauses = Causes{0: RuntimeConptySessionIDCheck, RuntimeConptyCauseInvalidRequest: RuntimeConptySessionIDCheckInvalidRequest}
+	// The terminal start request has no workspace path.
+	RuntimeConptyWorkspaceCheckCauses = Causes{0: RuntimeConptyWorkspaceCheck, RuntimeConptyCauseInvalidRequest: RuntimeConptyWorkspaceCheckInvalidRequest}
+	// The terminal start request has no launch command.
+	RuntimeConptyArgvCheckCauses = Causes{0: RuntimeConptyArgvCheck, RuntimeConptyCauseInvalidRequest: RuntimeConptyArgvCheckInvalidRequest}
+	// A PTY host already exists for the session.
+	RuntimeConptyExistingSessionCheckCauses = Causes{0: RuntimeConptyExistingSessionCheck, CauseAlreadyExists: RuntimeConptyExistingSessionCheckAlreadyExists}
+	// Reading who owns an earlier PTY host for the session failed.
+	RuntimeConptyOwnershipInspectCauses = Causes{0: RuntimeConptyOwnershipInspect, CauseTimeout: RuntimeConptyOwnershipInspectTimeout, CauseCancelled: RuntimeConptyOwnershipInspectCancelled, CausePermissionDenied: RuntimeConptyOwnershipInspectPermissionDenied, CauseNotFound: RuntimeConptyOwnershipInspectNotFound}
+	// Reserving PTY host ownership for the session failed.
+	RuntimeConptyOwnershipReserveCauses = Causes{0: RuntimeConptyOwnershipReserve, CauseTimeout: RuntimeConptyOwnershipReserveTimeout, CauseCancelled: RuntimeConptyOwnershipReserveCancelled, CausePermissionDenied: RuntimeConptyOwnershipReservePermissionDenied, CauseDiskFull: RuntimeConptyOwnershipReserveDiskFull, CauseLocked: RuntimeConptyOwnershipReserveLocked}
+	// Starting the PTY host process for the agent failed.
+	RuntimeConptyHostSpawnCauses = Causes{0: RuntimeConptyHostSpawn, CauseTimeout: RuntimeConptyHostSpawnTimeout, CauseCancelled: RuntimeConptyHostSpawnCancelled, CausePermissionDenied: RuntimeConptyHostSpawnPermissionDenied, CauseNotFound: RuntimeConptyHostSpawnNotFound, CauseBinaryMissing: RuntimeConptyHostSpawnBinaryMissing, CauseKilled: RuntimeConptyHostSpawnKilled, CauseExitedNonZero: RuntimeConptyHostSpawnExitedNonZero}
+	// Recording the started PTY host for the session failed.
+	RuntimeConptyHostRegisterCauses = Causes{0: RuntimeConptyHostRegister, CauseTimeout: RuntimeConptyHostRegisterTimeout, CauseCancelled: RuntimeConptyHostRegisterCancelled, CausePermissionDenied: RuntimeConptyHostRegisterPermissionDenied, CauseDiskFull: RuntimeConptyHostRegisterDiskFull, CauseLocked: RuntimeConptyHostRegisterLocked}
 	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback.
 	RuntimeRuntimeselectHybridCreateCauses = Causes{0: RuntimeRuntimeselectHybridCreate, CauseTimeout: RuntimeRuntimeselectHybridCreateTimeout, CauseCancelled: RuntimeRuntimeselectHybridCreateCancelled, CausePermissionDenied: RuntimeRuntimeselectHybridCreatePermissionDenied, CauseNotFound: RuntimeRuntimeselectHybridCreateNotFound, CauseBinaryMissing: RuntimeRuntimeselectHybridCreateBinaryMissing}
 	// The terminal runtime cannot list the commands an agent is running.

@@ -5137,7 +5137,186 @@
             "backend/internal/adapters/runtime/conpty"
           ],
           "converted": false,
-          "places": []
+          "places": [
+            {
+              "number": 1,
+              "name": "SessionIDCheck",
+              "file": "runtime.go",
+              "meaning": "The session ID cannot name a ConPTY host",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "InvalidRequest",
+                  "meaning": "The terminal start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "WorkspaceCheck",
+              "file": "runtime.go",
+              "meaning": "The terminal start request has no workspace path",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "InvalidRequest",
+                  "meaning": "The terminal start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "ArgvCheck",
+              "file": "runtime.go",
+              "meaning": "The terminal start request has no launch command",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "InvalidRequest",
+                  "meaning": "The terminal start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "ExistingSessionCheck",
+              "file": "runtime.go",
+              "meaning": "A PTY host already exists for the session",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 8,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "OwnershipInspect",
+              "file": "runtime.go",
+              "meaning": "Reading who owns an earlier PTY host for the session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "OwnershipReserve",
+              "file": "runtime.go",
+              "meaning": "Reserving PTY host ownership for the session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "HostSpawn",
+              "file": "runtime.go",
+              "meaning": "Starting the PTY host process for the agent failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "HostRegister",
+              "file": "runtime.go",
+              "meaning": "Recording the started PTY host for the session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 501,
