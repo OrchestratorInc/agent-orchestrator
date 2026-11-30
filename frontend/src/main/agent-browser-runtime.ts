@@ -180,12 +180,16 @@ export class AgentBrowserRuntime {
 	async prepare(): Promise<void> {
 		if (this.disposed) throw runtimeError("AGENT_BROWSER_RUNTIME_CLOSED", "Browser automation runtime is closed");
 		if (!this.preparePromise) {
-			this.preparePromise = (async () => {
+			const pending = (async () => {
 				if (this.platform !== "win32") {
 					await scavengeBrowserSocketAliases(this.options.dataDir, this.processAlive, this.log);
 				}
 				await scavengeBrowserRuntime(this.options.dataDir, this.processAlive, this.log);
 			})();
+			this.preparePromise = pending;
+			pending.catch(() => {
+				if (this.preparePromise === pending) this.preparePromise = null;
+			});
 		}
 		await this.preparePromise;
 	}
@@ -393,6 +397,7 @@ export class AgentBrowserRuntime {
 		if (this.disposePromise) return this.disposePromise;
 		this.disposed = true;
 		this.disposePromise = (async () => {
+			if (this.preparePromise) await this.preparePromise.catch(() => undefined);
 			const sessionIds = new Set([...this.sessions.keys(), ...this.initializing.keys(), ...this.closing.keys()]);
 			await Promise.all([...sessionIds].map((sessionId) => this.closeSession(sessionId)));
 			await Promise.all([...this.closing.values()]);
