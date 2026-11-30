@@ -13,10 +13,7 @@ import (
 
 // Walking a conversation's pages from the newest returns every message exactly
 // once, and never shows a turn (by a message or a tool row) on a page that lacks
-// its prompt, when the turn fits in one page. a00ef3c770 (#7165) fixed pages
-// that held the newest N rows: 96 of 232 worker chats on a real database opened
-// with a turn whose prompt sat behind "Load earlier messages". The input under
-// testdata/fuzz is the one the fuzzer found on its parent.
+// its prompt, when the turn fits in one page. Guards a00ef3c770 (#7165).
 func FuzzConversationPagesNeverOrphanATurn(f *testing.F) {
 	f.Add([]byte{0, 0}, uint8(0)) // one turn, no tools
 	f.Add([]byte{1, 0, 0}, uint8(2))

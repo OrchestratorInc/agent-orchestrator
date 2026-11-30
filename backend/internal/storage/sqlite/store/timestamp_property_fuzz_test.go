@@ -2,12 +2,8 @@ package store_test
 
 // Property tests for stored times. The driver stores a time.Time as the text of
 // its String(), so a writer in any zone but UTC produced text that either could
-// not be scanned back or sorted wrongly in SQL. That was fixed four times:
-// 198b79757c (#215), 9ade3cda73 (#3900, an agent switch stranded because
-// "+0800 CST" text sorted above a later UTC instant), d4dd679278 (#7037; #7026
-// and #6890, "+0530 +0530" text that broke every query on the table), and
-// cc9ba9bebb (#8565). The inputs under testdata/fuzz are the ones the fuzzer
-// found on the parents of d4dd679278 and 9ade3cda73.
+// not be scanned back or sorted wrongly in SQL. Guards 198b79757c (#215),
+// 9ade3cda73 (#3900), d4dd679278 (#7037) and cc9ba9bebb (#8565).
 
 import (
 	"context"
@@ -62,9 +58,8 @@ func fuzzInstants(t testing.TB, sec, nsec int64, z1 uint8, off1 int16, deltaNs i
 	return earlier, later
 }
 
-// openTimeProbeDB opens dir's ao.db with the named driver. The plain "sqlite"
-// driver binds a time.Time as its String() text, as every writer did before the
-// store normalized times; "ao-sqlite" is the store's own driver.
+// openTimeProbeDB opens dir's ao.db with the named driver: "sqlite" binds a
+// time.Time as its String() text, like a writer that bypasses the store.
 func openTimeProbeDB(t testing.TB, dir, driverName, pragmas string) *sql.DB {
 	t.Helper()
 	// Escape the path: t.TempDir keeps characters such as "#" that would start a
@@ -185,7 +180,6 @@ func FuzzSessionTimestampRoundTripAndOrder(f *testing.F) {
 		if _, err := s.ListAllSessions(ctx); err != nil {
 			t.Fatalf("ListAllSessions after writing %q and %q: %v", t1.String(), t2.String(), err)
 		}
-		// Every time field reads back as the same instant.
 		for id, want := range map[domain.SessionID]time.Time{a: t1, b: t2} {
 			got, ok, err := s.GetSession(ctx, id)
 			if err != nil || !ok {
@@ -229,9 +223,7 @@ func FuzzEveryTimestampColumnRoundTripAndOrder(f *testing.F) {
 	if err := clone.Close(); err != nil {
 		f.Fatal(err)
 	}
-	// The store's driver binds times as given and reads every TIMESTAMP,
-	// DATETIME and DATE column back as a time. One connection, so the
-	// connection-level pragmas hold for every statement.
+	// One connection, so the connection-level pragmas hold for every statement.
 	db := openTimeProbeDB(f, dir, "ao-sqlite", "?_pragma=foreign_keys(0)&_pragma=synchronous(OFF)")
 	columns := timeColumns(f, db, "")
 	if len(columns) < 100 {

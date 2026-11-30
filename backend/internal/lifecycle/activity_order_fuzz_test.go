@@ -11,11 +11,9 @@ import (
 
 // Hooks post from their own processes and are stamped when they fire, so a
 // turn's user-prompt-submit can reach AO after the Stop that ended it (#6686,
-// fixed in 811fa4f4e4). Whatever order a run of turns' hooks arrives in, once
-// every hook has arrived the session must read as the hook that fired last.
-// Here only prompt hooks arrive late; each may be overtaken by up to three
-// hooks that fired after it. The input under testdata/fuzz is the one the
-// fuzzer found on the parent of 811fa4f4e4.
+// fixed in 811fa4f4e4). Once every hook has arrived, the session reads as the
+// hook that fired last. Only prompt hooks arrive late, each overtaken by up to
+// three later hooks.
 func FuzzActivityLatePromptCannotUndoLaterStop(f *testing.F) {
 	// In-order seeds only: the fuzzer has to find the late arrival itself.
 	f.Add([]byte{1, 10, 10, 10, 10, 0, 0, 0, 0}, false)
