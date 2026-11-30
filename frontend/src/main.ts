@@ -1193,6 +1193,9 @@ async function disposeAllBrowserViewHosts(): Promise<void> {
 	}
 }
 
+// Cached UI locale from startup so createWindowInternal avoids a duplicate disk read.
+let cachedUiLocale = DEFAULT_UI_SETTINGS.locale;
+
 async function createWindowInternal(): Promise<void> {
 	await disposeAllBrowserViewHosts();
 	const agentBrowserRuntime = new AgentBrowserRuntime({
@@ -1203,7 +1206,10 @@ async function createWindowInternal(): Promise<void> {
 		dataDir: path.join(os.homedir(), ".ao", ...(app.isPackaged ? ["br"] : ["dev", "br"])),
 		log: (message) => console.log(`AO: ${message}`),
 	});
-	await agentBrowserRuntime.prepare();
+	// Stale socket/dir scavenging runs in the background; run() awaits it if still in flight.
+	void agentBrowserRuntime.prepare().catch((error: unknown) => {
+		if (!browserQuitRequested) console.warn("AO: browser runtime cleanup failed:", error);
+	});
 	if (browserQuitRequested) {
 		await agentBrowserRuntime.dispose();
 		return;
@@ -1211,11 +1217,7 @@ async function createWindowInternal(): Promise<void> {
 	const browserProfileStore = await createBrowserProfileStore({ stateDir: browserProfileStateDir() });
 	// Agents start in a persistent profile, so a site the user signed in to once
 	// stays signed in for the next session. Temporary stays a per-session choice.
-	const settingsRunFile = runFilePath();
-	const profileLocale = settingsRunFile
-		? (await readUiSettings(path.dirname(settingsRunFile)).catch(() => DEFAULT_UI_SETTINGS)).locale
-		: DEFAULT_UI_SETTINGS.locale;
-	await browserProfileStore.ensureDefaultProfile(defaultBrowserProfileName(profileLocale)).catch((error: unknown) => {
+	await browserProfileStore.ensureDefaultProfile(defaultBrowserProfileName(cachedUiLocale)).catch((error: unknown) => {
 		console.warn(`AO: could not create the default browser profile: ${(error as Error).message}`);
 	});
 	// In the background: this must never hold up the window.
@@ -1234,7 +1236,10 @@ async function createWindowInternal(): Promise<void> {
 		historyStore: browserHistoryStore,
 		fromPartition: (partition) => session.fromPartition(partition),
 	});
-	await profileImporter.initialize();
+	// Stale staging-dir cleanup runs in the background so it never delays window creation.
+	void profileImporter.initialize().catch((error: unknown) => {
+		if (!browserQuitRequested) console.warn("AO: browser profile importer cleanup failed:", error);
+	});
 	const restoredWindowState = resolveRestoredWindowState(
 		readWindowState(app.getPath("userData")),
 		screen.getAllDisplays(),
@@ -4395,6 +4400,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 		const runFile = runFilePath();
 	const result = !runFile ? coerceUiSettings(settings) : await writeUiSettings(path.dirname(runFile), settings);
 	trayController?.setLocale(result.locale);
+	cachedUiLocale = result.locale;
 	soundNotificationsEnabled = result.soundNotificationsEnabled;
 	terminalShellPreference = result.terminalShell;
 	shellEnvPromise = null;
@@ -5123,18 +5129,20 @@ app.whenReady().then(async () => {
 	}
 
 	// Refresh the marker post-relocation so appPath records the final bundle path;
-	// the sticky installSource preserves the value captured above. A marker-write
-	// failure is non-fatal: log and continue so the app still boots.
-	try {
-		await writeAppStateOnLaunch();
-	} catch (err) {
+	// the sticky installSource preserves the value captured above. Non-fatal and
+	// independent of window creation, so run in the background.
+	void writeAppStateOnLaunch().catch((err) => {
 		console.error("failed to write app-state marker:", err);
-	}
+	});
 
 	const keybindingRunFile = runFilePath();
-	if (keybindingRunFile) {
-		keybindingOverrides = await readKeybindingOverrides(path.dirname(keybindingRunFile));
-	}
+	const settingsDir = keybindingRunFile ? path.dirname(keybindingRunFile) : null;
+	const [loadedKeybindings, initialUiSettings] = await Promise.all([
+		settingsDir ? readKeybindingOverrides(settingsDir) : Promise.resolve<KeybindingOverrides>({}),
+		settingsDir ? readUiSettings(settingsDir) : Promise.resolve({ ...DEFAULT_UI_SETTINGS }),
+	]);
+	keybindingOverrides = loadedKeybindings;
+	cachedUiLocale = initialUiSettings.locale;
 
 	registerRendererProtocol();
 	// A dev build's renderer is http://localhost, which Cloud file hosts refuse to frame; see dev-frame-ancestors.
@@ -5164,9 +5172,6 @@ app.whenReady().then(async () => {
 	};
 	bindArtifactSnapshotsAtStartup(0);
 	applyRuntimeAppIcon();
-	const initialUiSettings = keybindingRunFile
-		? await readUiSettings(path.dirname(keybindingRunFile))
-		: { ...DEFAULT_UI_SETTINGS };
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;
