@@ -375,7 +375,8 @@ switch_current "$release" || die "could not switch $HOST_ROOT/current to $releas
 if "$ours"; then
 	if ! mv -f "$tmp_link" "$link"; then
 		# Undo the switch, so a launcher already there keeps running the old release.
-		if [ -n "$previous_link" ]; then switch_current "$previous_link" || true; else rm -f "$HOST_ROOT/current"; fi
+		if [ -n "$previous_link" ]; then restored=false; switch_current "$previous_link" && restored=true; else rm -f "$HOST_ROOT/current" && restored=true || restored=false; fi
+		"$restored" || die "could not write $link, and could not switch $HOST_ROOT/current back to ${previous_link:-nothing}: it now names $(readlink "$HOST_ROOT/current" 2>/dev/null || echo nothing)"
 		die "could not write $link; the previous install is unchanged"
 	fi
 	tmp_link=""

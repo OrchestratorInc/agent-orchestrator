@@ -14,8 +14,10 @@ mkdir -p "$HOME"
 unset AO_DATA_DIR AO_RUN_FILE AO_HOST_INSTALL_DIR AO_INSTALL_BIN_DIR XDG_CONFIG_HOME
 export AO_PORT="${AO_TEST_PORT:-$((20000 + RANDOM % 20000))}"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+comma=""
 cleanup() {
 	"$HOME/.local/bin/ao" stop >/dev/null 2>&1 || true
+	[[ -z "$comma" ]] || HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.ao/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
 	rm -rf "$root"
 }
 trap cleanup EXIT
@@ -235,11 +237,12 @@ out="$(PATH="$HOME/.local/bin/:/usr/bin:/bin:/usr/sbin:/sbin" sh "$installer" --
 pass "PATH entries compared by resolved folder"
 
 # 14. Empty flag values are errors, never a silent default (or an unverified bundle).
-for args in "--bundle=" "--version=" "--bundle $bundle --sha256=" ; do
-	# shellcheck disable=SC2086 # split on purpose
-	if sh "$installer" $args >"$root/flag.out" 2>&1; then fail "accepted empty value: $args"; fi
-	grep -q "needs a" "$root/flag.out" || { cat "$root/flag.out"; fail "empty-value message for $args"; }
+for arg in "--bundle=" "--version="; do
+	if sh "$installer" "$arg" >"$root/flag.out" 2>&1; then fail "accepted empty value: $arg"; fi
+	grep -q "needs a" "$root/flag.out" || { cat "$root/flag.out"; fail "empty-value message for $arg"; }
 done
+if sh "$installer" --bundle "$bundle" --sha256= >"$root/flag.out" 2>&1; then fail "accepted an empty --sha256="; fi
+grep -q "needs a" "$root/flag.out" || { cat "$root/flag.out"; fail "empty-value message for --sha256="; }
 if sh "$installer" --bundle "" >"$root/flag.out" 2>&1; then fail "accepted --bundle ''"; fi
 pass "empty flag values refused"
 
@@ -286,6 +289,19 @@ if PATH="$root/failmv:$PATH" sh "$installer" --bundle "$bundle" --sha256 "$diges
 grep -q "could not write $HOME/.local/bin/ao; the previous install is unchanged" "$root/failmv.out" || { cat "$root/failmv.out"; fail "launcher-failure message"; }
 [[ "$(readlink "$HOME/.ao/host/current")" == "$before" ]] || fail "current was not restored after the launcher failed"
 pass "launcher write failure rolls current back"
+# If even the switch back fails, the install says so rather than "unchanged".
+mkdir -p "$root/failall"
+# shellcheck disable=SC2016 # the stubs' own $vars, expanded when they run
+printf '#!/bin/sh\nfor last; do :; done\ncase "$last" in */.local/bin/ao) : > "%s"; exit 1 ;; */current) [ -e "%s" ] && exit 1 ;; esac\nexec /bin/mv "$@"\n' "$root/failall/tripped" "$root/failall/tripped" > "$root/failall/mv"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nfor last; do :; done\ncase "$last" in */current|*/.current.*) [ -e "%s" ] && exit 1 ;; esac\nexec /bin/ln "$@"\n' "$root/failall/tripped" > "$root/failall/ln"
+chmod +x "$root/failall/mv" "$root/failall/ln"
+if PATH="$root/failall:$PATH" sh "$installer" --bundle "$bundle" --sha256 "$digest" >"$root/failall.out" 2>&1; then fail "succeeded although nothing could be written"; fi
+grep -q "could not switch $HOME/.ao/host/current back" "$root/failall.out" || { cat "$root/failall.out"; fail "a failed rollback was reported as unchanged"; }
+if grep -q "previous install is unchanged" "$root/failall.out"; then fail "claimed unchanged after a failed rollback"; fi
+# Put the install right again for the checks that follow.
+sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "reinstall after the rollback check"
+pass "a failed rollback is reported as such"
 
 # 17. A launcher folder that cannot be created stops the install before current moves.
 before="$(readlink "$HOME/.ao/host/current")"
