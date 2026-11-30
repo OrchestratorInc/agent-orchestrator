@@ -1,3 +1,5 @@
+import { AoError } from "../telemetry/ao-error";
+
 // One reading of a Cloud session's lifecycle, shared by the desktop and the
 // phone. It takes only the fields contracts/cloud/openapi.yaml gives a
 // Session and names, for a person: where its sandbox is, what went wrong while
@@ -209,7 +211,7 @@ export async function requestCheckoutUntilWorkerAnswers<T>(
 			if (!code || !CLOUD_WORKER_NOT_READY_CODES.has(code) || signal?.aborted || Date.now() >= deadline) throw error;
 		}
 		await sleep(intervalMs);
-		if (signal?.aborted) throw new Error("The retry was cancelled.");
+		if (signal?.aborted) throw new AoError("CLOUD_CHECKOUT_RETRY_CANCELLED", "The retry was cancelled.");
 	}
 }
 
