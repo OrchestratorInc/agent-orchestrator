@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudHarnessVersions } from "../hooks/useCloudHarnessVersions";
 import { appI18n } from "../i18n";
 import { apiClient } from "../lib/api-client";
-import type { CloudCpManagedHarness } from "../lib/cloud-cp";
 import { useUiStore } from "../stores/ui-store";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { cloudHarnessEntry, cloudHarnessVersions } from "../test/cloud-harness-fixtures";
@@ -119,9 +118,9 @@ describe("AO Cloud in the startup update notice", () => {
 
 	it("offers a Cloud update for any harness the harness-versions answer lists", async () => {
 		mockLocal(false);
-		// OpenCode is not in the built-in managed set; listing it is what makes it versioned.
+		// OpenCode is not in the built-in fallback set; listing it is what makes it versioned.
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [
-			cloudHarnessEntry("opencode" as CloudCpManagedHarness, { current: "1.18.0", latest: "1.19.0", editable: true }),
+			cloudHarnessEntry("opencode", { current: "1.18.0", latest: "1.19.0", editable: true }),
 		] });
 		mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
