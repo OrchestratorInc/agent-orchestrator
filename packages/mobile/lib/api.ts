@@ -15,6 +15,7 @@ import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
 import { parseErrorId, type ErrorId } from "../../shared/telemetry/error-id";
 import { isAbortError, isTimeoutError, request } from "./request";
+import type { RequestPriority } from "./requestLanes";
 
 // ---- Types (subset of AO's DashboardSession we use on the phone) ------------
 
@@ -527,7 +528,10 @@ export class ApiError extends Error {
 	}
 }
 
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean }): Promise<Response> {
+// `priority` overrides the method's place in the host's lane (requestLanes.ts):
+// a POST the app makes on its own, such as the chat's viewing heartbeat, is
+// "background" and leaves the slot kept for what the user does.
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean; priority?: RequestPriority }): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
 	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
@@ -544,15 +548,19 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 	let bodyText = "";
 	// Time to the answer's headers, reported once the request's outcome is known.
 	let headersMs = 0;
-	// A background while this is in flight leaves it out of the timings.
-	const startedIn = requestStartedIn();
+	// A background while this is in flight leaves it out of the timings. Both
+	// are taken again when the request leaves its lane: time in the queue is
+	// not the machine's.
+	let startedIn = requestStartedIn();
 	try {
 		const installId = cachedInstallId();
-		const startedAt = Date.now();
+		let startedAt = Date.now();
 		await request(url, {
 			...init,
 			signal: controller.signal,
 			timeoutMs,
+			lanePriority: options?.priority,
+			onDispatch: () => { startedAt = Date.now(); startedIn = requestStartedIn(); },
 			headers: {
 				...authHeaders(cfg),
 				"Content-Type": "application/json",
@@ -634,8 +642,8 @@ function setupReq(cfg: ServerConfig, path: string, init?: RequestInit): Promise<
 }
 
 /** Shared authenticated JSON request boundary for focused mobile feature modules. */
-export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
-	return req(cfg, path, init, timeoutMs);
+export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number, options?: { priority?: RequestPriority }): Promise<Response> {
+	return req(cfg, path, init, timeoutMs, options);
 }
 
 // ---- Reads ------------------------------------------------------------------
@@ -1257,7 +1265,7 @@ export async function registerPushDevice(
 	await req(cfg, `${API}/push/devices`, {
 		method: "POST",
 		body: JSON.stringify({ ...device, installId }),
-	});
+	}, undefined, { priority: "background" });
 }
 
 // Announce this device's identity to the daemon with no push token, so the
@@ -1273,7 +1281,7 @@ export async function announceDevice(
 	await req(cfg, `${API}/push/devices`, {
 		method: "POST",
 		body: JSON.stringify(device),
-	});
+	}, undefined, { priority: "background" });
 }
 
 // Unregister this device's push token (best-effort on disconnect/unpair). The

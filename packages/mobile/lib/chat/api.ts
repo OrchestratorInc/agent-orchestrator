@@ -217,7 +217,7 @@ export async function switchProviderAndSend(
 
 /** Starts the agent's first-run chat check early, so a switch's send does not wait on it. */
 export async function prewarmChatAgent(cfg: ServerConfig, agent: string): Promise<void> {
-	await apiRequest(cfg, `${API}/agents/${encodeURIComponent(agent)}/chat/prewarm`, { method: "POST" });
+	await apiRequest(cfg, `${API}/agents/${encodeURIComponent(agent)}/chat/prewarm`, { method: "POST" }, undefined, { priority: "background" });
 }
 
 export async function sendReviewerConversationMessage(

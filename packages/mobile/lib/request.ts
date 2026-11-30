@@ -1,4 +1,5 @@
 import { AoError } from "../../shared/telemetry/ao-error";
+import { laneKey, requestLanes, requestPriority, type RequestPriority } from "./requestLanes";
 
 // Every network request the app makes goes through here (see
 // request.source.test.ts for the few deliberate exceptions).
@@ -43,15 +44,34 @@ export type RequestOptions = RequestInit & {
 	/**
 	 * The answer's body keeps streaming after `read` returns (an event stream):
 	 * the caller's signal stays tied to it. Otherwise the request lets go of the
-	 * signal once it is over.
+	 * signal once it is over. A stream stays out of the lanes unless `lanes` says
+	 * otherwise: it would hold a slot for as long as it runs.
 	 */
 	stream?: boolean;
+	/**
+	 * Its place in its host's lane (requestLanes.ts). "action" (the default for
+	 * anything but a read) has a slot kept for it and goes ahead of waiting
+	 * reads; "background" (the default for a read; pass it for a POST the app
+	 * makes on its own) waits its turn; "immediate" (the reconnect's own probes)
+	 * goes out at once but is counted.
+	 */
+	lanePriority?: RequestPriority | "immediate";
+	/** False for a request that must not hold a slot: a long-lived stream, or one on its own native client. Defaults to !stream. */
+	lanes?: boolean;
+	/** Called when the request leaves its lane and goes out; its deadline runs from here. */
+	onDispatch?: () => void;
 };
 
 /**
  * Fetch `input` and hand the response to `read`, all within one deadline. The
  * default `read` returns the Response unread; a caller that reads the body
  * itself afterwards is not covered by the deadline, so read it here.
+ *
+ * Waits first for a slot in its host's lane (requestLanes.ts): React Native's
+ * native stack runs only a few requests per host and queues the rest out of
+ * sight, so a user's message once waited behind a burst of reads and timed
+ * out before it went out. The deadline runs from when the request goes out;
+ * one whose caller gives up while it waits is never sent.
  *
  * Rejects with TimeoutError when the deadline passes, and with an AbortError
  * when the caller's signal aborts.
@@ -61,8 +81,18 @@ export async function request<T = Response>(
 	options: RequestOptions = {},
 	read: (response: Response) => Promise<T> = async (response) => response as unknown as T,
 ): Promise<T> {
-	const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal, stream = false, fetch: send = (url, sendInit) => fetch(url, sendInit), ...init } = options;
+	const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal, stream = false, fetch: send = (url, sendInit) => fetch(url, sendInit), lanePriority: priority, lanes = !stream, onDispatch, ...init } = options;
 	if (signal?.aborted) throw abortError();
+	let release = () => {};
+	if (lanes) {
+		const lane = laneKey(input);
+		if (priority === "immediate") release = requestLanes.hold(lane);
+		else {
+			const place = priority ?? requestPriority(init.method);
+			release = requestLanes.take(lane, place) ?? await requestLanes.wait(lane, place, signal, abortError);
+		}
+	}
+	onDispatch?.();
 	const controller = new AbortController();
 	let timedOut = false;
 	let released = false;
@@ -98,6 +128,7 @@ export async function request<T = Response>(
 		signal?.removeEventListener("abort", cancel);
 		// Only an accepted stream keeps its tie to the caller.
 		if (!(stream && accepted)) signal?.removeEventListener("abort", forward);
+		release();
 		// The losing branch of the race may still reject; nobody awaits it now.
 		stopped.catch(() => {});
 	}
