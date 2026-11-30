@@ -932,7 +932,7 @@ describe("native WorkOS authentication", () => {
     await expect(getCloudSessionCached(dataDir)).resolves.toMatchObject({ user: { id: "user_456" } });
   });
 
-  it("keeps one refresh for the stored credential while a browser sign-in is pending", async () => {
+  it("keeps one refresh for the stored credential while a browser sign-in is pending, and saves its rotated token", async () => {
     mocks.authenticateWithCode.mockResolvedValueOnce({
       accessToken: EXPIRED_ACCESS_TOKEN,
       refreshToken: "refresh_123",
@@ -951,6 +951,7 @@ describe("native WorkOS authentication", () => {
     await vi.waitFor(() => expect(mocks.authenticateWithRefreshToken).toHaveBeenCalledOnce());
     await beginCloudSignIn(dataDir);
     await getCloudSessionCached(dataDir);
+    const joined = getCloudSession(dataDir);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(mocks.authenticateWithRefreshToken).toHaveBeenCalledOnce();
 
@@ -960,9 +961,13 @@ describe("native WorkOS authentication", () => {
       refreshToken: "refresh_789",
       user: { id: "user_123", email: "person@example.com", name: "Person Example" },
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(mocks.notifyRenderers).not.toHaveBeenCalled();
+    await expect(joined).resolves.toMatchObject({ user: { id: "user_123" } });
+    expect(JSON.parse(await readFile(path.join(dataDir, "cloud-auth.bin"), "utf8"))).toMatchObject({
+      session: { accessToken: ACCESS_TOKEN, refreshToken: "refresh_789" },
+      pkce: { state: "state_123" },
+    });
+    expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
   });
 
   it("publishes signed-out state when a token request finds the auth store missing", async () => {
