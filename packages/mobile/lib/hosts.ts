@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AoError } from "../../shared/telemetry/ao-error";
 import * as SecureStore from "expo-secure-store";
 import type { Endpoint } from "./endpoints";
 import type { MachineAppearance } from "./machineAppearance";
@@ -146,7 +147,7 @@ export async function updateHostToken(id: string, token: string, fallbackToken?:
 /** Rename a pairing without rewriting its credential or discovered endpoints. */
 export async function renameHost(id: string, name: string): Promise<void> {
 	const trimmed = name.trim();
-	if (!trimmed) throw new Error("Machine name cannot be empty");
+	if (!trimmed) throw new AoError("HOST_NAME_EMPTY", "Machine name cannot be empty");
 	await mutateStored((stored) => stored.map((host) => host.id === id ? { ...host, name: trimmed } : host));
 }
 
