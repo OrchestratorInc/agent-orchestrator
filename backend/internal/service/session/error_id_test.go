@@ -312,6 +312,9 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 		{"Agentlaunch", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
 			errid.AgentlaunchPinnedPathResolveCauses, errid.AgentlaunchExecutableResolveCauses, errid.AgentlaunchStableExecutableSetupCauses, errid.AgentlaunchLoginShellEnvBuildCauses, errid.AgentlaunchShimDirPrepareCauses, errid.AgentlaunchWindowsShimInstallCauses, errid.AgentlaunchLaunchSpecWriteCauses, errid.AgentlaunchLaunchSpecReadCauses,
 		}},
+		{"RuntimeRuntimeselect", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
+			errid.RuntimeRuntimeselectHybridCreateCauses, errid.RuntimeRuntimeselectWorkloadCommandsCheckCauses, errid.RuntimeRuntimeselectRestartCheckCauses, errid.RuntimeRuntimeselectProcessRootsCheckCauses,
+		}},
 	} {
 		for _, place := range area.places {
 			for _, id := range place {

@@ -5166,8 +5166,83 @@
           "paths": [
             "backend/internal/adapters/runtime/runtimeselect"
           ],
-          "converted": false,
-          "places": []
+          "converted": true,
+          "places": [
+            {
+              "number": 1,
+              "name": "HybridCreate",
+              "file": "hybrid.go",
+              "meaning": "Starting the agent's terminal failed in both the direct PTY host and the tmux fallback",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "WorkloadCommandsCheck",
+              "file": "hybrid.go",
+              "meaning": "The terminal runtime cannot list the commands an agent is running",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "Unsupported",
+                  "meaning": "The terminal runtime in use cannot do this",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "RestartCheck",
+              "file": "hybrid.go",
+              "meaning": "The legacy terminal runtime cannot restart an agent in place",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "Unsupported",
+                  "meaning": "The terminal runtime in use cannot do this",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "ProcessRootsCheck",
+              "file": "hybrid.go",
+              "meaning": "The terminal runtime cannot bound an agent's process roots",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "Unsupported",
+                  "meaning": "The terminal runtime in use cannot do this",
+                  "status": "active"
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 504,

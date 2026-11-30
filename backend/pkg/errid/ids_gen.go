@@ -1369,6 +1369,30 @@ const (
 	GitdefaultRefreshFetchRemoteNotFound ID = "1422001227"
 	// Fetching the remote's new default branch in a background refresh failed. The project folder is not a git repository.
 	GitdefaultRefreshFetchNotARepo ID = "1422001228"
+	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. Cause unknown.
+	RuntimeRuntimeselectHybridCreate ID = "1503000100"
+	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. The operation did not finish in the time allowed.
+	RuntimeRuntimeselectHybridCreateTimeout ID = "1503000101"
+	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. The operation was stopped on purpose before it finished.
+	RuntimeRuntimeselectHybridCreateCancelled ID = "1503000102"
+	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. The OS refused access to a file, folder or action.
+	RuntimeRuntimeselectHybridCreatePermissionDenied ID = "1503000103"
+	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. A file or folder that should exist does not.
+	RuntimeRuntimeselectHybridCreateNotFound ID = "1503000107"
+	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. A program AO needs to run is not installed or not on the PATH.
+	RuntimeRuntimeselectHybridCreateBinaryMissing ID = "1503000111"
+	// The terminal runtime cannot list the commands an agent is running. Cause unknown.
+	RuntimeRuntimeselectWorkloadCommandsCheck ID = "1503000200"
+	// The terminal runtime cannot list the commands an agent is running. The terminal runtime in use cannot do this.
+	RuntimeRuntimeselectWorkloadCommandsCheckUnsupported ID = "1503000220"
+	// The legacy terminal runtime cannot restart an agent in place. Cause unknown.
+	RuntimeRuntimeselectRestartCheck ID = "1503000300"
+	// The legacy terminal runtime cannot restart an agent in place. The terminal runtime in use cannot do this.
+	RuntimeRuntimeselectRestartCheckUnsupported ID = "1503000320"
+	// The terminal runtime cannot bound an agent's process roots. Cause unknown.
+	RuntimeRuntimeselectProcessRootsCheck ID = "1503000400"
+	// The terminal runtime cannot bound an agent's process roots. The terminal runtime in use cannot do this.
+	RuntimeRuntimeselectProcessRootsCheckUnsupported ID = "1503000420"
 )
 
 // Shared causes: the same failure in every area (docs/error-ids.md).
@@ -1561,6 +1585,12 @@ const (
 	GitdefaultCauseRemoteNotFound Cause = 27
 	// The project folder is not a git repository.
 	GitdefaultCauseNotARepo Cause = 28
+)
+
+// RuntimeRuntimeselect causes.
+const (
+	// The terminal runtime in use cannot do this.
+	RuntimeRuntimeselectCauseUnsupported Cause = 20
 )
 
 // Cause tables for errid.ForCause, one per active place.
@@ -1801,4 +1831,12 @@ var (
 	GitdefaultRefreshBranchValidateCauses = Causes{0: GitdefaultRefreshBranchValidate, GitdefaultCauseInvalidBranch: GitdefaultRefreshBranchValidateInvalidBranch}
 	// Fetching the remote's new default branch in a background refresh failed.
 	GitdefaultRefreshFetchCauses = Causes{0: GitdefaultRefreshFetch, CauseTimeout: GitdefaultRefreshFetchTimeout, CauseCancelled: GitdefaultRefreshFetchCancelled, CausePermissionDenied: GitdefaultRefreshFetchPermissionDenied, CauseDiskFull: GitdefaultRefreshFetchDiskFull, CauseLocked: GitdefaultRefreshFetchLocked, CauseBinaryMissing: GitdefaultRefreshFetchBinaryMissing, CauseKilled: GitdefaultRefreshFetchKilled, CauseExitedNonZero: GitdefaultRefreshFetchExitedNonZero, CauseNetwork: GitdefaultRefreshFetchNetwork, CauseNotSignedIn: GitdefaultRefreshFetchNotSignedIn, GitdefaultCauseRemoteNotFound: GitdefaultRefreshFetchRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshFetchNotARepo}
+	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback.
+	RuntimeRuntimeselectHybridCreateCauses = Causes{0: RuntimeRuntimeselectHybridCreate, CauseTimeout: RuntimeRuntimeselectHybridCreateTimeout, CauseCancelled: RuntimeRuntimeselectHybridCreateCancelled, CausePermissionDenied: RuntimeRuntimeselectHybridCreatePermissionDenied, CauseNotFound: RuntimeRuntimeselectHybridCreateNotFound, CauseBinaryMissing: RuntimeRuntimeselectHybridCreateBinaryMissing}
+	// The terminal runtime cannot list the commands an agent is running.
+	RuntimeRuntimeselectWorkloadCommandsCheckCauses = Causes{0: RuntimeRuntimeselectWorkloadCommandsCheck, RuntimeRuntimeselectCauseUnsupported: RuntimeRuntimeselectWorkloadCommandsCheckUnsupported}
+	// The legacy terminal runtime cannot restart an agent in place.
+	RuntimeRuntimeselectRestartCheckCauses = Causes{0: RuntimeRuntimeselectRestartCheck, RuntimeRuntimeselectCauseUnsupported: RuntimeRuntimeselectRestartCheckUnsupported}
+	// The terminal runtime cannot bound an agent's process roots.
+	RuntimeRuntimeselectProcessRootsCheckCauses = Causes{0: RuntimeRuntimeselectProcessRootsCheck, RuntimeRuntimeselectCauseUnsupported: RuntimeRuntimeselectProcessRootsCheckUnsupported}
 )
