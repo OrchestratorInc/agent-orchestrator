@@ -1379,25 +1379,34 @@ describe("ChatMarkdown block streaming", () => {
 	});
 
 	it("skips streaming fade-in while the chat entrance gate is quiet, and animates live chunks after", () => {
-		const gate = createChatEntranceGate();
-		gate.settled = true;
-		const { container, rerender } = render(
-			<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello" streaming /></ChatEntrance.Provider>,
-		);
-		// Catch-up chunk arriving right after open must not stamp animated spans.
-		rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up" streaming /></ChatEntrance.Provider>);
-		expect(container.querySelectorAll('[data-animated="true"]')).toHaveLength(0);
+		let wallMs = 1_700_000_000_000;
+		let monoMs = 10_000;
+		const dateNow = vi.spyOn(Date, "now").mockImplementation(() => wallMs);
+		const perfNow = vi.spyOn(performance, "now").mockImplementation(() => monoMs);
+		try {
+			const gate = createChatEntranceGate();
+			gate.settled = true;
+			const { container, rerender } = render(
+				<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello" streaming /></ChatEntrance.Provider>,
+			);
+			// Catch-up chunk arriving right after open must not stamp animated spans.
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up" streaming /></ChatEntrance.Provider>);
+			expect(container.querySelectorAll('[data-animated="true"]')).toHaveLength(0);
 
-		// Once the open quiet window has elapsed, live chunks animate normally.
-		gate.watchingSince = Date.now() - STREAM_OPEN_QUIET_MS - 50;
-		rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token" streaming /></ChatEntrance.Provider>);
-		const liveAnimated = container.querySelectorAll('[data-animated="true"]').length;
-		expect(liveAnimated).toBeGreaterThan(0);
+			// Once the open quiet window has elapsed, live chunks animate normally.
+			wallMs += STREAM_OPEN_QUIET_MS + 50;
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token" streaming /></ChatEntrance.Provider>);
+			const liveAnimated = container.querySelectorAll('[data-animated="true"]').length;
+			expect(liveAnimated).toBeGreaterThan(0);
 
-		// A later catch-up batch suppresses new fade-in spans again.
-		gate.catchUpAt = performance.now();
-		rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token synced silently" streaming /></ChatEntrance.Provider>);
-		expect(container.querySelectorAll('[data-animated="true"]').length).toBeLessThanOrEqual(liveAnimated);
+			// A later catch-up batch suppresses new fade-in spans again.
+			gate.catchUpAt = monoMs;
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token synced silently" streaming /></ChatEntrance.Provider>);
+			expect(container.querySelectorAll('[data-animated="true"]').length).toBeLessThanOrEqual(liveAnimated);
+		} finally {
+			dateNow.mockRestore();
+			perfNow.mockRestore();
+		}
 	});
 
 });
