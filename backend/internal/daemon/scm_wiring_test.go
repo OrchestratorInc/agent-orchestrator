@@ -78,8 +78,7 @@ func TestSCMWiring_ObserverConfigHasScopedResolver(t *testing.T) {
 		t.Fatal("ScopedIdentityResolver is nil; production wiring must set it")
 	}
 
-	// It resolves per provider: with no credential available, GitHub's
-	// identity is an error, not a panic, and is never fetched from the network.
+	// With no credential, GitHub's identity is an error, never a network fetch.
 	if _, err := cfg.ScopedIdentityResolver.AuthenticatedIdentityForProvider(context.Background(), "github", ""); err == nil {
 		t.Fatal("GitHub identity resolved without a credential")
 	}

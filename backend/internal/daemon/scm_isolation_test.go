@@ -12,13 +12,10 @@ import (
 )
 
 // isolateSCMCredentials keeps a test that builds the real GitHub and GitLab
-// adapters away from the developer's credentials and the network.
-//
-// Token environment variables are cleared and PATH holds only logged-out
-// stand-ins for gh and glab, so credential resolution never runs the real CLIs.
-// http.DefaultTransport, which the adapters' clients use, fails the test on
-// any request. The returned function reports how many times the named
-// stand-in (gh or glab) ran.
+// adapters off the developer's credentials and the network: token variables
+// are cleared, PATH holds only logged-out gh and glab stand-ins, and
+// http.DefaultTransport (which the adapters' clients use) fails the test on any
+// request. The returned function counts runs of the named stand-in.
 func isolateSCMCredentials(t *testing.T) (cliCalls func(cli string) int) {
 	t.Helper()
 	for _, name := range []string{
@@ -58,8 +55,7 @@ func isolateSCMCredentials(t *testing.T) (cliCalls func(cli string) int) {
 	}
 }
 
-// writeLoggedOutCLI writes a CLI that records each run and then fails the way
-// a logged-out gh or glab does.
+// writeLoggedOutCLI writes a stand-in that logs each run and exits like a logged-out CLI.
 func writeLoggedOutCLI(t *testing.T, dir, name, log string) {
 	t.Helper()
 	path := filepath.Join(dir, name)
@@ -68,12 +64,11 @@ func writeLoggedOutCLI(t *testing.T, dir, name, log string) {
 		path += ".bat"
 		script = "@echo " + name + " %*>> \"" + log + "\"\r\n@echo not logged in 1>&2\r\n@exit /b 1\r\n"
 	}
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil { // #nosec G306 -- the stand-in must be executable.
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatalf("write stand-in %s: %v", name, err)
 	}
 }
 
-// outboundGuard fails the test on any HTTP request.
 type outboundGuard struct {
 	t    *testing.T
 	once sync.Once
