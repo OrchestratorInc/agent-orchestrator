@@ -83,7 +83,7 @@ func TestSCMWiring_ObserverConfigHasScopedResolver(t *testing.T) {
 	if _, err := cfg.ScopedIdentityResolver.AuthenticatedIdentityForProvider(context.Background(), "github", ""); err == nil {
 		t.Fatal("GitHub identity resolved without a credential")
 	}
-	if cliCalls() == 0 {
+	if cliCalls("gh") == 0 {
 		t.Fatal("token resolution did not reach the logged-out gh stand-in")
 	}
 }

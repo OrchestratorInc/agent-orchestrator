@@ -17,8 +17,9 @@ import (
 // Token environment variables are cleared and PATH holds only logged-out
 // stand-ins for gh and glab, so credential resolution never runs the real CLIs.
 // http.DefaultTransport, which the adapters' clients use, fails the test on
-// any request. The returned function reports how many times the stand-ins ran.
-func isolateSCMCredentials(t *testing.T) (cliCalls func() int) {
+// any request. The returned function reports how many times the named
+// stand-in (gh or glab) ran.
+func isolateSCMCredentials(t *testing.T) (cliCalls func(cli string) int) {
 	t.Helper()
 	for _, name := range []string{
 		"AO_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
@@ -39,7 +40,7 @@ func isolateSCMCredentials(t *testing.T) (cliCalls func() int) {
 	http.DefaultTransport = guard
 	t.Cleanup(func() { http.DefaultTransport = previous })
 
-	return func() int {
+	return func(cli string) int {
 		data, err := os.ReadFile(log)
 		if errors.Is(err, os.ErrNotExist) {
 			return 0
@@ -47,7 +48,13 @@ func isolateSCMCredentials(t *testing.T) (cliCalls func() int) {
 		if err != nil {
 			t.Fatalf("read stand-in CLI log: %v", err)
 		}
-		return strings.Count(string(data), "\n")
+		calls := 0
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, cli+" ") {
+				calls++
+			}
+		}
+		return calls
 	}
 }
 

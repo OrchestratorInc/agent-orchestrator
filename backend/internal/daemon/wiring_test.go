@@ -1192,7 +1192,7 @@ func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
 	// With no credentials the lazy GitHub adapter fails to resolve, so an
 	// error from Preflight is fine — it just must not panic or go online.
 	_ = tracker.Preflight(context.Background())
-	if cliCalls() == 0 {
+	if cliCalls("gh") == 0 {
 		t.Fatal("token resolution did not reach the logged-out gh stand-in")
 	}
 }
