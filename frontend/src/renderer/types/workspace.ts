@@ -209,6 +209,8 @@ export type WorkspaceSession = {
 	provisionState?: "provisioning" | "ready" | "failed";
 	/** Why a failed start stopped, in the daemon's words. */
 	provisionError?: string;
+	/** The error ID of that failed start, when the daemon knows it: ten digits. */
+	provisionErrorId?: string;
 	/**
 	 * What the failed step printed (a Cloud start's redacted detail: git's
 	 * output and the repositories' state for a failed checkout), shown as is
