@@ -1552,7 +1552,7 @@ export function useIndependentSideChats(
 					}
 					throw requestError;
 				}
-				if (accepted?.turn) updateEcho({ turnId: accepted.turn.id, queued: accepted.turn.state === "queued" });
+				if (accepted?.turn) updateEcho({ turnId: accepted.turn.id, queued: echo.queued && accepted.turn.state === "queued" });
 				setSnapshotRefreshKey(key => key + 1);
 				await aoBridge.sideChats.capture().catch(() => undefined);
 				if (!available()) return;
