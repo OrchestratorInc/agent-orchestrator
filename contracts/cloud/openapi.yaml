@@ -15323,7 +15323,7 @@ components:
             pattern, a custom one too: a custom model whose ID does not can
             be chosen only when the session is created (model on a session
             create), and a session running one reports it in customModel,
-            with model here left empty.
+            with model omitted here (never an empty string).
         modelConnectionId:
           description: >-
             In an answer or a session.live frame, the custom model connection
