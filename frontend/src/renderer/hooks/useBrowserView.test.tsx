@@ -66,6 +66,11 @@ function setupBridge() {
 		setBounds: vi.fn(),
 		onBoundsApplied: vi.fn(() => () => undefined),
 		setOverlayOpen: vi.fn(),
+		focusWindow: vi.fn(async () => undefined),
+		closeWindow: vi.fn(async () => undefined),
+		onWindowState: vi.fn(() => () => undefined),
+		onRecordingState: vi.fn(() => () => undefined),
+		onOpenWindowRequest: vi.fn(() => () => undefined),
 		navigate: vi.fn(async ({ viewId }: { viewId: string }) => bridge.stateFor(viewId)),
 		clear: vi.fn(async (viewId: string) => bridge.stateFor(viewId)),
 		goBack: vi.fn(async (viewId: string) => bridge.stateFor(viewId)),
@@ -254,6 +259,30 @@ describe("useBrowserView", () => {
 		resetNativeViewCacheForTest();
 	});
 
+	it("drops a recording's notice that stopped while no Browser view was mounted", async () => {
+		const bridge = setupBridge();
+		// Like the preload: an unsubscribed listener hears nothing more.
+		type RecordingState = { viewId: string; recording: boolean; viewport?: { width: number; height: number; mobile: boolean } };
+		const listeners = new Set<(state: RecordingState) => void>();
+		(window.ao!.browser.onRecordingState as ReturnType<typeof vi.fn>).mockImplementation((listener: (state: RecordingState) => void) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		});
+		const push = (state: RecordingState) => listeners.forEach((listener) => listener(state));
+		const first = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledWith("sess-1", false));
+		act(() => push({ viewId: "42:sess-1", recording: true, viewport: { width: 1280, height: 800, mobile: false } }));
+		await waitFor(() => expect(first.result.current.recordingViewport).toEqual({ width: 1280, height: 800, mobile: false }));
+
+		// The recording stops while nothing shows the Browser.
+		first.unmount();
+		push({ viewId: "42:sess-1", recording: false });
+		const second = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledTimes(2));
+		expect(second.result.current.recordingViewport).toBeNull();
+		second.unmount();
+	});
+
 	it("ensures a scoped browser view and reports the measured slot bounds", async () => {
 		const bridge = setupBridge();
 		const slot = createSlot();
@@ -288,6 +317,33 @@ describe("useBrowserView", () => {
 			),
 		).toBe(true);
 		expect(result.current.viewId).toBe("42:sess-1");
+	});
+
+	it("marks every bounds report from the session's own Browser window", async () => {
+		const bridge = setupBridge();
+		const slot = createSlot();
+		const { result, unmount } = renderHook(() =>
+			useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false, surface: "window" }),
+		);
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledWith("sess-1", false));
+		act(() =>
+			bridge.emit({
+				viewId: "42:sess-1",
+				url: "http://localhost:3000/",
+				title: "",
+				canGoBack: false,
+				canGoForward: false,
+				isLoading: false,
+			}),
+		);
+		act(() => result.current.slotRef(slot));
+		await waitFor(() =>
+			expect(bridge.setBounds).toHaveBeenCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: true, surface: "window" })),
+		);
+		unmount();
+		// Hidden reports too: only this window's panel may hide its pages.
+		expect(bridge.setBounds.mock.calls.length).toBeGreaterThan(0);
+		expect(bridge.setBounds.mock.calls.every(([input]) => input.surface === "window")).toBe(true);
 	});
 
 	it("marks only agent commands whose start this session saw", async () => {
