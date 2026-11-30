@@ -2403,6 +2403,80 @@ func assertNoUsageSourcesForSession(t *testing.T, store *sqlite.Store, sessionID
 	}
 }
 
+func TestBindLiveSessionRegistersCodexLogAfterHarnessSwitch(t *testing.T) {
+	ctx := context.Background()
+	store := collectorTestStore(t)
+	session := collectorTestChatSession(t, store, domain.HarnessClaudeCode, "claude-thread-1", false)
+	const threadID = "codex-thread-1"
+	session.Harness = domain.HarnessCodex
+	session.Metadata.AgentSessionID = ""
+	session.Metadata.ProviderConversationID = threadID
+	mustNoError(t, store.UpdateSession(ctx, session))
+
+	root := filepath.Join(t.TempDir(), "sessions")
+	path := filepath.Join(root, "2026", "11", "30", "rollout-"+threadID+".jsonl")
+	writeUsageFixture(t, path, codexSessionMetaFixture(t, threadID, ""))
+	wakes := 0
+	collector := NewCollector(store, SourceRoots{CodexSessions: root}, func(bool) { wakes++ })
+
+	mustNoError(t, collector.BindLiveSession(ctx, session.ID))
+
+	bindings, err := store.ListUsageBindingsForSession(ctx, session.ID)
+	mustNoError(t, err)
+	if len(bindings) != 1 || bindings[0].Harness != domain.HarnessCodex || bindings[0].NativeRootID != threadID ||
+		bindings[0].State != domain.UsageBindingActive {
+		t.Fatalf("bindings = %+v, want one active Codex binding for %s", bindings, threadID)
+	}
+	sources, err := store.ListUsageSourcesForBinding(ctx, bindings[0].ID)
+	mustNoError(t, err)
+	if len(sources) != 1 || sources[0].Kind != domain.UsageSourceCodexRollout ||
+		sources[0].ArtifactPath != canonicalUsagePath(t, path) || wakes == 0 {
+		t.Fatalf("sources = %+v wakes = %d, want the Codex rollout watched", sources, wakes)
+	}
+}
+
+func TestBindLiveSessionLeavesCodexDiscoveringUntilTheRolloutAppears(t *testing.T) {
+	ctx := context.Background()
+	store := collectorTestStore(t)
+	session := collectorTestChatSession(t, store, domain.HarnessClaudeCode, "claude-thread-2", false)
+	const threadID = "codex-thread-2"
+	session.Harness = domain.HarnessCodex
+	session.Metadata.AgentSessionID = ""
+	session.Metadata.ProviderConversationID = threadID
+	mustNoError(t, store.UpdateSession(ctx, session))
+
+	root := filepath.Join(t.TempDir(), "sessions")
+	path := filepath.Join(root, "2026", "11", "30", "rollout-"+threadID+".jsonl")
+	collector := NewCollector(store, SourceRoots{CodexSessions: root}, func(bool) {})
+	mustNoError(t, collector.BindLiveSession(ctx, session.ID))
+
+	bindings, err := store.ListUsageBindingsForSession(ctx, session.ID)
+	mustNoError(t, err)
+	if len(bindings) != 1 || bindings[0].State != domain.UsageBindingDiscovering ||
+		bindings[0].LastErrorCode != domain.UsageErrorSourceDiscoveryPending {
+		t.Fatalf("bindings = %+v, want a discovering Codex binding", bindings)
+	}
+	sources, err := store.ListUsageSourcesForBinding(ctx, bindings[0].ID)
+	mustNoError(t, err)
+	if len(sources) != 0 {
+		t.Fatalf("sources = %+v, want none before the rollout exists", sources)
+	}
+
+	writeUsageFixture(t, path, codexSessionMetaFixture(t, threadID, ""))
+	mustNoError(t, collector.ReconcileSources(ctx, -1))
+
+	bindings, err = store.ListUsageBindingsForSession(ctx, session.ID)
+	mustNoError(t, err)
+	if len(bindings) != 1 || bindings[0].State != domain.UsageBindingActive {
+		t.Fatalf("bindings = %+v, want the rollout to activate the binding", bindings)
+	}
+	sources, err = store.ListUsageSourcesForBinding(ctx, bindings[0].ID)
+	mustNoError(t, err)
+	if len(sources) != 1 || sources[0].ArtifactPath != canonicalUsagePath(t, path) {
+		t.Fatalf("sources = %+v, want %s", sources, path)
+	}
+}
+
 func collectorTestSession(t *testing.T, store *sqlite.Store, harness domain.AgentHarness, nativeID string, terminated bool) domain.SessionRecord {
 	return collectorTestSessionWithActivity(t, store, harness, nativeID, terminated, domain.ActivityIdle)
 }

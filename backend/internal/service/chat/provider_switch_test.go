@@ -1349,3 +1349,82 @@ func TestProviderSwitchRecordsTheAgentChoiceOnlyWhenTheAgentChanged(t *testing.T
 		t.Fatalf("recorded %d choices after picking the running agent, want 1", got)
 	}
 }
+
+type recordingUsageBinder struct {
+	ids []domain.SessionID
+	err error
+}
+
+func (b *recordingUsageBinder) BindLiveSession(_ context.Context, id domain.SessionID) error {
+	b.ids = append(b.ids, id)
+	return b.err
+}
+
+func TestProviderSwitchBindsTheTargetsUsageOnceItStarts(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	binder := &recordingUsageBinder{}
+	h.svc.SetSessionUsageBinder(binder)
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessClaudeCode,
+		IdempotencyKey: "bind-usage",
+	}); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+	if !slices.Equal(binder.ids, []domain.SessionID{testSession}) {
+		t.Fatalf("bound sessions = %v, want the switched session once", binder.ids)
+	}
+
+	binder.ids = nil
+	binder.err = errors.New("usage collector busy")
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessCodex,
+		IdempotencyKey: "bind-usage-again",
+	}); err != nil {
+		t.Fatalf("switch stays successful when usage binding fails: %v", err)
+	}
+	if !slices.Equal(binder.ids, []domain.SessionID{testSession}) {
+		t.Fatalf("bound sessions = %v, want a second bind attempt", binder.ids)
+	}
+
+	binder.ids = nil
+	driver.mu.Lock()
+	driver.startErr = errors.New("target down")
+	driver.mu.Unlock()
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessClaudeCode,
+		IdempotencyKey: "bind-usage-failed-start",
+	}); err == nil {
+		t.Fatal("expected the target start to fail")
+	}
+	if len(binder.ids) != 0 {
+		t.Fatalf("bound sessions = %v, want none when the target does not start", binder.ids)
+	}
+}
+
+func TestColdProviderSwitchBindsTheTargetsUsage(t *testing.T) {
+	h, _, _ := newEditHarness(t, false)
+	ctx := context.Background()
+	if err := h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.SetResumeAgentCallback(func(context.Context, domain.SessionID) error {
+		return errors.New("resume chat: import native history")
+	})
+	h.svc.SetColdSwitchLauncher(func(ctx context.Context, id domain.SessionID, target domain.AgentHarness, start func(context.Context, chatsvc.StartConfig) error) error {
+		return start(ctx, chatsvc.StartConfig{
+			SessionID: id, ProjectID: testProject, Harness: target,
+			WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
+		})
+	})
+	binder := &recordingUsageBinder{}
+	h.svc.SetSessionUsageBinder(binder)
+
+	if _, err := h.svc.SwitchProviderReport(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
+		t.Fatalf("cold switch: %v", err)
+	}
+	if !slices.Equal(binder.ids, []domain.SessionID{testSession}) {
+		t.Fatalf("bound sessions = %v, want the switched session once", binder.ids)
+	}
+}
