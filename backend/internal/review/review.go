@@ -555,10 +555,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	servingModel, servingKnown := launchedModel(runs, harness, reviewRow.ReviewerLaunchID)
 	modelChanged := servingKnown && servingModel != strings.TrimSpace(config.Model)
 	keepServingReviewer := modelChanged && hadRunningReviewer && !hasConfigOverride
-	// A reused terminal reviewer receives the request as a paste plus Enter.
-	// While it is stopped on a permission prompt that Enter would answer the
-	// prompt for the person, so refuse before the row is marked active. A
-	// trigger that starts a fresh reviewer never writes to that pane.
+	// A reused terminal reviewer gets the request as a paste plus Enter, which
+	// would answer a permission prompt for the person. Refuse before the row is
+	// marked active so the blocked reading survives.
 	freshReviewer := hasConfigOverride || (modelChanged && !keepServingReviewer)
 	if awaiting, err := e.reviewerAwaitingUser(ctx, reviewRow, hasReview, freshReviewer, selectedMode, hadRunningReviewer); err != nil {
 		return TriggerResult{}, err
@@ -1125,11 +1124,9 @@ func launchedModel(runs []domain.ReviewRun, harness domain.ReviewerHarness, laun
 	return strings.TrimSpace(first.ReviewerModel), true
 }
 
-// reviewerAwaitingUser reports whether a trigger would write into a live
-// terminal reviewer that is blocked on a permission decision. Only the pane the
-// trigger would reuse matters: a replacement surface or a fresh launch never
-// writes into it, and a Chat reviewer receives structured messages instead.
-// A pane that is no longer alive is not waiting on anyone.
+// reviewerAwaitingUser reports whether this trigger would write into a live
+// terminal reviewer blocked on a permission decision. Replacement surfaces,
+// fresh launches, Chat reviewers and dead panes are never written to.
 func (e *Engine) reviewerAwaitingUser(ctx stdctx.Context, reviewRow domain.Review, hasReview, replacing bool, mode domain.ReviewerInterfaceMode, hadRunningReviewer bool) (bool, error) {
 	if !hasReview || replacing || mode == domain.ReviewerInterfaceChat || reviewRow.ReviewerActivityState != domain.ActivityBlocked {
 		return false, nil

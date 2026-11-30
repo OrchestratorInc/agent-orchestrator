@@ -8,10 +8,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// A terminal reviewer receives a review request as a paste plus Enter. While it
-// is stopped on a permission prompt, that Enter would answer the prompt for the
-// person, so a trigger must never notify it.
-
 func blockedReviewerStore(state domain.ActivityState, prior domain.ReviewRun) *fakeStore {
 	return &fakeStore{
 		review: &domain.Review{
