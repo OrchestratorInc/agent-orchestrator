@@ -740,7 +740,6 @@ export interface ChatWorkspaceProps {
 	cloudAttachments?: { maxBytes: number };
 	/** The provider negotiated native image prompt blocks. */
 	nativeImages?: boolean;
-	limitCodexNativeImages?: boolean;
 	/**
 	 * Deliver guidance into the turn already running, instead of queueing a message
 	 * behind it. Absent means this harness cannot steer and no control is drawn —
@@ -1042,7 +1041,6 @@ function ChatWorkspaceContent({
 	onUpdateAttachmentLeases,
 	cloudAttachments,
 	nativeImages,
-	limitCodexNativeImages,
 	onSteer,
 	showSteerButton,
 	sendPending,
@@ -1582,7 +1580,6 @@ function ChatWorkspaceContent({
 					saving: true,
 					clientMessageId: currentEdit.clientMessageId ?? crypto.randomUUID(),
 					nativeImages: currentEdit.nativeImages ?? Boolean(nativeImages),
-					limitCodexNativeImages: currentEdit.clientMessageId ? currentEdit.limitCodexNativeImages : limitCodexNativeImages,
 				}, currentEdit.revision);
 				if (!prepared.ok || !prepared.draft.queuedEdit) throw new Error("chat.draft.queuePrepareFailed");
 				try {
@@ -1601,6 +1598,7 @@ function ChatWorkspaceContent({
 						"CHAT_TURN_NOT_QUEUED",
 						"CHAT_QUEUED_EDIT_CONFLICT",
 						"CHAT_QUEUED_CONTENT_INVALID",
+						"CHAT_NATIVE_IMAGE_UNSUPPORTED",
 						"CHAT_QUEUED_TEXT_REQUIRED",
 						"CHAT_QUEUED_EDIT_REFUSED",
 					].includes(apiErrorCode(error) ?? "")) {
@@ -1637,7 +1635,7 @@ function ChatWorkspaceContent({
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) setComposerSends((count) => count + 1);
 			return sent;
 		},
-		[carryComments, draftScope, onEditQueuedTurn, onSend, nativeImages, limitCodexNativeImages, queueEdit, queuedMessages, settleCarried, snapshot.sessionId, updateQueueDraft],
+		[carryComments, draftScope, onEditQueuedTurn, onSend, nativeImages, queueEdit, queuedMessages, settleCarried, snapshot.sessionId, updateQueueDraft],
 	);
 	const stableInterrupt = useStableCallback(onInterrupt);
 	const stableSteer = useStableCallback(onSteer);
@@ -2770,7 +2768,7 @@ function ChatWorkspaceContent({
 										onHeldAttachmentsChange={onHeldAttachmentsChange}
 										attachmentsRefusal={attachmentsRefusal}
 										nativeImages={queueEdit?.clientMessageId ? queueEdit.nativeImages ?? nativeImages : nativeImages}
-										limitCodexNativeImages={queueEdit?.clientMessageId ? queueEdit.limitCodexNativeImages : limitCodexNativeImages}
+										legacyFrozenCodexInlinePolicy={queueEdit?.clientMessageId ? queueEdit.limitCodexNativeImages : undefined}
 										autoFocus={!reviewerActive}
 										autoFocusKey={draftScope.sessionId}
 										// Steering is only meaningful into a turn that is running. A queued turn

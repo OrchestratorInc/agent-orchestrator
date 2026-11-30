@@ -54,6 +54,7 @@ type conversation struct {
 	proc             *process
 	log              *slog.Logger
 
+	stagedImages    stagedImageLookup
 	threadID        string
 	historyParentID string
 	providerScopeID string
@@ -433,27 +434,29 @@ const codexFastServiceTier = "priority"
 
 // turnInput converts the provider-neutral prompt into app-server user input.
 // Both turn/start and turn/steer accept an image input containing a data URL.
-func turnInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
+func (c *conversation) turnInput(ctx context.Context, msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
 	input := make([]codexproto.UserInput, 0, 1+len(msg.Content))
 	if text := strings.TrimSpace(msg.Text); text != "" {
 		value := msg.Text
 		input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeText, Text: &value})
 	}
-	for _, item := range msg.Content {
+	staged, err := c.inlineNativeImages(ctx, msg)
+	if err != nil {
+		return nil, err
+	}
+	for index, item := range msg.Content {
 		switch item.Type {
 		case "image":
-			if item.Data == "" {
-				return nil, errors.New("image requires data")
+			if path := staged[index]; path != "" {
+				if strings.HasPrefix(msg.Text, ports.ChatQueuedBatchHeader) {
+					// The JSON batch refers to each structured input by index.
+					// Keep a workspace pointer in the matching input slot.
+					text := "Read the attached image in the workspace: " + path
+					input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeText, Text: &text})
+				}
+				continue
 			}
-			mimeType := strings.ToLower(strings.TrimSpace(item.MIMEType))
-			switch mimeType {
-			case "image/jpg":
-				mimeType = "image/jpeg"
-			case "image/png", "image/jpeg", "image/gif", "image/webp":
-			default:
-				return nil, fmt.Errorf("unsupported Codex image MIME type %q", item.MIMEType)
-			}
-			url := "data:" + mimeType + ";base64," + item.Data
+			url := "data:" + codexImageMIME(item.MIMEType) + ";base64," + strings.TrimSpace(item.Data)
 			input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeImage, URL: &url})
 		default:
 			return nil, fmt.Errorf("unsupported chat content type %q", item.Type)
@@ -469,7 +472,7 @@ func turnInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
 
 // SendTurn delivers one message to the provider.
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
-	input, err := turnInput(msg)
+	input, err := c.turnInput(ctx, msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err
 	}

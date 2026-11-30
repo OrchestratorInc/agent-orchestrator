@@ -79,7 +79,7 @@ func (c *conversation) Steer(
 		return ports.ChatTurnRef{}, ports.ErrChatNoSteerableTurn
 	}
 
-	input, err := steerInput(msg)
+	input, err := c.steerInput(ctx, msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err
 	}
@@ -122,8 +122,8 @@ func (c *conversation) Steer(
 // sent. turn/steer takes the same input shape as turn/start, so the conversion is
 // shared with turnInput; a content the provider cannot represent keeps the
 // steer-specific error type so the controller can fall back to an ordinary send.
-func steerInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
-	input, err := turnInput(msg)
+func (c *conversation) steerInput(ctx context.Context, msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
+	input, err := c.turnInput(ctx, msg)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ports.ErrChatSteerContentUnsupported, err)
 	}

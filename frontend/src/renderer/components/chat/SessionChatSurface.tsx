@@ -989,7 +989,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onStageAttachments={sessionIsActive(session) || commands.resumingAgent ? stageAttachments : undefined}
 				onUpdateAttachmentLeases={updateAttachmentLeases}
 				nativeImages={can(renderSnapshot, "images")}
-				limitCodexNativeImages={(pendingSwitch?.harness ?? renderSnapshot?.harness) === "codex"}
 				// Gated on what the daemon advertises, so the control is never drawn for a
 				// harness that cannot steer. The refusal check stays as a backstop: it
 				// covers the window before the controller reports, and it is the last word

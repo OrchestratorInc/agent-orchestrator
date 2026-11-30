@@ -330,7 +330,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onUpdateAttachmentLeases,
 	cloudAttachments,
 	nativeImages,
-	limitCodexNativeImages,
+	legacyFrozenCodexInlinePolicy,
 	onSteer,
 	showSteerButton,
 	onInterrupt,
@@ -487,7 +487,8 @@ export const ChatComposer = memo(function ChatComposer({
 	/** Send the same staged bytes as native ACP image blocks when negotiated. */
 	nativeImages?: boolean;
 	/** Codex app-server inlines data URLs and supports a narrower MIME set. */
-	limitCodexNativeImages?: boolean;
+	/** Only for replaying a queued edit frozen by an earlier desktop build. */
+	legacyFrozenCodexInlinePolicy?: boolean;
 	/**
 	 * Deliver this text into the turn already running. Absent means the harness
 	 * cannot steer and the choice is never offered.
@@ -2030,7 +2031,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const sendNativeImages = recoveringDelivery?.nativeImages ?? Boolean(nativeImages);
 		const useCodexInlinePolicy = recoveringDelivery
 			? Boolean(recoveringDelivery.limitCodexNativeImages)
-			: Boolean(limitCodexNativeImages);
+			: Boolean(legacyFrozenCodexInlinePolicy);
 		// What the chips name now, every chip in order (so a refusal can put each
 		// back as it was); a retry keeps the mentions it was first sent with.
 		const draftMentions = editor.current?.getSnapshot().mentionChips ?? [];
@@ -2167,8 +2168,8 @@ export const ChatComposer = memo(function ChatComposer({
 			settledAttachments.find((staged) => staged.id === attachment.id) ?? {
 				...attachment, stagedPath: attachment.path,
 			});
-		// Codex repeats images in provider history. Keep inline JSON smaller and
-		// still send every other attachment through its existing workspace path.
+		// Keep a previously attempted delivery byte-for-byte for its idempotency
+		// key. For new requests the daemon applies the active provider's policy.
 		const codexInlineLimit = 4 * 1024 * 1024;
 		const nativeImageLimit = useCodexInlinePolicy ? codexInlineLimit : MAX_NATIVE_IMAGE_BYTES;
 		const nativeImageBudget = useCodexInlinePolicy ? codexInlineLimit : MAX_NATIVE_IMAGES_BYTES;

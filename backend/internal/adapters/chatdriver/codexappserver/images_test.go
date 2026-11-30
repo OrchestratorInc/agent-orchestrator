@@ -1,8 +1,11 @@
 package codexappserver
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -126,16 +130,76 @@ func TestImagesCapabilityMatchesTheDeclaredProtocol(t *testing.T) {
 
 func TestTurnInputNormalizesJPEGAndRejectsUnsupportedMIME(t *testing.T) {
 	for _, mime := range []string{"IMAGE/JPG", "image/jpeg"} {
-		got, err := turnInput(ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "image", MIMEType: mime, Data: "aGVsbG8="}}})
+		got, err := (&conversation{}).turnInput(t.Context(), ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "image", MIMEType: mime, Data: "aGVsbG8="}}})
 		if err != nil || len(got) != 1 || got[0].URL == nil || *got[0].URL != "data:image/jpeg;base64,aGVsbG8=" {
 			t.Fatalf("turnInput(%q) = %v, %v", mime, got, err)
 		}
 	}
 	for _, mime := range []string{"image/bmp", "text/plain"} {
-		if _, err := turnInput(ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "image", MIMEType: mime, Data: "aGVsbG8="}}}); err == nil {
+		if _, err := (&conversation{}).turnInput(t.Context(), ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "image", MIMEType: mime, Data: "aGVsbG8="}}}); err == nil {
 			t.Fatalf("turnInput(%q) accepted unsupported input", mime)
 		}
 	}
+}
+
+func TestCodexNativeImageBudgetAndVerifiedWorkspaceFallback(t *testing.T) {
+	d, srv := newTestDriver(t)
+	dataDir, workspace := t.TempDir(), t.TempDir()
+	const session = domain.SessionID("test-session")
+	store := attachmentstore.New(dataDir)
+	over, unsupported := []byte("second"), []byte("bmp")
+	for name, data := range map[string][]byte{"attachment-over.png": over, "attachment-legacy.bmp": unsupported, "attachment-unrelated.png": []byte("wrong!")} {
+		if err := store.PutSource(t.Context(), session, workspace, name, attachmentstore.Source{Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{SessionID: session, DataDir: dataDir, WorkspacePath: workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	image := func(mime string, data []byte) ports.ChatContent {
+		return ports.ChatContent{Type: "image", MIMEType: mime, Data: base64.StdEncoding.EncodeToString(data)}
+	}
+	blocks := []ports.ChatContent{image("image/png", bytes.Repeat([]byte{1}, maxCodexInlineImageBytes)), image("image/png", over), image("image/bmp", unsupported)}
+	msg := ports.ChatUserMessage{Text: "Inspect these\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-unrelated.png", Content: blocks}
+	if _, err := conv.SendTurn(t.Context(), msg); !errors.Is(err, ports.ErrChatNativeImageUnsupported) {
+		t.Fatalf("no staged match: err = %v, want a typed refusal", err)
+	}
+	if srv.sentMethod(codexproto.MethodTurnStart) {
+		t.Fatal("refused image reached app-server")
+	}
+	msg.Text += "\n- .ao/attachments/attachment-over.png\n- .ao/attachments/attachment-legacy.bmp"
+	if _, err := conv.SendTurn(t.Context(), msg); err != nil {
+		t.Fatal(err)
+	}
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == codexproto.MethodTurnStart })
+	var params codexproto.TurnStartParams
+	if err := json.Unmarshal(sent.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if len(params.Input) != 2 || params.Input[0].Text == nil || *params.Input[0].Text != msg.Text ||
+		params.Input[1].URL == nil || *params.Input[1].URL != "data:image/png;base64,"+blocks[0].Data {
+		t.Fatalf("turn input did not retain both workspace paths and exactly one budget-sized native image")
+	}
+	// The same staged image can be found after queue steering marshals the
+	// paths into JSON, without shifting the content indices of later items.
+	batch, err := json.Marshal([]struct{ Text string }{{Text: msg.Text}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := conv.(*conversation).steerInput(t.Context(), ports.ChatUserMessage{
+		Text: ports.ChatQueuedBatchHeader + string(batch), Content: blocks,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(input) != 4 || input[1].Type != codexproto.UserInputTypeImage || input[2].Text == nil ||
+		!strings.HasSuffix(*input[2].Text, "/attachment-over.png") || input[3].Text == nil ||
+		!strings.HasSuffix(*input[3].Text, "/attachment-legacy.bmp") {
+		t.Fatalf("grouped steer lost a staged image or its content index")
+	}
+
 }
 
 // redPixelPNG is a 1x1 red PNG, small enough to inline in a live prompt.
