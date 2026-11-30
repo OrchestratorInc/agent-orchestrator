@@ -3,6 +3,90 @@
 package errid
 
 const (
+	// Replaying an earlier start with the same client request ID failed. Cause unknown.
+	ServiceSessionClientRequestReplay ID = "1104000100"
+	// Replaying an earlier start with the same client request ID failed. The operation did not finish in the time allowed.
+	ServiceSessionClientRequestReplayTimeout ID = "1104000101"
+	// Replaying an earlier start with the same client request ID failed. The operation was stopped on purpose before it finished.
+	ServiceSessionClientRequestReplayCancelled ID = "1104000102"
+	// Replaying an earlier start with the same client request ID failed. A client request ID belongs to another task or to a start that has not finished.
+	ServiceSessionClientRequestReplayRequestConflict ID = "1104000121"
+	// A client request ID was sent for a session that is not a worker. Cause unknown.
+	ServiceSessionClientRequestKindCheck ID = "1104000200"
+	// A client request ID was sent for a session that is not a worker. The start request is malformed or asks for something its kind of session cannot have.
+	ServiceSessionClientRequestKindCheckRequestInvalid ID = "1104000220"
+	// A session with no project was asked for as something other than a worker. Cause unknown.
+	ServiceSessionStandaloneKindCheck ID = "1104000300"
+	// A session with no project was asked for as something other than a worker. The start request is malformed or asks for something its kind of session cannot have.
+	ServiceSessionStandaloneKindCheckRequestInvalid ID = "1104000320"
+	// Reading the project's active orchestrators failed. Cause unknown.
+	ServiceSessionOrchestratorListRead ID = "1104000400"
+	// Reading the project's active orchestrators failed. The operation did not finish in the time allowed.
+	ServiceSessionOrchestratorListReadTimeout ID = "1104000401"
+	// Reading the project's active orchestrators failed. The operation was stopped on purpose before it finished.
+	ServiceSessionOrchestratorListReadCancelled ID = "1104000402"
+	// Reading the project's active orchestrators failed. There is no free space or quota left on the disk.
+	ServiceSessionOrchestratorListReadDiskFull ID = "1104000405"
+	// Reading the project's active orchestrators failed. A lock is held by another process or a stale lock file remains.
+	ServiceSessionOrchestratorListReadLocked ID = "1104000410"
+	// An automation asked for an orchestrator while another is active for the project. Cause unknown.
+	ServiceSessionOrchestratorActiveCheck ID = "1104000500"
+	// An automation asked for an orchestrator while another is active for the project. Another orchestrator is already active for the project.
+	ServiceSessionOrchestratorActiveCheckOrchestratorActive ID = "1104000522"
+	// Finding the session's project failed. Cause unknown.
+	ServiceSessionProjectLookup ID = "1104000600"
+	// Finding the session's project failed. The operation did not finish in the time allowed.
+	ServiceSessionProjectLookupTimeout ID = "1104000601"
+	// Finding the session's project failed. The operation was stopped on purpose before it finished.
+	ServiceSessionProjectLookupCancelled ID = "1104000602"
+	// Finding the session's project failed. There is no free space or quota left on the disk.
+	ServiceSessionProjectLookupDiskFull ID = "1104000605"
+	// Finding the session's project failed. A lock is held by another process or a stale lock file remains.
+	ServiceSessionProjectLookupLocked ID = "1104000610"
+	// Finding the session's project failed. The start request is malformed or asks for something its kind of session cannot have.
+	ServiceSessionProjectLookupRequestInvalid ID = "1104000620"
+	// Finding the session's project failed. The project is not registered.
+	ServiceSessionProjectLookupProjectNotFound ID = "1104000623"
+	// A session with no project was asked for an issue or a branch. Cause unknown.
+	ServiceSessionStandaloneFeatureCheck ID = "1104000700"
+	// A session with no project was asked for an issue or a branch. The start request is malformed or asks for something its kind of session cannot have.
+	ServiceSessionStandaloneFeatureCheckRequestInvalid ID = "1104000720"
+	// A session with no project was asked for without an agent. Cause unknown.
+	ServiceSessionHarnessRequiredCheck ID = "1104000800"
+	// A session with no project was asked for without an agent. The start request is malformed or asks for something its kind of session cannot have.
+	ServiceSessionHarnessRequiredCheckRequestInvalid ID = "1104000820"
+	// The agent does not support the start's Fast mode or auto-compaction setting. Cause unknown.
+	ServiceSessionStartSettingsCheck ID = "1104000900"
+	// The agent does not support the start's Fast mode or auto-compaction setting. The agent does not support a setting the start asked for.
+	ServiceSessionStartSettingsCheckSettingUnsupported ID = "1104000924"
+	// Checking that the agent is installed and signed in failed. Cause unknown.
+	ServiceSessionReadinessCheck ID = "1104001000"
+	// Checking that the agent is installed and signed in failed. The operation did not finish in the time allowed.
+	ServiceSessionReadinessCheckTimeout ID = "1104001001"
+	// Checking that the agent is installed and signed in failed. The operation was stopped on purpose before it finished.
+	ServiceSessionReadinessCheckCancelled ID = "1104001002"
+	// The session's agent is not installed. Cause unknown.
+	ServiceSessionInstallCheck ID = "1104001100"
+	// The session's agent is not installed. A program AO needs to run is not installed or not on the PATH.
+	ServiceSessionInstallCheckBinaryMissing ID = "1104001111"
+	// No Codex account is signed in for a Codex session. Cause unknown.
+	ServiceSessionCodexAuthCheck ID = "1104001200"
+	// No Codex account is signed in for a Codex session. The account with an outside service is signed out or its sign-in expired.
+	ServiceSessionCodexAuthCheckNotSignedIn ID = "1104001215"
+	// Counting sessions before a start failed. Cause unknown.
+	ServiceSessionSessionCount ID = "1104001300"
+	// Counting sessions before a start failed. The operation did not finish in the time allowed.
+	ServiceSessionSessionCountTimeout ID = "1104001301"
+	// Counting sessions before a start failed. The operation was stopped on purpose before it finished.
+	ServiceSessionSessionCountCancelled ID = "1104001302"
+	// Counting sessions before a start failed. There is no free space or quota left on the disk.
+	ServiceSessionSessionCountDiskFull ID = "1104001305"
+	// Counting sessions before a start failed. A lock is held by another process or a stale lock file remains.
+	ServiceSessionSessionCountLocked ID = "1104001310"
+	// Automatic starts for this launch configuration are paused after repeated failures. Cause unknown.
+	ServiceSessionAutoSpawnPausedCheck ID = "1104001400"
+	// Automatic starts for this launch configuration are paused after repeated failures. Automatic starts for this launch configuration are paused after repeated failures.
+	ServiceSessionAutoSpawnPausedCheckAutoSpawnPaused ID = "1104001425"
 	// The chat start was given a workspace path that is not absolute. Cause unknown.
 	ChatdriverAcpWorkspacePathCheck ID = "1200000100"
 	// The chat start was given a workspace path that is not absolute. The start request is malformed.
@@ -965,6 +1049,22 @@ const (
 	CauseRateLimited Cause = 16
 )
 
+// ServiceSession causes.
+const (
+	// The start request is malformed or asks for something its kind of session cannot have.
+	ServiceSessionCauseRequestInvalid Cause = 20
+	// A client request ID belongs to another task or to a start that has not finished.
+	ServiceSessionCauseRequestConflict Cause = 21
+	// Another orchestrator is already active for the project.
+	ServiceSessionCauseOrchestratorActive Cause = 22
+	// The project is not registered.
+	ServiceSessionCauseProjectNotFound Cause = 23
+	// The agent does not support a setting the start asked for.
+	ServiceSessionCauseSettingUnsupported Cause = 24
+	// Automatic starts for this launch configuration are paused after repeated failures.
+	ServiceSessionCauseAutoSpawnPaused Cause = 25
+)
+
 // ChatdriverAcp causes.
 const (
 	// The agent exited before it answered.
@@ -1071,6 +1171,34 @@ const (
 
 // Cause tables for errid.ForCause, one per active place.
 var (
+	// Replaying an earlier start with the same client request ID failed.
+	ServiceSessionClientRequestReplayCauses = Causes{0: ServiceSessionClientRequestReplay, CauseTimeout: ServiceSessionClientRequestReplayTimeout, CauseCancelled: ServiceSessionClientRequestReplayCancelled, ServiceSessionCauseRequestConflict: ServiceSessionClientRequestReplayRequestConflict}
+	// A client request ID was sent for a session that is not a worker.
+	ServiceSessionClientRequestKindCheckCauses = Causes{0: ServiceSessionClientRequestKindCheck, ServiceSessionCauseRequestInvalid: ServiceSessionClientRequestKindCheckRequestInvalid}
+	// A session with no project was asked for as something other than a worker.
+	ServiceSessionStandaloneKindCheckCauses = Causes{0: ServiceSessionStandaloneKindCheck, ServiceSessionCauseRequestInvalid: ServiceSessionStandaloneKindCheckRequestInvalid}
+	// Reading the project's active orchestrators failed.
+	ServiceSessionOrchestratorListReadCauses = Causes{0: ServiceSessionOrchestratorListRead, CauseTimeout: ServiceSessionOrchestratorListReadTimeout, CauseCancelled: ServiceSessionOrchestratorListReadCancelled, CauseDiskFull: ServiceSessionOrchestratorListReadDiskFull, CauseLocked: ServiceSessionOrchestratorListReadLocked}
+	// An automation asked for an orchestrator while another is active for the project.
+	ServiceSessionOrchestratorActiveCheckCauses = Causes{0: ServiceSessionOrchestratorActiveCheck, ServiceSessionCauseOrchestratorActive: ServiceSessionOrchestratorActiveCheckOrchestratorActive}
+	// Finding the session's project failed.
+	ServiceSessionProjectLookupCauses = Causes{0: ServiceSessionProjectLookup, CauseTimeout: ServiceSessionProjectLookupTimeout, CauseCancelled: ServiceSessionProjectLookupCancelled, CauseDiskFull: ServiceSessionProjectLookupDiskFull, CauseLocked: ServiceSessionProjectLookupLocked, ServiceSessionCauseRequestInvalid: ServiceSessionProjectLookupRequestInvalid, ServiceSessionCauseProjectNotFound: ServiceSessionProjectLookupProjectNotFound}
+	// A session with no project was asked for an issue or a branch.
+	ServiceSessionStandaloneFeatureCheckCauses = Causes{0: ServiceSessionStandaloneFeatureCheck, ServiceSessionCauseRequestInvalid: ServiceSessionStandaloneFeatureCheckRequestInvalid}
+	// A session with no project was asked for without an agent.
+	ServiceSessionHarnessRequiredCheckCauses = Causes{0: ServiceSessionHarnessRequiredCheck, ServiceSessionCauseRequestInvalid: ServiceSessionHarnessRequiredCheckRequestInvalid}
+	// The agent does not support the start's Fast mode or auto-compaction setting.
+	ServiceSessionStartSettingsCheckCauses = Causes{0: ServiceSessionStartSettingsCheck, ServiceSessionCauseSettingUnsupported: ServiceSessionStartSettingsCheckSettingUnsupported}
+	// Checking that the agent is installed and signed in failed.
+	ServiceSessionReadinessCheckCauses = Causes{0: ServiceSessionReadinessCheck, CauseTimeout: ServiceSessionReadinessCheckTimeout, CauseCancelled: ServiceSessionReadinessCheckCancelled}
+	// The session's agent is not installed.
+	ServiceSessionInstallCheckCauses = Causes{0: ServiceSessionInstallCheck, CauseBinaryMissing: ServiceSessionInstallCheckBinaryMissing}
+	// No Codex account is signed in for a Codex session.
+	ServiceSessionCodexAuthCheckCauses = Causes{0: ServiceSessionCodexAuthCheck, CauseNotSignedIn: ServiceSessionCodexAuthCheckNotSignedIn}
+	// Counting sessions before a start failed.
+	ServiceSessionSessionCountCauses = Causes{0: ServiceSessionSessionCount, CauseTimeout: ServiceSessionSessionCountTimeout, CauseCancelled: ServiceSessionSessionCountCancelled, CauseDiskFull: ServiceSessionSessionCountDiskFull, CauseLocked: ServiceSessionSessionCountLocked}
+	// Automatic starts for this launch configuration are paused after repeated failures.
+	ServiceSessionAutoSpawnPausedCheckCauses = Causes{0: ServiceSessionAutoSpawnPausedCheck, ServiceSessionCauseAutoSpawnPaused: ServiceSessionAutoSpawnPausedCheckAutoSpawnPaused}
 	// The chat start was given a workspace path that is not absolute.
 	ChatdriverAcpWorkspacePathCheckCauses = Causes{0: ChatdriverAcpWorkspacePathCheck, ChatdriverAcpCauseInvalidRequest: ChatdriverAcpWorkspacePathCheckInvalidRequest}
 	// Checking the chat start's model, effort and permission settings failed.

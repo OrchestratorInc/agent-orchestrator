@@ -375,7 +375,266 @@
             "backend/internal/service/session"
           ],
           "converted": false,
-          "places": []
+          "places": [
+            {
+              "number": 1,
+              "name": "ClientRequestReplay",
+              "file": "service.go",
+              "meaning": "Replaying an earlier start with the same client request ID failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "RequestConflict",
+                  "meaning": "A client request ID belongs to another task or to a start that has not finished",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "ClientRequestKindCheck",
+              "file": "service.go",
+              "meaning": "A client request ID was sent for a session that is not a worker",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "RequestInvalid",
+                  "meaning": "The start request is malformed or asks for something its kind of session cannot have",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "StandaloneKindCheck",
+              "file": "service.go",
+              "meaning": "A session with no project was asked for as something other than a worker",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "RequestInvalid",
+                  "meaning": "The start request is malformed or asks for something its kind of session cannot have",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "OrchestratorListRead",
+              "file": "service.go",
+              "meaning": "Reading the project's active orchestrators failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "OrchestratorActiveCheck",
+              "file": "service.go",
+              "meaning": "An automation asked for an orchestrator while another is active for the project",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 22,
+                  "name": "OrchestratorActive",
+                  "meaning": "Another orchestrator is already active for the project",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "ProjectLookup",
+              "file": "service.go",
+              "meaning": "Finding the session's project failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "RequestInvalid",
+                  "meaning": "The start request is malformed or asks for something its kind of session cannot have",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "ProjectNotFound",
+                  "meaning": "The project is not registered",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "StandaloneFeatureCheck",
+              "file": "service.go",
+              "meaning": "A session with no project was asked for an issue or a branch",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "RequestInvalid",
+                  "meaning": "The start request is malformed or asks for something its kind of session cannot have",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "HarnessRequiredCheck",
+              "file": "service.go",
+              "meaning": "A session with no project was asked for without an agent",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "RequestInvalid",
+                  "meaning": "The start request is malformed or asks for something its kind of session cannot have",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "StartSettingsCheck",
+              "file": "service.go",
+              "meaning": "The agent does not support the start's Fast mode or auto-compaction setting",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 24,
+                  "name": "SettingUnsupported",
+                  "meaning": "The agent does not support a setting the start asked for",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "ReadinessCheck",
+              "file": "service.go",
+              "meaning": "Checking that the agent is installed and signed in failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 11,
+              "name": "InstallCheck",
+              "file": "service.go",
+              "meaning": "The session's agent is not installed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 11,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 12,
+              "name": "CodexAuthCheck",
+              "file": "service.go",
+              "meaning": "No Codex account is signed in for a Codex session",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 15,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 13,
+              "name": "SessionCount",
+              "file": "service.go",
+              "meaning": "Counting sessions before a start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 14,
+              "name": "AutoSpawnPausedCheck",
+              "file": "auto_spawn_breaker.go",
+              "meaning": "Automatic starts for this launch configuration are paused after repeated failures",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 25,
+                  "name": "AutoSpawnPaused",
+                  "meaning": "Automatic starts for this launch configuration are paused after repeated failures",
+                  "status": "active"
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 105,

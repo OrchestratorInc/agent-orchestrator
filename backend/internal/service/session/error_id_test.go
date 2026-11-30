@@ -327,3 +327,50 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 		}
 	}
 }
+
+// The service's own refusals answer the HTTP request directly. Each carries its
+// place's ID in the body, next to the code it always had.
+func TestSpawnRefusalsCarryTheirErrorIDInTheHTTPBody(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg       ports.SpawnConfig
+		readiness *fakeAgentReadiness
+		want      errid.ID
+		code      string
+	}{
+		"client request on an orchestrator": {cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, ClientRequestID: "r1"},
+			want: errid.ServiceSessionClientRequestKindCheckRequestInvalid, code: "CLIENT_REQUEST_WORKER_REQUIRED"},
+		"standalone orchestrator": {cfg: ports.SpawnConfig{Kind: domain.KindOrchestrator},
+			want: errid.ServiceSessionStandaloneKindCheckRequestInvalid, code: "STANDALONE_WORKER_REQUIRED"},
+		"unknown project": {cfg: ports.SpawnConfig{ProjectID: "gone", Kind: domain.KindWorker, Harness: domain.HarnessCodex},
+			want: errid.ServiceSessionProjectLookupProjectNotFound, code: "PROJECT_NOT_FOUND"},
+		"standalone with a branch": {cfg: ports.SpawnConfig{Kind: domain.KindWorker, Harness: domain.HarnessCodex, Branch: "x"},
+			want: errid.ServiceSessionStandaloneFeatureCheckRequestInvalid, code: "STANDALONE_PROJECT_FEATURE_UNSUPPORTED"},
+		"standalone without an agent": {cfg: ports.SpawnConfig{Kind: domain.KindWorker},
+			want: errid.ServiceSessionHarnessRequiredCheckRequestInvalid, code: "HARNESS_REQUIRED"},
+		"fast mode on claude": {cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, FastMode: true},
+			want: errid.ServiceSessionStartSettingsCheckSettingUnsupported, code: "FAST_MODE_UNSUPPORTED"},
+		"agent not installed": {cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex},
+			readiness: &fakeAgentReadiness{snapshot: domain.AgentReadinessSnapshot{Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationNotInstalled}}},
+			want:      errid.ServiceSessionInstallCheckBinaryMissing, code: "AGENT_BINARY_NOT_FOUND"},
+		"readiness check failed": {cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex},
+			readiness: &fakeAgentReadiness{err: context.DeadlineExceeded},
+			want:      errid.ServiceSessionReadinessCheckTimeout},
+	} {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+		deps := Deps{Manager: &fakeCommander{}, Store: st, Telemetry: &fakeTelemetrySink{}}
+		if tc.readiness != nil {
+			deps.AgentReadiness = tc.readiness
+		}
+		_, _, _, err := NewWithDeps(deps).Spawn(context.Background(), tc.cfg)
+		rec := httptest.NewRecorder()
+		envelope.WriteError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil), err)
+		var body envelope.APIError
+		if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		if body.ErrorID != tc.want.String() || (tc.code != "" && body.Code != tc.code) {
+			t.Errorf("%s: HTTP body = %s, want errorId %s and code %s", name, rec.Body.String(), tc.want, tc.code)
+		}
+	}
+}
