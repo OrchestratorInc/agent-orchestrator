@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import type { CloudHarnessVersions } from "../../hooks/useCloudHarnessVersions";
 import { apiClient } from "../../lib/api-client";
-import { CloudCpError } from "../../lib/cloud-cp";
+import { CloudCpError, type CloudCpManagedHarness } from "../../lib/cloud-cp";
 import { cloudHarnessEntry, cloudHarnessVersions } from "../../test/cloud-harness-fixtures";
 import { TooltipProvider } from "../ui/tooltip";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
@@ -225,7 +225,7 @@ describe("AO Cloud on the Harness page", () => {
 
 		// Listed: OpenCode gets the same Cloud line and Update as Codex.
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [
-			cloudHarnessEntry("opencode", { current: "1.18.0", latest: "1.19.0", editable: true }),
+			cloudHarnessEntry("opencode" as CloudCpManagedHarness, { current: "1.18.0", latest: "1.19.0", editable: true }),
 		] });
 		renderSection();
 		page = await openHarness("opencode");
