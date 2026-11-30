@@ -1076,7 +1076,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List Claude Code and Codex accounts with their limits
+      summary: List Claude Code, Codex, and Agy accounts with their limits
       tags:
       - agents
   /api/v1/agents/accounts/{accountId}:
@@ -18011,6 +18011,7 @@ components:
           enum:
           - claude
           - codex
+          - agy
           type: string
         sameLoginAs:
           type: string
@@ -30153,6 +30154,7 @@ components:
           enum:
           - claude
           - codex
+          - agy
           type: string
         windows:
           items:

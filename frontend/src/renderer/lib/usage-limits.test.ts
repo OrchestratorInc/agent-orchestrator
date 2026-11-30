@@ -12,11 +12,14 @@ describe("groupAccounts", () => {
 			account({ id: "claude-b", provider: "claude", limits: { fetchedAt: "2026-10-25T10:07:00Z", windows: [] } }),
 			account({ id: "claude-a", provider: "claude", default: true, limits: { fetchedAt: "2026-10-25T10:00:00Z", windows: [{ id: "five_hour", label: "Session (5h)", usedPercent: 20, resetsAt: "2026-10-25T13:00:00Z" }] } }),
 			account({ id: "codex-a", default: true, signedIn: false }),
+			account({ id: "device-agy", provider: "agy", device: true, limits: { fetchedAt: "2026-10-25T10:05:00Z", windows: [{ id: "gemini-5h", label: "Gemini · Session (5h)", usedPercent: 12, durationMinutes: 300, resetsAt: "2026-10-25T13:30:00Z" }] } }),
 		]);
-		expect(grouped.map((entry) => entry.provider)).toEqual(["codex", "claude"]);
+		expect(grouped.map((entry) => entry.provider)).toEqual(["codex", "claude", "agy"]);
 		expect(grouped[0]).toEqual({ provider: "codex", accounts: [expect.objectContaining({ id: "codex-a" })], checkedAt: null });
 		expect(grouped[1].accounts.map((entry) => entry.id)).toEqual(["claude-a", "claude-b"]);
 		expect(grouped[1].checkedAt).toBe("2026-10-25T10:07:00Z");
+		expect(grouped[2].accounts.map((entry) => entry.id)).toEqual(["device-agy"]);
+		expect(grouped[2].checkedAt).toBe("2026-10-25T10:05:00Z");
 	});
 
 	it("skips providers without accounts", () => {

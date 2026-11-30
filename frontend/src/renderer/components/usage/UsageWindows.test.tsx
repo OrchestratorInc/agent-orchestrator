@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { UsageLimitLogin, UsageLimitSpan, UsageLimitWindows } from "../../lib/usage-limits";
+import { TooltipProvider } from "../ui/tooltip";
 import { UsageWindows } from "./UsageWindows";
 
 it("keeps weekly cards mounted when same-email logins reorder or disappear", () => {
@@ -84,4 +85,46 @@ it("tells apart logins that share an email and plan", () => {
 	expect(screen.getByText("Organization not recorded")).toBeTruthy();
 	// A login whose name is already its own needs no second line.
 	expect(screen.queryByText("Solo Org")).toBeNull();
+});
+
+it("renders AGY session and weekly windows", () => {
+	const now = new Date("2026-11-30T12:00:00Z");
+	const history: UsageLimitWindows = {
+		since: "2026-11-23T12:00:00Z",
+		until: now.toISOString(),
+		logins: [{
+			loginId: "agy-device",
+			accountId: "device-agy",
+			provider: "agy",
+			windows: [
+				{
+					windowId: "gemini-5h",
+					label: "Gemini · Session (5h)",
+					durationMinutes: 300,
+					startsAt: "2026-11-30T10:00:00Z",
+					resetsAt: "2026-11-30T15:00:00Z",
+					firstReadAt: "2026-11-30T10:30:00Z",
+					lastReadAt: "2026-11-30T11:55:00Z",
+					peakUsedPercent: 18,
+					readings: 3,
+					state: "open",
+				},
+				{
+					windowId: "gemini-weekly",
+					label: "Gemini · Weekly",
+					durationMinutes: 10080,
+					startsAt: "2026-11-24T12:00:00Z",
+					resetsAt: "2026-12-01T12:00:00Z",
+					firstReadAt: "2026-11-25T12:00:00Z",
+					lastReadAt: "2026-11-30T11:55:00Z",
+					peakUsedPercent: 32,
+					readings: 10,
+					state: "open",
+				},
+			],
+		}],
+	};
+	render(<TooltipProvider><UsageWindows history={history} now={now} /></TooltipProvider>);
+	expect(screen.getAllByText("AGY").length).toBeGreaterThanOrEqual(1);
+	expect(screen.getByRole("img", { name: "Gemini · Weekly: 32%" })).toBeTruthy();
 });
