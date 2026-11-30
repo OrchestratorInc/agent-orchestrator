@@ -315,8 +315,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			}, (error: Error) => {
 				if (++identityFailures === 2 && otherFetch) {
 					const failed = `upstream ${upstream.host} identity check failed twice (${failureText(error)})`;
-					void readRemoteIdentity(entry, otherFetch).then(
-						() => warn(`${failed}; Chromium's network reached it`),
+					void otherFetch(`${upstream.origin}${prefix}/api/v1/identity`, { redirect: "error", signal: AbortSignal.timeout(5_000) }).then(
+						(response) => warn(`${failed}; Chromium's network reached it (HTTP ${response.status})`),
 						(other: Error) => warn(`${failed}; Chromium's network failed too (${failureText(other)})`),
 					);
 				}
