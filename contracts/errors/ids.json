@@ -5335,8 +5335,38 @@
           "paths": [
             "backend/internal/adapters/runtime/ptyexec"
           ],
-          "converted": false,
-          "places": []
+          "converted": true,
+          "places": [
+            {
+              "number": 1,
+              "name": "Spawn",
+              "file": "spawn_unix.go",
+              "meaning": "Starting a terminal attach process under a PTY failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 503,

@@ -321,6 +321,9 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 		{"RuntimeConpty", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
 			errid.RuntimeConptySessionIDCheckCauses, errid.RuntimeConptyWorkspaceCheckCauses, errid.RuntimeConptyArgvCheckCauses, errid.RuntimeConptyExistingSessionCheckCauses, errid.RuntimeConptyOwnershipInspectCauses, errid.RuntimeConptyOwnershipReserveCauses, errid.RuntimeConptyHostSpawnCauses, errid.RuntimeConptyHostRegisterCauses,
 		}},
+		{"RuntimePtyexec", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
+			errid.RuntimePtyexecSpawnCauses,
+		}},
 	} {
 		for _, place := range area.places {
 			for _, id := range place {

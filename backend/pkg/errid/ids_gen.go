@@ -1435,6 +1435,18 @@ const (
 	RuntimeConptyHostRegisterDiskFull ID = "1500000805"
 	// Recording the started PTY host for the session failed. A lock is held by another process or a stale lock file remains.
 	RuntimeConptyHostRegisterLocked ID = "1500000810"
+	// Starting a terminal attach process under a PTY failed. Cause unknown.
+	RuntimePtyexecSpawn ID = "1502000100"
+	// Starting a terminal attach process under a PTY failed. The operation did not finish in the time allowed.
+	RuntimePtyexecSpawnTimeout ID = "1502000101"
+	// Starting a terminal attach process under a PTY failed. The operation was stopped on purpose before it finished.
+	RuntimePtyexecSpawnCancelled ID = "1502000102"
+	// Starting a terminal attach process under a PTY failed. The OS refused access to a file, folder or action.
+	RuntimePtyexecSpawnPermissionDenied ID = "1502000103"
+	// Starting a terminal attach process under a PTY failed. A file or folder that should exist does not.
+	RuntimePtyexecSpawnNotFound ID = "1502000107"
+	// Starting a terminal attach process under a PTY failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimePtyexecSpawnBinaryMissing ID = "1502000111"
 	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. Cause unknown.
 	RuntimeRuntimeselectHybridCreate ID = "1503000100"
 	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback. The operation did not finish in the time allowed.
@@ -2073,6 +2085,8 @@ var (
 	RuntimeConptyHostSpawnCauses = Causes{0: RuntimeConptyHostSpawn, CauseTimeout: RuntimeConptyHostSpawnTimeout, CauseCancelled: RuntimeConptyHostSpawnCancelled, CausePermissionDenied: RuntimeConptyHostSpawnPermissionDenied, CauseNotFound: RuntimeConptyHostSpawnNotFound, CauseBinaryMissing: RuntimeConptyHostSpawnBinaryMissing, CauseKilled: RuntimeConptyHostSpawnKilled, CauseExitedNonZero: RuntimeConptyHostSpawnExitedNonZero}
 	// Recording the started PTY host for the session failed.
 	RuntimeConptyHostRegisterCauses = Causes{0: RuntimeConptyHostRegister, CauseTimeout: RuntimeConptyHostRegisterTimeout, CauseCancelled: RuntimeConptyHostRegisterCancelled, CausePermissionDenied: RuntimeConptyHostRegisterPermissionDenied, CauseDiskFull: RuntimeConptyHostRegisterDiskFull, CauseLocked: RuntimeConptyHostRegisterLocked}
+	// Starting a terminal attach process under a PTY failed.
+	RuntimePtyexecSpawnCauses = Causes{0: RuntimePtyexecSpawn, CauseTimeout: RuntimePtyexecSpawnTimeout, CauseCancelled: RuntimePtyexecSpawnCancelled, CausePermissionDenied: RuntimePtyexecSpawnPermissionDenied, CauseNotFound: RuntimePtyexecSpawnNotFound, CauseBinaryMissing: RuntimePtyexecSpawnBinaryMissing}
 	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback.
 	RuntimeRuntimeselectHybridCreateCauses = Causes{0: RuntimeRuntimeselectHybridCreate, CauseTimeout: RuntimeRuntimeselectHybridCreateTimeout, CauseCancelled: RuntimeRuntimeselectHybridCreateCancelled, CausePermissionDenied: RuntimeRuntimeselectHybridCreatePermissionDenied, CauseNotFound: RuntimeRuntimeselectHybridCreateNotFound, CauseBinaryMissing: RuntimeRuntimeselectHybridCreateBinaryMissing}
 	// The terminal runtime cannot list the commands an agent is running.
