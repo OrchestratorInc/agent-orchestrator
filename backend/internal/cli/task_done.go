@@ -38,6 +38,9 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	_, timestamped := id.terminalSince()
 	deadline := c.deps.Now().Add(timeout)
 	last := res
+	if res.Status == taskStatusDone && len(res.workers) > 0 {
+		last = provisionalDone(res) // not confirmed yet
+	}
 	// Work the start read already saw counts, but never a prompt-only reading.
 	sawTerminalWork := res.phase == taskPhaseTerminalActive || (timestamped && res.activity == "active")
 	anyRead := res.Status != "" && !res.unread
@@ -51,12 +54,12 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	// a few seconds after the worker finished.
 	var heldDone *taskResult
 	var heldSince time.Time
+	// knownPending is the last successful reading of undelivered reports,
+	// kept through a failed report-list read.
+	var knownPending []string
 	for {
 		if err := ctx.Err(); err != nil {
 			if heldDone != nil {
-				if c.deps.Now().Sub(heldSince) >= settleFor(*heldDone) {
-					return *heldDone
-				}
 				last = provisionalDone(*heldDone)
 			}
 			return interruptedDoneWait(id, last)
@@ -67,6 +70,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 		}
 		readCtx, cancel := context.WithTimeout(ctx, remaining)
 		obs := c.observeTask(readCtx, id)
+		knownPending = carryPendingReports(&obs.result, knownPending)
 		obs.result = untilDoneView(obs.result)
 		readErr := readCtx.Err()
 		cancel()
@@ -87,9 +91,10 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 			return obs.result
 		}
 		if heldDone != nil && obs.readFailed {
-			// The read says nothing new: keep holding through the window.
+			// The read says nothing new: keep holding through the window, and
+			// once it has passed, let the final read confirm it.
 			if c.deps.Now().Sub(heldSince) >= settleFor(*heldDone) {
-				return *heldDone
+				break
 			}
 			c.deps.Sleep(min(taskDonePollInterval, deadline.Sub(c.deps.Now())))
 			continue // the loop top handles a cancel or the deadline
@@ -163,11 +168,8 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	}
 
 	if heldDone != nil {
-		if c.deps.Now().Sub(heldSince) >= settleFor(*heldDone) {
-			return *heldDone
-		}
-		// The timeout ended inside the report window: a worker's report may
-		// still reach the orchestrator, so the task is not reported done.
+		// Not done until a fresh read confirms it: the final read below
+		// returns it when it still reads done and has settled.
 		last, anyRead = provisionalDone(*heldDone), true
 	}
 	// Re-read once, bounded, so a task that finished during the last sleep is
@@ -177,6 +179,7 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 	}
 	finalCtx, cancel := context.WithTimeout(ctx, taskFinalReadTimeout)
 	final := c.observeTask(finalCtx, id)
+	carryPendingReports(&final.result, knownPending)
 	final.result = untilDoneView(final.result)
 	cancel()
 	unsettled := final.result.Status == taskStatusDone && len(final.result.workers) > 0 &&
@@ -241,13 +244,31 @@ func provisionalDone(res taskResult) taskResult {
 }
 
 // settleFor is how long an orchestrator task's done reading must stand. When
-// the daemon reports delivery state, no report is pending at this reading, so
-// one confirming poll is enough; otherwise the fixed taskReportSettle.
+// the daemon reports delivery state and every worker's final report has
+// reached the orchestrator, one confirming poll is enough. Otherwise a report
+// can still be written after the worker's turn ends, so the fixed
+// taskReportSettle applies (a report written in that time reads pending).
 func settleFor(res taskResult) time.Duration {
-	if res.reportsKnown {
+	if res.reportsKnown && res.allReported {
 		return taskDonePollInterval
 	}
 	return taskReportSettle
+}
+
+// carryPendingReports keeps the last known undelivered reports through a
+// failed report-list read, so an outage cannot make them look delivered. It
+// returns the reports to carry into the next read.
+func carryPendingReports(res *taskResult, known []string) []string {
+	switch {
+	case res.reportsReadFailed:
+		if len(known) > 0 {
+			res.pendingReports = known
+		}
+		return known
+	case res.reportsKnown:
+		return res.pendingReports
+	}
+	return known
 }
 
 // taskReportSettle is how long an orchestrator task's done reading must

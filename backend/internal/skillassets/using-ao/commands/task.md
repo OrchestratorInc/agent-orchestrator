@@ -84,15 +84,20 @@ With `--json` the object has three more fields, always present in this mode:
 - For a task sent to a Chat orchestrator, `reply` is its last answer on the
   task, including the turns that carry its workers' reports (workers those
   turns start are followed too). Turns for other work in between, such as
-  another task's brief, are skipped; reports appended to such a turn's
-  message count, but workers that turn starts belong to the other work.
+  another task's brief, are skipped. A turn shared with other work (a
+  person's message the reports were appended to, or reports from another
+  task's workers in the same batch) counts for the reply, but workers it
+  starts are not followed.
   The task reads `running` while a report from one of its workers has not
   reached the orchestrator yet (the daemon can hold a report for minutes,
   for example while another task's worker is still active) and while the
-  orchestrator is still answering one. After that, one more poll confirms
-  it. With an older daemon that does not report delivery state, the wait
-  instead confirms for about 20 seconds. A timeout or interrupt before that
-  confirmation exits `4`, not `0`.
+  orchestrator is still answering one. When every worker's final report has
+  reached the orchestrator, one more poll confirms it; otherwise (a worker
+  that sends no report, or an older daemon that does not report delivery
+  state) the wait confirms for about 20 seconds. A timeout or interrupt
+  before that confirmation exits `4`, not `0`. A report the daemon could not
+  deliver (`failed` or `abandoned`) is not waited for: the task can read
+  `done`, `reason` names that worker, and `reply` may not reflect its report.
 - `replyTruncated`: `true` when `reply` was shortened.
 - `workers`: for a task sent to a Chat orchestrator, each worker it started as
   `{sessionId, status, reason, reply, replyTruncated}` (a worker's reply is

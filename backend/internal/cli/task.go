@@ -123,6 +123,10 @@ type taskResult struct {
 	// undeliveredReports names workers whose report the daemon gave up on.
 	undeliveredReports []string
 	reportsKnown       bool
+	// allReported: every worker has a final report the orchestrator received.
+	allReported bool
+	// reportsReadFailed: the report list could not be read this time.
+	reportsReadFailed bool
 	// goneWorkers: the orchestrator finished and the only workers not done
 	// can no longer be read (for example deleted sessions); not printed.
 	goneWorkers []string
@@ -977,42 +981,72 @@ type taskFollowUp struct {
 	spawned, spawnedCurrent []string
 }
 
-// pendingWorkerReports names the workers whose report the daemon has not yet
-// delivered to the orchestrator, and those whose report it gave up on. known
-// is false when that cannot be told (an older daemon, or a failed read); the
-// wait then falls back to a fixed settle time.
-func (c *commandContext) pendingWorkerReports(ctx context.Context, projectID string, workers []string) (pending, undelivered []string, known bool) {
+// workerReportState is what the daemon's report list says about a task's
+// workers' reports.
+type workerReportState struct {
+	// pending: workers with a report not yet delivered to the orchestrator.
+	pending []string
+	// undelivered: workers whose report the daemon gave up on.
+	undelivered []string
+	// known: the daemon reports delivery state (some report carries it).
+	known bool
+	// allReported: every worker has a final report (done, needs input or
+	// stuck) that reached the orchestrator.
+	allReported bool
+	// readFailed: the list could not be read.
+	readFailed bool
+}
+
+// pendingWorkerReports reads the project's reports for the task's workers.
+// An empty list, or one without delivery state (an older daemon), is not
+// known, so the wait keeps its fixed settle time.
+func (c *commandContext) pendingWorkerReports(ctx context.Context, projectID string, workers []string) workerReportState {
+	var st workerReportState
 	if projectID == "" {
-		return nil, nil, false
+		return st
 	}
 	var out struct {
 		Reports []struct {
 			SessionID     string `json:"sessionId"`
+			State         string `json:"state"`
 			DeliveryState string `json:"deliveryState"`
 		} `json:"reports"`
 	}
 	if err := c.getJSON(ctx, "reports?projectId="+url.QueryEscape(projectID), &out); err != nil {
-		return nil, nil, false
+		st.readFailed = true
+		return st
 	}
-	known = true
+	reported := map[string]bool{}
 	for _, r := range out.Reports {
+		if r.DeliveryState != "" {
+			st.known = true
+		}
 		if !slices.Contains(workers, r.SessionID) {
 			continue
 		}
 		switch r.DeliveryState {
-		case "":
-			return nil, nil, false // a daemon that does not report delivery state
 		case "pending", "claimed":
-			if !slices.Contains(pending, r.SessionID) {
-				pending = append(pending, r.SessionID)
+			if !slices.Contains(st.pending, r.SessionID) {
+				st.pending = append(st.pending, r.SessionID)
 			}
 		case "failed", "abandoned":
-			if !slices.Contains(undelivered, r.SessionID) {
-				undelivered = append(undelivered, r.SessionID)
+			if !slices.Contains(st.undelivered, r.SessionID) {
+				st.undelivered = append(st.undelivered, r.SessionID)
+			}
+		case "acknowledged":
+			switch r.State {
+			case "done", "needs_input", "stuck":
+				reported[r.SessionID] = true
 			}
 		}
 	}
-	return pending, undelivered, known
+	st.allReported = st.known && len(st.pending) == 0
+	for _, w := range workers {
+		if !reported[w] {
+			st.allReported = false
+		}
+	}
+	return st
 }
 
 // workerReportsHeader starts the message the daemon sends an orchestrator
@@ -1025,23 +1059,33 @@ const workerReportsHeader = "Reports since your previous turn:"
 const workerReportsEnvelope = "<ao-worker-reports>"
 
 // reportsFromWorkers reports whether text is a worker-report message that
-// carries a report from one of workers.
-func reportsFromWorkers(text string, workers []string) bool {
+// carries a report from one of workers (ours), and whether it also carries
+// reports from other sessions (others).
+func reportsFromWorkers(text string, workers []string) (ours, others bool) {
 	// Reports arrive as their own message, or appended to a person's next
 	// message inside a <ao-worker-reports> envelope; only that part counts.
 	if _, envelope, ok := strings.Cut(text, workerReportsEnvelope); ok {
 		text = envelope
 	}
 	if !strings.HasPrefix(strings.TrimSpace(text), workerReportsHeader) {
-		return false
+		return false, false
 	}
-	for _, worker := range workers {
-		if strings.Contains(text, "/"+url.PathEscape(worker)+")") {
-			return true
+	for _, m := range workerReportLink.FindAllStringSubmatch(text, -1) {
+		id, err := url.PathUnescape(m[1])
+		if err != nil {
+			id = m[1]
+		}
+		if slices.Contains(workers, id) {
+			ours = true
+		} else {
+			others = true
 		}
 	}
-	return false
+	return ours, others
 }
+
+// workerReportLink matches a report's worker link, "(ao://sessions/<project>/<worker>)".
+var workerReportLink = regexp.MustCompile(`\(ao://sessions/[^/()\s]+/([^/()\s]+)\)`)
 
 // workerFollowUps reads the turns after turnID that carry reports from the
 // task's workers. Turns that carry none, such as another task's brief, are
@@ -1068,8 +1112,10 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 		}
 		batched[b.TurnID] = true
 		for _, msg := range conv.Messages {
-			if msg.TurnID == b.TurnID && msg.Role == "user" &&
-				((msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID)) || reportsFromWorkers(msg.Text, workers)) {
+			if msg.TurnID != b.TurnID || msg.Role != "user" {
+				continue
+			}
+			if ours, _ := reportsFromWorkers(msg.Text, workers); ours || (msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID)) {
 				hostsReports[b.DeliveredWithTurnID] = true
 			}
 		}
@@ -1094,9 +1140,15 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			if msg.TurnID != turn.ID || msg.Role != "user" {
 				continue
 			}
-			if (msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID)) || reportsFromWorkers(msg.Text, workers) {
+			fromUs, fromOthers := reportsFromWorkers(msg.Text, workers)
+			if msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID) {
+				fromUs = true
+			}
+			if fromUs {
 				ours = true
-				if msg.Origin == "human" {
+				// A person's message, or reports from other tasks' workers too:
+				// what the turn starts may belong to that other work.
+				if msg.Origin == "human" || fromOthers {
 					foreign = true
 				}
 			} else {
@@ -1448,7 +1500,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		res = c.foldTaskWorkers(ctx, res, workers, current)
 		res.followUp = follow
 		if id.untilDone && res.Status == taskStatusDone {
-			res.pendingReports, res.undeliveredReports, res.reportsKnown = c.pendingWorkerReports(ctx, sess.ProjectID, workers)
+			rs := c.pendingWorkerReports(ctx, sess.ProjectID, workers)
+			res.pendingReports, res.undeliveredReports = rs.pending, rs.undelivered
+			res.reportsKnown, res.allReported, res.reportsReadFailed = rs.known, rs.allReported, rs.readFailed
 		}
 	}
 	res.phase = eval.phase
