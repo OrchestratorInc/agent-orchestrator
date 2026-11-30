@@ -364,7 +364,7 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 						}
 					case hookTurnEnd:
 						_, attention := attentionTurnEnds[agent+" "+event]
-						if state != domain.ActivityIdle && !(attention && state.NeedsInput()) {
+						if state != domain.ActivityIdle && (!attention || !state.NeedsInput()) {
 							t.Errorf("payload %s reads %s, want idle: the turn ended", payload, state)
 						}
 					case hookWork:
