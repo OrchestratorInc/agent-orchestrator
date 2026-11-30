@@ -1419,6 +1419,10 @@ func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	if status != http.StatusOK || svc.restorePicks != (sessionsvc.RestoreSettings{Model: "opus", Effort: "high"}) {
 		t.Fatalf("restore on a model = %d picks=%+v body=%s", status, svc.restorePicks, body)
 	}
+	svc.restorePicks = sessionsvc.RestoreSettings{}
+	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":"`+strings.Repeat("m", 257)+`"}`); status != http.StatusBadRequest || svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+		t.Fatalf("oversized model = %d picks=%+v, want 400 and no restore", status, svc.restorePicks)
+	}
 	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":`); status != http.StatusBadRequest {
 		t.Fatalf("malformed restore body = %d, want 400", status)
 	}

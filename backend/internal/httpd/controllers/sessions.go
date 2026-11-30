@@ -2307,10 +2307,16 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptionalJSON(w, r, &in) {
 		return
 	}
-	out, err := c.Svc.RestoreWithSettings(r.Context(), sessionID(r), sessionsvc.RestoreSettings{
-		Model:  capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(in.Model))),
-		Effort: capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(in.Effort))),
-	})
+	picks := sessionsvc.RestoreSettings{
+		Model:  strings.TrimSpace(domain.SanitizeControlChars(in.Model)),
+		Effort: strings.TrimSpace(domain.SanitizeControlChars(in.Effort)),
+	}
+	// An oversized pick is refused, not dropped: dropping it would restore on the saved model.
+	if capActivityMeta(picks.Model) != picks.Model || capActivityMeta(picks.Effort) != picks.Effort {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "RESTORE_PICK_TOO_LONG", "model and effort must be at most 256 bytes", nil)
+		return
+	}
+	out, err := c.Svc.RestoreWithSettings(r.Context(), sessionID(r), picks)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
