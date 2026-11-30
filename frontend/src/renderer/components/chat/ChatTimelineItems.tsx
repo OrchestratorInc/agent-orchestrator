@@ -147,6 +147,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
@@ -2208,7 +2209,7 @@ function GenericActivityRow({
 	const reducedMotion = useReducedMotion();
 	const Icon = activityIcon[activity.activityKind] ?? SquareTerminal;
 	const files = fileChangeFiles(activity);
-	const { label, path, icon: stepIconName, command: commandTitle } = splitSummary(activity);
+	const { label, path, pathTitle, icon: stepIconName, command: commandTitle } = splitSummary(activity);
 	const commandTitled = Boolean(commandTitle);
 	const hasBody = genericActivityHasBody(activity, commandTitled);
 	// A command that is not a file step reads as itself, with the terminal mark.
@@ -2281,7 +2282,7 @@ function GenericActivityRow({
 								? liveFileChangeVerb(singleEdit.status ?? "modified")
 								: fileChangeVerb(singleEdit.status ?? "modified")}
 						</span>
-						<FileLocationLabel path={singleEdit.path} oldPath={singleEdit.oldPath} />
+						<FileLocationLabel path={singleEdit.path} oldPath={singleEdit.oldPath} chip />
 						{singleEdit.additions > 0 ? (
 							<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 								+{singleEdit.additions}
@@ -2309,7 +2310,7 @@ function GenericActivityRow({
 							<ActivityTitle text={label} />
 						</strong>
 						{" "}
-						<StepTarget text={path} />
+						<StepTarget text={path} file={stepTargetFile(stepIconName, path, pathTitle)} />
 					</span>
 				) : (
 					// A provider that titles a command with the command line itself (agy and
@@ -2876,7 +2877,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 			<span className="shrink-0 text-control text-muted-foreground">
 				{fileChangeVerb(file.status ?? "modified")}
 			</span>
-			<FileLocationLabel path={file.path} oldPath={file.oldPath} />
+			<FileLocationLabel path={file.path} oldPath={file.oldPath} chip />
 			<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 				+{file.additions}
 			</span>
@@ -3126,7 +3127,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 							{tool}
 						</strong>
 						{" "}
-						<StepTarget text={step.target} />
+						<StepTarget text={step.target} file={stepTargetFile(step.icon, step.target, step.targetTitle)} />
 					</span>
 				) : (
 					<strong
@@ -4704,10 +4705,13 @@ function FileLocationLabel({
 	locationPath,
 	locationOldPath,
 	showFullPath,
+	chip,
 	className,
 }: {
 	path: string;
 	oldPath?: string;
+	/** Drawn as a step's file chip, with the file's icon. */
+	chip?: boolean;
 	/** Absolute/worktree path for the tooltip when `path` is only a basename. */
 	locationPath?: string;
 	locationOldPath?: string;
@@ -4715,6 +4719,15 @@ function FileLocationLabel({
 	className?: string;
 }) {
 	const location = fileLocationLabel(locationPath ?? path, locationOldPath ?? oldPath);
+	// A row's chip is there to scan, so it gets no tooltip.
+	if (chip) {
+		return (
+			<span className={cn(STEP_FILE_CHIP_CLASS, className)} data-step-file-chip="" title="">
+				<ChatFileIcon path={path} />
+				<span className="min-w-0 truncate">{fileBasename(path)}</span>
+			</span>
+		);
+	}
 
 	return (
 		<Tooltip>
@@ -4723,12 +4736,16 @@ function FileLocationLabel({
 				    worktree path tooltip below appears. */}
 				<span
 					className={cn(
-						showFullPath ? "flex min-w-0 text-xs outline-none" : "min-w-0 truncate text-xs text-foreground/65 outline-none",
+						chip
+							? STEP_FILE_CHIP_CLASS
+							: showFullPath ? "flex min-w-0 text-xs outline-none" : "min-w-0 truncate text-xs text-foreground/65 outline-none",
 						className,
 					)}
+					data-step-file-chip={chip ? "" : undefined}
 					title=""
 				>
-					{showFullPath ? <WorkspacePathSegments path={path} nameClassName="text-foreground/80" /> : fileBasename(path)}
+					{chip ? <ChatFileIcon path={path} /> : null}
+					{showFullPath ? <WorkspacePathSegments path={path} nameClassName="text-foreground/80" /> : chip ? <span className="min-w-0 truncate">{fileBasename(path)}</span> : fileBasename(path)}
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
@@ -4742,9 +4759,31 @@ function FileLocationLabel({
  * What a command step acted on, after its verb: a file, a pattern, a PR number.
  * Styled like a file edit's name. A shortened target keeps the whole one in a tooltip.
  */
-function StepTarget({ text }: { text: string }) {
+/**
+ * A step's file target as a small neutral chip with its Files-panel icon. It opens
+ * nothing, so it never takes the file tint that marks a chip you can click; its
+ * tooltip holds the whole path.
+ */
+const STEP_FILE_CHIP_CLASS =
+	"activity-row-target inline-flex min-w-0 items-center gap-[5px] rounded bg-surface py-[2px] pr-[5px] pl-1 text-xs text-foreground/65 outline-none";
+
+function StepTarget({ text, file }: { text: string; /** Set when the target is one file: the path its icon comes from. */ file?: string }) {
+	const label = file ? (
+		<span data-step-file-chip="" className={STEP_FILE_CHIP_CLASS} title="">
+			<ChatFileIcon path={file} />
+			<span className="min-w-0 truncate">{text}</span>
+		</span>
+	) : (
+		<span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>
+	);
 	// No tooltip: a row's text is there to scan.
-	return <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
+	return label;
+}
+
+/** The path a step's target names when it is exactly one file, for its chip. */
+function stepTargetFile(icon: StepIcon | undefined, target: string | undefined, title: string | undefined): string | undefined {
+	if ((icon !== "read" && icon !== "write") || !target || target.includes(", ")) return undefined;
+	return title ?? target;
 }
 
 function fileLocationLabel(path: string, oldPath?: string): string {

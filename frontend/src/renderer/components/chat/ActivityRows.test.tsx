@@ -37,6 +37,19 @@ describe("step rows", () => {
 		expect(question.container.querySelector(".icon-tool-question")).not.toBeNull();
 	});
 
+	it("names one read file in a chip with its icon, and leaves other targets plain", () => {
+		const { unmount } = render(
+			<ActivityRow activity={activity({ summary: "cat", detail: { command: "cat -n src/app.ts", output: "     1\ta", exitCode: 0 } })} />,
+		);
+		const chip = document.querySelector("[data-step-file-chip]");
+		expect(chip).toHaveTextContent("app.ts");
+		expect(chip?.querySelector("[data-file-icon]")).not.toBeNull();
+		unmount();
+
+		render(<ActivityRow activity={activity({ summary: "rg", detail: { command: "rg TODO src", output: "", exitCode: 1 } })} />);
+		expect(document.querySelector("[data-step-file-chip]")).toBeNull();
+	});
+
 	it("marks a run with the kind of step it holds most of", () => {
 		const { container, unmount } = render(
 			<ActivityRun
@@ -59,6 +72,14 @@ describe("step rows", () => {
 			/>,
 		);
 		expect(reads.container.querySelector("[data-run-kind]")).toHaveAttribute("data-run-kind", "read");
+	});
+
+	it("keeps a row's file chip neutral: it opens nothing, so it takes no file tint", () => {
+		const { container } = render(
+			<ActivityRow activity={activity({ summary: "cat", detail: { command: "cat -n src/app.ts", output: "     1\ta", exitCode: 0 } })} />,
+		);
+		const chip = container.querySelector("[data-step-file-chip]")!;
+		expect(chip.className).not.toMatch(/chat-file/);
 	});
 
 });
