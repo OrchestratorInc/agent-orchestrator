@@ -36,7 +36,10 @@ func newTerminatedSession(t *testing.T, mode domain.SessionMode) restoreSettings
 	t.Cleanup(func() { _ = store.Close() })
 	project := domain.ProjectRecord{
 		ID: "rs", Path: t.TempDir(), RegisteredAt: time.Now().UTC(),
-		Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode}},
+		Config: domain.ProjectConfig{
+			AgentConfig: domain.AgentConfig{Model: "sonnet"},
+			Worker:      domain.RoleOverride{Harness: domain.HarnessClaudeCode, AgentConfig: domain.AgentConfig{Model: "sonnet"}},
+		},
 	}
 	if err := store.UpsertProject(ctx, project); err != nil {
 		t.Fatal(err)
@@ -53,6 +56,7 @@ func newTerminatedSession(t *testing.T, mode domain.SessionMode) restoreSettings
 		{ID: "fable", Efforts: []string{"low", "high"}},
 		{ID: "opus", Efforts: []string{"low", "high"}},
 		{ID: "haiku", Efforts: []string{"low"}},
+		{ID: "sonnet", Efforts: []string{"low", "high"}},
 		{ID: "future", RequiresVersion: "99.0.0", UnavailableReason: "needs a newer Claude Code"},
 	}}})
 	rec, _, _, err := manager.Spawn(ctx, ports.SpawnConfig{
@@ -173,5 +177,32 @@ func TestRestoreWithSettingsRefusesLiveSession(t *testing.T) {
 	}
 	if _, err := f.manager.RestoreWithSettings(ctx, live.ID, RestoreSettings{Model: "opus"}); !errors.Is(err, ErrNotRestorable) {
 		t.Fatalf("err = %v, want ErrNotRestorable", err)
+	}
+}
+
+// A session on the agent's default model keeps it when a restore picks only an
+// effort, even though the project and role now name a model.
+func TestRestoreWithSettingsEffortOnlyKeepsDefaultModel(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newTerminatedSession(t, mode)
+			ctx := context.Background()
+			rec, _, _ := f.store.GetSession(ctx, f.rec.ID)
+			rec.Metadata.Model, rec.Metadata.Effort = "", ""
+			if err := f.manager.store.UpdateSession(ctx, rec); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.manager.RestoreWithSettings(ctx, rec.ID, RestoreSettings{Effort: "low"}); err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			model, effort, ok := f.launched(t, mode)
+			if !ok || model != "" || effort != "low" {
+				t.Fatalf("launched=%t model=%q effort=%q, want the default model at low", ok, model, effort)
+			}
+			stored, _, _ := f.store.GetSession(ctx, rec.ID)
+			if stored.Metadata.Model != "" || stored.Metadata.Effort != "low" {
+				t.Fatalf("stored model=%q effort=%q", stored.Metadata.Model, stored.Metadata.Effort)
+			}
+		})
 	}
 }

@@ -3216,6 +3216,13 @@ func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.Session
 	if err != nil {
 		return "", "", err
 	}
+	if model == "" {
+		// The session runs on the agent's default model, so an effort-only pick
+		// keeps it rather than taking today's project or role model.
+		project.Config.AgentConfig.Model = ""
+		project.Config.Worker.AgentConfig.Model = ""
+		project.Config.Orchestrator.AgentConfig.Model = ""
+	}
 	resolve := func(effort string) (ports.AgentConfig, error) {
 		cfg := ports.SpawnConfig{
 			ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness,

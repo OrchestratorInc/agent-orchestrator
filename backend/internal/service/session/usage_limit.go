@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -44,8 +45,10 @@ func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err
 	}
 	target, targetErr := s.usageLimits.HandoffTarget(ctx, id, rec.Harness, model)
 	otherAccount := targetErr == nil && target != ""
-	return apierr.Conflict("CHAT_USAGE_LIMITED", modelUsageLimitMessage(model, terminated, otherAccount),
+	original := ownership.Own(err, ownership.OwnerHTTP)
+	mapped := apierr.Conflict("CHAT_USAGE_LIMITED", modelUsageLimitMessage(model, terminated, otherAccount),
 		map[string]any{"model": model, "modelLimited": true, "otherAccount": otherAccount})
+	return ownership.Preserve(original, apierr.KeepID(mapped, original))
 }
 
 func modelUsageLimitMessage(model string, terminated, otherAccount bool) string {
