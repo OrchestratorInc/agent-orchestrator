@@ -42,6 +42,7 @@ import { subscribeConversationEvents } from "./conversationEvents";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
 import { createRefreshQueue } from "./refreshQueue";
+import { monotonicNow, nextRefreshCost, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
 import { conversationSaver, loadSavedConversation } from "./savedConversations";
 import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
@@ -50,14 +51,8 @@ import { NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionE
 import { excerptDraftText } from "./responseQuotes";
 import { clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
 
-/**
- * The most often a changing chat is re-read. The daemon reports a change
- * about every 100 ms while an agent writes; the first one is read at once and
- * the rest at this pace, so a steady reply shows a few times a second rather
- * than waiting for a pause that never comes (a debounce that restarted on
- * every change held a streaming reply back until it stopped).
- */
-export const REFRESH_INTERVAL_MS = 250;
+// The base pace lives with the pacing rule; tests read it from here.
+export { REFRESH_INTERVAL_MS };
 const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);
@@ -220,7 +215,13 @@ export function useMobileConversation(
 	const turnOptionsRequest = useRef(0);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
 	const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const lastRefreshAt = useRef(0);
+	// When the last read started (monotonicNow); unset until the first, which is read at once.
+	const lastRefreshAt = useRef<number | null>(null);
+	// What showing a read costs (render, commit and layout), which paces the
+	// reads after it (see refreshPacing). `shownFrom` is set when a read changed
+	// the pages and is cleared once the change is on screen.
+	const refreshCost = useRef(0);
+	const shownFrom = useRef<number | null>(null);
 	const refreshQueue = useRef(createRefreshQueue()).current;
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
@@ -284,9 +285,16 @@ export function useMobileConversation(
 					const grown = old[0] && next[0] && next.length === old.length && next.every((page, index) => index === 0 || page === old[index])
 						? streamingTextChanges(old[0], next[0])
 						: null;
-					if (grown) liveReplies.publish(grown);
-					// From the state itself: another update (older history) may have landed since.
-					else setPages((state) => state === old ? next : withLivePage(state, live));
+					if (grown) {
+						liveReplies.publish(grown);
+						// Only the reply renders, which is cheap: the reads speed back up.
+						refreshCost.current = nextRefreshCost(refreshCost.current, 0);
+					} else {
+						// The screen renders the new pages: what that costs paces the next reads.
+						shownFrom.current = monotonicNow();
+						// From the state itself: another update (older history) may have landed since.
+						setPages((state) => state === old ? next : withLivePage(state, live));
+					}
 				}
 				setSavedShown(false);
 				setUnavailable(undefined);
@@ -302,16 +310,35 @@ export function useMobileConversation(
 		});
 	}, [cacheKey, cfg, options?.reviewId, refreshQueue, sessionId]);
 
+	// A read that changed the pages is on screen once this runs: what it took
+	// from the read's answer to here paces the reads after it.
+	useEffect(() => {
+		if (shownFrom.current === null) return;
+		refreshCost.current = nextRefreshCost(refreshCost.current, monotonicNow() - shownFrom.current);
+		shownFrom.current = null;
+	}, [pages]);
+
 	// The first change is read at once; changes after it at most every
-	// REFRESH_INTERVAL_MS. One timer covers every change made while it waits.
+	// REFRESH_INTERVAL_MS, or longer when showing a read costs a lot
+	// (refreshGapFor). One timer covers every change made while it waits. The
+	// gap is checked again when the timer fires: the last read's cost may have
+	// been measured after the timer was set, and then the read waits longer.
 	const scheduleRefresh = useCallback(() => {
 		if (refreshTimer.current) return;
-		const wait = Math.max(0, lastRefreshAt.current + REFRESH_INTERVAL_MS - Date.now());
-		refreshTimer.current = setTimeout(() => {
+		const remaining = () => lastRefreshAt.current === null
+			? 0
+			: Math.max(0, lastRefreshAt.current + refreshGapFor(refreshCost.current) - monotonicNow());
+		const fire = () => {
+			const wait = remaining();
+			if (wait > 0) {
+				refreshTimer.current = setTimeout(fire, wait);
+				return;
+			}
 			refreshTimer.current = null;
-			lastRefreshAt.current = Date.now();
+			lastRefreshAt.current = monotonicNow();
 			void refresh();
-		}, wait);
+		};
+		refreshTimer.current = setTimeout(fire, remaining());
 	}, [refresh]);
 
 	const loadOlder = useCallback(async () => {

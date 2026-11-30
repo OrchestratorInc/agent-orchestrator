@@ -5,6 +5,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
+import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
 import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
@@ -59,7 +60,7 @@ import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
 import { newestSequence, type SendAnchor } from "./timelineScroll";
-import { sessionStartupView, startupVisible } from "../session/sessionStartup";
+import { errorIdLabel, sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
@@ -78,7 +79,7 @@ import { space } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { backOr } from "../backNavigation";
 import { userFacingError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
-import { agentAccountLabel, agentAccountOptions, moveSessionAgentAccount, useAgentAccounts } from "../agentAccounts";
+import { agentAccountLabel, agentAccountOptions, moveSessionAgentAccount, oneRowPerLogin, useAgentAccounts } from "../agentAccounts";
 import { useValueFeed } from "../useValueFeed";
 import { useStillHere } from "../useStillHere";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
@@ -211,9 +212,14 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const keyboardVisible = chatKeyboard.keyboardVisible;
 	const turnOptionsRequestedFor = useRef<string | undefined>(undefined);
 	const terminated = "projectName" in session ? Boolean(session.isTerminal) : Boolean(session.isTerminated);
+	// A worker whose spawn failed before it had a workspace is refused on every restore.
+	const restorable = "projectName" in session || canRestore(session);
+	// Retry, Restore and Shell all need a session the daemon can bring back.
+	const recoverable = !terminated || restorable;
 	const failedStart = "projectName" in session || session.provisionState !== "failed"
 		? undefined
-		: session.provisionError || "The session did not finish starting.";
+		// The error ID, when the daemon sent one, goes on its own line under the reason.
+		: [session.provisionError || "The session did not finish starting.", errorIdLabel(session.provisionErrorId)].filter(Boolean).join("\n");
 	const interfaceTransitionActive = mobileInterfaceTransitionIsActive(interfaceSwitch.transition);
 	// The switch has finished but the route still shows Chat until the board's
 	// next poll; the card stays up through that gap instead of showing the
@@ -493,7 +499,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// too, so the card stays put while an app switch has the connection down.
 	const reviewSummaries = usePRSummaries(config && hasPullRequests ? [{ config, sessionId: session.id }] : []);
 	const summaryConfig = useLastVerifiedConfig(config, machine);
-	const pullRequests = useSessionPullRequests(workerSession, (number) => summaryConfig ? reviewSummaries.summaryFor(summaryConfig, session.id, number) : undefined);
+	const pullRequests = useSessionPullRequests(workerSession, (number) => summaryConfig ? reviewSummaries.summaryFor(summaryConfig, session.id, number) : undefined, currentHostId);
 
 	// The blocking request. It takes the composer's place until it is answered.
 	// Computed here rather than at render because the back-swipe below is a hook
@@ -674,8 +680,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [agentConnecting, awaitingAgent, hasSnapshot, refreshConversation]);
 	const retryStart = useCallback(() => void resume(), [resume]);
 	const timelineStartup = useMemo<TimelineStartup | undefined>(
-		() => (startupView ? { view: startupView, visible: startupShown, onRetry: retryStart, retrying: resuming } : undefined),
-		[resuming, retryStart, startupShown, startupView],
+		() => (startupView ? { view: startupView, visible: startupShown, onRetry: recoverable ? retryStart : undefined, retrying: resuming } : undefined),
+		[recoverable, resuming, retryStart, startupShown, startupView],
 	);
 
 	// The daemon leaves agents stopped after a restart; opening the session here
@@ -754,10 +760,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const agentAccounts = useAgentAccounts(config, terminated ? undefined : headerHarness, session.id, accountMoving ? undefined : accountMove?.id);
 	const stillHere = useStillHere(`${currentHostId ?? ""}|${session.id}|${config ? JSON.stringify(config) : ""}`, () => navigation.isFocused?.() !== false);
 	const currentAccount = agentAccounts.accounts.find((account) => account.id === agentAccounts.current);
-	const menuAccountName = currentAccount ? agentAccountLabel(currentAccount, agentAccounts.accounts) : undefined;
-	const menuAccountCanMove = agentAccounts.accounts.some((account) => account.signedIn && account.id !== agentAccounts.current);
+	// The CLI's login and the saved account signed in as it are one login: name each against the list the picker shows.
+	const accountPeers = useMemo(() => oneRowPerLogin(agentAccounts.accounts, agentAccounts.current), [agentAccounts.accounts, agentAccounts.current]);
+	const menuAccountName = currentAccount ? agentAccountLabel(currentAccount, accountPeers) : undefined;
+	const menuAccountCanMove = accountPeers.some((account) => account.signedIn && account.id !== agentAccounts.current);
 	// The account sheet follows the accounts while it is up (see `AccountPickerEntry`).
-	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
+	const accountPicker = useMemo(() => ({ options: agentAccountOptions(agentAccounts.accounts, agentAccounts.current), selected: agentAccounts.current ?? "" }), [agentAccounts.accounts, agentAccounts.current]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
 	const { retryTurn, setTurnAutoResume } = conversation;
@@ -767,9 +775,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		setAutoResume: setTurnAutoResume,
 		accountLabel: (accountId) => {
 			const account = agentAccounts.accounts.find((candidate) => candidate.id === accountId);
-			return account ? agentAccountLabel(account, agentAccounts.accounts) : undefined;
+			return account ? agentAccountLabel(account, accountPeers) : undefined;
 		},
-	}), [agentAccounts.accounts, limitedTurnId, retryTurn, setTurnAutoResume]);
+	}), [accountPeers, agentAccounts.accounts, limitedTurnId, retryTurn, setTurnAutoResume]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		deviceName: menuDeviceName,
@@ -831,7 +839,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			void presentSheet({
 				kind: "account-picker",
 				subtitle: "The agent resumes this conversation on the account you choose.",
-				options: agentAccountOptions(accounts),
+				options: agentAccountOptions(accounts, current),
 				selected: current ?? "",
 				subscribe: subscribeAccountPicker,
 				onSelect: (accountId) => {
@@ -840,7 +848,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					haptics.warning();
 					Alert.alert(
 						"Stop the turn and move?",
-						`The agent is still working. Orchestrator stops it now and resumes the conversation on ${target ? agentAccountLabel(target, accounts) : "that account"}.`,
+						`The agent is still working. Orchestrator stops it now and resumes the conversation on ${target ? agentAccountLabel(target, oneRowPerLogin(accounts, current)) : "that account"}.`,
 						[
 							{ text: "Cancel", style: "cancel" },
 							{ text: "Stop and move", style: "destructive", onPress: () => move(accountId, true) },
@@ -946,7 +954,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [refreshBoard]);
 
 	if (failedStart && !conversation.snapshot) {
-		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Session failed to start" message={failedStart} action={<Button title="Retry" icon="refresh" loading={resuming} onPress={() => void resume()} />} /></Failure>;
+		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Session failed to start" message={failedStart} action={recoverable ? <Button title="Retry" icon="refresh" loading={resuming} onPress={() => void resume()} /> : undefined} /></Failure>;
 	}
 	// A session that is still starting shows its checklist straight away rather than a bare spinner.
 	// A conversation that arrives while the page is still sliding in waits for
@@ -1036,6 +1044,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				resuming={resuming}
 				resumeError={resumeError}
 				terminated={terminated}
+				restorable={restorable}
 				onResume={() => void resume()}
 				onOpenShell={() => void openShell()}
 				dismissed={dismissedBanners}
@@ -1217,12 +1226,14 @@ function StableChatComposer(props: ComponentProps<typeof ChatComposer>) {
 	return <MemoChatComposer {...useStableFunctionProps(props)} />;
 }
 
-function ConversationBanners({ snapshot, startFailure, starting, resuming, resumeError, terminated, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; resuming: boolean; resumeError?: string; terminated: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
+function ConversationBanners({ snapshot, startFailure, starting, resuming, resumeError, terminated, restorable, onResume, onOpenShell, dismissed, onDismiss }: { snapshot: NonNullable<ReturnType<typeof useMobileConversation>["snapshot"]>; startFailure?: string; starting: boolean; resuming: boolean; resumeError?: string; terminated: boolean; restorable: boolean; onResume(): void; onOpenShell(): void; dismissed: ReadonlySet<string>; onDismiss(key: string): void }) {
+	// Nothing to restore and no worktree to open a shell in.
+	const recoverable = !terminated || restorable;
 	const thread = snapshot.threadState;
 	const reauthAt = snapshot.account?.reauthRequiredAt;
 	return <>
 		{reauthAt ? <DismissibleBanner copy={reauthBanner(reauthAt, signInCommand(snapshot.harness))} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "key", android: "key" }} action="Open shell" onPress={onOpenShell} /> : null}
-		{startFailure ? <DismissibleBanner copy={{ key: `start:${startFailure}`, title: "Session failed to start", body: startFailure }} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon="warning" action={resuming ? "Retrying…" : "Retry"} secondary="Shell" onPress={resuming ? undefined : onResume} onSecondary={onOpenShell} /> : !starting && snapshot.controller.state === "stopped" ? <DismissibleBanner copy={controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error)} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "power", android: "power_settings_new" }} action={terminated ? (resuming ? "Restoring…" : "Restore") : (resuming ? "Resuming…" : "Resume")} secondary="Shell" onPress={resuming ? undefined : onResume} onSecondary={onOpenShell} /> : null}
+		{startFailure ? <DismissibleBanner copy={{ key: `start:${startFailure}`, title: "Session failed to start", body: startFailure }} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon="warning" action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"} secondary={recoverable ? "Shell" : undefined} onPress={recoverable && !resuming ? onResume : undefined} onSecondary={recoverable ? onOpenShell : undefined} /> : !starting && snapshot.controller.state === "stopped" ? <DismissibleBanner copy={controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error, restorable)} dismissed={dismissed} onDismiss={onDismiss} tone="danger" icon={{ ios: "power", android: "power_settings_new" }} action={!recoverable ? undefined : terminated ? (resuming ? "Restoring…" : "Restore") : (resuming ? "Resuming…" : "Resume")} secondary={recoverable ? "Shell" : undefined} onPress={recoverable && !resuming ? onResume : undefined} onSecondary={recoverable ? onOpenShell : undefined} /> : null}
 		{/* Passing states clear themselves, so there is nothing to close. */}
 		{!startFailure && !starting && (snapshot.controller.state === "recovering" || snapshot.controller.state === "connecting") ? <InlineBanner tone="warning" icon="busy" title={snapshot.controller.state === "recovering" ? "Reconnecting to the agent…" : "Starting the agent…"} /> : null}
 		{threadBanner(thread?.status) ? <DismissibleBanner copy={threadBanner(thread?.status)!} dismissed={dismissed} onDismiss={onDismiss} tone={thread?.status === "system_error" ? "danger" : "warning"} icon="warning" /> : null}
