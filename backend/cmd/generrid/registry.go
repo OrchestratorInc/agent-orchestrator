@@ -331,13 +331,29 @@ func comparePlaces(p *problems, areaWhere string, baseArea, a area) {
 		if !keeps(p, placeWhere, basePlace.Name, placeNames, basePlace.Number) {
 			continue
 		}
+		now := places[basePlace.Number]
+		staysRetired(p, placeWhere, basePlace.Status, now.Status)
 		causes := map[int]string{}
-		for _, c := range places[basePlace.Number].Causes {
-			causes[c.Number] = c.Name
+		statuses := map[int]string{}
+		for _, c := range now.Causes {
+			causes[c.Number], statuses[c.Number] = c.Name, c.Status
 		}
 		for _, baseCause := range basePlace.Causes {
-			keeps(p, fmt.Sprintf("%s cause %02d %s", placeWhere, baseCause.Number, baseCause.Name), baseCause.Name, causes, baseCause.Number)
+			causeWhere := fmt.Sprintf("%s cause %02d %s", placeWhere, baseCause.Number, baseCause.Name)
+			if keeps(p, causeWhere, baseCause.Name, causes, baseCause.Number) {
+				staysRetired(p, causeWhere, baseCause.Status, statuses[baseCause.Number])
+			}
 		}
+	}
+}
+
+// staysRetired records a problem when a retired entry is made active again:
+// its ID may still be in logs and reports with the old meaning. A meaning may
+// be reworded, so it is not compared; a review checks that it still says the
+// same thing.
+func staysRetired(p *problems, where, was, now string) {
+	if was == statusRetired && now != statusRetired {
+		p.addf("%s was retired and is %s again. A retired ID is never reused", strings.TrimSpace(where), now)
 	}
 }
 

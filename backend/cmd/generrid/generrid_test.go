@@ -215,6 +215,19 @@ func TestCompareBase(t *testing.T) {
 			t.Errorf("%s: error = %v, want it to contain %q", name, err, tc.want)
 		}
 	}
+
+	// A retired entry never becomes active again, a cause or a place.
+	reactivated := strings.Replace(fixture, `"meaning": "The worktree is locked", "status": "retired"`, `"meaning": "The worktree is locked", "status": "active"`, 1)
+	if err := mustLoad(t, reactivated).compareBase(base); err == nil || !strings.Contains(err.Error(), "cause 22 Locked was retired and is active again") {
+		t.Errorf("reactivated cause: error = %v", err)
+	}
+	retiredPlace := strings.Replace(fixture, `"meaning": "Signing in to AO Cloud failed", "status": "active"`, `"meaning": "Signing in to AO Cloud failed", "status": "retired"`, 1)
+	if retiredPlace == fixture {
+		t.Fatal("the fixture has no active SignIn place")
+	}
+	if err := mustLoad(t, fixture).compareBase(mustLoad(t, retiredPlace)); err == nil || !strings.Contains(err.Error(), "place 0007 SignIn was retired and is active again") {
+		t.Errorf("reactivated place: error = %v", err)
+	}
 }
 
 // TestRegistryIsValid is CI rule 1: the committed registry passes every check.
