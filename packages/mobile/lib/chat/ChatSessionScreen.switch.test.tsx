@@ -365,20 +365,22 @@ describe("Switching the chat's agent", () => {
 	});
 });
 
-// A send waiting for the machine's connection says so. A plain message sent
-// while the agent is idle says it under its early copy in the conversation;
-// one with files or quotes, one sent while the agent works and a steer have no
-// early copy that can, so the waiting send shows above the composer instead.
+// A send waiting for the machine's connection (the check after a resume) is
+// drawn like any sent message: a "Waiting to send…" label read as broken for
+// what is usually a blink. A wait that fails puts the text back in the
+// composer with its error (useConversation).
 describe("A send waiting for the machine's connection", () => {
 	const waiting = { id: "send-1", draftText: "Ship it", text: "Ship it", kind: "send", state: "waiting", hasAttachments: false };
+	const waitingCopy = () => JSON.stringify(renderer!.toJSON()).includes("Waiting to send");
 
-	it("says it is waiting when no early copy of the message can", async () => {
+	it("shows no waiting copy, whatever kind of send it is", async () => {
 		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
 		await mount();
-		expect(bannerTitles()).toContain("Waiting to send…");
+		expect(bannerTitles()).toEqual([]);
+		expect(waitingCopy()).toBe(false);
 	});
 
-	it("leaves it to the message's early copy for a plain message sent while the agent is idle", async () => {
+	it("shows no waiting copy for a plain message sent while the agent is idle", async () => {
 		const sendConversation = vi.fn(() => new Promise<string>(() => {}));
 		fixtures.conversation = {
 			...fixtures.conversation,
@@ -390,6 +392,7 @@ describe("A send waiting for the machine's connection", () => {
 		expect(sendConversation).toHaveBeenCalled();
 		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
 		await rerender();
-		expect(bannerTitles()).not.toContain("Waiting to send…");
+		expect(bannerTitles()).toEqual([]);
+		expect(waitingCopy()).toBe(false);
 	});
 });

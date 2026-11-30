@@ -267,16 +267,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// that will wait in the queue, appear once the conversation has them. A send
 	// that fails clears it.
 	const [sendAnchor, setSendAnchor] = useState<SendAnchor | undefined>(undefined);
-	// The sent message says it is waiting while its send waits for the machine's connection.
-	const sendWaiting = conversation.pendingSends.some((item) => item.state === "waiting");
-	const shownSendAnchor = useMemo(
-		() => sendAnchor && sendWaiting ? { ...sendAnchor, waiting: true } : sendAnchor,
-		[sendAnchor, sendWaiting],
-	);
-	// Only a plain message's early copy can say so (see optimisticSentItem). One
-	// with files or quotes, one sent while the agent works and a steer have none
-	// that can: their waiting shows with the failed sends above the composer.
-	const waitingShownInline = Boolean(shownSendAnchor?.text) && shownSendAnchor?.kind !== "steer";
 	useEffect(() => { setSendAnchor(undefined); }, [session.id]);
 	// The send's own key goes with it, so the timeline knows its message from
 	// one another device or agent sends meanwhile.
@@ -1065,7 +1055,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" onPress={() => void conversation.refresh()} /> : null}
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
-			{sendWaiting && !waitingShownInline ? <InlineBanner tone="muted" icon="busy" title="Waiting to send…" /> : null}
 			{conversation.pendingSends.map((pendingSend) => pendingSend.state === "failed" ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
 		</>
 	);
@@ -1112,7 +1101,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					composerGrowth={composerFieldGrowth}
 					jumpHidden={composerOpen}
-					sendAnchor={shownSendAnchor}
+					sendAnchor={sendAnchor}
 				/> : null}
 				</TurnRecoveryContext.Provider>
 				</TurnArtifactsContext.Provider>
