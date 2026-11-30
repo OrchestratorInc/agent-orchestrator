@@ -1,22 +1,12 @@
 package contract
 
-// These tests prove the board reducers' invariants by exhaustive enumeration
-// instead of examples.
-//
-// DeriveKanbanPresentation reads each enum field only through == or !=
-// against a few named constants, so one representative per equivalence class
-// covers every value the field can hold: the named constants, plus one
-// constant the reducer never names, which stands in for all the others.
-// TestKanbanEnumRepresentativesAreSound parses kanban.go and fails when the
-// reducer starts naming a constant that the enumeration does not cover. Times
-// collapse the same way, to the classes the reducer can tell apart: silent
-// past the no-signal grace or not, and prompted after the PRs settled or not.
-//
-// Over that space every PR class is enumerated. By default the session flags
-// are a covering subset, which keeps `go test` fast. Set
-// AO_CONTRACT_EXHAUSTIVE=1 to enumerate every session class too. That run is
-// the proof, and it is meant for nightly or pre-merge checks of reducer
-// changes.
+// These tests enumerate the board reducers' whole input space instead of
+// sampling it. DeriveKanbanPresentation compares each enum field only with ==
+// or != against named constants, so the named constants plus one unnamed one
+// cover every value; TestKanbanEnumRepresentativesAreSound fails if kanban.go
+// starts naming another. Times collapse to the two classes the reducer tells
+// apart. By default sessions are a covering subset of flag sets, and
+// AO_CONTRACT_EXHAUSTIVE=1 enumerates every session class.
 
 import (
 	"fmt"
@@ -46,8 +36,7 @@ var (
 
 func exhaustiveRun() bool { return os.Getenv(exhaustiveEnv) != "" }
 
-// enumClass lists, for one enum field DeriveKanbanPresentation reads, the
-// constants the reducer names and one constant it never names.
+// enumClass lists the constants the reducer names for one enum field, and one it never names.
 type enumClass struct {
 	named []string
 	other string
@@ -140,7 +129,6 @@ func TestKanbanEnumRepresentativesAreSound(t *testing.T) {
 	}
 }
 
-// Session classes are bit sets over the session facts the reducer reads.
 const (
 	sesInterrupted = 1 << iota
 	sesAutoReview
@@ -200,9 +188,8 @@ func sessionClasses() []sessionClass {
 			flagSets = append(flagSets, flags)
 		}
 	} else {
-		// Every flag set with at most two flags, plus the AO-loop flags
-		// together. The exhaustive run checks this reaches the same golden
-		// lane phrases as the full space.
+		// Every set of at most two flags, plus the AO-loop flags together: the
+		// exhaustive run checks this reaches the same golden lane phrases.
 		flagSets = []int{sesAutoReview | sesAutoInjectReview | sesAutoInjectCI}
 		for flags := 0; flags < 1<<sesFlagCount; flags++ {
 			if bits.OnesCount(uint(flags)) <= 2 {
@@ -219,7 +206,6 @@ func sessionClasses() []sessionClass {
 	return out
 }
 
-// PR classes are bit sets over the per-PR booleans, plus the enum classes.
 const (
 	prDraft = 1 << iota
 	prMerged
@@ -406,8 +392,7 @@ func (k *kanbanTally) merge(o *kanbanTally) {
 	}
 }
 
-// forEachParallel runs fn over items on every CPU, giving each worker its own
-// state from newState, and returns the workers' states.
+// forEachParallel runs fn over items on every CPU with one state per worker.
 func forEachParallel[T, S any](items []T, newState func() S, fn func(S, T)) []S {
 	workers := runtime.GOMAXPROCS(0)
 	states := make([]S, workers)

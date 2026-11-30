@@ -303,10 +303,8 @@ func prNeedsFixing(pr KanbanPRFacts) bool {
 type DisplayStatus string
 
 // DisplayStatus values shown on AO session cards, grouped by the column that
-// introduced them. The worker phrases (Working, Blocked, Needs input, Exited,
-// No signal) can appear in any live column, and several review phrases appear
-// in more than one; testdata/kanban_column_phrases.golden lists the phrases
-// each column can show.
+// introduced them. Several appear in more than one column;
+// testdata/kanban_column_phrases.golden lists the phrases each column can show.
 const (
 	// Worker.
 	DisplayWorking     DisplayStatus = "Working"
@@ -353,8 +351,7 @@ type KanbanPresentation struct {
 // DeriveKanbanPresentation derives a session's board placement and the phrase
 // shown on its card, in that order. The column is chosen first from lifecycle
 // facts; the display status is then derived from the facts that column cares
-// about. testdata/kanban_column_phrases.golden lists the phrases each column
-// can show, and invariants_test.go keeps that table and the column rules true.
+// about.
 //
 // With several PRs the column is picked per PR and the least ready live PR
 // wins; its facts are the ones the display status reads. A merged or closed
