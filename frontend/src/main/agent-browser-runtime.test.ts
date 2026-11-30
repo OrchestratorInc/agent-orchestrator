@@ -197,6 +197,58 @@ describe("agent-browser runtime lifecycle", () => {
 		}
 	});
 
+	// agent-browser exits 1 for a failed --json command, envelope on stdout.
+	it.each([
+		{
+			action: "click",
+			args: { ref: "e2" },
+			stdout: JSON.stringify({
+				success: false,
+				data: null,
+				error: "Ref @e2 is from a document that is no longer loaded (the page navigated or the frame was removed). Take a new snapshot and use a fresh ref.",
+			}),
+			stderr: "",
+			expected: {
+				code: "STALE_REFERENCE",
+				message: "Ref @e2 is from a document that is no longer loaded (the page navigated or the frame was removed). Take a new snapshot and use a fresh ref.",
+			},
+		},
+		{
+			action: "wait",
+			args: { text: "Saved", timeoutMs: 200 },
+			stdout: JSON.stringify({ success: false, data: null, error: "Wait timed out after 200ms" }),
+			stderr: "",
+			expected: { code: "AGENT_BROWSER_WAIT_TIMEOUT", message: "Wait timed out after 200ms" },
+		},
+		{
+			action: "click",
+			args: { ref: "e2" },
+			stdout: JSON.stringify({ success: false, data: null, error: "Element is disabled" }),
+			stderr: "",
+			expected: { code: "AGENT_BROWSER_COMMAND_FAILED", message: "Element is disabled" },
+		},
+		{
+			action: "click",
+			args: { ref: "e2" },
+			stdout: "",
+			stderr: "daemon exited unexpectedly",
+			expected: { code: "AGENT_BROWSER_COMMAND_FAILED", message: "daemon exited unexpectedly" },
+		},
+	])("classifies a nonzero $action exit as $expected.code", async ({ action, args, stdout, stderr, expected }) => {
+		const { dataDir, runtime } = await fixture({
+			processRunner: async (_binary, rawArgs) =>
+				(rawArgs as string[])[0] === "stream"
+					? { stdout: "", stderr: "", exitCode: 0 }
+					: { stdout, stderr, exitCode: 1 },
+		});
+		try {
+			await expect(runtime.runAction("session-1", action, args, provider)).rejects.toMatchObject(expected);
+		} finally {
+			await runtime.dispose();
+			await cleanup(dataDir);
+		}
+	});
+
 	it("brackets every native command so the bridge can hide Runtime between commands", async () => {
 		const { dataDir, runtime, bridge } = await fixture({
 			processRunner: async (...args: unknown[]) =>

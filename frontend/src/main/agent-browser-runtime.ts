@@ -233,9 +233,15 @@ export class AgentBrowserRuntime {
 		}
 		const result = await this.processRunner(this.options.binaryPath, args, environment, signal, timeoutMs);
 		if (result.exitCode !== 0) {
-			throw runtimeError(
-				"AGENT_BROWSER_COMMAND_FAILED",
-				result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`,
+			// A failed --json command exits 1 with its envelope on stdout. Classify
+			// it like any other envelope so a stale ref reaches act's retry and a
+			// wait timeout reaches postcondition observation.
+			throw (
+				failedEnvelopeError(result.stdout) ??
+				runtimeError(
+					"AGENT_BROWSER_COMMAND_FAILED",
+					result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`,
+				)
 			);
 		}
 		return { ...result, command: args[0], untrustedExternalContent: true };
@@ -862,12 +868,7 @@ export function parseAgentBrowserJSON(stdout: string): AgentBrowserJSONResult {
 		throw runtimeError("AGENT_BROWSER_INVALID_OUTPUT", "Browser automation returned invalid structured output");
 	}
 	if (!isRecord(envelope)) throw runtimeError("AGENT_BROWSER_INVALID_OUTPUT", "Browser automation returned invalid output");
-	if (envelope.success === false) {
-		throw runtimeError(
-			staleReferenceCode(envelope.error) ?? waitTimeoutCode(envelope.error) ?? "AGENT_BROWSER_COMMAND_FAILED",
-			stringError(envelope.error) || "Browser automation failed",
-		);
-	}
+	if (envelope.success === false) throw envelopeFailure(envelope.error);
 	const boundary = validContentBoundary(envelope._boundary);
 	const result: Record<string, unknown> = isRecord(envelope.data) ? { ...envelope.data } : { value: envelope.data };
 	// `_boundary` is native-output metadata. Never forward a page-shaped field
@@ -876,6 +877,23 @@ export function parseAgentBrowserJSON(stdout: string): AgentBrowserJSONResult {
 	delete result._boundary;
 	if (boundary) result._boundary = boundary;
 	return { ...result, untrustedExternalContent: true };
+}
+
+function failedEnvelopeError(stdout: string): (Error & { code: string }) | undefined {
+	let envelope: unknown;
+	try {
+		envelope = JSON.parse(stdout);
+	} catch {
+		return undefined;
+	}
+	return isRecord(envelope) && envelope.success === false ? envelopeFailure(envelope.error) : undefined;
+}
+
+function envelopeFailure(error: unknown): Error & { code: string } {
+	return runtimeError(
+		staleReferenceCode(error) ?? waitTimeoutCode(error) ?? "AGENT_BROWSER_COMMAND_FAILED",
+		stringError(error) || "Browser automation failed",
+	);
 }
 
 function nativeRef(value: string): string {
