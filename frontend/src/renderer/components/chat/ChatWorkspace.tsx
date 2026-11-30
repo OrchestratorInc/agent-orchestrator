@@ -2031,7 +2031,7 @@ function ChatWorkspaceContent({
 					configOptions={configOptions ?? []}
 					onChangeConfigOption={newWorkDisabled || settingsLocked ? undefined : onChooseConfigOption}
 					configPending={configOptionPending}
-					autoSelectEffortOnOpen={snapshot.items.length === 0 && !turn}
+					autoSelectEffortOnOpen={!snapshot.items.some((item) => !isSilentProviderSwitch(item)) && !turn}
 					error={configOptionError}
 					// Turn settings require a live controller even while messages can queue.
 				// A background resume keeps the controls visible with their last values.
@@ -2255,7 +2255,8 @@ function ChatWorkspaceContent({
 	// Older history remains above whatever is loaded (a page of only PR updates,
 	// say): the chat is not new, so it stays docked with its earlier messages to load.
 	const openedDocked = settledDocked !== false || Boolean(hasOlder);
-	const conversationEmpty = !openedDocked && !arrivingWithHistory && snapshot.items.length === 0 && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
+	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item));
+	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	// With comments, the composer keeps the messages' column (the Timeline's), whose margin holds their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
@@ -2503,7 +2504,7 @@ function ChatWorkspaceContent({
 					)}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
-						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && snapshot.items.length === 0 && "justify-end")}
+						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
 						data-composer-placement={conversationEmpty ? "center" : "dock"}
 					>
 						<ChatLinkProvider
@@ -7334,7 +7335,7 @@ function TimelineItem({
 		return <CompactionMarker activity={item} />;
 	}
 	if (item.detail?.event === "provider_switch") {
-		return <ProviderSwitchMarker activity={item} />;
+		return item.detail.silent ? null : <ProviderSwitchMarker activity={item} />;
 	}
 	// Read by the event, not the kind: a steer is stored as a `system` activity
 	// because that is AO's only durable write that can attach to a turn in flight,
@@ -7379,6 +7380,9 @@ const itemKey = (item: ConversationItem): string =>
 		? `client:${item.clientMessageId}`
 		: item.id;
 
+const isSilentProviderSwitch = (item: ConversationItem): boolean =>
+	item.kind === "activity" && item.detail?.event === "provider_switch" && Boolean(item.detail.silent);
+
 /**
  * The daemon's "Switched" line takes the id of the optimistic one above the same message,
  * so React keeps the node and its label morphs from "Switching…" to "Switched". The line
@@ -7396,7 +7400,7 @@ function withSwitchMarkerKeys(items: ConversationItem[], echoes: readonly Conver
 			sent !== undefined && sent.targetHarness === marker.detail?.targetHarness && marker.sequence > sent.afterSequence,
 		)?.clientMessageId;
 	};
-	const isMarker = (item: ConversationItem) => item.kind === "activity" && item.detail?.event === "provider_switch";
+	const isMarker = (item: ConversationItem) => item.kind === "activity" && item.detail?.event === "provider_switch" && !item.detail.silent;
 	// Only the marker nearest before a message was drawn with it (a failed switch, then another, leaves two).
 	const nearest = new Map<string, number>();
 	for (const item of items) {
@@ -7416,6 +7420,7 @@ function withLocalSwitchMarker(echo: ConversationLocalEcho, items: ConversationI
 		(item) =>
 			item.kind === "activity" &&
 			item.detail?.event === "provider_switch" &&
+			!item.detail.silent &&
 			item.detail.targetHarness === sent.targetHarness &&
 			item.sequence > sent.afterSequence,
 	);

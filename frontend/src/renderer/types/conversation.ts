@@ -629,6 +629,8 @@ export interface SystemEventDetail {
 	chatPermissionMode?: ApprovalMode;
 	/** provider_switch: drawn before the daemon has switched, so the line shows it is still in progress. Never stored. */
 	switching?: boolean;
+	/** provider_switch: recorded on an untouched chat only to remember chatPermissionMode; never drawn in the transcript. */
+	silent?: boolean;
 	/** workspace.setup: a failed step's command, the user and groups it ran as, where, and its full log. */
 	setupFailure?: { command?: string; user?: string; groups?: string[]; dir?: string; logPath?: string };
 	/** workspace.setup: why a failed step likely failed (no Docker, no sudo, a refused path). */

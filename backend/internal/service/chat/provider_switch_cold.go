@@ -90,13 +90,14 @@ func (s *Service) commitProviderSwitch(
 		targetRecord.Metadata.Model, targetRecord.Metadata.Effort = request.Model, request.Effort
 		targetRecord.UpdatedAt = s.now()
 		var switchActivity domain.ConversationActivity
-		if source.recordMarker {
+		if source.recordMarker || source.chatPermissions != source.permissions {
 			marker := providerSwitchActivityDetail{
 				Event: "provider_switch", SourceHarness: source.harness,
 				TargetHarness: request.TargetHarness, BranchID: started.ProviderBoundary.ID,
 				SourceModel: source.model, TargetModel: request.Model, TargetEffort: request.Effort,
 				TargetAutoCompactWindow: source.autoCompactWindow,
 				PermissionMode:          source.permissions,
+				Silent:                  !source.recordMarker,
 			}
 			if source.chatPermissions != source.permissions {
 				marker.ChatPermissionMode = source.chatPermissions

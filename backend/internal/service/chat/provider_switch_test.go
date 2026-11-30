@@ -1466,6 +1466,66 @@ func TestSwitchProviderAndSendBeforeFirstMessageHasNoSwitchMarker(t *testing.T) 
 	}
 }
 
+func TestSilentInitialSwitchToPiRestoresAutoPermissionsWhenLeavingPi(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeAuto,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	driver.mu.Lock()
+	driver.onlyMode = ports.PermissionModeBypassPermissions
+	driver.mu.Unlock()
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessPi,
+		IdempotencyKey: "silent-to-pi",
+	}); err != nil {
+		t.Fatalf("SwitchProvider to Pi: %v", err)
+	}
+	if prompt := lastStart(driver).SystemPrompt; strings.Contains(prompt, domain.HandoffNotePrefix) {
+		t.Fatalf("silent switch to Pi injected a handoff note: %q", prompt)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeBypassPermissions {
+		t.Fatalf("Pi permissions = %q, want bypass-permissions", got)
+	}
+	snapshot, err := h.svc.Snapshot(ctx, testSession)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	var silentDetail struct {
+		Event              string               `json:"event"`
+		Silent             bool                 `json:"silent"`
+		PermissionMode     ports.PermissionMode `json:"permissionMode"`
+		ChatPermissionMode ports.PermissionMode `json:"chatPermissionMode"`
+	}
+	foundSilent := false
+	for _, activity := range snapshot.Activities {
+		if json.Unmarshal(activity.Detail, &silentDetail) == nil && silentDetail.Event == "provider_switch" {
+			foundSilent = true
+			break
+		}
+	}
+	if !foundSilent || !silentDetail.Silent || silentDetail.ChatPermissionMode != ports.PermissionModeAuto {
+		t.Fatalf("silent permission marker = found:%v detail:%+v; want silent=true chatPermissionMode=auto", foundSilent, silentDetail)
+	}
+
+	// Leaving Pi must restore the chat's original auto permission mode.
+	driver.mu.Lock()
+	driver.onlyMode = ""
+	driver.mu.Unlock()
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessClaudeCode,
+		IdempotencyKey: "leave-pi",
+	}); err != nil {
+		t.Fatalf("SwitchProvider from Pi to Claude Code: %v", err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeAuto {
+		t.Fatalf("permissions after leaving Pi = %q, want auto", got)
+	}
+}
+
 func awaitIdleWithMessages(t *testing.T, h *harness, wantMessages int) {
 	t.Helper()
 	ctx := context.Background()

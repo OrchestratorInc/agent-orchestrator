@@ -50,6 +50,9 @@ type providerSwitchActivityDetail struct {
 	// chat's own when the target cannot run in it, for a later switch to go back to.
 	PermissionMode     ports.PermissionMode `json:"permissionMode,omitempty"`
 	ChatPermissionMode ports.PermissionMode `json:"chatPermissionMode,omitempty"`
+	// Silent hides the marker from the transcript when an untouched chat switched
+	// before its first message and only recorded the marker to remember ChatPermissionMode.
+	Silent bool `json:"silent,omitempty"`
 }
 
 // SwitchProvider performs an idle-only Chat-to-Chat handoff. It retains the
