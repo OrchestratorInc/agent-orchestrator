@@ -73,7 +73,7 @@ import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from ".
 import { SessionAccountSummary } from "./SessionAccountSummary";
 import { CloudPRGitStepButton, PRActionButton } from "./PRActions";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
-import { PRChecksGroups, PRLabelsAndReviewers } from "./PRCardDetails";
+import { PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
 	sessionScmSummaryQueryKey,
 	useSessionScmSummary,
@@ -1153,12 +1153,10 @@ export function PRSummaryCard(props: ComponentProps<typeof PRViewSummaryCard>) {
 }
 
 function PRViewSummaryCard({
-	canOpenReviews,
 	elsewhere,
 	hostId,
 	cloudOrgId,
 	guest = false,
-	onOpenReviews,
 	pr,
 	projectId,
 	liveSessionId,
@@ -1167,6 +1165,7 @@ function PRViewSummaryCard({
 	showRepository = false,
 	work,
 }: {
+	/** Opens the Reviews tab; the classic card links to it from its review row. */
 	canOpenReviews: boolean;
 	/** In focus without the branch's work: where that work is instead. */
 	elsewhere?: ReactNode;
@@ -1222,11 +1221,6 @@ function PRViewSummaryCard({
 		href: prBrowserUrl(pr),
 		stateLabel: t(prStateLabelKeys[pr.state]),
 		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
-		reviewDetailsAction: canOpenReviews && pr.review.decision !== "none" ? (
-			<Button className="whitespace-nowrap text-settings-muted" onClick={onOpenReviews} type="button" variant="link">
-				<span className="text-xs">{t("pr.review.viewDetails")} ↗</span>
-			</Button>
-		) : undefined,
 	};
 	const cardView = (
 		<InspectorPullRequestCardView
@@ -1282,8 +1276,11 @@ function PRViewSummaryCard({
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
-			details={<PRLabelsAndReviewers pr={pr} />}
-			readinessDetails={(pr.ci.checks ?? []).length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : undefined}
+			details={<PRLabels pr={pr} />}
+			readinessDetails={{
+				...((pr.ci.checks ?? []).length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : {}),
+				...(pr.mergeability.state === "conflicting" ? { merge: <PRConflictFiles pr={pr} /> } : {}),
+			}}
 		/>
 	);
 	if (layout === "card") return cardView;

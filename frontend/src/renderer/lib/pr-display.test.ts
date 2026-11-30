@@ -522,15 +522,15 @@ describe("merge readiness rows", () => {
 
 	it("splits the conflicts and review rows the way the checks row reads: what it is about, then where it stands", () => {
 		const facts = (pr: SessionPRSummary) => prCardPresentation(pr).readinessRows?.filter((row) => row.key !== "ci").map((row) => row.fact);
+		// No conflicts, no row: it shows only when there is something to say.
 		expect(facts(summary({ review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [] } }))).toEqual([
-			{ title: "Conflicts", value: "None", state: "passed" },
 			{ title: "Review", value: "Required", state: "pending" },
 		]);
 		expect(facts(summary({
 			mergeability: { state: "conflicting", reasons: [], prUrl: "", conflictFiles: [] },
 			review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [], reviews: [reviewEntry("grace", "approved")] },
 		}))).toEqual([
-			{ title: "Conflicts", value: "Conflicts with the base branch", state: "failed" },
+			{ title: "Conflicts", value: "Found", state: "failed" },
 			{ title: "Review", value: "Approved by grace", state: "passed" },
 		]);
 		expect(facts(summary({
@@ -542,10 +542,20 @@ describe("merge readiness rows", () => {
 		]);
 	});
 
-	it("always shows conflicts, checks and review, saying no reviews yet instead of no review required", () => {
+	it("shows checks and review, leaving out conflicts when there are none, and says no reviews yet instead of no review required", () => {
 		const pr = summary({ review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [] } });
-		expect(labels(pr)).toEqual(["No conflicts", "Checks passing", "No reviews yet"]);
-		expect(prCardPresentation(pr).readinessRows?.[2]).toMatchObject({ tone: "passive" });
+		expect(labels(pr)).toEqual(["Checks passing", "No reviews yet"]);
+		expect(prCardPresentation(pr).readinessRows?.[1]).toMatchObject({ tone: "passive" });
+	});
+
+	it("counts the approvals against the people asked to review", () => {
+		const value = (pr: SessionPRSummary) => prCardPresentation(pr).readinessRows?.find((row) => row.key === "review")?.fact?.value;
+		const required = (over: Partial<SessionPRSummary>) => summary({ review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [], reviews: [reviewEntry("grace", "approved")] }, ...over });
+		expect(value(required({ requestedReviewers: [{ login: "linus" }] }))).toBe("1 of 2 approved");
+		// GitHub drops a reviewer from the requested list once they review; one still listed counts once.
+		expect(value(required({ requestedReviewers: [{ login: "grace" }, { login: "linus" }] }))).toBe("1 of 2 approved");
+		expect(value(required({ requestedReviewers: [] }))).toBe("1 of 1 approved");
+		expect(value(summary({ requestedReviewers: [{ login: "linus" }, { login: "ada" }], review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [] } }))).toBe("0 of 2 approved");
 	});
 
 	it("says what is still unknown while GitHub is computing", () => {
@@ -559,7 +569,7 @@ describe("merge readiness rows", () => {
 		expect(prCardPresentation(pr).readinessRows?.[1]?.href).toBeUndefined();
 	});
 
-	it("counts the checks at each state, worst first, for the checks row", () => {
+	it("counts the checks at each state, worst first, for the checks row: all but skipped while they run, only failures once done", () => {
 		const check = (name: string, status: "passed" | "failed" | "skipped" | "cancelled" | "queued" | "in_progress" | "unknown") => ({ name, status });
 		const running = summary({
 			ci: { autoInjectCI: true, state: "pending", failingChecks: [], checks: [check("test", "passed"), check("lint", "skipped"), check("build", "in_progress"), check("e2e", "queued")] },
@@ -570,16 +580,20 @@ describe("merge readiness rows", () => {
 				{ state: "running", count: 1, label: "1 running" },
 				{ state: "pending", count: 1, label: "1 pending" },
 				{ state: "passed", count: 1, label: "1 passed" },
-				{ state: "skipped", count: 1, label: "1 skipped" },
 			],
 		});
 		const row = prCardPresentation(running, {}).readinessRows?.find((status) => status.key === "ci");
-		expect(row?.checks?.counts.map((count) => count.label)).toEqual(["1 running", "1 pending", "1 passed", "1 skipped"]);
+		expect(row?.checks?.counts.map((count) => count.label)).toEqual(["1 running", "1 pending", "1 passed"]);
 		// A cancelled run counts as failed, and a check GitHub hasn't reported waits with the queued ones.
 		const failing = summary({
 			ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [check("test", "passed"), check("format", "failed"), check("e2e", "cancelled"), check("docs", "unknown")] },
 		});
 		expect(prChecksTally(failing)?.counts.map((count) => [count.state, count.count])).toEqual([["failed", 2], ["pending", 1], ["passed", 1]]);
+		// Once they finish, only the failures; with none, where the checks stand.
+		const done = summary({ ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [check("test", "passed"), check("format", "failed"), check("lint", "skipped")] } });
+		expect(prChecksTally(done)?.counts.map((count) => count.label)).toEqual(["1 failing"]);
+		const green = summary({ ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [check("test", "passed"), check("lint", "skipped")] } });
+		expect(prChecksTally(green)?.counts.map((count) => count.label)).toEqual(["1 passed", "1 skipped"]);
 		expect(prChecksTally(summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [] } }))).toBeUndefined();
 	});
 
@@ -592,7 +606,7 @@ describe("merge readiness rows", () => {
 				reviews: [reviewEntry("ada", "changes_requested", "2026-06-14T00:00:00Z"), reviewEntry("ada", "approved"), reviewEntry("lin", "changes_requested")],
 			},
 		});
-		expect(labels(pr)).toEqual(["No conflicts", "Checks passing", "Changes requested by lin"]);
+		expect(labels(pr)).toEqual(["Checks passing", "Changes requested by lin"]);
 	});
 
 	it("keeps a voluntary review when no review is required", () => {

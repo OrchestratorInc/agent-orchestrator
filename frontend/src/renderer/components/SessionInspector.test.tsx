@@ -829,7 +829,8 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByText(/Pull requests \(/)).not.toBeInTheDocument();
     expect(prSection("Pull request").getByText("PR #7")).toBeInTheDocument();
     fireEvent.click(prSection("Pull request").getByRole("button", { name: /^Checks passing/ }));
-    expect(prSection("Pull request").getByText("Conflicts")).toBeInTheDocument();
+    // No conflicts, no Conflicts row.
+    expect(prSection("Pull request").queryByText("Conflicts")).not.toBeInTheDocument();
     // The review row in the dropdown, and the approvals count at the line's right (its words read out).
     expect(prSection("Pull request").getAllByText("Approved")).toHaveLength(2);
     const approvals = prSection("Pull request").getByTestId("pr-readiness-signals").querySelector("[data-signal='approvals']");
@@ -2104,9 +2105,11 @@ describe("SessionInspector PR section", () => {
     servePR(prSummary(7, "open"));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Squash and merge: PR #7" })).toBeEnabled());
-    // With no review rule and no reviews, review decides nothing, so it stays out.
-    fireEvent.click(prSection("Pull request").getByRole("button", { name: /^Checks passing/ }));
-    expect(prSection("Pull request").getByText("Conflicts")).toBeInTheDocument();
+    // With no review rule and no reviews, review decides nothing, so it stays out; with no
+    // conflicts and no checks listed either, the line has nothing to open.
+    expect(prSection("Pull request").getByText("Checks passing")).toBeInTheDocument();
+    expect(prSection("Pull request").queryByRole("button", { name: /^Checks passing/ })).not.toBeInTheDocument();
+    expect(prSection("Pull request").queryByText("Conflicts")).not.toBeInTheDocument();
     expect(prSection("Pull request").queryByText("No reviews yet")).not.toBeInTheDocument();
     expect(prSection("Pull request").queryByText("No review required")).not.toBeInTheDocument();
     expect(prSection("Pull request").queryByText("Review pending")).not.toBeInTheDocument();
@@ -7117,16 +7120,16 @@ describe("SessionInspector branch summary", () => {
     expect(within(screen.getByTestId("pr-card")).queryByText("1 uncommitted file")).not.toBeInTheDocument();
   });
 
-  it("shows the PR's labels and the people asked to review it on the card", async () => {
+  it("shows the PR's labels on the card, leaving who was asked to review to the Review row", async () => {
     const labelled = prSummary(7, "open", {
       labels: [{ name: "bug", color: "d73a4a" }, { name: "docs" }],
       requestedReviewers: [{ login: "lin" }, { login: "core-team", isTeam: true }],
     });
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [labelled] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [labelled]));
-    const details = within(within(await screen.findByTestId("pr-card")).getByTestId("pr-labels-reviewers"));
-    expect(details.getByRole("list", { name: "Labels" })).toHaveTextContent("bugdocs");
-    expect(details.getByText("Review requested from lin, core-team")).toBeInTheDocument();
+    const card = within(await screen.findByTestId("pr-card"));
+    expect(within(card.getByTestId("pr-labels")).getByRole("list", { name: "Labels" })).toHaveTextContent("bugdocs");
+    expect(card.queryByText(/Review requested from/)).not.toBeInTheDocument();
   });
 
   it("counts the checks on their row and opens them grouped by where they stand, failing first", async () => {
@@ -7149,13 +7152,16 @@ describe("SessionInspector branch summary", () => {
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [checked] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [checked]));
 
-    // The row says the counts, worst first; a cancelled run counts as failed.
-    expect(await screen.findByTestId("pr-checks-tally")).toHaveTextContent("Checks2 failing1 running1 pending2 passed1 skipped");
+    // While checks run, the row says the counts but skipped, worst first; a cancelled run counts as failed.
+    expect(await screen.findByTestId("pr-checks-tally")).toHaveTextContent("Checks2 failing1 running1 pending2 passed");
     await userEvent.click(screen.getByRole("button", { name: /^Checks/ }));
     const checks = await screen.findByTestId("pr-checks");
-    // What needs a look is listed, worst first, its state in words at the right.
+    // What needs a look is listed, worst first; running and pending say so at the right,
+    // a failure's red glyph says it and its word is only read out.
     const listed = [...checks.querySelectorAll(":scope > ul > li")].map((item) => item.textContent);
     expect(listed).toEqual(["lintFailing", "typecheckFailing", "e2eRunning", "deployPending"]);
+    expect(within(checks).getAllByText("Failing").every((word) => word.classList.contains("sr-only"))).toBe(true);
+    expect(within(checks).getByText("Running")).not.toHaveClass("sr-only");
     // Passed and skipped are one line each, folded while something needs a look.
     const folds = [...checks.querySelectorAll("section")].map((group) => [group.getAttribute("data-state"), group.querySelector("button")?.textContent, group.querySelectorAll("li").length]);
     expect(folds).toEqual([["passed", "2 passed", 0], ["skipped", "1 skipped", 0]]);
@@ -7208,10 +7214,12 @@ describe("SessionInspector branch summary", () => {
   it("says a PR can't merge through what blocks it, without a verdict on top", async () => {
     const failing = prSummary(7, "open", {
       ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [{ name: "format", status: "failed" }] },
+      mergeability: { state: "conflicting", reasons: [], prUrl: "https://example.com/pr/7", conflictFiles: [{ path: "src/a.ts" }] },
     });
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [failing] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [failing]));
 
+    // A conflict leaves the line to the checks: the merge button already says to resolve it.
     expect(await screen.findByTestId("pr-checks-tally")).toHaveTextContent("Checks1 failing");
     expect(screen.queryByText("Conflicts")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pr-checks")).not.toBeInTheDocument();
@@ -7223,13 +7231,14 @@ describe("SessionInspector branch summary", () => {
     expect(screen.getByText("Conflicts")).toBeInTheDocument();
     // Like the checks row: what it is about, then a glyph and where it stands. No dot.
     const conflicts = screen.getByText("Conflicts").closest("[data-testid='pr-status-fact']") as HTMLElement;
-    expect(conflicts).toHaveTextContent("ConflictsNone");
-    expect(conflicts.querySelector("[data-state='passed'] svg")).not.toBeNull();
+    expect(conflicts).toHaveTextContent("ConflictsFound");
+    expect(conflicts.querySelector("[data-state='failed'] svg")).not.toBeNull();
     expect(conflicts.parentElement?.querySelector("span[aria-hidden='true'].rounded-full")).toBeNull();
-    // The label leads in full colour; a state that is in the way takes its colour
-    // on the words, one that is fine stays plain.
+    // The files in conflict are listed under the row.
+    expect(within(screen.getByTestId("pr-conflict-files")).getByText("src/a.ts")).toBeInTheDocument();
+    // The label leads in full colour; a state that is in the way takes its colour on the words.
     expect(screen.getByText("Conflicts")).toHaveClass("text-foreground");
-    expect(conflicts.querySelector("[data-state='passed']")).not.toHaveClass("text-error");
+    expect(conflicts.querySelector("[data-state='failed']")).toHaveClass("text-error");
     const tally = screen.getByTestId("pr-checks-tally");
     expect(within(tally).getByText("Checks")).toHaveClass("text-foreground");
     expect(tally.querySelector("[data-state='failed']")).toHaveClass("text-error");
@@ -7237,7 +7246,7 @@ describe("SessionInspector branch summary", () => {
     expect(screen.getByTestId("pr-checks").parentElement).toHaveClass("pl-1.5");
     // The label keeps the row's size and its state sits two sizes below it.
     expect(screen.getByText("Conflicts")).not.toHaveClass("text-micro");
-    expect(conflicts.querySelector("[data-state='passed']")).toHaveClass("text-micro");
+    expect(conflicts.querySelector("[data-state='failed']")).toHaveClass("text-micro");
     expect(tally.querySelector("[data-state='failed']")).toHaveClass("text-micro");
   });
 
@@ -7265,8 +7274,7 @@ describe("SessionInspector branch summary", () => {
 
     expect(await screen.findByTestId("pr-checks-tally")).toHaveTextContent("Checks1 passed1 skipped");
     await userEvent.click(screen.getByRole("button", { name: /^Checks/ }));
-    expect(await screen.findByText("Conflicts")).toBeInTheDocument();
-    const checks = within(screen.getByTestId("pr-checks"));
+    const checks = within(await screen.findByTestId("pr-checks"));
     expect(checks.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["build passed"]);
   });
 

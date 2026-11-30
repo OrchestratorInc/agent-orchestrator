@@ -319,7 +319,6 @@ export function PRCardStatusSummary({
 				explained={presentation.readinessExplained === true}
 				externalLink={externalLink}
 				readiness={presentation.readiness}
-				reviewDetailsAction={reviewDetailsAction}
 				rows={presentation.readinessRows}
 				signals={presentation.readinessSignals}
 			/>
@@ -606,8 +605,14 @@ function ChecksTally({ tally }: { tally: PRChecksTally }) {
 	);
 }
 
-/** The fact worth a whole line: what's in the way, else where the checks stand. */
+/**
+ * The fact worth a whole line: what's in the way, else where the checks stand.
+ * A conflict leaves the line to the checks: the merge button already says to
+ * resolve it, and the Conflicts row is one click away.
+ */
 function leadingFact(facts: PRCardStatus[]): PRCardStatus | undefined {
+	const checks = facts.find((status) => status.key === "ci" && status.checks);
+	if (checks && facts.some((status) => status.key === "merge" && status.tone === "error")) return checks;
 	const tones: PRDisplayTone[] = ["error", "warning", "review"];
 	for (const tone of tones) {
 		const fact = facts.find((status) => status.tone === tone);
@@ -628,7 +633,6 @@ function ReadinessFacts({
 	explained,
 	externalLink,
 	readiness,
-	reviewDetailsAction,
 	rows,
 	signals,
 }: {
@@ -638,7 +642,6 @@ function ReadinessFacts({
 	explained: boolean;
 	externalLink: ExternalLinkComponent;
 	readiness: NonNullable<PRCardPresentation["readiness"]>;
-	reviewDetailsAction?: ReactNode;
 	rows: PRCardStatus[];
 	signals?: PRCardSignal[];
 }) {
@@ -652,7 +655,7 @@ function ReadinessFacts({
 			{leadMore ? <div className={cn("min-w-0 text-xs leading-4 text-muted-foreground", rowChildClass)}>{leadMore}</div> : null}
 			{others.map((status) => (
 				<div className="min-w-0" key={status.key}>
-					<StatusRow externalLink={externalLink} reviewDetailsAction={reviewDetailsAction} status={status} />
+					<StatusRow externalLink={externalLink} status={status} />
 					{details?.[status.key] ? <div className={cn("mt-1 min-w-0", rowChildClass)}>{details[status.key]}</div> : null}
 				</div>
 			))}
@@ -664,7 +667,6 @@ function ReadinessFacts({
 				<StatusRow
 					details={more}
 					externalLink={externalLink}
-					reviewDetailsAction={reviewDetailsAction}
 					signals={signals}
 					status={lead ?? { key: "merge", label: readiness.label, links: [], tone: readiness.tone }}
 				/>

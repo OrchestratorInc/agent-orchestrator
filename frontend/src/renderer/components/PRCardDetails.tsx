@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, FileWarning } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -38,17 +38,18 @@ export function sortedChecks(checks: Check[]): Check[] {
 }
 
 /**
- * Labels and the people asked to review, as text under the PR's author and
- * diff stats. A label keeps its provider colour as a dot, not a pill.
+ * Labels, as text under the PR's author and diff stats. A label keeps its
+ * provider colour as a dot, not a pill. Who was asked to review isn't repeated
+ * here: the approvals count says how many are in, and the Review row how many
+ * are asked.
  */
-export function PRLabelsAndReviewers({ pr }: { pr: SessionPRSummary }) {
+export function PRLabels({ pr }: { pr: SessionPRSummary }) {
 	const { t } = useTranslation();
 	// Details are absent until the observer loads them, and from older daemons.
 	const labels = pr.labels ?? [];
-	const reviewers = pr.requestedReviewers ?? [];
-	if (labels.length === 0 && reviewers.length === 0) return null;
+	if (labels.length === 0) return null;
 	return (
-		<div className="mt-1.5 flex min-w-0 flex-col gap-1 text-xs leading-4" data-testid="pr-labels-reviewers">
+		<div className="mt-1.5 flex min-w-0 flex-col gap-1 text-xs leading-4" data-testid="pr-labels">
 			{labels.length > 0 ? (
 				<ul aria-label={t("pr.labels")} className="m-0 flex min-w-0 list-none flex-wrap gap-x-2.5 gap-y-1 p-0 text-muted-foreground">
 					{labels.map((label) => (
@@ -63,19 +64,15 @@ export function PRLabelsAndReviewers({ pr }: { pr: SessionPRSummary }) {
 					))}
 				</ul>
 			) : null}
-			{reviewers.length > 0 ? (
-				<p className="m-0 min-w-0 truncate text-muted-foreground">
-					{t("pr.reviewRequestedFrom", { names: reviewers.map((reviewer) => reviewer.login).join(", ") })}
-				</p>
-			) : null}
 		</div>
 	);
 }
 
 /**
  * A PR's checks, opened from the card's Checks row. What still needs a look
- * (failing, running, pending) is listed, worst first, with its state in words
- * at the right; passed and skipped checks are one line each that opens. Passes
+ * (failing, running, pending) is listed, worst first; running and pending say
+ * so in words at the right, where a failure's red glyph already says it.
+ * Passed and skipped checks are one line each that opens. Passes
  * show at once when nothing else is listed. A check's name links to its run.
  */
 export function PRChecksGroups({ pr }: { pr: SessionPRSummary }) {
@@ -138,9 +135,9 @@ function PRCheckList({ checks, checksUrl, className, withState = false }: { chec
 					<li className="flex min-w-0 items-center gap-2 text-muted-foreground" key={check.name}>
 						<CheckStateGlyph state={state} />
 						{check.url ? <ProductExternalLink className={linkClass} href={check.url}>{name}</ProductExternalLink> : name}
-						{/* The state in words: shown at the right for what needs a look, read out for the rest. */}
+						{/* The state in words: shown at the right for a running or pending check, read out for a failure and the rest. */}
 						{withState
-							? <span className={cn("ml-auto shrink-0 pl-2 text-micro", state === "failed" ? "text-error" : "text-passive")}>{t(`pr.checks.group.${state}`)}</span>
+							? <span className={cn("ml-auto shrink-0 pl-2 text-micro text-passive", state === "failed" && "sr-only")}>{t(`pr.checks.group.${state}`)}</span>
 							: <span className="sr-only"> {t(`pr.checks.status.${checkTone[check.status].key}`)}</span>}
 					</li>
 				);
@@ -156,3 +153,31 @@ function PRCheckList({ checks, checksUrl, className, withState = false }: { chec
 
 // The name is the link: underlined on hover, no arrow after it.
 const linkClass = "inline-flex min-w-0 items-center underline-offset-2 hover:text-foreground hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+
+/** Files shown under the Conflicts row; the rest are one "+N more" line. */
+const PR_CONFLICT_FILES_SHOWN = 8;
+
+/**
+ * The files in conflict with the base branch, under the card's Conflicts row.
+ * A path links to the conflict when the provider gives one.
+ */
+export function PRConflictFiles({ pr }: { pr: SessionPRSummary }) {
+	const { t } = useTranslation();
+	const files = pr.mergeability.conflictFiles ?? [];
+	if (files.length === 0) return null;
+	const hidden = files.length - PR_CONFLICT_FILES_SHOWN;
+	return (
+		<ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0 text-xs leading-4" data-testid="pr-conflict-files">
+			{files.slice(0, PR_CONFLICT_FILES_SHOWN).map((file) => {
+				const path = <span className="min-w-0 truncate font-mono">{file.path}</span>;
+				return (
+					<li className="flex min-w-0 items-center gap-2 text-muted-foreground" key={file.path}>
+						<FileWarning aria-hidden="true" className="size-icon-xs shrink-0 text-error" />
+						{file.url ? <ProductExternalLink className={linkClass} href={file.url}>{path}</ProductExternalLink> : path}
+					</li>
+				);
+			})}
+			{hidden > 0 ? <li className="text-passive">{t("pr.checks.more", { count: hidden })}</li> : null}
+		</ul>
+	);
+}

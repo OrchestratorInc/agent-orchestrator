@@ -388,13 +388,15 @@ function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean })
 function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean }): PRCardStatus[] {
 	const merge = pr.mergeability.state;
 	const conflictsKnown = merge !== "unknown";
-	const conflicts = (value: "pr.merge.conflictsWithBase" | "pr.fact.none" | "pr.fact.unknown", state: PRCheckState) =>
+	const conflicts = (value: "pr.fact.found" | "pr.fact.unknown", state: PRCheckState) =>
 		({ title: appI18n.t("pr.fact.conflicts"), value: appI18n.t(value), state });
-	const rows: PRCardStatus[] = [
-		merge === "conflicting"
-			? { ...cardStatus("merge", "pr.card.mergeConflict", "error", undefined, mergeLinks(pr)), fact: conflicts("pr.merge.conflictsWithBase", "failed") }
-			: { ...cardStatus("merge", conflictsKnown ? "pr.merge.noConflicts" : "pr.merge.conflictsUnknown", conflictsKnown ? "success" : "passive"), fact: conflicts(conflictsKnown ? "pr.fact.none" : "pr.fact.unknown", conflictsKnown ? "passed" : "pending") },
-	];
+	// The Conflicts row shows only when there is something to say: no row means no conflicts.
+	const rows: PRCardStatus[] = [];
+	if (merge === "conflicting") {
+		rows.push({ ...cardStatus("merge", "pr.card.mergeConflict", "error", undefined, mergeLinks(pr)), fact: conflicts("pr.fact.found", "failed") });
+	} else if (!conflictsKnown) {
+		rows.push({ ...cardStatus("merge", "pr.merge.conflictsUnknown", "passive"), fact: conflicts("pr.fact.unknown", "pending") });
+	}
 	// The row opens to the checks, each with its own link, so it carries no
 	// link of its own; it says the counts at each state in place of its label.
 	const checks = prChecksTally(pr);
@@ -432,7 +434,8 @@ export const prCheckStates: PRCheckState[] = ["failed", "running", "pending", "p
 
 /**
  * How many of a PR's checks stand at each state, worst first, with the counts
- * in words. Undefined until its checks are listed.
+ * in words. While checks run, every state but skipped; once they finish, only
+ * the failures when there are any. Undefined until its checks are listed.
  */
 export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
 	const checks = pr.ci.checks ?? [];
@@ -443,7 +446,10 @@ export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
 			return { state, count, label: appI18n.t(`pr.checks.count.${state}`, { count }) };
 		})
 		.filter((entry) => entry.count > 0);
-	return { title: appI18n.t("pr.tab.checks"), counts };
+	const running = counts.some((entry) => entry.state === "running" || entry.state === "pending");
+	const failed = counts.filter((entry) => entry.state === "failed");
+	const shown = running ? counts.filter((entry) => entry.state !== "skipped") : failed.length > 0 ? failed : counts;
+	return { title: appI18n.t("pr.tab.checks"), counts: shown };
 }
 
 /**
@@ -469,8 +475,12 @@ function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 		);
 	}
 	if (decision === "review_required") {
-		// A partial approval still counts for something when more reviews are needed.
-		return row(appI18n.t("pr.card.reviewRequired"), "review", approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : unresolved, "pending", appI18n.t("pr.fact.required"));
+		// How many of the people asked have approved; who they are is in the full PR view.
+		// GitHub drops a reviewer from the requested list once they review.
+		const waiting = (pr.requestedReviewers ?? []).filter((reviewer) => !approvedBy.includes(reviewer.login)).length;
+		const asked = approvedBy.length + waiting;
+		const value = asked > 0 ? appI18n.t("pr.fact.approvedOf", { approved: approvedBy.length, total: asked }) : appI18n.t("pr.fact.required");
+		return row(appI18n.t("pr.card.reviewRequired"), "review", undefined, "pending", value);
 	}
 	if (decision === "approved" || approvedBy.length > 0) {
 		return row(
