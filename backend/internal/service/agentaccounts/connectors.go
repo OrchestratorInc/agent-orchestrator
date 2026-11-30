@@ -25,8 +25,14 @@ type connectorLister interface {
 // settings windows never start the CLI twice at once.
 type connectorCache struct {
 	mu       sync.Mutex
-	readings map[string]domain.AgentConnectorsReading
+	readings map[string]cachedConnectors
 	inflight map[string]*sync.Mutex
+}
+
+// cachedConnectors is a reading and when the CLI read behind it started.
+type cachedConnectors struct {
+	reading domain.AgentConnectorsReading
+	started time.Time
 }
 
 func (c *connectorCache) lock(id string) *sync.Mutex {
@@ -43,20 +49,20 @@ func (c *connectorCache) lock(id string) *sync.Mutex {
 	return m
 }
 
-func (c *connectorCache) get(id string) (domain.AgentConnectorsReading, bool) {
+func (c *connectorCache) get(id string) (cachedConnectors, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	reading, ok := c.readings[id]
-	return reading, ok
+	cached, ok := c.readings[id]
+	return cached, ok
 }
 
-func (c *connectorCache) put(reading domain.AgentConnectorsReading) {
+func (c *connectorCache) put(reading domain.AgentConnectorsReading, started time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.readings == nil {
-		c.readings = map[string]domain.AgentConnectorsReading{}
+		c.readings = map[string]cachedConnectors{}
 	}
-	c.readings[reading.AccountID] = reading
+	c.readings[reading.AccountID] = cachedConnectors{reading: reading, started: started}
 }
 
 // Connectors lists the connectors the account's sessions load, reusing a
@@ -87,17 +93,19 @@ func (s *Service) Connectors(ctx context.Context, accountID string, refresh bool
 	inflight.Lock()
 	defer inflight.Unlock()
 	if cached, ok := s.connectors.get(account.ID); ok {
-		// A refresh reuses only a read that finished after it was asked
-		// for, one it waited on behind the lock: that read is the "check
-		// again" it wanted. Any older reading may predate a change.
-		if (!refresh && s.now().Sub(cached.CheckedAt) < connectorsTTL) || (refresh && cached.CheckedAt.After(requested)) {
-			return cached, nil
+		// A refresh reuses only a read that started after it was asked for,
+		// one it waited on behind the lock: that read is the "check again"
+		// it wanted. A read that started earlier, even one that finished
+		// later, may predate the change the refresh is looking for.
+		if (!refresh && s.now().Sub(cached.reading.CheckedAt) < connectorsTTL) || (refresh && cached.started.After(requested)) {
+			return cached.reading, nil
 		}
 	}
 	home := account.Home
 	if account.Device() {
 		home = ""
 	}
+	started := s.now()
 	connectors, err := lister.Connectors(ctx, home)
 	reading.CheckedAt = s.now()
 	if err != nil {
@@ -107,6 +115,6 @@ func (s *Service) Connectors(ctx context.Context, accountID string, refresh bool
 		reading.Error = err.Error()
 	}
 	reading.Connectors = connectors
-	s.connectors.put(reading)
+	s.connectors.put(reading, started)
 	return reading, nil
 }
