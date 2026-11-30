@@ -1,3 +1,5 @@
+import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
+import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
 import { Bot, FolderGit2, KeyRound, Loader2, MonitorCog, Play, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -9,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useMyTeams } from "../hooks/useTeams";
+import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
 import { SHARE_FEATURE } from "../lib/cloud-offering";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
@@ -42,6 +45,7 @@ import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSec
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
 import { useEdgeFade } from "../hooks/useEdgeFade";
+import { SettingsBrowserLinkContext, SettingsBrowserOverlay } from "./settings/SettingsBrowserOverlay";
 
 function initialProjectSaveState(): ProjectSettingsSaveState {
 	return { phase: "idle" };
@@ -74,6 +78,9 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 	// A build without Teams has no Teams page and never asks for the person's teams.
 	const teamsEnabled = useTeamsEnabled();
 	const teams = useTeamsPage(teamsEnabled && cloudEnabled && settingsModal?.scope === "global", offering.features?.includes(SHARE_FEATURE) === true, offering.org?.id);
+	// Listed once the control plane has answered with the person's preferences,
+	// so the rail never shows a page that then goes away.
+	const notifications = useNotificationPreferences(cloudEnabled && settingsModal?.scope === "global").available;
 
 	const displaySettings = settingsModal;
 	// The selected page includes several store/query subscribers. Mount it one
@@ -97,7 +104,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, diagnostics, customCoder, selfServeBilling, teams });
+	const globalSections = visibleGlobalSettings({ cloudEnabled, diagnostics, customCoder, selfServeBilling, teams, notifications });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -187,7 +194,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, diagnostics, customCoder, selfServeBilling, teams }).label(t);
+		: globalSettingsItem(activeSection, { cloudEnabled, diagnostics, customCoder, selfServeBilling, teams, notifications }).label(t);
 
 	const closeSettingsDialog = () => {
 		if (!settingsModal) return;
@@ -236,12 +243,12 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, diagnostics, customCoder, selfServeBilling, teams }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, diagnostics, customCoder, selfServeBilling, teams, notifications }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
 		}
-	}, [cloudEnabled, diagnostics, customCoder, selfServeBilling, teams, settingsModal, globalHistory.reset, globalHistory.visit]);
+	}, [cloudEnabled, diagnostics, customCoder, selfServeBilling, teams, notifications, settingsModal, globalHistory.reset, globalHistory.visit]);
 	// Project scope resets only when a project is opened, never when a gate
 	// settles, so a reported save state survives the offering loading.
 	useEffect(() => {
@@ -327,6 +334,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 		close: closeSettingsDialog,
 		title: activeLabel,
 		isBodyReady,
+		telemetrySurface: (displaySettings?.scope === "project" ? "settings_project" : settingsSurface(activeSection)) as UiSurface,
 		bodyKey: displaySettings?.scope === "project" ? refKey({ host: displaySettings.hostId ?? LOCAL_HOST, id: displaySettings.projectId }) : "global",
 		body: () => {
 			if (!isBodyReady) return <div aria-hidden="true" className="h-full" data-testid="settings-dialog-body-pending" />;
@@ -364,7 +372,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 			if (displaySettings?.scope === "project") {
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={activeProjectSection as ProjectFormSection} onSaveState={setProjectSaveState} />;
 			}
-			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} selfServeBilling={selfServeBilling} teams={teams} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
+			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} selfServeBilling={selfServeBilling} teams={teams} notifications={notifications} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
 	};
 }
@@ -470,14 +478,25 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
  * Settings page rendered inside the center panel, in place of the routed page:
  * shared page topbar above a centered, scrolling content column.
  */
+let nextSettingsBrowserRequestId = 0;
+
 export function SettingsPane() {
 	const page = useContext(SettingsPageContext);
 	const scrollerRef = useRef<HTMLDivElement>(null);
+	const [browserRequest, setBrowserRequest] = useState<{ id: number; url: string } | null>(null);
+	const openSettingsBrowser = useCallback((url: string) => {
+		setBrowserRequest({ id: ++nextSettingsBrowserRequestId, url });
+	}, []);
+	useEffect(() => {
+		if (!page) setBrowserRequest(null);
+	}, [page]);
 	useSettingsRowFocus(scrollerRef, page?.active ?? null);
 	useEdgeFade(scrollerRef, "y", [page?.active]);
+	useTelemetrySurface(page?.active.telemetrySurface ?? "settings_general", Boolean(page));
 	if (!page) return null;
 	const layer = page.active;
 	return (
+		<SettingsBrowserLinkContext.Provider value={openSettingsBrowser}>
 		<div className="flex min-h-0 flex-1 flex-col" data-testid="settings-page">
 			<PageTopbar
 				lead={
@@ -499,12 +518,17 @@ export function SettingsPane() {
 					key={entry.bodyKey}
 					ref={entry === layer ? scrollerRef : undefined}
 				>
-					<div className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6">
+					<div className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6" data-telemetry-surface={entry.telemetrySurface}>
 						{entry.body()}
 					</div>
 				</div>
 			))}
 		</div>
+		{browserRequest ? createPortal(
+			<SettingsBrowserOverlay key={browserRequest.id} request={browserRequest} onClose={() => setBrowserRequest(null)} />,
+			document.body,
+		) : null}
+		</SettingsBrowserLinkContext.Provider>
 	);
 }
 
@@ -553,10 +577,11 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 	// body's tree (the page or anything it portals) and keep the dialog open
 	// for exactly that press. A press on the backdrop never passes through here.
 	const bodyPointerDown = useRef<Event | null>(null);
+	useTelemetrySurface(layer.telemetrySurface, !covered);
 	return (
 		<>
 		{createPortal(
-			<div className="contents" onPointerDownCapture={(event) => { bodyPointerDown.current = event.nativeEvent; }}>{layer.body()}</div>,
+			<div className="contents" data-telemetry-surface={layer.telemetrySurface} onPointerDownCapture={(event) => { bodyPointerDown.current = event.nativeEvent; }}>{layer.body()}</div>,
 			bodyHost,
 		)}
 		<Dialog.Root open={!covered} onOpenChange={(open) => { if (!open) layer.close(); }}>

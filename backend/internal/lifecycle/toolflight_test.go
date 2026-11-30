@@ -97,6 +97,9 @@ func TestToolPrecedence_TwoOpenDialogsStayBlockedUntilBothToolsFinish(t *testing
 	// active and let `ao send` type into the live dialog.
 	m, st, _ := newManager()
 	seedSignaled(st, "mer-1", domain.ActivityActive)
+	rec := st.sessions["mer-1"]
+	rec.Harness = domain.HarnessOpenCode
+	st.sessions["mer-1"] = rec
 
 	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "pre-tool-use", "Bash", "call_1"))
 	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "permission-blocked", "", "call_1"))
@@ -163,6 +166,9 @@ func TestToolPrecedence_OpenCodeAsksStayBlockedAfterADeniedDialog(t *testing.T) 
 	// dialog may still be on screen.
 	m, st, _ := newManager()
 	seedSignaled(st, "mer-1", domain.ActivityActive)
+	rec := st.sessions["mer-1"]
+	rec.Harness = domain.HarnessOpenCode
+	st.sessions["mer-1"] = rec
 
 	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "pre-tool-use", "Bash", "call_1"))
 	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "permission-blocked", "", "call_1"))
@@ -187,6 +193,9 @@ func TestToolPrecedence_UncorrelatedAskFailsClosedUntilResolution(t *testing.T) 
 	// while that dialog is still on screen.
 	m, st, _ := newManager()
 	seedSignaled(st, "mer-1", domain.ActivityActive)
+	rec := st.sessions["mer-1"]
+	rec.Harness = domain.HarnessOpenCode
+	st.sessions["mer-1"] = rec
 
 	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "pre-tool-use", "Bash", "call_root"))
 	mustApply(t, m, "mer-1", sig(domain.ActivityBlocked, "permission-blocked", "", "call_root"))
@@ -622,5 +631,35 @@ func TestToolPrecedence_NotificationCorrelationSiblingDoesNotClear(t *testing.T)
 	mustApply(t, m, "mer-1", sig(domain.ActivityActive, "post-tool-use-failure", "Bash", "toolu_1"))
 	if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
 		t.Fatalf("after approved failure post: state = %q, want active", got)
+	}
+}
+
+func TestToolPrecedence_MiniMaxPermissionBlockedStillReplaces(t *testing.T) {
+	m, st, _ := newManager()
+	const id = "mer-1"
+	seedSignaled(st, id, domain.ActivityActive)
+	rec := st.sessions[id]
+	rec.Harness = domain.HarnessMiniMaxCode
+	st.sessions[id] = rec
+
+	mustApply(t, m, id, sig(domain.ActivityActive, "pre-tool-use", "Read", "old"))
+	mustApply(t, m, id, sig(domain.ActivityBlocked, "permission-blocked", "Read", "old"))
+	mustApply(t, m, id, sig(domain.ActivityActive, "pre-tool-use", "Read", "new"))
+	mustApply(t, m, id, sig(domain.ActivityBlocked, "permission-blocked", "Read", "new"))
+	mustApply(t, m, id, sig(domain.ActivityActive, "post-tool-use", "Read", "new"))
+	if got := stateOf(st, id); got != domain.ActivityActive {
+		t.Fatalf("state = %q, want active after the latest dialog's tool finished", got)
+	}
+}
+
+func TestToolFlightClonePreservesUncorrelatedDialog(t *testing.T) {
+	original := &toolFlight{blockedUnknown: true, blockedCandidates: map[string]struct{}{"known": {}}}
+	cloned := cloneToolFlight(original)
+	if !cloned.blockedUnknown {
+		t.Fatal("rollback snapshot did not preserve unresolved dialog evidence")
+	}
+	delete(cloned.blockedCandidates, "known")
+	if _, ok := original.blockedCandidates["known"]; !ok {
+		t.Fatal("rollback snapshot aliased the original candidates")
 	}
 }

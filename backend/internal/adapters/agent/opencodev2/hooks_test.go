@@ -46,6 +46,9 @@ func TestGetAgentHooksInstallsV2AndRemovesOnlyManagedV1(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workspace, ".opencode", "skills", "using-ao", "SKILL.md")); err != nil {
 		t.Fatalf("shared using-ao skill missing: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(workspace, ".opencode", "skills", "bug-triage", "SKILL.md")); err != nil {
+		t.Fatalf("bug-triage skill missing: %v", err)
+	}
 
 	if err := New().UninstallHooks(ctx, workspace); err != nil {
 		t.Fatalf("uninstall v2: %v", err)
@@ -58,6 +61,9 @@ func TestGetAgentHooksInstallsV2AndRemovesOnlyManagedV1(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(workspace, ".opencode", "skills", "using-ao")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("managed skill survived uninstall: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".opencode", "skills", "bug-triage")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("bug-triage skill survived uninstall: %v", err)
 	}
 }
 
@@ -374,7 +380,7 @@ process.stdin.on("end", () => {
 	}
 
 	calls := readV2HookCalls(t, capture)
-	wantEvents := []string{"session-start", "pre-tool-use", "post-tool-use", "pre-tool-use", "post-tool-use-failure", "stop"}
+	wantEvents := []string{"session-start", "active", "pre-tool-use", "post-tool-use", "pre-tool-use", "post-tool-use-failure", "pre-tool-use", "post-tool-use-failure", "stop"}
 	if len(calls) != len(wantEvents) {
 		t.Fatalf("calls = %#v, want %d", calls, len(wantEvents))
 	}
@@ -404,9 +410,11 @@ process.stdin.on("end", () => {
 		{"bash", "call_1"},
 		{"read", "call_2"},
 		{"read", "call_2"},
+		{"code", "call_3"},
+		{"code", "call_3"},
 	} {
 		payload := map[string]any{}
-		if err := json.Unmarshal([]byte(strings.TrimSpace(calls[i+1].Input)), &payload); err != nil {
+		if err := json.Unmarshal([]byte(strings.TrimSpace(calls[i+2].Input)), &payload); err != nil {
 			t.Fatalf("call %d payload: %v", i+1, err)
 		}
 		if payload["tool_name"] != want.name || payload["tool_use_id"] != want.id {
@@ -688,11 +696,16 @@ if (mode === "single") {
   await flush();
 } else if (mode === "tools") {
   emit({ type: "session.created", data: { sessionID: "ses_tools" } });
+  emit({ type: "session.execution.started", data: { sessionID: "ses_tools" } });
   await flush();
   await callbacks["tool:execute.before"]({ sessionID: "ses_tools", tool: "bash", id: "call_1", input: { command: "rm -rf /" } });
+  emit({ type: "session.status", data: { sessionID: "ses_tools", status: { type: "idle" } } });
+  await flush();
   await callbacks["tool:execute.after"]({ sessionID: "ses_tools", tool: "bash", id: "call_1", status: "completed", result: { output: "ok" } });
   await callbacks["tool:execute.before"]({ sessionID: "ses_tools", tool: "read", id: "call_2" });
   await callbacks["tool:execute.after"]({ sessionID: "ses_tools", tool: "read", id: "call_2", status: "error", error: { message: "nope" } });
+  await callbacks["tool:execute.before"]({ sessionID: "ses_tools", tool: "code", id: "call_3" });
+  await callbacks["tool:execute.after"]({ sessionID: "ses_tools", tool: "code", id: "call_3", status: "completed", result: { metadata: { error: true } } });
   emit({ type: "session.execution.succeeded", data: { sessionID: "ses_tools" } });
   await flush();
 } else if (mode === "nested") {

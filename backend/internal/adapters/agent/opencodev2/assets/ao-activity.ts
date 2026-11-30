@@ -29,6 +29,7 @@ export default {
     // a hook or boundary from one session must never close, report, or drop
     // another session's calls.
     const toolsInFlight = new Map()
+    const runningExecutions = new Set()
     let rootSessionID = null
     const controller = new AbortController()
 
@@ -82,10 +83,10 @@ export default {
     // previous boundary; that mislabels one timeline step, and the alternative
     // is leaving genuinely failed tools open forever.
     function failOpenTools(sessionID) {
-      for (const [callID, call] of toolsInFlight) {
+      for (const [key, call] of toolsInFlight) {
         if (call.sessionID !== sessionID) continue
-        toolsInFlight.delete(callID)
-        report("post-tool-use-failure", sessionID, { tool_name: call.toolName, tool_use_id: callID })
+        toolsInFlight.delete(key)
+        report("post-tool-use-failure", sessionID, { tool_name: call.toolName, tool_use_id: call.callID })
       }
     }
 
@@ -126,6 +127,7 @@ export default {
         case "session.execution.started": {
           const root = resolveSessionID(sessionID)
           ensureSession(root)
+          if (sessionID && !isChildSession(sessionID)) runningExecutions.add(root)
           report("active", root)
           break
         }
@@ -138,6 +140,7 @@ export default {
           ensureSession(sessionID)
           // The execution is over, so any still-open tool step ended without its
           // after hook: close it as failed before the turn boundary.
+          runningExecutions.delete(sessionID)
           failOpenTools(sessionID)
           report("stop", sessionID)
           break
@@ -146,6 +149,7 @@ export default {
           adoptRoot(sessionID)
           ensureSession(sessionID)
           if (data?.status?.type === "idle") {
+            if (runningExecutions.has(sessionID)) break
             failOpenTools(sessionID)
             report("stop", sessionID)
           } else if (data?.status?.type === "busy") report("active", sessionID)
@@ -194,13 +198,14 @@ export default {
         // Otherwise parallel nested tools would overwrite the entry, the first
         // completion would close another running tool's step, and a turn
         // boundary after a nested completion would find no entry to sweep.
-        const depth = (toolsInFlight.get(callID)?.depth ?? 0) + 1
+        const key = `${root}\u0000${callID}`
+        const depth = (toolsInFlight.get(key)?.depth ?? 0) + 1
         if (depth === 1) {
-          toolsInFlight.set(callID, { sessionID: root, toolName: input.tool ?? "", depth })
+          toolsInFlight.set(key, { sessionID: root, callID, toolName: input.tool ?? "", depth })
           report("pre-tool-use", root, { tool_name: input.tool ?? "", tool_use_id: callID })
           return
         }
-        toolsInFlight.get(callID).depth = depth
+        toolsInFlight.get(key).depth = depth
       }),
       context.tool.hook("execute.after", (input) => {
         const root = resolveSessionID(input.sessionID)
@@ -210,18 +215,20 @@ export default {
           return
         }
         const callID = input.id ?? ""
-        const entry = callID ? toolsInFlight.get(callID) : undefined
+        const key = `${root}\u0000${callID}`
+        const entry = callID ? toolsInFlight.get(key) : undefined
         if (entry && entry.depth > 1) {
           // A nested execution finished; the outer call is still running.
           entry.depth--
           return
         }
-        if (callID) toolsInFlight.delete(callID)
+        if (callID) toolsInFlight.delete(key)
         // `execute.after` reports the outcome in `status`, with the failure
         // detail in `error`; both are documented on the upstream ToolExecuteAfter
         // hook. Checking `error` too means a future payload that drops `status`
         // cannot silently downgrade a failed tool to a success.
-        const failed = input.status === "error" || input.error != null
+        // Code Mode can finish the hook normally with an in-band failure.
+        const failed = input.status === "error" || input.error != null || input.result?.metadata?.error === true
         report(failed ? "post-tool-use-failure" : "post-tool-use", root, {
           tool_name: input.tool ?? "",
           tool_use_id: callID,

@@ -281,3 +281,16 @@ func TestStepsSweptFailureClosesStepWhileBlocked(t *testing.T) {
 		t.Fatalf("state after the swept failure = %q, want blocked", got)
 	}
 }
+
+func TestLateToolStartDoesNotCreateStepAfterIdle(t *testing.T) {
+	m, st, _ := newManager()
+	const id = "mer-1"
+	seedSignaled(st, id, domain.ActivityIdle)
+	rec := st.sessions[id]
+	signal := sig(domain.ActivityActive, "pre-tool-use", "Read", "old")
+	signal.Timestamp = rec.Activity.LastActivityAt.Add(-time.Second)
+	mustApply(t, m, id, signal)
+	if got := m.Steps(id); len(got) != 0 {
+		t.Fatalf("steps = %+v, want no late step after the turn ended", got)
+	}
+}

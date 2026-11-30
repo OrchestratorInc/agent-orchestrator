@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -58,6 +59,18 @@ func (s *Service) SetWakeCallback(wake func(context.Context, domain.SessionID) e
 	s.wakeChat = wake
 }
 
+// SetOtherWriterCheck reports whether another process has a chat open, and
+// otherwise whether one wrote to it after the given time when that time is set.
+func (s *Service) SetOtherWriterCheck(check func(context.Context, domain.SessionRecord, time.Time) (bool, bool)) {
+	s.otherWriter = check
+}
+
+// SetResumeAgentCallback connects a Chat session whose agent exited to Session
+// Manager's resume-agent path, so a provider switch has a source to hand over from.
+func (s *Service) SetResumeAgentCallback(resume func(context.Context, domain.SessionID) error) {
+	s.resumeAgent = resume
+}
+
 // SetChatView records a short-lived view lease. Registration and the final
 // hibernation check use the same controller gate, so opening a view either
 // prevents shutdown or waits for shutdown and then wakes the native session.
@@ -88,7 +101,7 @@ func (s *Service) SetChatView(ctx context.Context, id domain.SessionID, viewID s
 	// Renewing a lease keeps the view open; only a newly opened view wakes a
 	// sleeping provider. A failed resume must not spawn another process on
 	// every heartbeat. Explicit sends and newly opened views can still retry.
-	if !newView || !s.hasChatView(id) {
+	if !newView || !s.HasChatView(id) {
 		return nil
 	}
 	if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady ||
@@ -140,7 +153,8 @@ func (s *Service) setViewLease(id domain.SessionID, viewID string, active bool) 
 	return newView
 }
 
-func (s *Service) hasChatView(id domain.SessionID) bool {
+// HasChatView reports whether a chat is open on a screen or closed moments ago.
+func (s *Service) HasChatView(id domain.SessionID) bool {
 	s.viewMu.Lock()
 	defer s.viewMu.Unlock()
 	views := s.liveViewLeasesLocked(id)
@@ -149,6 +163,19 @@ func (s *Service) hasChatView(id domain.SessionID) bool {
 	}
 	delete(s.viewClosedAt, id)
 	return len(views) != 0
+}
+
+// OpenChats lists the sessions a renderer has open now, without the close grace.
+func (s *Service) OpenChats() []domain.SessionID {
+	s.viewMu.Lock()
+	defer s.viewMu.Unlock()
+	var ids []domain.SessionID
+	for id := range s.viewLeases {
+		if s.liveViewLeasesLocked(id) != nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // Callers hold viewMu. Expired leases cannot keep a provider alive after a
@@ -187,10 +214,11 @@ type hibernateOptions struct {
 	// ignoreViews lets a refresh run under an open view: the user's next
 	// message is about to wake the session anyway.
 	ignoreViews bool
+	otherWriter bool
 }
 
 func (o hibernateOptions) enabled(s *Service) bool {
-	if o.versionRefresh || o.forUpdate {
+	if o.versionRefresh || o.forUpdate || o.otherWriter {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
@@ -213,7 +241,7 @@ func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 }
 
 func (o hibernateOptions) viewed(s *Service, id domain.SessionID) bool {
-	return !o.ignoreViews && s.hasChatView(id)
+	return !o.ignoreViews && s.HasChatView(id)
 }
 
 // HibernateChat stops a quiescent provider without ending its AO session. A
@@ -361,10 +389,25 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	// Persist the intent while intake is fenced. A failed or contested write
 	// leaves the provider alive; a crash during shutdown can finish it on boot.
+	if opts.versionRefresh || opts.forUpdate {
+		if moves, ok := s.sessions.(ports.SessionVersionMoveStore); ok {
+			if err := moves.PutSessionVersionMove(ctx, domain.NewSessionVersionMove(fresh)); err != nil {
+				controller.sendMu.Unlock()
+				return false, err
+			}
+		}
+	}
 	at := s.now()
 	applied, err := marker.SetSessionHibernated(ctx, id, fresh.Revision, &at)
 	if err != nil || !applied {
 		controller.sendMu.Unlock()
+		if opts.versionRefresh || opts.forUpdate {
+			if moves, ok := s.sessions.(ports.SessionVersionMoveStore); ok {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				err = errors.Join(err, moves.DeleteSessionVersionMove(cleanup, id))
+			}
+		}
 		return false, err
 	}
 	controller.mu.Lock()
@@ -405,6 +448,9 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		// The wake that follows starts the installed release; remember which
 		// one, so a failed start keeps the user's queued messages.
 		s.noteVersionSwitch(id, fresh.StaleBinary.Version)
+		if err := s.recordVersionMoveStopped(finishCtx, id); err != nil {
+			return true, err
+		}
 		s.log.Info("chat session stopped to move to a new harness release", "session", id, "harness", fresh.Harness, "version", fresh.StaleBinary.Version)
 		return true, nil
 	}
@@ -417,6 +463,9 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		}
 		s.updateStops[id] = true
 		s.wakeMu.Unlock()
+		if err := s.recordVersionMoveStopped(finishCtx, id); err != nil {
+			return true, err
+		}
 		s.log.Info("chat session stopped for a harness update", "session", id, "harness", fresh.Harness)
 		return true, nil
 	}
@@ -703,6 +752,52 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 			s.failQueuedTurns(ctx, id, fmt.Sprintf("could not deliver the message: %v", err))
 		}
 	}()
+}
+
+// ErrChatOpenElsewhere reports a message refused because another Claude Code
+// process has the chat open.
+var ErrChatOpenElsewhere = apierr.Conflict("CHAT_OPEN_ELSEWHERE", "This chat is open in another Claude Code session, such as a terminal or an IDE. Quit it there, then send your message again.", nil)
+
+// checkOtherWriter refuses a delivery while another process has the chat open.
+// When one wrote turns and left, it stops the idle provider so its next start
+// reads them, and reports the stop.
+func (s *Service) checkOtherWriter(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	if s.otherWriter == nil || rec.IsTerminated {
+		return false, nil
+	}
+	var controller *Controller
+	var state ports.ChatControllerState
+	if rec.HibernatedAt == nil {
+		if live, err := s.Controller(rec.ID); err == nil {
+			controller, state = live, live.State()
+		}
+	}
+	var since time.Time
+	if state == ports.ChatControllerReady || state == ports.ChatControllerBusy {
+		since = controller.started
+		if since.IsZero() {
+			since = rec.CreatedAt
+		}
+	}
+	open, wrote := s.otherWriter(ctx, rec, since)
+	if open {
+		return false, ErrChatOpenElsewhere
+	}
+	if !wrote {
+		return false, nil
+	}
+	if state == ports.ChatControllerBusy {
+		return false, ErrChatOpenElsewhere
+	}
+	stopped, err := s.hibernateChat(ctx, rec.ID, hibernateOptions{otherWriter: true, ignoreViews: true})
+	if !stopped {
+		if err != nil {
+			s.log.Warn("could not stop a chat another process wrote", "session", rec.ID, "err", err)
+		}
+		return false, ErrChatOpenElsewhere
+	}
+	s.log.Info("chat session stopped to read turns another process wrote", "session", rec.ID)
+	return true, nil
 }
 
 func (s *Service) failQueuedTurns(ctx context.Context, id domain.SessionID, message string) {
