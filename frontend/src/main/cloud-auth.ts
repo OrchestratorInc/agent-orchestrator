@@ -816,6 +816,7 @@ async function completeCloudSignIn(
       result.refreshToken,
       result.user,
     );
+    invalidateAuthOperations(dataDir);
     await writeAuthStore(dataDir, {
       session,
       pkce: null,

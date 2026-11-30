@@ -897,6 +897,39 @@ describe("native WorkOS authentication", () => {
     expect(mocks.notifyRenderers).not.toHaveBeenCalled();
   });
 
+  it("does not announce the old account when a background refresh fails after another sign-in", async () => {
+    mocks.authenticateWithCode
+      .mockResolvedValueOnce({
+        accessToken: EXPIRED_ACCESS_TOKEN,
+        refreshToken: "refresh_123",
+        user: { id: "user_123", email: "person@example.com", name: "Person Example" },
+      })
+      .mockResolvedValueOnce({
+        accessToken: ACCESS_TOKEN,
+        refreshToken: "refresh_456",
+        user: { id: "user_456", email: "other@example.com", name: "Other Person" },
+      });
+    let failRefresh: ((error: Error) => void) | undefined;
+    mocks.authenticateWithRefreshToken.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failRefresh = reject;
+      }),
+    );
+    await beginCloudSignIn(dataDir);
+    await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
+    await beginCloudSignIn(dataDir);
+
+    await expect(getCloudSessionCached(dataDir)).resolves.toMatchObject({ user: { id: "user_123" } });
+    await vi.waitFor(() => expect(mocks.authenticateWithRefreshToken).toHaveBeenCalledOnce());
+    await handleCloudDeepLink("ao-app://callback?code=code_456&state=state_123", dataDir);
+    mocks.notifyRenderers.mockClear();
+    failRefresh?.(new Error("Request timeout after 60000ms"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(mocks.notifyRenderers).not.toHaveBeenCalled();
+    await expect(getCloudSessionCached(dataDir)).resolves.toMatchObject({ user: { id: "user_456" } });
+  });
+
   it("publishes signed-out state when a token request finds the auth store missing", async () => {
     await beginCloudSignIn(dataDir);
     await handleCloudDeepLink(
