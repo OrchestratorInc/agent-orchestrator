@@ -629,8 +629,11 @@ export async function getCloudSessionCached(
   if (!workos) return null;
   if (!store.session) return null;
   if (tokenExpiresSoon(store.session.accessToken)) {
+    const generation = authGeneration(dataDir);
     void getCloudSession(dataDir)
-      .then((refreshed) => notifyRenderersFn?.(refreshed))
+      .then((refreshed) => {
+        if (authGeneration(dataDir) === generation) notifyRenderersFn?.(refreshed);
+      })
       .catch(() => {});
   }
   return publicAccount(store.session);
