@@ -66,6 +66,25 @@ export type BrowserSignIn<Login extends { state: string; authorizeUrl: string }>
 	cancel(): void;
 };
 
+// Android blocks a backgrounded app's network (BLOCKED_REASON_APP_BACKGROUND,
+// seen on Android 17): the code arrives while Chrome is still in front, a beat
+// before the redirect brings the app back, so the exchange waits for that.
+const FOREGROUND_WAIT_MS = 10_000;
+
+/** Resolves once the app is in the foreground, or after `maxMs` either way. */
+function untilForeground(maxMs: number): Promise<void> {
+	if (AppState.currentState === "active") return Promise.resolve();
+	return new Promise((resolve) => {
+		const done = () => {
+			clearTimeout(timer);
+			subscription.remove();
+			resolve();
+		};
+		const subscription = AppState.addEventListener("change", (state) => { if (state === "active") done(); });
+		const timer = setTimeout(done, maxMs);
+	});
+}
+
 /**
  * Call `onReturn` each time the app comes back to the foreground after leaving
  * it, unless `settled()` by the end of the grace period. Returns the stop.
@@ -135,6 +154,7 @@ export async function prepareBrowserSignIn<Login extends { state: string; author
 				stopWatching = watchReturns(() => answered || cancelled, options?.onReturnWithoutCallback);
 				await WebBrowser.openBrowserAsync(login.authorizeUrl, { showInRecents: true });
 				const target = await Promise.race([callback, stopped, timeout]);
+				await Promise.race([untilForeground(FOREGROUND_WAIT_MS), stopped]);
 				return parseLoopbackCallback(target, login.state);
 			} finally {
 				stopWatching();

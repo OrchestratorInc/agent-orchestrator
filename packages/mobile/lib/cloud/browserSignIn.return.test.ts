@@ -17,11 +17,12 @@ const native = vi.hoisted(() => {
 const appState = vi.hoisted(() => {
 	const listeners = new Set<(state: string) => void>();
 	return {
+		currentState: "active",
 		addEventListener: vi.fn((_event: string, listener: (state: string) => void) => {
 			listeners.add(listener);
 			return { remove: () => listeners.delete(listener) };
 		}),
-		emit(state: string) { for (const listener of [...listeners]) listener(state); },
+		emit(state: string) { this.currentState = state; for (const listener of [...listeners]) listener(state); },
 		get size() { return listeners.size; },
 	};
 });
@@ -34,7 +35,7 @@ import { prepareBrowserSignIn } from "./browserSignIn";
 
 const login = { state: "s1", authorizeUrl: "https://claude.com/cai/oauth/authorize?state=s1" };
 
-beforeEach(() => { vi.useFakeTimers(); });
+beforeEach(() => { vi.useFakeTimers(); appState.currentState = "active"; });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
 async function started(onReturnWithoutCallback = vi.fn()) {
@@ -110,4 +111,34 @@ it("stops watching once the sign-in is cancelled", async () => {
 	await vi.advanceTimersByTimeAsync(5_000);
 	expect(onReturnWithoutCallback).not.toHaveBeenCalled();
 	expect(appState.size).toBe(0);
+});
+
+it("hands back the code only once the app is in the foreground again, since Android blocks a backgrounded app's network", async () => {
+	const { code } = await started();
+	appState.emit("background");
+	native.deliver("/callback?code=c1&state=s1");
+	let settled = false;
+	void code.then(() => { settled = true; });
+	await vi.advanceTimersByTimeAsync(500);
+	expect(settled).toBe(false);
+	appState.emit("active");
+	await expect(code).resolves.toBe("c1");
+});
+
+it("does not wait for the foreground forever", async () => {
+	const { code } = await started();
+	appState.emit("background");
+	native.deliver("/callback?code=c1&state=s1");
+	await vi.advanceTimersByTimeAsync(10_000);
+	await expect(code).resolves.toBe("c1");
+	expect(appState.size).toBe(0);
+});
+
+it("a cancel while waiting for the foreground ends the sign-in", async () => {
+	const { session, code } = await started();
+	appState.emit("background");
+	native.deliver("/callback?code=c1&state=s1");
+	await vi.advanceTimersByTimeAsync(0);
+	session.cancel();
+	await expect(code).rejects.toMatchObject({ name: "AbortError" });
 });

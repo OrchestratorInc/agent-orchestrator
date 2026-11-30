@@ -207,11 +207,21 @@ export async function waitForCodexApproval(device: CodexDeviceCode, deps: Pick<L
 	const deadline = Date.now() + CODEX_DEVICE_TIMEOUT_MS;
 	while (Date.now() < deadline) {
 		if (signal?.aborted) throw Object.assign(new Error("Sign-in cancelled."), { name: "AbortError" });
-		const response = await deps.fetch(`${CODEX_ISSUER}/api/accounts/deviceauth/token`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json", Accept: "application/json" },
-			body: JSON.stringify({ device_auth_id: device.deviceAuthId, user_code: device.userCode }),
-		});
+		let response: Response;
+		try {
+			response = await deps.fetch(`${CODEX_ISSUER}/api/accounts/deviceauth/token`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Accept: "application/json" },
+				body: JSON.stringify({ device_auth_id: device.deviceAuthId, user_code: device.userCode }),
+			});
+		} catch (cause) {
+			if (signal?.aborted) throw Object.assign(new Error("Sign-in cancelled."), { name: "AbortError" });
+			if ((cause as { name?: string })?.name === "AbortError") throw cause;
+			// No network for this try: Android cuts a backgrounded app's network
+			// while the person approves the code in the browser. Try again.
+			await deps.sleep(device.intervalMs);
+			continue;
+		}
 		if (response.ok) {
 			const body = await response.json() as Record<string, unknown>;
 			if (typeof body.authorization_code !== "string" || typeof body.code_verifier !== "string") throw new Error("ChatGPT returned an unexpected approval.");
