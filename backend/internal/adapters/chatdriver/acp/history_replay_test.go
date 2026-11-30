@@ -415,15 +415,18 @@ func TestACPReplayLoadLargeHistoryThroughSDK(t *testing.T) {
 	agentR, agentW := io.Pipe()
 	agent := &fakeAgent{loadUpdates: updates}
 	agent.conn = acpsdk.NewAgentSideConnection(agent, agentW, clientR)
-	conv.conn = acpsdk.NewClientSideConnection(conv, clientW, agentR)
+	legacyWire, sdkWriter, sdkReader := newLegacyACPTransport(clientW)
+	conv.legacyWire = legacyWire
+	conv.conn = acpsdk.NewClientSideConnection(conv, sdkWriter, sdkReader)
+	go legacyWire.forward(agentR, conv.handleNotification)
 	t.Cleanup(func() { _ = clientR.Close(); _ = clientW.Close(); _ = agentR.Close(); _ = agentW.Close() })
 	loader := newRefreshableConversation(conv, acpsdk.LoadSessionRequest{SessionId: "session-1", Cwd: t.TempDir(), McpServers: []acpsdk.McpServer{}})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	conv.beginHistoryReplay("session-1")
 	// Hold the normalization mutex until the SDK response barrier returns.
-	// An inline handler cannot finish even its first update, fills the SDK
-	// queue, and disconnects. Capturing must deliver the complete burst anyway.
+	// An inline handler cannot finish even its first update and stalls the
+	// frame reader. Capturing must deliver the complete burst anyway.
 	func() {
 		conv.mu.Lock()
 		defer conv.mu.Unlock()
