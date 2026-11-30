@@ -978,19 +978,59 @@ func TestRequestedOutputArtifactSetsRequestedOutput(t *testing.T) {
 
 func TestSpawnOutputRejectsInvalidUse(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		args []string
-		want string
+		name      string
+		args      []string
+		want      string
+		wantError bool
 	}{
-		{name: "unknown value", args: []string{"--output", "slides"}, want: `--output must be "artifact"`},
-		{name: "orchestrator", args: []string{"--output", "artifact", "--kind", "orchestrator"}, want: "--output is supported for worker sessions only"},
-		{name: "review flag", args: []string{"--output", "artifact", "--review", "--claim-pr", "123"}, want: "--output is supported for worker sessions only"},
+		{name: "unknown value", args: []string{"--output", "slides"}, want: `--output must be "artifact"`, wantError: true},
+		{name: "orchestrator", args: []string{"--output", "artifact", "--kind", "orchestrator"}, want: "--output is supported for worker sessions only", wantError: true},
+		{name: "review flag", args: []string{"--output", "artifact", "--review", "--claim-pr", "123"}, want: "", wantError: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var deps Deps
+			if tc.name == "review flag" {
+				// For the review flag case, we need a mock HTTP client to handle project resolution
+				// and the review-related endpoints since --review is used
+				deps = Deps{
+					HTTPClient: &http.Client{
+						Timeout: 2 * time.Second,
+						Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+							var resp *http.Response
+							switch {
+							case req.Method == http.MethodGet && req.URL.Path == "/api/v1/projects/demo":
+								resp = jsonResponse(http.StatusOK, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"harness":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"sonnet","effort":"high"}}]}}}`)
+							case req.Method == http.MethodPost && req.URL.Path == "/api/v1/agents/readiness/ensure":
+								resp = jsonResponse(http.StatusOK, authorizedAgentsJSON("codex"))
+							case req.Method == http.MethodPost && req.URL.Path == "/api/v1/sessions":
+								resp = jsonResponse(http.StatusOK, `{"session":{"id":"demo-99","status":"idle"}}`)
+							case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/api/v1/sessions/demo-99/auto-inject-ci"):
+								resp = jsonResponse(http.StatusOK, `{"ok":true}`)
+							case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/api/v1/sessions/demo-99/auto-inject-review"):
+								resp = jsonResponse(http.StatusOK, `{"ok":true}`)
+							case req.Method == http.MethodPut && strings.HasPrefix(req.URL.Path, "/api/v1/sessions/demo-99/auto-review"):
+								resp = jsonResponse(http.StatusOK, `{"session":{"id":"demo-99","status":"idle"}}`)
+							case req.Method == http.MethodPost && req.URL.Path == "/api/v1/sessions/demo-99/pr/claim":
+								resp = jsonResponse(http.StatusOK, `{"ok":true,"sessionId":"demo-99","prs":[{"url":"https://github.com/o/r/pull/123","number":123}]}`)
+							default:
+								resp = jsonResponse(http.StatusNotFound, `{"error":"not_found","code":"PROJECT_NOT_FOUND","message":"Unknown project"}`)
+							}
+							return resp, nil
+						}),
+					},
+					ProcessAlive: func(int) bool { return true },
+				}
+			}
 			args := append([]string{"spawn", "--project", "demo", "--name", "worker"}, tc.args...)
-			_, _, err := executeCLI(t, Deps{}, args...)
-			if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err=%v exit=%d, want %q", err, ExitCode(err), tc.want)
+			_, _, err := executeCLI(t, deps, args...)
+			if tc.wantError {
+				if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err=%v exit=%d, want %q", err, ExitCode(err), tc.want)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("err=%v, want no error for --review --output artifact", err)
+				}
 			}
 		})
 	}

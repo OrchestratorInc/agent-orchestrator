@@ -139,7 +139,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.output != "" && opts.output != "artifact" {
 				return usageError{fmt.Errorf(`--output must be "artifact"`)}
 			}
-			if opts.output != "" && (opts.kind != "worker" || opts.review) {
+			if opts.output != "" && opts.kind != "worker" {
 				return usageError{fmt.Errorf("--output is supported for worker sessions only")}
 			}
 
@@ -172,14 +172,24 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				pinned := strings.TrimSpace(project.Config.Reviewers[0].Harness)
 				reviewerHarnessMatches = pinned == "" || pinned == opts.harness
 			}
-			if opts.review && reviewerHarnessMatches && opts.model == "" {
+			// Only inherit reviewer model when role is reviewer and no explicit model
+			if role == "reviewer" && reviewerHarnessMatches && opts.model == "" {
 				if len(project.Config.Reviewers) > 0 && project.Config.Reviewers[0].AgentConfig != nil {
 					opts.model = project.Config.Reviewers[0].AgentConfig.Model
 				}
 			}
 			inheritedEffort := false
-			if opts.review && reviewerHarnessMatches && opts.effort == "" {
-				if len(project.Config.Reviewers) > 0 && project.Config.Reviewers[0].AgentConfig != nil {
+			// Only inherit reviewer effort when:
+			// - No model was specified (model was inherited from reviewer), OR
+			// - Model matches reviewer's model
+			// This prevents inheriting effort for a different model than the reviewer's model.
+			reviewerModel := ""
+			if project.Config != nil && len(project.Config.Reviewers) > 0 && project.Config.Reviewers[0].AgentConfig != nil {
+				reviewerModel = project.Config.Reviewers[0].AgentConfig.Model
+			}
+			modelMatchesReviewer := opts.model == "" || opts.model == reviewerModel
+			if role == "reviewer" && reviewerHarnessMatches && opts.effort == "" && modelMatchesReviewer {
+				if project.Config != nil && len(project.Config.Reviewers) > 0 && project.Config.Reviewers[0].AgentConfig != nil {
 					opts.effort = project.Config.Reviewers[0].AgentConfig.Effort
 					inheritedEffort = opts.effort != ""
 				}
