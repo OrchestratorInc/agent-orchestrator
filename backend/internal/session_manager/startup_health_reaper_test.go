@@ -57,7 +57,7 @@ func TestStartupHealthKeepsDeadTerminalOrchestratorThroughTheReaper(t *testing.T
 		DataDir:   t.TempDir(),
 	})
 
-	if err := m.Reconcile(ctx); err != nil {
+	if err := m.Reconcile(t.Context()); err != nil {
 		t.Fatalf("reconcile: %v", err)
 	}
 	// The daemon's post-reconcile runtime pass.
