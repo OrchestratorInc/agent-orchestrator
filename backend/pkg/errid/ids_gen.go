@@ -127,6 +127,44 @@ const (
 	ChatdriverAcpInitialSettingsApplyPermissionModeUnsupported ID = "1200001227"
 	// Applying the start's model, effort and permission mode failed. The agent does not support the requested effort level.
 	ChatdriverAcpInitialSettingsApplyEffortUnsupported ID = "1200001228"
+	// Attaching to the session's existing chat host failed. Cause unknown.
+	ChatdriverPersistenthostExistingHostAttach ID = "1211000100"
+	// Attaching to the session's existing chat host failed. The operation did not finish in the time allowed.
+	ChatdriverPersistenthostExistingHostAttachTimeout ID = "1211000101"
+	// Attaching to the session's existing chat host failed. The operation was stopped on purpose before it finished.
+	ChatdriverPersistenthostExistingHostAttachCancelled ID = "1211000102"
+	// Attaching to the session's existing chat host failed. A chat host from another AO version or launch configuration holds the session.
+	ChatdriverPersistenthostExistingHostAttachIncompatible ID = "1211000120"
+	// Attaching to the session's existing chat host failed. A chat host may still own the session and AO could not confirm it is safe to replace.
+	ChatdriverPersistenthostExistingHostAttachOwnershipInconclusive ID = "1211000121"
+	// The chat host start request has no absolute workdir or no provider command. Cause unknown.
+	ChatdriverPersistenthostStartRequestCheck ID = "1211000200"
+	// The chat host start request has no absolute workdir or no provider command. The chat host start request is malformed.
+	ChatdriverPersistenthostStartRequestCheckInvalidRequest ID = "1211000223"
+	// Launching the detached chat host process failed. Cause unknown.
+	ChatdriverPersistenthostHostSpawn ID = "1211000300"
+	// Launching the detached chat host process failed. The operation did not finish in the time allowed.
+	ChatdriverPersistenthostHostSpawnTimeout ID = "1211000301"
+	// Launching the detached chat host process failed. The operation was stopped on purpose before it finished.
+	ChatdriverPersistenthostHostSpawnCancelled ID = "1211000302"
+	// Launching the detached chat host process failed. The OS refused access to a file, folder or action.
+	ChatdriverPersistenthostHostSpawnPermissionDenied ID = "1211000303"
+	// Launching the detached chat host process failed. A file or folder that should exist does not.
+	ChatdriverPersistenthostHostSpawnNotFound ID = "1211000307"
+	// Launching the detached chat host process failed. A program AO needs to run is not installed or not on the PATH.
+	ChatdriverPersistenthostHostSpawnBinaryMissing ID = "1211000311"
+	// Waiting for a newly launched chat host to become reachable failed. Cause unknown.
+	ChatdriverPersistenthostHostStartWait ID = "1211000400"
+	// Waiting for a newly launched chat host to become reachable failed. The operation did not finish in the time allowed.
+	ChatdriverPersistenthostHostStartWaitTimeout ID = "1211000401"
+	// Waiting for a newly launched chat host to become reachable failed. The operation was stopped on purpose before it finished.
+	ChatdriverPersistenthostHostStartWaitCancelled ID = "1211000402"
+	// Waiting for a newly launched chat host to become reachable failed. A chat host from another AO version or launch configuration holds the session.
+	ChatdriverPersistenthostHostStartWaitIncompatible ID = "1211000420"
+	// Waiting for a newly launched chat host to become reachable failed. A chat host may still own the session and AO could not confirm it is safe to replace.
+	ChatdriverPersistenthostHostStartWaitOwnershipInconclusive ID = "1211000421"
+	// Waiting for a newly launched chat host to become reachable failed. The chat host was started but never became reachable.
+	ChatdriverPersistenthostHostStartWaitHostNeverReady ID = "1211000422"
 	// Checking the worktree request (project, session and branch) failed. Cause unknown.
 	WorkspaceGitworktreeConfigValidate ID = "1418000100"
 	// Checking the worktree request (project, session and branch) failed. A project, session or path name would leave the managed folder.
@@ -717,6 +755,18 @@ const (
 	ChatdriverAcpCauseInvalidRequest Cause = 30
 )
 
+// ChatdriverPersistenthost causes.
+const (
+	// A chat host from another AO version or launch configuration holds the session.
+	ChatdriverPersistenthostCauseIncompatible Cause = 20
+	// A chat host may still own the session and AO could not confirm it is safe to replace.
+	ChatdriverPersistenthostCauseOwnershipInconclusive Cause = 21
+	// The chat host was started but never became reachable.
+	ChatdriverPersistenthostCauseHostNeverReady Cause = 22
+	// The chat host start request is malformed.
+	ChatdriverPersistenthostCauseInvalidRequest Cause = 23
+)
+
 // WorkspaceGitworktree causes.
 const (
 	// The branch already exists or is checked out in another worktree.
@@ -789,6 +839,14 @@ var (
 	ChatdriverAcpLaunchOptionsApplyCauses = Causes{0: ChatdriverAcpLaunchOptionsApply, CauseTimeout: ChatdriverAcpLaunchOptionsApplyTimeout, CauseCancelled: ChatdriverAcpLaunchOptionsApplyCancelled, CauseNotSignedIn: ChatdriverAcpLaunchOptionsApplyNotSignedIn, ChatdriverAcpCauseAgentExited: ChatdriverAcpLaunchOptionsApplyAgentExited, ChatdriverAcpCauseAgentError: ChatdriverAcpLaunchOptionsApplyAgentError, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpLaunchOptionsApplyCapabilityUnavailable}
 	// Applying the start's model, effort and permission mode failed.
 	ChatdriverAcpInitialSettingsApplyCauses = Causes{0: ChatdriverAcpInitialSettingsApply, CauseTimeout: ChatdriverAcpInitialSettingsApplyTimeout, CauseCancelled: ChatdriverAcpInitialSettingsApplyCancelled, CauseNotSignedIn: ChatdriverAcpInitialSettingsApplyNotSignedIn, ChatdriverAcpCauseAgentExited: ChatdriverAcpInitialSettingsApplyAgentExited, ChatdriverAcpCauseAgentError: ChatdriverAcpInitialSettingsApplyAgentError, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpInitialSettingsApplyCapabilityUnavailable, ChatdriverAcpCausePermissionModeUnsupported: ChatdriverAcpInitialSettingsApplyPermissionModeUnsupported, ChatdriverAcpCauseEffortUnsupported: ChatdriverAcpInitialSettingsApplyEffortUnsupported}
+	// Attaching to the session's existing chat host failed.
+	ChatdriverPersistenthostExistingHostAttachCauses = Causes{0: ChatdriverPersistenthostExistingHostAttach, CauseTimeout: ChatdriverPersistenthostExistingHostAttachTimeout, CauseCancelled: ChatdriverPersistenthostExistingHostAttachCancelled, ChatdriverPersistenthostCauseIncompatible: ChatdriverPersistenthostExistingHostAttachIncompatible, ChatdriverPersistenthostCauseOwnershipInconclusive: ChatdriverPersistenthostExistingHostAttachOwnershipInconclusive}
+	// The chat host start request has no absolute workdir or no provider command.
+	ChatdriverPersistenthostStartRequestCheckCauses = Causes{0: ChatdriverPersistenthostStartRequestCheck, ChatdriverPersistenthostCauseInvalidRequest: ChatdriverPersistenthostStartRequestCheckInvalidRequest}
+	// Launching the detached chat host process failed.
+	ChatdriverPersistenthostHostSpawnCauses = Causes{0: ChatdriverPersistenthostHostSpawn, CauseTimeout: ChatdriverPersistenthostHostSpawnTimeout, CauseCancelled: ChatdriverPersistenthostHostSpawnCancelled, CausePermissionDenied: ChatdriverPersistenthostHostSpawnPermissionDenied, CauseNotFound: ChatdriverPersistenthostHostSpawnNotFound, CauseBinaryMissing: ChatdriverPersistenthostHostSpawnBinaryMissing}
+	// Waiting for a newly launched chat host to become reachable failed.
+	ChatdriverPersistenthostHostStartWaitCauses = Causes{0: ChatdriverPersistenthostHostStartWait, CauseTimeout: ChatdriverPersistenthostHostStartWaitTimeout, CauseCancelled: ChatdriverPersistenthostHostStartWaitCancelled, ChatdriverPersistenthostCauseIncompatible: ChatdriverPersistenthostHostStartWaitIncompatible, ChatdriverPersistenthostCauseOwnershipInconclusive: ChatdriverPersistenthostHostStartWaitOwnershipInconclusive, ChatdriverPersistenthostCauseHostNeverReady: ChatdriverPersistenthostHostStartWaitHostNeverReady}
 	// Checking the worktree request (project, session and branch) failed.
 	WorkspaceGitworktreeConfigValidateCauses = Causes{0: WorkspaceGitworktreeConfigValidate, WorkspaceGitworktreeCauseUnsafePath: WorkspaceGitworktreeConfigValidateUnsafePath}
 	// Finding the project's repository folder failed.

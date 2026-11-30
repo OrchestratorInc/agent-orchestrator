@@ -920,7 +920,116 @@
             "backend/internal/adapters/chatdriver/persistenthost"
           ],
           "converted": false,
-          "places": []
+          "places": [
+            {
+              "number": 1,
+              "name": "ExistingHostAttach",
+              "file": "host.go",
+              "meaning": "Attaching to the session's existing chat host failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "Incompatible",
+                  "meaning": "A chat host from another AO version or launch configuration holds the session",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "OwnershipInconclusive",
+                  "meaning": "A chat host may still own the session and AO could not confirm it is safe to replace",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "StartRequestCheck",
+              "file": "host.go",
+              "meaning": "The chat host start request has no absolute workdir or no provider command",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 23,
+                  "name": "InvalidRequest",
+                  "meaning": "The chat host start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "HostSpawn",
+              "file": "host.go",
+              "meaning": "Launching the detached chat host process failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "HostStartWait",
+              "file": "host.go",
+              "meaning": "Waiting for a newly launched chat host to become reachable failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "Incompatible",
+                  "meaning": "A chat host from another AO version or launch configuration holds the session",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "OwnershipInconclusive",
+                  "meaning": "A chat host may still own the session and AO could not confirm it is safe to replace",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "HostNeverReady",
+                  "meaning": "The chat host was started but never became reachable",
+                  "status": "active"
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 212,
