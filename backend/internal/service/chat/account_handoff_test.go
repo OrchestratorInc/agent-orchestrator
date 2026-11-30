@@ -514,11 +514,11 @@ func TestAccountHandoffPendingRetrySurvivesHibernation(t *testing.T) {
 	}
 }
 
-func failUsageLimitedTurnBehindQueue(t *testing.T, h *harness, queued string) domain.ConversationTurn {
+func failUsageLimitedTurnBehindQueue(t *testing.T, h *harness, queued string, content ...ports.ChatContent) domain.ConversationTurn {
 	t.Helper()
 	ctx := context.Background()
 	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-		Text: "finish this task", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman,
+		Text: "finish this task", ClientMessageID: uuid.NewString(), Origin: domain.MessageOriginHuman, Content: content,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -690,6 +690,57 @@ func TestAccountHandoffGivingUpTheRetryReleasesTheHeldQueue(t *testing.T) {
 
 	hh.advance(11 * time.Minute)
 	hh.tick(t)
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffRetryAfterTheSessionLeftTheTargetReleasesTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note")
+	hh.tick(t)
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	if err := hh.st.EnqueueSessionInterfaceTransitionMessage(ctx, hh.mover.moves()[0].ID, "client-during-move", "sent during the move",
+		hh.now(), ports.MessageDeliveryOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); err == nil {
+		t.Fatal("retried while a message sent during the move was still pending")
+	}
+	if err := hh.st.BindSessionAgentAccount(ctx, testSession, hh.provider, "acct-c", hh.now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	hh.advance(time.Minute)
+	hh.tick(t)
+
+	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
+		t.Fatalf("handoff note retry = %q", retry)
+	}
+	hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["queued note"] == domain.TurnStateRunning
+	})
+}
+
+func TestAccountHandoffWithdrawnRetryReleasesTheHeldQueue(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+	ctx := context.Background()
+	caps := productionCaps()
+	caps[ports.ChatCapabilityImages] = true
+	hh.conv.setCapabilities(caps)
+	source := failUsageLimitedTurnBehindQueue(t, hh.harness, "queued note",
+		ports.ChatContent{Type: "image", Data: "aW1hZ2U=", MIMEType: "image/png"})
+	hh.tick(t)
+	hh.conv.setCapabilities(productionCaps())
+	hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	hh.tick(t)
+
+	if _, found, _ := hh.st.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); found {
+		t.Fatal("retried an image prompt the new account cannot take")
+	}
 	if _, retry := handoffNotes(t, hh.harness, source.ID); retry != "skipped" {
 		t.Fatalf("handoff note retry = %q", retry)
 	}
