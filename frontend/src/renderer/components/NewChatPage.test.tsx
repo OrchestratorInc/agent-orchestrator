@@ -337,7 +337,7 @@ describe("NewChatPage", () => {
 		const items = screen.getAllByRole("menuitem");
 		const order = [/^Session$/, /^Cloud repo/, /^Local repo$/, /^Idle repo$/].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
 		expect(order).toEqual([...order].sort((left, right) => left - right));
-		expect(screen.queryByRole("menuitem", { name: "Their repo" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: /^Their repo/ })).toBeNull();
 	});
 
 	// A Cloud session of its own takes files as a project's task does: they
