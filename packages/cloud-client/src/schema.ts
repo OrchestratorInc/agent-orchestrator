@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/agent-accounts/token-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The model tokens each of the authenticated user's coding-agent accounts used in a time window, across the organizations its sessions ran in, in total and by model. The control plane counts the usage each model response reports as it forwards it, so an account appears once a session has used it, and an account removed since is still listed. Counting is by the hour: since is rounded down and until up to the hour. Cursor accounts never appear: Cursor's model traffic does not pass through the control plane. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        get: operations["listAgentAccountTokenUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/agent-accounts/{accountId}": {
         parameters: {
             query?: never;
@@ -1375,6 +1392,26 @@ export interface paths {
         };
         /** @description Lists the sessions this orchestrator spawned, newest first, with each child's pull requests. Terminated children are included; a session that spawned nothing returns an empty page. */
         get: operations["listSessionChildren"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/token-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The model tokens the session's coding agent used, in total and by model, its reviews included. The control plane counts the usage each model response reports as it forwards it; metered is false for a coding agent whose model traffic does not pass through it (Cursor), whose usage is then not counted. Available to anyone who can see the session. An older control plane answers 404. */
+        get: operations["getSessionTokenUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4280,6 +4317,54 @@ export interface components {
         PageInfo: {
             hasMore: boolean;
             nextCursor?: string;
+        };
+        /** @description Model token usage. The token counts do not overlap: inputTokens is uncached input, so inputTokens, cacheCreationInputTokens, cacheReadInputTokens and outputTokens add up to totalTokens. */
+        CloudTokenCounts: {
+            /** @description Model responses that reported their usage. */
+            requests: number;
+            /** @description Model responses that did not, such as a stream that ended before its usage was sent. Their tokens are not counted. */
+            requestsWithoutUsage: number;
+            /** @description Input tokens read without a cache. */
+            inputTokens: number;
+            /** @description Output tokens, reasoning included. */
+            outputTokens: number;
+            /** @description Input tokens written to the prompt cache (Anthropic models). */
+            cacheCreationInputTokens: number;
+            /** @description Input tokens read from the prompt cache. */
+            cacheReadInputTokens: number;
+            /** @description The part of outputTokens spent reasoning, where the vendor reports it. */
+            reasoningTokens: number;
+            totalTokens: number;
+        };
+        /** @description CloudTokenCounts for one model on one model API. */
+        CloudTokenUsageByModel: {
+            /** @description The model API the requests went to, such as anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+            /** @description The model as the vendor named it; empty when it did not. */
+            model: string;
+            requests: number;
+            requestsWithoutUsage: number;
+            inputTokens: number;
+            outputTokens: number;
+            cacheCreationInputTokens: number;
+            cacheReadInputTokens: number;
+            reasoningTokens: number;
+            totalTokens: number;
+        };
+        CloudSessionTokenUsage: {
+            /** Format: uuid */
+            sessionId: string;
+            /** @description False when the session's coding agent sends its model traffic straight to its vendor (Cursor), so its usage is not counted. */
+            metered: boolean;
+            total: components["schemas"]["CloudTokenCounts"];
+            byModel: components["schemas"]["CloudTokenUsageByModel"][];
+        };
+        CloudAgentAccountTokenUsage: {
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            total: components["schemas"]["CloudTokenCounts"];
+            byModel: components["schemas"]["CloudTokenUsageByModel"][];
         };
         /** @enum {string} */
         CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode";
@@ -8470,6 +8555,44 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listAgentAccountTokenUsage: {
+        parameters: {
+            query?: {
+                /** @description Start of the window; 30 days before until when absent. */
+                since?: string;
+                /** @description End of the window; now when absent. The window can be at most 400 days. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each account's usage in the window; accounts without any are omitted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description The window's start, rounded down to the hour.
+                         */
+                        since: string;
+                        /**
+                         * Format: date-time
+                         * @description The window's end, rounded up to the hour.
+                         */
+                        until: string;
+                        agentAccountTokenUsage: components["schemas"]["CloudAgentAccountTokenUsage"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     removeAgentAccount: {
         parameters: {
             query?: never;
@@ -11131,6 +11254,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionChildrenPage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionTokenUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's token usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudSessionTokenUsage"];
                 };
             };
             default: components["responses"]["Error"];
