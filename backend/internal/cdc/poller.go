@@ -7,13 +7,27 @@ import (
 	"time"
 )
 
-// DefaultPollInterval is how often the poller checks change_log for new rows.
-// With a Wake channel it is the shortest time between polls instead.
+// DefaultPollInterval is how often a poller without a Wake channel checks
+// change_log for new rows.
 const DefaultPollInterval = 100 * time.Millisecond
 
 // wakeFallbackInterval is how often a poller with a Wake channel polls without
 // a signal, for change_log rows written outside the store's write lock.
 const wakeFallbackInterval = time.Second
+
+// burstGap and burstPolls space a Wake poller's polls. Up to burstPolls polls
+// may follow one another burstGap apart, and that budget refills by one poll
+// an Interval. Changes made in quick succession after a quiet moment (a
+// rename, then a pin) are then each published within burstGap, where waiting
+// out an Interval after every poll held each one back up to 100 ms. Sustained
+// writes (a streamed reply's deltas, a storm) still poll at most once an
+// Interval: every poll wakes each change subscriber (event streams, the report
+// coordinator, terminal titles), which costs the daemon far more than the
+// query does.
+const (
+	burstGap   = 10 * time.Millisecond
+	burstPolls = 10
+)
 
 // DefaultBatch bounds how many events one poll drains.
 const DefaultBatch = 512
@@ -36,6 +50,8 @@ type Poller struct {
 	interval time.Duration
 	wake     <-chan struct{}
 	fallback time.Duration
+	gap      time.Duration
+	burst    int
 	batch    int
 	logger   *slog.Logger
 	lastSeq  int64
@@ -62,6 +78,8 @@ func NewPoller(src Source, bcast *Broadcaster, cfg PollerConfig) *Poller {
 		interval: cfg.Interval,
 		wake:     cfg.Wake,
 		fallback: wakeFallbackInterval,
+		gap:      burstGap,
+		burst:    burstPolls,
 		batch:    cfg.Batch,
 		logger:   cfg.Logger,
 		lastSeq:  cfg.StartSeq,
@@ -102,6 +120,8 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 		t := time.NewTicker(tick)
 		defer t.Stop()
 		full := false
+		// Polls the loop may still make burstGap apart (see burstPolls).
+		budget, refilled := float64(p.burst), time.Now()
 		for {
 			// Reads are not cancellable (see poll), so a backlog of full batches
 			// must not keep the loop past cancellation.
@@ -122,11 +142,19 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 			}
 			full = err == nil && n == p.batch
 			if p.wake != nil {
-				// Space polls during a burst of writes.
+				// Space polls during a burst of writes: burstGap while the budget
+				// lasts, then until it has refilled by one poll.
+				now := time.Now()
+				budget = min(float64(p.burst), budget+float64(now.Sub(refilled))/float64(p.interval)) - 1
+				refilled = now
+				wait := p.gap
+				if budget < 1 {
+					wait = max(wait, time.Duration((1-budget)*float64(p.interval)))
+				}
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(p.interval):
+				case <-time.After(wait):
 				}
 			}
 		}
