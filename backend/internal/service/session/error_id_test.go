@@ -315,6 +315,9 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 		{"RuntimeRuntimeselect", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
 			errid.RuntimeRuntimeselectHybridCreateCauses, errid.RuntimeRuntimeselectWorkloadCommandsCheckCauses, errid.RuntimeRuntimeselectRestartCheckCauses, errid.RuntimeRuntimeselectProcessRootsCheckCauses,
 		}},
+		{"RuntimeTmux", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
+			errid.RuntimeTmuxSessionNameCheckCauses, errid.RuntimeTmuxWorkspaceCheckCauses, errid.RuntimeTmuxLaunchCommandCheckCauses, errid.RuntimeTmuxEnvKeysCheckCauses, errid.RuntimeTmuxLaunchEnvWriteCauses, errid.RuntimeTmuxSessionNewCauses, errid.RuntimeTmuxPaneDirVerifyCauses, errid.RuntimeTmuxStatusSetCauses, errid.RuntimeTmuxMouseSetCauses, errid.RuntimeTmuxWindowSizeSetCauses, errid.RuntimeTmuxDetachOnDestroySetCauses, errid.RuntimeTmuxSessionVerifyCauses,
+		}},
 	} {
 		for _, place := range area.places {
 			for _, id := range place {

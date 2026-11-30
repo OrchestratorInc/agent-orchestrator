@@ -5252,7 +5252,370 @@
             "backend/internal/adapters/runtime/tmux"
           ],
           "converted": false,
-          "places": []
+          "places": [
+            {
+              "number": 1,
+              "name": "SessionNameCheck",
+              "file": "tmux.go",
+              "meaning": "The session ID cannot name a tmux session",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "InvalidRequest",
+                  "meaning": "The terminal start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "WorkspaceCheck",
+              "file": "tmux.go",
+              "meaning": "The terminal start request has no workspace path",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "InvalidRequest",
+                  "meaning": "The terminal start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "LaunchCommandCheck",
+              "file": "tmux.go",
+              "meaning": "The terminal start request has no launch command",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "InvalidRequest",
+                  "meaning": "The terminal start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "EnvKeysCheck",
+              "file": "tmux.go",
+              "meaning": "The terminal start request has an environment variable name tmux cannot carry",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "InvalidRequest",
+                  "meaning": "The terminal start request is malformed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "LaunchEnvWrite",
+              "file": "tmux.go",
+              "meaning": "Writing the agent's launch environment file failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "SessionNew",
+              "file": "tmux.go",
+              "meaning": "Creating the agent's tmux session (tmux new-session) failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "PaneDirVerify",
+              "file": "tmux.go",
+              "meaning": "Checking the new tmux pane started in the workspace failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "StatusSet",
+              "file": "tmux.go",
+              "meaning": "Turning off the new tmux session's status bar failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "MouseSet",
+              "file": "tmux.go",
+              "meaning": "Turning on mouse mode in the new tmux session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "WindowSizeSet",
+              "file": "tmux.go",
+              "meaning": "Setting the new tmux session's window size policy failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 11,
+              "name": "DetachOnDestroySet",
+              "file": "tmux.go",
+              "meaning": "Setting the new tmux session's detach-on-destroy option failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 12,
+              "name": "SessionVerify",
+              "file": "tmux.go",
+              "meaning": "Checking the new tmux session is alive failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "AgentExitedEarly",
+                  "meaning": "The agent's tmux session ended before it was ready",
+                  "status": "active"
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 505,

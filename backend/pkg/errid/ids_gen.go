@@ -1393,6 +1393,152 @@ const (
 	RuntimeRuntimeselectProcessRootsCheck ID = "1503000400"
 	// The terminal runtime cannot bound an agent's process roots. The terminal runtime in use cannot do this.
 	RuntimeRuntimeselectProcessRootsCheckUnsupported ID = "1503000420"
+	// The session ID cannot name a tmux session. Cause unknown.
+	RuntimeTmuxSessionNameCheck ID = "1504000100"
+	// The session ID cannot name a tmux session. The terminal start request is malformed.
+	RuntimeTmuxSessionNameCheckInvalidRequest ID = "1504000120"
+	// The terminal start request has no workspace path. Cause unknown.
+	RuntimeTmuxWorkspaceCheck ID = "1504000200"
+	// The terminal start request has no workspace path. The terminal start request is malformed.
+	RuntimeTmuxWorkspaceCheckInvalidRequest ID = "1504000220"
+	// The terminal start request has no launch command. Cause unknown.
+	RuntimeTmuxLaunchCommandCheck ID = "1504000300"
+	// The terminal start request has no launch command. The terminal start request is malformed.
+	RuntimeTmuxLaunchCommandCheckInvalidRequest ID = "1504000320"
+	// The terminal start request has an environment variable name tmux cannot carry. Cause unknown.
+	RuntimeTmuxEnvKeysCheck ID = "1504000400"
+	// The terminal start request has an environment variable name tmux cannot carry. The terminal start request is malformed.
+	RuntimeTmuxEnvKeysCheckInvalidRequest ID = "1504000420"
+	// Writing the agent's launch environment file failed. Cause unknown.
+	RuntimeTmuxLaunchEnvWrite ID = "1504000500"
+	// Writing the agent's launch environment file failed. The operation did not finish in the time allowed.
+	RuntimeTmuxLaunchEnvWriteTimeout ID = "1504000501"
+	// Writing the agent's launch environment file failed. The operation was stopped on purpose before it finished.
+	RuntimeTmuxLaunchEnvWriteCancelled ID = "1504000502"
+	// Writing the agent's launch environment file failed. The OS refused access to a file, folder or action.
+	RuntimeTmuxLaunchEnvWritePermissionDenied ID = "1504000503"
+	// Writing the agent's launch environment file failed. The file or disk can be read but not written.
+	RuntimeTmuxLaunchEnvWriteReadOnly ID = "1504000504"
+	// Writing the agent's launch environment file failed. There is no free space or quota left on the disk.
+	RuntimeTmuxLaunchEnvWriteDiskFull ID = "1504000505"
+	// Writing the agent's launch environment file failed. A file path is longer than the OS allows.
+	RuntimeTmuxLaunchEnvWritePathTooLong ID = "1504000506"
+	// Writing the agent's launch environment file failed. A file or folder that should exist does not.
+	RuntimeTmuxLaunchEnvWriteNotFound ID = "1504000507"
+	// Creating the agent's tmux session (tmux new-session) failed. Cause unknown.
+	RuntimeTmuxSessionNew ID = "1504000600"
+	// Creating the agent's tmux session (tmux new-session) failed. The operation did not finish in the time allowed.
+	RuntimeTmuxSessionNewTimeout ID = "1504000601"
+	// Creating the agent's tmux session (tmux new-session) failed. The operation was stopped on purpose before it finished.
+	RuntimeTmuxSessionNewCancelled ID = "1504000602"
+	// Creating the agent's tmux session (tmux new-session) failed. The OS refused access to a file, folder or action.
+	RuntimeTmuxSessionNewPermissionDenied ID = "1504000603"
+	// Creating the agent's tmux session (tmux new-session) failed. A file or folder that should exist does not.
+	RuntimeTmuxSessionNewNotFound ID = "1504000607"
+	// Creating the agent's tmux session (tmux new-session) failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimeTmuxSessionNewBinaryMissing ID = "1504000611"
+	// Creating the agent's tmux session (tmux new-session) failed. A child process was ended by a signal.
+	RuntimeTmuxSessionNewKilled ID = "1504000612"
+	// Creating the agent's tmux session (tmux new-session) failed. A child process exited with a failure status.
+	RuntimeTmuxSessionNewExitedNonZero ID = "1504000613"
+	// Checking the new tmux pane started in the workspace failed. Cause unknown.
+	RuntimeTmuxPaneDirVerify ID = "1504000700"
+	// Checking the new tmux pane started in the workspace failed. The operation did not finish in the time allowed.
+	RuntimeTmuxPaneDirVerifyTimeout ID = "1504000701"
+	// Checking the new tmux pane started in the workspace failed. The operation was stopped on purpose before it finished.
+	RuntimeTmuxPaneDirVerifyCancelled ID = "1504000702"
+	// Checking the new tmux pane started in the workspace failed. The OS refused access to a file, folder or action.
+	RuntimeTmuxPaneDirVerifyPermissionDenied ID = "1504000703"
+	// Checking the new tmux pane started in the workspace failed. A file or folder that should exist does not.
+	RuntimeTmuxPaneDirVerifyNotFound ID = "1504000707"
+	// Checking the new tmux pane started in the workspace failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimeTmuxPaneDirVerifyBinaryMissing ID = "1504000711"
+	// Checking the new tmux pane started in the workspace failed. A child process was ended by a signal.
+	RuntimeTmuxPaneDirVerifyKilled ID = "1504000712"
+	// Checking the new tmux pane started in the workspace failed. A child process exited with a failure status.
+	RuntimeTmuxPaneDirVerifyExitedNonZero ID = "1504000713"
+	// Turning off the new tmux session's status bar failed. Cause unknown.
+	RuntimeTmuxStatusSet ID = "1504000800"
+	// Turning off the new tmux session's status bar failed. The operation did not finish in the time allowed.
+	RuntimeTmuxStatusSetTimeout ID = "1504000801"
+	// Turning off the new tmux session's status bar failed. The operation was stopped on purpose before it finished.
+	RuntimeTmuxStatusSetCancelled ID = "1504000802"
+	// Turning off the new tmux session's status bar failed. The OS refused access to a file, folder or action.
+	RuntimeTmuxStatusSetPermissionDenied ID = "1504000803"
+	// Turning off the new tmux session's status bar failed. A file or folder that should exist does not.
+	RuntimeTmuxStatusSetNotFound ID = "1504000807"
+	// Turning off the new tmux session's status bar failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimeTmuxStatusSetBinaryMissing ID = "1504000811"
+	// Turning off the new tmux session's status bar failed. A child process was ended by a signal.
+	RuntimeTmuxStatusSetKilled ID = "1504000812"
+	// Turning off the new tmux session's status bar failed. A child process exited with a failure status.
+	RuntimeTmuxStatusSetExitedNonZero ID = "1504000813"
+	// Turning on mouse mode in the new tmux session failed. Cause unknown.
+	RuntimeTmuxMouseSet ID = "1504000900"
+	// Turning on mouse mode in the new tmux session failed. The operation did not finish in the time allowed.
+	RuntimeTmuxMouseSetTimeout ID = "1504000901"
+	// Turning on mouse mode in the new tmux session failed. The operation was stopped on purpose before it finished.
+	RuntimeTmuxMouseSetCancelled ID = "1504000902"
+	// Turning on mouse mode in the new tmux session failed. The OS refused access to a file, folder or action.
+	RuntimeTmuxMouseSetPermissionDenied ID = "1504000903"
+	// Turning on mouse mode in the new tmux session failed. A file or folder that should exist does not.
+	RuntimeTmuxMouseSetNotFound ID = "1504000907"
+	// Turning on mouse mode in the new tmux session failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimeTmuxMouseSetBinaryMissing ID = "1504000911"
+	// Turning on mouse mode in the new tmux session failed. A child process was ended by a signal.
+	RuntimeTmuxMouseSetKilled ID = "1504000912"
+	// Turning on mouse mode in the new tmux session failed. A child process exited with a failure status.
+	RuntimeTmuxMouseSetExitedNonZero ID = "1504000913"
+	// Setting the new tmux session's window size policy failed. Cause unknown.
+	RuntimeTmuxWindowSizeSet ID = "1504001000"
+	// Setting the new tmux session's window size policy failed. The operation did not finish in the time allowed.
+	RuntimeTmuxWindowSizeSetTimeout ID = "1504001001"
+	// Setting the new tmux session's window size policy failed. The operation was stopped on purpose before it finished.
+	RuntimeTmuxWindowSizeSetCancelled ID = "1504001002"
+	// Setting the new tmux session's window size policy failed. The OS refused access to a file, folder or action.
+	RuntimeTmuxWindowSizeSetPermissionDenied ID = "1504001003"
+	// Setting the new tmux session's window size policy failed. A file or folder that should exist does not.
+	RuntimeTmuxWindowSizeSetNotFound ID = "1504001007"
+	// Setting the new tmux session's window size policy failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimeTmuxWindowSizeSetBinaryMissing ID = "1504001011"
+	// Setting the new tmux session's window size policy failed. A child process was ended by a signal.
+	RuntimeTmuxWindowSizeSetKilled ID = "1504001012"
+	// Setting the new tmux session's window size policy failed. A child process exited with a failure status.
+	RuntimeTmuxWindowSizeSetExitedNonZero ID = "1504001013"
+	// Setting the new tmux session's detach-on-destroy option failed. Cause unknown.
+	RuntimeTmuxDetachOnDestroySet ID = "1504001100"
+	// Setting the new tmux session's detach-on-destroy option failed. The operation did not finish in the time allowed.
+	RuntimeTmuxDetachOnDestroySetTimeout ID = "1504001101"
+	// Setting the new tmux session's detach-on-destroy option failed. The operation was stopped on purpose before it finished.
+	RuntimeTmuxDetachOnDestroySetCancelled ID = "1504001102"
+	// Setting the new tmux session's detach-on-destroy option failed. The OS refused access to a file, folder or action.
+	RuntimeTmuxDetachOnDestroySetPermissionDenied ID = "1504001103"
+	// Setting the new tmux session's detach-on-destroy option failed. A file or folder that should exist does not.
+	RuntimeTmuxDetachOnDestroySetNotFound ID = "1504001107"
+	// Setting the new tmux session's detach-on-destroy option failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimeTmuxDetachOnDestroySetBinaryMissing ID = "1504001111"
+	// Setting the new tmux session's detach-on-destroy option failed. A child process was ended by a signal.
+	RuntimeTmuxDetachOnDestroySetKilled ID = "1504001112"
+	// Setting the new tmux session's detach-on-destroy option failed. A child process exited with a failure status.
+	RuntimeTmuxDetachOnDestroySetExitedNonZero ID = "1504001113"
+	// Checking the new tmux session is alive failed. Cause unknown.
+	RuntimeTmuxSessionVerify ID = "1504001200"
+	// Checking the new tmux session is alive failed. The operation did not finish in the time allowed.
+	RuntimeTmuxSessionVerifyTimeout ID = "1504001201"
+	// Checking the new tmux session is alive failed. The operation was stopped on purpose before it finished.
+	RuntimeTmuxSessionVerifyCancelled ID = "1504001202"
+	// Checking the new tmux session is alive failed. The OS refused access to a file, folder or action.
+	RuntimeTmuxSessionVerifyPermissionDenied ID = "1504001203"
+	// Checking the new tmux session is alive failed. A file or folder that should exist does not.
+	RuntimeTmuxSessionVerifyNotFound ID = "1504001207"
+	// Checking the new tmux session is alive failed. A program AO needs to run is not installed or not on the PATH.
+	RuntimeTmuxSessionVerifyBinaryMissing ID = "1504001211"
+	// Checking the new tmux session is alive failed. A child process was ended by a signal.
+	RuntimeTmuxSessionVerifyKilled ID = "1504001212"
+	// Checking the new tmux session is alive failed. A child process exited with a failure status.
+	RuntimeTmuxSessionVerifyExitedNonZero ID = "1504001213"
+	// Checking the new tmux session is alive failed. The agent's tmux session ended before it was ready.
+	RuntimeTmuxSessionVerifyAgentExitedEarly ID = "1504001221"
 )
 
 // Shared causes: the same failure in every area (docs/error-ids.md).
@@ -1591,6 +1737,14 @@ const (
 const (
 	// The terminal runtime in use cannot do this.
 	RuntimeRuntimeselectCauseUnsupported Cause = 20
+)
+
+// RuntimeTmux causes.
+const (
+	// The terminal start request is malformed.
+	RuntimeTmuxCauseInvalidRequest Cause = 20
+	// The agent's tmux session ended before it was ready.
+	RuntimeTmuxCauseAgentExitedEarly Cause = 21
 )
 
 // Cause tables for errid.ForCause, one per active place.
@@ -1839,4 +1993,28 @@ var (
 	RuntimeRuntimeselectRestartCheckCauses = Causes{0: RuntimeRuntimeselectRestartCheck, RuntimeRuntimeselectCauseUnsupported: RuntimeRuntimeselectRestartCheckUnsupported}
 	// The terminal runtime cannot bound an agent's process roots.
 	RuntimeRuntimeselectProcessRootsCheckCauses = Causes{0: RuntimeRuntimeselectProcessRootsCheck, RuntimeRuntimeselectCauseUnsupported: RuntimeRuntimeselectProcessRootsCheckUnsupported}
+	// The session ID cannot name a tmux session.
+	RuntimeTmuxSessionNameCheckCauses = Causes{0: RuntimeTmuxSessionNameCheck, RuntimeTmuxCauseInvalidRequest: RuntimeTmuxSessionNameCheckInvalidRequest}
+	// The terminal start request has no workspace path.
+	RuntimeTmuxWorkspaceCheckCauses = Causes{0: RuntimeTmuxWorkspaceCheck, RuntimeTmuxCauseInvalidRequest: RuntimeTmuxWorkspaceCheckInvalidRequest}
+	// The terminal start request has no launch command.
+	RuntimeTmuxLaunchCommandCheckCauses = Causes{0: RuntimeTmuxLaunchCommandCheck, RuntimeTmuxCauseInvalidRequest: RuntimeTmuxLaunchCommandCheckInvalidRequest}
+	// The terminal start request has an environment variable name tmux cannot carry.
+	RuntimeTmuxEnvKeysCheckCauses = Causes{0: RuntimeTmuxEnvKeysCheck, RuntimeTmuxCauseInvalidRequest: RuntimeTmuxEnvKeysCheckInvalidRequest}
+	// Writing the agent's launch environment file failed.
+	RuntimeTmuxLaunchEnvWriteCauses = Causes{0: RuntimeTmuxLaunchEnvWrite, CauseTimeout: RuntimeTmuxLaunchEnvWriteTimeout, CauseCancelled: RuntimeTmuxLaunchEnvWriteCancelled, CausePermissionDenied: RuntimeTmuxLaunchEnvWritePermissionDenied, CauseReadOnly: RuntimeTmuxLaunchEnvWriteReadOnly, CauseDiskFull: RuntimeTmuxLaunchEnvWriteDiskFull, CausePathTooLong: RuntimeTmuxLaunchEnvWritePathTooLong, CauseNotFound: RuntimeTmuxLaunchEnvWriteNotFound}
+	// Creating the agent's tmux session (tmux new-session) failed.
+	RuntimeTmuxSessionNewCauses = Causes{0: RuntimeTmuxSessionNew, CauseTimeout: RuntimeTmuxSessionNewTimeout, CauseCancelled: RuntimeTmuxSessionNewCancelled, CausePermissionDenied: RuntimeTmuxSessionNewPermissionDenied, CauseNotFound: RuntimeTmuxSessionNewNotFound, CauseBinaryMissing: RuntimeTmuxSessionNewBinaryMissing, CauseKilled: RuntimeTmuxSessionNewKilled, CauseExitedNonZero: RuntimeTmuxSessionNewExitedNonZero}
+	// Checking the new tmux pane started in the workspace failed.
+	RuntimeTmuxPaneDirVerifyCauses = Causes{0: RuntimeTmuxPaneDirVerify, CauseTimeout: RuntimeTmuxPaneDirVerifyTimeout, CauseCancelled: RuntimeTmuxPaneDirVerifyCancelled, CausePermissionDenied: RuntimeTmuxPaneDirVerifyPermissionDenied, CauseNotFound: RuntimeTmuxPaneDirVerifyNotFound, CauseBinaryMissing: RuntimeTmuxPaneDirVerifyBinaryMissing, CauseKilled: RuntimeTmuxPaneDirVerifyKilled, CauseExitedNonZero: RuntimeTmuxPaneDirVerifyExitedNonZero}
+	// Turning off the new tmux session's status bar failed.
+	RuntimeTmuxStatusSetCauses = Causes{0: RuntimeTmuxStatusSet, CauseTimeout: RuntimeTmuxStatusSetTimeout, CauseCancelled: RuntimeTmuxStatusSetCancelled, CausePermissionDenied: RuntimeTmuxStatusSetPermissionDenied, CauseNotFound: RuntimeTmuxStatusSetNotFound, CauseBinaryMissing: RuntimeTmuxStatusSetBinaryMissing, CauseKilled: RuntimeTmuxStatusSetKilled, CauseExitedNonZero: RuntimeTmuxStatusSetExitedNonZero}
+	// Turning on mouse mode in the new tmux session failed.
+	RuntimeTmuxMouseSetCauses = Causes{0: RuntimeTmuxMouseSet, CauseTimeout: RuntimeTmuxMouseSetTimeout, CauseCancelled: RuntimeTmuxMouseSetCancelled, CausePermissionDenied: RuntimeTmuxMouseSetPermissionDenied, CauseNotFound: RuntimeTmuxMouseSetNotFound, CauseBinaryMissing: RuntimeTmuxMouseSetBinaryMissing, CauseKilled: RuntimeTmuxMouseSetKilled, CauseExitedNonZero: RuntimeTmuxMouseSetExitedNonZero}
+	// Setting the new tmux session's window size policy failed.
+	RuntimeTmuxWindowSizeSetCauses = Causes{0: RuntimeTmuxWindowSizeSet, CauseTimeout: RuntimeTmuxWindowSizeSetTimeout, CauseCancelled: RuntimeTmuxWindowSizeSetCancelled, CausePermissionDenied: RuntimeTmuxWindowSizeSetPermissionDenied, CauseNotFound: RuntimeTmuxWindowSizeSetNotFound, CauseBinaryMissing: RuntimeTmuxWindowSizeSetBinaryMissing, CauseKilled: RuntimeTmuxWindowSizeSetKilled, CauseExitedNonZero: RuntimeTmuxWindowSizeSetExitedNonZero}
+	// Setting the new tmux session's detach-on-destroy option failed.
+	RuntimeTmuxDetachOnDestroySetCauses = Causes{0: RuntimeTmuxDetachOnDestroySet, CauseTimeout: RuntimeTmuxDetachOnDestroySetTimeout, CauseCancelled: RuntimeTmuxDetachOnDestroySetCancelled, CausePermissionDenied: RuntimeTmuxDetachOnDestroySetPermissionDenied, CauseNotFound: RuntimeTmuxDetachOnDestroySetNotFound, CauseBinaryMissing: RuntimeTmuxDetachOnDestroySetBinaryMissing, CauseKilled: RuntimeTmuxDetachOnDestroySetKilled, CauseExitedNonZero: RuntimeTmuxDetachOnDestroySetExitedNonZero}
+	// Checking the new tmux session is alive failed.
+	RuntimeTmuxSessionVerifyCauses = Causes{0: RuntimeTmuxSessionVerify, CauseTimeout: RuntimeTmuxSessionVerifyTimeout, CauseCancelled: RuntimeTmuxSessionVerifyCancelled, CausePermissionDenied: RuntimeTmuxSessionVerifyPermissionDenied, CauseNotFound: RuntimeTmuxSessionVerifyNotFound, CauseBinaryMissing: RuntimeTmuxSessionVerifyBinaryMissing, CauseKilled: RuntimeTmuxSessionVerifyKilled, CauseExitedNonZero: RuntimeTmuxSessionVerifyExitedNonZero, RuntimeTmuxCauseAgentExitedEarly: RuntimeTmuxSessionVerifyAgentExitedEarly}
 )
