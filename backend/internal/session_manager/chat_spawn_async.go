@@ -453,7 +453,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error()); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -461,7 +461,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionReady, ""); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error()); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -480,7 +480,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		fail := func(cause error) (RestoreResult, bool, error) {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, err := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, cause.Error()); err != nil {
+			if _, err := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, cause.Error(), cause); err != nil {
 				return RestoreResult{}, false, errors.Join(cause, err)
 			}
 			return RestoreResult{}, false, cause

@@ -61,6 +61,42 @@ func TestSpawnAsyncChat_FailedStartStoresTheErrorID(t *testing.T) {
 	}
 }
 
+// A retry of a failed start that fails again stores the new failure's ID, on
+// both paths: a live controller that only drains, and a provider conversation
+// that is resumed first. The observer gets the failure itself, not a stand-in.
+func TestRetryFailedChatSpawn_FailedRetryStoresTheErrorID(t *testing.T) {
+	id, ok := errid.Parse("1418000121") // made up: no real ID exists yet
+	if !ok {
+		t.Fatal("made-up test ID did not parse")
+	}
+	for _, live := range []bool{true, false} {
+		launcher := &recordingLauncher{live: live, drainErr: errid.New(id, "controller stopped before dispatch")}
+		m, st, _ := newChatManager(launcher)
+		var observed error
+		m.SetProvisionObserver(func(_ context.Context, _ domain.SessionRecord, state domain.SessionProvisionState, cause error) {
+			if state == domain.SessionProvisionFailed {
+				observed = cause
+			}
+		})
+		st.sessions["mer-1"] = domain.SessionRecord{
+			ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
+			Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+			ProvisionState: domain.SessionProvisionFailed, ProvisionError: "first failure",
+			Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir(), Branch: "ao/mer-1", ProviderConversationID: "thread-existing"},
+		}
+		if _, err := m.ResumeAgentWithMode(context.Background(), "mer-1"); err == nil {
+			t.Fatalf("live=%v: retry succeeded, want the drain failure", live)
+		}
+		stored := st.sessions["mer-1"]
+		if stored.ProvisionState != domain.SessionProvisionFailed || stored.ProvisionErrorID != "1418000121" {
+			t.Errorf("live=%v: stored = state %q, id %q; want failed with 1418000121", live, stored.ProvisionState, stored.ProvisionErrorID)
+		}
+		if got, found := errid.Of(observed); !found || got != id {
+			t.Errorf("live=%v: observer cause %v has ID %q, %v; want %q", live, observed, got, found, id)
+		}
+	}
+}
+
 // The synchronous spawn path, through the manager's own wrapping: the stage
 // wrap ("spawn %s: %w: %w"), the step-and-cause classification, and for a
 // runtime create the manager's own RedactError over the project's env values.
