@@ -57,8 +57,9 @@ describe("cloud startup checklist", () => {
 			observedState: "running", runtimeConnected: true,
 			startupError: { code: "repository_checkout_failed", at: "2026-11-01T00:01:00Z", message: "Couldn't check out the repository.", detail: "fatal: not found" },
 		}), turns({ id: "t1", state: "queued" }));
-		expect(failed).toMatchObject({ failed: true, error: "Couldn't check out the repository.\nfatal: not found" });
-		expect(statuses(failed)).toEqual(["done", "done", "failed"]);
+		expect(failed).toMatchObject({ failed: true, error: "Couldn't check out the repository.\nfatal: not found", labels: { worktree: "Prepare the workspace" } });
+		// A checkout fails at the workspace step, as on the desktop.
+		expect(statuses(failed)).toEqual(["failed", "pending", "pending"]);
 		expect(startupVisible(failed, turns({ id: "t1", state: "queued" }))).toBe(true);
 	});
 });

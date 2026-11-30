@@ -1,5 +1,5 @@
 import type { ConversationTurn } from "../chat/types";
-import { cloudLifecycleStage, cloudStartupProblem } from "./lifecycle";
+import { cloudDelivery, type CloudDelivery } from "../../../shared/cloud/session-lifecycle";
 import type { CloudSession } from "./types";
 
 // Where a Cloud session's messages stand, read from what the control plane
@@ -15,28 +15,9 @@ import type { CloudSession } from "./types";
 // withdraws the message for good (the control plane ends it as deleted), so
 // Stop must never reach one.
 
-/** Why a session is not taking messages now. */
-export type CloudDeliveryHold = "paused" | "waking" | "starting" | "start_failed" | "archived" | "unknown";
-
-/**
- * Whether the session takes messages now: open while a worker is connected and
- * its start has not failed. Otherwise its messages wait, saved, for the reason given.
- */
-export type CloudDelivery = { state: "open" } | { state: "held"; reason: CloudDeliveryHold };
-
-export function cloudDelivery(session: CloudSession): CloudDelivery {
-	if (session.isTerminated) return { state: "held", reason: "archived" };
-	if (cloudStartupProblem(session)?.phase === "failed") return { state: "held", reason: "start_failed" };
-	switch (cloudLifecycleStage(session)) {
-		case "connected": return { state: "open" };
-		case "paused": return { state: "held", reason: "paused" };
-		case "resuming": return { state: "held", reason: "waking" };
-		case "provisioning":
-		case "starting":
-		case "restoring": return { state: "held", reason: "starting" };
-		default: return { state: "held", reason: "unknown" };
-	}
-}
+// Whether the session takes messages now is the shared model's (cloudDelivery):
+// open while a worker is connected and its start has not failed.
+export { cloudDelivery, type CloudDelivery, type CloudDeliveryHold } from "../../../shared/cloud/session-lifecycle";
 
 type Turn = Pick<ConversationTurn, "id" | "state">;
 

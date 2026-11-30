@@ -1,0 +1,81 @@
+import { describe, expect, it, vi } from "vitest";
+import { stepStatus } from "../session/sessionStartup";
+import { createCloudClient } from "./client";
+import { CloudError } from "./errors";
+import { recoverCloudStartup } from "./recovery";
+import { cloudStartupView } from "./startup";
+import type { CloudSession } from "./types";
+
+// Seen on the phone: a Cloud chat idle since 22 Nov showed "The session failed
+// to start — Repository checkout failed", and its Retry answered "This session
+// is not waiting on a failed startup, so there is nothing to retry." The
+// worker had checked in and then failed the checkout; the phone retried the
+// worker's bootstrap (startup-retry), which the control plane refuses once a
+// worker checked in or the session is paused. Only the worker can retry its
+// checkout (workspace/checkout), as the desktop asks it to.
+
+const checkoutFailed = { code: "repository_checkout_failed", at: "2026-11-22T10:00:00Z", message: "Repository checkout failed. Check this project's GitHub access, then reopen this session to retry." };
+const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
+	id: "s1", orgId: "o", projectId: "p", kind: "worker", harness: "claude-code", displayName: "Plan", branch: "ao/plan",
+	mode: "trusted", interfaceMode: "chat", activityState: "idle", status: "working", runtimeConnected: false,
+	isTerminated: false, createdAt: "2026-11-20T00:00:00Z", updatedAt: "2026-11-22T00:00:00Z",
+	desiredState: "paused", observedState: "stopped", startupError: checkoutFailed, ...overrides,
+});
+const worked = { turns: [{ id: "t1", state: "completed" }] } as never;
+
+describe("a paused Cloud chat whose checkout failed", () => {
+	it("shows the failed checklist in the conversation, stopped at the workspace step", () => {
+		const view = cloudStartupView(session(), worked);
+		expect(view).toMatchObject({ failed: true });
+		expect(view?.steps.map((step) => stepStatus(step, true))).toEqual(["failed", "pending", "pending"]);
+		expect(view?.labels).toEqual({ worktree: "Prepare the workspace" });
+	});
+
+	it("stops a failed Setup at the Setup step and a failed agent start at the agent step", () => {
+		const at = (code: string) => cloudStartupView(session({ startupError: { ...checkoutFailed, code } }), worked)?.steps.map((step) => stepStatus(step, true));
+		expect(at("project_setup_failed")).toEqual(["done", "failed", "pending"]);
+		expect(at("agent_start_failed")).toEqual(["done", "done", "failed"]);
+	});
+
+	it("retries by waking the session and asking its worker for the checkout, never startup-retry", async () => {
+		const calls: string[] = [];
+		const client = {
+			resumeSession: vi.fn(async () => { calls.push("resume"); }),
+			requestWorkspaceCheckout: vi.fn(async () => {
+				calls.push("checkout");
+				// The woken worker connects a moment after the wake.
+				if (calls.filter((call) => call === "checkout").length === 1) throw new CloudError("The session worker is not connected.", { status: 409, code: "WORKER_UNAVAILABLE" });
+				return { requested: true };
+			}),
+			retryStartup: vi.fn(async () => { calls.push("startup-retry"); return { session: session() }; }),
+		};
+		await recoverCloudStartup(client, "o", session(), { intervalMs: 0 });
+		expect(calls).toEqual(["resume", "checkout", "checkout"]);
+		expect(client.retryStartup).not.toHaveBeenCalled();
+	});
+
+	it("retries a start the control plane gave up on with startup-retry", async () => {
+		const client = { resumeSession: vi.fn(), requestWorkspaceCheckout: vi.fn(), retryStartup: vi.fn(async () => ({ session: session() })) };
+		const parked = session({ desiredState: "running", observedState: "terminated", runtimeState: "terminated", startupError: { code: "worker_never_started", at: "2026-11-22T10:00:00Z", message: "The worker never started." } });
+		await recoverCloudStartup(client, "o", parked, { intervalMs: 0 });
+		expect(client.retryStartup).toHaveBeenCalledWith("o", "s1");
+		expect(client.requestWorkspaceCheckout).not.toHaveBeenCalled();
+	});
+});
+
+describe("the Cloud client's workspace checkout", () => {
+	it("posts to the session's workspace/checkout", async () => {
+		const calls: { url: string; method?: string }[] = [];
+		const client = createCloudClient({
+			baseUrl: "https://cloud.example.test",
+			getToken: async () => "access",
+			newKey: () => "k",
+			fetch: (async (url: string, init: RequestInit) => {
+				calls.push({ url, method: init.method });
+				return new Response(JSON.stringify({ requested: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+			}) as unknown as typeof fetch,
+		});
+		await expect(client.requestWorkspaceCheckout("o", "s1")).resolves.toEqual({ requested: true });
+		expect(calls).toEqual([{ url: "https://cloud.example.test/api/cloud/v1/orgs/o/sessions/s1/workspace/checkout", method: "POST" }]);
+	});
+});

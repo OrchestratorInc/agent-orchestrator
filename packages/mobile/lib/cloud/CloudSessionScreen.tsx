@@ -59,7 +59,8 @@ import { CloudTerminalView } from "./CloudTerminalView";
 import { cloudErrorMessage } from "./errors";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
 import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "./interfaceSwitchCopy";
-import { cloudChatStageTitle, cloudLifecycleStage, cloudStartupProblem } from "./lifecycle";
+import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
+import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
@@ -533,7 +534,6 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	}
 
 	const stage = cloudLifecycleStage(session);
-	const problem = cloudStartupProblem(session);
 	const wake = conversation.wake;
 	const stageTitle = cloudChatStageTitle(stage, {
 		agentLive: connectedOnce || agentWorking,
@@ -543,24 +543,34 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	const checklist = current === "chat" && Boolean(startup);
 	const timelineStartup: TimelineStartup | undefined = startup ? { view: startup, visible: startupVisible(startup, snapshot ?? undefined), onRetry: retryStart, retrying: busyAction === "retry" } : undefined;
 	const startingAgentName = timelineStartup?.visible && !startup?.failed ? startup?.agentName : undefined;
+	// One notice, in the order the desktop shows them (the shared model): Paused
+	// or Waking up is never hidden by a failure, which the chat's checklist shows.
+	const sessionNotice = cloudSessionNotice(session, { wake: wake.phase, checklistShowsWorkspaceFailure: checklist });
+	const retryAction = busyAction === "retry" ? "Retrying…" : "Retry";
+	const failureBody = (message: string | undefined, detail: string | undefined) =>
+		[message ?? "Orchestrator Cloud stopped starting this session.", detail?.slice(-200)].filter(Boolean).join(" ");
 
 	const banners = (
 		<>
-			{terminated ? (
+			{sessionNotice?.kind === "archived" ? (
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" body="Restore it to continue where it left off." action={busyAction === "restore" ? "Restoring…" : "Restore"} onPress={busyAction ? undefined : restore} />
-			) : problem?.phase === "failed" ? (
-				checklist ? null : <InlineBanner accessibilityRole="alert" tone="danger" icon="warning" title="The session failed to start" body={problem.detail ? `${problem.message} ${problem.detail.slice(-200)}` : problem.message} action={busyAction === "retry" ? "Retrying…" : "Retry"} onPress={busyAction ? undefined : retryStart} />
-			) : wake.phase === "refused" ? (
+			) : sessionNotice?.kind === "wake_refused" && wake.phase === "refused" ? (
 				// The plan refused the wake: say so and when it lifts, rather than spin.
 				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached" body={[wake.message, wake.reset].filter(Boolean).join(" ")} action="Try again" onPress={conversation.retryWake} />
-			) : wake.phase === "failed" ? (
+			) : sessionNotice?.kind === "wake_failed" && wake.phase === "failed" ? (
 				<InlineBanner tone="danger" icon="warning" title="Couldn't wake this session" body={wake.message} action="Retry" onPress={conversation.retryWake} />
-			) : stage === "paused" ? (
-				<InlineBanner tone="muted" icon={wake.phase === "waking" ? "busy" : "idle"} title={wake.phase === "waking" ? "Waking up" : "Paused"} body={wake.phase === "waking" ? "Starting its sandbox so the agent can continue." : "It wakes when you send a message."} />
-			) : stageTitle ? (
+			) : sessionNotice?.kind === "waking" ? (
+				<InlineBanner tone="muted" icon="busy" title="Waking up" body="Starting its sandbox so the agent can continue." />
+			) : sessionNotice?.kind === "paused" ? (
+				<InlineBanner tone="muted" icon="idle" title="Paused" body="It wakes when you send a message." />
+			) : sessionNotice?.kind === "start_failed" || sessionNotice?.kind === "workspace_failed" ? (
+				checklist ? null : <InlineBanner accessibilityRole="alert" tone="danger" icon="warning" title="The session failed to start" body={failureBody(sessionNotice.problem.message, "detail" in sessionNotice.problem ? sessionNotice.problem.detail : undefined)} action={retryAction} onPress={busyAction ? undefined : retryStart} />
+			) : sessionNotice?.kind === "retrying" ? (
 				// A first start reads as the checklist; only a retry's reason joins it.
-				checklist ? (problem?.phase === "retrying" ? <InlineBanner tone="muted" icon="busy" title="Still starting" body={problem.message} /> : null)
-					: <InlineBanner tone="muted" icon="busy" title={stageTitle} body={problem?.phase === "retrying" ? problem.message : "Messages you send now are delivered once the agent is ready."} />
+				checklist ? <InlineBanner tone="muted" icon="busy" title="Still starting" body={sessionNotice.problem.message} />
+					: <InlineBanner tone="muted" icon="busy" title={stageTitle ?? "Starting"} body={sessionNotice.problem.message} />
+			) : sessionNotice?.kind === "stage" && stageTitle && !checklist ? (
+				<InlineBanner tone="muted" icon="busy" title={stageTitle} body="Messages you send now are delivered once the agent is ready." />
 			) : null}
 			{switchActive && !switchCardShown ? (
 				<InlineBanner

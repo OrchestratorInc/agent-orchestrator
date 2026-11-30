@@ -10,6 +10,7 @@ import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage } from "./lifecycle";
+import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession } from "./types";
 
@@ -145,6 +146,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const lastPoll = useRef(0);
 	const [foreground, setForeground] = useState(() => shouldPoll(AppState.currentState));
 	const resumed = useRef(false);
+	const checkedOut = useRef(false);
 
 	/** Holds the list and what it lacks, and keeps them for a reopen. */
 	const hold = useCallback((key: string | undefined, nextEvents: CloudClientEvent[], nextHistory: CloudChatHistory | undefined) => {
@@ -167,6 +169,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		setError(null);
 		setWake({ phase: "idle" });
 		resumed.current = false;
+		checkedOut.current = false;
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [orgId, sessionId]);
@@ -302,15 +305,29 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		};
 	}, [active, chatKey, client, eventsLoaded, foreground, hold, orgId, sessionId]);
 
+	// Opening a session asks its worker, once per visit, to prepare the
+	// workspace (which retries a recorded checkout failure), as the desktop does
+	// (cloudCheckoutOnOpen). A paused session asks once its wake is accepted.
+	const askCheckout = useCallback((opened: CloudSession) => {
+		if (!orgId || checkedOut.current) return;
+		checkedOut.current = true;
+		// The notice already says what is wrong; a refused checkout changes nothing.
+		void checkoutOnOpen(client, orgId, opened)?.then(() => loadSession(), () => undefined);
+	}, [client, loadSession, orgId]);
+	useEffect(() => {
+		if (!active || !session || session.isTerminated || checkedOut.current || cloudLifecycleStage(session) === "paused") return;
+		askCheckout(session);
+	}, [active, askCheckout, session]);
 	// Opening a paused session wakes it, once per visit (the desktop does the same).
 	useEffect(() => {
 		if (!active || !orgId || !session || resumed.current || session.isTerminated) return;
-		const stage = cloudLifecycleStage(session);
-		if (stage !== "paused") return;
+		const opened = session;
+		if (cloudLifecycleStage(opened) !== "paused") return;
 		resumed.current = true;
 		setWake({ phase: "waking" });
 		void client.resumeSession(orgId, sessionId).then(() => {
 			setWake({ phase: "idle" });
+			askCheckout(opened);
 			return loadSession();
 		}).catch((cause) => {
 			if (cause instanceof CloudError && cause.code === "SESSION_TERMINATED") setWake({ phase: "idle" });
@@ -505,11 +522,12 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		await Promise.all([loadSession(), loadEvents()]);
 	}, [loadEvents, loadSession]);
 
+	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
 	const retryStartup = useCallback(async () => {
-		if (!orgId) return;
-		const { session: next } = await client.retryStartup(orgId, sessionId);
-		setSession(next);
-	}, [client, orgId, sessionId]);
+		if (!orgId || !session) return;
+		await recoverCloudStartup(client, orgId, session);
+		await loadSession();
+	}, [client, loadSession, orgId, session]);
 
 	return {
 		session,
