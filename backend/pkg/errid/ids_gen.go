@@ -725,6 +725,124 @@ const (
 	ServiceChatControllerReadyNotifyRecoveryInconclusive ID = "1215002124"
 	// Recording the started chat controller on the session failed. The session no longer exists.
 	ServiceChatControllerReadyNotifySessionNotFound ID = "1215002127"
+	// Building the PATH that puts AO's own ao first for a session failed. Cause unknown.
+	AgentlaunchPinnedPathResolve ID = "1348000100"
+	// Building the PATH that puts AO's own ao first for a session failed. The OS refused access to a file, folder or action.
+	AgentlaunchPinnedPathResolvePermissionDenied ID = "1348000103"
+	// Building the PATH that puts AO's own ao first for a session failed. A file or folder that should exist does not.
+	AgentlaunchPinnedPathResolveNotFound ID = "1348000107"
+	// Finding the ao executable sessions should run failed. Cause unknown.
+	AgentlaunchExecutableResolve ID = "1348000200"
+	// Finding the ao executable sessions should run failed. The OS refused access to a file, folder or action.
+	AgentlaunchExecutableResolvePermissionDenied ID = "1348000203"
+	// Finding the ao executable sessions should run failed. A file or folder that should exist does not.
+	AgentlaunchExecutableResolveNotFound ID = "1348000207"
+	// Pointing the stable ao link at the running AppImage failed. Cause unknown.
+	AgentlaunchStableExecutableSetup ID = "1348000300"
+	// Pointing the stable ao link at the running AppImage failed. The operation did not finish in the time allowed.
+	AgentlaunchStableExecutableSetupTimeout ID = "1348000301"
+	// Pointing the stable ao link at the running AppImage failed. The operation was stopped on purpose before it finished.
+	AgentlaunchStableExecutableSetupCancelled ID = "1348000302"
+	// Pointing the stable ao link at the running AppImage failed. The OS refused access to a file, folder or action.
+	AgentlaunchStableExecutableSetupPermissionDenied ID = "1348000303"
+	// Pointing the stable ao link at the running AppImage failed. The file or disk can be read but not written.
+	AgentlaunchStableExecutableSetupReadOnly ID = "1348000304"
+	// Pointing the stable ao link at the running AppImage failed. There is no free space or quota left on the disk.
+	AgentlaunchStableExecutableSetupDiskFull ID = "1348000305"
+	// Pointing the stable ao link at the running AppImage failed. A file path is longer than the OS allows.
+	AgentlaunchStableExecutableSetupPathTooLong ID = "1348000306"
+	// Pointing the stable ao link at the running AppImage failed. A file or folder that should exist does not.
+	AgentlaunchStableExecutableSetupNotFound ID = "1348000307"
+	// Pointing the stable ao link at the running AppImage failed. A file or folder that must be new already exists.
+	AgentlaunchStableExecutableSetupAlreadyExists ID = "1348000308"
+	// Pointing the stable ao link at the running AppImage failed. A file, folder or port is held open by another process.
+	AgentlaunchStableExecutableSetupInUse ID = "1348000309"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. Cause unknown.
+	AgentlaunchLoginShellEnvBuild ID = "1348000400"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. The operation did not finish in the time allowed.
+	AgentlaunchLoginShellEnvBuildTimeout ID = "1348000401"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. The operation was stopped on purpose before it finished.
+	AgentlaunchLoginShellEnvBuildCancelled ID = "1348000402"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. The OS refused access to a file, folder or action.
+	AgentlaunchLoginShellEnvBuildPermissionDenied ID = "1348000403"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. The file or disk can be read but not written.
+	AgentlaunchLoginShellEnvBuildReadOnly ID = "1348000404"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. There is no free space or quota left on the disk.
+	AgentlaunchLoginShellEnvBuildDiskFull ID = "1348000405"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. A file path is longer than the OS allows.
+	AgentlaunchLoginShellEnvBuildPathTooLong ID = "1348000406"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. A file or folder that should exist does not.
+	AgentlaunchLoginShellEnvBuildNotFound ID = "1348000407"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. A file or folder that must be new already exists.
+	AgentlaunchLoginShellEnvBuildAlreadyExists ID = "1348000408"
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed. A file, folder or port is held open by another process.
+	AgentlaunchLoginShellEnvBuildInUse ID = "1348000409"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. Cause unknown.
+	AgentlaunchShimDirPrepare ID = "1348000500"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. The operation did not finish in the time allowed.
+	AgentlaunchShimDirPrepareTimeout ID = "1348000501"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. The operation was stopped on purpose before it finished.
+	AgentlaunchShimDirPrepareCancelled ID = "1348000502"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. The OS refused access to a file, folder or action.
+	AgentlaunchShimDirPreparePermissionDenied ID = "1348000503"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. The file or disk can be read but not written.
+	AgentlaunchShimDirPrepareReadOnly ID = "1348000504"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. There is no free space or quota left on the disk.
+	AgentlaunchShimDirPrepareDiskFull ID = "1348000505"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. A file path is longer than the OS allows.
+	AgentlaunchShimDirPreparePathTooLong ID = "1348000506"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. A file or folder that should exist does not.
+	AgentlaunchShimDirPrepareNotFound ID = "1348000507"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. A file or folder that must be new already exists.
+	AgentlaunchShimDirPrepareAlreadyExists ID = "1348000508"
+	// Preparing the folder that pins AO's ao on a session's PATH failed. A file, folder or port is held open by another process.
+	AgentlaunchShimDirPrepareInUse ID = "1348000509"
+	// Installing the ao.exe shim on Windows failed. Cause unknown.
+	AgentlaunchWindowsShimInstall ID = "1348000600"
+	// Installing the ao.exe shim on Windows failed. The operation did not finish in the time allowed.
+	AgentlaunchWindowsShimInstallTimeout ID = "1348000601"
+	// Installing the ao.exe shim on Windows failed. The operation was stopped on purpose before it finished.
+	AgentlaunchWindowsShimInstallCancelled ID = "1348000602"
+	// Installing the ao.exe shim on Windows failed. The OS refused access to a file, folder or action.
+	AgentlaunchWindowsShimInstallPermissionDenied ID = "1348000603"
+	// Installing the ao.exe shim on Windows failed. The file or disk can be read but not written.
+	AgentlaunchWindowsShimInstallReadOnly ID = "1348000604"
+	// Installing the ao.exe shim on Windows failed. There is no free space or quota left on the disk.
+	AgentlaunchWindowsShimInstallDiskFull ID = "1348000605"
+	// Installing the ao.exe shim on Windows failed. A file path is longer than the OS allows.
+	AgentlaunchWindowsShimInstallPathTooLong ID = "1348000606"
+	// Installing the ao.exe shim on Windows failed. A file or folder that should exist does not.
+	AgentlaunchWindowsShimInstallNotFound ID = "1348000607"
+	// Installing the ao.exe shim on Windows failed. A file or folder that must be new already exists.
+	AgentlaunchWindowsShimInstallAlreadyExists ID = "1348000608"
+	// Installing the ao.exe shim on Windows failed. A file, folder or port is held open by another process.
+	AgentlaunchWindowsShimInstallInUse ID = "1348000609"
+	// Writing an agent's launch spec file failed. Cause unknown.
+	AgentlaunchLaunchSpecWrite ID = "1348000700"
+	// Writing an agent's launch spec file failed. The operation did not finish in the time allowed.
+	AgentlaunchLaunchSpecWriteTimeout ID = "1348000701"
+	// Writing an agent's launch spec file failed. The operation was stopped on purpose before it finished.
+	AgentlaunchLaunchSpecWriteCancelled ID = "1348000702"
+	// Writing an agent's launch spec file failed. The OS refused access to a file, folder or action.
+	AgentlaunchLaunchSpecWritePermissionDenied ID = "1348000703"
+	// Writing an agent's launch spec file failed. The file or disk can be read but not written.
+	AgentlaunchLaunchSpecWriteReadOnly ID = "1348000704"
+	// Writing an agent's launch spec file failed. There is no free space or quota left on the disk.
+	AgentlaunchLaunchSpecWriteDiskFull ID = "1348000705"
+	// Writing an agent's launch spec file failed. A file path is longer than the OS allows.
+	AgentlaunchLaunchSpecWritePathTooLong ID = "1348000706"
+	// Writing an agent's launch spec file failed. A file or folder that should exist does not.
+	AgentlaunchLaunchSpecWriteNotFound ID = "1348000707"
+	// Writing an agent's launch spec file failed. A file or folder that must be new already exists.
+	AgentlaunchLaunchSpecWriteAlreadyExists ID = "1348000708"
+	// Writing an agent's launch spec file failed. A file, folder or port is held open by another process.
+	AgentlaunchLaunchSpecWriteInUse ID = "1348000709"
+	// Reading an agent's launch spec file failed. Cause unknown.
+	AgentlaunchLaunchSpecRead ID = "1348000800"
+	// Reading an agent's launch spec file failed. The OS refused access to a file, folder or action.
+	AgentlaunchLaunchSpecReadPermissionDenied ID = "1348000803"
+	// Reading an agent's launch spec file failed. A file or folder that should exist does not.
+	AgentlaunchLaunchSpecReadNotFound ID = "1348000807"
 	// Checking the worktree request (project, session and branch) failed. Cause unknown.
 	WorkspaceGitworktreeConfigValidate ID = "1418000100"
 	// Checking the worktree request (project, session and branch) failed. A project, session or path name would leave the managed folder.
@@ -1607,6 +1725,22 @@ var (
 	ServiceChatAgyModelPrepareCauses = Causes{0: ServiceChatAgyModelPrepare, CauseTimeout: ServiceChatAgyModelPrepareTimeout, CauseCancelled: ServiceChatAgyModelPrepareCancelled, CauseNotSignedIn: ServiceChatAgyModelPrepareNotSignedIn}
 	// Recording the started chat controller on the session failed.
 	ServiceChatControllerReadyNotifyCauses = Causes{0: ServiceChatControllerReadyNotify, CauseTimeout: ServiceChatControllerReadyNotifyTimeout, CauseCancelled: ServiceChatControllerReadyNotifyCancelled, CauseDiskFull: ServiceChatControllerReadyNotifyDiskFull, CauseLocked: ServiceChatControllerReadyNotifyLocked, ServiceChatCauseRecoveryInconclusive: ServiceChatControllerReadyNotifyRecoveryInconclusive, ServiceChatCauseSessionNotFound: ServiceChatControllerReadyNotifySessionNotFound}
+	// Building the PATH that puts AO's own ao first for a session failed.
+	AgentlaunchPinnedPathResolveCauses = Causes{0: AgentlaunchPinnedPathResolve, CausePermissionDenied: AgentlaunchPinnedPathResolvePermissionDenied, CauseNotFound: AgentlaunchPinnedPathResolveNotFound}
+	// Finding the ao executable sessions should run failed.
+	AgentlaunchExecutableResolveCauses = Causes{0: AgentlaunchExecutableResolve, CausePermissionDenied: AgentlaunchExecutableResolvePermissionDenied, CauseNotFound: AgentlaunchExecutableResolveNotFound}
+	// Pointing the stable ao link at the running AppImage failed.
+	AgentlaunchStableExecutableSetupCauses = Causes{0: AgentlaunchStableExecutableSetup, CauseTimeout: AgentlaunchStableExecutableSetupTimeout, CauseCancelled: AgentlaunchStableExecutableSetupCancelled, CausePermissionDenied: AgentlaunchStableExecutableSetupPermissionDenied, CauseReadOnly: AgentlaunchStableExecutableSetupReadOnly, CauseDiskFull: AgentlaunchStableExecutableSetupDiskFull, CausePathTooLong: AgentlaunchStableExecutableSetupPathTooLong, CauseNotFound: AgentlaunchStableExecutableSetupNotFound, CauseAlreadyExists: AgentlaunchStableExecutableSetupAlreadyExists, CauseInUse: AgentlaunchStableExecutableSetupInUse}
+	// Writing the login-shell wrappers that keep AO's PATH in a session's shell failed.
+	AgentlaunchLoginShellEnvBuildCauses = Causes{0: AgentlaunchLoginShellEnvBuild, CauseTimeout: AgentlaunchLoginShellEnvBuildTimeout, CauseCancelled: AgentlaunchLoginShellEnvBuildCancelled, CausePermissionDenied: AgentlaunchLoginShellEnvBuildPermissionDenied, CauseReadOnly: AgentlaunchLoginShellEnvBuildReadOnly, CauseDiskFull: AgentlaunchLoginShellEnvBuildDiskFull, CausePathTooLong: AgentlaunchLoginShellEnvBuildPathTooLong, CauseNotFound: AgentlaunchLoginShellEnvBuildNotFound, CauseAlreadyExists: AgentlaunchLoginShellEnvBuildAlreadyExists, CauseInUse: AgentlaunchLoginShellEnvBuildInUse}
+	// Preparing the folder that pins AO's ao on a session's PATH failed.
+	AgentlaunchShimDirPrepareCauses = Causes{0: AgentlaunchShimDirPrepare, CauseTimeout: AgentlaunchShimDirPrepareTimeout, CauseCancelled: AgentlaunchShimDirPrepareCancelled, CausePermissionDenied: AgentlaunchShimDirPreparePermissionDenied, CauseReadOnly: AgentlaunchShimDirPrepareReadOnly, CauseDiskFull: AgentlaunchShimDirPrepareDiskFull, CausePathTooLong: AgentlaunchShimDirPreparePathTooLong, CauseNotFound: AgentlaunchShimDirPrepareNotFound, CauseAlreadyExists: AgentlaunchShimDirPrepareAlreadyExists, CauseInUse: AgentlaunchShimDirPrepareInUse}
+	// Installing the ao.exe shim on Windows failed.
+	AgentlaunchWindowsShimInstallCauses = Causes{0: AgentlaunchWindowsShimInstall, CauseTimeout: AgentlaunchWindowsShimInstallTimeout, CauseCancelled: AgentlaunchWindowsShimInstallCancelled, CausePermissionDenied: AgentlaunchWindowsShimInstallPermissionDenied, CauseReadOnly: AgentlaunchWindowsShimInstallReadOnly, CauseDiskFull: AgentlaunchWindowsShimInstallDiskFull, CausePathTooLong: AgentlaunchWindowsShimInstallPathTooLong, CauseNotFound: AgentlaunchWindowsShimInstallNotFound, CauseAlreadyExists: AgentlaunchWindowsShimInstallAlreadyExists, CauseInUse: AgentlaunchWindowsShimInstallInUse}
+	// Writing an agent's launch spec file failed.
+	AgentlaunchLaunchSpecWriteCauses = Causes{0: AgentlaunchLaunchSpecWrite, CauseTimeout: AgentlaunchLaunchSpecWriteTimeout, CauseCancelled: AgentlaunchLaunchSpecWriteCancelled, CausePermissionDenied: AgentlaunchLaunchSpecWritePermissionDenied, CauseReadOnly: AgentlaunchLaunchSpecWriteReadOnly, CauseDiskFull: AgentlaunchLaunchSpecWriteDiskFull, CausePathTooLong: AgentlaunchLaunchSpecWritePathTooLong, CauseNotFound: AgentlaunchLaunchSpecWriteNotFound, CauseAlreadyExists: AgentlaunchLaunchSpecWriteAlreadyExists, CauseInUse: AgentlaunchLaunchSpecWriteInUse}
+	// Reading an agent's launch spec file failed.
+	AgentlaunchLaunchSpecReadCauses = Causes{0: AgentlaunchLaunchSpecRead, CausePermissionDenied: AgentlaunchLaunchSpecReadPermissionDenied, CauseNotFound: AgentlaunchLaunchSpecReadNotFound}
 	// Checking the worktree request (project, session and branch) failed.
 	WorkspaceGitworktreeConfigValidateCauses = Causes{0: WorkspaceGitworktreeConfigValidate, WorkspaceGitworktreeCauseUnsafePath: WorkspaceGitworktreeConfigValidateUnsafePath}
 	// Finding the project's repository folder failed.

@@ -3123,8 +3123,285 @@
           "paths": [
             "backend/internal/agentlaunch"
           ],
-          "converted": false,
-          "places": []
+          "converted": true,
+          "places": [
+            {
+              "number": 1,
+              "name": "PinnedPathResolve",
+              "file": "env.go",
+              "meaning": "Building the PATH that puts AO's own ao first for a session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "ExecutableResolve",
+              "file": "executable.go",
+              "meaning": "Finding the ao executable sessions should run failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "StableExecutableSetup",
+              "file": "executable.go",
+              "meaning": "Pointing the stable ao link at the running AppImage failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "LoginShellEnvBuild",
+              "file": "loginshell.go",
+              "meaning": "Writing the login-shell wrappers that keep AO's PATH in a session's shell failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "ShimDirPrepare",
+              "file": "pin.go",
+              "meaning": "Preparing the folder that pins AO's ao on a session's PATH failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "WindowsShimInstall",
+              "file": "pin.go",
+              "meaning": "Installing the ao.exe shim on Windows failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "LaunchSpecWrite",
+              "file": "spec.go",
+              "meaning": "Writing an agent's launch spec file failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "LaunchSpecRead",
+              "file": "spec.go",
+              "meaning": "Reading an agent's launch spec file failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 349,
