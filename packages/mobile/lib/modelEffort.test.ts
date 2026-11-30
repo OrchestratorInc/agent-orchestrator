@@ -56,6 +56,16 @@ describe("new task effort sent", () => {
 		expect(spawnEffortToSend(spawnEffortChoices(noDefault, "medium"), "medium", noDefault, false)).toBe("medium");
 	});
 
+	// Cloud's catalog names as a model's default the level the worker that
+	// reported it ran at, not the level a new worker starts at, so the task
+	// would run Claude's own default under a High it showed.
+	it("sends the level shown on Cloud, the catalog's default too", () => {
+		const recorded = { efforts: ["low", "medium", "high"], defaultEffort: "high" };
+		expect(spawnEffortToSend(spawnEffortChoices(recorded, undefined), undefined, recorded, false, true)).toBe("high");
+		expect(spawnEffortToSend(spawnEffortChoices(recorded, "high"), "high", recorded, false, true)).toBe("high");
+		expect(spawnEffortToSend(spawnEffortChoices(noDefault, undefined), undefined, noDefault, true, true)).toBeUndefined();
+	});
+
 	it("sends nothing for a model that takes no effort", () => {
 		expect(spawnEffortToSend([], "high", undefined, false)).toBeUndefined();
 	});
