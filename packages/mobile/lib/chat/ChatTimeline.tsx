@@ -38,7 +38,8 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
 import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { RenderFrame } from "./RenderFrame";
-import { artifactRenderRef, notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
+import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
+import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { HighlightedCodeText } from "./HighlightedCodeText";
 import { caretNotation, commandOutputText } from "./ansi";
 import { userMessageSurfaceStyle } from "./chatChrome";
@@ -117,6 +118,7 @@ import {
 	canRollbackTurn,
 	conversationTimelineRenderPlan,
 	editableHumanTurns,
+	newestLiveGroupIndex,
 	sameEditableTurns,
 	countActivityNodes,
 	partitionTurnItems,
@@ -141,8 +143,9 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, stripSenderPrefix } from "./automationMessages";
+import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { SessionStartupView } from "../session/sessionStartup";
@@ -152,7 +155,9 @@ export type TimelineStartup = { view: SessionStartupView; visible: boolean; onRe
 
 type TimelineRow =
 	| { kind: "single"; key: string; items: [ConversationItem] }
-	| { kind: "activities"; key: string; items: ConversationActivity[] };
+	| { kind: "activities"; key: string; items: ConversationActivity[] }
+	// One PR's review comments and failing CI that came in back to back: one line.
+	| { kind: "pullRequestFeedback"; key: string; pullRequest: PullRequestRef; items: ConversationItem[] };
 
 /**
  * The groups, with each one that has not changed since the last render kept as
@@ -435,7 +440,8 @@ function Timeline({
 	// Only while the turn is the newest row: room above a later row would be a gap.
 	// The message's row is measured from its first frame (so it is not redrawn
 	// once the room comes); the room follows once the keyboard is known.
-	const roomKey = sent && sent.index === groups.length - 1 ? groups[sent.index].key : undefined;
+	// PR feedback queued behind the running turn draws below it, and below its room.
+	const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;
 	const roomItem = roomKey ? sent?.item.id : undefined;
 	const room = roomKey && listHeight && roomKeyboard?.at === sentAt
 		? sentTurnRoom({ listHeight, keyboard: roomKeyboard?.keyboard ?? 0, topClear: underHeader + topInset + space.md, endPad, share: SENT_ROOM_SHARE })
@@ -1003,9 +1009,11 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	// `measured`: drawn in the turn itself, not inside the fold (see `roomStyleFor`).
 	const renderRows = (list: ConversationItem[], measured = true) => activityRuns(list).map((row) => row.kind === "activities"
 		? <ActivityRun key={row.key} activities={row.items} />
-		: measured && row.items[0].id === roomItem
-			? <View key={row.key} onLayout={placeRoom}>{renderItem(row.items[0])}</View>
-			: renderItem(row.items[0], row.key));
+		: row.kind === "pullRequestFeedback"
+			? <PullRequestFeedbackLine key={row.key} messages={row.items} queued={group.turn?.state === "queued"} />
+			: measured && row.items[0].id === roomItem
+				? <View key={row.key} onLayout={placeRoom}>{renderItem(row.items[0])}</View>
+				: renderItem(row.items[0], row.key));
 	const renderItem = (item: ConversationItem, key?: string) => <TimelineItem key={key} item={item} sessionId={sessionId} conversationId={conversationId} completed={group.turn?.state === "completed" && !group.turn.rolledBack} approvalPending={approvalPending} inputPending={inputPending} onDecide={onDecide} onResolveInput={onResolveInput} onEdit={item.turnId && editableTurns?.has(item.turnId) ? onEditMessage : undefined} editor={editorFor(item)} answeredBelow={answeredBelow} />;
 	if (startup) {
 		// The checklist sits exactly where the Working row will, under the brief,
@@ -1184,10 +1192,9 @@ const TimelineItem = memo(function TimelineItem({
 	// A page the agent published with html_render / ao render.
 	const render = item.activityKind === "system" ? readRenderRef(item.detail) : undefined;
 	if (render) return <RenderFrame render={render} />;
-	// An HTML page the agent reported with ao report --artifact, in the same frame.
+	// An HTML page the agent reported with ao report --artifact: named, not framed.
 	const artifact = item.activityKind === "system" ? readArtifactRef(item.detail) : undefined;
-	const artifactPage = artifact ? artifactRenderRef(sessionId, artifact) : undefined;
-	if (artifact && artifactPage) return <RenderFrame render={artifactPage} artifact={{ sessionId, path: artifact.path }} />;
+	if (artifact) return <ReportedArtifactRow sessionId={sessionId} artifact={artifact} reportedAt={item.createdAt} />;
 	if (item.detail?.event === "auth.reauth_required") return <SystemSignal icon="key" danger title="The provider asked you to sign in again" detail={item.detail.reason} />;
 	const handoff = accountHandoffNote(item.detail);
 	if (handoff) return <AccountHandoffRow note={handoff} />;
@@ -1394,6 +1401,13 @@ function activityRuns(items: ConversationItem[]): TimelineRow[] {
 			item.activityKind !== "reasoning" &&
 			item.detail?.event === undefined;
 		const previous = rows[rows.length - 1];
+		const pullRequest = pullRequestFeedbackOf(item);
+		if (pullRequest) {
+			// Keyed by its first message, so the line stays mounted as more arrive.
+			if (previous?.kind === "pullRequestFeedback" && samePullRequest(previous.pullRequest, pullRequest)) previous.items.push(item);
+			else rows.push({ kind: "pullRequestFeedback", key: `pr-feedback:${item.id}`, pullRequest, items: [item] });
+			continue;
+		}
 		if (runnable && previous?.kind === "activities" && previous.items[0]?.turnId === item.turnId) {
 			previous.items.push(item);
 		} else if (runnable) {

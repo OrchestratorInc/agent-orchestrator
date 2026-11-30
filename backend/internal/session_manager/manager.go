@@ -423,7 +423,7 @@ type Store interface {
 	// Kill and successful RestoreAll must remove these rows to prevent
 	// resurrecting sessions the user intentionally terminated.
 	DeleteSessionWorktrees(ctx context.Context, id domain.SessionID) error
-	SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error)
+	SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message, errorID string, now time.Time) (bool, error)
 	SetSessionProvisionSteps(ctx context.Context, id domain.SessionID, steps []domain.SessionProvisionStep, now time.Time) error
 	SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error)
 	SetSessionTaskBranch(ctx context.Context, id domain.SessionID, expectedBranch, branch string, repoBranches map[string]string, now time.Time) (bool, error)
@@ -1073,7 +1073,7 @@ func New(d Deps) *Manager {
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
 		lookPath:                       d.LookPath,
-		kiroEffortProbe:                probeKiroEffortFlag,
+		kiroEffortProbe:                kiroagent.ProbeEffortFlag,
 		executable:                     d.Executable,
 		newLaunchID:                    d.NewLaunchID,
 		codexOperationGate:             defaultCodexOperationGate(d.CodexOperationGate),
@@ -3029,16 +3029,6 @@ func (m *Manager) resolveKiroEffort(ctx context.Context, cfg ports.SpawnConfig, 
 		resolved.Effort = ""
 	}
 	return resolved, nil
-}
-
-// probeKiroEffortFlag reads the installed Kiro CLI's version. A binary that
-// cannot be resolved is left to the launch, which reports it.
-func probeKiroEffortFlag(ctx context.Context) (supported, known bool, version string) {
-	binary, err := kiroagent.ResolveKiroBinary(ctx)
-	if err != nil {
-		return false, false, ""
-	}
-	return kiroagent.EffortFlagSupported(ctx, binary)
 }
 
 // effectiveAgentConfig merges the role override's agent config over the

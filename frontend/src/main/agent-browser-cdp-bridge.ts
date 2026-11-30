@@ -64,6 +64,8 @@ type PhysicalTargetAttachment = {
 	/** Runtime is disabled between AO commands; the next command re-enables it. */
 	quiet: boolean;
 	waking?: Promise<void>;
+	/** Failers for commands still awaiting Chromium, by child session (OOPIF or worker). */
+	pendingChildCommands: Map<string, Set<(error: Error) => void>>;
 };
 
 // An enabled Runtime domain is visible to pages (console serialization makes
@@ -157,13 +159,66 @@ export class AgentBrowserCDPBridge {
 		physical.quiet = true;
 		await Promise.all(
 			[...physical.runtimeSessions].map((sessionId) =>
-				Promise.resolve(
-					sessionId
-						? physical.debugger.sendCommand("Runtime.disable", {}, sessionId)
-						: physical.debugger.sendCommand("Runtime.disable"),
+				(sessionId
+					? this.sendToSession(physical, physical.debugger, "Runtime.disable", {}, sessionId)
+					: Promise.resolve(physical.debugger.sendCommand("Runtime.disable"))
 				).catch(() => physical.runtimeSessions.delete(sessionId)),
 			),
 		);
+	}
+
+	/**
+	 * Electron never settles a debugger command addressed to a child session
+	 * (a cross-origin iframe or worker) that detaches before it answers. Ad
+	 * frames do that constantly, and agent-browser then waits its fixed 30 s
+	 * CDP timeout before running the next command. Fail such a command as soon
+	 * as Chromium reports the detach instead.
+	 */
+	private sendToSession(
+		physical: PhysicalTargetAttachment | undefined,
+		debug: AgentBrowserDebugger,
+		method: string,
+		params: Record<string, unknown> | undefined,
+		chromiumSessionId: string | undefined,
+	): Promise<unknown> {
+		if (!chromiumSessionId) return Promise.resolve(debug.sendCommand(method, params));
+		const sent = Promise.resolve(debug.sendCommand(method, params, chromiumSessionId));
+		if (!physical) return sent;
+		return new Promise((resolve, reject) => {
+			let failers = physical.pendingChildCommands.get(chromiumSessionId);
+			if (!failers) {
+				failers = new Set();
+				physical.pendingChildCommands.set(chromiumSessionId, failers);
+			}
+			const settled = () => {
+				const current = physical.pendingChildCommands.get(chromiumSessionId);
+				current?.delete(fail);
+				if (current?.size === 0) physical.pendingChildCommands.delete(chromiumSessionId);
+			};
+			const fail = (error: Error) => {
+				settled();
+				reject(error);
+			};
+			failers.add(fail);
+			sent.then(
+				(result) => {
+					settled();
+					resolve(result);
+				},
+				(error: unknown) => {
+					settled();
+					reject(error);
+				},
+			);
+		});
+	}
+
+	private failDetachedSession(physical: PhysicalTargetAttachment, chromiumSessionId: string): void {
+		const failers = physical.pendingChildCommands.get(chromiumSessionId);
+		if (!failers) return;
+		physical.pendingChildCommands.delete(chromiumSessionId);
+		const error = new Error(`Target closed: CDP session ${chromiumSessionId} detached`);
+		for (const fail of [...failers]) fail(error);
 	}
 
 	private wake(physical: PhysicalTargetAttachment): Promise<void> {
@@ -177,7 +232,7 @@ export class AgentBrowserCDPBridge {
 				physical.messageListener(undefined, "Runtime.executionContextsCleared", {}, sessionId || undefined);
 				try {
 					await (sessionId
-						? physical.debugger.sendCommand("Runtime.enable", {}, sessionId)
+						? this.sendToSession(physical, physical.debugger, "Runtime.enable", {}, sessionId)
 						: physical.debugger.sendCommand("Runtime.enable"));
 				} catch {
 					// The child frame went away while Runtime was off.
@@ -400,9 +455,13 @@ export class AgentBrowserCDPBridge {
 		const physical = this.physical.get(target.id);
 		if (physical) await this.wake(physical);
 		try {
-			const result = await (chromiumSessionId
-				? target.debugger.sendCommand(request.method, request.params, chromiumSessionId)
-				: target.debugger.sendCommand(request.method, request.params));
+			const result = await this.sendToSession(
+				physical,
+				target.debugger,
+				request.method,
+				request.params,
+				chromiumSessionId,
+			);
 			if (physical && request.method === "Runtime.enable") physical.runtimeSessions.add(chromiumSessionId ?? "");
 			if (physical && request.method === "Runtime.disable") physical.runtimeSessions.delete(chromiumSessionId ?? "");
 			return result;
@@ -425,6 +484,7 @@ export class AgentBrowserCDPBridge {
 			ownedDebugger,
 			runtimeSessions: new Set(),
 			quiet: false,
+			pendingChildCommands: new Map(),
 		};
 		physical.messageListener = (...args: unknown[]) => {
 			const method = typeof args[1] === "string" ? args[1] : "";
@@ -432,7 +492,10 @@ export class AgentBrowserCDPBridge {
 			const params = isRecord(args[2]) ? args[2] : {};
 			const chromiumSessionId = optionalString(args[3]);
 			const detachedSessionId = optionalString(params.sessionId);
-			if (method === "Target.detachedFromTarget" && detachedSessionId) physical.runtimeSessions.delete(detachedSessionId);
+			if (method === "Target.detachedFromTarget" && detachedSessionId) {
+				physical.runtimeSessions.delete(detachedSessionId);
+				this.failDetachedSession(physical, detachedSessionId);
+			}
 			for (const client of physical.clients.values()) {
 				const eventSessionId = client.protocolSessionId
 					? chromiumSessionId && client.chromiumChildSessionIds.has(chromiumSessionId)

@@ -2,8 +2,11 @@
 // error type every service returns and the controllers render into the locked
 // APIError envelope with one errors.As. It is deliberately scoped to the HTTP
 // API tree — these services exist to serve the daemon's REST surface — and
-// imports nothing, so any layer may depend on it without an import cycle.
+// imports only pkg/errid, which itself imports only the standard library, so
+// any layer may depend on it without an import cycle.
 package apierr
+
+import "github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 
 // Kind is a semantic failure category. It is not an HTTP status or word: the
 // envelope layer is the only place a Kind is translated into one.
@@ -42,6 +45,10 @@ type Error struct {
 	Message string
 	Details map[string]any
 	Cause   error
+	// OriginID is the error ID of the failure this error was mapped from. A
+	// mapper builds a fresh Error from the original's text, so the original's
+	// chain, and the ID on it, are gone; KeepID carries the ID across here.
+	OriginID errid.ID
 }
 
 func (e *Error) Error() string {
@@ -56,6 +63,36 @@ func (e *Error) Unwrap() error {
 		return nil
 	}
 	return e.Cause
+}
+
+// ErrorID returns the ID kept from the error this one was mapped from. It makes
+// an Error an ID carrier for errid.Of.
+func (e *Error) ErrorID() errid.ID {
+	if e == nil {
+		return ""
+	}
+	return e.OriginID
+}
+
+// KeepID carries original's error ID onto mapped, the API error a mapper built
+// from it. It returns mapped unchanged when original has no ID, when mapped is
+// not an *Error, or when mapped already answers errid.Of. The *Error is copied,
+// never changed in place: a mapper may return one that other code still holds.
+func KeepID(mapped, original error) error {
+	apiErr, ok := mapped.(*Error) //nolint:errorlint // only an Error the mapper returned directly: one deeper in a chain belongs to that chain
+	if !ok || apiErr == nil {
+		return mapped
+	}
+	if _, has := errid.Of(mapped); has {
+		return mapped
+	}
+	id, ok := errid.Of(original)
+	if !ok {
+		return mapped
+	}
+	clone := *apiErr
+	clone.OriginID = id
+	return &clone
 }
 
 // New builds an Error from its parts.

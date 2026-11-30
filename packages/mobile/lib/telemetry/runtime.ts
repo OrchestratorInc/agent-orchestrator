@@ -109,6 +109,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		isPhysicalDevice: Device.isDevice === true,
 		dev: __DEV__,
 		appVersion: version,
+		totalMemoryBytes: Device.totalMemory,
 		update: Updates.isEnabled
 			? { id: Updates.updateId, embedded: Updates.isEmbeddedLaunch, channel: Updates.channel }
 			: undefined,

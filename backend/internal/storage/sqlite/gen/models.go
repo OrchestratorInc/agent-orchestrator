@@ -318,6 +318,7 @@ type Conversation struct {
 	ActiveBranchID             string
 	OpencodeMode               string
 	AutoCompactWindow          string
+	QueueHeldTurnID            sql.NullString
 }
 
 type ConversationActivity struct {
@@ -871,6 +872,7 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
+	ProvisionErrorID                 string
 }
 
 type SessionAgentAccount struct {

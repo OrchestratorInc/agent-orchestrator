@@ -1,4 +1,5 @@
 import { agentLabel } from "../../../product-ui/src/agents";
+import { errorIdOf, formatErrorId, parseErrorId } from "../../../shared/telemetry/error-id";
 import type { DashboardSession, SessionProvisionStep } from "../api";
 import type { ConversationSnapshot } from "../chat/types";
 
@@ -14,6 +15,8 @@ export type SessionStartupView = {
 	failed: boolean;
 	steps: readonly SessionProvisionStep[];
 	error?: string;
+	/** "Error ID 1-418-0001-21" for a failed start whose daemon sent an ID. */
+	errorIdLabel?: string;
 	agentName: string;
 	/** Shown beside the worktree step once the daemon has committed to it. */
 	branch?: string;
@@ -25,7 +28,7 @@ export type SessionStartupView = {
 	labels?: Partial<Record<SessionProvisionStep["id"], string>>;
 };
 
-type StartupSession = Partial<Pick<DashboardSession, "provisionState" | "provisionSteps" | "provisionError" | "branch" | "branchNaming" | "isTerminated">>;
+type StartupSession = Partial<Pick<DashboardSession, "provisionState" | "provisionSteps" | "provisionError" | "provisionErrorId" | "branch" | "branchNaming" | "isTerminated">>;
 
 export const STEP_LABELS: Record<SessionProvisionStep["id"], string> = {
 	fetch: "Fetch base branch",
@@ -41,6 +44,24 @@ export const BRANCH_NAMING_LABELS = [
 	"Initializing branch",
 	"Resolving branch name",
 ] as const;
+
+/**
+ * A failed start's error ID as people read it, grouped: "Error ID 1-418-0001-21".
+ * Undefined when the daemon sent no valid ID, so nothing extra is shown.
+ */
+export function errorIdLabel(errorId: string | undefined | null): string | undefined {
+	const id = parseErrorId(errorId);
+	return id ? `Error ID ${formatErrorId(id)}` : undefined;
+}
+
+/**
+ * A failure's message with its error ID on its own line under it, when the
+ * error carries one: a refused start's ApiError does. Unchanged otherwise.
+ */
+export function withErrorId(message: string, error: unknown): string {
+	const label = errorIdLabel(errorIdOf(error));
+	return label ? `${message}\n${label}` : message;
+}
 
 export function stepLabel(step: SessionProvisionStep["id"], agentName: string): string {
 	return step === "agent" ? `Start ${agentName}` : STEP_LABELS[step];
@@ -76,6 +97,7 @@ export function sessionStartupView(session: StartupSession, snapshot: Pick<Conve
 		failed: state === "failed",
 		steps,
 		error: session.provisionError,
+		errorIdLabel: state === "failed" ? errorIdLabel(session.provisionErrorId) : undefined,
 		agentName: startupAgentName(snapshot?.harness),
 		// Keep the provisional branch private until the worktree step lands, as the desktop does.
 		branch: worktreeUnfinished || namingAfterLaunch ? undefined : session.branch ?? undefined,

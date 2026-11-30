@@ -1,9 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AoError } from "../../shared/telemetry/ao-error";
 import * as SecureStore from "expo-secure-store";
 import type { Endpoint } from "./endpoints";
 import type { MachineAppearance } from "./machineAppearance";
 import { clearConfig, loadConfig, saveConfig, type ServerConfig } from "./config";
 import { pairSavedChatMachines, savedConversationMachines } from "./chat/savedChatMachines";
+import { AoError } from "../../shared/telemetry/ao-error";
 
 /**
  * A paired machine.
@@ -159,7 +161,7 @@ export async function updateHostToken(id: string, token: string, fallbackToken?:
 /** Rename a pairing without rewriting its credential or discovered endpoints. */
 export async function renameHost(id: string, name: string): Promise<void> {
 	const trimmed = name.trim();
-	if (!trimmed) throw new Error("Machine name cannot be empty");
+	if (!trimmed) throw new AoError("HOST_NAME_EMPTY", "Machine name cannot be empty");
 	await mutateStored((stored) => stored.map((host) => host.id === id ? { ...host, name: trimmed } : host));
 }
 
@@ -414,7 +416,7 @@ export async function saveHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, e
 /** renameHost for a machine read as `held` (see saveHeldHost). */
 export async function renameHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, name: string): Promise<string | null> {
 	const trimmed = name.trim();
-	if (!trimmed) throw new Error("Machine name cannot be empty");
+	if (!trimmed) throw new AoError("HOST_NAME_EMPTY", "Machine name cannot be empty");
 	return changeHeldHost(held, (host) => ({ ...host, name: trimmed }));
 }
 
