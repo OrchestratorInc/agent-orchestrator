@@ -117,31 +117,31 @@ within 0.7% of the recording's.
 
 The fixtures' rows are small; the largest frame is 3.2 KB. To check how big
 real rows get and how often they are rewritten, these aggregates were read
-from one heavily used install. The database was attached read-only, and only
-lengths, kinds and revision counts were copied out. Sizes are as a remote
+from a copy of one heavily used install's database. Only lengths, kinds and
+revision counts were read from it, and the copy was then deleted. Sizes are as a remote
 desktop would receive them: outputs cut to 512 B, plus about 300 B of fields.
 
 | Row kind | Rows | Size p50 / p90 / p99 / max | Rewrites p50 / p99 / max |
 | --- | ---: | --- | --- |
-| Command | 18,899 | 1.9 / 4.1 / 13.0 / 73.7 KB | 3 / 16 / 362 |
-| Reasoning | 11,710 | 0.3 / 0.5 / 0.6 / 0.8 KB | 1 / 7 / 32 |
-| Assistant message | 7,895 | 0.5 / 0.7 / 3.0 / 8.1 KB | 6 / 99 / 869 |
-| User message | 1,609 | 1.0 / 3.3 / 15.8 / 2,050 KB | 0 / 0 / 1 |
-| File change | 850 | 4.5 / 19.7 / 32.5 / 60.1 KB | 4 / 7 / 7 |
+| Command | 19,465 | 1.9 / 4.2 / 13.1 / 73.7 KB | 3 / 16 / 362 |
+| Reasoning | 11,911 | 0.3 / 0.5 / 0.6 / 0.8 KB | 1 / 7 / 32 |
+| Assistant message | 8,237 | 0.5 / 0.7 / 3.0 / 8.1 KB | 5 / 98 / 869 |
+| User message | 1,641 | 1.0 / 3.3 / 15.8 / 2,050 KB | 0 / 0 / 1 |
+| File change | 899 | 4.6 / 20.0 / 32.5 / 60.1 KB | 4 / 7 / 7 |
 | System | 731 | 1.2 / 2.0 / 5.7 / 136.6 KB | 0 / 3 / 6 |
-| MCP tool | 559 | 1.4 / 8.3 / 30.3 / 70.7 KB | 4 / 7 / 9 |
+| MCP tool | 577 | 1.4 / 8.0 / 34.4 / 70.7 KB | 4 / 7 / 9 |
 
-- **Whole rows suit the desktop.** Only 32 of 42,749 rows (0.07%) are larger
-  than gzip's 32 KiB window. They account for 0.04% of row writes, and only one
+- **Whole rows suit the desktop.** Only 34 of 43,995 rows (0.08%) are larger
+  than gzip's 32 KiB window. They account for 0.05% of row writes, and only one
   of them was rewritten ten or more times.
 - **The most rewritten rows are small.** An assistant message is rewritten up
-  to 869 times, but its p99 is 3 KB. Each re-send fits in the window, so it
+  to 869 times, but its p99 is 3.0 KB. Each re-send fits in the window, so it
   costs about the size of its new text once compressed.
 - **Without an output cut it changes.** That is how mobile reads today: 0.66%
   of rows exceed 32 KiB, and they make up about a fifth of the whole-row
   volume. Mobile should send an `outputLimit` before it subscribes.
-- **`change_log`.** 73% of its rows are chat notices, with a 167 B payload on
-  average. The 100,000-row cap covered 6.4 days on this install, so a laptop
+- **`change_log`.** 73% of its rows are chat notices, with a 166 B payload on
+  average. The 100,000-row cap covered 6.5 days on this install, so a laptop
   asleep for a week resumes with `chat_page(reset)`.
 
 ## Design
@@ -577,7 +577,7 @@ notices and tail reads, which stay in the code unchanged.
   window lets each copy refer back to the one before, as long as the row is
   shorter than the window. On the fixtures, sending appended text instead of
   whole rows saves 7 to 246 B per reply once compressed. On real data with the
-  desktop's output cut, 0.04% of row writes are to rows larger than the window
+  desktop's output cut, 0.05% of row writes are to rows larger than the window
   ([Real data](#real-data)). So v1 sends whole rows. Append encoding
   (`{"append": {"text": {"from": n, "value": "…"}}}`, checked against the
   length and hash of the text this stream last sent) is the follow-up. It is
@@ -963,11 +963,12 @@ counts every byte. It is not on `main`.
 - **SQL statements per tail read** are counted from
   `store.loadConversationSnapshotRange` and `chat.Service.SnapshotPage`.
 - **Real data.**
-  - The database was attached read-only (`mode=ro`).
-  - Only each row's kind, revision and field lengths (`octet_length`) were
-    copied into a scratch database.
+  - A copy of the database was made with `VACUUM INTO` from a read-only
+    connection, under the shared lock for heavy jobs on that machine. No
+    daemon ran on the copy.
+  - Only each row's kind, revision and field byte lengths were read from it.
   - The output cut was modelled as `capActivityOutput` applies it.
-  - The aggregates were computed in the scratch database, which was then
-    deleted.
+  - The copy was deleted afterwards.
 
-  No row content left the database.
+  No row content left the copy, and only the aggregates above left the
+  machine.
