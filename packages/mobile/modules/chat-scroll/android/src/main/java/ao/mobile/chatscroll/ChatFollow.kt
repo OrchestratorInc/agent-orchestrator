@@ -237,7 +237,9 @@ internal class ChatFollow(scrollView: ScrollView, private val uiManager: UIManag
       noteMoves(scrollView, true)
       return stopGlide()
     }
-    val elapsedMs = if (lastFrameNanos == 0L) 16f else (nowNanos - lastFrameNanos) / 1_000_000f
+    // The first step of a glide (and of one restarted by a catch-up) takes one
+    // frame of the display: a fixed 16 ms doubled it on a 120 Hz screen.
+    val elapsedMs = if (lastFrameNanos == 0L) framePeriodMs(scrollView) else (nowNanos - lastFrameNanos) / 1_000_000f
     lastFrameNanos = nowNanos
     val target = maxScrollY(scrollView).toFloat()
     val visibleHeight = (scrollView.height - scrollView.paddingTop - scrollView.paddingBottom).toFloat()
@@ -246,6 +248,11 @@ internal class ChatFollow(scrollView: ScrollView, private val uiManager: UIManag
     position = next
     moveTo(scrollView, next.roundToInt())
     Choreographer.getInstance().postFrameCallback(frame)
+  }
+
+  private fun framePeriodMs(scrollView: ScrollView): Float {
+    val hz = scrollView.display?.refreshRate ?: 60f
+    return if (hz > 0f) 1000f / hz else 16f
   }
 
   // Moved by something else since the glide's last step (a finger, a scroll of
