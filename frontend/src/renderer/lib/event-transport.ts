@@ -96,10 +96,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			const pendingEditorHandoffSessions = new Set<string>();
 			const pendingModelCatalogScopes = new Map<string, { agentId: string; projectId: string }>();
 			let workspaceInvalidationPending = false;
-			// The board shows each session's PRs from its own query. A CDC event names
-			// the session it changed, so only that summary is refreshed; refreshing
-			// every card's for each event made the board re-read 30-50 PR summaries
-			// (up to 2 MB) per PR check and every 5 s of usage bookkeeping.
+			// Each board card has its own PR summary query, so an event refreshes only
+			// the summaries of the sessions it names.
 			const pendingPRSummarySessions = new Set<string>();
 			// An event that names no session, a malformed one, or a lifecycle refresh
 			// (whose gap may hide anything) refreshes every summary and what deleted
@@ -593,8 +591,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// cannot target a conversation cache precisely.
 					}
 				}
-				// An id-only update is usage bookkeeping: it refreshes the list but
-				// never a PR summary.
+				// An id-only update is usage bookkeeping and never changes a PR summary.
 				if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
 				else if (!conversationOnly && !modelCatalogOnly) {
 					workspaceInvalidationPending = true;
@@ -604,10 +601,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				scheduleFlush();
 			};
 
-			// What deleted sessions and removed projects kept changes only when one
-			// leaves the list; neither has a CDC event of its own. Watch the list
-			// itself, whatever refetched it: an event, the poll or a mutation. A
-			// project that leaves also takes its sessions' PR summaries with it.
+			// Kept artifacts change when a session or project leaves the list, and
+			// neither has a CDC event of its own, so watch the list itself, whatever
+			// refetched it. A project that leaves takes its sessions' PR summaries too.
 			let listed = listedWorkspaceIds(queryClient.getQueryData(workspaceQueryKey));
 			const removeWorkspaceWatch = queryClient.getQueryCache().subscribe((cacheEvent: QueryCacheNotifyEvent) => {
 				if (disposed || cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;

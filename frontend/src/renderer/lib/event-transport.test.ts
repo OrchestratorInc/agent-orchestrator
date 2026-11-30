@@ -1541,8 +1541,7 @@ describe("board PR summaries and kept artifacts", () => {
 	const emitLocal = (type: string, event: Record<string, unknown>) =>
 		cdcSources()[0].emit(type, JSON.stringify({ seq: 1, type, createdAt: "2026-11-29T00:00:00Z", ...event }));
 
-	// Every board card reads its own session's PRs. A PR check on one session
-	// used to refetch all of them, 30-50 reads per check.
+	// A PR check on one session used to refetch every board card's PR summary.
 	it("refreshes only the PR summary of the session a PR event names", () => {
 		vi.useFakeTimers();
 		try {
@@ -1599,8 +1598,6 @@ describe("board PR summaries and kept artifacts", () => {
 		}
 	});
 
-	// Usage bookkeeping sends id-only session updates every few seconds while an
-	// agent works. They refresh the list, never a PR summary.
 	it("refreshes no PR summary and nothing kept for an id-only session update", () => {
 		vi.useFakeTimers();
 		try {
@@ -1627,16 +1624,13 @@ describe("board PR summaries and kept artifacts", () => {
 		client.setQueryData(["workspaces"], list([["p1", ["a", "b"]], ["p2", ["c"]]]));
 		const disconnect = createEventTransport(client).connect();
 		try {
-			// A refetch that adds or keeps sessions changes nothing kept.
 			client.setQueryData(["workspaces"], list([["p1", ["a", "b", "d"]], ["p2", ["c"]]]));
 			await settle();
 			expect(kept()).toBe(0);
-			// A deleted session leaves the list.
 			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
 			await settle();
 			expect(kept()).toBe(1);
 			expect(allSummaries()).toBe(0);
-			// A removed project takes its sessions with it.
 			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]]]));
 			await settle();
 			expect(kept()).toBe(2);

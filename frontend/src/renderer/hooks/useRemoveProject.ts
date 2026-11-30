@@ -218,10 +218,9 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			// if the same folder is added again. Remote rows are not pinnable.
 			if (!hostId) useSidebarOrderStore.getState().setProjectPinned(projectId, false);
 		};
-		// A removed local project's session artifacts become kept ones. The event
-		// transport refreshes that list when a project leaves the workspace list,
-		// but the optimistic removal above took it out before the daemon had
-		// removed it, so read the list again once the removal has happened.
+		// A removed local project's session artifacts become kept ones. The
+		// optimistic removal above took it out of the workspace list before the
+		// daemon removed it, so the event transport's list watch fired too early.
 		const refreshKept = () => {
 			if (!isCloud && !hostId) void queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey });
 		};

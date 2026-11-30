@@ -308,8 +308,6 @@ describe("useRemoveProject", () => {
 		await waitFor(() => expect(queryClient.getQueryState(automationsKey)?.isInvalidated).toBe(true));
 	});
 
-	// A removed project's session artifacts become kept ones only once the daemon
-	// has removed it, after the optimistic removal took it out of the list.
 	it("reads what is kept again once the daemon has removed a local project, and not before", async () => {
 		const answer = deferred<unknown>();
 		deleteMock.mockImplementationOnce(() => answer.promise);
