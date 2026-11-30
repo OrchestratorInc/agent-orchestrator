@@ -1,8 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { appI18n } from "../../i18n";
 import type { SessionProvisionStep } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
-import { SessionStartup } from "./SessionStartup";
+import { SessionStartup, startupStatusLabel } from "./SessionStartup";
 
 vi.mock("../../lib/bridge", () => ({ aoBridge: { clipboard: { writeText: vi.fn() } } }));
 
@@ -18,6 +19,33 @@ function show(props: Partial<Parameters<typeof SessionStartup>[0]>) {
 		</TooltipProvider>,
 	);
 }
+
+describe("startupStatusLabel", () => {
+	it("shows the active running step directly", () => {
+		expect(startupStatusLabel({ failed: false, steps, agentName: "Codex" }, appI18n.t)).toBe("Preparing your workspace");
+		expect(
+			startupStatusLabel(
+				{
+					failed: false,
+					steps: [
+						{ id: "worktree", status: "done" },
+						{ id: "agent", status: "running" },
+					],
+					agentName: "AGY",
+				},
+				appI18n.t,
+			),
+		).toBe("Getting AGY ready");
+	});
+
+	it("falls back to the generic label when no step is running and shows failure when failed", () => {
+		expect(
+			startupStatusLabel({ failed: false, steps: [{ id: "worktree", status: "done" }], agentName: "AGY" }, appI18n.t),
+		).toBe("Setting up session");
+		expect(startupStatusLabel({ failed: true, steps, agentName: "AGY" }, appI18n.t)).toBe("Session setup failed");
+		expect(startupStatusLabel({ failed: false, steps, agentName: "AGY", label: "Custom label" }, appI18n.t)).toBe("Custom label");
+	});
+});
 
 describe("SessionStartup error ID", () => {
 	it("shows a failed start's error ID under its reason", () => {
