@@ -187,7 +187,7 @@ function equalsToken(candidate: string, token: string): boolean {
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING): Promise<ActiveProxy> {
+export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING, otherFetch?: typeof fetch): Promise<ActiveProxy> {
 	const token = randomBytes(16).toString("hex");
 	const corsHeaders: Record<string, string> = {
 		"access-control-allow-origin": rendererOrigin,
@@ -305,11 +305,22 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 	// HTTP/1.1 requests and WebSockets carry the credential, not only when the
 	// proxy is first created. Requests that arrive together share one probe.
 	let identityProbe: Promise<void> | null = null;
+	let identityFailures = 0;
 	const verifyUpstream = (): Promise<void> => {
 		if (!entry.hostId) return Promise.resolve();
 		identityProbe ??= readRemoteIdentity(entry)
 			.then((actual) => {
+				identityFailures = 0;
 				if (actual !== entry.hostId) throw new Error("remote host identity changed");
+			}, (error: Error) => {
+				if (++identityFailures === 2 && otherFetch) {
+					const failed = `upstream ${upstream.host} identity check failed twice (${failureText(error)})`;
+					void readRemoteIdentity(entry, otherFetch).then(
+						() => warn(`${failed}; Chromium's network reached it`),
+						(other: Error) => warn(`${failed}; Chromium's network failed too (${failureText(other)})`),
+					);
+				}
+				throw error;
 			})
 			.finally(() => {
 				identityProbe = null;

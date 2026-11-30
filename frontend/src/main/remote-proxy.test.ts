@@ -646,6 +646,15 @@ describe("startRemoteProxy", () => {
 		expect(warned.join("\n")).not.toContain("secret-code");
 	});
 
+	it("compares Chromium's network once after two failed identity checks in a row", async () => {
+		const { port } = await startUpstream(() => ({ status: 500, body: "{}" }));
+		const otherFetch = vi.fn(async () => new Response('{"hostId":"h_workbox","apiVersion":1}'));
+		proxy = await startRemoteProxy({ hostId: "h_workbox", label: "workbox", url: `http://127.0.0.1:${port}`, password: "secret" }, undefined, undefined, otherFetch);
+		for (let i = 0; i < 3; i++) expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(502);
+		await vi.waitFor(() => expect(warned.join("\n")).toContain("identity check failed twice (remote identity probe returned 500); Chromium's network reached it"));
+		expect(otherFetch).toHaveBeenCalledTimes(1);
+	});
+
 	it("stops forwarding after a host upgrades to an incompatible API", async () => {
 		const { port, seen } = await startUpstream((request) => ({
 			status: 200,
