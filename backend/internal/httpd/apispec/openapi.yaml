@@ -14570,6 +14570,11 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersRestoreSessionRequest'
       responses:
         "200":
           content:
@@ -14577,6 +14582,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RestoreSessionResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -21656,6 +21667,13 @@ components:
           type: boolean
       required:
       - ok
+      type: object
+    ControllersRestoreSessionRequest:
+      properties:
+        effort:
+          type: string
+        model:
+          type: string
       type: object
     ControllersReviewerMemoryResponse:
       properties:

@@ -232,6 +232,32 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 	return 100 - fullest, true
 }
 
+// ModelLimited reports a limit only model hit: a meter scoped to it is full
+// while every account-wide meter still has room. Matching is as Claude's
+// meters name models ("opus", "Fable"), in either direction.
+func (l AgentAccountLimits) ModelLimited(model string) bool {
+	model = normalizeLimitScope(model)
+	if model == "" || l.Incomplete {
+		return false
+	}
+	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
+	for _, scope := range l.ReachedScopes {
+		meters = append(meters, AgentAccountLimitWindow{Scope: scope, UsedPercent: 100})
+	}
+	modelFull := false
+	for _, w := range meters {
+		scope := normalizeLimitScope(w.Scope)
+		switch {
+		case w.UsedPercent < 100:
+		case scope == "":
+			return false
+		case strings.Contains(model, scope) || strings.Contains(scope, model):
+			modelFull = true
+		}
+	}
+	return modelFull
+}
+
 func normalizeLimitScope(s string) string {
 	return strings.NewReplacer(" ", "-", "_", "-").Replace(strings.ToLower(strings.TrimSpace(s)))
 }

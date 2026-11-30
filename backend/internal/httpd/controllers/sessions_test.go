@@ -48,6 +48,7 @@ import (
 )
 
 type fakeSessionService struct {
+	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
 	artifactsUnregistered []string
@@ -425,7 +426,8 @@ func (f *fakeSessionService) SetAutoReview(_ context.Context, id domain.SessionI
 	return s, nil
 }
 
-func (f *fakeSessionService) Restore(_ context.Context, id domain.SessionID) (sessionsvc.RestoreOutcome, error) {
+func (f *fakeSessionService) RestoreWithSettings(_ context.Context, id domain.SessionID, picks sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error) {
+	f.restorePicks = picks
 	s := f.sessions[id]
 	s.IsTerminated = false
 	s.Status = domain.StatusIdle

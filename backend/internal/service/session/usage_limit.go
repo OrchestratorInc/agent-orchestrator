@@ -1,0 +1,60 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// UsageLimitAdvisor reads what a usage-limited session's account reports, so
+// the refusal can say whether another model or another account would help.
+type UsageLimitAdvisor interface {
+	SessionLimits(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, refresh bool) (string, domain.AgentAccountLimits, error)
+	HandoffTarget(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, model string) (string, error)
+}
+
+// SetUsageLimitAdvisor late-binds the account readings a usage-limit refusal uses.
+func (s *Service) SetUsageLimitAdvisor(advisor UsageLimitAdvisor) { s.usageLimits = advisor }
+
+// usageLimitAdviceBudget bounds the account reads on a refusal that is already failing.
+const usageLimitAdviceBudget = 5 * time.Second
+
+// relaunchAPIError maps a failed restore (terminated) or resume, naming the
+// model a usage limit is for.
+func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err error, terminated bool) error {
+	if !errors.Is(err, ports.ErrChatUsageLimited) {
+		return toAPIError(err)
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageLimitAdviceBudget)
+	defer cancel()
+	rec, found, readErr := s.store.GetSession(ctx, id)
+	if readErr != nil || !found || rec.Metadata.Model == "" || s.usageLimits == nil {
+		return toAPIError(err)
+	}
+	model := rec.Metadata.Model
+	_, limits, limitsErr := s.usageLimits.SessionLimits(ctx, id, rec.Harness, false)
+	if limitsErr != nil || !limits.ModelLimited(model) {
+		// Account-wide, or AO cannot tell: moving accounts stays the advice.
+		return toAPIError(err)
+	}
+	target, targetErr := s.usageLimits.HandoffTarget(ctx, id, rec.Harness, model)
+	otherAccount := targetErr == nil && target != ""
+	return apierr.Conflict("CHAT_USAGE_LIMITED", modelUsageLimitMessage(model, terminated, otherAccount),
+		map[string]any{"model": model, "modelLimited": true, "otherAccount": otherAccount})
+}
+
+func modelUsageLimitMessage(model string, terminated, otherAccount bool) string {
+	switchModel := "Restore the session on another model"
+	if !terminated {
+		switchModel = "Terminate the session and restore it on another model"
+	}
+	if otherAccount {
+		switchModel += ", move it to another account"
+	}
+	return fmt.Sprintf("The %s model reached its usage limit; other models may still have quota. %s, or resume it after the limit resets.", model, switchModel)
+}
