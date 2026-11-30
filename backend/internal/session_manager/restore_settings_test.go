@@ -13,8 +13,10 @@ import (
 )
 
 type restoreSettingsFixture struct {
-	manager  *Manager
-	store    interface{ GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) }
+	manager *Manager
+	store   interface {
+		GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+	}
 	agent    *recordingAgent
 	runtime  *fakeRuntime
 	launcher *recordingLauncher
