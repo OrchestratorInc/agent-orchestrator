@@ -10,6 +10,7 @@ import { captureMobileApiError, httpCategory } from "./sentry";
 import { reportRequestTimed, requestStartedIn, transportOf } from "./telemetry/uiUsageRegistry";
 import { noteRequestAnswered } from "./answeredRequests";
 import { UnreachableError } from "./connectionError";
+import { AoError } from "../../shared/telemetry/ao-error";
 import type { AttentionLevel } from "./theme";
 import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
@@ -460,12 +461,12 @@ async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
 	try {
 		const res = await Promise.race([
 			fetch(`${httpBase(cfg)}${API}/identity`, { method: "GET", signal: probe.signal }),
-			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new Error("liveness timeout")))),
+			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new AoError("HOST_LIVENESS_TIMEOUT", "liveness timeout")))),
 		]);
 		if (!res.ok) return false;
 		const body = await Promise.race([
 			res.json() as Promise<{ hostId?: unknown }>,
-			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new Error("liveness timeout")))),
+			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new AoError("HOST_LIVENESS_TIMEOUT", "liveness timeout")))),
 		]);
 		const hostId = typeof body?.hostId === "string" ? body.hostId : "";
 		// The same machine, when the phone knows which one it is talking to.
