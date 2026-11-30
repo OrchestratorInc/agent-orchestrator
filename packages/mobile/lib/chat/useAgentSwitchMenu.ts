@@ -3,6 +3,7 @@ import { rankAgents } from "../agentPicker";
 import { AUTOMATIC_MODEL, agentSwitchTargets, type AgentSwitchTarget } from "../agentSwitch";
 import { getAgentModels, getAgents, getSettings } from "../api";
 import type { ServerConfig } from "../config";
+import { createReadMemo } from "../reuseOnReturn";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import type { SpawnAgentModels } from "../spawn-composer-controls.types";
 import { menuModels } from "../spawnModel";
@@ -17,7 +18,9 @@ export type AgentSwitchMenu = {
 /**
  * The model menu's "Other agents": every agent this Chat can be handed to,
  * each with its models listed as the new task's menu lists them. Loaded when
- * the screen opens so the native menu shows them at once.
+ * the screen opens so the native menu shows them at once, and not again when
+ * only the connection came back (see reuseOnReturn.ts): they rarely change,
+ * and on a slow link their reads held up everything the screen needed.
  */
 export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 	cfg: ServerConfig | null;
@@ -28,18 +31,25 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 	const [agents, setAgents] = useState<AgentSwitchTarget[]>();
 	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
 	const catalogProject = projectId && projectId !== STANDALONE_PROJECT ? projectId : undefined;
+	const [read] = useState(() => createReadMemo());
 
 	useEffect(() => {
 		if (!enabled || !current) { setAgents(undefined); return; }
 		// The connection drops on every app switch: the menu keeps the agents it
 		// listed until the verified one is back and lists them again.
 		if (!cfg) return;
+		const key = `agents|${machineOf(cfg)}|${current}`;
+		if (read.fresh(key)) return;
 		let cancelled = false;
 		Promise.all([getAgents(cfg), getSettings(cfg)])
-			.then(([catalog, settings]) => { if (!cancelled) setAgents(agentSwitchTargets(rankAgents(catalog), current, settings.chatHarnesses)); })
+			.then(([catalog, settings]) => {
+				if (cancelled) return;
+				read.mark(key);
+				setAgents(agentSwitchTargets(rankAgents(catalog), current, settings.chatHarnesses));
+			})
 			.catch(() => { if (!cancelled) setAgents(undefined); });
 		return () => { cancelled = true; };
-	}, [cfg, current, enabled]);
+	}, [cfg, current, enabled, read]);
 
 	const targets = useMemo(() => (agents ?? []).map((agent) => agent.id).join("|"), [agents]);
 	// What the model lists were read for: other agents or another project start
@@ -57,19 +67,32 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 		// catalog: each agent's models show as soon as they arrive, so one slow
 		// agent does not hold the others back, and leaving stops the polling.
 		const abort = new AbortController();
+		const machine = machineOf(cfg);
 		for (const id of targets.split("|")) {
+			// A list read a moment ago is still on screen; one cut off when the
+			// app left is read again.
+			const key = `models|${machine}|${catalogProject ?? ""}|${id}`;
+			if (read.fresh(key)) continue;
 			void getAgentModels(cfg, id, catalogProject, abort.signal)
-				.catch(() => undefined)
 				.then((catalog) => {
 					if (cancelled) return;
-					setModels((current) => ({ ...current, [id]: menuModels(catalog?.models ?? [], AUTOMATIC_MODEL) }));
+					read.mark(key);
+					setModels((current) => ({ ...current, [id]: menuModels(catalog.models ?? [], AUTOMATIC_MODEL) }));
+				}, () => {
+					if (cancelled) return;
+					setModels((current) => ({ ...current, [id]: menuModels([], AUTOMATIC_MODEL) }));
 				});
 		}
 		return () => { cancelled = true; abort.abort(); };
-	}, [catalogProject, cfg, targets]);
+	}, [catalogProject, cfg, targets, read]);
 
 	// Never the running agent, even one listed before the chat moved to it while
 	// the connection was away (and the list could not be read again).
 	const offered = useMemo(() => agents?.filter((agent) => agent.id !== current), [agents, current]);
 	return useMemo(() => (offered?.length ? { agents: offered, models } : undefined), [offered, models]);
+}
+
+/** The machine a read belongs to, whichever of its routes it went over. */
+function machineOf(cfg: ServerConfig): string {
+	return cfg.hostId || `${cfg.host}:${cfg.httpPort}`;
 }

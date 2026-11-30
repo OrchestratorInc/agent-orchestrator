@@ -5,14 +5,16 @@ import type { ServerConfig } from "../config";
 const fixture = vi.hoisted(() => ({
 	getAgentModels: vi.fn(),
 	signals: [] as AbortSignal[],
+	reads: [] as string[],
 }));
 vi.mock("../api", () => ({
 	getAgents: async () => {
+		fixture.reads.push("agents");
 		const agent = (id: string, label: string) => ({ id, label, authStatus: "authorized" });
 		const all = [agent("claude-code", "Claude Code"), agent("codex", "Codex"), agent("cursor", "Cursor")];
 		return { supported: all, installed: all, authorized: all };
 	},
-	getSettings: async () => ({ defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex", "cursor"] }),
+	getSettings: async () => { fixture.reads.push("settings"); return { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex", "cursor"] }; },
 	getAgentModels: fixture.getAgentModels,
 }));
 import { useAgentSwitchMenu, type AgentSwitchMenu } from "./useAgentSwitchMenu";
@@ -25,6 +27,7 @@ function Harness() { menu = useAgentSwitchMenu({ cfg: config, current: "claude-c
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixture.signals = [];
+	fixture.reads = [];
 	// Codex answers at once; Cursor is still discovering and only stops when told to.
 	fixture.getAgentModels.mockReset().mockImplementation((_cfg: ServerConfig, id: string, _project: unknown, signal: AbortSignal) => {
 		fixture.signals.push(signal);
@@ -66,13 +69,35 @@ it("keeps the agents and their models while the connection is away, and lists th
 	await act(async () => { renderer!.update(<Switching />); });
 	expect(menu?.agents.map((agent) => agent.id)).toEqual(["codex", "cursor"]);
 	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
-	// Verified again: read afresh, with nothing cleared in between.
+	// Verified again a moment later: what was read is still good, so the return
+	// does not read it again (on a slow link the menu's 2 + one-per-agent reads
+	// held up everything the screen needed); only the model list that never
+	// arrived, its read cut off by the app leaving, is read again.
 	cfg = { ...config };
 	fixture.getAgentModels.mockClear();
+	fixture.reads.length = 0;
 	await act(async () => { renderer!.update(<Switching />); });
-	expect(fixture.getAgentModels).toHaveBeenCalled();
+	expect(fixture.reads).toEqual([]);
+	expect(fixture.getAgentModels.mock.calls.map((call) => call[1])).toEqual(["cursor"]);
 	expect(menu?.agents.map((agent) => agent.id)).toEqual(["codex", "cursor"]);
 	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
+});
+
+it("reads the menu again on a return once what it read is old", async () => {
+	vi.useFakeTimers();
+	let cfg: ServerConfig | null = config;
+	function Switching() { menu = useAgentSwitchMenu({ cfg, current: "claude-code", enabled: true }); return null; }
+	await act(async () => { renderer = create(<Switching />); });
+	cfg = null;
+	await act(async () => { renderer!.update(<Switching />); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60_000); });
+	cfg = { ...config };
+	fixture.getAgentModels.mockClear();
+	fixture.reads.length = 0;
+	await act(async () => { renderer!.update(<Switching />); });
+	expect(fixture.reads).toEqual(["agents", "settings"]);
+	expect(fixture.getAgentModels.mock.calls.map((call) => call[1]).sort()).toEqual(["codex", "cursor"]);
+	vi.useRealTimers();
 });
 
 // The chat moved to another agent while the connection was away: the list kept
