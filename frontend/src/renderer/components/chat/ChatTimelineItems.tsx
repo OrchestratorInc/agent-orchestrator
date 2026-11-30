@@ -147,6 +147,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
@@ -2510,6 +2511,8 @@ function GenericActivityBody({ activity, commandTitled = false }: {
 		activity.activityKind === "command" &&
 		(detail?.command || detail?.output || detail?.terminalInput)
 	) {
+		const read = commandFileRead(activity);
+		if (read) return <FileReadCard path={read.path} label={read.label} file={read.file} />;
 		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
 	// Several files: their own list, hung on the row's thread by the caller.
@@ -2547,6 +2550,68 @@ function GenericActivityBody({ activity, commandTitled = false }: {
 			{!isFileChange && detail?.output ? <CommandOutput activity={activity} /> : null}
 		</div>
 	);
+}
+
+type FileRead = { path: string; label: string; file: NonNullable<ReturnType<typeof readFileLines>> };
+
+/**
+ * A finished command that printed one file and nothing else (`cat`, `cat -n`, `nl`,
+ * `head`, `sed -n 'A,Bp'`), as that file. Anything with a pipe, a redirect, a
+ * second command or a cut output keeps the command card: its output is not the file.
+ */
+function commandFileRead(activity: ConversationActivity): FileRead | undefined {
+	const detail = activity.detail;
+	if (activity.status !== "completed" || typeof detail?.output !== "string") return undefined;
+	// Only an exit the harness reported as clean: one that reports none may have
+	// failed, and its error message must not read as the file.
+	if (detail.exitCode !== 0 || detail.outputTruncated || detail.outputBytes !== undefined || detail.terminalInput) return undefined;
+	const command = ranCommand(detail);
+	if (!command) return undefined;
+	if (/[|;&<>$`\n]/.test(command)) return undefined;
+	const words = command.split(/\s+/).map((word) => word.replace(/^(['"])(.*)\1$/, "$2"));
+	const [binary, ...args] = words;
+	const file = args.at(-1);
+	// A quoted name with a space in it split above; it is not this word.
+	if (!file || file.startsWith("-") || /['"]/.test(file)) return undefined;
+	const flags = args.slice(0, -1).join(" ");
+	let start: number | undefined;
+	if (binary === "cat" && (flags === "" || flags === "-n")) start = 1;
+	// nl numbers its own lines, which readFileLines takes as given.
+	else if (binary === "nl" && /^(?:|-ba|-b a)$/.test(flags)) start = undefined;
+	else if (binary === "head" && /^(?:|-\d+|-n ?\d+)$/.test(flags)) start = 1;
+	else if (binary === "sed") {
+		const range = /^-n (\d+)(?:,\d+)?p$/.exec(flags);
+		if (!range) return undefined;
+		start = Number(range[1]);
+	} else return undefined;
+	const lines = readFileLines(detail.output, start);
+	if (!lines) return undefined;
+	return { path: file, label: fileCardPath(file, { cwd: detail.cwd }), file: lines };
+}
+
+/** Claude Code's Read tool, finished: the lines it returned, as the file. */
+function toolFileRead(activity: ConversationActivity): FileRead | undefined {
+	const detail = activity.detail;
+	if (activity.status !== "completed" || !detail || detail.error || detail.success === false) return undefined;
+	const claudeRead = detail.providerToolName === "Read";
+	// Another ACP agent names no tool; its read says so by kind.
+	const agentRead = !detail.providerToolName && detail.toolKind === "read";
+	if (!claudeRead && !agentRead) return undefined;
+	const input = detail.input && typeof detail.input === "object" ? (detail.input as Record<string, unknown>) : {};
+	const locations = (detail as { locations?: unknown }).locations;
+	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
+	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find((value): value is string => typeof value === "string" && value !== "");
+	if (!path) return undefined;
+	// An image read keeps its card: there is no text to show.
+	if (Array.isArray(detail.content) && JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
+	let raw = typeof detail.output === "string" && detail.output ? detail.output : normalizeToolCode(toolContentText(detail.content));
+	// OpenCode wraps a read in <file>…</file> with a closing note after it.
+	if (agentRead) raw = raw.replace(/^<file>\n/, "").replace(/\n?<\/file>[\s\S]*$/, "");
+	const lines = readFileLines(raw);
+	if (!lines) return undefined;
+	// Claude's Read numbers every line it returns; anything else from it (a notice) keeps its card.
+	if (claudeRead && lines.lines.every((line) => line.no === undefined)) return undefined;
+	return { path, label: fileCardPath(path, { cwd: detail.cwd, summary: activity.summary }), file: lines };
 }
 
 /**
@@ -3254,6 +3319,14 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
+	const read = toolFileRead(activity);
+	if (read) {
+		return (
+			<div className="pb-1.5">
+				<FileReadCard path={read.path} label={read.label} file={read.file} />
+			</div>
+		);
+	}
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
