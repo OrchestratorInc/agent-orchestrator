@@ -923,10 +923,12 @@ describe("native WorkOS authentication", () => {
     await vi.waitFor(() => expect(mocks.authenticateWithRefreshToken).toHaveBeenCalledOnce());
     await handleCloudDeepLink("ao-app://callback?code=code_456&state=state_123", dataDir);
     mocks.notifyRenderers.mockClear();
+    const current = getCloudSession(dataDir);
     failRefresh?.(new Error("Request timeout after 60000ms"));
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(mocks.notifyRenderers).not.toHaveBeenCalled();
+    await expect(current).resolves.toMatchObject({ user: { id: "user_456" } });
     await expect(getCloudSessionCached(dataDir)).resolves.toMatchObject({ user: { id: "user_456" } });
   });
 

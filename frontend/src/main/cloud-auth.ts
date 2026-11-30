@@ -204,6 +204,7 @@ function authGeneration(dataDir: string): number {
 export function invalidateAuthOperations(dataDir: string): number {
   const generation = authGeneration(dataDir) + 1;
   authGenerations.set(dataDir, generation);
+  refreshes.delete(dataDir);
   return generation;
 }
 
