@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -24,6 +25,12 @@ const maxConflictFiles = 50
 // maxConflictProbes bounds each probe map; entries of PRs that moved on are
 // never asked for again, so dropping them all at the bound is enough.
 const maxConflictProbes = 256
+
+// conflictMissRecheck bounds how long a head that was not found locally is
+// believed missing. Linked worktrees share one object store, so a fetch in
+// another worktree can bring the commit without moving any ref this one
+// watches.
+const conflictMissRecheck = 30 * time.Second
 
 // conflictCache remembers conflict files by the two commits they were computed
 // from. Both are immutable SHAs, so an entry never goes stale; a new push or a
@@ -41,15 +48,23 @@ type conflictCache struct {
 	files   map[string][]string
 	commits map[string]bool       // root \x00 sha: known to exist locally
 	probes  map[string]probedBase // root \x00 target branch
+	now     func() time.Time      // nil means time.Now; tests set it
+}
+
+func (c *conflictCache) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 // probedBase is what one read learned about a PR's base, valid while the
 // repository's refs carry the same stamp.
 type probedBase struct {
 	stamp      string
-	resolved   bool            // the candidate refs were looked up under stamp
-	sha        string          // what they named; "" when none resolved
-	missingSHA map[string]bool // head commits not found locally under stamp
+	resolved   bool                 // the candidate refs were looked up under stamp
+	sha        string               // what they named; "" when none resolved
+	missingSHA map[string]time.Time // head commits git found missing under stamp, and when
 }
 
 func (c *conflictCache) get(key string) ([]string, bool) {
@@ -73,15 +88,19 @@ func (c *conflictCache) put(key string, files []string) {
 }
 
 // headExists reports whether sha is a commit in root's repository. A commit
-// that exists is remembered for good. A missing one is remembered only under
-// the ref stamp it was checked at: the fetch that brings it moves a ref.
+// that exists is remembered for good. One git found missing is remembered under
+// the ref stamp it was checked at, since the fetch that brings it usually moves
+// a ref, and for at most conflictMissRecheck, since a fetch in another linked
+// worktree may not. A lookup git could not answer is never remembered.
 func (c *conflictCache) headExists(ctx context.Context, root, target, stamp string, stamped bool, sha string) bool {
 	commitKey := root + "\x00" + sha
 	probeKey := root + "\x00" + target
+	now := c.clock()
 	c.mu.Lock()
 	known := c.commits[commitKey]
 	p, ok := c.probes[probeKey]
-	missing := stamped && ok && p.stamp == stamp && p.missingSHA[sha]
+	checkedAt, seen := p.missingSHA[sha]
+	missing := stamped && ok && p.stamp == stamp && seen && now.Sub(checkedAt) < conflictMissRecheck
 	c.mu.Unlock()
 	if known {
 		return true
@@ -89,7 +108,7 @@ func (c *conflictCache) headExists(ctx context.Context, root, target, stamp stri
 	if missing {
 		return false
 	}
-	exists := gitCommitExists(ctx, root, sha)
+	exists, answered := probeCommit(ctx, root, sha)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if exists {
@@ -99,12 +118,12 @@ func (c *conflictCache) headExists(ctx context.Context, root, target, stamp stri
 		c.commits[commitKey] = true
 		return true
 	}
-	if stamped && ctx.Err() == nil {
+	if stamped && answered {
 		p := c.probeLocked(probeKey, stamp)
 		if p.missingSHA == nil {
-			p.missingSHA = map[string]bool{}
+			p.missingSHA = map[string]time.Time{}
 		}
-		p.missingSHA[sha] = true
+		p.missingSHA[sha] = now
 		c.probes[probeKey] = p
 	}
 	return false
@@ -123,14 +142,18 @@ func (c *conflictCache) baseSHA(ctx context.Context, root, target, stamp string,
 		}
 	}
 	sha := ""
+	answered := true
 	for _, candidate := range candidates {
-		if out, err := gitWorkspaceOutput(ctx, root, "rev-parse", "--verify", "--quiet", candidate+"^{commit}"); err == nil {
-			sha = strings.TrimSpace(out)
+		found, ok := probeRef(ctx, root, candidate)
+		answered = answered && ok
+		if found != "" {
+			sha = found
 			break
 		}
 	}
-	// A canceled read fails every lookup; that is not "no base".
-	if stamped && ctx.Err() == nil {
+	// A git that could not run, or a canceled read, says nothing about the
+	// base; only an answer from git is remembered.
+	if stamped && answered {
 		c.mu.Lock()
 		p := c.probeLocked(probeKey, stamp)
 		p.resolved, p.sha = true, sha
@@ -138,6 +161,41 @@ func (c *conflictCache) baseSHA(ctx context.Context, root, target, stamp string,
 		c.mu.Unlock()
 	}
 	return sha
+}
+
+// probeCommit reports whether rev names a commit in root's repository, and
+// whether git answered at all. git exits non-zero for a missing object; a git
+// that could not start, or a read canceled under it, says nothing about it.
+func probeCommit(ctx context.Context, root, rev string) (exists, answered bool) {
+	err := workspaceGitCommand(ctx, root, "cat-file", "-e", rev+"^{commit}").Run()
+	return probeOutcome(ctx, err)
+}
+
+// probeRef resolves rev to a commit SHA, "" when git answers that it names
+// none, with answered as for probeCommit.
+func probeRef(ctx context.Context, root, rev string) (sha string, answered bool) {
+	cmd := workspaceGitCommand(ctx, root, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	found, answered := probeOutcome(ctx, cmd.Run())
+	if !found {
+		return "", answered
+	}
+	return strings.TrimSpace(stdout.String()), true
+}
+
+func probeOutcome(ctx context.Context, err error) (ok, answered bool) {
+	var exitErr *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return false, false
+	case err == nil:
+		return true, true
+	case errors.As(err, &exitErr):
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 // probeLocked returns the entry for key under stamp, a fresh one when the refs

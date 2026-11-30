@@ -2,11 +2,13 @@ package session
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
@@ -237,5 +239,56 @@ func TestPRConflictFilesRechecksAMissingHeadOnlyAfterRefsMove(t *testing.T) {
 	svc.prConflictFiles(context.Background(), repo, pr)
 	if calls()-before == 0 {
 		t.Fatal("after a ref moved, a missing head was not checked again")
+	}
+}
+
+// Linked worktrees share one object store, so a fetch in another worktree can
+// bring a missing head without moving any ref this worktree watches. A head
+// found missing is believed missing for at most conflictMissRecheck.
+func TestPRConflictFilesRechecksAMissingHeadAfterABoundedWait(t *testing.T) {
+	repo, _ := conflictRepo(t, "x.txt")
+	// The head lives only in another repository at first.
+	other := t.TempDir()
+	runGit(t, other, "clone", "-q", repo, ".")
+	runGit(t, other, "checkout", "-q", "-b", "from-elsewhere", "origin/main")
+	commitFile(t, other, "elsewhere.go")
+	head := strings.TrimSpace(runGit(t, other, "rev-parse", "HEAD"))
+	sibling := filepath.Join(t.TempDir(), "sibling")
+	runGit(t, repo, "worktree", "add", "-q", "--detach", sibling, "main")
+
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	svc := &Service{}
+	svc.conflicts.now = func() time.Time { return now }
+	pr := domain.PullRequest{HeadSHA: head, TargetBranch: "main"}
+	if got := svc.prConflictFiles(context.Background(), repo, pr); got != nil {
+		t.Fatalf("conflict files = %v, want nil while the head is not local", got)
+	}
+
+	// The sibling worktree fetches the commit by URL: the objects arrive in the
+	// shared store and only the sibling's own FETCH_HEAD changes.
+	runGit(t, sibling, "fetch", "-q", other, "from-elsewhere")
+	if got := svc.prConflictFiles(context.Background(), repo, pr); got != nil {
+		t.Fatalf("conflict files within the recheck window = %v, want the remembered miss (nil)", got)
+	}
+	now = now.Add(conflictMissRecheck)
+	if got := svc.prConflictFiles(context.Background(), repo, pr); got == nil {
+		t.Fatal("after the recheck window the head was still reported missing")
+	}
+}
+
+// A git that cannot run says nothing about the head or the base, so a later
+// read with git working computes the files at once.
+func TestPRConflictFilesNeverRemembersAGitThatCouldNotRun(t *testing.T) {
+	repo, head := conflictRepo(t, "x.txt")
+	svc := &Service{}
+	pr := domain.PullRequest{HeadSHA: head, TargetBranch: "main"}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir()) // no git on PATH
+	if got := svc.prConflictFiles(context.Background(), repo, pr); got != nil {
+		t.Fatalf("conflict files without git = %v, want nil", got)
+	}
+	t.Setenv("PATH", path)
+	if got, want := svc.prConflictFiles(context.Background(), repo, pr), []string{"x.txt"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conflict files once git runs again = %v, want %v", got, want)
 	}
 }
