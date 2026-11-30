@@ -1,6 +1,15 @@
 import type { WorkspaceSession } from "../types/workspace";
 import type { CloudCpClient } from "./cloud-cp";
 import { FREESTYLE_PROVIDER } from "./cloud-offering";
+import {
+	CLOUD_STARTUP_ERROR_CODES,
+	cloudLifecycleStage as sharedLifecycleStage,
+	cloudPausedByCoder,
+	cloudStartupProblem as sharedStartupProblem,
+	isWorkspaceStartupError,
+	type CloudLifecycleStage as SharedStage,
+	type CloudSessionFacts,
+} from "../../../../packages/shared/cloud/session-lifecycle";
 
 export type CloudLifecycleStage =
 	| "paused_by_coder"
@@ -42,48 +51,54 @@ export function cloudChatStartingInPlace(session?: WorkspaceSession): boolean {
 }
 
 /**
- * Derives the desktop's cloud lifecycle stage from the control-plane contract.
- * The backend remains authoritative for intent and observation; this function
- * only translates those provider-neutral facts into concise presentation.
+ * The shared Cloud session model's reading of this session
+ * (packages/shared/cloud/session-lifecycle, read from the contract): the
+ * desktop and the phone derive stage, startup problem, recovery and delivery
+ * from the same facts.
  */
-export function cloudLifecycleStage(session?: WorkspaceSession): CloudLifecycleStage | undefined {
+export function cloudSessionFacts(session?: WorkspaceSession): CloudSessionFacts | undefined {
 	const lifecycle = session?.cloud;
 	if (!lifecycle) return undefined;
-	const desired = lifecycle.desiredState;
-	const observed = lifecycle.observedState;
+	return {
+		desiredState: lifecycle.desiredState,
+		observedState: lifecycle.observedState,
+		runtimeConnected: session.runtimeConnected,
+		runtimeState: lifecycle.runtimeState,
+		runtimeError: lifecycle.runtimeError,
+		startupError: lifecycle.startupError,
+		sandboxProvider: lifecycle.sandboxProvider,
+	};
+}
 
-	// A paused sandbox reads as paused whatever runs it; only a Coder one names
-	// Coder (B2C users never see a Coder session, and do not know the provider).
-	if (desired === "paused" && observed === "stopped") {
-		return lifecycle.sandboxProvider === "coder" ? "paused_by_coder" : "paused";
-	}
-	if (desired === "running" && (observed === "stopped" || observed === "restoring")) {
-		return "resuming_workspace";
-	}
-	if (observed === "requested" || observed === "provisioning") {
-		return "waiting_for_coder_agent";
-	}
-	if (observed === "bootstrapping") {
-		return session.runtimeConnected ? "restoring_agent" : "starting_ao_worker";
-	}
-	// "failed" is transient: the reconciler backs off and retries the worker
-	// install, so keep presenting startup progress rather than a blank pane.
-	if (desired === "running" && observed === "failed") {
-		return session.runtimeConnected ? "restoring_agent" : "starting_ao_worker";
-	}
-	if (observed === "running") {
-		return session.runtimeConnected ? "connected" : "restoring_agent";
-	}
-	return undefined;
+const DESKTOP_STAGES = {
+	paused: "paused",
+	resuming: "resuming_workspace",
+	provisioning: "waiting_for_coder_agent",
+	starting: "starting_ao_worker",
+	restoring: "restoring_agent",
+	connected: "connected",
+} as const satisfies Partial<Record<SharedStage, CloudLifecycleStage>>;
+
+/** The desktop's name for the shared model's stage of a cloud session. */
+export function cloudLifecycleStage(session?: WorkspaceSession): CloudLifecycleStage | undefined {
+	const facts = cloudSessionFacts(session);
+	if (!facts) return undefined;
+	const stage = sharedLifecycleStage(facts);
+	if (!stage || stage === "archived") return undefined;
+	// A Coder one names Coder (B2C users never see a Coder session, and do not know the provider).
+	if (stage === "paused" && cloudPausedByCoder(facts)) return "paused_by_coder";
+	// A connected worker on a sandbox in no known state names no stage here.
+	if (stage === "connected" && facts.observedState !== "running") return undefined;
+	return DESKTOP_STAGES[stage];
 }
 
 /**
  * A cloud session's startup problem, as far as the session pane presents it:
- * - "failed": AO gave up starting the worker (runtime "terminated"); the server
- *   explains why and the user can retry startup.
+ * - "failed": the worker reported a workspace failure after checking in (see
+ *   isWorkspaceStartupError), or AO gave up starting the worker (runtime
+ *   "terminated"); the server explains why and the user can retry.
  * - "retrying": AO hit a startup problem but is still retrying in the
- *   background (any other runtime state, including the transient "failed");
- *   the lifecycle loader stays up with the reason as a note.
+ *   background; the lifecycle loader stays up with the reason as a note.
  * - "unavailable": the runtime was parked without a recorded startup reason;
  *   the pane explains that instead of rendering blank.
  */
@@ -92,50 +107,29 @@ export type CloudStartupProblem =
 	| { phase: "retrying"; message: string }
 	| { phase: "unavailable"; message?: string };
 
-// Only "terminated" means AO stopped trying; "failed" is retried with backoff.
-const FINAL_RUNTIME_STATES = new Set(["terminated"]);
+export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupProblem | undefined {
+	const facts = cloudSessionFacts(session);
+	const problem = facts && sharedStartupProblem(facts);
+	switch (problem?.kind) {
+		case undefined: return undefined;
+		case "retrying": return { phase: "retrying", message: problem.message };
+		case "unavailable": return { phase: "unavailable", message: problem.message };
+		case "workspace_failed": return { phase: "failed", message: problem.message, code: problem.code, detail: problem.detail, at: problem.at };
+		case "startup_failed": return { phase: "failed", message: problem.message, code: problem.code, ...(problem.detail ? { detail: problem.detail } : {}) };
+	}
+}
 
 /**
  * Startup errors the worker reports after it checked in, because it could not
- * prepare the workspace (repository checkout, the Coder connection's working
- * directory or the project's working folder, the project's Setup commands), or
- * could not start the terminal agent in it. The agent does not start until the
- * user reopens the session or selects Retry, so they are final even with the
- * runtime connected.
+ * prepare the workspace or start the terminal agent in it: the shared model's
+ * worker-reported codes. The agent does not start until the user reopens the
+ * session or selects Retry, so they are final even with the runtime connected.
  */
-export const WORKSPACE_STARTUP_ERROR_CODES: ReadonlySet<string> = new Set([
-	"repository_checkout_failed",
-	"working_directory_unusable",
-	"working_directory_occupied",
-	"project_setup_failed",
-	"agent_start_failed",
-	"conversation_restore_failed",
-]);
+export const WORKSPACE_STARTUP_ERROR_CODES: ReadonlySet<string> = new Set(
+	Object.entries(CLOUD_STARTUP_ERROR_CODES).filter(([, known]) => known.reported === "worker").map(([code]) => code),
+);
 
-export function isWorkspaceStartupError(code?: string): boolean {
-	return code !== undefined && WORKSPACE_STARTUP_ERROR_CODES.has(code);
-}
-
-export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupProblem | undefined {
-	const lifecycle = session?.cloud;
-	if (!lifecycle) return undefined;
-	const workspaceError = lifecycle.startupError;
-	if (workspaceError && isWorkspaceStartupError(workspaceError.code) && workspaceError.message?.trim()) {
-		const detail = workspaceError.detail?.trim() || undefined;
-		return { phase: "failed", message: workspaceError.message.trim(), code: workspaceError.code, detail, at: workspaceError.at };
-	}
-	if (session.runtimeConnected) return undefined;
-	const runtimeState = lifecycle.runtimeState || lifecycle.observedState;
-	const final = runtimeState !== undefined && FINAL_RUNTIME_STATES.has(runtimeState);
-	const message = lifecycle.startupError?.message?.trim();
-	if (message) {
-		if (!final) return { phase: "retrying", message };
-		const detail = lifecycle.startupError?.detail?.trim() || undefined;
-		return { phase: "failed", message, code: lifecycle.startupError?.code, detail };
-	}
-	if (final) return { phase: "unavailable", message: lifecycle.runtimeError?.trim() || undefined };
-	return undefined;
-}
+export { isWorkspaceStartupError };
 
 /**
  * Whether the session's worker can answer workspace reads: it is connected and
