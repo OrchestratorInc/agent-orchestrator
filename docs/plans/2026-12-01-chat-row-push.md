@@ -459,8 +459,12 @@ at:
 - A page carries `changeSeq`: the `change_log` head that its own read
   transaction saw. A page read runs in one read transaction. Today each of
   its queries runs on its own on the reader pool.
-- The client remembers, for each row and turn it holds and for the envelope,
-  the `readSeq` or `changeSeq` it came from.
+- The client remembers, for each row, each turn and each envelope field it
+  holds, the `readSeq` or `changeSeq` it came from. Envelope fields keep one
+  each, because a frame carries only the fields that changed. For example, a
+  frame at 104 that carries only `controller` says nothing about `usage`, and
+  must not stop a page at 102 from bringing a newer `usage`. A field a frame
+  leaves out keeps its own snapshot.
 
 **How the client applies a frame or a page:**
 
@@ -701,7 +705,7 @@ about 6 MB at the 100,000-row cap.
     rules in section 5;
   - a resync that calls today's live-page read;
   - the turn-end digest check;
-  - each held row and turn, and the envelope, remembers the `readSeq` or
+  - each held row, turn and envelope field remembers the `readSeq` or
     `changeSeq` it came from, and only newer content replaces it.
 
   `refreshRemoteConversation` stays as the path for unsubscribed chats and for
@@ -781,6 +785,9 @@ Unit tests next to `useConversation.remote-tail.test.ts`:
   turns and envelope fields;
 - a page drops a row in its range that is older than the page and missing
   from it;
+- a page's envelope field replaces an older one, even when a newer frame
+  already set a different field (frame at 104 with `controller` only, then a
+  page at 102 with a newer `usage`);
 - a closed chat leaves the subscription when its grace ends;
 - a conversation or branch swap;
 - the local echo cleared by the pushed prompt row.
