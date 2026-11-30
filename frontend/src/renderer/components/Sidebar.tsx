@@ -3790,6 +3790,11 @@ function SectionDisclosure({
 					"gap-0 rounded-lg pl-0 pr-1",
 					className,
 				)}
+				// The right padding past the trailing control is the row itself; a
+				// pointer click there toggles too. Keyboard users have the button.
+				onClick={(event) => {
+					if (event.target === event.currentTarget) onToggle();
+				}}
 			>
 				<NavRowHighlight />
 				<Pressable
