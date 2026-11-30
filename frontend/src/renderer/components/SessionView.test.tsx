@@ -2247,17 +2247,40 @@ describe("SessionView", () => {
 				startupError: code ? { code, message: "The conversation could not be restored.", at: "2026-11-23T20:30:00Z" } : undefined,
 			};
 			const view = render(<SessionView sessionId={id} />);
-			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", id));
 			if (prepares) {
+				await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", id));
 				await waitFor(() => expect(checkout).toHaveBeenCalledWith("cloud-org", id));
 			} else {
-				// The checkout would follow the resume; let that chain settle first.
+				// A running session with no startup problem has nothing to wake or
+				// prepare: neither a resume nor a checkout goes out.
 				await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+				expect(cloudResumeMock).not.toHaveBeenCalled();
 				expect(checkout).not.toHaveBeenCalled();
 			}
 			view.unmount();
 		}
 		resetCloudWorkerStartingForTests();
+	});
+
+	// Opening a running session is recorded by its presence; a resume would
+	// count as input again each time this view mounted with nobody asking
+	// (its session coming back after a dropped stream), keeping it awake.
+	it("sends no resume for a running session, and one for a paused session", async () => {
+		const id = "sess-2";
+		cloudResumeMock.mockClear();
+		const running = workerSession(id);
+		running.runtimeConnected = true;
+		running.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "running", observedState: "running" };
+		const view = render(<SessionView sessionId={id} />);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		expect(cloudResumeMock).not.toHaveBeenCalled();
+		view.unmount();
+
+		const paused = workerSession(id);
+		paused.runtimeConnected = false;
+		paused.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" };
+		render(<SessionView sessionId={id} />);
+		await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", id));
 	});
 
 	it("asks the worker to prepare the workspace on open, but never re-runs a failed Setup just for viewing it", async () => {

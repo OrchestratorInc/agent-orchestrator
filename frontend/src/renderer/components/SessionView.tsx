@@ -136,7 +136,7 @@ import {
 } from "../hooks/useWorkspaceQuery";
 import { withOptimisticSessionTitle } from "../hooks/optimistic-session-titles";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
-import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, isCloudPausedStage, isWorkspaceStartupError, nextCloudSessionOpen, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
+import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, cloudWorkerAnswering, isCloudPausedStage, isWorkspaceStartupError, nextCloudSessionOpen, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { FREESTYLE_PROVIDER, SHARE_FEATURE } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
@@ -974,6 +974,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// the session is viewed: its scripts can have side effects, so only the
 		// failure card's Retry runs it again.
 		const problem = cloudStartupProblem(session);
+		// A session that is running and answering, with no startup problem, has
+		// nothing to wake or prepare: opening it counts as using it through
+		// presence (useCloudSessionPresence). A resume would count as input
+		// again, and this view mounting again with nobody asking (its session
+		// coming back after a dropped stream) would keep the session awake.
+		if (!problem && cloudWorkerAnswering(session)) return;
 		const setupFailed = problem?.phase === "failed" && problem.code === "project_setup_failed";
 		// Only a connected worker can prepare its workspace again. A session
 		// still waking has none (the request is refused), and the worker it

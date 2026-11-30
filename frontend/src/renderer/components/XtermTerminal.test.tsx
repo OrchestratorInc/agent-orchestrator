@@ -3526,10 +3526,10 @@ describe("XtermTerminal", () => {
 describe("useTerminalSession cloud wake", () => {
 	// A cloud pane whose mux connections are recorded: whether each asked to
 	// wake the session, and its connection, open and input seams.
-	function cloudPane() {
+	function cloudPane(desiredState = "running") {
 		const session = {
 			id: "cloud-1", provider: "opencode", terminalHandleId: "cloud-pane",
-			cloud: { orgId: "org-1", desiredState: "running", observedState: "running" },
+			cloud: { orgId: "org-1", desiredState, observedState: desiredState === "paused" ? "stopped" : "running" },
 		} as unknown as WorkspaceSession;
 		const wakes: boolean[] = [];
 		const changes: Array<(state: "open" | "closed" | "waiting" | "paused") => void> = [];
@@ -3560,9 +3560,11 @@ describe("useTerminalSession cloud wake", () => {
 	}
 	const pastFirstRetry = () => act(() => new Promise((resolve) => setTimeout(resolve, 1_200)));
 
-	it("does not reconnect a pane off screen on its own, and reconnects asking to wake once it is shown", async () => {
+	it("does not reconnect a pane off screen on its own, and reconnects once it is shown, asking to wake only a paused session", async () => {
 		const pane = cloudPane();
-		expect(pane.wakes).toEqual([true]);
+		// A running session's pane never asks to wake it: a waking ticket counts
+		// as using the session.
+		expect(pane.wakes).toEqual([false]);
 		act(() => pane.opened[0]());
 		pane.show(false);
 		act(() => pane.changes[0]("closed"));
@@ -3570,15 +3572,22 @@ describe("useTerminalSession cloud wake", () => {
 		expect(pane.createMux).toHaveBeenCalledTimes(1);
 		pane.show(true);
 		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
-		expect(pane.wakes).toEqual([true, true]);
+		expect(pane.wakes).toEqual([false, false]);
+
+		// A paused session's pane shown (opened) asks to wake it.
+		const paused = cloudPane("paused");
+		expect(paused.wakes).toEqual([true]);
 	});
 
+	// A stream the control plane dropped on a running session is reconnected
+	// without asking to wake, so it neither wakes the session nor counts as
+	// someone using it.
 	it("reconnects a shown pane by itself without asking to wake", async () => {
 		const pane = cloudPane();
 		act(() => pane.opened[0]());
 		act(() => pane.changes[0]("closed"));
 		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2), { timeout: 3_000 });
-		expect(pane.wakes).toEqual([true, false]);
+		expect(pane.wakes).toEqual([false, false]);
 	});
 
 	it("waits on a paused session without polling, and typing in it wakes it and then delivers the keys", async () => {
@@ -3586,12 +3595,14 @@ describe("useTerminalSession cloud wake", () => {
 		act(() => pane.opened[0]());
 		act(() => pane.changes[0]("closed"));
 		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+		// The control plane says paused though the app still shows it running:
+		// the person's key wakes it all the same.
 		act(() => pane.changes[1]("paused"));
 		await pastFirstRetry();
 		expect(pane.createMux).toHaveBeenCalledTimes(2);
 		act(() => { pane.ready.terminal!.sendUserInput("ls\r", "keyboard"); });
 		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(3));
-		expect(pane.wakes).toEqual([true, false, true]);
+		expect(pane.wakes).toEqual([false, false, true]);
 		act(() => pane.opened[2]());
 		await waitFor(() => expect(pane.sendInputs[2]).toHaveBeenCalledWith("cloud-pane", "ls\r"));
 	});
@@ -3630,18 +3641,25 @@ describe("useTerminalSession cloud wake by click", () => {
 		act(() => changes[0]("paused"));
 		act(() => hook.wake!());
 		await waitFor(() => expect(createMux).toHaveBeenCalledTimes(2));
-		expect(wakes).toEqual([true, true]);
+		expect(wakes).toEqual([false, true]);
 	});
 });
 
 describe("useTerminalSession follows its session pausing", () => {
-	// A cloud pane whose session's desired state the test sets, as the session
-	// list reports it, with its mux connections recorded.
-	function pausablePane() {
-		const sessionFor = (desiredState: string) => ({
+	// A cloud pane of either kind whose session lifecycle the test sets, as the
+	// session list reports it, with its mux connections recorded: the session's
+	// agent pane (the hook gets the session), and a workspace shell of the
+	// session (the hook gets no session, only its handle and the session's
+	// lifecycle, as TerminalPane passes them).
+	function pausablePane(kind: "agent" | "shell") {
+		const lifecycleFor = (desiredState: string, observedState?: string) => ({
+			desiredState, observedState: observedState ?? (desiredState === "paused" ? "stopped" : "running"),
+		});
+		const sessionFor = (desiredState: string, observedState?: string) => ({
 			id: "cloud-3", provider: "opencode", terminalHandleId: "cloud-pane-3",
-			cloud: { orgId: "org-1", desiredState, observedState: desiredState === "paused" ? "stopped" : "running" },
+			cloud: { orgId: "org-1", ...lifecycleFor(desiredState, observedState) },
 		}) as unknown as WorkspaceSession;
+		const handle = kind === "agent" ? "cloud-pane-3" : "cloud-shell-3";
 		const wakes: boolean[] = [];
 		const changes: Array<(state: "open" | "closed" | "waiting" | "paused") => void> = [];
 		const opened: Array<() => void> = [];
@@ -3659,47 +3677,69 @@ describe("useTerminalSession follows its session pausing", () => {
 			};
 		});
 		const hook: { terminal?: AttachableTerminal; wake?: () => void; paused?: boolean } = {};
-		function Pane({ desired }: { desired: string }) {
-			const terminal = useTerminalSession(sessionFor(desired), { daemonReady: true, isVisible: true, createMux });
+		function Pane({ desired, observed }: { desired: string; observed?: string }) {
+			const terminal = useTerminalSession(
+				kind === "agent" ? sessionFor(desired, observed) : undefined,
+				{
+					daemonReady: true, isVisible: true, createMux,
+					...(kind === "shell" ? { shellTerminalHandleId: handle, cloudLifecycle: lifecycleFor(desired, observed) } : {}),
+				},
+			);
 			hook.wake = terminal.wake;
 			hook.paused = terminal.paused;
 			return <XtermTerminal theme="dark" onReady={(attachable) => { hook.terminal = attachable; return terminal.attach(attachable); }} />;
 		}
 		const client = new QueryClient();
 		const view = render(<QueryClientProvider client={client}><Pane desired="running" /></QueryClientProvider>);
-		const set = (desired: string) => view.rerender(<QueryClientProvider client={client}><Pane desired={desired} /></QueryClientProvider>);
-		return { createMux, wakes, changes, opened, sendInputs, hook, set };
+		const set = (desired: string, observed?: string) =>
+			view.rerender(<QueryClientProvider client={client}><Pane desired={desired} observed={observed} /></QueryClientProvider>);
+		return { createMux, wakes, changes, opened, sendInputs, hook, set, handle };
 	}
 
-	// The paused sandbox's stream stayed open for about two minutes after the
-	// pause: the pane looked connected, showed no paused state, and a click did
-	// nothing. It now follows the session status the app tracks.
-	it("shows the session paused as soon as it pauses, though its stream is still open, and a key wakes it", async () => {
-		const pane = pausablePane();
-		act(() => pane.opened[0]());
-		expect(pane.hook.paused).toBe(false);
-		pane.set("paused");
-		await waitFor(() => expect(pane.hook.paused).toBe(true));
-		// The old stream ending later is no reason to reconnect: it would only be refused.
-		act(() => pane.changes[0]("closed"));
-		await act(() => new Promise((resolve) => setTimeout(resolve, 1_200)));
-		expect(pane.createMux).toHaveBeenCalledTimes(1);
-		// A key wakes it, and is delivered once the woken terminal takes input.
-		act(() => { pane.hook.terminal!.sendUserInput("ls\r", "keyboard"); });
-		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
-		expect(pane.wakes).toEqual([true, true]);
-		act(() => pane.opened[1]());
-		await waitFor(() => expect(pane.sendInputs[1]).toHaveBeenCalledWith("cloud-pane-3", "ls\r"));
-		expect(pane.hook.paused).toBe(false);
-	});
+	// The paused sandbox's stream stayed open for minutes after the pause: the
+	// pane looked connected, showed no paused state, and a click or a key did
+	// nothing. Every kind of cloud pane now follows the session status the app
+	// tracks.
+	for (const kind of ["agent", "shell"] as const) {
+		it(`shows the session paused as soon as it pauses, though its stream is still open, and a key wakes it (${kind} pane)`, async () => {
+			const pane = pausablePane(kind);
+			act(() => pane.opened[0]());
+			expect(pane.hook.paused).toBe(false);
+			pane.set("paused");
+			await waitFor(() => expect(pane.hook.paused).toBe(true));
+			// The old stream ending later is no reason to reconnect: it would only be refused.
+			act(() => pane.changes[0]("closed"));
+			await act(() => new Promise((resolve) => setTimeout(resolve, 1_200)));
+			expect(pane.createMux).toHaveBeenCalledTimes(1);
+			// A key wakes it, and is delivered once the woken terminal takes input.
+			act(() => { pane.hook.terminal!.sendUserInput("ls\r", "keyboard"); });
+			await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
+			expect(pane.wakes).toEqual([false, true]);
+			act(() => pane.opened[1]());
+			await waitFor(() => expect(pane.sendInputs[1]).toHaveBeenCalledWith(pane.handle, "ls\r"));
+			expect(pane.hook.paused).toBe(false);
+		});
 
-	it("wakes a pane its session paused under on a click", async () => {
-		const pane = pausablePane();
-		act(() => pane.opened[0]());
-		pane.set("paused");
-		await waitFor(() => expect(pane.hook.paused).toBe(true));
-		act(() => pane.hook.wake!());
-		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
-		expect(pane.wakes).toEqual([true, true]);
-	});
+		it(`wakes a pane its session paused under on a click (${kind} pane)`, async () => {
+			const pane = pausablePane(kind);
+			act(() => pane.opened[0]());
+			pane.set("paused");
+			await waitFor(() => expect(pane.hook.paused).toBe(true));
+			act(() => pane.hook.wake!());
+			await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
+			expect(pane.wakes).toEqual([false, true]);
+		});
+
+		// A pause the scanner set and a resume cancelled before the sandbox
+		// stopped never reached the pane: it does not flash "Paused".
+		it(`does not show a pause that never stopped the sandbox (${kind} pane)`, async () => {
+			const pane = pausablePane(kind);
+			act(() => pane.opened[0]());
+			pane.set("paused", "running");
+			pane.set("running");
+			await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+			expect(pane.hook.paused).toBe(false);
+			expect(pane.createMux).toHaveBeenCalledTimes(1);
+		});
+	}
 });

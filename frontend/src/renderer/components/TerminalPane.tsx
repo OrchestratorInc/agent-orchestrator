@@ -1214,6 +1214,9 @@ function AttachedTerminal({
 		inputDisabled,
 		isVisible,
 		shellTerminalHandleId,
+		// A workspace shell of a cloud session follows the session pausing and
+		// waking as its agent pane does; it carries no session of its own.
+		cloudLifecycle: terminalTarget?.kind === "shell" ? session?.cloud : undefined,
 	});
 	useEffect(() => {
 		onTerminalStateChange?.(state);
