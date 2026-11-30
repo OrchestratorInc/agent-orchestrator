@@ -86,7 +86,7 @@ func TestACPUnnamedMessagesAndThoughtsSplitAcrossToolCalls(t *testing.T) {
 	if msgs[0].id == msgs[1].id {
 		t.Fatalf("expected distinct provider item IDs, both were %q", msgs[0].id)
 	}
-	if call1Idx == -1 || !(msgs[0].idx < call1Idx && call1Idx < msgs[1].idx) {
+	if call1Idx == -1 || msgs[0].idx >= call1Idx || call1Idx >= msgs[1].idx {
 		t.Fatalf("expected first message (%d) before call-1 (%d) before second message (%d)", msgs[0].idx, call1Idx, msgs[1].idx)
 	}
 

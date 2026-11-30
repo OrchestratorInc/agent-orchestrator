@@ -1063,7 +1063,9 @@ func (c *conversation) sealUnnamed(
 				msgID = cycle.openUnnamedMessage
 				msgText = c.messages[msgID]
 				delete(c.messages, msgID)
-				delete(cycle.items, msgID)
+				if _, nested := c.nestedMessages[msgID]; !nested {
+					delete(cycle.items, msgID)
+				}
 				cycle.openUnnamedMessage = ""
 				cycle.messageSegment++
 			}
