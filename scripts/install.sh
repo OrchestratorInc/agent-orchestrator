@@ -376,11 +376,13 @@ case "$status_json" in
 		if [ -n "$opened" ]; then
 			running="$(real_release_of "$opened")"
 		else
-			# Not in the process table (a pid hidden by a sandbox, or no lsof): only a
-			# daemon that runs from outside ~/.ao/host, such as the app's, is known not
-			# to use a release. Otherwise prune nothing this time rather than guess.
+			# Not in the process table (a pid hidden by a sandbox, or no lsof). A path
+			# with no link in it names what it runs (Linux reports one); a daemon that
+			# runs from outside ~/.ao/host, such as the app's, uses no release.
+			# Otherwise prune nothing this time rather than guess.
 			exe_real="$(resolve_path "$running_exe")"
 			case "$exe_real" in
+				"$host_real"/releases/*) if [ "$exe_real" = "$running_exe" ]; then running="$(real_release_of "$exe_real")"; else prune=false; fi ;;
 				''|"$host_real"/*) prune=false ;;
 			esac
 		fi ;;
