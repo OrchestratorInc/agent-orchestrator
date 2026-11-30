@@ -15302,13 +15302,14 @@ components:
       properties:
         model:
           type: string
-          minLength: 1
-          maxLength: 200
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
           description: >-
-            A model of the harness's own, which must match
-            ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$ (else 400 invalid_request),
-            or, on a custom model connection, one of its models or
-            manualModels, as a session create accepts it.
+            A model of the harness's own or, on a custom model connection,
+            one of its models or manualModels. Every model here matches the
+            pattern, a custom one too: a custom model whose ID does not can
+            be chosen only when the session is created (model on a session
+            create), and a session running one reports it in customModel,
+            with model here left empty.
         modelConnectionId:
           description: >-
             In an answer or a session.live frame, the custom model connection
