@@ -544,6 +544,17 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			}, nil
 		}
 	}
+	// A reused terminal reviewer receives the request as a paste plus Enter.
+	// While it is stopped on a permission prompt that Enter would answer the
+	// prompt for the person, so refuse before the row is marked active.
+	if awaiting, err := e.reviewerAwaitingUser(ctx, reviewRow, hasReview, hasConfigOverride, selectedMode, hadRunningReviewer); err != nil {
+		return TriggerResult{}, err
+	} else if awaiting {
+		if source == domain.ReviewTriggerAuto {
+			return TriggerResult{SkipReason: "reviewer_awaiting_user"}, nil
+		}
+		return TriggerResult{}, fmt.Errorf("%w: %s is waiting on a permission prompt in its terminal; answer it or stop the review, then try again", ErrReviewAlreadyRunning, harness)
+	}
 
 	now := e.clock()
 	reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, domain.ActivityActive, now)
@@ -1111,6 +1122,25 @@ func launchedModel(runs []domain.ReviewRun, harness domain.ReviewerHarness, laun
 		return "", false
 	}
 	return strings.TrimSpace(first.ReviewerModel), true
+}
+
+// reviewerAwaitingUser reports whether a trigger would write into a live
+// terminal reviewer that is blocked on a permission decision. Only the pane the
+// trigger would reuse matters: a replacement surface or a fresh launch never
+// writes into it, and a Chat reviewer receives structured messages instead.
+// A pane that is no longer alive is not waiting on anyone.
+func (e *Engine) reviewerAwaitingUser(ctx stdctx.Context, reviewRow domain.Review, hasReview, replacing bool, mode domain.ReviewerInterfaceMode, hadRunningReviewer bool) (bool, error) {
+	if !hasReview || replacing || mode == domain.ReviewerInterfaceChat || reviewRow.ReviewerActivityState != domain.ActivityBlocked {
+		return false, nil
+	}
+	if reviewRow.ReviewerHandleID == "" || !reviewerPaneReusable(reviewRow, hadRunningReviewer) {
+		return false, nil
+	}
+	alive, err := e.launcher.Alive(ctx, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
+	if err != nil {
+		return false, fmt.Errorf("probe blocked reviewer: %w", err)
+	}
+	return alive, nil
 }
 
 func reviewerPaneReusable(reviewRow domain.Review, hadRunningReviewer bool) bool {
