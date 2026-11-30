@@ -16,9 +16,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
-// Each input builds a SQLite-backed chat harness (about 0.4 s, or ~13 s under
-// -race), and the input space is small, so each boundary checks a few inputs
-// (settingsPropertyChecks) unless -rapid.checks says otherwise.
+// Each input builds a SQLite-backed harness (~0.4 s, ~13 s under -race), so each
+// boundary checks settingsPropertyChecks inputs unless -rapid.checks is given.
 func init() {
 	if err := flag.Set("rapid.checks", settingsPropertyChecks); err != nil {
 		panic(err)
@@ -28,10 +27,8 @@ func init() {
 // Whatever settings a conversation was last given, every boundary that
 // relaunches its provider (an edited message replayed into a fresh provider
 // conversation, one forked natively, or an activated branch) starts the
-// replacement with them, and the picker shows them afterwards. Fixed one
-// boundary at a time: c3e7a1dc1e (#8713 edit and branch), e768bd2533 (#8998
-// relaunch), 7add3dc1df (#4909 handoff), c9b630027b, 3a9f7f7779, 94edc48e05,
-// 6cd0189591, 1b6304537e.
+// replacement with them, and the picker shows them afterwards. Guards
+// c3e7a1dc1e (#8713) and e768bd2533 (#8998).
 func TestConversationSettingsSurviveEveryRelaunch(t *testing.T) {
 	for _, boundary := range []string{"edit-replay", "edit-fork", "branch"} {
 		t.Run(boundary, func(t *testing.T) {
