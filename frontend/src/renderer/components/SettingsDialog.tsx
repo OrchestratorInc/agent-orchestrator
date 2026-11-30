@@ -266,10 +266,23 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 		setShowDiagnostics(settingsModal?.scope === "global" ? settingsModal.showDiagnostics : undefined);
 	}, [settingsModal]);
 	// An opener that names no view gets the one for where it was opened from:
-	// the Cloud agents from a Cloud project, this computer's otherwise.
+	// the Cloud agents from a Cloud project, this computer's otherwise. That
+	// default can settle after the page opens (the Cloud projects load); by then
+	// a view the user picked for this request stays. A new request starts over.
+	const harnessViewPicked = useRef(false);
+	const harnessViewRequest = useRef<SettingsModal | null>(null);
 	useEffect(() => {
+		if (harnessViewRequest.current !== settingsModal) {
+			harnessViewRequest.current = settingsModal;
+			harnessViewPicked.current = false;
+		}
+		if (harnessViewPicked.current) return;
 		setHarnessView(settingsModal?.scope === "global" ? settingsModal.harnessView ?? defaultHarnessView : undefined);
 	}, [settingsModal, defaultHarnessView]);
+	const pickHarnessView = useCallback((view: "local" | "cloud") => {
+		harnessViewPicked.current = true;
+		setHarnessView(view);
+	}, []);
 
 	useEffect(() => {
 		const globalSettingsOpen = settingsModal?.scope === "global";
@@ -378,7 +391,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 			if (displaySettings?.scope === "project") {
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={activeProjectSection as ProjectFormSection} onSaveState={setProjectSaveState} />;
 			}
-			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} selfServeBilling={selfServeBilling} teams={teams} notifications={notifications} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
+			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} selfServeBilling={selfServeBilling} teams={teams} notifications={notifications} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
 	};
 }
