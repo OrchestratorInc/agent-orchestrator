@@ -1,0 +1,758 @@
+# Plan: Push changed chat rows down the event stream
+
+Status: proposed (2026-12-01). Design only; nothing here is implemented. It
+builds on two changes that are still in flight: the gzipped event stream for
+remote clients, and the settled tail.
+
+## Goal
+
+While a reply streams, a remote client should receive the new and changed chat
+rows themselves, in order, on the event stream it already holds open. It should
+stop re-reading the conversation tail over HTTP after every change.
+
+Today one tool-heavy streamed reply costs a remote desktop about 94 to 106 KB
+and 42 to 49 requests. The two in-flight changes cut that by about 49%. Pushing
+rows cuts it by about 95%, to about 5 KB per reply. It is the only step that
+changes the order of magnitude.
+
+## Decisions at a glance
+
+| Topic | Decision | Main alternative, and why not |
+| --- | --- | --- |
+| Who gets rows | Only the chats a client has open. Each stream names them, by session id, when it opens. | Rows for every chat on the host: clients would pay for chats nobody is looking at, which re-read on open anyway. |
+| Changing the set | Reopen the stream with the new set and `after=<last id>`. Replay fills the gap. | A side-channel subscription call keyed by a stream id: a registry, auth binding and races, for no saving. |
+| Transport | The existing `/api/v1/events` stream (SSE). The frame contract is transport-neutral, so the mux WebSocket can carry it later. | The mux WebSocket first: it fixes the quick tunnel for mobile, but the desktop's remote path and both in-flight changes are on SSE. |
+| Row content | The triggers add a row reference to `change_log`. A publisher reads the referenced rows after commit, once per poll batch, for every stream. | Row JSON in the trigger payload: it bloats the durable log, and a streamed row would be copied on every write. |
+| Payload | A partial page: the changed rows, the changed turns and the changed envelope fields, with the page's own DTOs. | A new row format: two decoders to keep in step. |
+| Deletions, undo, branch switch, compaction | A `chat_resync` frame. The client does today's full live-page read. | Tombstones and patch rules for each case: the same rules #8502 deferred, for changes that happen a few times per chat. |
+| Ordering and gaps | The stream's durable cursor (`id:` = `change_log` seq, replay on reconnect). No new per-conversation counter. A turn-end digest checks the result. | A per-conversation change counter: one more write per streamed delta, for a guarantee the cursor already gives. |
+| Size | The stream's `outputLimit` (512 B on a remote desktop). Frames split at 256 KiB. Whole rows in v1. | Append-only text deltas: they save 7 to 246 B per reply on the fixtures once compressed. |
+| Negotiation | Ask with query parameters. A new daemon confirms in-band with a `chat_rows_ready` frame. | A response header: `EventSource` cannot read headers. |
+| Slow clients | Keep today's rule: a stream that falls too far behind is closed and resumes from its cursor. Add a byte cap per stream. | Unbounded buffering, or silently dropping frames. |
+| Auth | Unchanged: the same route behind the same LAN chain. | — |
+| Rollout | Daemon first (dormant), then desktop remote, then mobile after device checks. Local chats later. | Mobile first: its quick-tunnel path cannot stream at all today (ADR 0004). |
+
+## Today
+
+### How a remote client follows a reply
+
+1. The agent's output is written as rows. `service/chat/delta_batch.go`
+   coalesces deltas, so one row is written at most once per 50 ms while it
+   streams. Each write raises the row's `revision`. A row's `sequence` is fixed
+   when it is inserted.
+2. Every insert or revision change fires a trigger (latest definitions in
+   `migrations/0149_reviewer_chat_conversations.sql`). Each trigger appends a
+   `session_updated` row to `change_log` whose payload names only the session
+   and the conversation: no row id, no revision.
+3. The CDC poller (`backend/internal/cdc/poller.go`) wakes on each committed
+   write. It polls at most every 100 ms and fans each event out through the
+   broadcaster.
+4. `GET /api/v1/events` (`backend/internal/httpd/events.go`) writes every
+   event to every client. It replays `change_log` from `after` or
+   `Last-Event-ID`, sends a heartbeat every 10 s, and closes the stream when
+   1,024 events queue up behind a slow client.
+5. The desktop (`frontend/src/renderer/lib/event-transport.ts`) receives the
+   notice for an open remote chat and calls `refreshRemoteConversation`
+   (`frontend/src/renderer/hooks/useConversation.ts`). That reads a tail:
+   `GET /sessions/{id}/conversation?afterSequence=<floor>&limit=30&outputLimit=512`.
+   The floor (`remoteConversationFloor`) sits below the first row of the newest
+   turn, so every tail re-sends the prompt and every settled row of the running
+   reply. At a turn's start and finish the tail cannot merge, so the client
+   follows it with a full live-page read.
+6. Mobile (`packages/mobile/lib/chat/useConversation.ts`) re-reads the whole
+   50-row live page, without an `outputLimit`, at most every 250 ms. Over a
+   quick tunnel the stream does not deliver at all, so it polls every 2 s
+   instead (`lib/chat/conversationPoll.ts`, ADR 0004).
+
+### What one reply costs
+
+From the chat traffic benchmark's `stream-reply` scenario, remote LAN, on
+`main` `5204e1cd0a` (Codex fixture / Claude fixture):
+
+| | Codex | Claude |
+| --- | ---: | ---: |
+| Download for the reply | 105,094 B | 93,824 B |
+| Requests | 46 tails + 2 full reads + 1 send | 39 tails + 2 full reads + 1 send |
+| Change notices | 51 (17,169 B) | 44 (14,859 B) |
+| Upload | 13,786 B | 11,840 B |
+| JSON the renderer parses | 334,021 B | 349,172 B |
+| Re-read rows the client already held at the same revision | 75.0% | 75.7% |
+
+Every row the client needs is in that traffic about four times over.
+
+## What pushing rows would save
+
+Estimated from the same dumps. The method is in [Measurement](#measurement).
+The push percentages are against the dump's count of today's reply. The
+measured percentages are against the run report's count, which also includes
+the stream's first frame and is within 0.7% of the dump's.
+
+| Remote LAN reply | Codex | Claude |
+| --- | ---: | ---: |
+| Today, dump / run report | 105,094 / 105,775 B | 93,824 / 94,456 B |
+| Options 1 + 2 (gzipped stream + settled tail), measured 30 Nov | 53,964 B (−48.9%) | 48,317 B (−48.8%) |
+| Push, stream not compressed | 53,596 B (−49.0%) | 50,135 B (−46.6%) |
+| **Push, gzipped stream** | **4,790 B (−95.4%)** | **4,469 B (−95.2%)** |
+| Requests during the reply | 1 (the send) | 1 (the send) |
+| Upload | 478 B (−96%) | 478 B (−96%) |
+| Frames, rows | 47 frames, 47 rows | 40 frames, 40 rows |
+| Frame size, raw | median 1,101 B, max 3,089 B | median 1,061 B, max 3,219 B |
+| JSON the renderer parses | 53,238 B (−84%) | 49,776 B (−86%) |
+
+- **Where the frame bytes go (Codex, raw):** rows 41,083 B, turns 3,286 B,
+  envelope fields 597 B, framing 8,272 B. Gzip takes the whole stream from
+  53,238 B to 4,432 B, because each frame repeats most of the one before it.
+- **Upload falls too.** The settled tail adds two query parameters to every
+  tail, which fails the benchmark's upload check. Pushed rows remove those
+  requests altogether.
+- **The fixtures' optimism does not apply here.** The settled tail saves less
+  on real Claude turns, because the ACP adapter keeps text streaming until the
+  turn ends. Pushed rows do not depend on when rows settle.
+- **Local chats.** The same frames would cut the JSON a local renderer parses
+  by 86% (469,191 → 66,953 B for Codex). Loopback bytes are cheap, so this is a
+  later phase.
+
+### Real data
+
+The fixtures' rows are small; the largest frame is 3.2 KB. To check how big
+real rows get and how often they are rewritten, these aggregates were read
+from one heavily used install. The database was attached read-only, and only
+lengths, kinds and revision counts were copied out. Sizes are as a remote
+desktop would receive them: outputs cut to 512 B, plus about 300 B of fields.
+
+| Row kind | Rows | Size p50 / p90 / p99 / max | Rewrites p50 / p99 / max |
+| --- | ---: | --- | --- |
+| Command | 18,899 | 1.9 / 4.1 / 13.0 / 73.7 KB | 3 / 16 / 362 |
+| Reasoning | 11,710 | 0.3 / 0.5 / 0.6 / 0.8 KB | 1 / 7 / 32 |
+| Assistant message | 7,895 | 0.5 / 0.7 / 3.0 / 8.1 KB | 6 / 99 / 869 |
+| User message | 1,609 | 1.0 / 3.3 / 15.8 / 2,050 KB | 0 / 0 / 1 |
+| File change | 850 | 4.5 / 19.7 / 32.5 / 60.1 KB | 4 / 7 / 7 |
+| System | 731 | 1.2 / 2.0 / 5.7 / 136.6 KB | 0 / 3 / 6 |
+| MCP tool | 559 | 1.4 / 8.3 / 30.3 / 70.7 KB | 4 / 7 / 9 |
+
+- **Whole rows suit the desktop.** Only 32 of 42,749 rows (0.07%) are larger
+  than gzip's 32 KiB window. They account for 0.04% of row writes, and only one
+  of them was rewritten ten or more times.
+- **The most rewritten rows are small.** An assistant message is rewritten up
+  to 869 times, but its p99 is 3 KB. Each re-send fits in the window, so it
+  costs about the size of its new text once compressed.
+- **Without an output cut it changes.** That is how mobile reads today: 0.66%
+  of rows exceed 32 KiB, and they make up about a fifth of the whole-row
+  volume. Mobile should send an `outputLimit` before it subscribes.
+- **`change_log`.** 73% of its rows are chat notices, with a 167 B payload on
+  average. The 100,000-row cap covered 6.4 days on this install, so a laptop
+  asleep for a week resumes with `chat_resync(reset)`.
+
+## Design
+
+```mermaid
+flowchart LR
+    Writer[Chat controller writes rows] -->|commit| DB[(SQLite)]
+    DB -->|triggers: notice + row ref| Log[change_log]
+    Log -->|poll batch| Poller[CDC poller]
+    Poller --> Publisher[Chat row publisher]
+    Publisher -->|read referenced rows once| DB
+    Publisher -->|chat_rows / chat_resync| S1[Stream: desktop A]
+    Publisher -->|chat_rows / chat_resync| S2[Stream: phone]
+    Poller -->|other events: notices as today| S1
+    Poller -->|other events: notices as today| S2
+```
+
+### 1. Subscription scope
+
+A client asks for rows when it opens the stream:
+
+```text
+GET /api/v1/events?after=48100&chatRows=1&chatSessions=ao-12,ao-15&outputLimit=512
+```
+
+- **Who is subscribed.** The chats the client has open and is showing: on the
+  desktop, the conversation queries with an active observer (the same test
+  `refreshOpenRemoteChat` uses today). Hover prefetches do not subscribe.
+- **Keyed by session id.** The page is addressed by session id, and a
+  session's conversation can be replaced (provider switch, handoff). Frames
+  carry the conversation id, so the client notices a swap.
+- **At most 8 sessions per stream.** The daemon accepts at most 8 and lists the
+  ones it accepted in `chat_rows_ready`. Any others keep today's notices and
+  tail reads.
+- **Opening and closing chats.** The client reopens the stream with the new
+  set and `after=<last id it received>`. Replay from `change_log` covers the
+  gap, which is usually empty. Set changes are debounced (about 300 ms), so
+  flicking through chats does not churn. A planned reopen must not trigger the
+  "stream reconnected, refresh everything" path that a failure triggers today.
+- **Everything else is unchanged.** Changes to chats outside the set, and
+  every non-chat event (sessions, PRs, reviews), are sent as today's notices.
+  Each renderer holds its own stream per host, so each subscribes its own
+  chats.
+
+Reviewer chats and side chats are out of scope for v1. They can use the same
+contract later.
+
+### 2. Frames
+
+Each frame's data is a partial page: the same field names and row DTOs as
+`GET /sessions/{id}/conversation`, holding only what changed. The desktop and
+mobile can then decode a frame with the code that decodes a page. Every frame
+carries `seq` in its data as well as in `id:`, because mobile's parser reads
+`seq` from the data.
+
+**`chat_rows_ready`**: written first, straight after the headers, with no `id:`
+line, so it never moves the cursor. Only a daemon that supports rows sends it.
+
+```json
+{"v": 1, "sessions": ["ao-12", "ao-15"], "outputLimit": 512, "maxSessions": 8}
+```
+
+**`chat_rows`**: the rows, turns and envelope fields of one subscribed chat
+that changed in one poll batch.
+
+```text
+id: 48213
+event: chat_rows
+data: {"seq":48213,"v":1,"sessionId":"ao-12","conversationId":"6f1c…", …}
+```
+
+```json
+{
+  "seq": 48213,
+  "v": 1,
+  "sessionId": "ao-12",
+  "conversationId": "6f1c…",
+  "activeBranchId": "6f1c…:root",
+  "latestSequence": 262,
+  "activities": [
+    {"kind": "activity", "id": "9a0e…", "turnId": "41b2…", "sequence": 262, "revision": 7,
+     "activityKind": "command", "status": "running", "summary": "npm test",
+     "detail": {"command": "npm test", "output": "…head…\n…\n…tail…", "outputBytes": 18234}}
+  ],
+  "controller": "busy"
+}
+```
+
+- `messages`, `activities` and `turns` hold only rows whose revision, or turns
+  whose state, differs from what this stream last sent.
+- `controller`, `usage`, `rateLimits`, `capabilities`, `account` and
+  `settings` appear only when they differ from the last frame on this stream.
+  `controller` and `capabilities` come from the live controller, as on a page.
+- When a turn reaches a final state, the frame adds
+  `"settledTurn": {"id": "41b2…", "rowsFrom": 257, "rowsDigest": "12-0a1b2c3d4e5f6071"}`.
+  The digest is the settled tail's: the row count, then a 64-bit FNV-1a hash of
+  `id:sequence:revision;` for each of the turn's visible rows, in sequence
+  order. See [section 5](#5-ordering-gap-detection-and-fallback).
+
+**`chat_resync`**: the daemon cannot express a change as rows. The client
+re-reads the live page.
+
+```json
+{"seq": 48230, "v": 1, "sessionId": "ao-12", "conversationId": "6f1c…", "reason": "rollback"}
+```
+
+Reasons: `rollback`, `hidden_turn`, `branch`, `compaction`, `moved`,
+`context_reset`, `conversation_changed`, `unavailable`, `too_large`, `reset`.
+The reason is for logs and tests. The client handles every reason the same
+way.
+
+**Notices the frames replace.** For a subscribed session, the
+`session_updated` notice of a row or turn change is not sent: the frame
+replaces it. On the desktop that notice only ever triggered a chat refresh
+(`conversationOnly` in `event-transport.ts`). A session's other notices
+(activity state, interface transitions, shell terminals) are still sent. They
+also trigger an envelope check, so a controller that becomes ready reaches the
+client in a frame.
+
+The frame payload types are Go DTOs next to the page's in
+`controllers/dto.go`. The TypeScript types are generated from them, as for
+every other response (`npm run api`).
+
+### 3. Where row content comes from
+
+| | A. Row JSON in the trigger payload | **B. Row reference in `change_log`, read after commit (chosen)** | C. Handed over in process by the writer |
+| --- | --- | --- | --- |
+| How | Triggers write the row's JSON into `change_log`. | Triggers add the conversation id, the row kind and the row id. A publisher reads the current rows. | The chat controller passes the rows it just committed to the publisher. |
+| For | No read at publish time. Replay needs nothing else. | `change_log` grows by about 80 B per chat change. One read serves every stream. The rows go through the page's own code: visibility, provider-turn filter, output cut. | No read at all. |
+| Against | `change_log` is durable (7 days, up to 100,000 rows). A streamed row would be stored again on every write: a 20 KB message written 200 times stores about 2 MB. SQL would repeat the Go DTO mapping, and a per-client `outputLimit` would be impossible. | One read per poll batch, about 4 statements. A row can be newer than the change it reports (harmless, see below). | It misses rows written elsewhere: startup repair settling stranded rows, row moves, handoffs. Post-commit callbacks from different goroutines do not follow commit order. It couples the chat service to a transport. |
+
+**B, and why it is consistent with SQLite's commit order:**
+
+1. `change_log.seq` is `AUTOINCREMENT`, assigned inside the writing
+   transaction, and SQLite has one writer at a time. So seq order is commit
+   order. Once seq N is visible, nothing below N can appear later.
+2. The publisher reads the rows after it reads the batch. A WAL read snapshot
+   taken then includes every commit up to the batch's newest seq. So every
+   pushed row is at least at the revision its change recorded: never older,
+   sometimes newer.
+3. A newer row that goes out early makes a later reference to it redundant.
+   The stream remembers the revision it last sent for each row, and leaves out
+   rows it has already sent at that revision.
+4. All rows in one frame come from one snapshot. Rows in consecutive frames
+   can come from snapshots up to one poll interval (100 ms) apart, which is the
+   same lag as today's notice followed by a read. To make each frame exactly
+   the state at its `id`, the batch and the rows could be read in one read
+   transaction. Correctness does not need it, so v1 does not.
+
+**What the change to `change_log` is.** Three nullable columns: the
+conversation id, the reference kind (`message`, `activity`, `turn`, or
+`resync`) and the row id or resync reason. The existing triggers fill them.
+`cdc.Event` carries them in a field that is never serialized, so a client that
+did not ask for rows receives byte-identical notices. Adding nullable columns
+does not rewrite the table.
+
+**The read.** For each subscribed session with references in a batch, the
+publisher reads, in one read transaction:
+
+- the session's conversation row (current conversation, active branch,
+  compaction time, `latestSequence`);
+- the referenced messages by id;
+- the referenced activities by id;
+- the changed turns, and the turns of the changed rows.
+
+That is about 4 statements per chat per batch. The row queries keep the page
+query's visibility rules (active branch path, hidden turns), so a row the page
+would not show is never pushed. The publisher serializes each chat's frame once
+for each `outputLimit` in use. Streams then share the bytes and only compress
+them.
+
+### 4. Deletions, undo, branch switches and compaction
+
+AO never deletes a row from a live conversation. A row disappears from the
+page because its turn was undone, cancelled or promoted, or because the active
+branch changed. So frames carry no tombstones. Every such change becomes a
+`chat_resync`, and the client re-reads the live page as it does today at a
+turn's start or finish. These changes happen a few times per chat. Each costs
+one full live-page read, about 4 KB compressed.
+
+| Change | Write | Signal today | With push |
+| --- | --- | --- | --- |
+| Undo (rollback) | `conversation_turns.rolled_back_at` | None. Other viewers only see it at their next read. | New trigger → `chat_resync(rollback)`, and a notice for clients that did not ask for rows |
+| Queued turn cancelled or promoted | `conversation_turns.state`, `promoted_to_turn_id` | The state trigger only | A move to a state that hides rows → `chat_resync(hidden_turn)`. Promotion gets a trigger. |
+| Branch switch (edit, activate a branch) | `conversations.active_branch_id` | None of its own | New trigger → `chat_resync(branch)` |
+| Compaction | `conversations.compacted_at`, plus a system row | The row's notice; the client compares `compactedAt` | New trigger → `chat_resync(compaction)` |
+| Rows moved to another conversation or branch | `UPDATE` of `conversation_id`, `sequence` or `branch_id` without a revision bump (allowlisted in the settled tail's revision audit) | None | New trigger → `chat_resync(moved)` for both conversations |
+| Orchestrator context reset | A context-reset row; the visible floor moves | The row's notice | The publisher compares the visible floor with its last frame → `chat_resync(context_reset)` |
+| Session's conversation replaced | The session's current conversation | Session notices | `chat_resync(conversation_changed)` |
+| Session deleted | Cascading deletes | The session delete event | `chat_resync(unavailable)`; the page read then answers as today |
+
+The new structural triggers also write ordinary notices. That fixes a gap that
+exists today, where an undo made on one client does not reach the others.
+
+### 5. Ordering, gap detection and fallback
+
+**Ordering.** Frames and notices leave in `change_log` order. A frame's `id`
+is the newest seq whose effect the client has now received, so `Last-Event-ID`
+stays a correct resume point. When a batch mixes chat changes with other
+events, chat frames are written before the first later event, in seq order.
+
+**How the client applies a frame:**
+
+- A row with a higher revision than the one it holds replaces it. A row at the
+  same or a lower revision is ignored.
+- A row above the live page's newest sequence is added in sequence order. The
+  page's `latestSequence` moves to the frame's value.
+- A row the client holds in an older page is patched there. A row below
+  everything it holds is ignored; scrolling up reads it.
+- Turns and envelope fields replace the held ones.
+- A `conversationId` or `activeBranchId` that differs from the held page is a
+  resync. These are the checks `mergeRemoteConversationTail` makes today.
+- The composer's local echo clears when the prompt row for its turn appears
+  in the cache (`SessionChatSurface`), as it does after a page read today.
+  Pushed rows feed the same cache.
+
+**Gaps.** The transport cannot lose a frame without the client knowing. SSE
+over one connection delivers in order or breaks, and a broken stream resumes
+from its cursor. What remains is a cursor the daemon cannot honour, which it
+now reports instead of hiding:
+
+- A cursor ahead of the head (the database was replaced) already falls back to
+  the head today. It now also sends `chat_resync(reset)` for every subscribed
+  chat.
+- A cursor below the oldest retained `change_log` row (pruned) is not detected
+  today. It now is, with the same answer.
+
+**Integrity check.** When a turn settles, the client computes the digest of
+the turn's rows it holds and compares it with `settledTurn.rowsDigest`. It
+checks only when it holds the turn from `rowsFrom`. A mismatch means some write
+path changed a row without a reference. The client resyncs and logs it. The
+revision audit test is the primary guard; this check catches regressions at
+run time, at the cost of one hash per turn.
+
+**Fallback.** Every resync uses today's full live-page read
+(`fetchConversationPage` and `applyLiveConversationPage`). A stream that never
+says `chat_rows_ready` keeps today's notices and tail reads, which stay in the
+code unchanged.
+
+### 6. Reconnect and resume
+
+- **Desktop today** opens every remote stream at `after=latest`. On every open
+  it refreshes the host's lists and re-reads every open chat. With rows, it
+  keeps the last `id` per host in memory and reopens with `after=<id>`.
+  Replay then delivers the gap: one frame per chat for a short drop, instead
+  of a page read. The first connection after the app starts still opens at
+  `latest`, and reads open chats once the stream is open, which it must do
+  anyway.
+- **No race with a chat's page read.** When a chat opens, its page read and
+  the stream reopen can run at the same time. The reopened stream replays from
+  the client's last `id`, which is older than the page read. So a change that
+  lands between the two arrives in a frame even if the page already holds it,
+  and applying by revision makes the overlap harmless.
+- **Replay coalesces.** On reconnect the daemon reads `change_log` after the
+  cursor in batches, as today. It gathers all references of each subscribed
+  chat into one read and one frame per batch.
+- **Long gaps.** More than 1 MiB of raw rows, or more than 2,000 rows, for one
+  chat gives `chat_resync(too_large)`. A page read is smaller and simpler.
+- **`EventSource`'s own reconnect** reuses the URL, which keeps the
+  subscription, and sends `Last-Event-ID`. Today `parseEventsAfter` reads that
+  header only when `after` is `latest` or missing. With an explicit
+  `after=<id>` in the URL, it would replay from that stale cursor. The daemon
+  must use the larger of the two.
+- **Mobile** already resumes from a cursor it persists.
+
+### 7. Size bounds
+
+- **Outputs.** Rows use the stream's `outputLimit`, cut head and tail by the
+  page's own `capActivityOutput`, with `outputBytes` kept. The desktop sends
+  512, as its tail reads do today; opening a cut output still reads it whole.
+  The range is the page's, 64 to 65,536.
+- **Frames.** At most 256 KiB raw. A larger batch is split. Only the last part
+  carries `id:`, so a break mid-batch replays the whole batch, which applying
+  by revision makes harmless.
+- **Long rows.** A row is sent whole each time it changes. Gzip's 32 KiB
+  window lets each copy refer back to the one before, as long as the row is
+  shorter than the window. On the fixtures, sending appended text instead of
+  whole rows saves 7 to 246 B per reply once compressed. On real data with the
+  desktop's output cut, 0.04% of row writes are to rows larger than the window
+  ([Real data](#real-data)). So v1 sends whole rows. Append encoding
+  (`{"append": {"text": {"from": n, "value": "…"}}}`, checked against the
+  length and hash of the text this stream last sent) is the follow-up. It is
+  needed only if a client without an output cut subscribes.
+- **Replay.** See the long-gap rule above.
+
+### 8. Negotiation and version skew
+
+| Daemon | Client | What happens |
+| --- | --- | --- |
+| Old | New desktop | The daemon ignores the unknown parameters, and its first frame is never `chat_rows_ready`. The client stays on notices and tail reads. Until a ready frame arrives it behaves as today, so nothing regresses. |
+| New | Old desktop, old mobile | They never ask. Their stream is byte-identical, apart from the new structural notices (undo, branch switch), which make them re-read when they should. |
+| New | New desktop | Rows for subscribed chats. |
+| New | New mobile | Rows once mobile asks, which waits for the device checks in [Rollout](#rollout). |
+| Any | A client behind a buffering intermediary (quick tunnel) | The stream stalls as it does today. Mobile keeps polling (ADR 0004). Rows do not help there until events move to the mux WebSocket. |
+
+- **The ready frame is the only signal.** `EventSource` cannot read response
+  headers, and the identity endpoint's `apiVersion` is too coarse for one
+  feature. A new daemon writes `chat_rows_ready` before replay, so any other
+  first frame means rows are not supported.
+- **Versions.** The client asks for `chatRows=1`, and the daemon only sends
+  that version. A client that receives a `v` it does not know ignores the
+  frame and resyncs.
+- **The gzip opt-in is separate.** The desktop proxy adds
+  `X-AO-Event-Stream-Compression: 1` on LAN and tunnel paths (option 1).
+  Without it, rows still save 47 to 49%. With it, they save 95%.
+
+### 9. Backpressure, memory and slow clients
+
+- **Today** each stream queues up to 1,024 events. When the queue is full the
+  stream is closed, and the client replays from its cursor when it reconnects.
+- **With rows** the queue holds references to frames the publisher has already
+  built and shares between streams, not copies. A stream also closes when more
+  than 1 MiB of frame bytes are waiting for it. The client resumes, and replay
+  coalesces the gap into one frame per chat. So a slow client converges with
+  fewer, larger frames, and the daemon never holds more than the cap for it.
+- **Memory per remote stream:**
+  - up to 1 MiB of queued frames;
+  - the per-row revisions the stream last sent, capped at 4,096 entries
+    (about 330 KB at worst, a few KB in practice). Evicting an entry only
+    costs one re-sent row.
+  - one level-6 gzip writer, which option 1 already adds (measured: 1,047 KB
+    of heap per live writer).
+- **The publisher** holds one batch's frames at a time.
+
+### 10. Auth
+
+Unchanged. Rows travel on the same `/api/v1/events` route:
+
+- the LAN listener's bearer-password middleware;
+- the desktop proxy's credential injection, after its origin checks;
+- the tunnel's own authentication;
+- the loopback listener's origin rules.
+
+A pushed row is the same data the same credentials can already read with
+`GET /sessions/{id}/conversation`. Rows add no new authority. An unknown or
+inaccessible session in `chatSessions` is left out of `chat_rows_ready`, which
+reveals no more than the page endpoint's 404 does.
+
+### 11. Compression
+
+Rows build on option 1: one gzip stream per response, level 6, flushed after
+every frame by chi's encoder, so each frame decodes on arrival. Most of the
+saving comes from the stream sharing one dictionary: frame N repeats most of
+frame N−1 with a little more text. Raw frames for the Codex reply are
+53,238 B; compressed, 4,432 B.
+
+Mobile's `expo/fetch` decodes gzip on its own. The device checks option 1
+needs (each frame arrives on its own, on iOS and Android, on the LAN and
+through a named tunnel) also gate rows on mobile.
+
+### 12. Cost on the daemon
+
+| Per reply (Codex fixture) | Today, per remote client | With rows |
+| --- | --- | --- |
+| HTTP requests | 48 | 0 (plus one stream reopen when a chat opens) |
+| SQL statements | About 13 per read, about 620 in all | About 4 per poll batch with changes, about 190 in all, shared by every client |
+| JSON serialized | 334 KB | 53 KB, serialized once per `outputLimit` |
+| Gzip input | 334 KB, in 48 separate streams | 53 KB in one stream |
+| Gzip CPU | Baseline | About 4× less (33 ms → 8 ms per reply on a loaded M1, pooled level-6 writer) |
+| `change_log` | About 170 B of payload per chat change | About 80 B more per chat change |
+
+The 13 statements of a tail read are:
+
+- the session record, and the session's conversation;
+- the conversation row, and the import source or visible floor;
+- the branches, and the native-fork sequence;
+- the message page and the activity page, each a recursive walk of the active
+  branch path;
+- the turn page, retried sources, prompt origins, batched deliveries and moved
+  account resets.
+
+With 73% of `change_log` rows being chat changes, the extra columns cost
+about 6 MB at the 100,000-row cap.
+
+## Client changes
+
+### Desktop
+
+- `event-transport.ts`:
+  - build the remote stream URL from the open remote chats;
+  - reopen on a set change with `after=<last id>`;
+  - route `chat_rows` and `chat_resync` to the conversation cache;
+  - mark a stream as row-capable only after `chat_rows_ready`;
+  - count `chat_rows_ready` as proof of delivery in `remote-sse-probe.ts`.
+- `useConversation.ts`:
+  - an `applyConversationRows` that patches the infinite query's pages by the
+    rules in section 5;
+  - a resync that calls today's live-page read;
+  - the turn-end digest check.
+
+  `refreshRemoteConversation` stays as the path for unsubscribed chats and for
+  old daemons. For subscribed chats, the reread of uncovered unsettled rows is
+  no longer needed: a pushed row is patched wherever the client holds it.
+- The 2 s poll while a host's stream is down is unchanged.
+
+### Mobile (later phase)
+
+- `streamGlobalConversationEvents` passes the open chat and an `outputLimit`.
+  Mobile does not cut outputs today, so that needs a "show full output" control
+  first.
+- The chat screen applies frames instead of scheduling a page read.
+- The quick-tunnel poll stays until events move to the mux.
+
+## Test plan
+
+### Daemon
+
+- **Triggers:**
+  - every insert and revision change of a message or activity writes a row
+    reference;
+  - a turn state change writes a turn reference;
+  - each structural change in section 4 writes a resync, and its ordinary
+    notice too.
+- **Revision audit.** Extend the settled tail's
+  `TestConversationRowUpdatesRaiseRevision`. Every `UPDATE` of the row tables
+  must either raise the revision or be covered by a structural trigger. The
+  same goes for the turn and conversation columns that change visibility:
+  `state`, `rolled_back_at`, `promoted_to_turn_id`, `active_branch_id` and
+  `compacted_at`.
+- **Publisher:**
+  - rows read in one transaction;
+  - hidden rows never pushed;
+  - output cuts equal the page's;
+  - frames split at the cap;
+  - each stream leaves out rows it already sent at that revision;
+  - only changed envelope fields are sent.
+- **`/events`:**
+  - `chat_rows_ready` comes first and has no `id:`;
+  - unknown parameters are ignored by old code paths;
+  - the session cap;
+  - replay coalescing;
+  - reset and prune give `chat_resync(reset)`;
+  - the byte cap and queue overflow close the stream;
+  - heartbeats are unchanged;
+  - with gzip, every frame decodes before the stream ends (extend
+    `remote_compression_integration_test.go`).
+- **Property test (Go fuzz).** Generate random sequences of writes: insert,
+  append, settle, undo, cancel, branch switch, compaction, move. Apply the
+  frames to the starting page. The result must equal a fresh page read after
+  every batch and at the end.
+
+### Renderer
+
+Unit tests next to `useConversation.remote-tail.test.ts`:
+
+- append;
+- in-place update;
+- a lower revision ignored;
+- a row in an older page patched;
+- a row below the held pages ignored;
+- a turn settling with a matching and with a mismatching digest;
+- every resync reason;
+- a conversation or branch swap;
+- the local echo cleared by the pushed prompt row.
+
+`event-transport` tests:
+
+- a set change reopens with the cursor, debounced;
+- a planned reopen does not refresh everything;
+- with no ready frame, the client falls back to notices.
+
+### Benchmark
+
+- A `stream-reply` variant in which the client simulator subscribes, for
+  Codex and Claude, on remote LAN and local. The semantic check (the client's
+  view equals a fresh server read) runs after every step.
+- New steps:
+  - undo during a stream;
+  - branch switch by edit;
+  - compaction;
+  - the stream dropped and resumed mid-reply;
+  - a stalled reader that hits the byte cap;
+  - a second chat opened mid-reply (a set change);
+  - a baseline daemon with the candidate client, which must equal today's
+    numbers exactly.
+- A mobile-shaped client (50-row live page, no `outputLimit`), so mobile's
+  saving is measured, not guessed.
+- Limits for the new variant come from its first verified run, as a reviewed
+  change. Expected: about 5 KB download and 0.5 KB upload per remote reply.
+
+### Real data
+
+Run on a fenced copy of a real database, following the isolated-daemon recipe:
+
+- scratch home and data directory;
+- automations, cloud, handoff, retention and update settings off;
+- outbound HTTP blocked;
+- no provider turns;
+- only aggregate numbers leave the machine.
+
+Checks:
+
+- the real renderer on a test daemon, with a stand-in agent streaming a long
+  reply through a logging proxy: bytes and requests before and after, and a
+  slow link (256 kbit/s) to check that frames coalesce and the stream never
+  hits its cap;
+- the 5 largest chats: frames applied over a stream, an undo, a late change, a
+  branch switch and a compaction each equal a fresh reload;
+- row sizes and revision counts, as in [Real data](#real-data), redone on the
+  release candidate.
+
+## Rollout
+
+| Phase | What ships | Gate |
+| --- | --- | --- |
+| 0 | Option 1 (gzipped stream) lands. Option 2 (settled tail) lands too: it remains the path for local chats and unsubscribed chats. | Their own reviews |
+| 1 | Daemon: row references, structural triggers, publisher, negotiation. No client asks yet. | Daemon tests, revision audit, benchmark with today's client byte-identical apart from the structural notices |
+| 2 | Desktop remote subscribes its open chats, in nightly first. | Benchmark push variant; real-app check with a logging proxy, as #8502 did for local chats |
+| 3 | Desktop remote in stable. | A nightly cycle with no digest mismatches and no resync loops reported |
+| 4 | Mobile, on the LAN and through named tunnels. | Device checks on iOS and Android: gzip on the stream, each frame delivered on its own. Mobile `outputLimit` control |
+| 5 | Later, separately measured: local desktop chats (86% less JSON to parse), reviewer and side chats, the mux WebSocket for quick tunnels. | Own plans |
+
+**Kill switch.** A daemon switch makes the daemon leave out
+`chat_rows_ready`, which sends every client back to today's path without a
+release. The client never asks a host it has marked as failing (for example
+after repeated digest mismatches) until the app restarts.
+
+## Non-goals
+
+- Changing how a chat opens or how older history loads. Both are already
+  cheap on the wire.
+- Rows for chats a client does not have open.
+- Pushing other data. Session list, PR and review changes stay notices.
+- Text finer than the daemon's 50 ms write batching.
+- Moving events onto the mux WebSocket in this change.
+- Local desktop chats, reviewer chats and side chats in v1.
+- Any change to authentication, the LAN chain, or per-session access.
+- Changing how a cut output loads. Opening one is still one request.
+- Exactly-once delivery. Applying by revision makes delivery idempotent, which
+  is enough.
+
+## What could break
+
+- **A row changed without a reference** leaves a stale row on screen. Guards:
+  the extended revision audit, the property test, and the turn-end digest,
+  which resyncs and logs.
+- **A missed structural change** leaves rows visible that should be hidden.
+  Guards: one trigger test per change in section 4, and the property test.
+- **Many slow clients.** Bounded by the per-stream byte cap. The worst case is
+  today's: a closed stream that resumes.
+- **Churn when switching chats** reopens the stream often. Debounced, and an
+  empty replay costs one request.
+- **The renderer applies frames up to 10 times a second.** That is no more
+  often than tail merges today, and each frame is smaller. Watch for re-render
+  cost on very long chats.
+- **Intermediaries** that buffer small frames break rows exactly as they break
+  notices today. The heartbeat stall check (35 s) still detects them.
+
+## Open questions
+
+- **Mobile's `outputLimit`** needs a "show full output" control on mobile
+  first.
+- **The settled tail after push.** It stays useful for local chats and for
+  unsubscribed or old-daemon cases. Options 3 (merging across turn start and
+  finish) and 4 (a slimmer tail envelope) become unnecessary for remote chats;
+  drop them unless local measurements want them.
+- **Digest mismatches:** report them only in the daemon and client logs, or
+  also in telemetry?
+- **The 8-session cap** is a guess. The desktop rarely shows more than four
+  chats at once.
+
+## Related work
+
+- #8502 merged the local tail refresh and gzip level 6 for remote JSON.
+- Option 1 (gzipped event stream, opt-in from the desktop proxy) and option 2
+  (settled tail) are measured and waiting for PRs.
+- #7283, a draft from October, proposed a page-level `changedSince` cursor
+  with a 2 s time overlap. Pushed rows replace it for remote chats. The
+  `change_log` seq is exact, so no time overlap is needed.
+- ADR 0004 records why the event stream cannot cross a quick tunnel, and plans
+  the mux WebSocket as the fix.
+
+## Measurement
+
+All figures come from the chat traffic benchmark. It is not on `main`; it
+lives in the private benchmarks repository.
+
+- **Inputs.** The analysis dumps of the four `stream-reply` scenarios (Codex
+  and Claude, remote LAN and local), recorded on `main` `5204e1cd0a`, in
+  `chat-traffic/analysis/2026-11-29_main-5204e1cd0a/dumps/`. A dump holds
+  every counted request with its response JSON, every change notice, and every
+  replay step. The 30 Nov measured figures for options 1 + 2 are from
+  `chat-traffic/runs/2026-11-30_combined-0a877e111f/`.
+- **Today's breakdown** comes from that folder's `analyze_dump.py` and
+  `simulate_gains.py`.
+- **The push estimate** (`estimate_push.py`, reads the dumps only):
+  - Seeds the client with the rows it held before the prompt: rows at or
+    below the first refresh's floor.
+  - For each tail or page read, builds the frame the daemon would have sent at
+    that step: rows whose revision changed, turns that changed, envelope
+    fields that changed, the frame header, and SSE framing.
+  - Gzips all frames as one stream at level 6, with a sync flush after each.
+  - Adds the send's request and response.
+
+  The earlier rough figure in `simulate_gains.py` (5,251 / 5,201 B) also
+  counted the history rows of the first full read as pushed. Excluding them
+  gives the figures above.
+- **Gzip CPU and writer memory.** A Go program
+  - gzips today's 48 bodies, each on its own pooled and reset level-6 writer;
+  - gzips the 47 push frames on one writer with a flush after each;
+  - reads the heap of 20 live writers.
+
+  It ran on a MacBook Air M1 that was busy with other work, so treat the
+  times as a ratio.
+- **SQL statements per tail read** are counted from
+  `store.loadConversationSnapshotRange` and `chat.Service.SnapshotPage`.
+- **Real data.**
+  - The database was attached read-only (`mode=ro`).
+  - Only each row's kind, revision and field lengths (`octet_length`) were
+    copied into a scratch database.
+  - The output cut was modelled as `capActivityOutput` applies it.
+  - The aggregates were computed in the scratch database, which was then
+    deleted.
+
+  No row content left the database.
