@@ -3787,6 +3787,8 @@ func sessionOperations() []operation {
 			pathParams: []any{controllers.ListSessionsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},
+				// Sent instead of the list when If-None-Match names its ETag.
+				{http.StatusNotModified, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},

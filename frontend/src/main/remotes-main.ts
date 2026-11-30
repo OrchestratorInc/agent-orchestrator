@@ -416,6 +416,20 @@ export function registerRemotesIpc(
 		await requireAccount();
 		return registry.agentBrowserUrl(hostId, sessionId);
 	});
+	// Every artifact a remote session list names, in one call with one account
+	// check. The list made one call (two account reads and an identity read)
+	// per artifact on every poll, which stalled a busy main process.
+	ipcMain.handle("remotes:previewUrls", async (_event, hostId: string, requests: unknown) => {
+		if (!Array.isArray(requests)) throw new ExpectedIpcError("preview addresses must be a list");
+		const account = await accountID();
+		refuseSelf(hostId, await localIdentity());
+		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+		return requests.map((request: unknown) => {
+			const { sessionId, sourceUrl } = (request ?? {}) as { sessionId?: unknown; sourceUrl?: unknown };
+			if (typeof sessionId !== "string" || typeof sourceUrl !== "string") throw new ExpectedIpcError("each preview address needs a session and a source URL");
+			return registry.previewUrl(hostId, sessionId, sourceUrl);
+		});
+	});
 	ipcMain.handle("remotes:resolvePreviewUrl", async (_event, hostId: string, sessionId: string, viewedUrl: string) => {
 		const account = await accountID();
 		refuseSelf(hostId, await localIdentity());

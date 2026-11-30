@@ -214,6 +214,26 @@ describe("useWorkspaceQuery", () => {
 		expect(captureRendererEventMock).not.toHaveBeenCalled();
 	});
 
+	// The board polls the list every 15 s and most polls find it unchanged: the
+	// daemon answers 304 with no body and the list read before is used again.
+	it("sends the last session list's ETag and reuses that list on a 304", async () => {
+		const list = { sessions: [{ id: "s1", projectId: "p1", harness: "codex", status: "working", statusReadiness: "ready",
+			activity: { state: "idle", lastActivityAt: "2026-01-01T00:00:00Z" }, updatedAt: "2026-01-01T00:00:00Z", prs: [] }] };
+		getMock.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
+			if (url === "/api/v1/projects") return { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } };
+			if (url !== "/api/v1/sessions") throw new Error(`unexpected GET ${url}`);
+			// openapi-fetch reports a 304 as an empty error with no data.
+			if (init?.headers?.["If-None-Match"] === `"list-1"`) return { error: "", response: new Response(null, { status: 304 }) };
+			return { data: list, response: new Response(null, { status: 200, headers: { ETag: `"list-1"` } }) };
+		});
+		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		await act(async () => { await result.current.refetch(); });
+		expect(getMock).toHaveBeenLastCalledWith("/api/v1/sessions", { headers: { "If-None-Match": `"list-1"` } });
+		expect(result.current.isError).toBe(false);
+		expect(result.current.data?.[0].sessions.map((session) => session.id)).toEqual(["s1"]);
+	});
+
 	it("keeps each artifact's inline URL, which the chat frames an HTML artifact from", async () => {
 		const inlineUrl = "http://ao-inline-artifact.x.localhost:3001/q3/report.html";
 		respondWith({

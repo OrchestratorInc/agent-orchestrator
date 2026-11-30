@@ -300,6 +300,8 @@ function toLocalWorkspaceSession(
 // and always hits the real daemon.
 type FakeAgentSeam = { snapshot: () => WorkspaceSummary[] };
 
+const LOCAL_SESSION_LIST = "local";
+
 class DaemonNotReadyError extends Error {
 	get code(): string {
 		return "DAEMON_NOT_READY_ERROR";
@@ -308,6 +310,31 @@ class DaemonNotReadyError extends Error {
 		super("Orchestrator daemon API is not ready");
 		markApiError(this);
 	}
+}
+
+type SessionList = components["schemas"]["ListSessionsResponse"];
+
+// The last session list each daemon sent, with its ETag. Every client polls the
+// list every 15 s and most polls find it unchanged: the daemon then answers 304
+// with no body and the list kept here is used again, instead of ~130 KB.
+const sessionLists = new Map<string, { etag: string; data: SessionList }>();
+
+async function getSessionList(
+	client: Pick<typeof apiClient, "GET">,
+	daemon: string,
+): Promise<{ data?: SessionList; error?: unknown; response: Response }> {
+	const kept = sessionLists.get(daemon);
+	const { data, error, response } = await (kept
+		? client.GET("/api/v1/sessions", { headers: { "If-None-Match": kept.etag } })
+		: client.GET("/api/v1/sessions"));
+	if (response?.status === 304) {
+		if (kept) return { data: kept.data, response };
+		return { error: new Error("The session list was not modified, but no earlier list is kept"), response };
+	}
+	const etag = response?.headers?.get("ETag");
+	if (data && etag) sessionLists.set(daemon, { etag, data });
+	else sessionLists.delete(daemon);
+	return { data, error, response };
 }
 
 async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
@@ -326,7 +353,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	}
 
 	const [{ data: projectsData, error: projectsError }, { data: sessionsData, error: sessionsError }] =
-		await Promise.all([apiClient.GET("/api/v1/projects"), apiClient.GET("/api/v1/sessions")]);
+		await Promise.all([apiClient.GET("/api/v1/projects"), getSessionList(apiClient, LOCAL_SESSION_LIST)]);
 
 	if (projectsError || sessionsError) {
 		throw projectsError ?? sessionsError;
@@ -380,7 +407,7 @@ async function fetchRemoteProjects(hostId: string) {
 
 async function fetchRemoteSessions(hostId: string) {
 	const readStartedAt = renameReadStarted();
-	const { data, error, response } = await clientForHost(hostId).GET("/api/v1/sessions").catch((cause: unknown) => {
+	const { data, error, response } = await getSessionList(clientForHost(hostId), hostId).catch((cause: unknown) => {
 		recheckRemoteHost(hostId);
 		throw cause;
 	});
@@ -388,16 +415,24 @@ async function fetchRemoteSessions(hostId: string) {
 		recheckRemoteHost(hostId, response.status);
 		throw error;
 	}
-	const sessions = await Promise.all((data?.sessions ?? []).map(async (session) => ({
+	const listed = data?.sessions ?? [];
+	// Every artifact's address through the host proxy in one call, with one
+	// account check, not one call (and two account reads) per artifact.
+	const raw = listed.flatMap((session) =>
+		(session.artifactFiles ?? []).flatMap((artifact) => (artifact.rawUrl ? [{ sessionId: session.id, sourceUrl: artifact.rawUrl }] : [])),
+	);
+	const proxied = raw.length > 0 ? await aoBridge.remotes.previewUrls(hostId, raw) : [];
+	let next = 0;
+	const sessions = listed.map((session) => ({
 		...session,
-		artifactFiles: await Promise.all((session.artifactFiles ?? []).map(async (artifact) => ({
+		artifactFiles: (session.artifactFiles ?? []).map((artifact) => ({
 			...artifact,
-			rawUrl: artifact.rawUrl ? await aoBridge.remotes.previewUrl(hostId, session.id, artifact.rawUrl) : undefined,
+			rawUrl: artifact.rawUrl ? proxied[next++] : undefined,
 			// The remote daemon's inline origin is a localhost name, which here
 			// would mean this computer; a remote chat shows no frame anyway.
 			inlineUrl: undefined,
-		}))),
-	})));
+		})),
+	}));
 	return applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt);
 }
 
