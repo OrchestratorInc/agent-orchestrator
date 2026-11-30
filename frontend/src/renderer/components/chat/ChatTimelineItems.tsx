@@ -2160,12 +2160,14 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
 						className="overflow-hidden"
 					>
-						<div className="flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
-							{lines.map((line, index) => <span key={index}>{line}</span>)}
-							{href && descriptor?.linkLabelKey ? (
-								<SessionLabelLink href={href}>{t(descriptor.linkLabelKey)}</SessionLabelLink>
-							) : null}
-						</div>
+						<ActivityStepBody text>
+							<div className="flex flex-col items-start gap-1 pb-1.5 text-xs text-muted-foreground">
+								{lines.map((line, index) => <span key={index}>{line}</span>)}
+								{href && descriptor?.linkLabelKey ? (
+									<SessionLabelLink href={href}>{t(descriptor.linkLabelKey)}</SessionLabelLink>
+								) : null}
+							</div>
+						</ActivityStepBody>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -2179,6 +2181,49 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
  * A `running` activity with no completion is a real terminal state here, not a
  * spinner that hangs forever — a provider can start a command and supersede it.
  */
+/** True under a thread: an opened step's details hang under its row instead of drawing a line of their own. */
+const InsideActivityRail = createContext(false);
+
+/**
+ * The thread a row's children hang from: a run's steps, or an edit's files. The line
+ * drops from the row's icon and curves into each child, ending at the last one
+ * (`.activity-thread` in styles.css). One rule for every level, so nesting reads the same.
+ */
+export function ActivityRail({ children, className }: { children: ReactNode; className?: string }) {
+	return (
+		<InsideActivityRail.Provider value={true}>
+			<div data-activity-rail="" className={cn("activity-thread", className)}>
+				{children}
+			</div>
+		</InsideActivityRail.Provider>
+	);
+}
+
+/**
+ * An opened step's details. Inside a thread nothing is drawn beside them: a box (output,
+ * a diff) starts under the step's icon, and plain text lines up with the step's label.
+ * A step on its own keeps a straight line under its icon.
+ */
+function ActivityStepBody({ children, list = false, text = false, className }: {
+	children: ReactNode;
+	/** A list of its own (an edit's files): it hangs on a thread of its own. */
+	list?: boolean;
+	/** Plain text rather than a box: it lines up with the step's label. */
+	text?: boolean;
+	className?: string;
+}) {
+	const insideRail = useContext(InsideActivityRail);
+	if (list) return <ActivityRail>{children}</ActivityRail>;
+	if (insideRail) return <div className={cn(text && "pl-[22px]", className)}>{children}</div>;
+	return (
+		<InsideActivityRail.Provider value={true}>
+			<div data-activity-rail="" className="activity-step-line">
+				{children}
+			</div>
+		</InsideActivityRail.Provider>
+	);
+}
+
 function GenericActivityRow({
 	activity,
 	repeats = [],
@@ -2247,6 +2292,7 @@ function GenericActivityRow({
 				onClick={() => toggle(!open)}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
+				data-thread-parent={open && files.length > 1 ? "" : undefined}
 				className={cn(
 					compactSummary
 						? ACTIVITY_SUMMARY_BUTTON_CLASS
@@ -2400,21 +2446,22 @@ function GenericActivityRow({
 						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
 						className="overflow-hidden rounded-lg"
 					>
-						{repeats.length > 0 ? (
-							<div className="flex flex-col gap-1">
-								{/* The row itself is the last call's target; each earlier call's
-								    output is its own, so a reveal finds and marks that call. */}
-								{repeats.map((each) => (
-									<div key={each.id} className="min-w-0" data-chat-activity-id={each.id}>
-										<GenericActivityBody activity={each} commandTitled={commandTitled} />
-									</div>
-								))}
+						<ActivityStepBody list={files.length > 1}>
+							{repeats.length > 0 ? (
+								<div className="flex flex-col gap-1">
+									{/* The row itself is the last call's target; each earlier call's
+									    output is its own, so a reveal finds and marks that call. */}
+									{repeats.map((each) => (
+										<div key={each.id} className="min-w-0" data-chat-activity-id={each.id}>
+											<GenericActivityBody activity={each} commandTitled={commandTitled} />
+										</div>
+									))}
+									<GenericActivityBody activity={activity} commandTitled={commandTitled} />
+								</div>
+							) : (
 								<GenericActivityBody activity={activity} commandTitled={commandTitled} />
-
-							</div>
-						) : (
-							<GenericActivityBody activity={activity} commandTitled={commandTitled} />
-						)}
+							)}
+						</ActivityStepBody>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -2465,6 +2512,8 @@ function GenericActivityBody({ activity, commandTitled = false }: {
 	) {
 		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
+	// Several files: their own list, hung on the row's thread by the caller.
+	if (files.length > 1) return <FileChangeList files={files} />;
 	return (
 		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
 			{/* One file: open straight onto its patch. Listing the same
@@ -2890,7 +2939,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 	// nothing when pressed is worse than plain text.
 	if (!hasPatch) {
 		return (
-			<li className="flex min-h-7 items-center gap-1.5 py-0.5 pr-1" aria-label={accessibleName}>
+			<li className="flex min-h-7 items-center gap-1.5 py-0.5 pr-1 pl-2.5" aria-label={accessibleName}>
 				{line}
 			</li>
 		);
@@ -2902,7 +2951,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 				onClick={() => setOpen((prev) => !prev)}
 				aria-expanded={open}
 				aria-label={accessibleName}
-				className="flex min-h-7 items-center gap-1.5 rounded-sm py-0.5 pr-1 text-left"
+				className="flex min-h-7 items-center gap-1.5 rounded-sm py-0.5 pr-1 pl-2.5 text-left"
 			>
 				{line}
 				<ChevronRight
@@ -2913,7 +2962,12 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 					)}
 				/>
 			</Pressable>
-			{open ? <Patch patch={file.patch!} truncated={file.patchTruncated} /> : null}
+			{/* The diff starts where the row's text does, under "Edited". */}
+			{open ? (
+				<ActivityStepBody className="pl-2.5">
+					<Patch patch={file.patch!} truncated={file.patchTruncated} />
+				</ActivityStepBody>
+			) : null}
 		</li>
 	);
 }
@@ -3175,7 +3229,9 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
 						className="overflow-hidden rounded-lg"
 					>
-						<McpToolBody activity={activity} />
+						<ActivityStepBody>
+							<McpToolBody activity={activity} />
+						</ActivityStepBody>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -3275,7 +3331,8 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
 						className="overflow-hidden"
 					>
-						<div className="flex flex-col gap-1 pb-2.5">
+						<ActivityStepBody text>
+						<div className="flex flex-col gap-1 pb-1">
 							{failed && view.error ? (
 								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-destructive">
 									{view.error}
@@ -3298,6 +3355,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 								</pre>
 							) : null}
 						</div>
+						</ActivityStepBody>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
