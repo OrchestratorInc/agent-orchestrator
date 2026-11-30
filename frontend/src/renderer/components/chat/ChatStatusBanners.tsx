@@ -46,7 +46,9 @@ export function ImportedAgentBlocked({ agent, block }: { agent: string; block: A
 				size="sm"
 				variant="primary"
 				className="shrink-0"
-				onClick={() => openGlobalSettings("harness", { focusAgentId: agent, startLogin: signedOut, preserveProject: true })}
+				// An imported session runs on this computer: its agent installs and signs in here,
+				// never in Cloud, even under a Cloud project's default.
+				onClick={() => openGlobalSettings("harness", { focusAgentId: agent, harnessView: "local", startLogin: signedOut, preserveProject: true })}
 			>
 				{t(signedOut ? "sessionImport.signIn" : "sessionImport.install")}
 			</Button>

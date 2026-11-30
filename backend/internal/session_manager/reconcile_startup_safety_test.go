@@ -17,12 +17,12 @@ type failingProvisionStore struct {
 	attempts map[domain.SessionID]int
 }
 
-func (s *failingProvisionStore) SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error) {
+func (s *failingProvisionStore) SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message, errorID string, now time.Time) (bool, error) {
 	s.attempts[id]++
 	if s.failIDs[id] && s.setErr != nil {
 		return false, s.setErr
 	}
-	return s.fakeStore.SetSessionProvisionState(ctx, id, state, message, now)
+	return s.fakeStore.SetSessionProvisionState(ctx, id, state, message, errorID, now)
 }
 
 func TestStartupSafetyDoesNotAbortOnInterruptedProvisionStateWrite(t *testing.T) {

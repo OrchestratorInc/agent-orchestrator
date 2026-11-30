@@ -34,6 +34,7 @@ import (
 	sqlite3 "modernc.org/sqlite"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/errid"
 )
 
 var enabled atomic.Bool
@@ -495,6 +496,10 @@ func safeSentryTag(key, value string) bool {
 		return telemetrymeta.IsPanicKind(value)
 	case "error_code":
 		return safeErrorCode(value)
+	case "error_id":
+		// Ten digits can hold no text, so the pattern is the whole check.
+		id, ok := errid.Parse(value)
+		return ok && id.String() == value
 	case "sample_rate":
 		return value == sampledErrorRate || value == fatalErrorRate
 	case "plan":
@@ -544,21 +549,32 @@ func CaptureError(ctx context.Context, err error, tags map[string]string, finger
 }
 
 // withErrorTags adds the tags an error in err's chain declares through
-// SentryTags (a classified spawn failure's failed_step and cause). They pass
-// the same safeSentryTag filter as every other tag; tags is never modified.
+// SentryTags (a classified spawn failure's failed_step and cause), and its
+// error ID as error_id when it has one. They pass the same safeSentryTag
+// filter as every other tag; tags is never modified.
+//
+// The ID is read with errid.Of, not through SentryTags: errors.As finds only
+// the outermost error with that method, and the ID that counts is the deepest.
 func withErrorTags(tags map[string]string, err error) map[string]string {
 	var tagged interface{ SentryTags() map[string]string }
-	if err == nil || !errors.As(err, &tagged) {
+	hasTags := err != nil && errors.As(err, &tagged)
+	id, hasID := errid.Of(err)
+	if !hasTags && !hasID {
 		return tags
 	}
-	out := make(map[string]string, len(tags)+2)
+	out := make(map[string]string, len(tags)+3)
 	for k, v := range tags {
 		out[k] = v
 	}
-	for k, v := range tagged.SentryTags() {
-		if _, taken := out[k]; !taken {
-			out[k] = v
+	if hasTags {
+		for k, v := range tagged.SentryTags() {
+			if _, taken := out[k]; !taken {
+				out[k] = v
+			}
 		}
+	}
+	if _, taken := out["error_id"]; hasID && !taken {
+		out["error_id"] = id.String()
 	}
 	return out
 }

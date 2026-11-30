@@ -174,7 +174,7 @@ func TestInterfaceTransitionRefusesSessionWithoutWorkspace(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.provision != "" {
-				if _, err := store.SetSessionProvisionState(ctx, id, tc.provision, "", time.Now()); err != nil {
+				if _, err := store.SetSessionProvisionState(ctx, id, tc.provision, "", "", time.Now()); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -10,6 +10,7 @@ import { useHostConnection } from "../hooks/useHostConnection";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
+import { errorIdOf } from "../../../../packages/shared/telemetry/error-id";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
@@ -41,6 +42,7 @@ import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
 import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
+import { ErrorIdNote } from "./ErrorIdNote";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
@@ -106,6 +108,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const [reportedLoadError, setReportedLoadError] = useState<string>();
 	// Why the daemon refused a retry of a send whose first answer was lost.
 	const [refusedRetry, setRefusedRetry] = useState<string>();
+	// The daemon's error ID for that refusal; read only while it is shown.
+	const [refusedRetryId, setRefusedRetryId] = useState<string>();
 	// A fallback start keeps its request id until it is answered, so a retry after a
 	// lost response cannot create a second session.
 	const fallbackRequest = useRef<string | undefined>(undefined);
@@ -380,7 +384,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			// stays uncertain, so the composer retries with the same request id. A refused
 			// retry says nothing about the attempt whose answer was lost: the composer
 			// still holds it, so it stays pinned to its project and settings.
-			if (saved && !sendIsUncertain(error)) setRefusedRetry(apiErrorMessage(error, t("newTask.unableToStart")));
+			if (saved && !sendIsUncertain(error)) {
+				setRefusedRetryId(errorIdOf(error));
+				setRefusedRetry(apiErrorMessage(error, t("newTask.unableToStart")));
+			}
 			if (sendIsUncertain(error) || saved) throw error;
 			resolveLaunch(clientMessageId);
 			keepFollowUpBelowBrief();
@@ -462,7 +469,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const loadErrorInComposer = task.remoteLoadError === reportedLoadError;
 	const notice = pending ? null : task.error && (task.errorAction || fallbackFailed) ? (
 		<div role="alert" className="flex items-center gap-2 px-1 text-xs text-destructive">
-			<span>{task.error}</span>
+			<div className="min-w-0">
+				<span>{task.error}</span>
+				{/* A refused send already shows its ID in the composer. A failed fallback is shown only here. */}
+				<ErrorIdNote errorId={fallbackFailed ? task.errorId : undefined} />
+			</div>
 			{task.errorAction ? <div className="flex items-center gap-2">
 				{task.errorAction.input ? <input
 					aria-label={task.errorAction.input.label}
@@ -481,7 +492,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			<Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
 		</div>
 	) : pendingLaunch && refusedRetry ? (
-		<p role="alert" className="px-1 text-xs text-destructive">{refusedRetry}</p>
+		<div role="alert" className="px-1">
+			<p className="text-xs text-destructive">{refusedRetry}</p>
+			<ErrorIdNote errorId={refusedRetryId} />
+		</div>
 	) : task.remoteLoadError && (!loadErrorInComposer || task.remoteLoadErrorAction) ? (
 		<div role={loadErrorInComposer ? undefined : "alert"} className="flex items-center gap-2 px-1 text-xs text-destructive">
 			{loadErrorInComposer ? null : <span>{task.remoteLoadError}</span>}

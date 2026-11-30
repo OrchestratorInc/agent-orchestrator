@@ -1086,7 +1086,7 @@ func TestCommitChatSpawnMovesOnlyUndispatchedIntakeToProviderBoundary(t *testing
 		t.Fatalf("BindTurnToProvider: %v", err)
 	}
 	// A provisioning retry queues intake before its fresh controller exists.
-	if _, err := s.SetSessionProvisionState(ctx, session.ID, domain.SessionProvisionProvisioning, "", testNow); err != nil {
+	if _, err := s.SetSessionProvisionState(ctx, session.ID, domain.SessionProvisionProvisioning, "", "", testNow); err != nil {
 		t.Fatalf("SetSessionProvisionState: %v", err)
 	}
 	appendTurn(session.ID, "", "turn-intake", "opening brief")
