@@ -208,6 +208,11 @@ export interface CloudCpRequestOptions {
 	signal?: AbortSignal;
 }
 
+/** A presence heartbeat's options: how long ago the person's last input in the session's view was. */
+export interface CloudCpPresenceOptions extends CloudCpRequestOptions {
+	inputIdleMs?: number;
+}
+
 /**
  * Options for a session workspace call (/sessions/{id}/workspace/*). In a
  * multi-repository session, `repository` is the folder name of one of the
@@ -466,8 +471,13 @@ export interface CloudCpClient {
 	createBillingPortal(orgId: string, flow?: "cancel", options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
 	/** Spend one of the plan's manual resets of the weekly usage limit. Admins only. */
 	resetBillingUsage(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
-	/** Heartbeat while a session is on screen, so reading it keeps it awake. */
-	touchSessionPresence(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/**
+	 * Heartbeat while a session is on screen and the person is using it.
+	 * `inputIdleMs` is how long ago their last input in the session's view was;
+	 * that input is what keeps the session awake. A control plane that predates
+	 * it ignores the body.
+	 */
+	touchSessionPresence(orgId: string, sessionId: string, options?: CloudCpPresenceOptions): Promise<void>;
 	/**
 	 * Set the org's default sandbox provider (org admins; only an org offered
 	 * more than one provider). "" clears it. Returns the org's updated offering.
@@ -1344,7 +1354,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		resetBillingUsage: (orgId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/usage/reset`, { body: {}, signal: o?.signal }),
 		touchSessionPresence: (orgId, sessionId, o) =>
-			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/presence`, { signal: o?.signal }),
+			requestVoid("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/presence`, {
+				body: o?.inputIdleMs === undefined ? undefined : { inputIdleMs: Math.max(0, Math.round(o.inputIdleMs)) },
+				signal: o?.signal,
+			}),
 		putOrgSandboxProvider: (orgId, defaultProvider, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider }, signal: o?.signal }),
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
