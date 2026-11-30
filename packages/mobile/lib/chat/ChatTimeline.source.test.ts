@@ -103,7 +103,7 @@ describe("a sent message", () => {
 	// so what fills it in (Thinking, Working, tools, the reply, its fold) moves
 	// nothing; only a reply that outgrows the room scrolls the list.
 	it("holds room below its turn while it is the newest row", () => {
-		expect(source).toContain("const roomKey = sent && sent.index === groups.length - 1 ? groups[sent.index].key : undefined;");
+		expect(source).toContain("const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;");
 		expect(source).toContain("room={group.key === roomKey ? room : undefined}");
 		expect(source).toContain("return room ? { minHeight: roomOffset + room } : undefined;");
 		// Three quarters of the way up, not all the way.
