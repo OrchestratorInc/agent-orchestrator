@@ -1237,6 +1237,10 @@ describe("Sidebar", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Archived sessions" }));
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
+		// The archive button doesn't toggle the section; its wrapper's padding does.
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(archiveAction as HTMLElement);
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
@@ -3290,6 +3294,10 @@ describe("Sidebar", () => {
 		expect(screen.getByText("Project One")).toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Show (more|fewer) projects/ })).not.toBeInTheDocument();
+
+		// The row's own padding beside the trailing + toggles it as well.
+		await user.click(screen.getByRole("button", { name: "Projects" }).parentElement as HTMLElement);
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("keeps the project list capped behind Show more while the sidebar is toggled off", () => {
