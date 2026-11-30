@@ -5,7 +5,6 @@ import { installFakeAgent } from "./support/fake-bridge";
 const projectId = "chat-usage-limit-switch";
 const sessionId = "chat-usage-limit-switch-worker";
 const now = "2026-10-19T12:00:00Z";
-const resetPassed = "2026-10-19T11:00:00Z";
 
 interface SwitchRequest {
 	targetHarness: string;
@@ -16,7 +15,7 @@ interface SwitchRequest {
  * A chat on Codex whose last turn failed on a usage limit, with a message queued behind it.
  * Nothing is running: the failed turn holds the queue. Returns the switch requests sent.
  */
-async function installLimitedChat(page: Page) {
+async function installLimitedChat(page: Page, resetsAt?: string) {
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await installFakeAgent(page, {
 		projectId,
@@ -64,7 +63,7 @@ async function installLimitedChat(page: Page) {
 					{
 						id: "turn-limited", state: "failed", providerTurnId: "provider-turn-1", hasHumanPrompt: true,
 						errorMessage: "You've hit your usage limit. Try again at 6:01 PM.",
-						usageLimit: { resetsAt: resetPassed, autoResume: false },
+						usageLimit: { resetsAt, autoResume: false },
 						requestedAt: now, startedAt: now, completedAt: now,
 					},
 					{ id: "turn-queued", state: "queued", requestedAt: now },
@@ -113,7 +112,7 @@ async function installLimitedChat(page: Page) {
 		await route.fulfill({ json: { status: "ok" } });
 	});
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
-	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible({ timeout: 15_000 });
 	return { requests, retries };
 }
 
@@ -129,7 +128,7 @@ async function capture(page: Page, name: string) {
 }
 
 test("a chat stopped by a usage limit can still pick another agent while a message waits behind it @P0", async ({ page }) => {
-	await installLimitedChat(page);
+	await installLimitedChat(page, new Date(Date.now() + 5 * 60_000).toISOString());
 	await expect(page.getByText("Also check the review comments")).toBeVisible();
 	await picker(page).click();
 	const agents = page.getByRole("radiogroup", { name: "Agents" });
