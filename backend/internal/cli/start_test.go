@@ -746,3 +746,64 @@ func TestRunStart_CancelledWaitPrintsNoDaemonVerdict(t *testing.T) {
 		t.Fatalf("cancelled --json wait = %s", out.String())
 	}
 }
+
+// A first launch can fail after `ao start` downloaded the app. The next run
+// finds that copy (not fetched this time) and must still record npm-bootstrap,
+// or the app would detect and record the bare dmg/AppImage instead.
+func TestDownloadedByStart(t *testing.T) {
+	setConfigEnv(t)
+	stateDir, err := aoStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{filepath.Join(stateDir, "staging", appBundleName), runtime.GOOS != "windows"},
+		{filepath.Join(stateDir, "agent-orchestrator.AppImage"), runtime.GOOS != "windows"},
+		{stateDir, false},
+		{stateDir + "-other/" + appBundleName, false},
+		{filepath.Join(filepath.Dir(stateDir), appBundleName), false},
+		{"/Applications/" + appBundleName, false},
+		{"", false},
+	} {
+		if got := downloadedByStart(tc.path); got != tc.want {
+			t.Errorf("downloadedByStart(%q) = %t, want %t", tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestRunStart_RecordsNpmBootstrapForAnEarlierDownload(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("exercises the darwin `open` path")
+	}
+	setConfigEnv(t)
+	stateDir, err := aoStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(stateDir, "staging", appBundleName)
+	if err := os.MkdirAll(bundle, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(swapPreferredAppPath(func() string { return bundle }))
+	t.Cleanup(swapScanLocations(func() []string { return nil }))
+	var openArgs []string
+	clock := &startClock{now: time.Unix(1000, 0)}
+	_, errOut, err := executeCLI(t, Deps{
+		CommandOutput: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name == "open" {
+				openArgs = args
+			}
+			return nil, nil
+		},
+		Now: clock.Now, Sleep: clock.Sleep,
+	}, "start", "--no-wait")
+	if err != nil {
+		t.Fatalf("start failed: %v\nstderr=%s", err, errOut)
+	}
+	if want := []string{bundle, "--args", "--installed-via=npm-bootstrap"}; !reflect.DeepEqual(openArgs, want) {
+		t.Fatalf("open args = %v, want %v", openArgs, want)
+	}
+}

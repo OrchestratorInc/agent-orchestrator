@@ -92,7 +92,7 @@ func newStartCommand(ctx *commandContext) *cobra.Command {
 			return ctx.runStart(cmd.Context(), cmd, opts)
 		},
 	}
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output start result as JSON")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output start result as JSON (still waits up to 30s for the daemon; add --no-wait to return at once)")
 	cmd.Flags().BoolVar(&opts.noWait, "no-wait", false, "Exit right after opening the app instead of waiting for its daemon to be ready")
 	return cmd
 }
@@ -129,7 +129,7 @@ func (c *commandContext) runStart(ctx context.Context, cmd *cobra.Command, opts 
 	// already installed (Homebrew cask, dmg, installer) detects its own source;
 	// passing npm-bootstrap for it recorded every cask install as npm.
 	installedVia := ""
-	if res.Fetched {
+	if res.Fetched || downloadedByStart(appPath) {
 		installedVia = "npm-bootstrap"
 	}
 	opened, err := c.openApp(ctx, appPath, installedVia)
@@ -231,6 +231,24 @@ func cliInstallKindForPath(exe string) string {
 	default:
 		return ""
 	}
+}
+
+// downloadedByStart reports whether appPath is where an earlier `ao start`
+// put the app it downloaded (macOS staging bundle, Linux AppImage), both under
+// the Orchestrator state dir. A first launch can fail after the download; the
+// next run then finds that copy already there and must still say npm-bootstrap.
+// Windows installs to the same per-user path as the installer, so it cannot
+// tell and relies on res.Fetched alone.
+func downloadedByStart(appPath string) bool {
+	if appPath == "" || runtime.GOOS == "windows" {
+		return false
+	}
+	stateDir, err := aoStateDir()
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(stateDir), filepath.Clean(appPath))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // resolveApp returns the path to a usable desktop bundle, or "" when none is
