@@ -2,10 +2,8 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { agentAccountLabel, oneRowPerLogin } from "./useAgentAccounts";
 
-// The session and new-task account pickers list oneRowPerLogin(accounts, chosen),
-// each row named by agentAccountLabel. A login must show once (#8520 listed the CLI
-// login and the saved account holding it side by side), and two rows must never read
-// the same.
+// The session and new-task account pickers list oneRowPerLogin(accounts, chosen) and name
+// each row with agentAccountLabel: a login shows once, and no two rows read the same.
 
 type Account = {
 	id: string;
@@ -33,9 +31,8 @@ const EMAILS = ["a@example.com", "A@Example.com", "b@example.com"];
 
 const orgKey = (account: Pick<Account, "orgId" | "orgName">) => account.orgId ?? (account.orgName ? `name:${account.orgName}` : "");
 
-// The daemon's markSameLogin (service/agentaccounts/service.go): a signed-in CLI
-// login with an email is the same login as a signed-in saved account of its provider
-// with that email, when their org ids agree or either is unknown.
+// Mirrors the daemon's markSameLogin (service/agentaccounts/service.go): a signed-in CLI login
+// links to a signed-in saved account of its email whose org id agrees or is unknown.
 function markSameLogin(accounts: Account[]): Account[] {
 	return accounts.map((device) => {
 		if (!device.device || !device.signedIn || !device.email) return device;
@@ -45,13 +42,13 @@ function markSameLogin(accounts: Account[]): Account[] {
 	});
 }
 
-// Mostly signed in: the daemon links a CLI login to its saved twin only when both are.
+// Weighted to signed in, so linked twins come up often.
 const signedInArb = (signedIn: boolean | undefined) => (signedIn === undefined
 	? fc.oneof({ arbitrary: fc.constant(true), weight: 3 }, { arbitrary: fc.constant(false), weight: 1 })
 	: fc.constant(signedIn));
 
-// One provider's accounts. Saved accounts are distinct logins: two with one email
-// differ by a known org. A CLI login is optional, at most one per provider.
+// Saved accounts are distinct logins: two with one email differ by a known org. At most one
+// CLI login per provider.
 function accountsArb(signedIn?: boolean, cliOrgKnown = false) {
 	const savedArb = fc.record({ email: fc.constantFrom(...EMAILS), org: fc.constantFrom(...ORGS), signedIn: signedInArb(signedIn) });
 	const deviceOrgs = cliOrgKnown ? ORGS.filter((org) => orgKey(org)) : ORGS;
@@ -75,8 +72,7 @@ const listingArb = (signedIn?: boolean, cliOrgKnown = false) => accountsArb(sign
 
 const loginOf = (account: Account) => account.sameLoginAs ?? account.id;
 
-// Inputs found failing at 22c1220687^, the parent of #8520's fix, replayed on every
-// run: a session on its CLI login also listed the saved account holding that login.
+// Found failing at 22c1220687^ (#8520): a session on its CLI login also listed its saved twin.
 const LINKED_CLI_KEPT: { accounts: Account[]; keepId?: string } = {
 	accounts: [
 		{ id: "acct-0", provider: "claude", device: false, email: "A@Example.com", signedIn: true },
@@ -111,11 +107,8 @@ describe("account pickers list each login once", () => {
 		});
 	});
 
-	// Bounded to signed-in accounts and a CLI login whose org is known. Outside that,
-	// main lists two rows that read as the same bare email: a CLI login with no org info
-	// beside a saved account of its email with a known org, when the daemon has not linked
-	// them (either is signed out) or linked the CLI login to another org's account. That
-	// is reported separately rather than asserted here.
+	// Signed-in accounts and a CLI login with a known org only: otherwise a CLI login with no
+	// org beside an org-known saved account of its email reads as the same bare email.
 	it("rows read differently", () => {
 		fc.assert(fc.property(listingArb(true, true), ({ accounts, keepId }) => {
 			// Both pickers name a row among the rows they list.

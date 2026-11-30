@@ -10,11 +10,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// FuzzListPRSummariesListsEachPROnce stores a session's pull requests the ways one
-// PR reaches the store under several URLs: owner or repository written in another
-// case, a trailing slash, or the URL from before the repository moved to another
-// owner (same repository name, number, branch and head). The inspector must list
-// each PR once and never fold two PRs together. #3250 listed a transferred PR twice.
+// FuzzListPRSummariesListsEachPROnce checks that ListPRSummaries lists a PR stored
+// under several URLs (owner or repository case, trailing slash, transferred
+// repository) once, and never folds two PRs together.
+// Regression for #3250: a transferred PR was listed twice.
 func FuzzListPRSummariesListsEachPROnce(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{1, 0, 0, 0, 0})
@@ -77,9 +76,8 @@ func pullRequestAliasesFromSpec(spec []byte) ([]domain.PullRequest, map[string]i
 		pr := count
 		count++
 		branch, head := fmt.Sprintf("feat/%d", pr), fmt.Sprintf("%040d", pr+1)
-		// A freshly claimed PR has no branch or head yet; its rows are enriched together.
-		// A row without them is keyed by owner, so it never groups with an enriched alias
-		// (reported separately), and a move to another owner cannot be recognized.
+		// A PR's rows are enriched together: pullRequestAliasKey keys an un-enriched row
+		// by owner, so it never groups with an enriched or moved alias.
 		enriched := next()%4 != 0
 		add := func(url string) {
 			if _, taken := prOf[url]; taken {
@@ -104,7 +102,6 @@ func pullRequestAliasesFromSpec(spec []byte) ([]domain.PullRequest, map[string]i
 			case 1:
 				add(url + "/")
 			case 2:
-				// The URL from before the repository moved to another owner.
 				previous := fuzzPROwners[next()%len(fuzzPROwners)]
 				moved := fmt.Sprintf("%s/%s#%d", strings.ToLower(previous), strings.ToLower(repo), number)
 				if enriched && !identities[moved] {

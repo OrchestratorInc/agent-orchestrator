@@ -3,11 +3,9 @@ import { describe, expect, it } from "vitest";
 import { agentModelDisplayLabel, mergeSameNamedModels, splitClaudeModels } from "./agent-model-choices";
 import { readableModelLabel } from "./model-variants";
 
-// Claude Code reaches one model by several ids: its concrete id ("claude-opus-5-5"), a family
-// alias ("opus", which the daemon labels with the family's newest version) and a context alias
-// ("opus[1m]"). The agent picker names a catalog model by its display label, then lists
-// claudeOrder(mergeSameNamedModels(models, chosen)) (AgentSwitchPicker). Each model must show
-// once, and every id must still reach it (#7370 listed "Opus 5.5" twice).
+// Claude Code reaches one model by several ids: concrete ("claude-opus-5-5"), family alias
+// ("opus") and context alias ("opus[1m]"). The agent picker must list each model once and keep
+// every id reachable.
 
 type CatalogModel = { id: string; label: string; unavailableReason?: string };
 type Row = { id: string; label: string; aliases?: string[]; unavailableReason?: string };
@@ -25,8 +23,7 @@ const familyArb = fc.record({
 	unavailable: fc.array(fc.nat(4), { maxLength: 2 }),
 });
 
-// The catalog as the daemon sends it: the provider's concrete models, plus family aliases
-// labeled by LabelClaudeAliasVersions with the newest version it saw.
+// The catalog as the daemon sends it: aliases are labeled with their family's newest version.
 const catalogArb = fc.uniqueArray(familyArb, { minLength: 1, maxLength: 3, selector: (entry) => entry.family }).map((families) => {
 	const models: CatalogModel[] = [];
 	for (const { family, versions, dated, alias, contextAlias, unavailable } of families) {
@@ -51,8 +48,7 @@ const pickerArb = catalogArb.chain((catalog) => fc.record({
 	chosen: fc.option(fc.constantFrom(...catalog.map((model) => model.id)), { nil: undefined }),
 }));
 
-// AgentSwitchPicker: a catalog model by its display label (otherAgentSource), then the
-// Claude list (claudeOrder over mergeSameNamedModels).
+// Rows as AgentSwitchPicker builds them: display labels (otherAgentSource), then claudeOrder.
 function claudeRows(catalog: CatalogModel[], chosen?: string): Row[] {
 	const listed: Row[] = catalog.map((model) => ({ ...model, label: readableModelLabel(agentModelDisplayLabel("claude-code", model.label)) }));
 	const { current, other } = splitClaudeModels(mergeSameNamedModels(listed, chosen));
@@ -61,8 +57,7 @@ function claudeRows(catalog: CatalogModel[], chosen?: string): Row[] {
 
 const reaches = (row: Row) => [row.id, ...(row.aliases ?? [])];
 
-// Found failing at bf71e3ffec^, the parent of #7370's fix: the alias and its concrete model
-// both read "Opus 5.5".
+// Found failing at bf71e3ffec^ (#7370): an alias and its concrete model read the same.
 const ONCE_REGRESSIONS: Array<[{ catalog: CatalogModel[]; chosen?: string }]> = [
 	[{ catalog: [{ id: "claude-fable-4-7", label: "Claude Fable 4.7" }, { id: "fable", label: "Fable 4.7" }], chosen: undefined }],
 	[{ catalog: [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "opus", label: "Opus 5.5" }], chosen: "opus" }],

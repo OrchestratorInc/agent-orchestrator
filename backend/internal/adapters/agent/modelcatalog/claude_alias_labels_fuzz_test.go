@@ -8,13 +8,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// FuzzLabelClaudeAliasVersionsTellsContextVariantsApart builds the Claude catalog
-// the way discoverClaudeCatalog does: the provider's list (concrete models and the
-// aliases Claude Code offers), the configured default appended when the list lacks
-// it, then LabelClaudeAliasVersions. Pickers drop the "Claude " prefix, so two
-// entries that read the same then must be one family and one context window
-// (an unlabeled entry reads as its ID).
-// #7370: a configured "opus[1m]" was labeled "Opus 5.5", a twin of the plain model.
+// FuzzLabelClaudeAliasVersionsTellsContextVariantsApart checks that catalog entries
+// a picker shows with the same name (label without "Claude ", or the ID when
+// unlabeled) are one family and one context window.
+// Regression for #7370: a configured "opus[1m]" read "Opus 5.5", like the plain model.
 func FuzzLabelClaudeAliasVersionsTellsContextVariantsApart(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{0, 1, 0, 0, 0})
@@ -24,7 +21,6 @@ func FuzzLabelClaudeAliasVersionsTellsContextVariantsApart(f *testing.F) {
 		labeled := LabelClaudeAliasVersions(models, reference)
 		seen := map[string]ports.AgentModelInfo{}
 		for _, item := range labeled {
-			// What a picker shows: the label without "Claude ", or the ID when unlabeled.
 			name := strings.TrimSpace(item.Label)
 			if name == "" {
 				name = item.ID
@@ -44,8 +40,8 @@ func FuzzLabelClaudeAliasVersionsTellsContextVariantsApart(f *testing.F) {
 
 var fuzzClaudeVersions = [][2]int{{5, 5}, {5, 1}, {4, 7}}
 
-// claudeCatalogFromSpec decodes fuzz bytes into a provider list and a configured
-// default. Missing bytes read as zero.
+// claudeCatalogFromSpec decodes fuzz bytes into a catalog assembled as
+// discoverClaudeCatalog does it. Missing bytes read as zero.
 func claudeCatalogFromSpec(spec []byte) (models, reference []ports.AgentModelInfo) {
 	next := func() int {
 		if len(spec) == 0 {
@@ -88,7 +84,6 @@ func claudeCatalogFromSpec(spec []byte) (models, reference []ports.AgentModelInf
 		aliases = append(aliases, family, family+"[1m]")
 	}
 	models = append([]ports.AgentModelInfo(nil), reference...)
-	// The user's configured default: none, an alias, or a concrete model.
 	if pick := next() % (len(aliases) + 2); pick < len(aliases) {
 		models = applyClaudeConfiguredDefault(models, aliases[pick])
 	} else if pick == len(aliases) && len(reference) > 0 {

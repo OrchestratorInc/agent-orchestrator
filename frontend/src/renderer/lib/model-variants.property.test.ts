@@ -2,10 +2,8 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { collapseModelVariants, listsModelVariants } from "./model-variants";
 
-// Cursor lists a catalog entry per model and setting, Antigravity (agy) one per model and
-// effort. Pickers show `listsModelVariants(harness) ? collapseModelVariants(models) : models`
-// and must show each model once, by its own name (#8933: agy listed every model three or
-// four times).
+// Cursor lists an entry per model and setting, Antigravity (agy) one per model and effort.
+// Pickers must still show each model once, by its own name.
 
 type Base = { id: string; name: string };
 type Entry = { id: string; label: string };
@@ -30,7 +28,6 @@ const CURSOR_EFFORTS = [["low", "Low"], ["medium", "Medium"], ["high", "High"], 
 const effortsFor = <T extends readonly (readonly [string, string])[]>(base: Base, efforts: T) =>
 	efforts.filter(([id]) => !(id === "max" && base.id.endsWith("-codex")));
 
-// agy: "<base>-<effort>" labeled "<name> (<Effort>)", sometimes beside the plain "<base>".
 const agyModelArb = (base: Base) => fc.record({
 	efforts: fc.subarray([...effortsFor(base, AGY_EFFORTS)], { minLength: 1 }),
 	plain: fc.boolean(),
@@ -39,7 +36,7 @@ const agyModelArb = (base: Base) => fc.record({
 	...efforts.map(([id, label]) => ({ id: `${base.id}-${id}`, label: `${base.name} (${label})` })),
 ]);
 
-// Cursor: setting suffixes in any id order; the label names them effort, thinking, fast.
+// Cursor ids put setting suffixes in any order; labels list them effort, thinking, fast.
 const cursorVariantArb = (base: Base) => fc.record({
 	effort: fc.option(fc.constantFrom(...effortsFor(base, CURSOR_EFFORTS)), { nil: undefined }),
 	thinking: fc.boolean(),
@@ -68,8 +65,7 @@ type Row = { id: string; label: string; variants?: Array<{ id: string }> };
 const pickerRows = (harness: string, models: Entry[]): Row[] => (listsModelVariants(harness) ? collapseModelVariants(models) : models);
 const idsOf = (row: Row) => row.variants?.map((variant) => variant.id) ?? [row.id];
 
-// Found failing at 1f49b466ba^, the parent of #8933's fix, where agy's catalog was not
-// folded: one model at one effort is named with the effort, and at two it shows twice.
+// Found failing at 1f49b466ba^ (#8933): agy's efforts were not folded into one row.
 const ONCE_REGRESSIONS: Array<[{ harness: string; bases: Base[]; models: Entry[] }]> = [
 	[{ harness: "agy", bases: [{ id: "gpt-5.5", name: "GPT-5.5" }], models: [{ id: "gpt-5.5-xhigh", label: "GPT-5.5 (XHigh)" }] }],
 	[{
