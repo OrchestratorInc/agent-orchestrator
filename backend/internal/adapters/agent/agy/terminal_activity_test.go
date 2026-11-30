@@ -47,11 +47,11 @@ func agyFrame(composer, footer string) string {
 	return strings.Join([]string{" ┃ Auto is now the default agent mode", " ┃ esc to dismiss", agyTestRule, composer, agyTestRule, footer}, "\n")
 }
 
-// TestInspectTerminalSurfaceReadsAModePlaceholderAsEmpty: Antigravity CLI 1.5
-// shows its agent mode's hint in an empty composer (captured from 1.5.18). It
-// is an idle prompt, so account moves and interface switches can drain to it.
-// A draft that only mentions a mode stays a draft.
-func TestInspectTerminalSurfaceReadsAModePlaceholderAsEmpty(t *testing.T) {
+// TestInspectTerminalSurfaceReadsAModeHintAsEmpty: Antigravity CLI 1.5 shows a
+// gray mode hint in an empty composer and "? for shortcuts" only while the
+// composer is empty (captured from 1.5.20). Typed text hides that footer, so it
+// stays a draft even when it repeats a hint word for word.
+func TestInspectTerminalSurfaceReadsAModeHintAsEmpty(t *testing.T) {
 	p := New()
 	idleFooter := "? for shortcuts                auto · Gemini 3.8 Flash · medium"
 	for _, hint := range []string{
@@ -65,7 +65,7 @@ func TestInspectTerminalSurfaceReadsAModePlaceholderAsEmpty(t *testing.T) {
 			t.Errorf("%q: work=%v composer=%v, want idle with an empty composer", hint, got.Work, got.Composer)
 		}
 	}
-	for _, text := range []string{"Plan mode: write the migration first", "Plan mode: explain shift+tab behavior"} {
+	for _, text := range []string{"Plan mode: write the migration first", "Plan mode: research & plan only (shift+tab to cycle)"} {
 		draft := p.InspectTerminalSurface(agyFrame("> "+text, "                Gemini 3.8 Flash · medium"))
 		if draft.Composer != ports.TerminalComposerDraft {
 			t.Errorf("draft %q read as %v, want a draft", text, draft.Composer)

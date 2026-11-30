@@ -1,7 +1,6 @@
 package agy
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
@@ -25,7 +24,8 @@ const agyBottomScan = 14
 // Antigravity CLI 1.3.4, in tmux and in AO's own terminal, draws a ">" composer
 // between two "─" rules, then a footer:
 //
-//	idle      "? for shortcuts"
+//	idle      "? for shortcuts", shown only while the composer is empty; 1.5
+//	          also draws a gray mode hint in the empty composer
 //	working   "esc to cancel", with a spinner and "Generating..." above
 //	draft     "> <text>" with a footer holding only the model
 //	dialogs   approvals and folder trust list choices above "↑/↓ Navigate"
@@ -54,7 +54,8 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 	switch {
 	case strings.Contains(footer, "esc to cancel"):
 		observation.Work = ports.TerminalSurfaceWorkActive
-	case strings.Contains(footer, "? for shortcuts") && observation.Composer == ports.TerminalComposerEmpty:
+	case strings.Contains(footer, "? for shortcuts"):
+		observation.Composer = ports.TerminalComposerEmpty
 		observation.Work = ports.TerminalSurfaceWorkIdle
 	}
 	return observation
@@ -69,16 +70,11 @@ func agyComposer(top, middle, bottom string) ports.TerminalComposerState {
 	if !ok {
 		return ports.TerminalComposerUnknown
 	}
-	if strings.TrimSpace(rest) == "" || agyPlaceholder.MatchString(strings.TrimSpace(rest)) {
+	if strings.TrimSpace(rest) == "" {
 		return ports.TerminalComposerEmpty
 	}
 	return ports.TerminalComposerDraft
 }
-
-// agyPlaceholder matches the hint Antigravity CLI 1.5 shows in an empty
-// composer for its agent mode, such as "Auto mode: edits & safe commands
-// auto-approved (shift+tab to cycle)". It is not a draft.
-var agyPlaceholder = regexp.MustCompile(`^[A-Z][A-Za-z-]*( [A-Za-z-]+)? mode: .* \(shift\+tab to cycle\)$`)
 
 func agyRule(line string) bool {
 	line = strings.TrimSpace(line)
