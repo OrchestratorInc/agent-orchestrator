@@ -11,6 +11,7 @@ import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
 import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
+import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -1375,6 +1376,28 @@ describe("ChatMarkdown block streaming", () => {
 		expect(new Set(ids).size).toBe(ids.length);
 		expect(container.textContent).toContain("Alpha");
 		expect(container.textContent).toContain("Beta");
+	});
+
+	it("skips streaming fade-in while the chat entrance gate is quiet, and animates live chunks after", () => {
+		const gate = createChatEntranceGate();
+		gate.settled = true;
+		const { container, rerender } = render(
+			<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello" streaming /></ChatEntrance.Provider>,
+		);
+		// Catch-up chunk arriving right after open must not stamp animated spans.
+		rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up" streaming /></ChatEntrance.Provider>);
+		expect(container.querySelectorAll('[data-animated="true"]')).toHaveLength(0);
+
+		// Once the open quiet window has elapsed, live chunks animate normally.
+		gate.watchingSince = Date.now() - STREAM_OPEN_QUIET_MS - 50;
+		rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token" streaming /></ChatEntrance.Provider>);
+		const liveAnimated = container.querySelectorAll('[data-animated="true"]').length;
+		expect(liveAnimated).toBeGreaterThan(0);
+
+		// A later catch-up batch suppresses new fade-in spans again.
+		gate.catchUpAt = performance.now();
+		rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token synced silently" streaming /></ChatEntrance.Provider>);
+		expect(container.querySelectorAll('[data-animated="true"]').length).toBeLessThanOrEqual(liveAnimated);
 	});
 
 });
