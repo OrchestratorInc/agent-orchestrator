@@ -9,9 +9,11 @@ import type { CloudCpProviderConnection } from "./cloud-cp";
  * unlisted agent would just be a dead end. */
 export const CLOUD_AGENT_PROVIDERS = ["claude-code", "codex", "cursor", "opencode", "agy"] as const;
 
-/** The cloud harnesses Cloud keeps a model list for: those whose CLI the control
- * plane pins. OpenCode has none, so Cloud answers MODEL_CATALOG_UNAVAILABLE and
- * its models come from the connected provider instead. */
+/** The cloud harnesses the model warmer loads ahead of time: those whose CLI the
+ * control plane pins, so it keeps a model list for them. OpenCode has none yet,
+ * so asking answers MODEL_CATALOG_UNAVAILABLE; add it once the control plane
+ * pins OpenCode (ao-control-plane#238). Screens that show a list decide from
+ * Cloud's answer instead, so they need no update when this one goes stale. */
 export const CLOUD_CATALOG_HARNESSES: ReadonlySet<string> = new Set<(typeof CLOUD_AGENT_PROVIDERS)[number]>(["claude-code", "codex", "cursor"]);
 
 /** A cloud session has no local daemon project, yet its opencode model picker
