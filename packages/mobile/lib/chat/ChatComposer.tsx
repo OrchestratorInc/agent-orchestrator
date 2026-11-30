@@ -58,6 +58,8 @@ import { afterDraftWrites } from "./pendingSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
+import { ComposerBackgroundTasks } from "../backgroundTasks/ComposerBackgroundTasks";
+import type { BackgroundTask } from "../backgroundTasks/api";
 
 const MAX_EMBEDDED_FILE_BYTES = 500_000;
 
@@ -132,6 +134,8 @@ function Composer({
 	sessionId,
 	config,
 	machine,
+	backgroundTasks = false,
+	onOpenBackgroundTask,
 	changes,
 	device,
 	snapshot,
@@ -189,6 +193,12 @@ function Composer({
 	config: ServerConfig | null;
 	/** The store's `machine`: keys the draft and attachments, which must survive the connection dropping. */
 	machine: string;
+	/**
+	 * Show the shells the agent left running above the composer (a machine's own
+	 * chat; Cloud has none). A row opens its output with `onOpenBackgroundTask`.
+	 */
+	backgroundTasks?: boolean;
+	onOpenBackgroundTask?(task: BackgroundTask): void;
 	/** What this session changed, from git. Present only when it changed something. */
 	changes?: { files: number; additions: number; deletions: number; onOpen(): void };
 	/** The simulator or emulator this session holds, when it holds one; opens its screen. */
@@ -928,6 +938,7 @@ function Composer({
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
 			{localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{backgroundTasks && onOpenBackgroundTask ? <ComposerBackgroundTasks config={config} machine={machine} sessionId={sessionId} onOpenTask={onOpenBackgroundTask} /> : null}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
 					const promoting = promotingQueuedTurnId === entry.turnId;
