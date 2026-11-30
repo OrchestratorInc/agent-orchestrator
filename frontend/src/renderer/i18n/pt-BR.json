@@ -5776,6 +5776,8 @@
 	"moveProject.done": "{{project}} movido para {{host}}",
 	"moveProject.intakeMoved": "A captação de issues agora roda em {{host}}.",
 	"moveProject.intakeFailed": "A captação de issues não foi movida. Verifique nas configurações do projeto aqui e em {{host}}.",
+	"moveProject.incomplete": "{{project}} não terminou de ser movido",
+	"moveProject.intakeNotPaused": "Não foi possível desativar a captação de issues em {{host}}, então nenhuma sessão foi movida.",
 	"newTask.runOn": "Executar em {{host}}",
 	"newTask.attachmentsStay_one": "{{count}} anexo fica no computador anterior; adicione-o novamente aqui.",
 	"newTask.attachmentsStay_other": "{{count}} anexos ficam no computador anterior; adicione-os novamente aqui.",

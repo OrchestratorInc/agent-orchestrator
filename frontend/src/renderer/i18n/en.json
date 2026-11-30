@@ -5582,6 +5582,8 @@
 	"moveProject.done": "Moved {{project}} to {{host}}",
 	"moveProject.intakeMoved": "Issue intake now runs on {{host}}.",
 	"moveProject.intakeFailed": "Issue intake was not moved. Check it in project settings here and on {{host}}.",
+	"moveProject.incomplete": "{{project}} did not finish moving",
+	"moveProject.intakeNotPaused": "Issue intake could not be turned off on {{host}}, so no session moved.",
 	"newTask.runOn": "Run on {{host}}",
 	"newTask.attachmentsStay_one": "{{count}} attachment stays on the previous computer; add it again here.",
 	"newTask.attachmentsStay_other": "{{count}} attachments stay on the previous computer; add them again here.",

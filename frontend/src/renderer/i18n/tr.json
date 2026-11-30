@@ -5622,6 +5622,8 @@
 	"moveProject.done": "{{project}}, {{host}} bilgisayarına taşındı",
 	"moveProject.intakeMoved": "Sorun alımı artık {{host}} üzerinde çalışıyor.",
 	"moveProject.intakeFailed": "Sorun alımı taşınmadı. Bunu burada ve {{host}} üzerindeki proje ayarlarında kontrol edin.",
+	"moveProject.incomplete": "{{project}} taşıması tamamlanmadı",
+	"moveProject.intakeNotPaused": "{{host}} üzerinde sorun alımı kapatılamadı, bu yüzden hiçbir oturum taşınmadı.",
 	"newTask.runOn": "{{host}} üzerinde çalıştır",
 	"newTask.attachmentsStay_one": "{{count}} ek önceki bilgisayarda kalır; burada yeniden ekleyin.",
 	"newTask.attachmentsStay_other": "{{count}} ek önceki bilgisayarda kalır; burada yeniden ekleyin.",

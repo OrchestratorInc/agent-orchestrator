@@ -5891,6 +5891,8 @@
 	"moveProject.done": "{{project}} перенесён на {{host}}",
 	"moveProject.intakeMoved": "Приём задач теперь работает на {{host}}.",
 	"moveProject.intakeFailed": "Приём задач не перенесён. Проверьте его в настройках проекта здесь и на {{host}}.",
+	"moveProject.incomplete": "Перенос {{project}} не завершён",
+	"moveProject.intakeNotPaused": "Не удалось выключить приём задач на {{host}}, поэтому ни одна сессия не перенесена.",
 	"newTask.runOn": "Запустить на {{host}}",
 	"newTask.attachmentsStay_one": "{{count}} вложение осталось на предыдущем компьютере; добавьте его здесь заново.",
 	"newTask.attachmentsStay_few": "{{count}} вложения остались на предыдущем компьютере; добавьте их здесь заново.",

@@ -5776,6 +5776,8 @@
 	"moveProject.done": "{{project}} movido a {{host}}",
 	"moveProject.intakeMoved": "La recepción de incidencias ahora se ejecuta en {{host}}.",
 	"moveProject.intakeFailed": "La recepción de incidencias no se movió. Revísala en los ajustes del proyecto aquí y en {{host}}.",
+	"moveProject.incomplete": "{{project}} no terminó de moverse",
+	"moveProject.intakeNotPaused": "No se pudo desactivar la recepción de incidencias en {{host}}, así que no se movió ninguna sesión.",
 	"newTask.runOn": "Ejecutar en {{host}}",
 	"newTask.attachmentsStay_one": "{{count}} adjunto se queda en el ordenador anterior; vuelve a añadirlo aquí.",
 	"newTask.attachmentsStay_other": "{{count}} adjuntos se quedan en el ordenador anterior; vuelve a añadirlos aquí.",

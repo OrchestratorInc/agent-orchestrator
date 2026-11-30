@@ -5584,6 +5584,8 @@
 	"moveProject.done": "已将 {{project}} 移到 {{host}}",
 	"moveProject.intakeMoved": "议题接收现在在 {{host}} 上运行。",
 	"moveProject.intakeFailed": "议题接收未移动。请在此处和 {{host}} 的项目设置中检查。",
+	"moveProject.incomplete": "{{project}} 未能完成移动",
+	"moveProject.intakeNotPaused": "无法在 {{host}} 上关闭议题接收，因此没有移动任何会话。",
 	"newTask.runOn": "在 {{host}} 上运行",
 	"newTask.attachmentsStay_other": "{{count}} 个附件留在之前的电脑上；请在这里重新添加。",
 	"newTask.attachmentsStay_one": "{{count}} 个附件留在之前的电脑上；请在这里重新添加。",

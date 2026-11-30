@@ -407,6 +407,11 @@ func TestOrchestratorMovesWithoutItsBranch(t *testing.T) {
 	destStore.sessions["web-1"] = domain.SessionRecord{ID: "web-1", ProjectID: "web", Kind: domain.KindOrchestrator}
 	arriving := domain.SessionTransfer{TransferID: "trorch002", RepoKey: domain.TransferRepoKey(origin),
 		HeadSHA: ws.head, Harness: domain.HarnessCodex, Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, HandoffNote: "NOTE"}
+	withRef := arriving
+	withRef.PreservedRef = "refs/ao/preserved/web-7"
+	if _, err := dest.ReceiveTransfer(ctx, "web", withRef, "resume"); !errors.Is(err, ErrTransferUnsupported) {
+		t.Fatalf("orchestrator with git work err = %v, want ErrTransferUnsupported", err)
+	}
 	if _, err := dest.ReceiveTransfer(ctx, "web", arriving, "resume"); !errors.Is(err, ErrTransferOrchestratorExists) {
 		t.Fatalf("second orchestrator err = %v, want ErrTransferOrchestratorExists", err)
 	}

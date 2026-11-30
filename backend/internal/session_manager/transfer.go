@@ -581,6 +581,9 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	}
 	kind := domain.KindWorker
 	if t.Kind == domain.KindOrchestrator {
+		if t.Bundle || t.PreservedRef != "" {
+			return domain.SessionRecord{}, fmt.Errorf("%w: an orchestrator carries no git work", ErrTransferUnsupported)
+		}
 		if _, live, err := m.activeOrchestratorSessionID(ctx, projectID); err != nil {
 			return domain.SessionRecord{}, err
 		} else if live {
@@ -770,8 +773,8 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			}
 		}
 	}
-	// An orchestrator's folder is the project's orchestrator worktree, and its
-	// uncommitted work did not move, so it stays.
+	// An orchestrator's uncommitted work did not move: Kill keeps a dirty
+	// folder, and nothing removes it by force.
 	if rec.Kind != domain.KindOrchestrator {
 		m.archiveMovedWorktree(ctx, rec)
 		// The session can later move back to this computer.

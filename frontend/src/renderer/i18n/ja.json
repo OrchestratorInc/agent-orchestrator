@@ -5602,6 +5602,8 @@
 	"moveProject.done": "{{project}} を {{host}} に移動しました",
 	"moveProject.intakeMoved": "Issue 取り込みは {{host}} で動くようになりました。",
 	"moveProject.intakeFailed": "Issue 取り込みは移動されませんでした。このコンピューターと {{host}} のプロジェクト設定で確認してください。",
+	"moveProject.incomplete": "{{project}} の移動は完了しませんでした",
+	"moveProject.intakeNotPaused": "{{host}} で Issue 取り込みをオフにできなかったため、セッションは移動していません。",
 	"newTask.runOn": "{{host}} で実行",
 	"newTask.attachmentsStay_other": "添付ファイル {{count}} 件は前のコンピューターに残ります。ここで追加し直してください。",
 	"newTask.attachmentsStay_one": "添付ファイル {{count}} 件は前のコンピューターに残ります。ここで追加し直してください。",

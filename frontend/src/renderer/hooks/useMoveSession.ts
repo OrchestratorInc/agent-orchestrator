@@ -11,7 +11,7 @@ import { projectsWithRepo } from "../lib/repo-hosts";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { useConnectedHosts } from "./useHostConnection";
-import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { toWorkspaceSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 type Project = components["schemas"]["Project"];
 
@@ -178,79 +178,116 @@ export function useMoveProject() {
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId === LOCAL_HOST ? undefined : target.hostId) });
 			void queryClient.invalidateQueries({ queryKey: ["session-moved-to"] });
 		};
+		const stopped = (title: string, body: string) => {
+			refresh();
+			showGlobalToast(title, body, { tone: "error", durationMs: 0, dismissible: true });
+		};
+		const moveOne = (session: WorkspaceSession, title: string) => new Promise<string | undefined>((resolve) => {
+			const key = moveKey(session.hostId, session.id);
+			const phase = useMoveStore.getState().moves[key]?.phase;
+			if (phase === "waiting" || phase === "moving") return resolve(t("moveProject.alreadyMoving"));
+			// An offline host has no client.
+			const client = (hostId: string | undefined, label: string) => {
+				try {
+					return clientForSessionHost(hostId);
+				} catch {
+					throw new Error(`${label} is not reachable`);
+				}
+			};
+			let input: MoveInput;
+			try {
+				input = {
+					source: { client: client(session.hostId, sourceLabel), hostId: sourceHost, sessionId: session.id, label: sourceLabel, agent: session.provider },
+					target: { client: client(target.hostId === LOCAL_HOST ? undefined : target.hostId, target.label), hostId: target.hostId, label: target.label, projectId: target.projectId },
+				};
+			} catch (error) {
+				return resolve((error as Error).message);
+			}
+			void runMove(key, input, {
+				stopTurn: true,
+				title,
+				// A move whose source was not marked keeps its banner, which offers Retry.
+				onDone: (result) => {
+					if (!result.committed) return resolve(result.commitError ?? "");
+					clearMove(key);
+					resolve(undefined);
+				},
+				onFail: (error) => resolve(error.message),
+			});
+		});
+
 		const from: ProjectRef = { hostId: sourceHost, projectId: workspace.id };
+		const to: ProjectRef = { hostId: target.hostId, projectId: target.projectId };
 		// Intake stops here first, so it starts no worker that this move leaves behind.
 		const intake = await pauseIntake(from);
-		const sessions = workspace.sessions.filter(sessionIsActive)
-			.sort((a, b) => Number(isOrchestratorSession(b)) - Number(isOrchestratorSession(a)));
-		for (const [index, session] of sessions.entries()) {
-			const key = moveKey(session.hostId, session.id);
-			const failure = await new Promise<string | undefined>((resolve) => {
-				const phase = useMoveStore.getState().moves[key]?.phase;
-				if (phase === "waiting" || phase === "moving") return resolve(t("moveProject.alreadyMoving"));
-				// An offline host has no client.
-				const client = (hostId: string | undefined, label: string) => {
-					try {
-						return clientForSessionHost(hostId);
-					} catch {
-						throw new Error(`${label} is not reachable`);
-					}
-				};
-				let input: MoveInput;
-				try {
-					input = {
-						source: { client: client(session.hostId, sourceLabel), hostId: sourceHost, sessionId: session.id, label: sourceLabel, agent: session.provider },
-						target: { client: client(target.hostId === LOCAL_HOST ? undefined : target.hostId, target.label), hostId: target.hostId, label: target.label, projectId: target.projectId },
-					};
-				} catch (error) {
-					return resolve((error as Error).message);
+		if (intake === null) return stopped(t("moveProject.incomplete", { project: workspace.name }), t("moveProject.intakeNotPaused", { host: sourceLabel }));
+		// The project stays here in part, so its intake runs here again.
+		const restore = async () => {
+			if (intake) await setIntake(from, intake).catch(() => undefined);
+		};
+		const moved = new Set<string>();
+		// Each pass reads the sessions afresh, so a worker that intake started just before it stopped moves too.
+		for (;;) {
+			const sessions = (await liveSessions(workspace).catch(() => undefined))?.filter((session) => !moved.has(session.id));
+			if (!sessions) {
+				await restore();
+				return stopped(t("moveProject.incomplete", { project: workspace.name }), `${sourceLabel} is not reachable`);
+			}
+			if (sessions.length === 0) break;
+			const total = moved.size + sessions.length;
+			for (const session of sessions) {
+				const failure = await moveOne(session, t("moveProject.progress", { project: workspace.name, done: moved.size + 1, total, title: session.title }));
+				if (failure !== undefined) {
+					await restore();
+					return stopped(t("moveProject.failed", { done: moved.size, total }), t("moveProject.failedBody", { title: session.title, message: failure }));
 				}
-				void runMove(key, input, {
-					stopTurn: true,
-					title: t("moveProject.progress", { project: workspace.name, done: index + 1, total: sessions.length, title: session.title }),
-					// A move whose source was not marked keeps its banner, which offers Retry.
-					onDone: (result) => {
-						if (!result.committed) return resolve(result.commitError ?? "");
-						clearMove(key);
-						resolve(undefined);
-					},
-					onFail: (error) => resolve(error.message),
-				});
-			});
-			if (failure !== undefined) {
-				// The project stays here in part, so its intake runs here again.
-				if (intake) await setIntake(from, intake).catch(() => undefined);
-				refresh();
-				showGlobalToast(t("moveProject.failed", { done: index, total: sessions.length }), t("moveProject.failedBody", { title: session.title, message: failure }), { tone: "error", durationMs: 0, dismissible: true });
-				return;
+				moved.add(session.id);
 			}
 		}
-		let moved = intake !== null;
+		let intakeMoved = true;
 		if (intake) {
-			moved = await setIntake({ hostId: target.hostId, projectId: target.projectId }, intake).then(() => true, () => false);
-			// Intake keeps running somewhere: here, when the destination refused it.
-			if (!moved) await setIntake(from, intake).catch(() => undefined);
+			// A lost answer may hide a write that landed, so the destination is asked before intake turns back on here.
+			const there = await setIntake(to, intake).then(
+				() => true,
+				() => readProject(to).then(({ project }) => project.config?.trackerIntake?.enabled === true, () => undefined),
+			);
+			if (there === false) await restore();
+			intakeMoved = there === true;
 		}
 		refresh();
-		const note = !moved ? t("moveProject.intakeFailed", { host: target.label }) : intake ? t("moveProject.intakeMoved", { host: target.label }) : undefined;
-		showGlobalToast(t("moveProject.done", { project: workspace.name, host: target.label }), note, moved ? "success" : "error");
+		const note = !intakeMoved ? t("moveProject.intakeFailed", { host: target.label }) : intake ? t("moveProject.intakeMoved", { host: target.label }) : undefined;
+		showGlobalToast(t("moveProject.done", { project: workspace.name, host: target.label }), note, intakeMoved ? "success" : "error");
 	};
+}
+
+/** The project's live sessions on its own computer, the orchestrator first. */
+async function liveSessions(workspace: WorkspaceSummary): Promise<WorkspaceSession[]> {
+	const { data, error } = await clientForSessionHost(workspace.hostId).GET("/api/v1/sessions", { params: { query: { project: workspace.id, active: true } } });
+	if (error || !data) throw error ?? new Error(`the sessions of ${workspace.id} are not available`);
+	return data.sessions
+		.map((session) => ({ ...toWorkspaceSession(session, workspace), hostId: workspace.hostId }))
+		.filter(sessionIsActive)
+		.sort((a, b) => Number(isOrchestratorSession(b)) - Number(isOrchestratorSession(a)));
 }
 
 type ProjectRef = { hostId: HostId; projectId: string };
 type Intake = NonNullable<NonNullable<Project["config"]>["trackerIntake"]>;
 
-/** Replaces a project's issue intake settings and keeps its other settings. */
-async function setIntake(at: ProjectRef, intake: Intake): Promise<void> {
+async function readProject(at: ProjectRef) {
 	const client = clientForSessionHost(at.hostId === LOCAL_HOST ? undefined : at.hostId);
 	const { data, error } = await client.GET("/api/v1/projects/{id}", { params: { path: { id: at.projectId } } });
 	if (error || data?.status !== "ok") throw error ?? new Error(`project ${at.projectId} is not available`);
-	const project = data.project as Project;
-	const { error: putError } = await client.PUT("/api/v1/projects/{id}", {
+	return { client, project: data.project as Project };
+}
+
+/** Replaces a project's issue intake settings and keeps its other settings. */
+async function setIntake(at: ProjectRef, intake: Intake): Promise<void> {
+	const { client, project } = await readProject(at);
+	const { error } = await client.PUT("/api/v1/projects/{id}", {
 		params: { path: { id: project.id } },
 		body: { displayName: project.name, config: { ...project.config, trackerIntake: intake } },
 	});
-	if (putError) throw putError;
+	if (error) throw error;
 }
 
 /**
@@ -259,10 +296,7 @@ async function setIntake(at: ProjectRef, intake: Intake): Promise<void> {
  */
 async function pauseIntake(at: ProjectRef): Promise<Intake | null | undefined> {
 	try {
-		const client = clientForSessionHost(at.hostId === LOCAL_HOST ? undefined : at.hostId);
-		const { data } = await client.GET("/api/v1/projects/{id}", { params: { path: { id: at.projectId } } });
-		if (data?.status !== "ok") return null;
-		const intake = (data.project as Project).config?.trackerIntake;
+		const intake = (await readProject(at)).project.config?.trackerIntake;
 		if (!intake?.enabled) return undefined;
 		await setIntake(at, { ...intake, enabled: false });
 		return intake;

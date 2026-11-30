@@ -5776,6 +5776,8 @@
 	"moveProject.done": "{{project}} déplacé vers {{host}}",
 	"moveProject.intakeMoved": "La prise en charge des tickets s’exécute maintenant sur {{host}}.",
 	"moveProject.intakeFailed": "La prise en charge des tickets n’a pas été déplacée. Vérifiez-la dans les paramètres du projet ici et sur {{host}}.",
+	"moveProject.incomplete": "Le déplacement de {{project}} n’est pas terminé",
+	"moveProject.intakeNotPaused": "La prise en charge des tickets n’a pas pu être désactivée sur {{host}}, aucune session n’a donc été déplacée.",
 	"newTask.runOn": "Exécuter sur {{host}}",
 	"newTask.attachmentsStay_one": "{{count}} pièce jointe reste sur l’ordinateur précédent ; ajoutez-la de nouveau ici.",
 	"newTask.attachmentsStay_other": "{{count}} pièces jointes restent sur l’ordinateur précédent ; ajoutez-les de nouveau ici.",
