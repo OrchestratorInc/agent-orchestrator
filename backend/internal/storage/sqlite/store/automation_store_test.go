@@ -483,6 +483,35 @@ func TestAutomationClaimHoldsLaneUntilRunningOnlyForCalls(t *testing.T) {
 	}
 }
 
+func TestClaimKeepsQueuedCalls(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	if _, err := store.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindWorker,
+		Trigger: domain.AutomationTriggerCall, HookKey: "key-1", Enabled: true, CreatedAt: base, UpdatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		at := base.Add(time.Duration(i) * time.Second)
+		run := domain.AutomationRun{ID: domain.AutomationRunID("run-" + string(rune('1'+i))), AutomationID: "automation-1", ScheduledFor: at, Status: domain.AutomationRunPending, CreatedAt: at, UpdatedAt: at}
+		if status, err := store.InsertCalledAutomationRun(ctx, run, base.Add(-time.Hour), 20); err != nil || status != domain.AutomationCallAccepted {
+			t.Fatalf("insert %s = %q %v", run.ID, status, err)
+		}
+	}
+	claimed, ok, err := store.ClaimNextAutomationRun(ctx, base.Add(time.Minute), base.Add(2*time.Minute))
+	if err != nil || !ok || claimed.ID != "run-1" {
+		t.Fatalf("claim = %s ok=%v err=%v, want run-1", claimed.ID, ok, err)
+	}
+	for _, id := range []domain.AutomationRunID{"run-2", "run-3"} {
+		if run, _, err := store.GetAutomationRun(ctx, id); err != nil || run.Status != domain.AutomationRunPending {
+			t.Fatalf("%s = %s %q err=%v, want pending", id, run.Status, run.ErrorMessage, err)
+		}
+	}
+}
+
 func TestInsertCalledAutomationRunRefusesAPausedAutomation(t *testing.T) {
 	store := newTestStore(t)
 	seedProject(t, store, "scheduled")
@@ -577,7 +606,7 @@ func TestAutomationScratchpadRoundTripsWithoutProject(t *testing.T) {
 	seedProject(t, store, "alpha")
 	ctx := context.Background()
 	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
-	scratchpad := domain.Automation{ID: "scratch-1", DisplayName: "Notes digest", Prompt: "Summarize", TemplateID: "custom", UseCase: "unknown", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base}
+	scratchpad := domain.Automation{ID: "scratch-1", DisplayName: "Notes digest", Prompt: "Summarize", TemplateID: "custom", UseCase: "unknown", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Trigger: domain.AutomationTriggerSchedule, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base, UpdatedAt: base}
 	for _, rec := range []domain.Automation{
 		scratchpad,
 		{ID: "alpha-1", ProjectID: "alpha", DisplayName: "Project", Prompt: "Review", Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: base, CreatedAt: base.Add(time.Second), UpdatedAt: base},

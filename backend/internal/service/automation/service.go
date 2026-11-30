@@ -155,6 +155,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	}
 	now := s.clock().UTC()
 	schedule := Schedule{NextRunAt: now}
+	var err error
 	hookKey := ""
 	switch input.Trigger {
 	case "", domain.AutomationTriggerSchedule:

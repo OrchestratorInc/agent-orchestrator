@@ -203,6 +203,7 @@ SET status = 'failed', finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
     claimed_at = NULL, lease_expires_at = NULL,
     error_message = 'Superseded by a newer scheduled occurrence'
 WHERE status = 'pending' AND scheduled_for <= sqlc.arg(now)
+  AND automation_id IN (SELECT id FROM automations WHERE trigger_kind = 'schedule')
   AND EXISTS (
       SELECT 1 FROM automation_runs newer
       WHERE newer.automation_id = automation_runs.automation_id

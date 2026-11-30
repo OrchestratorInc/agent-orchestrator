@@ -75,7 +75,7 @@ func (s *Service) Call(ctx context.Context, key string, in CallInput) (CallResul
 	if err != nil {
 		return CallResult{}, apierr.Internal("HOOK_CALL_FAILED", "Failed to handle hook call")
 	}
-	if found {
+	if found && rec.ProjectID != "" {
 		project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
 		if err != nil {
 			return CallResult{}, apierr.Internal("HOOK_CALL_FAILED", "Failed to handle hook call")

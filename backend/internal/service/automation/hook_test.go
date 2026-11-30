@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -25,7 +26,9 @@ func (p *promptSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.
 	return domain.Session{}, 0, 0, apierr.Invalid("TEST_STOP", "stop after recording the prompt", nil)
 }
 
-func (p *promptSpawner) Kill(context.Context, domain.SessionID) (bool, error) { return false, nil }
+func (p *promptSpawner) RequestKill(context.Context, domain.SessionID) (sessionmanager.KillResult, error) {
+	return sessionmanager.KillResult{}, nil
+}
 
 func TestCallChecksSignatureFiltersDedupesAndCaps(t *testing.T) {
 	ctx := context.Background()
@@ -206,6 +209,13 @@ func TestCallReadsFormBodiesAndSkipsDedupeWithoutItsValue(t *testing.T) {
 		if res, err := svc.Call(ctx, only.HookKey, CallInput{Body: []byte(body)}); err != nil || res.Status != domain.AutomationCallIgnored {
 			t.Fatalf("blank filled prompt from %s = %#v %v, want ignored", body, res, err)
 		}
+	}
+	scratch, err := svc.Create(ctx, CreateInput{DisplayName: "Scratch", Prompt: "Run", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Trigger: domain.AutomationTriggerCall})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if res, err := svc.Call(ctx, scratch.HookKey, CallInput{Body: []byte(`{}`)}); err != nil || res.Status != domain.AutomationCallAccepted {
+		t.Fatalf("call without a project = %#v %v, want accepted", res, err)
 	}
 }
 

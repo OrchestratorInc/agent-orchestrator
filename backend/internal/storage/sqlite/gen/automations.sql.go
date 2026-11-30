@@ -973,6 +973,7 @@ SET status = 'failed', finished_at = ?1, updated_at = ?1,
     claimed_at = NULL, lease_expires_at = NULL,
     error_message = 'Superseded by a newer scheduled occurrence'
 WHERE status = 'pending' AND scheduled_for <= ?1
+  AND automation_id IN (SELECT id FROM automations WHERE trigger_kind = 'schedule')
   AND EXISTS (
       SELECT 1 FROM automation_runs newer
       WHERE newer.automation_id = automation_runs.automation_id
