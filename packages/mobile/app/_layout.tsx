@@ -23,6 +23,7 @@ import { UpdateScreen } from "../lib/UpdateScreen";
 import { UpdateRouteKeeper } from "../lib/UpdateRouteKeeper";
 import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
+import { pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
 import { AppProvider } from "../lib/store";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
@@ -259,7 +260,8 @@ function Shell() {
 				{/* A page pushed over the tabs, laid out as a conversation that has
 				    not begun: its settings sit above the composer at the bottom, and
 				    starting the task replaces it with that conversation. */}
-				<Stack.Screen name="spawn" options={{ title: "New task", ...GLASS_HEADER_OPTIONS }} />
+				{/* Android: the chat's pill bar over its frost, as Settings has. */}
+				<Stack.Screen name="spawn" options={{ title: "New task", ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} />
 				{/* A page pushed over the board, like Settings. */}
 				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase } }} />
 				{/* The page renames itself to the project once it loads. */}
@@ -275,6 +277,10 @@ function Shell() {
 				    stack's back: the scanner, then the manual form over it. */}
 				<Stack.Screen name="pair" options={{ title: "Pair a machine" }} />
 				<Stack.Screen name="connect" options={{ title: "Connect manually" }} />
+				{/* A link to a route the app does not have, and expo-router's sitemap,
+				    which would crash on native (see NotFoundScreen). */}
+				<Stack.Screen name="+not-found" options={{ title: "Not found" }} />
+				<Stack.Screen name="_sitemap" options={{ title: "Not found" }} />
 
 				{/* Sheets. `formSheet` is a real UIKit sheet, so the drag-to-dismiss,
 				    the grabber and the rubber-banding come from the OS rather than

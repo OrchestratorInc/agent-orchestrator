@@ -31,6 +31,8 @@ type storedLease struct {
 	Command   string       `json:"agentDeviceCommand,omitempty"`
 	Args      []string     `json:"agentDeviceArgs,omitempty"`
 	OpenedAt  time.Time    `json:"openedAt"`
+	// Suspended marks a lease whose device was shut down for going unused.
+	Suspended bool `json:"suspended,omitempty"`
 }
 
 type leaseFile struct {
@@ -38,44 +40,70 @@ type leaseFile struct {
 	// Owned lists the devices this service booted, which a later session may
 	// reuse (see Service.owned).
 	Owned []string `json:"owned,omitempty"`
+	// OwnedBoots holds, by device, the boot an owned device was started on
+	// (see Service.ownedBoot).
+	OwnedBoots map[string]string `json:"ownedBoots,omitempty"`
+	// Parked lists the owned devices no session holds, each with the session
+	// that last held it (see Service.parked).
+	Parked []storedParked `json:"parked,omitempty"`
+}
+
+type storedParked struct {
+	SessionID string       `json:"sessionId"`
+	Device    storedDevice `json:"device"`
+}
+
+func toStored(d ports.DeviceInfo) storedDevice {
+	return storedDevice{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version}
+}
+
+func fromStored(d storedDevice) ports.DeviceInfo {
+	return ports.DeviceInfo{ID: d.ID, Name: d.Name, Platform: ports.DevicePlatform(d.Platform), Version: d.Version}
 }
 
 func leasesPath(dataDir string) string { return filepath.Join(dataDir, "devices", "leases.json") }
 
 // loadLeases reads the record a previous daemon left. A missing or unreadable
-// file is an empty one: the worst case is the old behaviour.
-func loadLeases(dataDir string) (map[domain.SessionID]Lease, map[string]bool) {
-	leases, owned := map[domain.SessionID]Lease{}, map[string]bool{}
+// file is an empty one: the worst case is the old behaviour. Parked devices
+// count as parked since now: how long they waited before is not recorded.
+func loadLeases(dataDir string, now time.Time) (map[domain.SessionID]Lease, map[string]bool, map[string]string, map[string]parkedDevice) {
+	leases, owned, ownedBoot, parked := map[domain.SessionID]Lease{}, map[string]bool{}, map[string]string{}, map[string]parkedDevice{}
 	raw, err := os.ReadFile(leasesPath(dataDir))
 	if err != nil {
-		return leases, owned
+		return leases, owned, ownedBoot, parked
 	}
 	var file leaseFile
 	if json.Unmarshal(raw, &file) != nil {
-		return leases, owned
+		return leases, owned, ownedBoot, parked
 	}
 	for _, l := range file.Leases {
 		if l.SessionID == "" || l.Device.ID == "" {
 			continue
 		}
 		leases[domain.SessionID(l.SessionID)] = Lease{
-			SessionID: domain.SessionID(l.SessionID),
-			Provider:  l.Provider,
-			Device: ports.DeviceInfo{
-				ID:       l.Device.ID,
-				Name:     l.Device.Name,
-				Platform: ports.DevicePlatform(l.Device.Platform),
-				Version:  l.Device.Version,
-			},
+			SessionID:    domain.SessionID(l.SessionID),
+			Provider:     l.Provider,
+			Device:       fromStored(l.Device),
 			Reason:       l.Reason,
 			AgentControl: ports.DeviceAgentControl{Command: l.Command, Args: l.Args},
 			OpenedAt:     l.OpenedAt,
+			Suspended:    l.Suspended,
 		}
 	}
 	for _, id := range file.Owned {
 		owned[id] = true
+		if boot := file.OwnedBoots[id]; boot != "" {
+			ownedBoot[id] = boot
+		}
 	}
-	return leases, owned
+	for _, p := range file.Parked {
+		device := fromStored(p.Device)
+		if p.SessionID == "" || device.ID == "" || !owned[deviceKey(device)] {
+			continue
+		}
+		parked[deviceKey(device)] = parkedDevice{session: domain.SessionID(p.SessionID), device: device, at: now}
+	}
+	return leases, owned, ownedBoot, parked
 }
 
 // saveLocked writes the current leases. Callers hold s.mu. A failed write is
@@ -86,20 +114,25 @@ func (s *Service) saveLocked() {
 		file.Leases = append(file.Leases, storedLease{
 			SessionID: string(l.SessionID),
 			Provider:  l.Provider,
-			Device: storedDevice{
-				ID:       l.Device.ID,
-				Name:     l.Device.Name,
-				Platform: string(l.Device.Platform),
-				Version:  l.Device.Version,
-			},
-			Reason:   l.Reason,
-			Command:  l.AgentControl.Command,
-			Args:     l.AgentControl.Args,
-			OpenedAt: l.OpenedAt,
+			Device:    toStored(l.Device),
+			Reason:    l.Reason,
+			Command:   l.AgentControl.Command,
+			Args:      l.AgentControl.Args,
+			OpenedAt:  l.OpenedAt,
+			Suspended: l.Suspended,
 		})
 	}
 	for id := range s.owned {
 		file.Owned = append(file.Owned, id)
+		if boot := s.ownedBoot[id]; boot != "" {
+			if file.OwnedBoots == nil {
+				file.OwnedBoots = map[string]string{}
+			}
+			file.OwnedBoots[id] = boot
+		}
+	}
+	for _, p := range s.parked {
+		file.Parked = append(file.Parked, storedParked{SessionID: string(p.session), Device: toStored(p.device)})
 	}
 	if err := writeFileAtomic(leasesPath(s.cfg.DataDir), file); err != nil {
 		s.log.Warn("save device leases", "err", err)

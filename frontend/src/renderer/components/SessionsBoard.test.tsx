@@ -24,6 +24,7 @@ const {
 	navigateMock,
 	notificationShowMock,
 	postMock,
+	getMock,
 	patchMock,
 	workspaceQueryMock,
 	cloudProjectsMock,
@@ -51,6 +52,7 @@ const {
 		navigateMock: vi.fn(),
 		notificationShowMock: vi.fn(),
 		postMock: vi.fn(),
+		getMock: vi.fn(),
 		patchMock: vi.fn(),
 		workspaceQueryMock: vi.fn(),
 		cloudProjectsMock: vi.fn((): { id: string; config?: object }[] | undefined => undefined),
@@ -67,10 +69,10 @@ vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => offeringMo
 vi.mock("../hooks/useSessionParticipants", () => ({ useSessionParticipants: () => participantsMock() }));
 vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => true }));
 vi.mock("./ShareSessionDialog", () => ({
-	ShareSessionDialog: (props: { open: boolean; sessionId?: string; sessionName?: string; projectName?: string; orgId: string; projectId: string }) => {
+	ShareSessionDialog: (props: { open: boolean; sessionId?: string; sessionName?: string; projectName?: string; orgId: string; projectId: string; viewOnly?: boolean }) => {
 		shareDialogMock(props);
 		return props.open ? (
-			<div role="dialog" aria-label="Share dialog" data-session={props.sessionId ?? ""} data-session-name={props.sessionName ?? ""} data-project-name={props.projectName ?? ""} data-org={props.orgId} data-project={props.projectId} />
+			<div role="dialog" aria-label="Share dialog" data-session={props.sessionId ?? ""} data-session-name={props.sessionName ?? ""} data-project-name={props.projectName ?? ""} data-org={props.orgId} data-project={props.projectId} data-view-only={String(Boolean(props.viewOnly))} />
 		) : null;
 	},
 }));
@@ -118,7 +120,7 @@ vi.mock("../hooks/useSessionMemory", async (importOriginal) => {
 });
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { POST: (...args: unknown[]) => postMock(...args), PATCH: (...args: unknown[]) => patchMock(...args) },
+	apiClient: { GET: (...args: unknown[]) => getMock(...args), POST: (...args: unknown[]) => postMock(...args), PATCH: (...args: unknown[]) => patchMock(...args) },
 	apiErrorCode: (error: unknown) => (error as { code?: string } | null)?.code,
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
@@ -349,8 +351,18 @@ describe("SessionsBoard", () => {
 			expect(screen.queryByRole("dialog", { name: "Share dialog" })).toBeNull();
 			await userEvent.click(await screen.findByRole("button", { name: shareName("Fix login") }));
 			const dialog = await screen.findByRole("dialog", { name: "Share dialog" });
-			expect(dialog.dataset).toMatchObject({ session: "s1", sessionName: "Fix login", projectName: "acme/web", org: "org-mine", project: "p1" });
+			expect(dialog.dataset).toMatchObject({ session: "s1", sessionName: "Fix login", projectName: "acme/web", org: "org-mine", project: "p1", viewOnly: "false" });
 			expect(navigateMock).not.toHaveBeenCalled();
+		});
+
+		it("shares an AO Cloud automation run's session from its card only to watch", async () => {
+			cloudBoard([
+				boardSession({ id: "s1", title: "Nightly debt", status: "working", cloud: { orgId: "org-mine", automationRunId: "run-1" } }),
+				boardSession({ id: "s2", title: "Fix login", status: "working", cloud: { orgId: "org-mine" } }),
+			]);
+			renderBoard("p1");
+			await userEvent.click(await screen.findByRole("button", { name: shareName("Nightly debt") }));
+			expect((await screen.findByRole("dialog", { name: "Share dialog" })).dataset.viewOnly).toBe("true");
 		});
 
 		it("opens the same dialog from the people circles on an already shared session", async () => {
@@ -465,6 +477,33 @@ describe("SessionsBoard", () => {
 		});
 		renderBoard("p1");
 		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["acme/demo#42", "https://github.com/acme/demo/issues/42"],
+		["https://github.com/acme/demo/issues/42", "https://github.com/acme/demo/issues/42"],
+		["https://gitlab.com/group/sub/demo/-/issues/42", "https://gitlab.com/group/sub/demo/-/issues/42"],
+	])("links manual issue %s on the board", async (issueId, url) => {
+		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "git@github.com:acme/demo.git" } } });
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "issue-session", title: "Issue task", issueId, status: "idle" })])],
+			isSuccess: true, isError: false,
+		});
+		renderBoard("p1");
+		const issue = await screen.findByRole("link", { name: /^Issue:/ });
+		expect(issue).toHaveAttribute("href", url);
+		expect(issue).toHaveAttribute("target", "_blank");
+	});
+
+	it.each(["42", "#42", "https://example.com/acme/demo/issues/42"])("leaves %s unlinked on the board", async (issueId) => {
+		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "git@github.com:acme/demo.git" } } });
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "issue-session", title: "Issue task", issueId, status: "idle" })])],
+			isSuccess: true, isError: false,
+		});
+		renderBoard("p1");
+		await screen.findByText("Issue task");
+		expect(screen.queryByRole("link", { name: /Issue/ })).not.toBeInTheDocument();
 	});
 
 	it("uses the last human message time rather than generic session updatedAt", () => {

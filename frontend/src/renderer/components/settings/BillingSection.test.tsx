@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 	},
 	openExternal: vi.fn(),
 	orgRole: "owner",
+	orgId: "org-1",
 }));
 
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
@@ -23,7 +24,7 @@ vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: "a
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cp.test", userId: "user-1" }),
 }));
-vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1", role: mocks.orgRole } }) }));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId, role: mocks.orgRole } }) }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { openExternal: mocks.openExternal } } }));
 
 const starter = {
@@ -75,6 +76,7 @@ describe("BillingSection", () => {
 		await appI18n.changeLanguage("en");
 		vi.clearAllMocks();
 		mocks.orgRole = "owner";
+		mocks.orgId = "org-1";
 		// An older control plane without `offering`: the billing mode comes from
 		// the /billing summary (the fallback path).
 		mocks.client.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [{ id: "org-1", role: "owner" }] });
@@ -428,6 +430,240 @@ describe("BillingSection", () => {
 		mocks.client.getBilling.mockResolvedValue({ enabled: false, exempt: false, plan: "", entitled: false, plans: [] });
 		renderSection();
 		expect(await screen.findByText("Billing isn't enabled on this server.")).toBeInTheDocument();
+	});
+});
+
+describe("BillingSection yearly billing", () => {
+	const yearlyPlans = [
+		{ ...plans[0], yearly: { id: "price_1y", unitAmount: 20000, currency: "usd", interval: "year" } },
+		{ ...plans[1], yearly: { id: "price_2y", unitAmount: 40000, currency: "usd", interval: "year" } },
+	];
+
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		vi.clearAllMocks();
+		mocks.orgRole = "owner";
+		mocks.orgId = "org-1";
+		mocks.client.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [{ id: "org-1", role: "owner" }] });
+	});
+
+	function chooseInterval(name: "Monthly" | RegExp) {
+		// Radix tabs activate on mouse down, as a press does.
+		fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+	}
+
+	it("shows no billing period choice when the control plane sells no yearly prices", async () => {
+		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans });
+		renderSection();
+		await findCard("starter");
+		expect(screen.queryByRole("tablist", { name: "Billing period" })).not.toBeInTheDocument();
+	});
+
+	it("switches the cards to yearly prices and opens a yearly Checkout", async () => {
+		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: yearlyPlans });
+		mocks.client.createBillingCheckout.mockResolvedValue({ url: "https://checkout.stripe.test/cs_year" });
+		renderSection();
+		await findCard("starter");
+		expect(screen.getByRole("tab", { name: "Monthly" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: /Yearly/ })).toHaveTextContent("Save 17%");
+		expect(within(card("starter")).getByText("$20")).toBeInTheDocument();
+
+		chooseInterval(/Yearly/);
+		expect(screen.getByRole("tab", { name: /Yearly/ })).toHaveAttribute("aria-selected", "true");
+		expect(within(card("starter")).getByText("$200")).toBeInTheDocument();
+		expect(within(card("starter")).getByText("/ year")).toBeInTheDocument();
+		expect(within(card("pro")).getByText("$400")).toBeInTheDocument();
+		expect(within(card("free")).getByText("/ year")).toBeInTheDocument();
+		fireEvent.click(within(card("pro")).getByRole("button", { name: "Upgrade" }));
+		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://checkout.stripe.test/cs_year"));
+		expect(mocks.client.createBillingCheckout).toHaveBeenCalledWith("org-1", "pro", { interval: "year" });
+
+		// Back to monthly, Checkout sends the plan alone, as before.
+		chooseInterval("Monthly");
+		expect(within(card("starter")).getByText("$20")).toBeInTheDocument();
+		fireEvent.click(within(card("starter")).getByRole("button", { name: "Upgrade" }));
+		await waitFor(() => expect(mocks.client.createBillingCheckout).toHaveBeenLastCalledWith("org-1", "starter"));
+	});
+
+	it("keeps a plan not sold yearly at its monthly price in the yearly view", async () => {
+		mocks.client.getBilling.mockResolvedValue({
+			enabled: true, exempt: false, plan: "free", entitled: false, plans: [yearlyPlans[0], plans[1]],
+		});
+		mocks.client.createBillingCheckout.mockResolvedValue({ url: "https://checkout.stripe.test/cs_pro" });
+		renderSection();
+		await findCard("pro");
+		chooseInterval(/Yearly/);
+		expect(within(card("pro")).getByText("$40")).toBeInTheDocument();
+		expect(within(card("pro")).getByText("/ month")).toBeInTheDocument();
+		fireEvent.click(within(card("pro")).getByRole("button", { name: "Upgrade" }));
+		await waitFor(() => expect(mocks.client.createBillingCheckout).toHaveBeenCalledWith("org-1", "pro"));
+	});
+
+	it("offers the trial of the price shown", async () => {
+		mocks.client.getBilling.mockResolvedValue({
+			enabled: true, exempt: false, plan: "free", entitled: false,
+			plans: [{ ...yearlyPlans[0], trialDays: 7 }, yearlyPlans[1]],
+		});
+		renderSection();
+		await findCard("starter");
+		expect(within(card("starter")).getByRole("button", { name: "Start 7-day trial" })).toBeInTheDocument();
+		chooseInterval(/Yearly/);
+		expect(within(card("starter")).getByRole("button", { name: "Upgrade" })).toBeInTheDocument();
+	});
+
+	it("opens on a yearly subscriber's own plan, with its renewal, and switches period in the Portal", async () => {
+		mocks.client.getBilling.mockResolvedValue(subscribed({ plans: yearlyPlans, billingInterval: "year" }));
+		mocks.client.createBillingPortal.mockResolvedValue({ url: "https://billing.stripe.test/p_1" });
+		renderSection();
+		await findCard("starter");
+		expect(screen.getByRole("tab", { name: /Yearly/ })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByText(/Your Starter plan renews yearly on/)).toBeInTheDocument();
+		expect(within(card("starter")).getByText("Current")).toBeInTheDocument();
+		expect(within(card("starter")).getByRole("button", { name: "Manage" })).toBeInTheDocument();
+		expect(within(card("pro")).getByRole("button", { name: "Switch" })).toBeInTheDocument();
+
+		chooseInterval("Monthly");
+		expect(within(card("starter")).queryByText("Current")).not.toBeInTheDocument();
+		fireEvent.click(within(card("starter")).getByRole("button", { name: "Switch to monthly" }));
+		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://billing.stripe.test/p_1"));
+		expect(mocks.client.createBillingPortal).toHaveBeenCalledWith("org-1");
+		expect(mocks.client.createBillingCheckout).not.toHaveBeenCalled();
+	});
+
+	it("offers a monthly subscriber the switch to yearly", async () => {
+		mocks.client.getBilling.mockResolvedValue(subscribed({ plans: yearlyPlans, billingInterval: "month" }));
+		renderSection();
+		await findCard("starter");
+		expect(screen.getByText(/Your Starter plan renews monthly on/)).toBeInTheDocument();
+		expect(within(card("starter")).getByText("Current")).toBeInTheDocument();
+		chooseInterval(/Yearly/);
+		expect(within(card("starter")).getByRole("button", { name: "Switch to yearly" })).toBeInTheDocument();
+	});
+
+	it("states no renewal when the control plane does not report the interval", async () => {
+		mocks.client.getBilling.mockResolvedValue(subscribed());
+		renderSection();
+		await findCard("starter");
+		expect(screen.queryByText(/renews/)).not.toBeInTheDocument();
+	});
+
+	const yearlyOf = (plan: (typeof plans)[number], yearly: Record<string, unknown>) => ({
+		...plan, yearly: { id: `${plan.id}y`, unitAmount: plan.unitAmount * 10, currency: plan.currency, interval: "year", ...yearly },
+	});
+
+	// Starter saves 17% (200 against 240) throughout; the other plan varies.
+	it.each<[string, unknown[], string | null]>([
+		["every plan saves the same", yearlyPlans, "Save 17%"],
+		["plans save different amounts", [yearlyPlans[0], yearlyOf(plans[1], { unitAmount: 38400 })], "Save up to 20%"],
+		["one plan costs more yearly", [yearlyPlans[0], yearlyOf(plans[1], { unitAmount: 50000 })], "Save up to 17%"],
+		["the yearly price is above twelve months", [yearlyOf(plans[0], { unitAmount: 25000 })], null],
+		["the yearly price is in another currency", [yearlyOf(plans[0], { currency: "eur" })], null],
+		["the yearly price bills monthly", [yearlyOf(plans[0], { unitAmount: 2000, interval: "month" })], null],
+		["the plan's own price is not monthly", [{ ...yearlyPlans[0], interval: "week" }], null],
+		["Stripe could not read the yearly price", [yearlyOf(plans[0], { unitAmount: 0, currency: "", interval: "" })], null],
+	])("labels the yearly saving when %s", async (_case, offers, label) => {
+		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: offers });
+		renderSection();
+		await findCard("starter");
+		const tab = screen.getByRole("tab", { name: /Yearly/ });
+		if (label) expect(tab).toHaveTextContent(new RegExp(`^Yearly${label}$`));
+		else expect(tab).toHaveTextContent(/^Yearly$/);
+	});
+
+	it("keeps a yearly subscriber's plan current once that plan is no longer sold yearly", async () => {
+		mocks.client.getBilling.mockResolvedValue(subscribed({ plans: [plans[0], yearlyPlans[1]], billingInterval: "year" }));
+		mocks.client.createBillingPortal.mockResolvedValue({ url: "https://billing.stripe.test/p_1" });
+		renderSection();
+		await findCard("starter");
+		expect(screen.getByRole("tab", { name: /Yearly/ })).toHaveAttribute("aria-selected", "true");
+		// Its only price is monthly, so the card shows that, current, in both views.
+		expect(within(card("starter")).getByText("Current")).toBeInTheDocument();
+		expect(within(card("starter")).queryByRole("button", { name: "Switch to monthly" })).not.toBeInTheDocument();
+		chooseInterval("Monthly");
+		expect(within(card("starter")).getByText("Current")).toBeInTheDocument();
+		expect(within(card("pro")).getByRole("button", { name: "Switch" })).toBeInTheDocument();
+		fireEvent.click(within(card("starter")).getByRole("button", { name: "Manage" }));
+		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://billing.stripe.test/p_1"));
+		expect(mocks.client.createBillingCheckout).not.toHaveBeenCalled();
+	});
+
+	it("keeps a yearly subscriber's plan current on a control plane that sells nothing yearly", async () => {
+		mocks.client.getBilling.mockResolvedValue(subscribed({ billingInterval: "year" }));
+		renderSection();
+		await findCard("starter");
+		expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+		expect(within(card("starter")).getByText("Current")).toBeInTheDocument();
+		expect(within(card("starter")).getByRole("button", { name: "Manage" })).toBeInTheDocument();
+		expect(screen.getByText(/Your Starter plan renews yearly on/)).toBeInTheDocument();
+	});
+
+	it("follows each org's own billing period after an org switch", async () => {
+		mocks.client.me.mockResolvedValue({
+			user: { id: "user-1" }, organizations: [{ id: "org-1", role: "owner" }, { id: "org-2", role: "owner" }],
+		});
+		mocks.client.getBilling.mockImplementation(async (orgId: string) => orgId === "org-1"
+			? { enabled: true, exempt: false, plan: "free", entitled: false, plans: yearlyPlans }
+			: subscribed({ plans: yearlyPlans, billingInterval: "month" }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const tree = () => (
+			<QueryClientProvider client={queryClient}>
+				<BillingSection />
+			</QueryClientProvider>
+		);
+		const view = render(tree());
+		await findCard("starter");
+		chooseInterval(/Yearly/);
+		expect(within(card("starter")).getByText("$200")).toBeInTheDocument();
+
+		// The yearly choice was org-1's: org-2 pays monthly, so its cards open on monthly.
+		mocks.orgId = "org-2";
+		view.rerender(tree());
+		await waitFor(() => expect(within(card("starter")).getByText("Current")).toBeInTheDocument());
+		expect(screen.getByRole("tab", { name: "Monthly" })).toHaveAttribute("aria-selected", "true");
+		expect(within(card("starter")).getByText("$20")).toBeInTheDocument();
+	});
+
+	it("counts a yearly subscriber's manual resets per month, as the control plane renews them", async () => {
+		mocks.client.getBilling.mockResolvedValue(subscribed({ plans: yearlyPlans, billingInterval: "year" }));
+		mocks.client.resetBillingUsage.mockRejectedValue(new CloudCpError("conflict", { status: 409, code: "NO_RESETS_LEFT" }));
+		renderSection();
+		expect(await screen.findByText("1 of 1 left this month")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Reset now" }));
+		expect(screen.getByText("This uses one of your resets for this month. Weekly usage starts again from zero.")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("There are no resets left this month.");
+	});
+
+	it("reads the plans again when Checkout says the yearly price is no longer sold", async () => {
+		mocks.client.getBilling
+			.mockResolvedValueOnce({ enabled: true, exempt: false, plan: "free", entitled: false, plans: yearlyPlans })
+			.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans });
+		mocks.client.createBillingCheckout.mockRejectedValue(new CloudCpError("unprocessable", { status: 422, code: "UNKNOWN_PLAN" }));
+		renderSection();
+		await findCard("starter");
+		chooseInterval(/Yearly/);
+		fireEvent.click(within(card("starter")).getByRole("button", { name: "Upgrade" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("That didn't work. Try again.");
+		expect(mocks.client.createBillingCheckout).toHaveBeenCalledWith("org-1", "starter", { interval: "year" });
+		// The page now shows what is sold: monthly only, so a retry is a monthly Checkout.
+		await waitFor(() => expect(screen.queryByRole("tablist")).not.toBeInTheDocument());
+		expect(within(card("starter")).getByText("$20")).toBeInTheDocument();
+		expect(mocks.openExternal).not.toHaveBeenCalled();
+	});
+
+	// Stripe gives amounts in the currency's smallest unit: hundredths of a dollar, but whole yen.
+	it("prices a zero-decimal currency in whole units, and keeps cents for others", async () => {
+		const yen = { ...plans[0], unitAmount: 3000, currency: "jpy", yearly: { id: "price_1y", unitAmount: 30000, currency: "jpy", interval: "year" } };
+		const cents = { ...plans[1], unitAmount: 1999, yearly: { id: "price_2y", unitAmount: 19990, currency: "usd", interval: "year" } };
+		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: [yen, cents] });
+		renderSection();
+		await findCard("starter");
+		expect(within(card("starter")).getByText("¥3,000")).toBeInTheDocument();
+		expect(within(card("pro")).getByText("$19.99")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: /Yearly/ })).toHaveTextContent("Save 17%");
+		chooseInterval(/Yearly/);
+		expect(within(card("starter")).getByText("¥30,000")).toBeInTheDocument();
+		expect(within(card("pro")).getByText("$199.90")).toBeInTheDocument();
 	});
 });
 

@@ -10,17 +10,19 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
+import { InspectorSection } from "@aoagents/product-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PRSummaryCard, resetPRFocus, SessionInspector } from "./SessionInspector";
+import { ActivityTimeline, PRSummaryCard, resetPRFocus, SessionInspector } from "./SessionInspector";
 import { subscribeChatComposerText } from "../lib/chat-context-bus";
 import { sessionUiKey } from "../lib/hosts";
+import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
+import { sessionScmSummaryQueryKey, useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey } from "../hooks/useSessionWorkspaceFiles";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
@@ -41,7 +43,7 @@ import type {
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { noPRDetails } from "../lib/pr-display";
 
-const { cloudCpMock, getMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
+const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
   () => ({
     cloudCpMock: {
       cancelSessionReviews: vi.fn(),
@@ -59,6 +61,7 @@ const { cloudCpMock, getMock, navigateMock, patchMock, putMock, postMock } = vi.
       updateSessionPreferences: vi.fn(),
     },
     getMock: vi.fn(),
+    sessionHostMock: vi.fn(),
     navigateMock: vi.fn(),
     patchMock: vi.fn(),
     putMock: vi.fn(),
@@ -114,7 +117,15 @@ vi.mock("../hooks/useCloudCp", async (importOriginal) => {
 
 vi.mock("../lib/host-clients", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/host-clients")>(),
-  clientForSessionHost: () => ({ GET: getMock, POST: postMock, PATCH: patchMock, PUT: putMock }),
+  clientForSessionHost: (hostId?: string) => ({
+    GET: (path: string, ...rest: unknown[]) => {
+      sessionHostMock(hostId, path);
+      return getMock(path, ...rest);
+    },
+    POST: postMock,
+    PATCH: patchMock,
+    PUT: putMock,
+  }),
   clientForHost: () => ({ GET: getMock, POST: postMock, PATCH: patchMock, PUT: putMock }),
 }));
 
@@ -442,11 +453,14 @@ describe("SessionInspector tabs", () => {
       expect(await screen.findByRole("tab", { name: "Background tasks" })).toHaveAttribute("aria-selected", "true");
     });
 
-    it("never polls this daemon for a session on another host", async () => {
+    it("reads a remote chat's tasks from its own host", async () => {
       respondWithTask();
+      sessionHostMock.mockClear();
       renderWithQuery(<SessionInspector hostId="box-a" session={session([], { mode: "chat" })} />);
-      await screen.findByRole("tab", { name: "Summary" });
-      expect(getMock.mock.calls.some(([path]) => String(path).includes("/background-tasks"))).toBe(false);
+      expect(await screen.findByRole("tab", { name: "Background tasks" })).toBeVisible();
+      const tasksPath = "/api/v1/sessions/{sessionId}/background-tasks";
+      expect(sessionHostMock).toHaveBeenCalledWith("box-a", tasksPath);
+      expect(sessionHostMock).not.toHaveBeenCalledWith(undefined, tasksPath);
     });
   });
 
@@ -479,6 +493,29 @@ describe("SessionInspector tabs", () => {
 
     expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Summary" })).toBeInTheDocument();
+  });
+
+  it("opens an orchestrator's Side chat when its chat starts one with /btw", () => {
+    const onViewChange = vi.fn();
+    renderWithQuery(
+      <SessionInspector
+        orchestrator
+        session={session([], { kind: "orchestrator", mode: "chat" })}
+        sideChatView={<div data-testid="side-chat-slot" />}
+        view="sideChat"
+        onViewChange={onViewChange}
+      />,
+    );
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Browser", "Side chat"]);
+    expect(screen.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("side-chat-slot")).toBeInTheDocument();
+    expect(onViewChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps Side chat off an orchestrator's inspector when its host has none to show", () => {
+    renderWithQuery(<SessionInspector orchestrator session={session([], { kind: "orchestrator" })} view="sideChat" />);
+    expect(screen.queryByRole("tab", { name: "Side chat" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("adds its chat's Subagents panel to an orchestrator's inspector", () => {
@@ -1374,6 +1411,18 @@ describe("SessionInspector PR section", () => {
     ] as [Partial<SessionPRSummary>, string][])("names what is blocking the merge: %#", async (facts, label) => {
       servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ...facts }));
       expect(within(await screen.findByTestId("pr-tab-side")).getByText(label)).toBeInTheDocument();
+    });
+
+    it("says a ready PR only a maintainer can merge is ready for a maintainer, with no pass mark", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", mergeAccess: { permission: "read", via: "none" } }));
+      const side = within(await screen.findByTestId("pr-tab-side"));
+      expect(side.getByText("Ready for a maintainer")).toBeInTheDocument();
+      expect(side.queryByText("Ready to merge")).not.toBeInTheDocument();
+    });
+
+    it("says Ready to merge when the person can merge it", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", mergeAccess: { permission: "write", via: "ao" } }));
+      expect(within(await screen.findByTestId("pr-tab-side")).getByText("Ready to merge")).toBeInTheDocument();
     });
 
     it("counts passed checks beside their label, leaving skipped ones out", async () => {
@@ -2898,6 +2947,22 @@ describe("SessionInspector Activity section", () => {
       .closest("[data-testid='inspector-section']") as HTMLElement;
   const activitySection = () => within(activitySectionElement());
 
+  it("hides the Activity section while keeping Account and Resume agent visible", () => {
+    renderWithQuery(
+      <SessionInspector
+        session={session([pr(7, "open")], {
+          status: "exited",
+          activity: { state: "exited", lastActivityAt: "2026-06-15T10:00:00Z" },
+        })}
+      />,
+    );
+
+    expect(screen.queryByText("Activity")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-timeline-event")).not.toBeInTheDocument();
+    expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume agent" })).toBeInTheDocument();
+  });
+
   it("offers a managed resume only for an exited, nonterminated agent", async () => {
     renderWithQuery(
       <SessionInspector
@@ -2909,7 +2974,7 @@ describe("SessionInspector Activity section", () => {
     );
 
     await userEvent.click(
-      activitySection().getByRole("button", { name: "Resume agent" }),
+      screen.getByRole("button", { name: "Resume agent" }),
     );
 
     await waitFor(() =>
@@ -2936,7 +3001,7 @@ describe("SessionInspector Activity section", () => {
       screen.queryByRole("button", { name: "Resume agent" }),
     ).not.toBeInTheDocument();
     expect(
-      activitySectionElement().querySelector(".mt-3.border-t.pt-3:not([data-testid=session-account-summary])"),
+      screen.getByRole("tabpanel").querySelector(".mt-3.border-t.pt-3:not([data-testid=session-account-summary])"),
     ).not.toBeInTheDocument();
 
     live.unmount();
@@ -2975,7 +3040,7 @@ describe("SessionInspector Activity section", () => {
       screen.queryByRole("button", { name: "Resume agent" }),
     ).not.toBeInTheDocument();
     expect(
-      activitySectionElement().querySelector(".mt-3.border-t.pt-3:not([data-testid=session-account-summary])"),
+      screen.getByRole("tabpanel").querySelector(".mt-3.border-t.pt-3:not([data-testid=session-account-summary])"),
     ).not.toBeInTheDocument();
   });
 
@@ -2994,13 +3059,54 @@ describe("SessionInspector Activity section", () => {
     );
 
     await userEvent.click(
-      activitySection().getByRole("button", { name: "Resume agent" }),
+      screen.getByRole("button", { name: "Resume agent" }),
     );
 
     expect(
-      await activitySection().findByText("agent restart failed"),
+      await screen.findByText("agent restart failed"),
     ).toBeInTheDocument();
   });
+
+  it("aligns summary section headings on one shared inset", () => {
+    renderWithQuery(
+      <SessionInspector
+        session={session([pr(7, "open")], {
+          status: "working",
+          activity: { state: "active", lastActivityAt: "2026-06-15T10:00:00Z" },
+        })}
+      />,
+    );
+
+    for (const title of ["Pull request", "Session controls"]) {
+      expect(
+        screen.getByText(title).closest('[data-testid="inspector-section"]'),
+      ).toBeInTheDocument();
+    }
+    expect(screen.queryByText("Activity")).not.toBeInTheDocument();
+  });
+
+	it("keeps execution context out of the summary", () => {
+		renderWithQuery(<SessionInspector session={session([], { branch: "feature/session" })} />);
+
+		expect(screen.queryByTestId("execution-context")).not.toBeInTheDocument();
+	});
+
+  describe("Activity timeline (rendered directly while sidebar section is commented out)", () => {
+  function ActivityTimelineSection({ hostId, session: target }: { hostId?: string; session: WorkspaceSession }) {
+    const query = useSessionScmSummary(
+      target.id,
+      true,
+      target.cloud?.orgId,
+      target.cloud ? target.autoInjectCI === true : false,
+      hostId,
+    );
+    const prSummaries = sessionPRDisplaySummaries(target, query.data?.prs);
+    return (
+      <InspectorSection title="Activity">
+        <ActivityTimeline hostId={hostId} prs={prSummaries} session={target} />
+      </InspectorSection>
+    );
+  }
 
   it.each([
     ["idle", "Idle"],
@@ -3009,7 +3115,7 @@ describe("SessionInspector Activity section", () => {
     ["exited", "Exited"],
   ] as const)("renders %s from raw session activity", (state, label) => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([pr(7, "open")], {
           status: "review_pending",
           activity: { state, lastActivityAt: "2026-06-15T10:00:00Z" },
@@ -3022,7 +3128,7 @@ describe("SessionInspector Activity section", () => {
 
   it("renders unknown activity through the shared activity label", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([], {
           status: "working",
           activity: {
@@ -3041,7 +3147,7 @@ describe("SessionInspector Activity section", () => {
 
   it("falls back to unknown when no activity has been reported", () => {
     renderWithQuery(
-      <SessionInspector session={session([], { status: "working" })} />,
+      <ActivityTimelineSection session={session([], { status: "working" })} />,
     );
 
     expect(activitySection().getByText("Unknown")).toBeInTheDocument();
@@ -3049,7 +3155,7 @@ describe("SessionInspector Activity section", () => {
 
   it("keeps the last known activity visible when the daemon reports no signal", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([], {
           status: "no_signal",
           activity: { state: "idle", lastActivityAt: "2026-06-15T10:00:00Z" },
@@ -3065,7 +3171,7 @@ describe("SessionInspector Activity section", () => {
 
   it("does not derive the Activity label from PR-oriented session status", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([], {
           status: "review_pending",
           activity: { state: "idle", lastActivityAt: "2026-06-15T10:00:00Z" },
@@ -3087,7 +3193,7 @@ describe("SessionInspector Activity section", () => {
     "renders %s as an SCM state in the current Activity row",
     (status, label) => {
       renderWithQuery(
-        <SessionInspector
+        <ActivityTimelineSection
           session={session([], {
             status,
             activity: { state: "idle", lastActivityAt: "2026-06-15T10:00:00Z" },
@@ -3104,7 +3210,7 @@ describe("SessionInspector Activity section", () => {
 
   it("keeps an unresolved, non-blocking review comment visible as Commented feedback while the agent is working (#5765)", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session(
           [pr(5765, "open", { review: "review_required", reviewComments: true })],
           {
@@ -3124,7 +3230,7 @@ describe("SessionInspector Activity section", () => {
 
   it("does not show Commented for a stale unresolved comment on a merged PR", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session(
           [pr(5765, "merged", { review: "review_required", reviewComments: true })],
           {
@@ -3143,7 +3249,7 @@ describe("SessionInspector Activity section", () => {
 
   it("ignores stale failing CI from a merged PR when the open PR is passing", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session(
           [pr(5753, "open", { ci: "passing" }), pr(5754, "merged", { ci: "failing" })],
           {
@@ -3162,7 +3268,7 @@ describe("SessionInspector Activity section", () => {
 
   it("renders PR conflicts as an SCM state in the current Activity row", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([pr(7, "open", { mergeability: "conflicting" })], {
           status: "working",
           activity: { state: "idle", lastActivityAt: "2026-06-15T10:00:00Z" },
@@ -3186,7 +3292,7 @@ describe("SessionInspector Activity section", () => {
     { name: "an orchestrator", overrides: { kind: "orchestrator" as const }, expected: "Created workspace" },
   ])("labels $name's creation as $expected", ({ overrides, expected }) => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([], {
           ...overrides,
           status: "idle",
@@ -3201,7 +3307,7 @@ describe("SessionInspector Activity section", () => {
 
   it.each(["closed", "merged"] as const)("ignores a conflict and changes requested left on a %s PR when the open PR is clean", (state) => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session(
           [pr(5134, state, { mergeability: "conflicting", review: "changes_requested" }), pr(5135, "open", { mergeability: "mergeable" })],
           {
@@ -3221,7 +3327,7 @@ describe("SessionInspector Activity section", () => {
 
   it.each(["open", "draft"] as const)("keeps a %s PR's conflict and requested changes beside a clean closed PR", (state) => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session(
           [pr(7, state, { mergeability: "conflicting", review: "changes_requested" }), pr(8, "closed", { mergeability: "mergeable" })],
           {
@@ -3244,7 +3350,7 @@ describe("SessionInspector Activity section", () => {
     vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
 
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([], {
           status: "working",
           updatedAt: "2026-06-15T11:55:00Z",
@@ -3263,7 +3369,7 @@ describe("SessionInspector Activity section", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([pr(7, "open")], {
           status: "working",
           createdAt: "2026-06-15T09:00:00Z",
@@ -3302,7 +3408,7 @@ describe("SessionInspector Activity section", () => {
         }
         : respond(path),
     );
-    renderWithQuery(<SessionInspector session={session([])} />);
+    renderWithQuery(<ActivityTimelineSection session={session([])} />);
 
     expect(await activitySection().findByText("commit 0")).toBeInTheDocument();
     expect(activitySection().getAllByText("Committed")).toHaveLength(5);
@@ -3311,7 +3417,7 @@ describe("SessionInspector Activity section", () => {
 
   it("uses the timeline node as the single live activity indicator", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session([], {
           status: "working",
           activity: { state: "active", lastActivityAt: "2026-06-15T10:00:00Z" },
@@ -3331,32 +3437,9 @@ describe("SessionInspector Activity section", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("aligns summary section headings on one shared inset", () => {
-    renderWithQuery(
-      <SessionInspector
-        session={session([pr(7, "open")], {
-          status: "working",
-          activity: { state: "active", lastActivityAt: "2026-06-15T10:00:00Z" },
-        })}
-      />,
-    );
-
-    for (const title of ["Pull request", "Session controls", "Activity"]) {
-      expect(
-        screen.getByText(title).closest('[data-testid="inspector-section"]'),
-      ).toBeInTheDocument();
-    }
-  });
-
-	it("keeps execution context out of the summary", () => {
-		renderWithQuery(<SessionInspector session={session([], { branch: "feature/session" })} />);
-
-		expect(screen.queryByTestId("execution-context")).not.toBeInTheDocument();
-	});
-
   it("keeps workspace, PR, and SCM context rows in the Activity timeline", () => {
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session(
           [pr(7, "open", { ci: "failing", review: "changes_requested" })],
           {
@@ -3409,7 +3492,7 @@ describe("SessionInspector Activity section", () => {
     });
 
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session(
           [
             pr(8, "draft", {
@@ -3496,7 +3579,7 @@ describe("SessionInspector Activity section", () => {
     ];
 
     renderWithQuery(
-      <SessionInspector
+      <ActivityTimelineSection
         session={session(
           [
             pr(42, "draft", {
@@ -3538,6 +3621,7 @@ describe("SessionInspector Activity section", () => {
       "Draft PR #424h ago",
     ]);
 
+  });
   });
 });
 
@@ -3632,8 +3716,8 @@ describe("SessionInspector tabs", () => {
   });
 
   it("collapses and expands a section from its heading", async () => {
-    renderWithQuery(<SessionInspector session={session([])} />);
-    const heading = screen.getByRole("button", { name: "Activity" });
+    renderWithQuery(<SessionInspector session={session([], { branch: "feature/session" })} />);
+    const heading = screen.getByRole("button", { name: "Branch" });
     await userEvent.click(heading);
     expect(heading).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(heading);
@@ -4555,6 +4639,48 @@ describe("SessionInspector summary reviews", () => {
     expect(message).toContain("src/a.ts:3");
     expect(message).toContain("Second fix.");
     expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(2);
+  });
+
+  it("marks only the comments that fit in the message as sent", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(1));
+    const message = postCallsFor("/api/v1/sessions/{sessionId}/send")[0]![1].body.message as string;
+    const listed = message.match(/^\d+\. @maya · /gm) ?? [];
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.length).toBeLessThan(60);
+    expect(message).toContain(`…and ${60 - listed.length} more open comments`);
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(listed.length));
+    // The ones left out stay unsent, so Send all is still offered for them.
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Send all open to agent" })).toBeInTheDocument();
+  });
+
+  it("sends a chat session every open comment whole, since its messages have no size limit", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { mode: "chat" })} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/conversation/messages")).toHaveLength(1));
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(0);
+    const text = postCallsFor("/api/v1/sessions/{sessionId}/conversation/messages")[0]![1].body.text as string;
+    expect(text.match(/^\d+\. @maya · /gm)).toHaveLength(60);
+    expect(text).not.toContain("more open comments");
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(60));
   });
 
   it("leaves an approval folded and out of Send all", async () => {
@@ -6012,7 +6138,7 @@ describe("SessionInspector summary reviews", () => {
       "true",
     );
     expect(screen.queryByRole("tab", { name: "Reviews" })).not.toBeInTheDocument();
-    expect(screen.getByText("Activity")).toBeInTheDocument();
+    expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
     await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
   });
 });
@@ -6602,6 +6728,71 @@ describe("SessionInspector branch summary", () => {
     });
     expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
     expect(screen.queryByText(/agent/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["acme/demo#42", "acme/demo#42", "https://gitlab.local:8443/acme/demo/-/issues/42"],
+    ["https://github.com/acme/demo/issues/42", "acme/demo#42", "https://github.com/acme/demo/issues/42"],
+    ["https://gitlab.local:8443/group/sub/demo/-/issues/7", "group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
+  ])("links manual issue %s in the inspector", async (issueId, label, url) => {
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    const issue = await screen.findByRole("link", { name: `Issue: ${label}` });
+    expect(issue).toHaveAttribute("href", url);
+    expect(issue).toHaveAttribute("target", "_blank");
+  });
+
+  it.each(["#7", "7", "https://gitlab.local/group/sub/demo/-/issues/7"])("leaves %s unlinked in the inspector", async (issueId) => {
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    expect(await branch().findByText("feat/ns")).toBeInTheDocument();
+    expect(branch().queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["github:acme/demo#42", "Intake issue: acme/demo#42", "https://github.com/acme/demo/issues/42"],
+    ["group/sub/demo#7", "Issue: group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
+  ])("links issue %s in the default inspector", async (issueId, label, url) => {
+    useUiStore.setState({ developerMode: false, prView: false });
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    const issue = await branch().findByRole("link", { name: label });
+    expect(issue).toHaveAttribute("href", url);
+  });
+
+  it.each([false, true])("links an issue before an imported session is resumed (PR view=%s)", async (prView) => {
+    useUiStore.setState({ developerMode: prView, prView });
+    mockGitState({});
+    renderWithQuery(<SessionInspector session={session([], { needsResume: true, issueId: "github:acme/demo#42" })} />);
+    const issue = await screen.findByRole("link", { name: "Intake issue: acme/demo#42" });
+    expect(issue).toHaveAttribute("href", "https://github.com/acme/demo/issues/42");
+    expect(branch().queryByText("feat/ns")).not.toBeInTheDocument();
+  });
+
+  it("links an intake issue above the branch and leaves a typed task id plain", () => {
+    mockGitState({});
+    const view = renderWithQuery(<SessionInspector session={session([], { issueId: "gitlab:acme/platform/api#7@gitlab.internal" })} />);
+
+    const issue = branch().getByRole("link", { name: "Intake issue: acme/platform/api#7" });
+    expect(issue).toHaveAttribute("href", "https://gitlab.internal/acme/platform/api/-/issues/7");
+    expect(issue).toHaveAttribute("target", "_blank");
+    expect(branch().getByText("feat/ns")).toBeInTheDocument();
+    view.unmount();
+
+    renderWithQuery(<SessionInspector session={session([], { issueId: "Fix the login redirect" })} />);
+    expect(branch().queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("opens a status row to its files in place, opens a file's diff, and opens the Files tab from View all changes", async () => {

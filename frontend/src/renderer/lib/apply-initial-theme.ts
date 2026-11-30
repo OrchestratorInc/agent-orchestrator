@@ -1,5 +1,6 @@
 import { aoBridge } from "./bridge";
 import { applyDocumentTheme, applyDocumentThemeStyle, readStoredThemePreference, readStoredThemeStyle, resolveTheme } from "./theme";
+import { applyNewDesktopUi, readStoredNewDesktopUi } from "./new-desktop-ui";
 import { applyWindowTranslucency, readStoredWindowTranslucency } from "./window-translucency";
 
 // Runs as the first main.tsx import, before styles.css, so data-theme and
@@ -15,4 +16,5 @@ applyDocumentTheme(resolveTheme(themePreference));
 // the shell swaps in the daemon's current one once it answers.
 applyDocumentThemeStyle(readStoredThemeStyle());
 applyWindowTranslucency(readStoredWindowTranslucency());
+applyNewDesktopUi(readStoredNewDesktopUi());
 void aoBridge.theme?.set(themePreference)?.catch(() => undefined);
