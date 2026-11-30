@@ -182,9 +182,11 @@ GET /api/v1/events?after=48100&chatRows=1&chatSessions=ao-12,ao-15&chatPages=ao-
   `after=<last id it received>`, and names the newly opened chat in
   `chatPages`. The new stream replays the gap for the chats it already had,
   which is usually empty. It then sends the opened chat's live page as a
-  `chat_page` frame, so the chat needs no separate page read. Set changes are
-  debounced (about 300 ms), so flicking through chats does not churn; an open
-  does not wait for the debounce. A planned reopen must not trigger the
+  `chat_page` frame, so the chat needs no separate page read. A chat stays in
+  `chatPages` on every reopen until its `chat_page` has arrived, so a second
+  open that replaces the stream before the first page lands cannot lose it.
+  Set changes are debounced (about 300 ms), so flicking through chats does not
+  churn; an open does not wait for the debounce. A planned reopen must not trigger the
   "stream reconnected, refresh everything" path that a failure triggers today.
 - **Closing a chat.** A closed chat stays subscribed for 2 minutes, within the
   8-session cap. When the grace ends, the client reopens the stream without
@@ -461,10 +463,16 @@ subscribed chat's live page arrives on the stream: frames, and a `chat_page`
 when the chat joins or when a change cannot be expressed as rows. The stream
 delivers them in snapshot order:
 
-- each batch, and each `chat_page` in it, is read after the batch before it;
-- when a reconnect's replay hands over to live delivery, live frames for
-  batches the replay already covered are skipped, because the replay read
-  them later.
+- each live batch, and each `chat_page` in it, is read after the batch before
+  it, and after the batch's own newest change;
+- a replay reads the `change_log` head H, its rows, and the page of any chat
+  joining through `chatPages` in one read transaction, so its snapshot is
+  exactly H;
+- at the handover from replay to live delivery, the stream skips every live
+  batch whose newest change is at or below H. Every other live batch was read
+  after a change above H, so it is newer than the replay. A batch that
+  straddles H is newer too, and its changes at or below H only repeat what the
+  replay sent.
 
 So nothing older arrives after something newer, and the client applies
 everything in arrival order. It keeps no snapshot state of its own.
@@ -530,9 +538,10 @@ notices and tail reads, which stay in the code unchanged.
   `latest` and names every open chat in `chatPages`, so their pages come in
   the stream instead of separate reads.
 - **The opened chat's page comes in the stream.** The new stream sends it
-  after replay, read at a snapshot that includes every replayed change, and
-  skips that chat's replayed frames. Every later frame is newer. So there is
-  no separate page read to reconcile with the stream.
+  after replay, read in the replay's own transaction at its head H, and skips
+  that chat's replayed frames. The live frames after it are newer by the
+  handover rule in section 5. So there is no separate page read to reconcile
+  with the stream.
 - **Replay coalesces.** On reconnect the daemon reads `change_log` after the
   cursor in batches, as today. It gathers all references of each subscribed
   chat in a batch into one read and one frame, placed at the chat's first
@@ -761,8 +770,10 @@ about 6 MB at the 100,000-row cap.
   - `Last-Event-ID` wins over `after`;
   - a chat named in `chatPages` gets its `chat_page` after replay, and its
     replayed frames are skipped;
-  - when replay hands over to live delivery, live frames the replay covered
-    are skipped, so frames stay in snapshot order;
+  - replay reads its head, rows and joining pages in one read transaction;
+  - at the handover, live batches with their newest change at or below the
+    replay's head are skipped, and a live batch read before the handover but
+    above the head is delivered after the replay and is newer than it;
   - the byte cap and queue overflow close the stream;
   - heartbeats are unchanged;
   - with gzip, every frame decodes before the stream ends (extend
@@ -801,6 +812,8 @@ Unit tests next to `useConversation.remote-tail.test.ts`:
 
 - a set change reopens with the cursor, debounced;
 - an opened chat is named in `chatPages`, and the open skips the debounce;
+- a chat stays in `chatPages` until its page arrives: a second open that
+  replaces the stream before the first page lands names both chats;
 - a planned reopen does not refresh everything;
 - with no ready frame, the client falls back to notices.
 
