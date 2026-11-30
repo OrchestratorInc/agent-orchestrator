@@ -19,6 +19,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
+	ArrowRightLeft,
 	CalendarClock,
 	ChevronRight,
 	CircleAlert,
@@ -72,6 +73,7 @@ import {
 	type WorkspaceSummary,
 	sortedWorkerSessions,
 	isOrchestratorSession,
+	sessionIsActive,
 	resolveNextNavigationAfterSessionKill,
 	workerSessions,
 	CLOUD_PROJECT_KIND,
@@ -94,6 +96,8 @@ import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { cloudSessionsQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useMoveProject, useMoveTargets } from "../hooks/useMoveSession";
+import type { MoveTarget } from "../lib/move-runner";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConversation";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
@@ -1653,6 +1657,8 @@ const ProjectItem = memo(function ProjectItem({
 
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
+	const [moveTo, setMoveTo] = useState<MoveTarget>();
+	const moveProject = useMoveProject();
 	const [isSpawning, setIsSpawning] = useState(false);
 	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
@@ -2004,6 +2010,12 @@ const ProjectItem = memo(function ProjectItem({
 				id: "add-to-computer",
 				label: t("shell.addToComputer"),
 				render: () => <AddToComputerMenuItems workspace={workspace} />,
+			},
+			{
+				kind: "custom",
+				id: "move-project",
+				label: t("moveProject.menu"),
+				render: () => <MoveProjectMenuItems workspace={workspace} onPick={setMoveTo} />,
 			},
 			...(!isStandalone && !isAgent
 				? [
@@ -2380,6 +2392,19 @@ const ProjectItem = memo(function ProjectItem({
 						destructive
 						onConfirm={handleConfirmRemove}
 					/>
+					{moveTo ? (
+						<ConfirmDialog
+							open
+							onOpenChange={(open) => !open && setMoveTo(undefined)}
+							title={t("moveProject.confirmTitle", { project: workspace.name, host: moveTo.label })}
+							description={t("moveProject.confirmBody")}
+							confirmLabel={t("moveProject.confirm")}
+							onConfirm={() => {
+								setMoveTo(undefined);
+								void moveProject(workspace, moveTo);
+							}}
+						/>
+					) : null}
 				</li>
 			</ContextMenuTrigger>
 			<ContextMenuContent className="w-48">
@@ -4013,6 +4038,43 @@ function CreateProjectListItem() {
 				<TooltipContent side="right">{t("shell.newProject")}</TooltipContent>
 			</Tooltip>
 		</SidebarMenuItem>
+	);
+}
+
+/**
+ * The computers with a project for this repository that this project's live
+ * sessions can move to. One already running an orchestrator cannot take this
+ * project's orchestrator.
+ */
+function MoveProjectMenuItems({ workspace, onPick }: { workspace: WorkspaceSummary; onPick: (target: MoveTarget) => void }) {
+	const { t } = useTranslation();
+	const kit = useMenuKit();
+	const { targets } = useMoveTargets({ hostId: workspace.hostId, workspaceId: workspace.id });
+	const live = workspace.sessions.filter(sessionIsActive);
+	if (live.length === 0 || targets.length === 0) return null;
+	const orchestrator = live.some(isOrchestratorSession);
+	return (
+		<kit.Sub>
+			<kit.SubTrigger>
+				<ArrowRightLeft aria-hidden="true" />
+				{t("moveProject.menu")}
+			</kit.SubTrigger>
+			<kit.SubContent className="min-w-40">
+				{targets.map((target) => {
+					const blocked = orchestrator && target.orchestrator;
+					return (
+						<kit.Item key={`${target.hostId}-${target.projectId}`} disabled={blocked} onSelect={() => onPick(target)}>
+							<span className="flex min-w-0 flex-col">
+								<span>{target.label}</span>
+								<span className="max-w-64 text-xs text-muted-foreground">
+									{blocked ? t("moveProject.orchestratorThere", { host: target.label }) : target.projectName}
+								</span>
+							</span>
+						</kit.Item>
+					);
+				})}
+			</kit.SubContent>
+		</kit.Sub>
 	);
 }
 

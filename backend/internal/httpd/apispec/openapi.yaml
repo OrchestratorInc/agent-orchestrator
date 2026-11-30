@@ -28492,6 +28492,8 @@ components:
           type: string
         issueId:
           type: string
+        kind:
+          type: string
         mode:
           type: string
         model:

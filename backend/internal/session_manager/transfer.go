@@ -27,6 +27,8 @@ var (
 	ErrTransferAgentBusy = errors.New("the agent is in the middle of a turn; move the session when it finishes")
 	// ErrTransferRepoMismatch refuses a project of a different repository.
 	ErrTransferRepoMismatch = errors.New("session: the project here is a different repository")
+	// ErrTransferOrchestratorExists refuses a second orchestrator for a project.
+	ErrTransferOrchestratorExists = errors.New("session: this project already has an orchestrator here")
 	// ErrTransferPreservedMismatch refuses uncommitted work captured on another head.
 	ErrTransferPreservedMismatch = errors.New("session: the moved uncommitted work does not belong to the moved head")
 	// ErrTransferArchive reports a missing or damaged conversation archive.
@@ -215,6 +217,12 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		if rec, err = m.getRecord(ctx, id); err != nil {
 			return err
 		}
+		// An orchestrator starts on the destination's own orchestrator branch;
+		// work in its folder stays here.
+		if rec.Kind == domain.KindOrchestrator {
+			head, err = git.RevParse(ctx, project.Path, "refs/heads/"+rec.Metadata.Branch)
+			return err
+		}
 		ws := workspaceInfo(rec)
 		localRef, err := m.workspace.StashUncommitted(ctx, ws)
 		if err != nil {
@@ -244,11 +252,17 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if uncommitted {
 		remoteRef = preservedTransferRef(transferID)
 	}
+	// An orchestrator names no branch, so a destination that receives only
+	// workers refuses it as incomplete.
+	branch := rec.Metadata.Branch
+	if rec.Kind == domain.KindOrchestrator {
+		branch = ""
+	}
 	t := domain.SessionTransfer{
 		TransferID:      transferID,
 		Source:          domain.SessionTransferSource{SessionID: id},
 		RepoKey:         domain.TransferRepoKey(project.RepoOriginURL),
-		Branch:          rec.Metadata.Branch,
+		Branch:          branch,
 		HeadSHA:         head,
 		PreservedRef:    remoteRef,
 		Archive:         archive,
@@ -256,6 +270,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		Native:          native,
 		Mode:            rec.Mode,
 		Harness:         rec.Harness,
+		Kind:            rec.Kind,
 		Model:           rec.Metadata.Model,
 		Effort:          rec.Metadata.Effort,
 		Permissions:     rec.Metadata.Permissions,
@@ -331,8 +346,8 @@ func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error 
 	switch {
 	case rec.IsTerminated:
 		return fmt.Errorf("%w: it has ended", ErrTransferUnsupported)
-	case rec.Kind != domain.KindWorker:
-		return fmt.Errorf("%w: only workers can move", ErrTransferUnsupported)
+	case rec.Kind != domain.KindWorker && rec.Kind != domain.KindOrchestrator:
+		return fmt.Errorf("%w: only workers and orchestrators can move", ErrTransferUnsupported)
 	case rec.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo:
 		return fmt.Errorf("%w: only single-repository projects can move", ErrTransferUnsupported)
 	case rec.Metadata.Branch == "" || rec.Metadata.WorkspacePath == "":
@@ -564,22 +579,40 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	if !ok {
 		return domain.SessionRecord{}, fmt.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
 	}
-	if err := git.FetchTransfer(ctx, project.Path, t.Branch, t.HeadSHA, bundle, t.PreservedRef); err != nil {
-		return domain.SessionRecord{}, err
-	}
-	if err := git.AlignTransferBranch(ctx, project.Path, t.Branch, t.HeadSHA); err != nil {
-		return domain.SessionRecord{}, err
-	}
-	if t.PreservedRef != "" {
-		parent, err := git.RevParse(ctx, project.Path, t.PreservedRef+"^")
-		if err != nil || parent != t.HeadSHA {
-			return domain.SessionRecord{}, ErrTransferPreservedMismatch
+	kind := domain.KindWorker
+	if t.Kind == domain.KindOrchestrator {
+		if t.Bundle || t.PreservedRef != "" {
+			return domain.SessionRecord{}, fmt.Errorf("%w: an orchestrator carries no git work", ErrTransferUnsupported)
 		}
+		if _, live, err := m.activeOrchestratorSessionID(ctx, projectID); err != nil {
+			return domain.SessionRecord{}, err
+		} else if live {
+			return domain.SessionRecord{}, ErrTransferOrchestratorExists
+		}
+		kind = domain.KindOrchestrator
+	} else {
+		if err := git.FetchTransfer(ctx, project.Path, t.Branch, t.HeadSHA, bundle, t.PreservedRef); err != nil {
+			return domain.SessionRecord{}, err
+		}
+		if err := git.AlignTransferBranch(ctx, project.Path, t.Branch, t.HeadSHA); err != nil {
+			return domain.SessionRecord{}, err
+		}
+		if t.PreservedRef != "" {
+			parent, err := git.RevParse(ctx, project.Path, t.PreservedRef+"^")
+			if err != nil || parent != t.HeadSHA {
+				return domain.SessionRecord{}, ErrTransferPreservedMismatch
+			}
+		}
+	}
+	// Without a conversation to resume, the agent starts from the handoff note
+	// in Chat too; only the terminal launch falls back to it by itself.
+	if conversation == "" {
+		prompt = nativetransfer.FillCloudHomeText(t.HandoffNote)
 	}
 	rec, _, _, err = m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: projectID,
 		IssueID:   t.IssueID,
-		Kind:      domain.KindWorker,
+		Kind:      kind,
 		Harness:   t.Harness,
 		Branch:    t.Branch,
 		// Spawn resumes a moved conversation in the terminal; without one the
@@ -740,9 +773,13 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			}
 		}
 	}
-	m.archiveMovedWorktree(ctx, rec)
-	// The session can later move back to this computer.
-	m.releaseTransferBranch(ctx, rec)
+	// An orchestrator's uncommitted work did not move: Kill keeps a dirty
+	// folder, and nothing removes it by force.
+	if rec.Kind != domain.KindOrchestrator {
+		m.archiveMovedWorktree(ctx, rec)
+		// The session can later move back to this computer.
+		m.releaseTransferBranch(ctx, rec)
+	}
 	return moved, nil
 }
 

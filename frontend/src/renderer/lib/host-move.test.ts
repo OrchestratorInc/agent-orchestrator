@@ -100,6 +100,14 @@ describe("moveSession", () => {
 		const refusedLate = (await moveSession(late.input).catch((e: unknown) => e)) as MoveError;
 		expect(refusedLate.message).toBe("Claude Code isn't signed in on MacBook B. Sign in there, then move the session.");
 		expect(late.source.calls).toContain("POST /api/v1/sessions/{sessionId}/transfer/cancel");
+
+		// An AO that receives only workers finds an orchestrator's transfer incomplete.
+		client.POST = async (path, options) =>
+			path === "/api/v1/sessions/transfer/receive" && options?.body?.transfer
+				? { error: { code: "TRANSFER_INCOMPLETE", message: "projectId, transfer.transferId, transfer.branch and transfer.headSha are required" } }
+				: post(path, options);
+		const old = (await moveSession(late.input).catch((e: unknown) => e)) as MoveError;
+		expect(old.message).toBe("MacBook B runs an AO version that cannot receive this session; update AO there first");
 	});
 
 	it("names this computer by hostname on the other daemon, not as This computer", async () => {

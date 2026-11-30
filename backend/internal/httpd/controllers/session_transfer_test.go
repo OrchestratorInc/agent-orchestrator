@@ -98,6 +98,13 @@ func TestSessionsAPI_Transfer(t *testing.T) {
 
 	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/transfer/receive", `{"projectId":"web","transfer":{"transferId":"tr12345678"}}`)
 	assertErrorCode(t, body, status, http.StatusBadRequest, "TRANSFER_INCOMPLETE")
+	// A worker needs its branch; an orchestrator moves without one.
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/transfer/receive", `{"projectId":"web","transfer":{"transferId":"tr12345678","headSha":"abc"}}`)
+	assertErrorCode(t, body, status, http.StatusBadRequest, "TRANSFER_INCOMPLETE")
+	if body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/transfer/receive",
+		`{"projectId":"web","transfer":{"transferId":"tr12345678","headSha":"abc","kind":"orchestrator"}}`); status != http.StatusOK {
+		t.Fatalf("orchestrator receive = %d %s", status, body)
+	}
 
 	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions/transfer/receive",
 		`{"projectId":"web","transfer":{"transferId":"tr12345678","branch":"feat/x","headSha":"abc"}}`)
