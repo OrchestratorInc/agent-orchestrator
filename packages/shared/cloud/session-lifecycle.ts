@@ -143,15 +143,19 @@ export function cloudStartupProblem(session: CloudSessionFacts): CloudStartupPro
 	const error = session.startupError ?? undefined;
 	const message = error?.message?.trim() || undefined;
 	const detail = error?.detail?.trim() || undefined;
+	// Only "terminated" means AO stopped trying; "failed" is retried with backoff.
+	const final = (session.runtimeState || session.observedState) === "terminated";
 	if (error && message) {
 		const known = CLOUD_STARTUP_ERROR_CODES[error.code];
-		if (known?.reported === "worker") {
+		// A worker-reported code on a runtime AO parked with no worker connected
+		// came from the bootstrap (a Coder one can report working_directory_unusable
+		// before any worker checks in): no worker is there to take a checkout, so
+		// only a startup retry restarts it.
+		if (known?.reported === "worker" && !(final && !session.runtimeConnected)) {
 			return { kind: "workspace_failed", code: error.code, message, detail, at: error.at, step: known.step, recovery: "workspace_checkout", rerunOnOpen: known.rerunOnOpen };
 		}
 	}
 	if (session.runtimeConnected) return undefined;
-	// Only "terminated" means AO stopped trying; "failed" is retried with backoff.
-	const final = (session.runtimeState || session.observedState) === "terminated";
 	if (message) {
 		return final
 			? { kind: "startup_failed", code: error?.code, message, detail, at: error?.at, recovery: "startup_retry" }

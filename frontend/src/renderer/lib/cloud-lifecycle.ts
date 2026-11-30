@@ -106,7 +106,11 @@ export function cloudLifecycleStage(session?: WorkspaceSession): CloudLifecycleS
  *   the pane explains that instead of rendering blank.
  */
 export type CloudStartupProblem =
-	| { phase: "failed"; message: string; code?: string; detail?: string; /** When the failure was recorded. */ at?: string }
+	| {
+		phase: "failed"; message: string; code?: string; detail?: string; /** When the failure was recorded. */ at?: string;
+		/** The request that recovers it (the shared model's): the worker's checkout, or the control plane's startup retry. */
+		recovery?: "workspace_checkout" | "startup_retry";
+	}
 	| { phase: "retrying"; message: string }
 	| { phase: "unavailable"; message?: string };
 
@@ -117,8 +121,8 @@ export function cloudStartupProblem(session?: WorkspaceSession): CloudStartupPro
 		case undefined: return undefined;
 		case "retrying": return { phase: "retrying", message: problem.message };
 		case "unavailable": return { phase: "unavailable", message: problem.message };
-		case "workspace_failed": return { phase: "failed", message: problem.message, code: problem.code, detail: problem.detail, at: problem.at };
-		case "startup_failed": return { phase: "failed", message: problem.message, code: problem.code, ...(problem.detail ? { detail: problem.detail } : {}) };
+		case "workspace_failed": return { phase: "failed", message: problem.message, code: problem.code, detail: problem.detail, at: problem.at, recovery: "workspace_checkout" };
+		case "startup_failed": return { phase: "failed", message: problem.message, code: problem.code, ...(problem.detail ? { detail: problem.detail } : {}), recovery: "startup_retry" };
 	}
 }
 
@@ -133,6 +137,17 @@ export const WORKSPACE_STARTUP_ERROR_CODES: ReadonlySet<string> = new Set(
 );
 
 export { isWorkspaceStartupError };
+
+/**
+ * A failure the session's worker recovers with a workspace checkout (its
+ * checkout, Setup, agent start or conversation restore failed after it
+ * checked in), as opposed to one only a startup retry restarts.
+ */
+export function isWorkspaceFailure(problem: CloudStartupProblem | undefined): problem is Extract<CloudStartupProblem, { phase: "failed" }> {
+	if (problem?.phase !== "failed") return false;
+	// A problem built without the shared model's recovery goes by its code.
+	return problem.recovery ? problem.recovery === "workspace_checkout" : isWorkspaceStartupError(problem.code);
+}
 
 /**
  * Whether the session's worker can answer workspace reads: it is connected and

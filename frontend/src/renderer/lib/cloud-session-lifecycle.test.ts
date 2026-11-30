@@ -14,6 +14,11 @@ import {
 	requestCheckoutUntilWorkerAnswers,
 	type CloudSessionFacts,
 } from "../../../../packages/shared/cloud/session-lifecycle";
+import type { WorkspaceSession } from "../types/workspace";
+import { cloudStartupProblem as desktopStartupProblem } from "./cloud-lifecycle";
+
+const desktopProblem = (fields: Pick<WorkspaceSession, "runtimeConnected" | "cloud">) =>
+	desktopStartupProblem({ id: "s", workspaceId: "p", workspaceName: "p", title: "t", provider: "codex", kind: "worker", mode: "chat", status: "working", updatedAt: "", prs: [], ...fields } as WorkspaceSession);
 
 // The shared Cloud session model is read from contracts/cloud/openapi.yaml:
 // every startup error code the contract lists is classified, the codes the
@@ -122,6 +127,19 @@ describe("a start the control plane gave up on", () => {
 	it("reads as retrying while AO still tries, and as unavailable when parked without a reason", () => {
 		expect(cloudStartupProblem({ ...parked, observedState: "failed", runtimeState: "failed" })).toMatchObject({ kind: "retrying" });
 		expect(cloudStartupProblem({ ...parked, startupError: undefined })).toMatchObject({ kind: "unavailable", recovery: "startup_retry" });
+	});
+
+	// A Coder bootstrap that cannot prepare the working folder reports the
+	// worker's working_directory_unusable before any worker checks in, and AO
+	// parks the runtime: no worker can take a checkout, so only a startup retry helps.
+	it("retries a worker code from a parked bootstrap with startup-retry", () => {
+		const bootstrap = { ...parked, startupError: { code: "working_directory_unusable", message: "AO couldn't prepare the project's working folder." } };
+		expect(cloudStartupProblem(bootstrap)).toMatchObject({ kind: "startup_failed", code: "working_directory_unusable", recovery: "startup_retry" });
+		expect(cloudStartupProblem({ ...bootstrap, observedState: "running", runtimeState: "running", runtimeConnected: true })).toMatchObject({ kind: "workspace_failed", recovery: "workspace_checkout" });
+		expect(desktopProblem({ runtimeConnected: false, cloud: { orgId: "o", desiredState: "running", observedState: "terminated", runtimeState: "terminated", startupError: { ...bootstrap.startupError, at: "" } } }))
+			.toMatchObject({ phase: "failed", code: "working_directory_unusable", recovery: "startup_retry" });
+		expect(desktopProblem({ runtimeConnected: true, cloud: { orgId: "o", desiredState: "running", observedState: "running", startupError: { ...checkoutFailed, at: "" } } }))
+			.toMatchObject({ phase: "failed", recovery: "workspace_checkout" });
 	});
 
 	it("treats a code it does not know as the control plane's", () => {

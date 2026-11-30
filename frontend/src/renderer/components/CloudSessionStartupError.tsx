@@ -10,7 +10,7 @@ import { useCloudSessionStartRequestInFlight } from "../hooks/useCloudWorkspaceR
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { CloudCpError, type CloudCpClient } from "../lib/cloud-cp";
 import { requestCheckoutUntilWorkerAnswers } from "../../../../packages/shared/cloud/session-lifecycle";
-import { isWorkspaceStartupError, requestCloudWorkspaceCheckout, retryCloudSessionStartup, type CloudStartupProblem } from "../lib/cloud-lifecycle";
+import { isWorkspaceFailure, requestCloudWorkspaceCheckout, retryCloudSessionStartup, type CloudStartupProblem } from "../lib/cloud-lifecycle";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cn } from "../lib/utils";
 import { CoderWorkspaceLinkButton } from "./CoderWorkspaceLinkButton";
@@ -122,7 +122,7 @@ export function CloudSessionStartupError({
 	// The worker could not prepare the workspace (checkout, working directory or
 	// the project's Setup). It is already running, so a retry asks it to prepare
 	// the workspace again instead of re-running the worker bootstrap.
-	const workspaceProblem = problem.phase === "failed" && isWorkspaceStartupError(problem.code);
+	const workspaceProblem = isWorkspaceFailure(problem);
 	const failureAt = problem.phase === "failed" ? problem.at : undefined;
 	// A workspace retry only queues the request: the worker reports again once
 	// the checkout and Setup finish, which can take minutes. Until that retry
