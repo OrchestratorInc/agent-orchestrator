@@ -78,7 +78,7 @@ func agyComposer(top, middle, bottom string) ports.TerminalComposerState {
 // agyPlaceholder matches the hint Antigravity CLI 1.5 shows in an empty
 // composer for its agent mode, such as "Auto mode: edits & safe commands
 // auto-approved (shift+tab to cycle)". It is not a draft.
-var agyPlaceholder = regexp.MustCompile(`^[A-Z][A-Za-z-]*( [A-Za-z-]+)? mode: .*shift\+tab`)
+var agyPlaceholder = regexp.MustCompile(`^[A-Z][A-Za-z-]*( [A-Za-z-]+)? mode: .* \(shift\+tab to cycle\)$`)
 
 func agyRule(line string) bool {
 	line = strings.TrimSpace(line)

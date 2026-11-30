@@ -65,9 +65,11 @@ func TestInspectTerminalSurfaceReadsAModePlaceholderAsEmpty(t *testing.T) {
 			t.Errorf("%q: work=%v composer=%v, want idle with an empty composer", hint, got.Work, got.Composer)
 		}
 	}
-	draft := p.InspectTerminalSurface(agyFrame("> Plan mode: write the migration first", "                Gemini 3.8 Flash · medium"))
-	if draft.Composer != ports.TerminalComposerDraft {
-		t.Errorf("a draft mentioning a mode read as %v, want a draft", draft.Composer)
+	for _, text := range []string{"Plan mode: write the migration first", "Plan mode: explain shift+tab behavior"} {
+		draft := p.InspectTerminalSurface(agyFrame("> "+text, "                Gemini 3.8 Flash · medium"))
+		if draft.Composer != ports.TerminalComposerDraft {
+			t.Errorf("draft %q read as %v, want a draft", text, draft.Composer)
+		}
 	}
 }
 
