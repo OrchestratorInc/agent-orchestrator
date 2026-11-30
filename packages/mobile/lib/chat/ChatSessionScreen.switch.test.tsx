@@ -142,7 +142,12 @@ vi.mock("./conversationBanners", () => ({
 	threadBanner: () => undefined,
 }));
 vi.mock("./conversationErrors", () => ({ conversationActionError: () => undefined, conversationActionUnsupported: () => false }));
-vi.mock("./types", () => ({ brokenMcpServers: () => [], can: () => false }));
+// The real busy test: the agent menu's disabled state reads it.
+vi.mock("./types", async (importOriginal) => ({
+	brokenMcpServers: () => [],
+	can: () => false,
+	sendWaitsInQueue: (await importOriginal<typeof import("./types")>()).sendWaitsInQueue,
+}));
 vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation }));
 vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitchMenu }));
 // Whether the chat says its content is on screen, for session-open timing.
@@ -156,7 +161,7 @@ vi.mock("../session/useStartupSession", () => ({ useStartupSession: (_config: un
 vi.mock("../session/useSessionPreview", () => ({ useSessionPreview: () => false }));
 vi.mock("../useSessionDevice", () => ({ useSessionDevice: () => null }));
 vi.mock("../toolbarIcon", () => ({ toolbarIcon: (name: string) => name }));
-vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => {} }));
+vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => true }));
 vi.mock("../pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
 vi.mock("../usePRSummaries", () => ({ usePRSummaries: () => ({ summaryFor: () => undefined }) }));
 vi.mock("../reviewView", () => ({ reviewRouteForPR: vi.fn(), reviewRouteForSession: vi.fn(), sessionPRReadyForReview: () => undefined }));

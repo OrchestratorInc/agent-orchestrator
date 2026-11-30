@@ -6628,6 +6628,7 @@ export interface components {
             automation: components["schemas"]["AutomationResponse"];
         };
         AutomationResponse: {
+            activeRun?: components["schemas"]["AutomationRunSummaryResponse"];
             /** Format: date-time */
             createdAt: string;
             displayName: string;
@@ -8303,6 +8304,10 @@ export interface components {
             /** @description Why the resolver picked this provider. */
             reason: string;
             sessionId: string;
+            /** @description AO is booting the device now. */
+            starting?: boolean;
+            /** @description The device was shut down after going unused, to free memory. The lease still holds it; opening it (or the agent's next command) starts it again. */
+            suspended?: boolean;
         };
         DevicePlatformStatus: {
             available: boolean;
