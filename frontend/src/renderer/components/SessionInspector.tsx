@@ -85,7 +85,7 @@ import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, use
 import { useCloudCp } from "../hooks/useCloudCp";
 import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
-import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
+import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
@@ -2531,6 +2531,8 @@ function MergedReviewsSection({
 	const openInAOBrowser = useSessionBrowserLink(session);
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const sendMessageToWorker = useSendToSessionWorker(session, hostId);
+	// Only a terminal session's /send limits a message's size; chat and Cloud take one whole.
+	const workerMessageMaxBytes = sessionWorkerMessageMaxBytes(session);
 	const openPRs = sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft");
 	const blocks = buildReviewBlocks({
 		openPRs: openPRs.map((pr) => ({ url: pr.url, number: pr.number })),
@@ -2550,7 +2552,7 @@ function MergedReviewsSection({
 			await cloudClient.sendSessionReviewToWorker(session.cloud.orgId, session.id, comment.runId);
 			return;
 		}
-		await sendMessageToWorker(reviewCommentWorkerMessage(comment, block), t("inspector.sendToWorkerAgentError"));
+		await sendMessageToWorker(reviewCommentWorkerMessage(comment, block, workerMessageMaxBytes), t("inspector.sendToWorkerAgentError"));
 	};
 	const actions: ReviewCommentActions = {
 		onSend: async (comment, block) => {
@@ -2566,8 +2568,10 @@ function MergedReviewsSection({
 					onSent(comment);
 				}
 			} else {
-				await sendMessageToWorker(reviewCommentsWorkerMessage(block, comments), t("inspector.sendToWorkerAgentError"));
-				for (const comment of comments) onSent(comment);
+				// A batch too large for one message leaves its last comments out; they stay unsent.
+				const message = reviewCommentsWorkerMessage(block, comments, workerMessageMaxBytes);
+				await sendMessageToWorker(message.text, t("inspector.sendToWorkerAgentError"));
+				for (const comment of message.included) onSent(comment);
 			}
 			onWorkerMessageSent?.();
 		},

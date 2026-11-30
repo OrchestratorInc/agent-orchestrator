@@ -168,7 +168,7 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn);");
+		expect(spawn).toContain("const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
 	});
 });
 
@@ -241,7 +241,7 @@ describe("spawn draft", () => {
 	// Start stops rather than send a task whose draft has no id on the phone.
 	it("stops a Start whose draft save was dropped, and clears only its own draft once started", () => {
 		const send = spawn.slice(spawn.indexOf("const saved = await saveBeforeStart("), spawn.indexOf("if (projectId === STANDALONE_PROJECT)"));
-		expectBefore(send, "if (saved === \"dropped\") {\n\t\t\t\tholding.current = false;\n\t\t\t\thaptics.error();\n\t\t\t\tsetError(START_DROPPED_NOTICE);\n\t\t\t\tsetBusy(false);\n\t\t\t\treturn;\n\t\t\t}", "await spawn({ ...request, model: sent.model, clientRequestId: sent.id });");
+		expectBefore(send, "if (saved === \"dropped\") {\n\t\t\t\tholding.current = false;\n\t\t\t\thaptics.error();\n\t\t\t\tsetError(START_DROPPED_NOTICE);\n\t\t\t\tsetBusy(false);\n\t\t\t\treturn;\n\t\t\t}", "await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id });");
 		expect(send).toContain("void draftSaver.cancel().then(() => clearStartedSpawnDraft(sent.id)).catch(() => {});");
 		expect(spawn).not.toContain("then(clearSpawnDraft)");
 	});
@@ -258,7 +258,7 @@ describe("spawn draft", () => {
 			expect(dropped).not.toContain("spawn(");
 			// The only request a Start sends comes after the dropped check.
 			expect(onSpawn.match(/await spawn\(/g)).toHaveLength(1);
-			expectBefore(onSpawn, "if (saved === \"dropped\") {", "await spawn({ ...request, model: sent.model, clientRequestId: sent.id });");
+			expectBefore(onSpawn, "if (saved === \"dropped\") {", "await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id });");
 			expect(spawn).toContain("{error ? <Text accessibilityRole=\"alert\" style={styles.error}>{error}</Text> : null}");
 		});
 
@@ -303,7 +303,7 @@ describe("spawn draft", () => {
 
 		it("leaves a Start that saved its draft to send the task as before", () => {
 			const sent = onSpawn.slice(onSpawn.indexOf("if (saved === \"dropped\") {"));
-			expectBefore(sent, "return;\n\t\t\t}\n\t\t\tconst session = await spawn({ ...request, model: sent.model, clientRequestId: sent.id });", "router.replace({");
+			expectBefore(sent, "return;\n\t\t\t}\n\t\t\tconst session = await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id });", "router.replace({");
 			expect(sent.slice(sent.indexOf("const session = await spawn(")).includes("START_DROPPED_NOTICE")).toBe(false);
 		});
 	});
@@ -331,14 +331,24 @@ describe("spawn draft", () => {
 	// Closed after the daemon took the task but before the draft was cleared,
 	// the restored draft's Start reuses the id and the daemon answers with that task.
 	it("keeps the request id with the draft before the request leaves, and reuses it once restored", () => {
-		const send = spawn.slice(spawn.indexOf("const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched) });"), spawn.indexOf("startedDraft.current = { prompt"));
+		const send = spawn.slice(spawn.indexOf("const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort });"), spawn.indexOf("startedDraft.current = { prompt"));
 		expect(send).toContain("requestMatches(requestRef.current, payload, attachmentsRef.current)");
 		expect(send).toContain("attachments: attachmentsKey(attachmentsRef.current)");
 		expect(send.indexOf("const saved = await saveBeforeStart(draftSaver, { prompt, attachments: attachmentsRef.current, owner: draftOwner, selections: draftSelections, request: sent });")).toBeGreaterThan(0);
-		expect(send.indexOf("await saveBeforeStart(")).toBeLessThan(send.indexOf("await spawn({ ...request, model: sent.model, clientRequestId: sent.id });"));
+		expect(send.indexOf("await saveBeforeStart(")).toBeLessThan(send.indexOf("await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id });"));
 		expect(spawn).toContain("if (draft.request) requestRef.current = draft.request;");
 		// Compared by content: never by the attachments array object.
 		expect(spawn).not.toContain("requestRef.current?.attachments !== attachmentsRef.current");
+	});
+
+	// On Cloud the level shown can be the catalog's default, which a re-read can
+	// change between a Start whose answer was lost and its retry. Like the
+	// default row's model, it stays out of the matched payload and goes with
+	// the request id, so the retry sends the same body and reuses the id.
+	it("keeps the effort a Start sent with its request id", () => {
+		expect(spawn).toContain("const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;");
+		expect(spawn).toContain("...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}) };");
+		expect(spawn).toContain("await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id });");
 	});
 
 	// After a Start that did not land, changed attachments must not be saved
