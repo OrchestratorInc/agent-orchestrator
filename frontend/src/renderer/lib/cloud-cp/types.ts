@@ -1931,7 +1931,7 @@ export interface CloudCpHarnessInspectResponse {
 // ---------------------------------------------------------------------------
 
 /** The harnesses whose CLI release AO Cloud manages for an organization. */
-export type CloudCpManagedHarness = "claude-code" | "codex" | "cursor" | "opencode";
+export type CloudCpManagedHarness = "claude-code" | "codex" | "cursor";
 
 /**
  * One harness as an organization's new Cloud sessions run it. `plan`,
