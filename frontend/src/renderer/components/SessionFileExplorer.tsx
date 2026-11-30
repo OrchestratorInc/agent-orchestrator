@@ -89,6 +89,8 @@ type SessionFileExplorerProps = {
 	/** "View in diff": the review thread to bring into view. */
 	threadRequest?: { threadId: string; key: number };
 	onThreadRequestHandled?: () => void;
+	/** The review can't show the requested thread; the caller opens its file at its line instead. */
+	onThreadRequestMissed?: (key: number) => void;
 };
 
 /**
@@ -115,6 +117,7 @@ function SessionFileExplorerContent({
 	split: controlledSplit,
 	threadRequest,
 	onThreadRequestHandled,
+	onThreadRequestMissed,
 }: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
@@ -430,6 +433,7 @@ function SessionFileExplorerContent({
 			session={session}
 			threadRequest={threadRequest}
 			onThreadRequestHandled={onThreadRequestHandled}
+			onThreadRequestMissed={onThreadRequestMissed}
 		/>
 	);
 

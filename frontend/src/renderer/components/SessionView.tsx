@@ -2642,7 +2642,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 
 	// A review thread the Files review should bring into view, until it has.
-	const [diffThreadRequest, setDiffThreadRequest] = useState<{ sessionId: string; threadId: string; key: number }>();
+	const [diffThreadRequest, setDiffThreadRequest] = useState<{ sessionId: string; threadId: string; key: number; path: string; line?: number }>();
+	// The file and line of each request, so one the review can't show still opens there.
+	const threadRequestTargets = useRef(new Map<number, { line?: number; path: string }>());
 	const setFilesSelection = useUiStore((state) => state.setFilesSelection);
 	const handleViewThreadInDiff = useCallback(
 		(target: { line?: number; path: string; threadId?: string }) => {
@@ -2653,12 +2655,23 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 			setFilesSelection(uiSessionId, { branch: { kind: "checked_out" }, changes: { kind: "commits", shas: [] } });
 			prepareFilesInspector();
-			setDiffThreadRequest((current) => ({ sessionId: uiSessionId, threadId, key: (current?.key ?? 0) + 1 }));
+			setDiffThreadRequest((current) => {
+				const key = (current?.key ?? 0) + 1;
+				threadRequestTargets.current.set(key, { path: target.path, line: target.line });
+				for (const old of threadRequestTargets.current.keys()) if (old < key - 10) threadRequestTargets.current.delete(old);
+				return { sessionId: uiSessionId, threadId, key, path: target.path, line: target.line };
+			});
 		},
 		[handleOpenReviewFile, prepareFilesInspector, setFilesSelection, uiSessionId],
 	);
 	const shownThreadRequest = diffThreadRequest?.sessionId === uiSessionId ? diffThreadRequest : undefined;
 	const handleThreadRequestHandled = useCallback(() => setDiffThreadRequest((current) => (current ? { ...current, sessionId: "" } : current)), []);
+	// Taken once: the docked and popped-out reviews may both report the same request.
+	const handleThreadRequestMissed = useCallback((key: number) => {
+		const target = threadRequestTargets.current.get(key);
+		threadRequestTargets.current.delete(key);
+		if (target) handleOpenReviewFile(target);
+	}, [handleOpenReviewFile]);
 
 	const handleOpenFile = useCallback(
 		(path: string, line?: number) => {
@@ -3410,6 +3423,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 											workspacePending={!sessionWorkspaceReady(session)}
 											threadRequest={shownThreadRequest}
 											onThreadRequestHandled={handleThreadRequestHandled}
+											onThreadRequestMissed={handleThreadRequestMissed}
 										/>
 									)
 								) : null
@@ -3506,6 +3520,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										sessionId={session.id}
 										split={filesSplit}
 										workspacePending={!sessionWorkspaceReady(session)}
+										threadRequest={shownThreadRequest}
+										onThreadRequestHandled={handleThreadRequestHandled}
+										onThreadRequestMissed={handleThreadRequestMissed}
 									/>
 								)}
 							</FilesTopbarHostContext.Provider>

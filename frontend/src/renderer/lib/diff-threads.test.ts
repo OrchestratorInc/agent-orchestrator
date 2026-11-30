@@ -2,7 +2,7 @@ import type { FileDiffMetadata } from "@pierre/diffs";
 import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import type { ReviewTarget } from "../hooks/useSessionWorkspaceFiles";
-import { openThreads, shownCommit, threadLineShown, threadsForCommit, type PRThread } from "./diff-threads";
+import { openThreads, shownCommit, threadExcerpt, threadLineShown, threadsForCommit, type PRThread } from "./diff-threads";
 
 const thread = (over: Partial<PRThread> = {}): PRThread => ({
 	id: "T1",
@@ -72,5 +72,17 @@ describe("threadLineShown", () => {
 	it("places nothing for an outdated thread, which has no line", () => {
 		expect(threadLineShown(thread({ line: undefined }), diff)).toBe(false);
 		expect(threadLineShown(thread({ line: 0 }), diff)).toBe(false);
+	});
+});
+
+describe("threadExcerpt", () => {
+	it("drops a bot's HTML comments, tags and images, keeping its words", () => {
+		const body = "<!-- This is an auto-generated comment by CodeRabbit -->\n**<img src=\"x.svg\"> Minor** · _Quick win_\n\n![badge](b.png) Use `exec` from [internal/process](https://x.test).";
+		expect(threadExcerpt(body)).toBe("Minor · Quick win Use exec from internal/process.");
+	});
+
+	it("drops an unclosed HTML comment and code block", () => {
+		expect(threadExcerpt("Looks good <!-- fingerprint")).toBe("Looks good");
+		expect(threadExcerpt("See ```go\nfmt.Println()")).toBe("See");
 	});
 });

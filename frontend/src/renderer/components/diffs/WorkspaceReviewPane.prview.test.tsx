@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,6 +144,29 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		show({ onThreadRequestHandled, threadRequest: { threadId: "OLD", key: 1 } });
 		await waitFor(() => expect(scrollToMock).toHaveBeenLastCalledWith(expect.objectContaining({ type: "line", lineNumber: 12, side: "deletions" })));
 		expect(onThreadRequestHandled).toHaveBeenCalledOnce();
+	});
+
+	it("hands a View in diff request back when it can't show the thread", async () => {
+		// Resolved and hidden, then off the lines the diff shows: the caller opens the file at the line instead.
+		for (const [threadId, key] of [["DONE", 1], ["FAR", 2]] as const) {
+			const onThreadRequestHandled = vi.fn();
+			const onThreadRequestMissed = vi.fn();
+			const { again } = show({ onThreadRequestHandled, onThreadRequestMissed, threadRequest: { threadId, key } });
+			await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(key));
+			expect(onThreadRequestMissed).toHaveBeenCalledOnce();
+			expect(onThreadRequestHandled).toHaveBeenCalledOnce();
+			again({ onThreadRequestHandled, onThreadRequestMissed, threadRequest: { threadId, key } });
+			expect(onThreadRequestMissed).toHaveBeenCalledOnce();
+			cleanup();
+		}
+	});
+
+	it("hands every View in diff request back with the PR view off", async () => {
+		useUiStore.setState({ developerMode: true, prView: false });
+		const onThreadRequestMissed = vi.fn();
+		show({ onThreadRequestMissed, threadRequest: { threadId: "NEW", key: 7 } });
+		await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(7));
+		expect(scrollToMock).not.toHaveBeenCalledWith(expect.objectContaining({ type: "line", lineNumber: 13 }));
 	});
 
 	it("replies in place, keeping the draft, and closes once posted", async () => {

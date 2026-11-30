@@ -2,7 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, ExternalLink, MessageSquare } from "@/components/app-icons";
 import type { WorkspaceFileSummary } from "../../hooks/useSessionWorkspaceFiles";
-import { threadLocation, type DiffThread } from "../../lib/diff-threads";
+import { threadExcerpt, threadLocation, type DiffThread } from "../../lib/diff-threads";
 import { cn } from "../../lib/utils";
 import { statusLabel, statusTone } from "../../lib/workspace-file-status";
 import { PRAvatar } from "../PRComments";
@@ -11,19 +11,6 @@ import { Checkbox } from "../ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
-
-/** A thread's words on one line, without the markdown that would be noise there. */
-function excerpt(body: string): string {
-	return body
-		.replace(/<!--[\s\S]*?(-->|$)/g, "")
-		.replace(/```[\s\S]*?(```|$)/g, " ")
-		.replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-		.replace(/<[^>]+>/g, " ")
-		.replace(/[*_`>#]+/g, "")
-		.replace(/\s+/g, " ")
-		.trim();
-}
 
 /**
  * One quiet line over the review: how far through the files you are, opening to
@@ -89,7 +76,7 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 													</span>
 												)}
 											</span>
-											<span className="truncate text-foreground">{excerpt(first?.body ?? "")}</span>
+											<span className="truncate text-foreground">{threadExcerpt(first?.body ?? "")}</span>
 										</span>
 									</DropdownMenuItem>
 								);

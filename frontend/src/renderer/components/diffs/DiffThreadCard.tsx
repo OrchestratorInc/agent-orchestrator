@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, MessageSquarePlus } from "@/components/app-icons";
 import { usePRCommentWrites } from "../../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../../lib/chat-context-bus";
-import { threadLocation, type DiffThread } from "../../lib/diff-threads";
+import { threadExcerpt, threadLocation, type DiffThread } from "../../lib/diff-threads";
 import { formatTimeCompact } from "../../lib/format-time";
 import { cn } from "../../lib/utils";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -28,11 +28,6 @@ function IconAction({ disabled, icon, label, onClick }: { disabled?: boolean; ic
 			<TooltipContent>{label}</TooltipContent>
 		</Tooltip>
 	);
-}
-
-/** The start of a comment as one line of plain text, for the folded row. */
-export function threadSnippet(body: string): string {
-	return body.replace(/```[\s\S]*?```/g, " ").replace(/[`*_>#~]/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -120,7 +115,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 							{t("files.threadResolved")}
 						</span>
 					) : null}
-					<span className="min-w-0 flex-1 truncate text-muted-foreground">{threadSnippet(first?.body ?? "")}</span>
+					<span className="min-w-0 flex-1 truncate text-muted-foreground">{threadExcerpt(first?.body ?? "")}</span>
 					{thread.comments.length > 1 ? <span className="shrink-0 rounded-full bg-foreground/10 px-1.5 text-micro font-medium text-muted-foreground">{thread.comments.length}</span> : null}
 					<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				</Pressable>

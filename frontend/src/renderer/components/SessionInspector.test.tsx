@@ -2047,6 +2047,27 @@ describe("SessionInspector PR section", () => {
     expect(onOpenReviewFile).toHaveBeenCalledWith({ path: "src/search.ts", line: 12 });
   });
 
+  it("asks the diff for the thread itself only when the PR view draws threads", async () => {
+    const onViewInDiff = vi.fn();
+    const summary = { ...conversationPR(), provider: "github" as const, headSha: "abc" };
+    const onBranch = () => session([pr(summary.number, summary.state, { url: summary.url })], { branchState: { behind: 0, commits: 1, conflicts: false, head: "abc", remoteBranch: "origin/feat", unpushed: 0 } });
+    const viewThread = async () => {
+      const thread = await screen.findByRole("article", { name: "src/search.ts:12" });
+      await userEvent.click(within(thread).getByRole("button", { name: "Actions for src/search.ts:12" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "View in diff" }));
+    };
+    // PR view off: the classic review can't draw it, so the file opens at the line.
+    act(() => useUiStore.setState({ prView: false }));
+    const off = servePRTab(summary, { onViewInDiff, session: onBranch() });
+    await viewThread();
+    expect(onViewInDiff).toHaveBeenLastCalledWith({ path: "src/search.ts", line: 12, threadId: undefined });
+    off.unmount();
+    act(() => useUiStore.setState({ developerMode: true, prView: true }));
+    servePRTab(summary, { onViewInDiff, session: onBranch() });
+    await viewThread();
+    expect(onViewInDiff).toHaveBeenLastCalledWith({ path: "src/search.ts", line: 12, threadId: "PRRT_1" });
+  });
+
   it("opens a review thread on the provider when the session isn't on the PR's branch", async () => {
     const onOpenReviewFile = vi.fn();
     const open = vi.spyOn(window, "open").mockReturnValue(null);

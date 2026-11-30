@@ -201,6 +201,7 @@ export function WorkspaceReviewPane({
 	session,
 	threadRequest,
 	onThreadRequestHandled,
+	onThreadRequestMissed,
 }: {
 	annotation: FileAnnotationModel;
 	/** What to review: the Files header's branch and changes. */
@@ -234,6 +235,8 @@ export function WorkspaceReviewPane({
 	/** "View in diff": bring this review thread into view. */
 	threadRequest?: { threadId: string; key: number };
 	onThreadRequestHandled?: () => void;
+	/** The requested thread can't be shown here: resolved and hidden, on another commit, or off the diff. */
+	onThreadRequestMissed?: (key: number) => void;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -642,18 +645,35 @@ export function WorkspaceReviewPane({
 			return;
 		}
 		if (!onScreen) onShowAllCommits?.();
+		requestedPending.current = undefined;
 		setPendingThread(entry);
 	}, [metadataByPath, onShowAllCommits, session?.branchState?.head, target.branch.kind, threads.onCommit, threadsByPath]);
 	const handledThreadKey = useRef<number | undefined>(undefined);
+	// The request whose thread is pending, so a pending thread that can't be shown hands the
+	// request back (its file at its line) instead of dropping it.
+	const requestedPending = useRef<number | undefined>(undefined);
+	const missRequestedThread = useCallback(() => {
+		const key = requestedPending.current;
+		requestedPending.current = undefined;
+		if (key !== undefined) onThreadRequestMissed?.(key);
+	}, [onThreadRequestMissed]);
 	useEffect(() => {
 		if (!threadRequest || threadRequest.key === handledThreadKey.current) return;
 		const entry = [...threads.onCommit, ...threads.open].find((open) => open.thread.id === threadRequest.threadId);
-		if (!entry) return;
+		if (!entry) {
+			// Loaded and still absent (resolved, or the review isn't the PR's head): it won't arrive.
+			if (!threads.ready) return;
+			handledThreadKey.current = threadRequest.key;
+			onThreadRequestHandled?.();
+			onThreadRequestMissed?.(threadRequest.key);
+			return;
+		}
 		handledThreadKey.current = threadRequest.key;
 		onThreadRequestHandled?.();
 		// The request picked its commits already; a settled thread shows with the others.
+		requestedPending.current = threadRequest.key;
 		setPendingThread(entry);
-	}, [onThreadRequestHandled, threadRequest, threads.onCommit, threads.open]);
+	}, [onThreadRequestHandled, onThreadRequestMissed, threadRequest, threads.onCommit, threads.open, threads.ready]);
 	const pendingThreadPath = pendingThread?.thread.path;
 	useEffect(() => {
 		if (pendingThreadPath && filesKnown) revealPath(pendingThreadPath);
@@ -668,7 +688,10 @@ export function WorkspaceReviewPane({
 		const id = `${reviewSelectionKey}:${path}`;
 		if (!items.some((item) => item.id === id)) {
 			// Its file isn't in this review, or its diff failed: nothing to wait for.
-			if (target.state === "ready" && filesKnown && !pendingDiffPaths.has(path)) setPendingThread(null);
+			if (target.state === "ready" && filesKnown && !pendingDiffPaths.has(path)) {
+				setPendingThread(null);
+				missRequestedThread();
+			}
 			return undefined;
 		}
 		if (threadsByPath.get(path)?.some((entry) => entry.key === pendingThread.key)) {
@@ -677,18 +700,24 @@ export function WorkspaceReviewPane({
 				codeViewRef.current?.scrollTo({ type: "line", id, lineNumber: pendingThread.thread.line as number, side: threadSide(pendingThread.thread), align: "center" });
 				expandThread(pendingThread.key);
 				setHighlightedThread(pendingThread.key);
+				requestedPending.current = undefined;
 				setPendingThread(null);
 			});
 			return () => cancelAnimationFrame(frame);
 		}
+		// Its line isn't in this diff (or it's resolved and hidden).
 		setPendingThread(null);
+		missRequestedThread();
 		return undefined;
-	}, [expandThread, filesKnown, items, pendingDiffPaths, pendingScrollPath, pendingThread, reviewSelectionKey, target.state, threads.onCommit, threadsByPath]);
+	}, [expandThread, filesKnown, missRequestedThread, items, pendingDiffPaths, pendingScrollPath, pendingThread, reviewSelectionKey, target.state, threads.onCommit, threadsByPath]);
 	// A wait that never ends (the commits changed meanwhile) must not jump the
 	// reader somewhere much later.
 	useEffect(() => {
 		if (!pendingThread) return undefined;
-		const timer = setTimeout(() => setPendingThread(null), PENDING_THREAD_TIMEOUT_MS);
+		const timer = setTimeout(() => {
+			requestedPending.current = undefined;
+			setPendingThread(null);
+		}, PENDING_THREAD_TIMEOUT_MS);
 		return () => clearTimeout(timer);
 	}, [pendingThread]);
 	useEffect(() => {

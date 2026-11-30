@@ -75,3 +75,20 @@ export function threadLineShown(thread: PRThread, diff: FileDiffMetadata): boole
 export function threadLocation(thread: PRThread): string {
 	return thread.path ? `${thread.path}${thread.line ? `:${thread.line}` : ""}` : "";
 }
+
+/**
+ * A thread's words on one line, for its folded row and the open-comments list:
+ * no HTML comments or tags (bots hide metadata in them), images, code blocks or
+ * markdown marks.
+ */
+export function threadExcerpt(body: string): string {
+	return body
+		.replace(/<!--[\s\S]*?(-->|$)/g, "")
+		.replace(/```[\s\S]*?(```|$)/g, " ")
+		.replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+		.replace(/<[^>]+>/g, " ")
+		.replace(/[*_`>#]+/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
+}

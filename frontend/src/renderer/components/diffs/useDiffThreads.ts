@@ -27,6 +27,8 @@ export type DiffThreads = {
 	open: DiffThread[];
 	/** Threads of the commit on screen, whose lines can be trusted. */
 	onCommit: DiffThread[];
+	/** The PRs' threads have loaded for the review on screen, so a thread missing from them won't arrive. */
+	ready: boolean;
 	state: DiffThreadState;
 };
 
@@ -100,5 +102,7 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 		() => threadsForCommit(prs ?? [], commit).filter((entry) => showResolved || settledHere.has(entry.key) || !entry.thread.resolved),
 		[commit, prs, settledHere, showResolved],
 	);
-	return { open, onCommit, state };
+	// Off (no PR view, a Cloud session) there is nothing to wait for.
+	const ready = !on || (query.isFetched && target.state !== "pending");
+	return { open, onCommit, ready, state };
 }
