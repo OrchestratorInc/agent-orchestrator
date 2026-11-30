@@ -60,6 +60,7 @@ export function cloudSessionFacts(session?: WorkspaceSession): CloudSessionFacts
 	const lifecycle = session?.cloud;
 	if (!lifecycle) return undefined;
 	return {
+		isTerminated: session.isTerminated,
 		desiredState: lifecycle.desiredState,
 		observedState: lifecycle.observedState,
 		runtimeConnected: session.runtimeConnected,
@@ -83,7 +84,9 @@ const DESKTOP_STAGES = {
 export function cloudLifecycleStage(session?: WorkspaceSession): CloudLifecycleStage | undefined {
 	const facts = cloudSessionFacts(session);
 	if (!facts) return undefined;
-	const stage = sharedLifecycleStage(facts);
+	// An archived session keeps its sandbox's stage here: the desktop shows
+	// archiving through the session's own terminated state.
+	const stage = sharedLifecycleStage({ ...facts, isTerminated: false });
 	if (!stage || stage === "archived") return undefined;
 	// A Coder one names Coder (B2C users never see a Coder session, and do not know the provider).
 	if (stage === "paused" && cloudPausedByCoder(facts)) return "paused_by_coder";
