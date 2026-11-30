@@ -318,12 +318,14 @@ describe("NewChatPage", () => {
 		expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: CLOUD_STANDALONE_WORKSPACE_ID }) }));
 	});
 
-	it("lists Cloud projects beside local ones from a local start, most recently active first", async () => {
+	it("lists the person's Cloud projects beside local ones from a local start, most recently active first", async () => {
 		const user = userEvent.setup();
 		h.workspaces = [
 			{ id: "idle-1", name: "Idle repo", kind: "project", sessions: [] },
 			{ id: "proj-1", name: "Local repo", kind: "project", sessions: [{ id: "s-1", updatedAt: "2026-11-01T00:00:00Z", lastInteractionAt: "2026-11-20T00:00:00Z" }] },
 			{ id: "cloud-1", name: "Cloud repo", kind: "cloud", sessions: [{ id: "s-2", updatedAt: "2026-11-25T00:00:00Z" }] },
+			// Shared from another organization: a new task cannot launch there.
+			{ id: "cloud-shared", name: "Their repo", kind: "cloud", shared: { source: "link" }, sessions: [{ id: "s-3", updatedAt: "2026-11-28T00:00:00Z" }] },
 		];
 		render(<QueryClientProvider client={new QueryClient()}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
 		const tray = h.workspace?.composerTray;
@@ -335,6 +337,7 @@ describe("NewChatPage", () => {
 		const items = screen.getAllByRole("menuitem");
 		const order = ["Session", "Cloud repo", "Local repo", "Idle repo"].map((name) => items.indexOf(screen.getByRole("menuitem", { name })));
 		expect(order).toEqual([...order].sort((left, right) => left - right));
+		expect(screen.queryByRole("menuitem", { name: "Their repo" })).toBeNull();
 	});
 
 	// A Cloud session of its own takes files as a project's task does: they

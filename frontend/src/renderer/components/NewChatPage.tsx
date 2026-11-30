@@ -752,9 +752,11 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	const cloudStandalone = !hostId && offering.ready && Boolean(offering.org) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
 	// Local and Cloud projects together, wherever the chat starts, most recently
 	// active first; projects with no activity keep their listed order at the end.
-	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick.
+	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick,
+	// nor a Cloud project shared from another organization: a new task launches only in
+	// the person's own Cloud projects (useTaskLaunch).
 	const projects = workspaces
-		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace))
+		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared)
 		.map((workspace) => ({ workspace, at: projectActivityAt(workspace) }))
 		.sort((left, right) => right.at - left.at)
 		.map(({ workspace }) => workspace);
