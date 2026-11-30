@@ -2,8 +2,11 @@ package report
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -1160,9 +1163,41 @@ func TestSplitUserMessagePreservesLiteralExampleAndOriginalSuffix(t *testing.T) 
 		t.Fatalf("split literal example into %q and %q", text, suffix)
 	}
 	batch := PreparedBatch{Reports: []domain.ReportRecord{{SessionID: "worker", Note: "done"}}}
-	message := batch.AppendToUserMessage(human) + "\u2003\n"
+	message := batch.AppendToUserMessage(human) + "\u0085\u2003\n"
 	text, suffix := SplitUserMessage(message)
 	if text != human || text+suffix != message {
 		t.Fatalf("split recorded batch into %q and %q", text, suffix)
+	}
+	bom := batch.AppendToUserMessage(human) + "\uFEFF"
+	if text, suffix := SplitUserMessage(bom); text != bom || suffix != "" {
+		t.Fatalf("split message ending with a non-whitespace byte-order mark into %q and %q", text, suffix)
+	}
+}
+
+// The desktop and mobile import this contract from packages/shared. Keep the
+// formats in lockstep without adding a frontend dependency to the Go binary.
+func TestWorkerReportRenderMatchesClientEnvelope(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "packages", "shared", "chat", "worker-report-envelope.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var client struct {
+		Open   string `json:"open"`
+		Header string `json:"header"`
+		Close  string `json:"close"`
+	}
+	if err := json.Unmarshal(raw, &client); err != nil {
+		t.Fatal(err)
+	}
+
+	batch := PreparedBatch{Reports: []domain.ReportRecord{{SessionID: "worker", Note: "done"}}}
+	if rendered := batch.Render(); !strings.HasPrefix(rendered, client.Header+"\n\n") {
+		t.Fatalf("rendered report %q does not start with the shared client header %q", rendered, client.Header)
+	}
+	const human = "Question"
+	prompt := batch.AppendToUserMessage(human)
+	want := human + "\n\n" + client.Open + "\n" + batch.Render() + "\n" + client.Close
+	if prompt != want {
+		t.Fatalf("report envelope = %q, want %q", prompt, want)
 	}
 }

@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
+import { typeInLexicalEditor } from "../../test/lexical";
 import { TooltipProvider } from "../ui/tooltip";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { SIDE_CLOSE_OPERATION_TIMEOUT_MS, type SideCloseEntry, type SideCloseRequest, type SideCloseState } from "../../../shared/side-close";
@@ -116,6 +117,34 @@ it("keeps a literal report example in the queued side question editor and save p
  await waitFor(() => expect(patch).toHaveBeenCalledWith(
   "/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}",
   expect.objectContaining({ body: { text: updated, clientMessageId: "" } }),
+ ));
+});
+
+it("edits the daemon-accepted queued echo without waiting for a snapshot", async () => {
+ const normal = get.getMockImplementation()!;
+ get.mockImplementation((path: string, options: unknown) => path.endsWith("/{sideId}")
+  ? { data: { snapshot: { ...snapshot(), turns: [{ id: "running", state: "running", text: "previous question", createdAt: "2026-01-01T00:00:00Z" }] } } }
+  : normal(path, options));
+ const accepted = deferred<object>();
+ post.mockReturnValueOnce(accepted.promise);
+ render(<Panel showId="side" />);
+ const question = await screen.findByLabelText("Side chat question");
+ await typeInLexicalEditor(question, "Question still absent from snapshot");
+ fireEvent.keyDown(question, { key: "Enter" });
+ await waitFor(() => expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/messages$/), expect.anything()));
+ expect(await screen.findByRole("button", { name: "Edit queued message" })).toBeDisabled();
+ expect(patch).not.toHaveBeenCalled();
+ await act(async () => accepted.resolve({ data: { turn: { id: "server-queued-id", state: "queued" } } }));
+ const edit = screen.getByRole("button", { name: "Edit queued message" });
+ await waitFor(() => expect(edit).toBeEnabled());
+ await userEvent.click(edit);
+ const editor = screen.getByLabelText("Edit queued side question");
+ expect(editor).toHaveValue("Question still absent from snapshot");
+ fireEvent.change(editor, { target: { value: "Edited before snapshot" } });
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
+ await waitFor(() => expect(patch).toHaveBeenCalledWith(
+  "/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}",
+  { params: { path: { sessionId: "session", sideId: "side", turnId: "server-queued-id" } }, body: { text: "Edited before snapshot", clientMessageId: "" } },
  ));
 });
 

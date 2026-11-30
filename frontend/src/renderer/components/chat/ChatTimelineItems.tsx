@@ -1,3 +1,4 @@
+import { humanVisibleText } from "../../../../../packages/shared/chat/worker-report-envelope";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
@@ -1230,10 +1231,6 @@ export function QueuedNote() {
 	);
 }
 
-/** What the user typed. Right-aligned and enclosed so it reads as theirs. */
-const WORKER_REPORT_OPEN = "<ao-worker-reports>";
-const WORKER_REPORT_CLOSE = "</ao-worker-reports>";
-
 const ANNOTATION_PLACEHOLDER = /^Use the attached \d+ (?:chat excerpt|annotation)\(s\) as context$/;
 
 export function withoutAnnotationPlaceholder(text: string, annotationCount: number): string {
@@ -1258,13 +1255,9 @@ export function steerAnnotations(content: SteerContent = []): ChatAnnotationSumm
 	});
 }
 
-export function humanVisibleText(text: string): string {
-	if (!text.trimEnd().endsWith(`\n${WORKER_REPORT_CLOSE}`)) return text;
-	const reportStart = text.lastIndexOf(`\n\n${WORKER_REPORT_OPEN}\nReports since your previous turn:\n`);
-	if (reportStart < 0) return text;
-	return text.slice(0, reportStart);
-}
+export { humanVisibleText };
 
+/** What the user typed. Right-aligned and enclosed so it reads as theirs. */
 export function HumanMessage({
 	message,
 	sessionId,

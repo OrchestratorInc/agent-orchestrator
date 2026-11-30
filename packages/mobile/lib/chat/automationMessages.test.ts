@@ -205,11 +205,24 @@ describe("worker reports", () => {
 	});
 
 	it("takes reports folded into a human message out of what the user typed", () => {
-		const human = message(`can u check what review agents could be stopped\n\n<ao-worker-reports>\n${reports}\n</ao-worker-reports>`, { origin: "human", id: "h1" });
+		const human = message(`can u check what review agents could be stopped\n\n<ao-worker-reports>\n${reports}\n</ao-worker-reports>\u2003`, { origin: "human", id: "h1" });
 		expect(humanVisibleText(human.text)).toBe("can u check what review agents could be stopped");
 		expect(piggybackedUpdates(human)).toHaveLength(2);
 		expect(workerUpdatesOf(human)).toEqual([]);
 		expect(humanVisibleText("no reports")).toBe("no reports");
+	});
+
+	it("matches the daemon's trailing whitespace rules", () => {
+		const body = `Question\n\n<ao-worker-reports>\n${reports}\n</ao-worker-reports>`;
+		expect(humanVisibleText(body + "\u0085")).toBe("Question");
+		expect(humanVisibleText(body + "\uFEFF")).toBe(body + "\uFEFF");
+	});
+
+	it("keeps a human report-shaped example visible when the daemon header is absent", () => {
+		const literal = "Explain this\n\n<ao-worker-reports>\n\n[done] ao://sessions/demo/worker\nexample\n</ao-worker-reports>\u2003";
+		const human = message(literal, { origin: "human", id: "literal" });
+		expect(humanVisibleText(human.text)).toBe(literal);
+		expect(piggybackedUpdates(human)).toEqual([]);
 	});
 
 	it("knows each worker's newest report", () => {

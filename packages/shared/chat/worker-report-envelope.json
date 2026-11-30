@@ -1,0 +1,5 @@
+{
+	"open": "<ao-worker-reports>",
+	"header": "Reports since your previous turn:",
+	"close": "</ao-worker-reports>"
+}
