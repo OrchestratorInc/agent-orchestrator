@@ -8251,6 +8251,27 @@ describe("browser action change reports", () => {
 		]);
 	});
 
+	it("records a typed value against the tab that received it when the agent's tab changes meanwhile", async () => {
+		const field = compact('- textbox "Password" [ref=e6]', '- button "Clear" [ref=e7]');
+		const filled = compact('- textbox "Password" [ref=e6]: s3cret-pw', '- button "Clear" [ref=e7]');
+		const { host } = setupChangeHost([field, filled, field]);
+		const firstTab = ((await host.execute("sess-1", "tabs")) as BrowserTabsState).tabs[0]!.id;
+		await host.execute("sess-1", "tab-new", {});
+
+		// The fill starts while the tab selection is still queued, so it is
+		// dispatched to the first tab, not the one it started on.
+		const [, fill] = await Promise.all([
+			host.execute("sess-1", "tab-select", { tabId: firstTab }),
+			host.execute("sess-1", "fill", { ref: "e6", text: "s3cret-pw", reportChanges: true }),
+		]);
+		const clear = await host.execute("sess-1", "click", { ref: "e7", reportChanges: true });
+
+		expect(JSON.stringify([fill, clear])).not.toContain("s3cret-pw");
+		expect((clear as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6] (was: textbox "Password": <typed value 1>)',
+		]);
+	});
+
 	it("still returns the action's result when the page cannot be read afterwards", async () => {
 		const { host } = setupChangeHost([before, new Error("document changed while capturing")]);
 

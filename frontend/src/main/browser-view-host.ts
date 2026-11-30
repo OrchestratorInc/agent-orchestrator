@@ -5250,8 +5250,10 @@ export function createBrowserViewHost(
         // The `ao browser` CLI asks every page action for a change report.
         const reportChanges = args.reportChanges === true;
         // Runs a page action and, when asked, attaches what it changed.
+        // A dispatch that types passes `beforeDispatch` to runNative, which
+        // calls it with the tab that receives the input.
         const withActionChange = async <T extends Record<string, unknown>>(
-          dispatch: () => Promise<T>,
+          dispatch: (beforeDispatch?: (target: BrowserEntry) => Promise<void>) => Promise<T>,
           justTyped?: TypedValue,
         ): Promise<T & { change?: ActionChange }> => {
           if (!reportChanges) return dispatch();
@@ -5263,8 +5265,9 @@ export function createBrowserViewHost(
           };
           const baseline = await changeBaselineFor(target);
           const watch = await watchPage(settleTarget());
-          if (justTyped) rememberTyped(target, justTyped);
-          const result = await dispatch();
+          const result = await dispatch(
+            justTyped ? async (dispatchedTo) => rememberTyped(dispatchedTo, justTyped) : undefined,
+          );
           const watched = watch ? { watch, evident: SELF_EVIDENT_ACTIONS.has(action) } : undefined;
           return { ...result, change: await observeActionChange(before, baseline, watched) };
         };
@@ -5472,10 +5475,14 @@ export function createBrowserViewHost(
               };
               const changeBaseline = reportChanges ? await changeBaselineFor(actionEntry) : undefined;
               const changeWatch = reportChanges ? await watchPage(settleTarget()) : undefined;
-              if (reportChanges && value !== undefined) rememberTyped(actionEntry, { ref: candidate.ref, text: value });
               const result = await runNative(
                 verb,
                 nativeArgsForRef(candidate.ref),
+                undefined,
+                // Recorded against the tab that receives the input.
+                reportChanges && value !== undefined
+                  ? async (dispatchedTo) => rememberTyped(dispatchedTo, { ref: candidate.ref, text: value })
+                  : undefined,
               );
               inputWasDispatched = true;
               const observed = postcondition
@@ -5634,7 +5641,7 @@ export function createBrowserViewHost(
                 true,
               ),
             };
-            return withActionChange(() => runNative(action, nativeArgs), {
+            return withActionChange((beforeDispatch) => runNative(action, nativeArgs, undefined, beforeDispatch), {
               ref: nativeArgs.ref,
               text: nativeArgs.text,
             });
