@@ -8,7 +8,8 @@ package registry_test
 //     metadata-only callback (1a5d2647f2, 24e766a68f, 3f5ca81bfa, 384536608d,
 //     2cb88d7cb6: installed hooks that reported nothing);
 //   - a turn-ending callback reads idle (132d9b2b7b: completed Cline turns
-//     never read idle; 107103b585: a provider error kept Kimi Working);
+//     never read idle; 107103b585: a provider error kept Kimi Working), unless
+//     the adapter documents it as waiting for the user (attentionTurnEnds);
 //   - a tool callback never reads as needing input (8fbec78951: Cline's
 //     PreToolUse pinned sessions to needs_input);
 //   - a callback that reads as needing input has an installed tool or turn-end
@@ -104,11 +105,38 @@ var hookPayloads = []string{
 // knownViolations are grammar breaks present on main, kept visible as skipped
 // subtests until the adapter is fixed. Keyed "<agent> <event>".
 var knownViolations = map[string]string{
-	"auggie stop": "auggie reads a Stop caused by an error or the iteration limit as waiting_input (auggie/activity.go), " +
-		"where the other adapters read a turn that ended on an error as idle (Claude's StopFailure; Kimi since 107103b585). " +
-		"Which rule holds is a product decision.",
 	"copilot preToolUse": "Copilot installs its preToolUse as permission-request, so every tool call reads waiting_input " +
 		"(copilot/hooks.go calls it a many-to-one collapse). Cline (8fbec78951) and Kiro (24e766a68f) were fixed for the same mapping.",
+}
+
+// attentionTurnEnds are turn-end callbacks an adapter deliberately reads as
+// needing input for some payloads. Keyed "<agent> <event>".
+var attentionTurnEnds = map[string]string{
+	// Auggie stops on an error or at its iteration limit and waits for the user
+	// to continue; #3777 designed that as attention-required (d71acca1e1,
+	// docs/superpowers/plans/2026-08-09-amp-pi-auggie-kanban-status-design.md).
+	"auggie stop": "error and max_iterations stops wait for the user",
+}
+
+// installerExclusions are adapters whose installer needs more than a scratch
+// home, keyed by adapter type. Any other installer error fails the test, so
+// an adapter cannot drop out of the grammar unnoticed.
+func installerExclusions() map[string]string {
+	out := map[string]string{
+		"kimi.Plugin":      "installs into an Orchestrator-managed Kimi Code home created at launch",
+		"codewhale.Plugin": "probes the codewhale CLI and reads its user config",
+	}
+	if runtime.GOOS == "windows" {
+		out["omp.Plugin"] = "probes `omp --version`; the version stub is Unix-only"
+		out["pi.Plugin"] = "probes `pi --version`; the version stub is Unix-only"
+	}
+	return out
+}
+
+// knownAgent reports whether token names an agent, so prose that happens to
+// read "hooks <word> <word>" is not taken for a callback.
+func knownAgent(token string) bool {
+	return token == string(domain.HarnessFake) || domain.AgentHarness(token).IsKnown()
 }
 
 var (
@@ -125,7 +153,7 @@ var (
 // picks the event at run time installs every AO event name it quotes.
 func installedCallbacks(text string, into map[string]map[string]bool) {
 	add := func(agent, event string) {
-		if _, ok := activitydispatch.Derivers[agent]; !ok {
+		if !knownAgent(agent) {
 			return
 		}
 		if into[agent] == nil {
@@ -163,7 +191,7 @@ func nativeCallbacks(path string, text []byte) []nativeCallback {
 	var out []nativeCallback
 	pair := func(native, value string) {
 		for _, m := range shellCallback.FindAllStringSubmatch(value, -1) {
-			if _, ok := activitydispatch.Derivers[m[1]]; ok {
+			if knownAgent(m[1]) {
 				out = append(out, nativeCallback{m[1], native, m[2]})
 			}
 		}
@@ -231,7 +259,7 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 
 	installed := map[string]map[string]bool{}
 	var natives []nativeCallback
-	var unavailable []string
+	excluded := installerExclusions()
 	for _, adapter := range registry.Constructors() {
 		agent, ok := adapter.(ports.Agent)
 		if !ok {
@@ -246,7 +274,11 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 		}
 		ctx := context.Background()
 		if err := agent.GetAgentHooks(ctx, ports.WorkspaceHookConfig{WorkspacePath: ws, DataDir: data, SessionID: "grammar-1", Env: map[string]string{}}); err != nil {
-			unavailable = append(unavailable, fmt.Sprintf("%s: %v", name, err))
+			if reason, ok := excluded[name]; ok {
+				t.Logf("not covered: %s %s (%v)", name, reason, err)
+			} else {
+				t.Errorf("%s: installing hooks failed, so its callbacks escape the grammar: %v", name, err)
+			}
 		}
 		if argv, err := agent.GetLaunchCommand(ctx, ports.LaunchConfig{WorkspacePath: ws, DataDir: data, SessionID: "grammar-1"}); err == nil {
 			installedCallbacks(strings.Join(argv, " "), installed)
@@ -268,10 +300,19 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(installed) < 20 {
-		t.Fatalf("read callbacks for %d agents, want every adapter that installs hooks (installers unavailable here: %v)", len(installed), unavailable)
+		t.Fatalf("read callbacks for %d agents, want every adapter that installs hooks", len(installed))
 	}
-	for _, reason := range unavailable {
-		t.Logf("not covered, installer needs more than a scratch home: %s", reason)
+	for agent := range installed {
+		if _, ok := activitydispatch.Derivers[agent]; !ok {
+			t.Errorf("%s installs `ao hooks %s` callbacks but has no deriver, so nothing reads them", agent, agent)
+			delete(installed, agent)
+		}
+	}
+	for i := 0; i < len(natives); i++ {
+		if _, ok := activitydispatch.Derivers[natives[i].agent]; !ok {
+			natives = append(natives[:i], natives[i+1:]...)
+			i--
+		}
 	}
 
 	agents := make([]string, 0, len(installed))
@@ -322,7 +363,8 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 							t.Errorf("payload %s reads %s, want active", payload, state)
 						}
 					case hookTurnEnd:
-						if state != domain.ActivityIdle {
+						_, attention := attentionTurnEnds[agent+" "+event]
+						if state != domain.ActivityIdle && !(attention && state.NeedsInput()) {
 							t.Errorf("payload %s reads %s, want idle: the turn ended", payload, state)
 						}
 					case hookWork:
