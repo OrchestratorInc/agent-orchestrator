@@ -10,6 +10,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import type { ChatWorkspaceProps } from "./ChatWorkspace";
 import { useConversationConfigOptions, useConversationModels, useConversationSkills } from "../../hooks/useConversation";
 
 // Background-task queries have their own hook/component and browser coverage.
@@ -107,7 +108,7 @@ const sideMocks = vi.hoisted(() => ({
 	settingsReady: undefined as boolean | undefined,
 	workspaceSend: undefined as
 		| undefined
-		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
+		| ((...args: Parameters<NonNullable<ChatWorkspaceProps["onSend"]>>) => Promise<unknown>),
 	sentOutsideTranscript: Symbol("chat.sentOutsideTranscript"),
 }));
 const stageAttachmentsMock = vi.hoisted(() => vi.fn());

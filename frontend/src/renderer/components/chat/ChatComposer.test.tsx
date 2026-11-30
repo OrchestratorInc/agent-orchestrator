@@ -66,7 +66,7 @@ const FILES = [
 ];
 
 function renderComposer(props: Partial<Parameters<typeof ChatComposer>[0]> = {}) {
-	const onSend = vi.fn();
+	const onSend = vi.fn<Parameters<typeof ChatComposer>[0]["onSend"]>();
 	render(<ChatComposer onSend={onSend} {...props} />);
 	return { onSend, field: screen.getByLabelText("Message the agent") as HTMLElement };
 }

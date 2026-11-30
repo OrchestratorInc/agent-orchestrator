@@ -180,7 +180,8 @@ func capabilities() ports.ChatCapabilities {
 		ports.ChatCapabilitySteer: true,
 		// Native image prompts use the generated UserInputTypeImage URL shape for
 		// both turn/start and turn/steer. Scripted tests cover the wire shape;
-		// TestLiveTurnCarriesNativeImages is an opt-in live account test.
+		// Live signed-in image delivery is not yet verified.
+		// TestLiveTurnCarriesNativeImages is the opt-in check for that path.
 		ports.ChatCapabilityImages: true,
 	}
 }

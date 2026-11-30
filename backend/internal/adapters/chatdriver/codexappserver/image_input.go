@@ -80,7 +80,7 @@ func canonicalStagedImageLookup(dataDir string, sessionID domain.SessionID) stag
 				seenSizes[size] = true
 				names := make(map[string]bool)
 				for _, match := range candidates {
-					if names[match[1]] || read+int64(size)+1 > maxCandidateBytes {
+					if names[match[1]] || read+int64(size) >= maxCandidateBytes {
 						continue
 					}
 					names[match[1]] = true
