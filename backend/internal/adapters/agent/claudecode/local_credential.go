@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,7 +132,13 @@ func (p *Plugin) augmentCredential(env map[string]string, dataDir string) {
 		// A setup token cannot load the user's claude.ai connectors, so a
 		// usable claude.ai login of Claude Code's own (for example one made
 		// with `claude auth login` outside AO) is what sessions use (#9101).
-		if !hasSubscriptionLogin(ctx, env) {
+		//
+		// Claude Code also takes an API key or auth token from the env block
+		// of its settings file over the stored login, and AO cannot blank
+		// that one. Skipping the token then would sign sessions in with the
+		// settings credential instead of the login the user chose here, so
+		// the token keeps signing them in.
+		if !hasSubscriptionLogin(ctx, env) || hasSettingsCredential(ctx) {
 			env["CLAUDE_CODE_OAUTH_TOKEN"] = token
 			return
 		}
@@ -179,6 +186,21 @@ func hasSubscriptionLogin(ctx context.Context, env map[string]string) bool {
 		CommandEnv:    env,
 	}).WithClaudeSettings(ctx)
 	return agentcreds.HasUsableSubscriptionLogin(ctx, opts, time.Now())
+}
+
+// hasSettingsCredential reports whether the env block of Claude Code's user
+// settings file sets an API key or auth token. The daemon's own variables are
+// left out, since AO can blank those for a launch.
+func hasSettingsCredential(ctx context.Context) bool {
+	opts := agentcreds.ResolveOptions{Env: func(name string) string {
+		if slices.Contains(claudeCredentialEnv, name) {
+			return ""
+		}
+		return os.Getenv(name)
+	}}
+	settings := agentcreds.ResolveClaudeSettings(ctx, "", nil, opts)
+	return strings.TrimSpace(settings.Env["ANTHROPIC_API_KEY"]) != "" ||
+		strings.TrimSpace(settings.Env["ANTHROPIC_AUTH_TOKEN"]) != ""
 }
 
 // RuntimeCredentialEnv is base plus the setup-token AugmentRuntimeEnv gives a

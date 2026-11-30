@@ -24,6 +24,13 @@ const connectorTone: Record<AgentAccountConnector["status"], HarnessTone> = {
 };
 
 /**
+ * Whether the claude.ai connectors window was opened since a tab last read the
+ * list for it. It outlives the tab: the window can close while Settings shows
+ * another tab, and the next Connectors tab then reads the list again.
+ */
+let connectorsWindowOpened = false;
+
+/**
  * The claude.ai connectors (Gmail, Calendar, Drive, ...) each Claude Code
  * account's sessions load. Connectors belong to the claude.ai account, so the
  * list is per Orchestrator account; it is read with that account's own login,
@@ -62,10 +69,30 @@ export function HarnessConnectorsTab({ hostId, onOpenAccount }: { hostId?: HostI
 	};
 	// claude.ai's connector page opens in an Orchestrator window; closing it
 	// reads the list again, so a connector just added or signed in shows up.
-	const manage = () => void aoBridge.app.openClaudeConnectors();
+	// Settings can leave this tab while the window is open, so the close is
+	// missed; the window's opening is remembered instead, and the tab reads the
+	// list again when it next shows.
+	const manage = () => {
+		connectorsWindowOpened = true;
+		void aoBridge.app.openClaudeConnectors();
+	};
 	const checkAgainRef = useRef(checkAgain);
 	checkAgainRef.current = checkAgain;
-	useEffect(() => aoBridge.app.onClaudeConnectorsClosed(() => void checkAgainRef.current()), []);
+	useEffect(() => aoBridge.app.onClaudeConnectorsClosed(() => {
+		connectorsWindowOpened = false;
+		void checkAgainRef.current();
+	}), []);
+	const refreshOnShow = useRef(false);
+	useEffect(() => {
+		if (!connectorsWindowOpened) return;
+		connectorsWindowOpened = false;
+		refreshOnShow.current = true;
+	}, []);
+	useEffect(() => {
+		if (!refreshOnShow.current || !accountId) return;
+		refreshOnShow.current = false;
+		void checkAgainRef.current();
+	}, [accountId]);
 
 	if (accountsQuery.isPending) return <ConnectorsLoading label={t("settings.harness.connectors.loadingAccounts")} />;
 	if (accountsQuery.error && !accountsQuery.data) {

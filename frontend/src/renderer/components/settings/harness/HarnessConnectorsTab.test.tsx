@@ -38,12 +38,14 @@ const claudeAccount = (overrides: Record<string, unknown>) => ({
 	signedIn: true, loggedIn: true, email: "me@example.com", ...overrides,
 });
 
+const renderTabWithHandle = (onOpenAccount = vi.fn()) => render(
+	<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<TooltipProvider><HarnessConnectorsTab onOpenAccount={onOpenAccount} /></TooltipProvider>
+	</QueryClientProvider>,
+);
+
 const renderTab = (onOpenAccount = vi.fn()) => {
-	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<TooltipProvider><HarnessConnectorsTab onOpenAccount={onOpenAccount} /></TooltipProvider>
-		</QueryClientProvider>,
-	);
+	renderTabWithHandle(onOpenAccount);
 	return onOpenAccount;
 };
 
@@ -115,6 +117,24 @@ describe("HarnessConnectorsTab", () => {
 		renderTab();
 		await userEvent.click(await screen.findByRole("button", { name: /Sign in/ }));
 		expect(h.openClaudeConnectors).toHaveBeenCalled();
+		act(() => { for (const listener of h.closedListeners) listener(); });
+	});
+
+	it("reads the list again when the claude.ai window closed while Settings showed another tab", async () => {
+		h.accounts = [claudeAccount({})];
+		h.fetchConnectors.mockResolvedValue({ accountId: "device-claude", connectors: [{ name: "Gmail", status: "connected" }] });
+		const { unmount } = renderTabWithHandle();
+		await userEvent.click(await screen.findByRole("button", { name: /Add or manage connectors/ }));
+		unmount();
+		expect(h.closedListeners.size).toBe(0);
+
+		h.fetchConnectors.mockResolvedValue({
+			accountId: "device-claude",
+			connectors: [{ name: "Gmail", status: "connected" }, { name: "Google Calendar", status: "connected" }],
+		});
+		renderTab();
+		expect(await screen.findByText("Google Calendar")).toBeInTheDocument();
+		expect(h.fetchConnectors).toHaveBeenLastCalledWith("device-claude", true, undefined);
 	});
 
 	it("says when an account has no connectors", async () => {

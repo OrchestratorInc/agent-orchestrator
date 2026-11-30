@@ -405,3 +405,24 @@ func TestLaunchSpecificCredentialOutranksUsableClaudeAILogin(t *testing.T) {
 		t.Fatalf("CLAUDE_CODE_OAUTH_TOKEN = %q, want untouched", value)
 	}
 }
+
+// Claude Code takes an API key or auth token from its settings file's env
+// block over the stored login, and AO cannot blank it there, so the saved
+// setup token keeps signing sessions in rather than leaving them to that key.
+func TestSettingsFileCredentialKeepsTheChosenSetupToken(t *testing.T) {
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := withSavedSetupToken(t)
+			writeUsableClaudeAILogin(t)
+			settings := `{"env":{"` + name + `":"sk-ant-settings"}}`
+			if err := os.WriteFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"), []byte(settings), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{}
+			(&Plugin{}).AugmentRuntimeEnv(env, dataDir)
+			if env["CLAUDE_CODE_OAUTH_TOKEN"] != testSetupToken {
+				t.Fatal("setup token not injected although the settings file sets a credential")
+			}
+		})
+	}
+}
