@@ -89,7 +89,6 @@ func classOf(agent, event string) hookClass {
 	return hookClasses[event]
 }
 
-// hookPayloads are payload shapes the derivers read.
 var hookPayloads = []string{
 	`{}`,
 	`{"agent_stop_cause":"end_turn"}`, `{"agent_stop_cause":"interrupted"}`,
@@ -102,8 +101,8 @@ var hookPayloads = []string{
 	`{"reason":"other"}`,
 }
 
-// knownViolations are grammar breaks present on main, kept visible as skipped
-// subtests until the adapter is fixed. Keyed "<agent> <event>".
+// knownViolations are unfixed grammar breaks, reported as skipped subtests.
+// Keyed "<agent> <event>".
 var knownViolations = map[string]string{
 	"copilot preToolUse": "Copilot installs its preToolUse as permission-request, so every tool call reads waiting_input " +
 		"(copilot/hooks.go calls it a many-to-one collapse). Cline (8fbec78951) and Kiro (24e766a68f) were fixed for the same mapping.",
@@ -230,7 +229,6 @@ func nativeCallbacks(path string, text []byte) []nativeCallback {
 	return out
 }
 
-// nativeToolHook reports whether the agent's own hook name is a tool hook.
 var nativeToolHook = regexp.MustCompile(`(?i)tool`)
 
 func TestHookGrammarAcrossAdapters(t *testing.T) {
@@ -391,8 +389,8 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 		}
 	}
 
-	// A native tool hook fires for tool traffic, so it must not be installed as
-	// a callback that reads as needing input (8fbec78951, 24e766a68f).
+	// A native tool hook fires on every tool call, so its callback must never
+	// read as needing input.
 	if len(natives) < 20 {
 		t.Fatalf("paired %d callbacks with native hook names, want the JSON and script configs", len(natives))
 	}
