@@ -826,6 +826,30 @@ func TestManager_AddGivesSharedPrefixProjectsUniqueSessionPrefixes(t *testing.T)
 	}
 }
 
+// An archived project's branches and worktrees still carry its prefix, so a
+// new project must not reuse it.
+func TestManager_AddAvoidsAnArchivedProjectsSessionPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "orch-setup-test2" {
+		t.Fatalf("prefix = %q, want orch-setup-test2 (orch-setup-t belongs to the archived project)", got.Project.Config.SessionPrefix)
+	}
+}
+
 func TestManager_GetUsesConfiguredDefaultHarness(t *testing.T) {
 	ctx := context.Background()
 	store, err := sqlitetest.Open(t.TempDir())

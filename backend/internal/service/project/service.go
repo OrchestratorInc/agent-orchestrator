@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -374,7 +375,7 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	// new project is given an explicit prefix, so existing projects keep the
 	// prefix their orchestrator branch and worktree were named after.
 	if strings.TrimSpace(projectConfig.SessionPrefix) == "" {
-		if prefix := uniqueSessionPrefix(string(id), activeProjects); prefix != sessionPrefix(string(id)) {
+		if prefix := uniqueSessionPrefix(string(id), append(slices.Clone(activeProjects), m.archivedProjects(ctx)...)); prefix != sessionPrefix(string(id)) {
 			projectConfig.SessionPrefix = prefix
 		}
 	}
@@ -1266,8 +1267,28 @@ func resolveSessionPrefix(row domain.ProjectRecord) string {
 	return sessionPrefix(row.ID)
 }
 
+// archivedProjectLister is the optional store read behind archivedProjects.
+type archivedProjectLister interface {
+	ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+}
+
+// archivedProjects returns the archived project rows, whose session prefixes a
+// new project must not reuse: their branches and worktrees still carry them.
+// A failed read only weakens that check, so it never fails an add.
+func (m *Service) archivedProjects(ctx context.Context) []domain.ProjectRecord {
+	lister, ok := m.store.(archivedProjectLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListArchivedProjects(ctx)
+	if err != nil {
+		return nil
+	}
+	return rows
+}
+
 // uniqueSessionPrefix returns the derived prefix for a new project id, or,
-// when an existing project already displays that prefix, the full id (unique
+// when an existing project (active or archived) already uses that prefix, the full id (unique
 // among project ids), suffixed with -2, -3, ... in the rare case an explicit
 // prefix already took it.
 func uniqueSessionPrefix(id string, existing []domain.ProjectRecord) string {
