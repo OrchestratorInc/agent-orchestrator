@@ -575,7 +575,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	// Existing panes and conversations do not record their checkout.
 	// Start a fresh surface for each workspace batch.
-	replaceSurface := hasConfigOverride || (checkout != "" && hasReview)
+	replaceWorkspaceSurface := checkout != "" && hasReview
+	replaceSurface := hasConfigOverride || replaceWorkspaceSurface
 	if checkout != "" {
 		if hadRunningReviewer {
 			return TriggerResult{}, fmt.Errorf("%w: workspace reviewer still running", ErrReviewAlreadyRunning)
@@ -719,7 +720,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				previousReview.ControllerGeneration = ""
 				previousReview.ReviewerActivityState = domain.ActivityExited
 			}
-			if previousReview.IsArchived || modeChanging || (replaceSurface && selectedMode == domain.ReviewerInterfaceChat) {
+			if previousReview.IsArchived || modeChanging || replaceWorkspaceSurface || (replaceSurface && selectedMode == domain.ReviewerInterfaceChat) {
 				if ok, rollbackErr := e.store.RestoreReviewLaunchState(rollbackCtx, previousReview, rollbackNow); rollbackErr != nil {
 					cause = errors.Join(cause, fmt.Errorf("restore previous reviewer surface: %w", rollbackErr))
 				} else if !ok {
@@ -835,7 +836,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	for _, stale := range pendingSupersedes {
 		if err := e.supersedeOlderRuns(ctx, workerID, stale.prURL, stale.targetSHA); err != nil {
-			if previousReview.IsArchived || modeChanging {
+			if previousReview.IsArchived || modeChanging || replaceWorkspaceSurface {
 				return TriggerResult{}, rollbackReplacement(err)
 			}
 			if handleID != "" {
@@ -846,7 +847,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	if freshReviewer && persistedAgentSessionID == "" && reviewRow.ID != "" {
 		if _, err := e.store.UpdateReviewAgentSessionID(ctx, reviewRow.ID, ""); err != nil {
-			if previousReview.IsArchived || modeChanging {
+			if previousReview.IsArchived || modeChanging || replaceWorkspaceSurface {
 				return TriggerResult{}, rollbackReplacement(err)
 			}
 			if handleID != "" {
@@ -857,7 +858,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	reviewRow, err = e.upsertReview(ctx, worker, harness, handleID, persistedAgentSessionID, reviewRow.ReviewerLaunchID, "", now)
 	if err != nil {
-		if previousReview.IsArchived || modeChanging {
+		if previousReview.IsArchived || modeChanging || replaceWorkspaceSurface {
 			return TriggerResult{}, rollbackReplacement(err)
 		}
 		if handleID != "" {
@@ -867,7 +868,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	if replaceSurface && previousHandleID != "" && previousHandleID != handleID {
 		if err := e.launcher.Destroy(ctx, previousHandleID); err != nil {
-			if modeChanging {
+			if modeChanging || replaceWorkspaceSurface {
 				return TriggerResult{}, rollbackReplacement(fmt.Errorf("destroy previous reviewer: %w", err))
 			}
 			if _, rollbackErr := e.upsertReview(ctx, worker, harness, previousHandleID, previousAgentSessionID, "", "", now); rollbackErr != nil {

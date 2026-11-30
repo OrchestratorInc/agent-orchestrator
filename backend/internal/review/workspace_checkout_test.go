@@ -266,6 +266,31 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			}
 		})
 	}
+	t.Run("replacement write failure restores prior terminal launch", func(t *testing.T) {
+		harness := domain.ReviewerCodex
+		old := domain.Review{
+			ID: "retained-workspace-review", SessionID: worker.ID, ProjectID: worker.ProjectID,
+			Harness: harness, InterfaceMode: domain.ReviewerInterfaceTUI,
+			ReviewerHandleID: "prior-pane", ReviewerLaunchID: "prior-launch", AgentSessionID: "prior-native",
+			ReviewerActivityState: domain.ActivityExited,
+		}
+		writeErr := errors.New("final workspace replacement write failed")
+		st := &fakeStore{review: &old, upsertErr: writeErr, upsertErrCall: 3}
+		launcher := &fakeLauncher{handle: "replacement-pane", alive: true}
+		eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{pr}}, catalog, launcher)
+		if _, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: pr.URL}); !errors.Is(err, writeErr) {
+			t.Fatalf("Trigger error = %v, want final persistence failure", err)
+		}
+		if !launcher.spawned || launcher.gotSpec.WorkspacePath != api || launcher.destroyCalls != 1 || launcher.destroyedHandle != "replacement-pane" {
+			t.Fatalf("only the failed checkout replacement should be destroyed: spawned=%t cwd=%q destroys=%d destroyed=%q", launcher.spawned, launcher.gotSpec.WorkspacePath, launcher.destroyCalls, launcher.destroyedHandle)
+		}
+		if got := st.review; got == nil || got.ReviewerHandleID != old.ReviewerHandleID || got.ReviewerLaunchID != old.ReviewerLaunchID || got.AgentSessionID != old.AgentSessionID || got.ReviewerActivityState != old.ReviewerActivityState {
+			t.Fatalf("stored reviewer = %+v, want prior pane, launch, native session and activity restored", got)
+		}
+		if len(st.runs) != 1 || st.runs[0].Status != domain.ReviewRunFailed {
+			t.Fatalf("runs = %+v, want only the replacement attempt failed", st.runs)
+		}
+	})
 	// Single-repository projects use the worker's checkout even with legacy PR metadata.
 	catalog.project.Kind = domain.ProjectKindSingleRepo
 	normal := &fakeLauncher{handle: "review-mer-1"}
