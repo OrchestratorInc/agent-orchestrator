@@ -1009,26 +1009,59 @@ type workerReportState struct {
 	readFailed bool
 }
 
-// pendingWorkerReports reads the project's reports for the task's workers.
-// An empty list, or one without delivery state (an older daemon), is not
-// known, so the wait keeps its fixed settle time.
-func (c *commandContext) pendingWorkerReports(ctx context.Context, projectID string, workers []string, readings []taskWorkerReport) workerReportState {
-	var st workerReportState
+// reportRow is one report in the daemon's report list.
+type reportRow struct {
+	SessionID     string    `json:"sessionId"`
+	State         string    `json:"state"`
+	DeliveryState string    `json:"deliveryState"`
+	CreatedAt     time.Time `json:"createdAt"`
+}
+
+// reportList is one read of a project's reports.
+type reportList struct {
+	rows []reportRow
+	// read: the list was read. readFailed: the read failed for a passing
+	// reason (an older daemon without the route is neither).
+	read, readFailed bool
+}
+
+// readReports reads the project's reports once per status reading.
+func (c *commandContext) readReports(ctx context.Context, projectID string) reportList {
 	if projectID == "" {
-		return st
+		return reportList{}
 	}
 	var out struct {
-		Reports []struct {
-			SessionID     string    `json:"sessionId"`
-			State         string    `json:"state"`
-			DeliveryState string    `json:"deliveryState"`
-			CreatedAt     time.Time `json:"createdAt"`
-		} `json:"reports"`
+		Reports []reportRow `json:"reports"`
 	}
 	if err := c.getJSON(ctx, "reports?projectId="+url.QueryEscape(projectID), &out); err != nil {
 		// A route an older daemon lacks says nothing is tracked; a passing
 		// failure says nothing at all.
-		st.readFailed = isTransientReadErr(err)
+		return reportList{readFailed: isTransientReadErr(err)}
+	}
+	return reportList{rows: out.Reports, read: true}
+}
+
+// doneReporters names the sessions with a done report in the list, or nil
+// when the list was not read (then report headers are taken as written).
+func (l reportList) doneReporters() map[string]bool {
+	if !l.read {
+		return nil
+	}
+	done := map[string]bool{}
+	for _, r := range l.rows {
+		if r.State == "done" {
+			done[r.SessionID] = true
+		}
+	}
+	return done
+}
+
+// workerReports sums up the task's workers' reports in the list. An empty
+// list, or one without delivery state (an older daemon), is not known, so
+// the wait keeps its fixed settle time.
+func (l reportList) workerReports(workers []string, readings []taskWorkerReport) workerReportState {
+	st := workerReportState{readFailed: l.readFailed}
+	if !l.read {
 		return st
 	}
 	since := map[string]time.Time{}
@@ -1036,7 +1069,7 @@ func (c *commandContext) pendingWorkerReports(ctx context.Context, projectID str
 		since[r.SessionID] = r.turnSince
 	}
 	reported := map[string]bool{}
-	for _, r := range out.Reports {
+	for _, r := range l.rows {
 		if r.DeliveryState != "" {
 			st.known = true
 		}
@@ -1117,8 +1150,8 @@ var workerReportHeaderLine = regexp.MustCompile(`(?m)^\[([a-z_]+)\] \[(?:\\.|[^\
 // classifyReportMessage says whether msg carries a report from one of
 // workers (fromUs), whether it carries anything else (foreign: a person's
 // message, or reports from other sessions), and which of workers reported
-// done in it.
-func classifyReportMessage(msg taskMessage, workers []string) (fromUs, foreign bool, done []string) {
+// done in it (only those confirmedDone lists, when it is not nil).
+func classifyReportMessage(msg taskMessage, workers []string, confirmedDone map[string]bool) (fromUs, foreign bool, done []string) {
 	if msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID) {
 		fromUs = true
 	}
@@ -1128,7 +1161,10 @@ func classifyReportMessage(msg taskMessage, workers []string) (fromUs, foreign b
 			continue
 		}
 		fromUs = true
-		if line.state == "done" && !slices.Contains(done, line.worker) {
+		// A worker's note is copied into the message as written, so a
+		// header-shaped line can appear in it; a done header counts only when
+		// the report list has a done report from that worker.
+		if line.state == "done" && (confirmedDone == nil || confirmedDone[line.worker]) && !slices.Contains(done, line.worker) {
 			done = append(done, line.worker)
 		}
 	}
@@ -1142,7 +1178,7 @@ func classifyReportMessage(msg taskMessage, workers []string) (fromUs, foreign b
 // task's workers. Turns that carry none, such as another task's brief, are
 // skipped, not a stop: a report turn can come after them. The orchestrator
 // often gives its final answer in a report turn.
-func (conv *taskConversation) workerFollowUps(turnID string, workers []string) taskFollowUp {
+func (conv *taskConversation) workerFollowUps(turnID string, workers []string, confirmedDone map[string]bool) taskFollowUp {
 	out := taskFollowUp{replySequence: -1, released: map[string]bool{}}
 	start := -1
 	for i, turn := range conv.Turns {
@@ -1194,16 +1230,26 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 				msgs = append(msgs, msg)
 			}
 		}
+		var reporting []string
 		for _, msg := range msgs {
-			fromUs, other, d := classifyReportMessage(msg, eligible)
+			fromUs, other, d := classifyReportMessage(msg, eligible, confirmedDone)
 			ours = ours || fromUs
 			foreign = foreign || other
 			done = append(done, d...)
+			for _, line := range parseWorkerReports(msg.Text) {
+				reporting = append(reporting, line.worker)
+			}
+		}
+		if foreign {
+			// A turn with other work in it (on its own, or shared with this
+			// task's reports) may reassign a finished worker to that work.
+			for w := range finished {
+				if !slices.Contains(reporting, w) {
+					out.released[w] = true
+				}
+			}
 		}
 		if !ours {
-			for w := range finished {
-				out.released[w] = true
-			}
 			continue
 		}
 		accepted[turn.ID] = true
@@ -1520,14 +1566,16 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
 		workers, current := eval.spawned, eval.spawnedNow
 		var follow taskFollowUp
+		var reports reportList
 		if id.untilDone && conv != nil && eval.status == taskStatusDone {
+			reports = c.readReports(ctx, sess.ProjectID)
 			// Workers the orchestrator started while answering its workers'
 			// reports are part of the task too, and may report in turn. Each
 			// pass adds at least one new worker from a finite set, so this
 			// ends with every worker found.
 			workers = slices.Clone(workers)
 			for {
-				follow = conv.workerFollowUps(eval.turnID, workers)
+				follow = conv.workerFollowUps(eval.turnID, workers, reports.doneReporters())
 				added := false
 				for _, w := range follow.spawned {
 					if !slices.Contains(workers, w) {
@@ -1572,7 +1620,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		res.workers = append(res.workers, released...)
 		res.followUp = follow
 		if id.untilDone && res.Status == taskStatusDone {
-			rs := c.pendingWorkerReports(ctx, sess.ProjectID, workers, res.workers)
+			rs := reports.workerReports(workers, res.workers)
 			res.pendingReports, res.undeliveredReports = rs.pending, rs.undelivered
 			res.reportsKnown, res.allReported, res.reportsReadFailed = rs.known, rs.allReported, rs.readFailed
 		}

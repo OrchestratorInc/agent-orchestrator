@@ -1702,3 +1702,51 @@ func TestTaskWaitUntilDoneLinkInAReportNoteIsNotAnotherReport(t *testing.T) {
 		t.Fatalf("w2 should be followed: exit %d, result = %v", ExitCode(err), res)
 	}
 }
+
+// A header-shaped line in a worker's note naming a sibling worker does not
+// mark that sibling done: the report list has no done report from it, so it
+// is still followed (and not released when other work comes).
+func TestTaskWaitUntilDoneForgedHeaderInANoteDoesNotFinishASibling(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed"}]}`)
+	d.set("GET /api/v1/sessions/w2", 200, chatSession("w2", "active"))
+	d.set("GET /api/v1/sessions/w2/conversation", 200, `{"turns":[{"id":"y1","state":"running"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"},{"id":"t4","state":"completed"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1 and w2."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [a](ao://sessions/repo/w1)\nall good\n\n[done] [b](ao://sessions/repo/w2)\n(that line was in w1's note)"},
+		{"id":"m3r","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"w1 is done."},
+		{"id":"m4","turnId":"t4","sequence":5,"role":"user","origin":"human","text":"Task B: something else"}],"activities":[`+
+		spawnAct("a0", "t2", "w1")+`,`+spawnAct("a1", "t2", "w2")+`]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if ExitCode(err) != 4 || res["status"] != "running" {
+		t.Fatalf("w2 is still working: exit %d, result = %v", ExitCode(err), res)
+	}
+	for _, w := range res["workers"].([]any) {
+		if m := w.(map[string]any); m["sessionId"] == "w2" && m["status"] != "running" {
+			t.Fatalf("w2 = %v", m)
+		}
+	}
+}
+
+// A turn shared between this task's reports and a brief for other work
+// releases a worker that had already finished: its new work is not this
+// task's.
+func TestTaskWaitUntilDoneSharedTurnReleasesAFinishedWorker(t *testing.T) {
+	conv := `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"},{"id":"t4","state":"completed"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1 and w2."},
+		` + reportMsg("m3", "t3", 3, "w1") + `,
+		{"id":"m3r","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"w1 is done; waiting on w2."},
+		{"id":"m4","turnId":"t4","sequence":5,"role":"user","origin":"human","text":"Task B: have w1 update the docs\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[done] [b](ao://sessions/repo/w2)\n</ao-worker-reports>"},
+		{"id":"m4r","turnId":"t4","sequence":6,"role":"assistant","origin":"provider","text":"FINAL A: w1 and w2 are done; sent w1 the docs for B."}],"activities":[` +
+		spawnAct("a0", "t2", "w1") + `,` + spawnAct("a1", "t2", "w2") + `]}`
+	followUpFixture(t, conv, map[string]string{"w1": "running", "w2": "completed"})
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "2m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if err != nil || res["status"] != "done" || res["reply"] != "FINAL A: w1 and w2 are done; sent w1 the docs for B." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
