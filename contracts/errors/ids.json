@@ -1069,7 +1069,643 @@
             "backend/internal/service/chat"
           ],
           "converted": false,
-          "places": []
+          "places": [
+            {
+              "number": 1,
+              "name": "ControllerGateWait",
+              "file": "service.go",
+              "meaning": "Waiting for the session's chat controller gate failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "DriverLookup",
+              "file": "service.go",
+              "meaning": "Finding the chat driver for the agent failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "NotSupported",
+                  "meaning": "The agent has no chat mode",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "DriverUnavailable",
+                  "meaning": "The agent's chat driver is not available on this machine",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "CapabilitiesProbe",
+              "file": "service.go",
+              "meaning": "Probing the chat driver before a new start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "NotSupported",
+                  "meaning": "The agent has no chat mode",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "DriverUnavailable",
+                  "meaning": "The agent's chat driver is not available on this machine",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "Incompatible",
+                  "meaning": "The installed agent does not speak the chat protocol AO needs",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "AdmissionCheck",
+              "file": "service.go",
+              "meaning": "The chat driver cannot start the session as asked",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 21,
+                  "name": "DriverUnavailable",
+                  "meaning": "The agent's chat driver is not available on this machine",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "Incompatible",
+                  "meaning": "The installed agent does not speak the chat protocol AO needs",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "PermissionModeUnsupported",
+                  "meaning": "The agent cannot run chat with the requested permission mode",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "SessionRead",
+              "file": "service.go",
+              "meaning": "Reading the session before starting its chat controller failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "ConversationOpen",
+              "file": "service.go",
+              "meaning": "Opening the session's conversation failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "EditRepair",
+              "file": "service.go",
+              "meaning": "Repairing an unfinished conversation edit failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "BranchLoad",
+              "file": "service.go",
+              "meaning": "Loading the conversation's active branch failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "RunningTurnsRead",
+              "file": "service.go",
+              "meaning": "Reading the conversation's running turns before a start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "CompactionConfig",
+              "file": "service.go",
+              "meaning": "Turning off OpenCode auto-compaction in its launch config failed",
+              "status": "active"
+            },
+            {
+              "number": 11,
+              "name": "ForkSettingsRecord",
+              "file": "service.go",
+              "meaning": "Saving the settings of a fork's first start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 12,
+              "name": "AdmissionRecheck",
+              "file": "service.go",
+              "meaning": "The chat driver cannot start the session with the conversation's settings",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 21,
+                  "name": "DriverUnavailable",
+                  "meaning": "The agent's chat driver is not available on this machine",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "Incompatible",
+                  "meaning": "The installed agent does not speak the chat protocol AO needs",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "PermissionModeUnsupported",
+                  "meaning": "The agent cannot run chat with the requested permission mode",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 13,
+              "name": "SettingsRecord",
+              "file": "service.go",
+              "meaning": "Saving the conversation's initial settings failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 14,
+              "name": "EnvPrepare",
+              "file": "service.go",
+              "meaning": "Preparing the chat controller's launch environment failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 15,
+              "name": "DriverStart",
+              "file": "service.go",
+              "meaning": "The agent's chat driver failed to start or resume the conversation",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 16,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "NotSupported",
+                  "meaning": "The agent has no chat mode",
+                  "status": "active"
+                },
+                {
+                  "number": 21,
+                  "name": "DriverUnavailable",
+                  "meaning": "The agent's chat driver is not available on this machine",
+                  "status": "active"
+                },
+                {
+                  "number": 22,
+                  "name": "Incompatible",
+                  "meaning": "The installed agent does not speak the chat protocol AO needs",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "PermissionModeUnsupported",
+                  "meaning": "The agent cannot run chat with the requested permission mode",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "An earlier chat host may still own the session and AO could not safely replace it",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "ResumeFailed",
+                  "meaning": "The stored agent conversation could not be resumed",
+                  "status": "active"
+                },
+                {
+                  "number": 26,
+                  "name": "HostNotRunning",
+                  "meaning": "AO's chat host for the session is not running",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 16,
+              "name": "OpenCodeModeRestore",
+              "file": "service.go",
+              "meaning": "Restoring OpenCode's saved mode after the start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 17,
+              "name": "AuthReconcile",
+              "file": "service.go",
+              "meaning": "Reconciling the conversation's sign-in state failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 18,
+              "name": "ControllerClaim",
+              "file": "service.go",
+              "meaning": "Claiming the session's chat controller failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 19,
+              "name": "QueuedBatchSettle",
+              "file": "service.go",
+              "meaning": "Settling a queued message batch left uncertain by an earlier controller failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 20,
+              "name": "AgyModelPrepare",
+              "file": "service.go",
+              "meaning": "Preparing agy's opening model failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 21,
+              "name": "ControllerReadyNotify",
+              "file": "service.go",
+              "meaning": "Recording the started chat controller on the session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "An earlier chat host may still own the session and AO could not safely replace it",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 300,

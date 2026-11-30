@@ -165,6 +165,242 @@ const (
 	ChatdriverPersistenthostHostStartWaitOwnershipInconclusive ID = "1211000421"
 	// Waiting for a newly launched chat host to become reachable failed. The chat host was started but never became reachable.
 	ChatdriverPersistenthostHostStartWaitHostNeverReady ID = "1211000422"
+	// Waiting for the session's chat controller gate failed. Cause unknown.
+	ServiceChatControllerGateWait ID = "1215000100"
+	// Waiting for the session's chat controller gate failed. The operation did not finish in the time allowed.
+	ServiceChatControllerGateWaitTimeout ID = "1215000101"
+	// Waiting for the session's chat controller gate failed. The operation was stopped on purpose before it finished.
+	ServiceChatControllerGateWaitCancelled ID = "1215000102"
+	// Finding the chat driver for the agent failed. Cause unknown.
+	ServiceChatDriverLookup ID = "1215000200"
+	// Finding the chat driver for the agent failed. The agent has no chat mode.
+	ServiceChatDriverLookupNotSupported ID = "1215000220"
+	// Finding the chat driver for the agent failed. The agent's chat driver is not available on this machine.
+	ServiceChatDriverLookupDriverUnavailable ID = "1215000221"
+	// Probing the chat driver before a new start failed. Cause unknown.
+	ServiceChatCapabilitiesProbe ID = "1215000300"
+	// Probing the chat driver before a new start failed. The operation did not finish in the time allowed.
+	ServiceChatCapabilitiesProbeTimeout ID = "1215000301"
+	// Probing the chat driver before a new start failed. The operation was stopped on purpose before it finished.
+	ServiceChatCapabilitiesProbeCancelled ID = "1215000302"
+	// Probing the chat driver before a new start failed. A program AO needs to run is not installed or not on the PATH.
+	ServiceChatCapabilitiesProbeBinaryMissing ID = "1215000311"
+	// Probing the chat driver before a new start failed. The account with an outside service is signed out or its sign-in expired.
+	ServiceChatCapabilitiesProbeNotSignedIn ID = "1215000315"
+	// Probing the chat driver before a new start failed. The agent has no chat mode.
+	ServiceChatCapabilitiesProbeNotSupported ID = "1215000320"
+	// Probing the chat driver before a new start failed. The agent's chat driver is not available on this machine.
+	ServiceChatCapabilitiesProbeDriverUnavailable ID = "1215000321"
+	// Probing the chat driver before a new start failed. The installed agent does not speak the chat protocol AO needs.
+	ServiceChatCapabilitiesProbeIncompatible ID = "1215000322"
+	// The chat driver cannot start the session as asked. Cause unknown.
+	ServiceChatAdmissionCheck ID = "1215000400"
+	// The chat driver cannot start the session as asked. The agent's chat driver is not available on this machine.
+	ServiceChatAdmissionCheckDriverUnavailable ID = "1215000421"
+	// The chat driver cannot start the session as asked. The installed agent does not speak the chat protocol AO needs.
+	ServiceChatAdmissionCheckIncompatible ID = "1215000422"
+	// The chat driver cannot start the session as asked. The agent cannot run chat with the requested permission mode.
+	ServiceChatAdmissionCheckPermissionModeUnsupported ID = "1215000423"
+	// Reading the session before starting its chat controller failed. Cause unknown.
+	ServiceChatSessionRead ID = "1215000500"
+	// Reading the session before starting its chat controller failed. The operation did not finish in the time allowed.
+	ServiceChatSessionReadTimeout ID = "1215000501"
+	// Reading the session before starting its chat controller failed. The operation was stopped on purpose before it finished.
+	ServiceChatSessionReadCancelled ID = "1215000502"
+	// Reading the session before starting its chat controller failed. There is no free space or quota left on the disk.
+	ServiceChatSessionReadDiskFull ID = "1215000505"
+	// Reading the session before starting its chat controller failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatSessionReadLocked ID = "1215000510"
+	// Reading the session before starting its chat controller failed. The session no longer exists.
+	ServiceChatSessionReadSessionNotFound ID = "1215000527"
+	// Opening the session's conversation failed. Cause unknown.
+	ServiceChatConversationOpen ID = "1215000600"
+	// Opening the session's conversation failed. The operation did not finish in the time allowed.
+	ServiceChatConversationOpenTimeout ID = "1215000601"
+	// Opening the session's conversation failed. The operation was stopped on purpose before it finished.
+	ServiceChatConversationOpenCancelled ID = "1215000602"
+	// Opening the session's conversation failed. There is no free space or quota left on the disk.
+	ServiceChatConversationOpenDiskFull ID = "1215000605"
+	// Opening the session's conversation failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatConversationOpenLocked ID = "1215000610"
+	// Opening the session's conversation failed. The session no longer exists.
+	ServiceChatConversationOpenSessionNotFound ID = "1215000627"
+	// Repairing an unfinished conversation edit failed. Cause unknown.
+	ServiceChatEditRepair ID = "1215000700"
+	// Repairing an unfinished conversation edit failed. The operation did not finish in the time allowed.
+	ServiceChatEditRepairTimeout ID = "1215000701"
+	// Repairing an unfinished conversation edit failed. The operation was stopped on purpose before it finished.
+	ServiceChatEditRepairCancelled ID = "1215000702"
+	// Repairing an unfinished conversation edit failed. There is no free space or quota left on the disk.
+	ServiceChatEditRepairDiskFull ID = "1215000705"
+	// Repairing an unfinished conversation edit failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatEditRepairLocked ID = "1215000710"
+	// Repairing an unfinished conversation edit failed. The session no longer exists.
+	ServiceChatEditRepairSessionNotFound ID = "1215000727"
+	// Loading the conversation's active branch failed. Cause unknown.
+	ServiceChatBranchLoad ID = "1215000800"
+	// Loading the conversation's active branch failed. The operation did not finish in the time allowed.
+	ServiceChatBranchLoadTimeout ID = "1215000801"
+	// Loading the conversation's active branch failed. The operation was stopped on purpose before it finished.
+	ServiceChatBranchLoadCancelled ID = "1215000802"
+	// Loading the conversation's active branch failed. There is no free space or quota left on the disk.
+	ServiceChatBranchLoadDiskFull ID = "1215000805"
+	// Loading the conversation's active branch failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatBranchLoadLocked ID = "1215000810"
+	// Loading the conversation's active branch failed. The session no longer exists.
+	ServiceChatBranchLoadSessionNotFound ID = "1215000827"
+	// Reading the conversation's running turns before a start failed. Cause unknown.
+	ServiceChatRunningTurnsRead ID = "1215000900"
+	// Reading the conversation's running turns before a start failed. The operation did not finish in the time allowed.
+	ServiceChatRunningTurnsReadTimeout ID = "1215000901"
+	// Reading the conversation's running turns before a start failed. The operation was stopped on purpose before it finished.
+	ServiceChatRunningTurnsReadCancelled ID = "1215000902"
+	// Reading the conversation's running turns before a start failed. There is no free space or quota left on the disk.
+	ServiceChatRunningTurnsReadDiskFull ID = "1215000905"
+	// Reading the conversation's running turns before a start failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatRunningTurnsReadLocked ID = "1215000910"
+	// Reading the conversation's running turns before a start failed. The session no longer exists.
+	ServiceChatRunningTurnsReadSessionNotFound ID = "1215000927"
+	// Turning off OpenCode auto-compaction in its launch config failed. Cause unknown.
+	ServiceChatCompactionConfig ID = "1215001000"
+	// Saving the settings of a fork's first start failed. Cause unknown.
+	ServiceChatForkSettingsRecord ID = "1215001100"
+	// Saving the settings of a fork's first start failed. The operation did not finish in the time allowed.
+	ServiceChatForkSettingsRecordTimeout ID = "1215001101"
+	// Saving the settings of a fork's first start failed. The operation was stopped on purpose before it finished.
+	ServiceChatForkSettingsRecordCancelled ID = "1215001102"
+	// Saving the settings of a fork's first start failed. There is no free space or quota left on the disk.
+	ServiceChatForkSettingsRecordDiskFull ID = "1215001105"
+	// Saving the settings of a fork's first start failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatForkSettingsRecordLocked ID = "1215001110"
+	// Saving the settings of a fork's first start failed. The session no longer exists.
+	ServiceChatForkSettingsRecordSessionNotFound ID = "1215001127"
+	// The chat driver cannot start the session with the conversation's settings. Cause unknown.
+	ServiceChatAdmissionRecheck ID = "1215001200"
+	// The chat driver cannot start the session with the conversation's settings. The agent's chat driver is not available on this machine.
+	ServiceChatAdmissionRecheckDriverUnavailable ID = "1215001221"
+	// The chat driver cannot start the session with the conversation's settings. The installed agent does not speak the chat protocol AO needs.
+	ServiceChatAdmissionRecheckIncompatible ID = "1215001222"
+	// The chat driver cannot start the session with the conversation's settings. The agent cannot run chat with the requested permission mode.
+	ServiceChatAdmissionRecheckPermissionModeUnsupported ID = "1215001223"
+	// Saving the conversation's initial settings failed. Cause unknown.
+	ServiceChatSettingsRecord ID = "1215001300"
+	// Saving the conversation's initial settings failed. The operation did not finish in the time allowed.
+	ServiceChatSettingsRecordTimeout ID = "1215001301"
+	// Saving the conversation's initial settings failed. The operation was stopped on purpose before it finished.
+	ServiceChatSettingsRecordCancelled ID = "1215001302"
+	// Saving the conversation's initial settings failed. There is no free space or quota left on the disk.
+	ServiceChatSettingsRecordDiskFull ID = "1215001305"
+	// Saving the conversation's initial settings failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatSettingsRecordLocked ID = "1215001310"
+	// Saving the conversation's initial settings failed. The session no longer exists.
+	ServiceChatSettingsRecordSessionNotFound ID = "1215001327"
+	// Preparing the chat controller's launch environment failed. Cause unknown.
+	ServiceChatEnvPrepare ID = "1215001400"
+	// Preparing the chat controller's launch environment failed. The operation did not finish in the time allowed.
+	ServiceChatEnvPrepareTimeout ID = "1215001401"
+	// Preparing the chat controller's launch environment failed. The operation was stopped on purpose before it finished.
+	ServiceChatEnvPrepareCancelled ID = "1215001402"
+	// Preparing the chat controller's launch environment failed. The OS refused access to a file, folder or action.
+	ServiceChatEnvPreparePermissionDenied ID = "1215001403"
+	// Preparing the chat controller's launch environment failed. A file or folder that should exist does not.
+	ServiceChatEnvPrepareNotFound ID = "1215001407"
+	// The agent's chat driver failed to start or resume the conversation. Cause unknown.
+	ServiceChatDriverStart ID = "1215001500"
+	// The agent's chat driver failed to start or resume the conversation. The operation did not finish in the time allowed.
+	ServiceChatDriverStartTimeout ID = "1215001501"
+	// The agent's chat driver failed to start or resume the conversation. The operation was stopped on purpose before it finished.
+	ServiceChatDriverStartCancelled ID = "1215001502"
+	// The agent's chat driver failed to start or resume the conversation. The OS refused access to a file, folder or action.
+	ServiceChatDriverStartPermissionDenied ID = "1215001503"
+	// The agent's chat driver failed to start or resume the conversation. A file or folder that should exist does not.
+	ServiceChatDriverStartNotFound ID = "1215001507"
+	// The agent's chat driver failed to start or resume the conversation. A program AO needs to run is not installed or not on the PATH.
+	ServiceChatDriverStartBinaryMissing ID = "1215001511"
+	// The agent's chat driver failed to start or resume the conversation. The account with an outside service is signed out or its sign-in expired.
+	ServiceChatDriverStartNotSignedIn ID = "1215001515"
+	// The agent's chat driver failed to start or resume the conversation. An outside service refused the request because of its rate or usage limit.
+	ServiceChatDriverStartRateLimited ID = "1215001516"
+	// The agent's chat driver failed to start or resume the conversation. The agent has no chat mode.
+	ServiceChatDriverStartNotSupported ID = "1215001520"
+	// The agent's chat driver failed to start or resume the conversation. The agent's chat driver is not available on this machine.
+	ServiceChatDriverStartDriverUnavailable ID = "1215001521"
+	// The agent's chat driver failed to start or resume the conversation. The installed agent does not speak the chat protocol AO needs.
+	ServiceChatDriverStartIncompatible ID = "1215001522"
+	// The agent's chat driver failed to start or resume the conversation. The agent cannot run chat with the requested permission mode.
+	ServiceChatDriverStartPermissionModeUnsupported ID = "1215001523"
+	// The agent's chat driver failed to start or resume the conversation. An earlier chat host may still own the session and AO could not safely replace it.
+	ServiceChatDriverStartRecoveryInconclusive ID = "1215001524"
+	// The agent's chat driver failed to start or resume the conversation. The stored agent conversation could not be resumed.
+	ServiceChatDriverStartResumeFailed ID = "1215001525"
+	// The agent's chat driver failed to start or resume the conversation. AO's chat host for the session is not running.
+	ServiceChatDriverStartHostNotRunning ID = "1215001526"
+	// Restoring OpenCode's saved mode after the start failed. Cause unknown.
+	ServiceChatOpenCodeModeRestore ID = "1215001600"
+	// Restoring OpenCode's saved mode after the start failed. The operation did not finish in the time allowed.
+	ServiceChatOpenCodeModeRestoreTimeout ID = "1215001601"
+	// Restoring OpenCode's saved mode after the start failed. The operation was stopped on purpose before it finished.
+	ServiceChatOpenCodeModeRestoreCancelled ID = "1215001602"
+	// Restoring OpenCode's saved mode after the start failed. The account with an outside service is signed out or its sign-in expired.
+	ServiceChatOpenCodeModeRestoreNotSignedIn ID = "1215001615"
+	// Reconciling the conversation's sign-in state failed. Cause unknown.
+	ServiceChatAuthReconcile ID = "1215001700"
+	// Reconciling the conversation's sign-in state failed. The operation did not finish in the time allowed.
+	ServiceChatAuthReconcileTimeout ID = "1215001701"
+	// Reconciling the conversation's sign-in state failed. The operation was stopped on purpose before it finished.
+	ServiceChatAuthReconcileCancelled ID = "1215001702"
+	// Reconciling the conversation's sign-in state failed. There is no free space or quota left on the disk.
+	ServiceChatAuthReconcileDiskFull ID = "1215001705"
+	// Reconciling the conversation's sign-in state failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatAuthReconcileLocked ID = "1215001710"
+	// Reconciling the conversation's sign-in state failed. The session no longer exists.
+	ServiceChatAuthReconcileSessionNotFound ID = "1215001727"
+	// Claiming the session's chat controller failed. Cause unknown.
+	ServiceChatControllerClaim ID = "1215001800"
+	// Claiming the session's chat controller failed. The operation did not finish in the time allowed.
+	ServiceChatControllerClaimTimeout ID = "1215001801"
+	// Claiming the session's chat controller failed. The operation was stopped on purpose before it finished.
+	ServiceChatControllerClaimCancelled ID = "1215001802"
+	// Claiming the session's chat controller failed. There is no free space or quota left on the disk.
+	ServiceChatControllerClaimDiskFull ID = "1215001805"
+	// Claiming the session's chat controller failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatControllerClaimLocked ID = "1215001810"
+	// Claiming the session's chat controller failed. The session no longer exists.
+	ServiceChatControllerClaimSessionNotFound ID = "1215001827"
+	// Settling a queued message batch left uncertain by an earlier controller failed. Cause unknown.
+	ServiceChatQueuedBatchSettle ID = "1215001900"
+	// Settling a queued message batch left uncertain by an earlier controller failed. The operation did not finish in the time allowed.
+	ServiceChatQueuedBatchSettleTimeout ID = "1215001901"
+	// Settling a queued message batch left uncertain by an earlier controller failed. The operation was stopped on purpose before it finished.
+	ServiceChatQueuedBatchSettleCancelled ID = "1215001902"
+	// Settling a queued message batch left uncertain by an earlier controller failed. There is no free space or quota left on the disk.
+	ServiceChatQueuedBatchSettleDiskFull ID = "1215001905"
+	// Settling a queued message batch left uncertain by an earlier controller failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatQueuedBatchSettleLocked ID = "1215001910"
+	// Settling a queued message batch left uncertain by an earlier controller failed. The session no longer exists.
+	ServiceChatQueuedBatchSettleSessionNotFound ID = "1215001927"
+	// Preparing agy's opening model failed. Cause unknown.
+	ServiceChatAgyModelPrepare ID = "1215002000"
+	// Preparing agy's opening model failed. The operation did not finish in the time allowed.
+	ServiceChatAgyModelPrepareTimeout ID = "1215002001"
+	// Preparing agy's opening model failed. The operation was stopped on purpose before it finished.
+	ServiceChatAgyModelPrepareCancelled ID = "1215002002"
+	// Preparing agy's opening model failed. The account with an outside service is signed out or its sign-in expired.
+	ServiceChatAgyModelPrepareNotSignedIn ID = "1215002015"
+	// Recording the started chat controller on the session failed. Cause unknown.
+	ServiceChatControllerReadyNotify ID = "1215002100"
+	// Recording the started chat controller on the session failed. The operation did not finish in the time allowed.
+	ServiceChatControllerReadyNotifyTimeout ID = "1215002101"
+	// Recording the started chat controller on the session failed. The operation was stopped on purpose before it finished.
+	ServiceChatControllerReadyNotifyCancelled ID = "1215002102"
+	// Recording the started chat controller on the session failed. There is no free space or quota left on the disk.
+	ServiceChatControllerReadyNotifyDiskFull ID = "1215002105"
+	// Recording the started chat controller on the session failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatControllerReadyNotifyLocked ID = "1215002110"
+	// Recording the started chat controller on the session failed. An earlier chat host may still own the session and AO could not safely replace it.
+	ServiceChatControllerReadyNotifyRecoveryInconclusive ID = "1215002124"
+	// Recording the started chat controller on the session failed. The session no longer exists.
+	ServiceChatControllerReadyNotifySessionNotFound ID = "1215002127"
 	// Checking the worktree request (project, session and branch) failed. Cause unknown.
 	WorkspaceGitworktreeConfigValidate ID = "1418000100"
 	// Checking the worktree request (project, session and branch) failed. A project, session or path name would leave the managed folder.
@@ -767,6 +1003,26 @@ const (
 	ChatdriverPersistenthostCauseInvalidRequest Cause = 23
 )
 
+// ServiceChat causes.
+const (
+	// The agent has no chat mode.
+	ServiceChatCauseNotSupported Cause = 20
+	// The agent's chat driver is not available on this machine.
+	ServiceChatCauseDriverUnavailable Cause = 21
+	// The installed agent does not speak the chat protocol AO needs.
+	ServiceChatCauseIncompatible Cause = 22
+	// The agent cannot run chat with the requested permission mode.
+	ServiceChatCausePermissionModeUnsupported Cause = 23
+	// An earlier chat host may still own the session and AO could not safely replace it.
+	ServiceChatCauseRecoveryInconclusive Cause = 24
+	// The stored agent conversation could not be resumed.
+	ServiceChatCauseResumeFailed Cause = 25
+	// AO's chat host for the session is not running.
+	ServiceChatCauseHostNotRunning Cause = 26
+	// The session no longer exists.
+	ServiceChatCauseSessionNotFound Cause = 27
+)
+
 // WorkspaceGitworktree causes.
 const (
 	// The branch already exists or is checked out in another worktree.
@@ -847,6 +1103,48 @@ var (
 	ChatdriverPersistenthostHostSpawnCauses = Causes{0: ChatdriverPersistenthostHostSpawn, CauseTimeout: ChatdriverPersistenthostHostSpawnTimeout, CauseCancelled: ChatdriverPersistenthostHostSpawnCancelled, CausePermissionDenied: ChatdriverPersistenthostHostSpawnPermissionDenied, CauseNotFound: ChatdriverPersistenthostHostSpawnNotFound, CauseBinaryMissing: ChatdriverPersistenthostHostSpawnBinaryMissing}
 	// Waiting for a newly launched chat host to become reachable failed.
 	ChatdriverPersistenthostHostStartWaitCauses = Causes{0: ChatdriverPersistenthostHostStartWait, CauseTimeout: ChatdriverPersistenthostHostStartWaitTimeout, CauseCancelled: ChatdriverPersistenthostHostStartWaitCancelled, ChatdriverPersistenthostCauseIncompatible: ChatdriverPersistenthostHostStartWaitIncompatible, ChatdriverPersistenthostCauseOwnershipInconclusive: ChatdriverPersistenthostHostStartWaitOwnershipInconclusive, ChatdriverPersistenthostCauseHostNeverReady: ChatdriverPersistenthostHostStartWaitHostNeverReady}
+	// Waiting for the session's chat controller gate failed.
+	ServiceChatControllerGateWaitCauses = Causes{0: ServiceChatControllerGateWait, CauseTimeout: ServiceChatControllerGateWaitTimeout, CauseCancelled: ServiceChatControllerGateWaitCancelled}
+	// Finding the chat driver for the agent failed.
+	ServiceChatDriverLookupCauses = Causes{0: ServiceChatDriverLookup, ServiceChatCauseNotSupported: ServiceChatDriverLookupNotSupported, ServiceChatCauseDriverUnavailable: ServiceChatDriverLookupDriverUnavailable}
+	// Probing the chat driver before a new start failed.
+	ServiceChatCapabilitiesProbeCauses = Causes{0: ServiceChatCapabilitiesProbe, CauseTimeout: ServiceChatCapabilitiesProbeTimeout, CauseCancelled: ServiceChatCapabilitiesProbeCancelled, CauseBinaryMissing: ServiceChatCapabilitiesProbeBinaryMissing, CauseNotSignedIn: ServiceChatCapabilitiesProbeNotSignedIn, ServiceChatCauseNotSupported: ServiceChatCapabilitiesProbeNotSupported, ServiceChatCauseDriverUnavailable: ServiceChatCapabilitiesProbeDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatCapabilitiesProbeIncompatible}
+	// The chat driver cannot start the session as asked.
+	ServiceChatAdmissionCheckCauses = Causes{0: ServiceChatAdmissionCheck, ServiceChatCauseDriverUnavailable: ServiceChatAdmissionCheckDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatAdmissionCheckIncompatible, ServiceChatCausePermissionModeUnsupported: ServiceChatAdmissionCheckPermissionModeUnsupported}
+	// Reading the session before starting its chat controller failed.
+	ServiceChatSessionReadCauses = Causes{0: ServiceChatSessionRead, CauseTimeout: ServiceChatSessionReadTimeout, CauseCancelled: ServiceChatSessionReadCancelled, CauseDiskFull: ServiceChatSessionReadDiskFull, CauseLocked: ServiceChatSessionReadLocked, ServiceChatCauseSessionNotFound: ServiceChatSessionReadSessionNotFound}
+	// Opening the session's conversation failed.
+	ServiceChatConversationOpenCauses = Causes{0: ServiceChatConversationOpen, CauseTimeout: ServiceChatConversationOpenTimeout, CauseCancelled: ServiceChatConversationOpenCancelled, CauseDiskFull: ServiceChatConversationOpenDiskFull, CauseLocked: ServiceChatConversationOpenLocked, ServiceChatCauseSessionNotFound: ServiceChatConversationOpenSessionNotFound}
+	// Repairing an unfinished conversation edit failed.
+	ServiceChatEditRepairCauses = Causes{0: ServiceChatEditRepair, CauseTimeout: ServiceChatEditRepairTimeout, CauseCancelled: ServiceChatEditRepairCancelled, CauseDiskFull: ServiceChatEditRepairDiskFull, CauseLocked: ServiceChatEditRepairLocked, ServiceChatCauseSessionNotFound: ServiceChatEditRepairSessionNotFound}
+	// Loading the conversation's active branch failed.
+	ServiceChatBranchLoadCauses = Causes{0: ServiceChatBranchLoad, CauseTimeout: ServiceChatBranchLoadTimeout, CauseCancelled: ServiceChatBranchLoadCancelled, CauseDiskFull: ServiceChatBranchLoadDiskFull, CauseLocked: ServiceChatBranchLoadLocked, ServiceChatCauseSessionNotFound: ServiceChatBranchLoadSessionNotFound}
+	// Reading the conversation's running turns before a start failed.
+	ServiceChatRunningTurnsReadCauses = Causes{0: ServiceChatRunningTurnsRead, CauseTimeout: ServiceChatRunningTurnsReadTimeout, CauseCancelled: ServiceChatRunningTurnsReadCancelled, CauseDiskFull: ServiceChatRunningTurnsReadDiskFull, CauseLocked: ServiceChatRunningTurnsReadLocked, ServiceChatCauseSessionNotFound: ServiceChatRunningTurnsReadSessionNotFound}
+	// Turning off OpenCode auto-compaction in its launch config failed.
+	ServiceChatCompactionConfigCauses = Causes{0: ServiceChatCompactionConfig}
+	// Saving the settings of a fork's first start failed.
+	ServiceChatForkSettingsRecordCauses = Causes{0: ServiceChatForkSettingsRecord, CauseTimeout: ServiceChatForkSettingsRecordTimeout, CauseCancelled: ServiceChatForkSettingsRecordCancelled, CauseDiskFull: ServiceChatForkSettingsRecordDiskFull, CauseLocked: ServiceChatForkSettingsRecordLocked, ServiceChatCauseSessionNotFound: ServiceChatForkSettingsRecordSessionNotFound}
+	// The chat driver cannot start the session with the conversation's settings.
+	ServiceChatAdmissionRecheckCauses = Causes{0: ServiceChatAdmissionRecheck, ServiceChatCauseDriverUnavailable: ServiceChatAdmissionRecheckDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatAdmissionRecheckIncompatible, ServiceChatCausePermissionModeUnsupported: ServiceChatAdmissionRecheckPermissionModeUnsupported}
+	// Saving the conversation's initial settings failed.
+	ServiceChatSettingsRecordCauses = Causes{0: ServiceChatSettingsRecord, CauseTimeout: ServiceChatSettingsRecordTimeout, CauseCancelled: ServiceChatSettingsRecordCancelled, CauseDiskFull: ServiceChatSettingsRecordDiskFull, CauseLocked: ServiceChatSettingsRecordLocked, ServiceChatCauseSessionNotFound: ServiceChatSettingsRecordSessionNotFound}
+	// Preparing the chat controller's launch environment failed.
+	ServiceChatEnvPrepareCauses = Causes{0: ServiceChatEnvPrepare, CauseTimeout: ServiceChatEnvPrepareTimeout, CauseCancelled: ServiceChatEnvPrepareCancelled, CausePermissionDenied: ServiceChatEnvPreparePermissionDenied, CauseNotFound: ServiceChatEnvPrepareNotFound}
+	// The agent's chat driver failed to start or resume the conversation.
+	ServiceChatDriverStartCauses = Causes{0: ServiceChatDriverStart, CauseTimeout: ServiceChatDriverStartTimeout, CauseCancelled: ServiceChatDriverStartCancelled, CausePermissionDenied: ServiceChatDriverStartPermissionDenied, CauseNotFound: ServiceChatDriverStartNotFound, CauseBinaryMissing: ServiceChatDriverStartBinaryMissing, CauseNotSignedIn: ServiceChatDriverStartNotSignedIn, CauseRateLimited: ServiceChatDriverStartRateLimited, ServiceChatCauseNotSupported: ServiceChatDriverStartNotSupported, ServiceChatCauseDriverUnavailable: ServiceChatDriverStartDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatDriverStartIncompatible, ServiceChatCausePermissionModeUnsupported: ServiceChatDriverStartPermissionModeUnsupported, ServiceChatCauseRecoveryInconclusive: ServiceChatDriverStartRecoveryInconclusive, ServiceChatCauseResumeFailed: ServiceChatDriverStartResumeFailed, ServiceChatCauseHostNotRunning: ServiceChatDriverStartHostNotRunning}
+	// Restoring OpenCode's saved mode after the start failed.
+	ServiceChatOpenCodeModeRestoreCauses = Causes{0: ServiceChatOpenCodeModeRestore, CauseTimeout: ServiceChatOpenCodeModeRestoreTimeout, CauseCancelled: ServiceChatOpenCodeModeRestoreCancelled, CauseNotSignedIn: ServiceChatOpenCodeModeRestoreNotSignedIn}
+	// Reconciling the conversation's sign-in state failed.
+	ServiceChatAuthReconcileCauses = Causes{0: ServiceChatAuthReconcile, CauseTimeout: ServiceChatAuthReconcileTimeout, CauseCancelled: ServiceChatAuthReconcileCancelled, CauseDiskFull: ServiceChatAuthReconcileDiskFull, CauseLocked: ServiceChatAuthReconcileLocked, ServiceChatCauseSessionNotFound: ServiceChatAuthReconcileSessionNotFound}
+	// Claiming the session's chat controller failed.
+	ServiceChatControllerClaimCauses = Causes{0: ServiceChatControllerClaim, CauseTimeout: ServiceChatControllerClaimTimeout, CauseCancelled: ServiceChatControllerClaimCancelled, CauseDiskFull: ServiceChatControllerClaimDiskFull, CauseLocked: ServiceChatControllerClaimLocked, ServiceChatCauseSessionNotFound: ServiceChatControllerClaimSessionNotFound}
+	// Settling a queued message batch left uncertain by an earlier controller failed.
+	ServiceChatQueuedBatchSettleCauses = Causes{0: ServiceChatQueuedBatchSettle, CauseTimeout: ServiceChatQueuedBatchSettleTimeout, CauseCancelled: ServiceChatQueuedBatchSettleCancelled, CauseDiskFull: ServiceChatQueuedBatchSettleDiskFull, CauseLocked: ServiceChatQueuedBatchSettleLocked, ServiceChatCauseSessionNotFound: ServiceChatQueuedBatchSettleSessionNotFound}
+	// Preparing agy's opening model failed.
+	ServiceChatAgyModelPrepareCauses = Causes{0: ServiceChatAgyModelPrepare, CauseTimeout: ServiceChatAgyModelPrepareTimeout, CauseCancelled: ServiceChatAgyModelPrepareCancelled, CauseNotSignedIn: ServiceChatAgyModelPrepareNotSignedIn}
+	// Recording the started chat controller on the session failed.
+	ServiceChatControllerReadyNotifyCauses = Causes{0: ServiceChatControllerReadyNotify, CauseTimeout: ServiceChatControllerReadyNotifyTimeout, CauseCancelled: ServiceChatControllerReadyNotifyCancelled, CauseDiskFull: ServiceChatControllerReadyNotifyDiskFull, CauseLocked: ServiceChatControllerReadyNotifyLocked, ServiceChatCauseRecoveryInconclusive: ServiceChatControllerReadyNotifyRecoveryInconclusive, ServiceChatCauseSessionNotFound: ServiceChatControllerReadyNotifySessionNotFound}
 	// Checking the worktree request (project, session and branch) failed.
 	WorkspaceGitworktreeConfigValidateCauses = Causes{0: WorkspaceGitworktreeConfigValidate, WorkspaceGitworktreeCauseUnsafePath: WorkspaceGitworktreeConfigValidateUnsafePath}
 	// Finding the project's repository folder failed.
