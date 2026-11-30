@@ -37,6 +37,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // Sentinel errors returned by the Session Manager; callers match them with
@@ -1152,7 +1153,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		cfg.RequestedMode = domain.SessionModeTUI
 	}
 	if cfg.RequestedOutput == domain.RequestedOutputArtifact && m.artifactDir("") == "" {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", ErrArtifactOutputUnavailable)
+		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerArtifactOutputCheckCauses, fmt.Errorf("spawn: %w", ErrArtifactOutputUnavailable))
 	}
 	if cfg.ClientRequestID != "" {
 		existing, found, err := m.store.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
@@ -1235,7 +1236,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					}
 				}
 				if !allowed {
-					return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling)
+					return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerPermissionCeilingCheckCauses, fmt.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling))
 				}
 			}
 			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
@@ -1247,11 +1248,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// so a project can default workers to one agent and orchestrators to another.
 	cfg.Harness = resolvedHarness
 	if cfg.Harness == "" {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
+		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerHarnessRequiredCheckCauses, fmt.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind)))
 	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerHarnessUseBeginCauses, fmt.Errorf("spawn: %w", err))
 	}
 	defer func() {
 		if releaseHarness != nil {
@@ -1262,13 +1263,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// after CreateSession would leave a terminated orphan row and waste a
 	// worktree on a spawn that can never launch.
 	if _, ok := m.agents.Agent(cfg.Harness); !ok {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
+		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerHarnessKnownCheckCauses, fmt.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness))
 	}
 	// A chat-only harness has no terminal interface, so Chat is its only mode
 	// and a terminal request is refused before any durable state exists.
 	if cfg.Harness.ChatOnly() {
 		if cfg.RequestedMode == domain.SessionModeTUI {
-			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %s supports Chat only", ErrTerminalUnsupported, cfg.Harness)
+			return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerTerminalModeCheckCauses, fmt.Errorf("spawn: %w: %s supports Chat only", ErrTerminalUnsupported, cfg.Harness))
 		}
 		cfg.RequestedMode = domain.SessionModeChat
 	}
@@ -1278,7 +1279,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == domain.HarnessUnreal {
 		if cfg.AgentConfig.Permissions == "" {
 			if projectPermission != "" && projectPermission != ports.PermissionModeBypassPermissions {
-				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: Unreal Agent requires bypass-permissions; choose it explicitly to start this session with project permission %q", ErrSpawnPermissionExceedsPolicy, projectPermission)
+				return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerUnrealPermissionCheckCauses, fmt.Errorf("spawn: %w: Unreal Agent requires bypass-permissions; choose it explicitly to start this session with project permission %q", ErrSpawnPermissionExceedsPolicy, projectPermission))
 			}
 			cfg.AgentConfig.Permissions = ports.PermissionModeBypassPermissions
 		}
@@ -1297,7 +1298,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	explicitModel := cfg.AgentConfig.Model != ""
 	agentConfig := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
+		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerModelValidateCauses, fmt.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error()))
 	}
 	// Resolve the controller mode here, before anything durable is created, for
 	// the same reason an unknown harness is rejected above: an explicit Chat
@@ -1324,7 +1325,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if mode == domain.SessionModeChat {
 		if m.chat == nil {
 			if modeExplicitlyRequested {
-				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: chat mode is not available in this build", ports.ErrChatUnsupported)
+				return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerChatModeCheckCauses, fmt.Errorf("spawn: %w: chat mode is not available in this build", ports.ErrChatUnsupported))
 			}
 			m.logger.Warn("spawn: default Chat unavailable; falling back to TUI",
 				"harness", cfg.Harness, "error", ports.ErrChatUnsupported)
@@ -1332,7 +1333,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		} else {
 			env, err := m.chatPreflightEnv(cfg, project.Config.Env)
 			if err != nil {
-				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+				return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerChatPreflightEnvCauses, fmt.Errorf("spawn: %w", err))
 			}
 			if err := m.preflightChat(ctx, cfg.Harness, agentConfig.Permissions, env); err != nil {
 				fallbackAllowed := errors.Is(err, ports.ErrChatUnsupported) ||
@@ -1341,7 +1342,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					errors.Is(err, ports.ErrChatAuthRequired)
 				if modeExplicitlyRequested || !fallbackAllowed ||
 					errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", agentlaunch.RedactError(err, project.Config.Env))
+					return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", redactedAt(errid.SessionManagerChatPreflightCauses, err, project.Config.Env))
 				}
 				m.logger.Warn("spawn: default Chat unavailable; falling back to TUI",
 					"harness", cfg.Harness, "error", agentlaunch.RedactError(err, project.Config.Env))
@@ -1355,7 +1356,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			resolved, err := m.resolveAgentConfig(ctx, chatCfg, project.Config)
 			checked(err)
 			if err != nil {
-				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+				return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerChatAgentConfigResolveCauses, fmt.Errorf("spawn: %w", err))
 			}
 			cfg.AgentConfig = resolved
 			cfg.AgentConfigResolved = true
@@ -1371,7 +1372,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
 		checked(err)
 		if err != nil {
-			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+			return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerTUIAgentConfigResolveCauses, fmt.Errorf("spawn: %w", err))
 		}
 		cfg.AgentConfig = resolved
 		cfg.AgentConfigResolved = true
@@ -1390,7 +1391,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// prerequisites are not its concern.
 	if mode == domain.SessionModeTUI {
 		if err := m.validateRuntimePrerequisites(); err != nil {
-			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+			return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerRuntimePrerequisiteCheckCauses, fmt.Errorf("spawn: %w", err))
 		}
 	}
 
@@ -1464,7 +1465,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			} else {
 				m.rollbackSpawnSeedRow(ctx, id)
 			}
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, atPlace(errid.SessionManagerAgentAccountResolveCauses, err))
 		}
 	}
 	// The system prompt embeds the artifact directory path, so the directory
@@ -1677,7 +1678,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	provisioned(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceProvision, err)
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceProvision, atPlace(errid.SessionManagerSetupRunCauses, err))
 	}
 
 	// CLI agents receive the prompt as text and cannot consume inline binary
@@ -1720,7 +1721,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		if cfg.AutomationRunID != nil {
 			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
-				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerChatAutomationLaunchCompleteCauses, err))
 			}
 			rec, err = m.getRecord(ctx, id)
 			if err != nil {
@@ -1729,7 +1730,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		if cfg.ClientRequestID != "" {
 			if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
-				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerChatClientRequestCommitCauses, err))
 			}
 		}
 		namingHandedOff = true
@@ -1821,14 +1822,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	delivery, err := agent.GetPromptDeliveryStrategy(ctx, launchCfg)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPromptDelivery, err)
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPromptDelivery, atPlace(errid.SessionManagerPromptDeliveryStrategyCauses, err))
 	}
 	afterStartPrompt := launchPrompt
 	if delivery == ports.PromptDeliveryAfterStart {
 		afterStartPrompt, err = buildAfterStartPrompt(ctx, agent, launchCfg)
 		if err != nil {
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPromptDelivery, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPromptDelivery, atPlace(errid.SessionManagerAfterStartPromptBuildCauses, err))
 		}
 		launchCfg.Prompt = ""
 	}
@@ -1941,31 +1942,31 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, runtimeDestroyed && workspaceDestroyed)
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerSessionUpdateCauses, err))
 		}
 	}
 	if err := m.lcm.MarkSpawned(ctx, id, metadata); err != nil {
 		runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 		m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 		m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerMarkSpawnedCauses, err))
 	}
 	if delivery == ports.PromptDeliveryAfterStart {
 		if err := m.deliverAfterStartPrompt(ctx, agent, launchCfg, handle, id, afterStartPrompt); err != nil {
 			runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, runtimeDestroyed && workspaceDestroyed)
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAfterStartPromptDeliverCauses, err))
 		}
 	}
 	if cfg.AutomationRunID != nil {
 		if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerAutomationLaunchCompleteCauses, err))
 		}
 	}
 	if cfg.ClientRequestID != "" {
 		if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerClientRequestCommitCauses, err))
 		}
 	}
 	rec, err = m.getRecord(ctx, id)

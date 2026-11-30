@@ -87,6 +87,246 @@ const (
 	ServiceSessionAutoSpawnPausedCheck ID = "1104001400"
 	// Automatic starts for this launch configuration are paused after repeated failures. Automatic starts for this launch configuration are paused after repeated failures.
 	ServiceSessionAutoSpawnPausedCheckAutoSpawnPaused ID = "1104001425"
+	// The session asks for artifact output this daemon cannot give. Cause unknown.
+	SessionManagerArtifactOutputCheck ID = "1108000100"
+	// The session asks for artifact output this daemon cannot give. The daemon cannot give the session artifact output.
+	SessionManagerArtifactOutputCheckArtifactOutputUnavailable ID = "1108000128"
+	// The requested permission mode is above the project's ceiling. Cause unknown.
+	SessionManagerPermissionCeilingCheck ID = "1108000200"
+	// The requested permission mode is above the project's ceiling. The permission mode is above what the project allows.
+	SessionManagerPermissionCeilingCheckPermissionExceedsPolicy ID = "1108000224"
+	// No agent was named and the project sets none for this kind of session. Cause unknown.
+	SessionManagerHarnessRequiredCheck ID = "1108000300"
+	// No agent was named and the project sets none for this kind of session. No agent was named for the session and the project sets none.
+	SessionManagerHarnessRequiredCheckHarnessRequired ID = "1108000320"
+	// The session's agent is being installed or updated. Cause unknown.
+	SessionManagerHarnessUseBegin ID = "1108000400"
+	// The session's agent is being installed or updated. The agent is being installed or updated.
+	SessionManagerHarnessUseBeginInstallActive ID = "1108000421"
+	// The named agent is not one AO knows. Cause unknown.
+	SessionManagerHarnessKnownCheck ID = "1108000500"
+	// The named agent is not one AO knows. The agent is not one AO knows.
+	SessionManagerHarnessKnownCheckUnknownHarness ID = "1108000522"
+	// A terminal session was asked for an agent that runs in Chat only. Cause unknown.
+	SessionManagerTerminalModeCheck ID = "1108000600"
+	// A terminal session was asked for an agent that runs in Chat only. The agent runs in Chat only.
+	SessionManagerTerminalModeCheckTerminalUnsupported ID = "1108000623"
+	// Unreal Agent needs bypass-permissions and the project sets a stricter mode. Cause unknown.
+	SessionManagerUnrealPermissionCheck ID = "1108000700"
+	// Unreal Agent needs bypass-permissions and the project sets a stricter mode. The permission mode is above what the project allows.
+	SessionManagerUnrealPermissionCheckPermissionExceedsPolicy ID = "1108000724"
+	// The agent cannot use the requested model. Cause unknown.
+	SessionManagerModelValidate ID = "1108000800"
+	// The agent cannot use the requested model. The agent cannot use the requested model.
+	SessionManagerModelValidateModelUnsupported ID = "1108000825"
+	// Chat was asked for and this build has no Chat. Cause unknown.
+	SessionManagerChatModeCheck ID = "1108000900"
+	// Chat was asked for and this build has no Chat. The agent or this build has no Chat.
+	SessionManagerChatModeCheckChatUnsupported ID = "1108000930"
+	// Building the environment for the Chat preflight failed. Cause unknown.
+	SessionManagerChatPreflightEnv ID = "1108001000"
+	// Building the environment for the Chat preflight failed. The operation did not finish in the time allowed.
+	SessionManagerChatPreflightEnvTimeout ID = "1108001001"
+	// Building the environment for the Chat preflight failed. The operation was stopped on purpose before it finished.
+	SessionManagerChatPreflightEnvCancelled ID = "1108001002"
+	// Checking that the agent can start in Chat failed. Cause unknown.
+	SessionManagerChatPreflight ID = "1108001100"
+	// Checking that the agent can start in Chat failed. The operation did not finish in the time allowed.
+	SessionManagerChatPreflightTimeout ID = "1108001101"
+	// Checking that the agent can start in Chat failed. The operation was stopped on purpose before it finished.
+	SessionManagerChatPreflightCancelled ID = "1108001102"
+	// Checking that the agent can start in Chat failed. A program AO needs to run is not installed or not on the PATH.
+	SessionManagerChatPreflightBinaryMissing ID = "1108001111"
+	// Checking that the agent can start in Chat failed. The account with an outside service is signed out or its sign-in expired.
+	SessionManagerChatPreflightNotSignedIn ID = "1108001115"
+	// Checking that the agent can start in Chat failed. The agent or this build has no Chat.
+	SessionManagerChatPreflightChatUnsupported ID = "1108001130"
+	// Checking that the agent can start in Chat failed. The agent's chat driver is not available on this machine.
+	SessionManagerChatPreflightChatDriverUnavailable ID = "1108001131"
+	// Checking that the agent can start in Chat failed. The installed agent does not speak the chat protocol AO needs.
+	SessionManagerChatPreflightChatDriverIncompatible ID = "1108001132"
+	// Checking that the agent can start in Chat failed. The agent cannot run with the requested permission mode.
+	SessionManagerChatPreflightPermissionModeUnsupported ID = "1108001133"
+	// Resolving the Chat session's model and effort failed. Cause unknown.
+	SessionManagerChatAgentConfigResolve ID = "1108001200"
+	// Resolving the Chat session's model and effort failed. The operation did not finish in the time allowed.
+	SessionManagerChatAgentConfigResolveTimeout ID = "1108001201"
+	// Resolving the Chat session's model and effort failed. The operation was stopped on purpose before it finished.
+	SessionManagerChatAgentConfigResolveCancelled ID = "1108001202"
+	// Resolving the Chat session's model and effort failed. A program AO needs to run is not installed or not on the PATH.
+	SessionManagerChatAgentConfigResolveBinaryMissing ID = "1108001211"
+	// Resolving the Chat session's model and effort failed. The account with an outside service is signed out or its sign-in expired.
+	SessionManagerChatAgentConfigResolveNotSignedIn ID = "1108001215"
+	// Resolving the Chat session's model and effort failed. The agent cannot use the requested model.
+	SessionManagerChatAgentConfigResolveModelUnsupported ID = "1108001225"
+	// Resolving the Chat session's model and effort failed. The agent or model cannot use the requested effort level.
+	SessionManagerChatAgentConfigResolveEffortUnsupported ID = "1108001226"
+	// Resolving the Chat session's model and effort failed. The agent's model catalog could not be read.
+	SessionManagerChatAgentConfigResolveModelCatalogUnavailable ID = "1108001227"
+	// Resolving the terminal session's model and effort failed. Cause unknown.
+	SessionManagerTUIAgentConfigResolve ID = "1108001300"
+	// Resolving the terminal session's model and effort failed. The operation did not finish in the time allowed.
+	SessionManagerTUIAgentConfigResolveTimeout ID = "1108001301"
+	// Resolving the terminal session's model and effort failed. The operation was stopped on purpose before it finished.
+	SessionManagerTUIAgentConfigResolveCancelled ID = "1108001302"
+	// Resolving the terminal session's model and effort failed. A program AO needs to run is not installed or not on the PATH.
+	SessionManagerTUIAgentConfigResolveBinaryMissing ID = "1108001311"
+	// Resolving the terminal session's model and effort failed. The account with an outside service is signed out or its sign-in expired.
+	SessionManagerTUIAgentConfigResolveNotSignedIn ID = "1108001315"
+	// Resolving the terminal session's model and effort failed. The agent cannot use the requested model.
+	SessionManagerTUIAgentConfigResolveModelUnsupported ID = "1108001325"
+	// Resolving the terminal session's model and effort failed. The agent or model cannot use the requested effort level.
+	SessionManagerTUIAgentConfigResolveEffortUnsupported ID = "1108001326"
+	// Resolving the terminal session's model and effort failed. The agent's model catalog could not be read.
+	SessionManagerTUIAgentConfigResolveModelCatalogUnavailable ID = "1108001327"
+	// A program the terminal runtime needs is missing. Cause unknown.
+	SessionManagerRuntimePrerequisiteCheck ID = "1108001400"
+	// A program the terminal runtime needs is missing. A program AO needs to run is not installed or not on the PATH.
+	SessionManagerRuntimePrerequisiteCheckBinaryMissing ID = "1108001411"
+	// A program the terminal runtime needs is missing. A program the terminal runtime needs is missing.
+	SessionManagerRuntimePrerequisiteCheckRuntimePrerequisiteMissing ID = "1108001434"
+	// Choosing the agent account for the session failed. Cause unknown.
+	SessionManagerAgentAccountResolve ID = "1108001500"
+	// Choosing the agent account for the session failed. The operation did not finish in the time allowed.
+	SessionManagerAgentAccountResolveTimeout ID = "1108001501"
+	// Choosing the agent account for the session failed. The operation was stopped on purpose before it finished.
+	SessionManagerAgentAccountResolveCancelled ID = "1108001502"
+	// Choosing the agent account for the session failed. The account with an outside service is signed out or its sign-in expired.
+	SessionManagerAgentAccountResolveNotSignedIn ID = "1108001515"
+	// Choosing the agent account for the session failed. The default agent account is signed out or holds another login, and no other is signed in.
+	SessionManagerAgentAccountResolveAccountUnusable ID = "1108001529"
+	// A setup step for the session's workspace failed. Cause unknown.
+	SessionManagerSetupRun ID = "1108001600"
+	// A setup step for the session's workspace failed. The operation did not finish in the time allowed.
+	SessionManagerSetupRunTimeout ID = "1108001601"
+	// A setup step for the session's workspace failed. The operation was stopped on purpose before it finished.
+	SessionManagerSetupRunCancelled ID = "1108001602"
+	// A setup step for the session's workspace failed. The OS refused access to a file, folder or action.
+	SessionManagerSetupRunPermissionDenied ID = "1108001603"
+	// A setup step for the session's workspace failed. There is no free space or quota left on the disk.
+	SessionManagerSetupRunDiskFull ID = "1108001605"
+	// A setup step for the session's workspace failed. A program AO needs to run is not installed or not on the PATH.
+	SessionManagerSetupRunBinaryMissing ID = "1108001611"
+	// A setup step for the session's workspace failed. A child process was ended by a signal.
+	SessionManagerSetupRunKilled ID = "1108001612"
+	// A setup step for the session's workspace failed. A child process exited with a failure status.
+	SessionManagerSetupRunExitedNonZero ID = "1108001613"
+	// A setup step for the session's workspace failed. A project setup step failed.
+	SessionManagerSetupRunSetupStepFailed ID = "1108001635"
+	// Choosing how to hand the agent its prompt failed. Cause unknown.
+	SessionManagerPromptDeliveryStrategy ID = "1108001700"
+	// Choosing how to hand the agent its prompt failed. The operation did not finish in the time allowed.
+	SessionManagerPromptDeliveryStrategyTimeout ID = "1108001701"
+	// Choosing how to hand the agent its prompt failed. The operation was stopped on purpose before it finished.
+	SessionManagerPromptDeliveryStrategyCancelled ID = "1108001702"
+	// Building the prompt sent after the agent starts failed. Cause unknown.
+	SessionManagerAfterStartPromptBuild ID = "1108001800"
+	// Building the prompt sent after the agent starts failed. The operation did not finish in the time allowed.
+	SessionManagerAfterStartPromptBuildTimeout ID = "1108001801"
+	// Building the prompt sent after the agent starts failed. The operation was stopped on purpose before it finished.
+	SessionManagerAfterStartPromptBuildCancelled ID = "1108001802"
+	// Sending the prompt to the started terminal agent failed. Cause unknown.
+	SessionManagerAfterStartPromptDeliver ID = "1108001900"
+	// Sending the prompt to the started terminal agent failed. The operation did not finish in the time allowed.
+	SessionManagerAfterStartPromptDeliverTimeout ID = "1108001901"
+	// Sending the prompt to the started terminal agent failed. The operation was stopped on purpose before it finished.
+	SessionManagerAfterStartPromptDeliverCancelled ID = "1108001902"
+	// Recording the started terminal session failed. Cause unknown.
+	SessionManagerSessionUpdate ID = "1108002000"
+	// Recording the started terminal session failed. The operation did not finish in the time allowed.
+	SessionManagerSessionUpdateTimeout ID = "1108002001"
+	// Recording the started terminal session failed. The operation was stopped on purpose before it finished.
+	SessionManagerSessionUpdateCancelled ID = "1108002002"
+	// Recording the started terminal session failed. There is no free space or quota left on the disk.
+	SessionManagerSessionUpdateDiskFull ID = "1108002005"
+	// Recording the started terminal session failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerSessionUpdateLocked ID = "1108002010"
+	// Marking the terminal session as started failed. Cause unknown.
+	SessionManagerMarkSpawned ID = "1108002100"
+	// Marking the terminal session as started failed. The operation did not finish in the time allowed.
+	SessionManagerMarkSpawnedTimeout ID = "1108002101"
+	// Marking the terminal session as started failed. The operation was stopped on purpose before it finished.
+	SessionManagerMarkSpawnedCancelled ID = "1108002102"
+	// Marking the terminal session as started failed. There is no free space or quota left on the disk.
+	SessionManagerMarkSpawnedDiskFull ID = "1108002105"
+	// Marking the terminal session as started failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerMarkSpawnedLocked ID = "1108002110"
+	// Recording an automation's terminal launch as complete failed. Cause unknown.
+	SessionManagerAutomationLaunchComplete ID = "1108002200"
+	// Recording an automation's terminal launch as complete failed. The operation did not finish in the time allowed.
+	SessionManagerAutomationLaunchCompleteTimeout ID = "1108002201"
+	// Recording an automation's terminal launch as complete failed. The operation was stopped on purpose before it finished.
+	SessionManagerAutomationLaunchCompleteCancelled ID = "1108002202"
+	// Recording an automation's terminal launch as complete failed. There is no free space or quota left on the disk.
+	SessionManagerAutomationLaunchCompleteDiskFull ID = "1108002205"
+	// Recording an automation's terminal launch as complete failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerAutomationLaunchCompleteLocked ID = "1108002210"
+	// Committing the terminal start's client request failed. Cause unknown.
+	SessionManagerClientRequestCommit ID = "1108002300"
+	// Committing the terminal start's client request failed. The operation did not finish in the time allowed.
+	SessionManagerClientRequestCommitTimeout ID = "1108002301"
+	// Committing the terminal start's client request failed. The operation was stopped on purpose before it finished.
+	SessionManagerClientRequestCommitCancelled ID = "1108002302"
+	// Committing the terminal start's client request failed. There is no free space or quota left on the disk.
+	SessionManagerClientRequestCommitDiskFull ID = "1108002305"
+	// Committing the terminal start's client request failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerClientRequestCommitLocked ID = "1108002310"
+	// Recording an automation's Chat launch as complete failed. Cause unknown.
+	SessionManagerChatAutomationLaunchComplete ID = "1108002400"
+	// Recording an automation's Chat launch as complete failed. The operation did not finish in the time allowed.
+	SessionManagerChatAutomationLaunchCompleteTimeout ID = "1108002401"
+	// Recording an automation's Chat launch as complete failed. The operation was stopped on purpose before it finished.
+	SessionManagerChatAutomationLaunchCompleteCancelled ID = "1108002402"
+	// Recording an automation's Chat launch as complete failed. There is no free space or quota left on the disk.
+	SessionManagerChatAutomationLaunchCompleteDiskFull ID = "1108002405"
+	// Recording an automation's Chat launch as complete failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerChatAutomationLaunchCompleteLocked ID = "1108002410"
+	// Committing the Chat start's client request failed. Cause unknown.
+	SessionManagerChatClientRequestCommit ID = "1108002500"
+	// Committing the Chat start's client request failed. The operation did not finish in the time allowed.
+	SessionManagerChatClientRequestCommitTimeout ID = "1108002501"
+	// Committing the Chat start's client request failed. The operation was stopped on purpose before it finished.
+	SessionManagerChatClientRequestCommitCancelled ID = "1108002502"
+	// Committing the Chat start's client request failed. There is no free space or quota left on the disk.
+	SessionManagerChatClientRequestCommitDiskFull ID = "1108002505"
+	// Committing the Chat start's client request failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerChatClientRequestCommitLocked ID = "1108002510"
+	// Recording the started Chat controller on the session failed. Cause unknown.
+	SessionManagerChatCommit ID = "1108002600"
+	// Recording the started Chat controller on the session failed. The operation did not finish in the time allowed.
+	SessionManagerChatCommitTimeout ID = "1108002601"
+	// Recording the started Chat controller on the session failed. The operation was stopped on purpose before it finished.
+	SessionManagerChatCommitCancelled ID = "1108002602"
+	// Recording the started Chat controller on the session failed. There is no free space or quota left on the disk.
+	SessionManagerChatCommitDiskFull ID = "1108002605"
+	// Recording the started Chat controller on the session failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerChatCommitLocked ID = "1108002610"
+	// Sending the opening prompt to the started Chat agent failed. Cause unknown.
+	SessionManagerChatPromptDeliver ID = "1108002700"
+	// Sending the opening prompt to the started Chat agent failed. The operation did not finish in the time allowed.
+	SessionManagerChatPromptDeliverTimeout ID = "1108002701"
+	// Sending the opening prompt to the started Chat agent failed. The operation was stopped on purpose before it finished.
+	SessionManagerChatPromptDeliverCancelled ID = "1108002702"
+	// Sending the opening prompt to the started Chat agent failed. The account with an outside service is signed out or its sign-in expired.
+	SessionManagerChatPromptDeliverNotSignedIn ID = "1108002715"
+	// Queueing the opening prompt of a background Chat start failed. Cause unknown.
+	SessionManagerAsyncPromptQueue ID = "1108002800"
+	// Queueing the opening prompt of a background Chat start failed. The operation did not finish in the time allowed.
+	SessionManagerAsyncPromptQueueTimeout ID = "1108002801"
+	// Queueing the opening prompt of a background Chat start failed. The operation was stopped on purpose before it finished.
+	SessionManagerAsyncPromptQueueCancelled ID = "1108002802"
+	// Queueing the opening prompt of a background Chat start failed. There is no free space or quota left on the disk.
+	SessionManagerAsyncPromptQueueDiskFull ID = "1108002805"
+	// Queueing the opening prompt of a background Chat start failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerAsyncPromptQueueLocked ID = "1108002810"
+	// Sending the queued opening prompt of a background Chat start failed. Cause unknown.
+	SessionManagerAsyncPromptDrain ID = "1108002900"
+	// Sending the queued opening prompt of a background Chat start failed. The operation did not finish in the time allowed.
+	SessionManagerAsyncPromptDrainTimeout ID = "1108002901"
+	// Sending the queued opening prompt of a background Chat start failed. The operation was stopped on purpose before it finished.
+	SessionManagerAsyncPromptDrainCancelled ID = "1108002902"
+	// Sending the queued opening prompt of a background Chat start failed. The account with an outside service is signed out or its sign-in expired.
+	SessionManagerAsyncPromptDrainNotSignedIn ID = "1108002915"
 	// The chat start was given a workspace path that is not absolute. Cause unknown.
 	ChatdriverAcpWorkspacePathCheck ID = "1200000100"
 	// The chat start was given a workspace path that is not absolute. The start request is malformed.
@@ -1065,6 +1305,42 @@ const (
 	ServiceSessionCauseAutoSpawnPaused Cause = 25
 )
 
+// SessionManager causes.
+const (
+	// No agent was named for the session and the project sets none.
+	SessionManagerCauseHarnessRequired Cause = 20
+	// The agent is being installed or updated.
+	SessionManagerCauseInstallActive Cause = 21
+	// The agent is not one AO knows.
+	SessionManagerCauseUnknownHarness Cause = 22
+	// The agent runs in Chat only.
+	SessionManagerCauseTerminalUnsupported Cause = 23
+	// The permission mode is above what the project allows.
+	SessionManagerCausePermissionExceedsPolicy Cause = 24
+	// The agent cannot use the requested model.
+	SessionManagerCauseModelUnsupported Cause = 25
+	// The agent or model cannot use the requested effort level.
+	SessionManagerCauseEffortUnsupported Cause = 26
+	// The agent's model catalog could not be read.
+	SessionManagerCauseModelCatalogUnavailable Cause = 27
+	// The daemon cannot give the session artifact output.
+	SessionManagerCauseArtifactOutputUnavailable Cause = 28
+	// The default agent account is signed out or holds another login, and no other is signed in.
+	SessionManagerCauseAccountUnusable Cause = 29
+	// The agent or this build has no Chat.
+	SessionManagerCauseChatUnsupported Cause = 30
+	// The agent's chat driver is not available on this machine.
+	SessionManagerCauseChatDriverUnavailable Cause = 31
+	// The installed agent does not speak the chat protocol AO needs.
+	SessionManagerCauseChatDriverIncompatible Cause = 32
+	// The agent cannot run with the requested permission mode.
+	SessionManagerCausePermissionModeUnsupported Cause = 33
+	// A program the terminal runtime needs is missing.
+	SessionManagerCauseRuntimePrerequisiteMissing Cause = 34
+	// A project setup step failed.
+	SessionManagerCauseSetupStepFailed Cause = 35
+)
+
 // ChatdriverAcp causes.
 const (
 	// The agent exited before it answered.
@@ -1199,6 +1475,64 @@ var (
 	ServiceSessionSessionCountCauses = Causes{0: ServiceSessionSessionCount, CauseTimeout: ServiceSessionSessionCountTimeout, CauseCancelled: ServiceSessionSessionCountCancelled, CauseDiskFull: ServiceSessionSessionCountDiskFull, CauseLocked: ServiceSessionSessionCountLocked}
 	// Automatic starts for this launch configuration are paused after repeated failures.
 	ServiceSessionAutoSpawnPausedCheckCauses = Causes{0: ServiceSessionAutoSpawnPausedCheck, ServiceSessionCauseAutoSpawnPaused: ServiceSessionAutoSpawnPausedCheckAutoSpawnPaused}
+	// The session asks for artifact output this daemon cannot give.
+	SessionManagerArtifactOutputCheckCauses = Causes{0: SessionManagerArtifactOutputCheck, SessionManagerCauseArtifactOutputUnavailable: SessionManagerArtifactOutputCheckArtifactOutputUnavailable}
+	// The requested permission mode is above the project's ceiling.
+	SessionManagerPermissionCeilingCheckCauses = Causes{0: SessionManagerPermissionCeilingCheck, SessionManagerCausePermissionExceedsPolicy: SessionManagerPermissionCeilingCheckPermissionExceedsPolicy}
+	// No agent was named and the project sets none for this kind of session.
+	SessionManagerHarnessRequiredCheckCauses = Causes{0: SessionManagerHarnessRequiredCheck, SessionManagerCauseHarnessRequired: SessionManagerHarnessRequiredCheckHarnessRequired}
+	// The session's agent is being installed or updated.
+	SessionManagerHarnessUseBeginCauses = Causes{0: SessionManagerHarnessUseBegin, SessionManagerCauseInstallActive: SessionManagerHarnessUseBeginInstallActive}
+	// The named agent is not one AO knows.
+	SessionManagerHarnessKnownCheckCauses = Causes{0: SessionManagerHarnessKnownCheck, SessionManagerCauseUnknownHarness: SessionManagerHarnessKnownCheckUnknownHarness}
+	// A terminal session was asked for an agent that runs in Chat only.
+	SessionManagerTerminalModeCheckCauses = Causes{0: SessionManagerTerminalModeCheck, SessionManagerCauseTerminalUnsupported: SessionManagerTerminalModeCheckTerminalUnsupported}
+	// Unreal Agent needs bypass-permissions and the project sets a stricter mode.
+	SessionManagerUnrealPermissionCheckCauses = Causes{0: SessionManagerUnrealPermissionCheck, SessionManagerCausePermissionExceedsPolicy: SessionManagerUnrealPermissionCheckPermissionExceedsPolicy}
+	// The agent cannot use the requested model.
+	SessionManagerModelValidateCauses = Causes{0: SessionManagerModelValidate, SessionManagerCauseModelUnsupported: SessionManagerModelValidateModelUnsupported}
+	// Chat was asked for and this build has no Chat.
+	SessionManagerChatModeCheckCauses = Causes{0: SessionManagerChatModeCheck, SessionManagerCauseChatUnsupported: SessionManagerChatModeCheckChatUnsupported}
+	// Building the environment for the Chat preflight failed.
+	SessionManagerChatPreflightEnvCauses = Causes{0: SessionManagerChatPreflightEnv, CauseTimeout: SessionManagerChatPreflightEnvTimeout, CauseCancelled: SessionManagerChatPreflightEnvCancelled}
+	// Checking that the agent can start in Chat failed.
+	SessionManagerChatPreflightCauses = Causes{0: SessionManagerChatPreflight, CauseTimeout: SessionManagerChatPreflightTimeout, CauseCancelled: SessionManagerChatPreflightCancelled, CauseBinaryMissing: SessionManagerChatPreflightBinaryMissing, CauseNotSignedIn: SessionManagerChatPreflightNotSignedIn, SessionManagerCauseChatUnsupported: SessionManagerChatPreflightChatUnsupported, SessionManagerCauseChatDriverUnavailable: SessionManagerChatPreflightChatDriverUnavailable, SessionManagerCauseChatDriverIncompatible: SessionManagerChatPreflightChatDriverIncompatible, SessionManagerCausePermissionModeUnsupported: SessionManagerChatPreflightPermissionModeUnsupported}
+	// Resolving the Chat session's model and effort failed.
+	SessionManagerChatAgentConfigResolveCauses = Causes{0: SessionManagerChatAgentConfigResolve, CauseTimeout: SessionManagerChatAgentConfigResolveTimeout, CauseCancelled: SessionManagerChatAgentConfigResolveCancelled, CauseBinaryMissing: SessionManagerChatAgentConfigResolveBinaryMissing, CauseNotSignedIn: SessionManagerChatAgentConfigResolveNotSignedIn, SessionManagerCauseModelUnsupported: SessionManagerChatAgentConfigResolveModelUnsupported, SessionManagerCauseEffortUnsupported: SessionManagerChatAgentConfigResolveEffortUnsupported, SessionManagerCauseModelCatalogUnavailable: SessionManagerChatAgentConfigResolveModelCatalogUnavailable}
+	// Resolving the terminal session's model and effort failed.
+	SessionManagerTUIAgentConfigResolveCauses = Causes{0: SessionManagerTUIAgentConfigResolve, CauseTimeout: SessionManagerTUIAgentConfigResolveTimeout, CauseCancelled: SessionManagerTUIAgentConfigResolveCancelled, CauseBinaryMissing: SessionManagerTUIAgentConfigResolveBinaryMissing, CauseNotSignedIn: SessionManagerTUIAgentConfigResolveNotSignedIn, SessionManagerCauseModelUnsupported: SessionManagerTUIAgentConfigResolveModelUnsupported, SessionManagerCauseEffortUnsupported: SessionManagerTUIAgentConfigResolveEffortUnsupported, SessionManagerCauseModelCatalogUnavailable: SessionManagerTUIAgentConfigResolveModelCatalogUnavailable}
+	// A program the terminal runtime needs is missing.
+	SessionManagerRuntimePrerequisiteCheckCauses = Causes{0: SessionManagerRuntimePrerequisiteCheck, CauseBinaryMissing: SessionManagerRuntimePrerequisiteCheckBinaryMissing, SessionManagerCauseRuntimePrerequisiteMissing: SessionManagerRuntimePrerequisiteCheckRuntimePrerequisiteMissing}
+	// Choosing the agent account for the session failed.
+	SessionManagerAgentAccountResolveCauses = Causes{0: SessionManagerAgentAccountResolve, CauseTimeout: SessionManagerAgentAccountResolveTimeout, CauseCancelled: SessionManagerAgentAccountResolveCancelled, CauseNotSignedIn: SessionManagerAgentAccountResolveNotSignedIn, SessionManagerCauseAccountUnusable: SessionManagerAgentAccountResolveAccountUnusable}
+	// A setup step for the session's workspace failed.
+	SessionManagerSetupRunCauses = Causes{0: SessionManagerSetupRun, CauseTimeout: SessionManagerSetupRunTimeout, CauseCancelled: SessionManagerSetupRunCancelled, CausePermissionDenied: SessionManagerSetupRunPermissionDenied, CauseDiskFull: SessionManagerSetupRunDiskFull, CauseBinaryMissing: SessionManagerSetupRunBinaryMissing, CauseKilled: SessionManagerSetupRunKilled, CauseExitedNonZero: SessionManagerSetupRunExitedNonZero, SessionManagerCauseSetupStepFailed: SessionManagerSetupRunSetupStepFailed}
+	// Choosing how to hand the agent its prompt failed.
+	SessionManagerPromptDeliveryStrategyCauses = Causes{0: SessionManagerPromptDeliveryStrategy, CauseTimeout: SessionManagerPromptDeliveryStrategyTimeout, CauseCancelled: SessionManagerPromptDeliveryStrategyCancelled}
+	// Building the prompt sent after the agent starts failed.
+	SessionManagerAfterStartPromptBuildCauses = Causes{0: SessionManagerAfterStartPromptBuild, CauseTimeout: SessionManagerAfterStartPromptBuildTimeout, CauseCancelled: SessionManagerAfterStartPromptBuildCancelled}
+	// Sending the prompt to the started terminal agent failed.
+	SessionManagerAfterStartPromptDeliverCauses = Causes{0: SessionManagerAfterStartPromptDeliver, CauseTimeout: SessionManagerAfterStartPromptDeliverTimeout, CauseCancelled: SessionManagerAfterStartPromptDeliverCancelled}
+	// Recording the started terminal session failed.
+	SessionManagerSessionUpdateCauses = Causes{0: SessionManagerSessionUpdate, CauseTimeout: SessionManagerSessionUpdateTimeout, CauseCancelled: SessionManagerSessionUpdateCancelled, CauseDiskFull: SessionManagerSessionUpdateDiskFull, CauseLocked: SessionManagerSessionUpdateLocked}
+	// Marking the terminal session as started failed.
+	SessionManagerMarkSpawnedCauses = Causes{0: SessionManagerMarkSpawned, CauseTimeout: SessionManagerMarkSpawnedTimeout, CauseCancelled: SessionManagerMarkSpawnedCancelled, CauseDiskFull: SessionManagerMarkSpawnedDiskFull, CauseLocked: SessionManagerMarkSpawnedLocked}
+	// Recording an automation's terminal launch as complete failed.
+	SessionManagerAutomationLaunchCompleteCauses = Causes{0: SessionManagerAutomationLaunchComplete, CauseTimeout: SessionManagerAutomationLaunchCompleteTimeout, CauseCancelled: SessionManagerAutomationLaunchCompleteCancelled, CauseDiskFull: SessionManagerAutomationLaunchCompleteDiskFull, CauseLocked: SessionManagerAutomationLaunchCompleteLocked}
+	// Committing the terminal start's client request failed.
+	SessionManagerClientRequestCommitCauses = Causes{0: SessionManagerClientRequestCommit, CauseTimeout: SessionManagerClientRequestCommitTimeout, CauseCancelled: SessionManagerClientRequestCommitCancelled, CauseDiskFull: SessionManagerClientRequestCommitDiskFull, CauseLocked: SessionManagerClientRequestCommitLocked}
+	// Recording an automation's Chat launch as complete failed.
+	SessionManagerChatAutomationLaunchCompleteCauses = Causes{0: SessionManagerChatAutomationLaunchComplete, CauseTimeout: SessionManagerChatAutomationLaunchCompleteTimeout, CauseCancelled: SessionManagerChatAutomationLaunchCompleteCancelled, CauseDiskFull: SessionManagerChatAutomationLaunchCompleteDiskFull, CauseLocked: SessionManagerChatAutomationLaunchCompleteLocked}
+	// Committing the Chat start's client request failed.
+	SessionManagerChatClientRequestCommitCauses = Causes{0: SessionManagerChatClientRequestCommit, CauseTimeout: SessionManagerChatClientRequestCommitTimeout, CauseCancelled: SessionManagerChatClientRequestCommitCancelled, CauseDiskFull: SessionManagerChatClientRequestCommitDiskFull, CauseLocked: SessionManagerChatClientRequestCommitLocked}
+	// Recording the started Chat controller on the session failed.
+	SessionManagerChatCommitCauses = Causes{0: SessionManagerChatCommit, CauseTimeout: SessionManagerChatCommitTimeout, CauseCancelled: SessionManagerChatCommitCancelled, CauseDiskFull: SessionManagerChatCommitDiskFull, CauseLocked: SessionManagerChatCommitLocked}
+	// Sending the opening prompt to the started Chat agent failed.
+	SessionManagerChatPromptDeliverCauses = Causes{0: SessionManagerChatPromptDeliver, CauseTimeout: SessionManagerChatPromptDeliverTimeout, CauseCancelled: SessionManagerChatPromptDeliverCancelled, CauseNotSignedIn: SessionManagerChatPromptDeliverNotSignedIn}
+	// Queueing the opening prompt of a background Chat start failed.
+	SessionManagerAsyncPromptQueueCauses = Causes{0: SessionManagerAsyncPromptQueue, CauseTimeout: SessionManagerAsyncPromptQueueTimeout, CauseCancelled: SessionManagerAsyncPromptQueueCancelled, CauseDiskFull: SessionManagerAsyncPromptQueueDiskFull, CauseLocked: SessionManagerAsyncPromptQueueLocked}
+	// Sending the queued opening prompt of a background Chat start failed.
+	SessionManagerAsyncPromptDrainCauses = Causes{0: SessionManagerAsyncPromptDrain, CauseTimeout: SessionManagerAsyncPromptDrainTimeout, CauseCancelled: SessionManagerAsyncPromptDrainCancelled, CauseNotSignedIn: SessionManagerAsyncPromptDrainNotSignedIn}
 	// The chat start was given a workspace path that is not absolute.
 	ChatdriverAcpWorkspacePathCheckCauses = Causes{0: ChatdriverAcpWorkspacePathCheck, ChatdriverAcpCauseInvalidRequest: ChatdriverAcpWorkspacePathCheckInvalidRequest}
 	// Checking the chat start's model, effort and permission settings failed.

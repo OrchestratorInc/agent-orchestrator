@@ -674,7 +674,677 @@
             "backend/internal/session_manager"
           ],
           "converted": false,
-          "places": []
+          "places": [
+            {
+              "number": 1,
+              "name": "ArtifactOutputCheck",
+              "file": "manager.go",
+              "meaning": "The session asks for artifact output this daemon cannot give",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 28,
+                  "name": "ArtifactOutputUnavailable",
+                  "meaning": "The daemon cannot give the session artifact output",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 2,
+              "name": "PermissionCeilingCheck",
+              "file": "manager.go",
+              "meaning": "The requested permission mode is above the project's ceiling",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 24,
+                  "name": "PermissionExceedsPolicy",
+                  "meaning": "The permission mode is above what the project allows",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 3,
+              "name": "HarnessRequiredCheck",
+              "file": "manager.go",
+              "meaning": "No agent was named and the project sets none for this kind of session",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 20,
+                  "name": "HarnessRequired",
+                  "meaning": "No agent was named for the session and the project sets none",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 4,
+              "name": "HarnessUseBegin",
+              "file": "manager.go",
+              "meaning": "The session's agent is being installed or updated",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 21,
+                  "name": "InstallActive",
+                  "meaning": "The agent is being installed or updated",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "HarnessKnownCheck",
+              "file": "manager.go",
+              "meaning": "The named agent is not one AO knows",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 22,
+                  "name": "UnknownHarness",
+                  "meaning": "The agent is not one AO knows",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "TerminalModeCheck",
+              "file": "manager.go",
+              "meaning": "A terminal session was asked for an agent that runs in Chat only",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 23,
+                  "name": "TerminalUnsupported",
+                  "meaning": "The agent runs in Chat only",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "UnrealPermissionCheck",
+              "file": "manager.go",
+              "meaning": "Unreal Agent needs bypass-permissions and the project sets a stricter mode",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 24,
+                  "name": "PermissionExceedsPolicy",
+                  "meaning": "The permission mode is above what the project allows",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "ModelValidate",
+              "file": "manager.go",
+              "meaning": "The agent cannot use the requested model",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 25,
+                  "name": "ModelUnsupported",
+                  "meaning": "The agent cannot use the requested model",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "ChatModeCheck",
+              "file": "manager.go",
+              "meaning": "Chat was asked for and this build has no Chat",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 30,
+                  "name": "ChatUnsupported",
+                  "meaning": "The agent or this build has no Chat",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "ChatPreflightEnv",
+              "file": "manager.go",
+              "meaning": "Building the environment for the Chat preflight failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 11,
+              "name": "ChatPreflight",
+              "file": "manager.go",
+              "meaning": "Checking that the agent can start in Chat failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 30,
+                  "name": "ChatUnsupported",
+                  "meaning": "The agent or this build has no Chat",
+                  "status": "active"
+                },
+                {
+                  "number": 31,
+                  "name": "ChatDriverUnavailable",
+                  "meaning": "The agent's chat driver is not available on this machine",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "ChatDriverIncompatible",
+                  "meaning": "The installed agent does not speak the chat protocol AO needs",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "PermissionModeUnsupported",
+                  "meaning": "The agent cannot run with the requested permission mode",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 12,
+              "name": "ChatAgentConfigResolve",
+              "file": "manager.go",
+              "meaning": "Resolving the Chat session's model and effort failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 25,
+                  "name": "ModelUnsupported",
+                  "meaning": "The agent cannot use the requested model",
+                  "status": "active"
+                },
+                {
+                  "number": 26,
+                  "name": "EffortUnsupported",
+                  "meaning": "The agent or model cannot use the requested effort level",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "ModelCatalogUnavailable",
+                  "meaning": "The agent's model catalog could not be read",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 13,
+              "name": "TUIAgentConfigResolve",
+              "file": "manager.go",
+              "meaning": "Resolving the terminal session's model and effort failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 25,
+                  "name": "ModelUnsupported",
+                  "meaning": "The agent cannot use the requested model",
+                  "status": "active"
+                },
+                {
+                  "number": 26,
+                  "name": "EffortUnsupported",
+                  "meaning": "The agent or model cannot use the requested effort level",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "ModelCatalogUnavailable",
+                  "meaning": "The agent's model catalog could not be read",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 14,
+              "name": "RuntimePrerequisiteCheck",
+              "file": "manager.go",
+              "meaning": "A program the terminal runtime needs is missing",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 34,
+                  "name": "RuntimePrerequisiteMissing",
+                  "meaning": "A program the terminal runtime needs is missing",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 15,
+              "name": "AgentAccountResolve",
+              "file": "manager.go",
+              "meaning": "Choosing the agent account for the session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 29,
+                  "name": "AccountUnusable",
+                  "meaning": "The default agent account is signed out or holds another login, and no other is signed in",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 16,
+              "name": "SetupRun",
+              "file": "manager.go",
+              "meaning": "A setup step for the session's workspace failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 35,
+                  "name": "SetupStepFailed",
+                  "meaning": "A project setup step failed",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 17,
+              "name": "PromptDeliveryStrategy",
+              "file": "manager.go",
+              "meaning": "Choosing how to hand the agent its prompt failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 18,
+              "name": "AfterStartPromptBuild",
+              "file": "manager.go",
+              "meaning": "Building the prompt sent after the agent starts failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 19,
+              "name": "AfterStartPromptDeliver",
+              "file": "manager.go",
+              "meaning": "Sending the prompt to the started terminal agent failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 20,
+              "name": "SessionUpdate",
+              "file": "manager.go",
+              "meaning": "Recording the started terminal session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 21,
+              "name": "MarkSpawned",
+              "file": "manager.go",
+              "meaning": "Marking the terminal session as started failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 22,
+              "name": "AutomationLaunchComplete",
+              "file": "manager.go",
+              "meaning": "Recording an automation's terminal launch as complete failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 23,
+              "name": "ClientRequestCommit",
+              "file": "manager.go",
+              "meaning": "Committing the terminal start's client request failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 24,
+              "name": "ChatAutomationLaunchComplete",
+              "file": "manager.go",
+              "meaning": "Recording an automation's Chat launch as complete failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 25,
+              "name": "ChatClientRequestCommit",
+              "file": "manager.go",
+              "meaning": "Committing the Chat start's client request failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 26,
+              "name": "ChatCommit",
+              "file": "chat_spawn.go",
+              "meaning": "Recording the started Chat controller on the session failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 27,
+              "name": "ChatPromptDeliver",
+              "file": "chat_spawn.go",
+              "meaning": "Sending the opening prompt to the started Chat agent failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 28,
+              "name": "AsyncPromptQueue",
+              "file": "chat_spawn_async.go",
+              "meaning": "Queueing the opening prompt of a background Chat start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 29,
+              "name": "AsyncPromptDrain",
+              "file": "chat_spawn_async.go",
+              "meaning": "Sending the queued opening prompt of a background Chat start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                }
+              ]
+            }
+          ]
         },
         {
           "number": 109,
