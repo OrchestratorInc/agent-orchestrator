@@ -55,8 +55,9 @@ import type { ConversationActivity, ConversationItem, ConversationMessage } from
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
+import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
 
-export type PullRequestRef = { number: number; title?: string; url?: string };
+export type { FailedCheck, PullRequestRef, ReviewComment };
 
 export type FileFeedback = {
 	path: string;
@@ -70,8 +71,6 @@ export type FileFeedback = {
 	feedback: string;
 };
 
-export type FailedCheck = { name: string; url?: string; log?: string };
-export type ReviewComment = { path?: string; line?: number; author: string; body: string };
 export type AutomationNotice = "orchestratorReplaced" | "contextCarried" | "reviewTask";
 
 export type Automation =
@@ -81,11 +80,7 @@ export type Automation =
 	| { kind: "diffSelection"; path: string; start?: number; end?: number; instruction: string }
 	| { kind: "gitAction"; action: SessionGitActionKind; base?: string; prNumber?: number; files?: string[] }
 	| { kind: "browserFeedback"; annotations: ParsedBrowserAnnotationMessage }
-	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[] }
-	// `at` is when the event happened on the forge; absent in messages from before AO wrote it.
-	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[]; at?: string }
-	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string; at?: string }
-	| { kind: "mergeConflict"; pr: PullRequestRef }
+	| PullRequestAutomation
 	| { kind: "notice"; notice: AutomationNotice };
 
 /* -------------------------------------------------------------------------- */
@@ -293,12 +288,15 @@ function readNotice(text: string): Automation | null {
 /** What an automation message is, read from the text AO wrote for it; null when it is none of the known kinds. */
 export function readAutomation(text: string): Automation | null {
 	const trimmed = text.trim();
-	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readNotice(trimmed);
+	// AO Cloud's own wording, for its feedback brought back by a session moved here.
+	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
 }
 
-// A message an agent sent is the agent's, whatever its text says.
+// A message an agent sent is the agent's, whatever its text says. A pull request
+// event AO Cloud sent with the message is read from the event, not its text.
 export const automationOf = cachedBy((item) =>
-	item.kind === "message" && !item.senderSessionId && !/^\s*\[from /.test(item.text) ? readAutomation(item.text) : null,
+	item.kind !== "message" || item.senderSessionId ? null
+		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
 type PullRequestFeedback = Extract<Automation, { kind: "reviewComments" | "ciFailing" }>;
@@ -315,8 +313,8 @@ function feedbackOf(item: ConversationItem | undefined): PullRequestFeedback | n
 }
 
 /** The PR a message carries review comments or failing CI for, when it is AO's nudge. */
-export function pullRequestFeedbackNumber(item: ConversationItem): number | undefined {
-	return feedbackOf(item)?.pr.number;
+export function pullRequestFeedbackOf(item: ConversationItem): PullRequestRef | undefined {
+	return feedbackOf(item)?.pr;
 }
 
 /**
@@ -328,7 +326,7 @@ export function pullRequestFeedbackNumber(item: ConversationItem): number | unde
 export function pullRequestBursts(items: readonly (ConversationItem | undefined)[]): ReadonlyMap<string, readonly ConversationMessage[] | null> {
 	const bursts = new Map<string, readonly ConversationMessage[] | null>();
 	let run: ConversationMessage[] = [];
-	let pr: number | undefined;
+	let pr: PullRequestRef | undefined;
 	const close = () => {
 		if (run.length > 0) {
 			bursts.set(run[0]!.id, run);
@@ -340,9 +338,9 @@ export function pullRequestBursts(items: readonly (ConversationItem | undefined)
 	for (const item of items) {
 		const feedback = feedbackOf(item);
 		if (item?.kind === "message" && feedback) {
-			if (pr !== feedback.pr.number) close();
+			if (pr && !samePullRequest(pr, feedback.pr)) close();
 			run.push(item);
-			pr = feedback.pr.number;
+			pr = feedback.pr;
 			continue;
 		}
 		close();
@@ -361,7 +359,7 @@ export function pullRequestBursts(items: readonly (ConversationItem | undefined)
 export function reviewBursts(items: readonly (ConversationItem | undefined)[]): ReadonlyMap<string, readonly ConversationMessage[] | null> {
 	const bursts = new Map<string, readonly ConversationMessage[] | null>();
 	let run: ConversationMessage[] = [];
-	let pr: number | undefined;
+	let pr: PullRequestRef | undefined;
 	const close = () => {
 		if (run.length > 1) {
 			bursts.set(run[0]!.id, run);
@@ -375,9 +373,10 @@ export function reviewBursts(items: readonly (ConversationItem | undefined)[]): 
 		// a bubble, and the comments after it must not hide behind it.
 		const automation = item?.kind === "message" && item.origin === "automation" ? automationOf(item) : null;
 		if (item?.kind === "message" && automation?.kind === "reviewComments") {
-			if (pr !== automation.pr.number) close();
+			// The same number in another of the session's repositories is another PR.
+			if (pr && !samePullRequest(pr, automation.pr)) close();
 			run.push(item);
-			pr = automation.pr.number;
+			pr = automation.pr;
 			continue;
 		}
 		close();
@@ -402,7 +401,6 @@ function mergedReviewComments(burst: readonly ConversationMessage[]): Extract<Au
 /* -------------------------------------------------------------------------- */
 
 type UserAction = Extract<Automation, { kind: "fileFeedback" | "diffSelection" | "gitAction" | "browserFeedback" }>;
-type PullRequestAutomation = Extract<Automation, { pr: PullRequestRef }>;
 
 /**
  * An automation message drawn as what it is, or `fallback` when AO cannot tell.
@@ -424,6 +422,26 @@ export function AutomationMessage({ message, queued, fallback, burst }: { messag
 		<YourAction queued={queued} createdAt={message.createdAt}>
 			<UserActionBody action={automation} />
 		</YourAction>
+	);
+}
+
+/**
+ * AO Cloud's pull request feedback, queued and then steered into the running
+ * turn: its event, as it read while queued, marked as steered. Null for any
+ * other steer.
+ */
+export function SteeredPullRequestEvent({ activity }: { activity: ConversationActivity }) {
+	const { t } = useTranslation();
+	const automation = activity.detail?.origin === "automation" && !activity.detail.senderSessionId ? activity.detail.pullRequestEvent : undefined;
+	if (!automation) return null;
+	return (
+		<div className="flex flex-col gap-1" data-testid="steered-pull-request-event">
+			<PullRequestEvent automation={automation} createdAt={activity.createdAt} />
+			<span className="flex items-center gap-1 text-xs text-muted-foreground">
+				<CornerDownRight aria-hidden="true" className="size-3" />
+				{t("chat.automation.steered")}
+			</span>
+		</div>
 	);
 }
 

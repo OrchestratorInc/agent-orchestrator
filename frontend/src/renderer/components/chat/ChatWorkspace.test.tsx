@@ -15,6 +15,7 @@ import { activityRevealScrollDelta, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, curr
 import { onComposerSent } from "../../lib/guided-tour-signals";
 import { AssistantMessage, HumanMessage, OriginMessage } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
+import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import {
 	chatFixture,
@@ -25,7 +26,7 @@ import {
 	chatFixtureThreadError,
 } from "../../lib/chat-fixture";
 import { appI18n } from "../../i18n";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { setApiBaseUrl } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
@@ -1721,6 +1722,47 @@ describe("ChatWorkspace timeline", () => {
 		// One that ran keeps its working time.
 		render(<ChatWorkspace snapshot={{ ...snapshot, turns: [{ ...snapshot.turns[0]!, startedAt: "2026-11-13T09:00:10Z" }] }} />);
 		expect(document.querySelector("[data-turn-worked]")?.textContent).toMatch(/Worked for\s*20s/);
+	});
+
+	// A Cloud turn its session's end cut off (an orchestrator's ao kill, a
+	// delete) was nobody's Stop: it says who ended the session, not "interrupted
+	// by you". A turn without that fact (a Stop, an older control plane) keeps
+	// the Stop's line.
+	it("says who ended the session for a turn its end cut off", () => {
+		const turnId = "turn-session-ended";
+		const snapshot = (sessionEnded?: ConversationTurn["sessionEnded"], stoppedBy?: ConversationTurn["stoppedBy"]): ConversationSnapshot => ({
+			...chatFixtureEmpty,
+			latestSequence: 1,
+			turns: [{ id: turnId, state: "interrupted", requestedAt: "2026-11-26T09:00:00Z", startedAt: "2026-11-26T09:00:01Z", completedAt: "2026-11-26T09:00:30Z", ...(sessionEnded ? { sessionEnded } : {}), ...(stoppedBy ? { stoppedBy } : {}) }],
+			items: [{
+				kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
+				role: "user", origin: "human", text: "review the PR",
+				streaming: false, createdAt: "2026-11-26T09:00:00Z",
+			}],
+		});
+		for (const [sessionEnded, label] of [
+			[{ kind: "orchestrator" }, "The orchestrator ended this session"],
+			[{ kind: "automation" }, "An automation ended this session"],
+			[{ kind: "you" }, "You ended this session"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace ended this session"],
+			[{ kind: "unknown" }, "Stopped when the session ended"],
+			[undefined, "The agent was interrupted by you"],
+		] as const) {
+			const view = render(<ChatWorkspace snapshot={snapshot(sessionEnded)} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			if (sessionEnded) expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
+			view.unmount();
+		}
+		// A person's Stop, when the control plane says who stopped it.
+		for (const [stoppedBy, label] of [
+			[{ kind: "you" }, "You stopped the agent"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace stopped the agent"],
+		] as const) {
+			const view = render(<ChatWorkspace snapshot={snapshot(undefined, stoppedBy)} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
+			view.unmount();
+		}
 	});
 
 	it("heads a turn with no work to fold with Worked for as plain text", () => {
@@ -4157,6 +4199,23 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("Restoring your conversation")).not.toBeInTheDocument();
 	});
 
+	it("never welcomes a chat with older history to read, and offers it even before a row loads", () => {
+		const onLoadOlder = vi.fn();
+		// A Cloud chat whose newest page held only pull request updates: not a new chat.
+		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} hasOlder onLoadOlder={onLoadOlder} />);
+		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Message the agent").closest("[data-composer-placement]")).toHaveAttribute("data-composer-placement", "dock");
+		fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+		expect(onLoadOlder).toHaveBeenCalledTimes(1);
+		// With nothing older, an empty chat is a new one, local or Cloud.
+		view.rerender(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} hasOlder={false} onLoadOlder={onLoadOlder} />);
+		expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
+		view.unmount();
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
+		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
+	});
+
 	it("uses the report heading only while the welcome override is supplied", () => {
 		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading={appI18n.t("report.heading")} />);
 		expect(screen.getByRole("heading", { name: "What went wrong?" })).toBeInTheDocument();
@@ -4351,6 +4410,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Retry start" }));
 		expect(resume).toHaveBeenCalledOnce();
+	});
+
+	it("shows a failed Cloud checkout's git output as printed under its message", () => {
+		const detail = "configure repository tooling: the session branch could not be checked out: switch to ao/abc: fatal: Unable to create '/workspace/repository/.git/index.lock': File exists.\n\nRepository state:\n/workspace/repository: on main at abc1234\n  lock file .git/index.lock (3m0s old)";
+		render(
+			<ChatWorkspace
+				snapshot={{ ...startingSnapshot("queued"), controller: { state: "stopped" } }}
+				session={{
+					...chatSession,
+					provisionState: "failed",
+					provisionError: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it.",
+					provisionErrorDetail: detail,
+					provisionSteps: startingSteps("running").map((step) =>
+						step.id === "worktree" ? { ...step, status: "running", endedAt: undefined }
+							: step.id === "agent" ? { id: "agent", status: "pending" } : step,
+					),
+				}}
+				onResumeAgent={vi.fn()}
+			/>,
+		);
+		const startup = screen.getByTestId("session-startup");
+		expect(startup).toHaveTextContent("A git lock file was left behind");
+		const output = screen.getByTestId("session-startup-detail");
+		expect(startup).toContainElement(output);
+		expect(output.tagName).toBe("PRE");
+		expect(output.className).toContain("font-mono");
+		// As printed: one line per line git wrote.
+		expect(output.textContent).toBe(detail);
 	});
 
 	it("shows connecting during the controller gap, then restores the composer when ready", async () => {
@@ -5547,6 +5634,82 @@ describe("automation reports", () => {
 		} finally {
 			useUiStore.setState({ developerMode: false });
 		}
+	});
+
+	it("keeps queued Cloud feedback on the same number in two repositories as two lines in Developer Mode", () => {
+		const queued = ["acme/api", "acme/web", "acme/web"].map((repository, index): ConversationMessage => ({
+			kind: "message", id: `queued-cloud-${index}`, turnId: `queued-cloud-turn-${index}`, sequence: 15 + index, revision: 0,
+			role: "user", origin: "automation", senderLabel: "GitHub", text: "Cloud's own wording", streaming: false,
+			createdAt: `2026-09-28T12:00:0${index}Z`,
+			pullRequestEvent: cloudPullRequestAutomation({
+				kind: "review_comment", pullRequest: { number: 42, repository, url: `https://github.com/${repository}/pull/42` },
+				comment: { author: "coderabbitai", body: `Comment ${index}.`, path: "a.ts", line: index + 1 },
+			}),
+		}));
+		const snapshot: ConversationSnapshot = {
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				...queued.map((message, index) => ({ id: message.turnId!, state: "queued" as const, requestedAt: `2026-09-28T12:00:0${index}Z` })),
+			],
+			items: [...chatFixture.items, ...queued],
+		};
+		useUiStore.setState({ developerMode: true });
+		try {
+			render(<ChatWorkspace snapshot={snapshot} />);
+			const lines = screen.getAllByTestId("pull-request-feedback");
+			expect(lines).toHaveLength(2);
+			expect(lines[0]).toHaveTextContent("1 comment from coderabbitai on #42");
+			expect(lines[1]).toHaveTextContent("2 comments from coderabbitai on #42");
+		} finally {
+			useUiStore.setState({ developerMode: false });
+		}
+	});
+
+	it("draws AO Cloud's PR feedback as its event wherever it arrives, and lands a link to it on its row", () => {
+		const event = cloudPullRequestAutomation({
+			kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app", url: "https://github.com/acme/app/pull/8717" },
+		});
+		const feedback: ConversationMessage = {
+			kind: "message", id: "cloud-feedback", turnId: "queued-feedback", sequence: 15, revision: 0,
+			role: "user", origin: "automation", senderLabel: "GitHub", text: "Cloud's own wording", streaming: false,
+			createdAt: "2026-09-28T12:00:00Z", pullRequestEvent: event,
+		};
+		// A session moved here from AO Cloud: its agent's transcript brings the prompt back, with no event beside it.
+		const imported: ConversationMessage = {
+			kind: "message", id: "imported-feedback", turnId: "queued-imported", sequence: 16, revision: 0,
+			role: "user", origin: "automation", streaming: false, createdAt: "2026-09-28T12:00:01Z",
+			text: "There are merge conflicts on acme/app#8718. Rebase onto the base branch and resolve them.\nPR: https://github.com/acme/app/pull/8718",
+		};
+		// A person who types AO Cloud's wording is still the person.
+		const typed: ConversationMessage = { ...imported, id: "typed-feedback", turnId: "turn-1", sequence: 18, origin: "human", createdAt: "2026-09-28T12:00:03Z" };
+		// Queued, then steered into the running turn.
+		const steered: ConversationActivity = {
+			kind: "activity", id: "steered-feedback", turnId: "turn-1", sequence: 17, revision: 1, activityKind: "system", status: "completed",
+			summary: "Steered: Cloud's own wording", createdAt: "2026-09-28T12:00:02Z",
+			detail: { event: "steer", text: "Cloud's own wording", origin: "automation", senderDisplayName: "GitHub", pullRequestEvent: event },
+		};
+		const snapshot: ConversationSnapshot = {
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				{ id: "queued-feedback", state: "queued", requestedAt: "2026-09-28T12:00:00Z" },
+				{ id: "queued-imported", state: "queued", requestedAt: "2026-09-28T12:00:01Z" },
+			],
+			items: [...chatFixture.items, feedback, imported, steered, typed],
+		};
+		const { container } = render(<ChatWorkspace snapshot={snapshot} />);
+		const row = container.querySelector<HTMLElement>('[data-chat-focus-id="cloud-feedback"]');
+		expect(row && within(row).getByTestId("pull-request-event")).toHaveTextContent("Merge conflicts on #8717");
+		const importedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="imported-feedback"]');
+		expect(importedRow && within(importedRow).getByTestId("pull-request-event")).toHaveTextContent("Merge conflicts on #8718");
+		const steer = screen.getByTestId("steered-pull-request-event");
+		expect(steer).toHaveTextContent("Merge conflicts on #8717");
+		expect(steer).toHaveTextContent("Steered");
+		expect(screen.queryByText(/\[from GitHub\]/)).toBeNull();
+		const typedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="typed-feedback"]');
+		expect(typedRow).not.toBeNull();
+		expect(within(typedRow!).queryByTestId("pull-request-event")).toBeNull();
 	});
 
 	it("renders browser annotation transport as the user's feedback, without its transport details", () => {

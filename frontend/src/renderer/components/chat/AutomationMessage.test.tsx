@@ -23,6 +23,7 @@ vi.mock("../../lib/external-link-policy", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../lib/external-link-policy")>()),
 	openLinkInSystemBrowser: vi.fn(async () => {}),
 }));
+import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -348,6 +349,100 @@ describe("drawing AO's automation messages", () => {
 
 		draw("AO transferred the previous agent's context in hidden system instructions. Continue a clear, safe, already-authorized unfinished action.");
 		expect(screen.getByTestId("automation-notice")).toHaveTextContent("Context carried over from the previous agent");
+	});
+
+	it("draws the pull request event AO Cloud sends with its message, whatever the message's text", async () => {
+		const pr = { number: 8717, url: "https://github.com/acme/app/pull/8717", title: "fix(settings): keep tabs", repository: "acme/app" };
+		const cloud = (automation: object, extra: Partial<ConversationMessage> = {}) => {
+			const pullRequestEvent = cloudPullRequestAutomation(automation);
+			expect(pullRequestEvent).toBeDefined();
+			return message("Cloud's own wording", { senderLabel: "GitHub", pullRequestEvent, ...extra });
+		};
+		const drawCloud = (item: ConversationMessage) => render(<TooltipProvider><AutomationMessage message={item} fallback={<p>card</p>} /></TooltipProvider> as ReactElement);
+
+		drawCloud(cloud({ kind: "merge_conflict", pullRequest: pr }));
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("Merge conflicts on #8717");
+		cleanup();
+
+		drawCloud(cloud({ kind: "ci_failing", pullRequest: pr, checks: [{ name: "lint", url: "https://github.com/acme/app/actions/runs/1" }, { name: "unit" }] }));
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("#8717");
+		await userEvent.click(within(screen.getByTestId("pull-request-event")).getByRole("button"));
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("lint");
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("unit");
+		cleanup();
+
+		drawCloud(cloud({ kind: "changes_requested", pullRequest: pr, review: { author: "whoisasx", body: "Split this up." }, at: "2026-11-16T07:54:42Z" }));
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("@whoisasx requested changes on #8717");
+		expect(screen.getByTestId("pull-request-event").querySelector("time")).toHaveAttribute("datetime", "2026-11-16T07:54:42Z");
+		cleanup();
+
+		// Cloud sends a review round comment by comment; it draws as one event.
+		const first = cloud({ kind: "review_comment", pullRequest: pr, comment: { author: "illegalcall", body: "Rename this.", path: "a.ts", line: 3 } }, { id: "c1" });
+		const second = cloud({ kind: "review_comment", pullRequest: pr, comment: { author: "illegalcall", body: "And this.", path: "b.ts", line: 9 } }, { id: "c2", sequence: 2 });
+		const bursts = reviewBursts([first, second]);
+		expect(bursts.get("c1")).toEqual([first, second]);
+		render(<TooltipProvider><AutomationMessage message={first} burst={bursts.get("c1")} fallback={<p>card</p>} /></TooltipProvider> as ReactElement);
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("2 review comments on #8717");
+	});
+
+	it("names a deleted reviewer as the daemon does, never as AO's own reviewer", () => {
+		const automation = cloudPullRequestAutomation({ kind: "changes_requested", pullRequest: { number: 8717 }, review: { body: "Split this." } });
+		expect(automation).toMatchObject({ kind: "changesRequested", author: "unknown reviewer" });
+		draw("Cloud's own wording", { senderLabel: "GitHub", pullRequestEvent: automation });
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("@unknown reviewer requested changes on #8717");
+		expect(screen.getByTestId("pull-request-event")).not.toHaveTextContent("Built-in reviewer");
+	});
+
+	it("reads AO Cloud's feedback wording, for a session moved here from AO Cloud, and only from AO", () => {
+		const url = "https://github.com/acme/app/pull/9";
+		expect(readAutomation(`There are merge conflicts on acme/app#9. Rebase onto the base branch and resolve them.\nPR: ${url}`))
+			.toEqual({ kind: "mergeConflict", pr: { number: 9, repository: "acme/app", url } });
+		expect(readAutomation("CI failure detected on acme/app#9. Inspect the failing checks, fix the cause, and push the correction.\n- lint: https://github.com/acme/app/actions/runs/1\n- unit"))
+			.toEqual({ kind: "ciFailing", pr: { number: 9, repository: "acme/app" }, checks: [{ name: "lint", url: "https://github.com/acme/app/actions/runs/1" }, { name: "unit" }] });
+		expect(readAutomation(`An unresolved review comment is on acme/app#9.\n\nmain.go:12 (@bob):\nrename this\n\nComment URL: ${url}#discussion_r1\n\nAddress the feedback and push.`))
+			.toEqual({ kind: "reviewComments", pr: { number: 9, repository: "acme/app", url }, comments: [{ path: "main.go", line: 12, author: "bob", body: "rename this" }] });
+		expect(readAutomation(`A changes-requested review from @alice is on acme/app#9.\n\nReview body:\nsplit this\n\nReview URL: ${url}#pullrequestreview-1\n\nAddress the requested changes and push.`))
+			.toEqual({ kind: "changesRequested", pr: { number: 9, repository: "acme/app", url }, author: "alice", body: "split this" });
+		// Not AO's wording whole: the card.
+		expect(readAutomation("There are merge conflicts on acme/app#9. Can you look?")).toBeNull();
+	});
+
+	it("keeps the card for a Cloud pull request event it cannot read", () => {
+		expect(cloudPullRequestAutomation({ kind: "deployment_failed", pullRequest: { number: 1 } })).toBeUndefined();
+		expect(cloudPullRequestAutomation({ kind: "merge_conflict", pullRequest: { number: 0 } })).toBeUndefined();
+		expect(cloudPullRequestAutomation({ kind: "ci_failing", pullRequest: { number: 1 }, checks: [] })).toBeUndefined();
+		expect(cloudPullRequestAutomation({ kind: "review_comment", pullRequest: { number: 1 } })).toBeUndefined();
+		expect(cloudPullRequestAutomation("merge_conflict")).toBeUndefined();
+		// The event is the whole report: a check it cannot read leaves the text, which names them all, to say it.
+		expect(cloudPullRequestAutomation({ kind: "ci_failing", pullRequest: { number: 1 }, checks: [{ name: "unit" }, { name: 7 }] })).toBeUndefined();
+		expect(cloudPullRequestAutomation({ kind: "ci_failing", pullRequest: { number: 1 }, checks: [{ name: "unit" }, null] })).toBeUndefined();
+		expect(cloudPullRequestAutomation({ kind: "ci_failing", pullRequest: { number: 1 }, checks: [{ name: "unit", url: 3 }] })).toBeUndefined();
+		expect(cloudPullRequestAutomation({ kind: "ci_failing", pullRequest: { number: 1 }, checks: [{ name: "unit" }, { name: "lint", url: "https://github.com/o/r/runs/1" }] }))
+			.toEqual({ kind: "ciFailing", pr: { number: 1 }, checks: [{ name: "unit" }, { name: "lint", url: "https://github.com/o/r/runs/1" }] });
+		draw("Cloud's own wording", { senderLabel: "GitHub" });
+		expect(screen.getByText("card")).toBeInTheDocument();
+	});
+
+	it("keeps Cloud feedback on the same number in another repository apart", () => {
+		const cloud = (repository: string, id: string, kind: "review_comment" | "ci_failing") => message("Cloud's own wording", {
+			id, senderLabel: "GitHub",
+			pullRequestEvent: cloudPullRequestAutomation({
+				kind, pullRequest: { number: 42, repository, url: `https://github.com/${repository}/pull/42` },
+				...(kind === "ci_failing" ? { checks: [{ name: "unit" }] } : { comment: { author: "illegalcall", body: `On ${repository}.`, path: "a.ts", line: 1 } }),
+			}),
+		});
+		const api = cloud("acme/api", "api", "review_comment");
+		const web = cloud("acme/web", "web", "review_comment");
+		const again = cloud("acme/web", "web-2", "review_comment");
+		const webCI = cloud("acme/web", "web-ci", "ci_failing");
+		// Each repository's comments group, and never with the other's.
+		expect(reviewBursts([api, web, again])).toEqual(new Map([["web", [web, again]], ["web-2", null]]));
+		expect(pullRequestBursts([api, web, webCI])).toEqual(new Map([["api", [api]], ["web", [web, webCI]], ["web-ci", null]]));
+		// Without a repository, the PR's own link tells them apart; with neither, the number does.
+		const linked = (id: string, url?: string) => message("", { id, pullRequestEvent: { kind: "reviewComments", pr: { number: 42, ...(url ? { url } : {}) }, comments: [{ author: "a", body: id }] } });
+		expect(reviewBursts([linked("x", "https://github.com/acme/api/pull/42"), linked("y", "https://github.com/acme/web/pull/42#discussion_r1")]).size).toBe(0);
+		expect(reviewBursts([linked("x", "https://github.com/acme/api/pull/42"), linked("y", "https://github.com/acme/api/pull/42#discussion_r1")]).get("x")).toHaveLength(2);
+		expect(reviewBursts([linked("x"), linked("y")]).get("x")).toHaveLength(2);
 	});
 
 	it("draws a git button and a diff selection as the user's own message, queued until sent", () => {

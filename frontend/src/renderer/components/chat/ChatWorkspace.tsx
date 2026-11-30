@@ -4,7 +4,7 @@ import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
 import { readRenderSelection } from "../../lib/render-frame";
 import type { ChatSelectionFrame } from "../../hooks/useChatSelectionPosition";
-import { FileAnnotationContext } from "./FileAnnotationPreview";
+import { FileAnnotationContext, type FileAnnotationContextValue } from "./FileAnnotationPreview";
 import { useChatFind } from "../../hooks/useChatFind";
 import { occurrenceKey, type FindOccurrence } from "../../lib/chat-find";
 import { clearChatFlash, flashChatMessage } from "../../lib/chat-flash";
@@ -209,7 +209,8 @@ import {
 	WorkerUpdateRows,
 	workerUpdatesOf,
 } from "./WorkerUpdates";
-import { AutomationMessage, pullRequestBursts, pullRequestFeedbackNumber, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback } from "./AutomationMessage";
+import { AutomationMessage, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
+import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -227,7 +228,7 @@ import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { ErrorIdNote } from "../ErrorIdNote";
-import { SessionStartup } from "./SessionStartup";
+import { SessionStartup, StartupErrorDetail } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
@@ -683,6 +684,11 @@ export interface ChatWorkspaceProps {
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/**
+	 * Resolves sent file references where the daemon cannot (a Cloud session).
+	 * With text delivery, references are resolved and opened only through it.
+	 */
+	fileAnnotationResolver?: FileAnnotationContextValue["resolver"];
+	/**
 	 * Re-dispatch a failed turn's durable prompt as a new turn. Offered only for
 	 * eligible failed human turns, so the affordance is drawn on the failed-turn
 	 * boundary and never for a turn that is running or already succeeded.
@@ -1013,6 +1019,7 @@ function ChatWorkspaceContent({
 	onOpenFile,
 	onOpenArtifact,
 	onOpenFileAnnotation,
+	fileAnnotationResolver,
 	retryControl,
 	onEditMessage,
 	editMessagePending,
@@ -1161,6 +1168,7 @@ function ChatWorkspaceContent({
 		? snapshot.turns[0]?.id
 		: undefined;
 	const provisionError = session?.provisionError;
+	const provisionErrorDetail = session?.provisionErrorDetail;
 	const provisionErrorId = session?.provisionErrorId;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
 	const startup = useMemo(
@@ -1170,6 +1178,7 @@ function ChatWorkspaceContent({
 						failed: startupState === "failed",
 						steps: provisionSteps ?? [],
 						error: provisionError,
+						errorDetail: provisionErrorDetail,
 						errorId: provisionErrorId,
 						agentName: agentLabel(snapshot.harness),
 						branch: sessionBranch,
@@ -1187,6 +1196,7 @@ function ChatWorkspaceContent({
 			onResumeAgent,
 			openingTurnId,
 			provisionError,
+			provisionErrorDetail,
 			provisionErrorId,
 			provisionSteps,
 			resumeError,
@@ -2242,7 +2252,9 @@ function ChatWorkspaceContent({
 	// then it counts as docked, so nothing glides in when Chat appears.
 	const [settledDocked, setSettledDocked] = useState<boolean | undefined>(shellActive ? undefined : historyUnread);
 	if (settledDocked === undefined && !shellActive) setSettledDocked(historyUnread);
-	const openedDocked = settledDocked !== false;
+	// Older history remains above whatever is loaded (a page of only PR updates,
+	// say): the chat is not new, so it stays docked with its earlier messages to load.
+	const openedDocked = settledDocked !== false || Boolean(hasOlder);
 	const conversationEmpty = !openedDocked && !arrivingWithHistory && snapshot.items.length === 0 && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	// With comments, the composer keeps the messages' column (the Timeline's), whose margin holds their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
@@ -2337,7 +2349,7 @@ function ChatWorkspaceContent({
 	}, [conversationEmpty]);
 
 	return (
- <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration }}>
+ <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" && !fileAnnotationResolver ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver }}>
 		<section
 			ref={surfaceRef}
 			data-chat-find-scope=""
@@ -2931,7 +2943,7 @@ function RollbackConfirmation({
 	);
 }
 
-function OrchestratorStartupStatus({ error, errorId, onRetry, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
+function OrchestratorStartupStatus({ error, errorDetail, errorId, onRetry, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
 	const { t } = useTranslation();
 	return (
 		<div data-testid="orchestrator-startup-status" className="px-2 text-xs text-muted-foreground">
@@ -2940,7 +2952,13 @@ function OrchestratorStartupStatus({ error, errorId, onRetry, retrying, retryErr
 				<span>{t("chat.startup.failed")}</span>
 				{onRetry ? <Button type="button" variant="link" className="ml-auto text-xs text-foreground" onClick={onRetry} disabled={retrying}>{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}</Button> : null}
 			</div>
-			{error ? <details className="mt-2"><summary className="cursor-pointer">Error details</summary><p className="mt-1 break-words">{error}</p></details> : null}
+			{error ? (
+				<details className="mt-2">
+					<summary className="cursor-pointer">Error details</summary>
+					<p className="mt-1 break-words">{error}</p>
+					{errorDetail ? <StartupErrorDetail detail={errorDetail} className="mt-1" /> : null}
+				</details>
+			) : null}
 			<ErrorIdNote errorId={errorId} className="mt-1" />
 			{retryError ? <p role="alert" className="mt-1 text-destructive">{retryError}</p> : null}
 		</div>
@@ -6077,7 +6095,9 @@ export function Timeline({
 		updateScrollbar();
 	}
 
-	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup) {
+	// With older pages to read, the list stays: its "Load earlier messages" and
+	// the fill that reads them live here, even before a row has loaded.
+	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder) {
 		return null;
 	}
 
@@ -7101,6 +7121,8 @@ const TurnGroup = memo(function TurnGroup({
 			{group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !loginNoteMessageId && !compactionToldOutcome ? (
 				<TurnOutcome
 					state={group.outcome.state}
+					sessionEnded={group.outcome.sessionEnded}
+					stoppedBy={group.outcome.stoppedBy}
 					error={group.outcome.error}
 					failureCode={group.outcome.failureCode}
 					onConfigure={harness === "deepseek-harness" && group.outcome.failureCode === "provider_key_missing"
@@ -7284,10 +7306,14 @@ function TimelineItem({
 		}
 		// An earlier message of its PR feedback burst draws this one.
 		if (pullRequestBurst === null) return null;
+		// The row is the message's focus target, so a search hit or a link to the
+		// message (a PR event, a notice) lands on it like any other message.
 		return (
-			<FromAgent item={item} queued={queued}>
-				<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} />} />
-			</FromAgent>
+			<div className="min-w-0" data-chat-focus-id={item.id}>
+				<FromAgent item={item} queued={queued}>
+					<AutomationMessage message={item} queued={queued} burst={pullRequestBurst} fallback={<OriginMessage message={item} />} />
+				</FromAgent>
+			</div>
 		);
 	}
 	if (item.activityKind === "approval") {
@@ -7314,6 +7340,8 @@ function TimelineItem({
 			<FromAgent item={item}>
 				{annotations ? (
 					<SteeredBrowserFeedback annotations={annotations} />
+				) : item.detail?.pullRequestEvent && item.detail.origin === "automation" && !item.detail.senderSessionId ? (
+					<SteeredPullRequestEvent activity={item} />
 				) : (
 					<CommentTarget asideId={item.detail?.asideId} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
 						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} />
@@ -7797,6 +7825,10 @@ type TimelineGroup = {
 		 * `not_run`: it ended before the agent started on it (ConversationTurn.notRun).
 		 */
 		state: "completed" | "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
+		/** An interrupted Cloud turn its session's end cut off (ConversationTurn.sessionEnded). */
+		sessionEnded?: ConversationTurn["sessionEnded"];
+		/** An interrupted Cloud turn a person stopped, when known (ConversationTurn.stoppedBy). */
+		stoppedBy?: ConversationTurn["stoppedBy"];
 		durationMs?: number;
 		error?: string;
 		usageLimit?: ConversationUsageLimit;
@@ -8298,18 +8330,20 @@ function openingTurnSettled(snapshot: ConversationSnapshot, controllerStopped: b
  * turn's key and id, so the line stays where it is.
  */
 function mergeQueuedPullRequestFeedback(groups: TimelineGroup[], queued: ReadonlySet<string>): TimelineGroup[] {
+	// The PR every item of the group is feedback for; none when any is not, or
+	// is for another PR (the same number in another repository is another PR).
 	const pullRequestOf = (group: TimelineGroup) => {
 		if (!group.turnId || !queued.has(group.turnId) || group.items.length === 0) return undefined;
-		const numbers = new Set(group.items.map((item) => pullRequestFeedbackNumber(item)));
-		const [number] = numbers;
-		return numbers.size === 1 ? number : undefined;
+		const prs = group.items.map((item) => pullRequestFeedbackOf(item));
+		const [first] = prs;
+		return first && prs.every((pr) => pr && samePullRequest(pr, first)) ? first : undefined;
 	};
 	const merged: TimelineGroup[] = [];
-	let runPullRequest: number | undefined;
+	let runPullRequest: PullRequestRef | undefined;
 	for (const group of groups) {
 		const pullRequest = pullRequestOf(group);
 		const previous = merged.at(-1);
-		if (pullRequest !== undefined && pullRequest === runPullRequest && previous) {
+		if (pullRequest && runPullRequest && samePullRequest(pullRequest, runPullRequest) && previous) {
 			merged[merged.length - 1] = { ...previous, items: [...previous.items, ...group.items] };
 			continue;
 		}
@@ -8427,6 +8461,8 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.accountSwitched = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
 			state: turn.notRun ? "not_run" : turn.state,
+			sessionEnded: turn.state === "interrupted" ? turn.sessionEnded : undefined,
+			stoppedBy: turn.state === "interrupted" ? turn.stoppedBy : undefined,
 			usageLimit: turn.usageLimit,
 			// A turn that never started did no work to time: one refused, or a
 			// queued one a Stop or a switch ended before it was sent.

@@ -17,7 +17,7 @@ import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
-import { prCanMerge, prCardPresentation, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
+import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -102,7 +102,12 @@ function compactPRStatus(
 ): { label: string; tone: PRDisplayTone } {
 	const primary = prCardPresentation(pr).primary;
 	if (pr.state === "merged" || pr.state === "closed" || pr.state === "draft") return primary;
-	if (prCanMerge(pr)) return { label: t("pr.card.readyToMerge"), tone: "success" };
+	if (prCanMerge(pr)) {
+		// Ready, but only a maintainer can merge it: not this person's "ready to merge".
+		return prMergeRoute(pr) === "maintainer"
+			? { label: t("pr.card.readyForMaintainer"), tone: "neutral" }
+			: { label: t("pr.card.readyToMerge"), tone: "success" };
+	}
 	const blocked = pr.ci.state === "failing"
 		|| pr.mergeability.state === "conflicting"
 		|| pr.mergeability.state === "blocked"
