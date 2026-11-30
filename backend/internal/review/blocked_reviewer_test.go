@@ -104,3 +104,48 @@ func TestTriggerRelaunchesBlockedReviewerWhosePaneIsGone(t *testing.T) {
 		t.Fatalf("expected a fresh reviewer launch: %+v", launcher)
 	}
 }
+
+// A changed reviewer model starts a fresh reviewer when no pass is running, so
+// the trigger never writes to the blocked pane and must not be refused.
+func TestTriggerWithChangedModelReplacesBlockedReviewer(t *testing.T) {
+	store := blockedReviewerStore(domain.ActivityBlocked, domain.ReviewRun{
+		ID: "run-old", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: "model-a",
+		PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0", Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved,
+	})
+	store.review.ReviewerLaunchID = "launch-1"
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerClaudeCode
+	worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+	launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	if !launcher.spawned || launcher.notified {
+		t.Fatalf("a changed model should start a fresh reviewer, not notify the blocked pane: %+v", launcher)
+	}
+}
+
+// With a pass still running, a changed model keeps the serving reviewer, so
+// the new task would be pasted into its pane: a blocked one must refuse.
+func TestTriggerWithChangedModelStillRefusesBlockedServingReviewer(t *testing.T) {
+	store := blockedReviewerStore(domain.ActivityBlocked, domain.ReviewRun{
+		ID: "run-old", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: "model-a",
+		PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha0", Status: domain.ReviewRunRunning,
+	})
+	store.review.ReviewerLaunchID = "launch-1"
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerClaudeCode
+	worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+	launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+	_, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{})
+	if !errors.Is(err, ErrReviewAlreadyRunning) {
+		t.Fatalf("Trigger error = %v, want ErrReviewAlreadyRunning", err)
+	}
+	if launcher.notified || launcher.spawned {
+		t.Fatalf("a blocked serving reviewer must not be written to or replaced: %+v", launcher)
+	}
+}

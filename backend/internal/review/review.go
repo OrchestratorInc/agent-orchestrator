@@ -544,10 +544,23 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			}, nil
 		}
 	}
+	// A live pane or a resumed native session keeps the model its launch
+	// started with (OpenCode 2 stores it on the session), so a pass that wants
+	// another model needs a fresh reviewer even when no override was passed,
+	// for example after the project's reviewer model changed. While a pass is
+	// still running, its reviewer is left alone: replacing the pane would kill
+	// that review, which is not restarted here. The new task then queues behind
+	// it on the serving model and is recorded with that model, so the change
+	// is still seen, and applied, on the next trigger.
+	servingModel, servingKnown := launchedModel(runs, harness, reviewRow.ReviewerLaunchID)
+	modelChanged := servingKnown && servingModel != strings.TrimSpace(config.Model)
+	keepServingReviewer := modelChanged && hadRunningReviewer && !hasConfigOverride
 	// A reused terminal reviewer receives the request as a paste plus Enter.
 	// While it is stopped on a permission prompt that Enter would answer the
-	// prompt for the person, so refuse before the row is marked active.
-	if awaiting, err := e.reviewerAwaitingUser(ctx, reviewRow, hasReview, hasConfigOverride, selectedMode, hadRunningReviewer); err != nil {
+	// prompt for the person, so refuse before the row is marked active. A
+	// trigger that starts a fresh reviewer never writes to that pane.
+	freshReviewer := hasConfigOverride || (modelChanged && !keepServingReviewer)
+	if awaiting, err := e.reviewerAwaitingUser(ctx, reviewRow, hasReview, freshReviewer, selectedMode, hadRunningReviewer); err != nil {
 		return TriggerResult{}, err
 	} else if awaiting {
 		if source == domain.ReviewTriggerAuto {
@@ -562,17 +575,6 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, err
 	}
 
-	// A live pane or a resumed native session keeps the model its launch
-	// started with (OpenCode 2 stores it on the session), so a pass that wants
-	// another model needs a fresh reviewer even when no override was passed,
-	// for example after the project's reviewer model changed. While a pass is
-	// still running, its reviewer is left alone: replacing the pane would kill
-	// that review, which is not restarted here. The new task then queues behind
-	// it on the serving model and is recorded with that model, so the change
-	// is still seen, and applied, on the next trigger.
-	servingModel, servingKnown := launchedModel(runs, harness, reviewRow.ReviewerLaunchID)
-	modelChanged := servingKnown && servingModel != strings.TrimSpace(config.Model)
-	keepServingReviewer := modelChanged && hadRunningReviewer && !hasConfigOverride
 	runModel := config.Model
 	if keepServingReviewer {
 		runModel = servingModel
@@ -742,7 +744,6 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	queueRuns = append(queueRuns, created...)
 	queue := reviewQueue(queueRuns)
 	launchRun := queueRuns[0]
-	freshReviewer := hasConfigOverride || (modelChanged && !keepServingReviewer)
 	launchAgentSessionID := reviewRow.AgentSessionID
 	if freshReviewer || selectedMode == domain.ReviewerInterfaceChat {
 		launchAgentSessionID = ""
