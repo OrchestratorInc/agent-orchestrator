@@ -374,8 +374,14 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	// orch-setup-test2) would otherwise display the same derived prefix. Only a
 	// new project is given an explicit prefix, so existing projects keep the
 	// prefix their orchestrator branch and worktree were named after.
+	// Re-registering a known id (an archived project coming back) keeps the
+	// prefix it already had, which its branches and worktrees still carry.
 	if strings.TrimSpace(projectConfig.SessionPrefix) == "" {
-		if prefix := uniqueSessionPrefix(string(id), append(slices.Clone(activeProjects), m.archivedProjects(ctx)...)); prefix != sessionPrefix(string(id)) {
+		if prior, known, err := m.store.GetProject(ctx, string(id)); err == nil && known {
+			if p := strings.TrimSpace(prior.Config.SessionPrefix); p != "" {
+				projectConfig.SessionPrefix = p
+			}
+		} else if prefix := uniqueSessionPrefix(string(id), append(slices.Clone(activeProjects), m.archivedProjects(ctx)...)); prefix != sessionPrefix(string(id)) {
 			projectConfig.SessionPrefix = prefix
 		}
 	}

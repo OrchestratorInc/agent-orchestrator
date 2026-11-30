@@ -850,6 +850,39 @@ func TestManager_AddAvoidsAnArchivedProjectsSessionPrefix(t *testing.T) {
 	}
 }
 
+// Re-registering an archived project keeps the prefix it had, even when an
+// active project now uses the same one: its branches carry that prefix.
+func TestManager_ReAddingAnArchivedProjectKeepsItsPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := gitRepo(t)
+
+	// A legacy project with no explicit prefix: it derives orch-setup-t.
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add legacy: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test2"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	// Another project explicitly took the same prefix meanwhile.
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add other: %v", err)
+	}
+	if _, err := m.SetConfig(ctx, "other", project.SetConfigInput{Config: domain.ProjectConfig{SessionPrefix: "orch-setup-t"}}); err != nil {
+		t.Fatalf("SetConfig other: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("re-Add: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "" {
+		t.Fatalf("re-added project was given prefix %q; it should keep its derived orch-setup-t", got.Project.Config.SessionPrefix)
+	}
+}
+
 func TestManager_GetUsesConfiguredDefaultHarness(t *testing.T) {
 	ctx := context.Background()
 	store, err := sqlitetest.Open(t.TempDir())
