@@ -439,3 +439,36 @@ func TestBuildTaskPrompt_StackedTaskNamesItsBase(t *testing.T) {
 		t.Fatalf("empty prompt = %q", got)
 	}
 }
+
+func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
+	worker := buildSystemPromptText(systemPromptConfig{
+		Role:                  sessionPromptRoleWorker,
+		Project:               promptProject{ID: "mer", Name: "Mercury"},
+		OrchestratorSessionID: "mer-orchestrator",
+	})
+	for _, want := range []string{
+		"## Background Work and Monitoring",
+		"You may watch CI or a long job with a Monitor",
+		"Never end a turn promising future work",
+		"When CI passes and your task is complete, always send your final report (`ao report --done`)",
+		"If CI fails, fix it and push again instead.",
+		"when the orchestrator asks, and on your own after your final report",
+	} {
+		if !strings.Contains(worker, want) {
+			t.Fatalf("worker prompt missing %q", want)
+		}
+	}
+	orchestrator := buildSystemPromptText(systemPromptConfig{
+		Role:    sessionPromptRoleOrchestrator,
+		Project: promptProject{ID: "mer", Name: "Mercury"},
+	})
+	for _, want := range []string{
+		"Never end a turn promising to check on something later",
+		"ask it with `ao send` to stop its monitors and background tasks",
+		"a report is not a reason to `ao session kill` it",
+	} {
+		if !strings.Contains(orchestrator, want) {
+			t.Fatalf("orchestrator prompt missing %q", want)
+		}
+	}
+}

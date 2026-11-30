@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const aoBinaryName = "ao"
@@ -57,6 +59,8 @@ func RedactValues(output string, configured map[string]string) string {
 
 // RedactError hides the original error when it contains a sensitive value so
 // unwrapping and telemetry cannot expose that value; errors.Is still matches it.
+// Two facts about the original stay readable, because both are fixed values AO
+// chose and never text from the user: its error ID and its failure cause.
 func RedactError(err error, configured map[string]string) error {
 	if err == nil {
 		return nil
@@ -65,17 +69,40 @@ func RedactError(err error, configured map[string]string) error {
 	if message == err.Error() {
 		return err
 	}
-	return redactedError{message: message, cause: err}
+	id, _ := errid.Of(err)
+	redacted := redactedError{message: message, cause: err, id: id}
+	// Only an original with a failure cause gets a FailureCause method: a reader
+	// treats any FailureCause it finds as real, so an empty one would become the
+	// reported cause.
+	var adapter interface{ FailureCause() string }
+	if errors.As(err, &adapter) {
+		return redactedErrorWithCause{redactedError: redacted, failureCause: adapter.FailureCause()}
+	}
+	return redacted
 }
 
+// redactedError has no Unwrap on purpose: nothing may reach the original.
 type redactedError struct {
 	message string
 	cause   error
+	id      errid.ID
 }
 
 func (e redactedError) Error() string { return e.message }
 
 func (e redactedError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+// ErrorID is the original's error ID, copied when the error was redacted. It is
+// empty when the original had none, and errid.Of then reports no ID.
+func (e redactedError) ErrorID() errid.ID { return e.id }
+
+// redactedErrorWithCause is a redactedError whose original had a failure cause.
+type redactedErrorWithCause struct {
+	redactedError
+	failureCause string
+}
+
+func (e redactedErrorWithCause) FailureCause() string { return e.failureCause }
 
 // PinnedPATH prepends an AO-only directory to the supplied
 // PATH. It rejects executables not named ao because their directory cannot
@@ -214,6 +241,38 @@ func UnwrapProviderEnv(argv []string) []string {
 		return argv[4:]
 	}
 	return argv
+}
+
+// WrapCommand runs argv under wrapper, keeping a leading `env NAME=VALUE ...`
+// prefix in front of the wrapper: env WRAPPER... COMMAND... rather than
+// WRAPPER... env COMMAND.... The wrapper inherits the assignments and passes
+// them to the command, so POSIX launches behave the same. Windows has no env
+// binary, and the ConPTY runtime applies the prefix itself only when it leads
+// the argv; behind a wrapper the wrapper would exec `env`, which fails or, with
+// Git's env.exe on PATH, prints the environment instead of starting the agent.
+func WrapCommand(wrapper, argv []string) []string {
+	prefix, command := splitEnvPrefix(argv)
+	wrapped := make([]string, 0, len(prefix)+len(wrapper)+len(command))
+	wrapped = append(wrapped, prefix...)
+	wrapped = append(wrapped, wrapper...)
+	return append(wrapped, command...)
+}
+
+// splitEnvPrefix splits a leading `env NAME=VALUE ...` prefix from the command
+// it runs, by the rule the ConPTY runtime uses to apply it. A prefix with no
+// command after it is not split.
+func splitEnvPrefix(argv []string) (prefix, command []string) {
+	if len(argv) == 0 || filepath.Base(argv[0]) != "env" {
+		return nil, argv
+	}
+	i := 1
+	for i < len(argv) && strings.Contains(argv[i], "=") {
+		i++
+	}
+	if i >= len(argv) {
+		return nil, argv
+	}
+	return argv[:i], argv[i:]
 }
 
 func launchBinary(argv []string) (string, bool) {

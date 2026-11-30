@@ -62,7 +62,7 @@ import { useDaemonStatus } from "../hooks/useDaemonStatus";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, hasTrustedApiBaseUrl } from "../lib/api-client";
@@ -91,7 +91,7 @@ import {
 	hidesShellTopbar,
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
-import { CLOUD_PROJECT_KIND, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
 import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
@@ -186,9 +186,36 @@ export const Route = createFileRoute("/_shell")({
 	component: ShellLayoutWithSettings,
 });
 
+/**
+ * Whether the routed project (a project or session page, or New Chat's chosen
+ * project) is a Cloud one, so agent management opened from it lands on the
+ * Cloud agents rather than this computer's.
+ */
+function useRoutedProjectIsCloud(): boolean {
+	const params = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
+	const search = useRouterState({ select: (state) => state.location.search as { project?: unknown; host?: unknown } });
+	const hostId = params.hostId ?? (typeof search.host === "string" ? search.host : undefined);
+	const projectId = params.projectId ?? (typeof search.project === "string" ? search.project : undefined);
+	const scope = useWorkspaceScope(projectId, params.sessionId, hostId);
+	// The scope shows Cloud records only once the local list has loaded, so a
+	// "Manage agents" opened before then would show Local and flip to Cloud.
+	// The Cloud lists the sidebar already keeps answer sooner, with no fetch of
+	// their own beyond what the scope reads.
+	const cloudProjects = useCloudProjectsQuery({ enabled: !hostId });
+	const cloudSessions = useCloudSessionsQuery({ enabled: !hostId });
+	if (hostId) return false;
+	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return true;
+	// A project the scope resolved decides, so a local project keeps its
+	// precedence over a Cloud one that shares its id.
+	if (scope.data?.project) return scope.data.project.kind === CLOUD_PROJECT_KIND;
+	if (projectId && cloudProjects.data?.some((project) => project.id === projectId)) return true;
+	return Boolean(params.sessionId && cloudSessions.data?.some((session) => session.id === params.sessionId));
+}
+
 function ShellLayoutWithSettings() {
+	const routedProjectIsCloud = useRoutedProjectIsCloud();
 	return (
-		<SettingsProvider>
+		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
 			<ShellLayout />
 			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
 			<ExitFeedbackPrompt />

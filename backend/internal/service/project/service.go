@@ -882,8 +882,15 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if !updated {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
-	row.DisplayName = inDisplayName
-	row.Config = in.Config
+	// Storage retains the current Chat-owned orchestrator selection, which may
+	// have advanced since this request was prepared. Return the stored config.
+	row, ok, err = m.store.GetProject(ctx, string(id))
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if !ok || !row.ArchivedAt.IsZero() {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
 	return m.projectFromRow(ctx, row), nil
 }
 

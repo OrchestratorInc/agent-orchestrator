@@ -17764,6 +17764,11 @@ components:
           type: object
         error:
           type: string
+        errorId:
+          description: The 10-digit ID of the place and cause this failure came from,
+            when the daemon knows it. Shown to people grouped, as 1-418-0001-21.
+          pattern: ^[1-9][0-9]{9}$
+          type: string
         message:
           type: string
         reporting_owner:
@@ -19146,6 +19151,18 @@ components:
           type: boolean
         harness:
           type: string
+        hookDedupeKey:
+          type: string
+        hookFilters:
+          items:
+            type: string
+          type: array
+        hookKey:
+          type: string
+        hookSecretSet:
+          type: boolean
+        hookSignatureHeader:
+          type: string
         id:
           type: string
         kind:
@@ -19182,6 +19199,11 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          enum:
+          - schedule
+          - call
+          type: string
         updatedAt:
           format: date-time
           type: string
@@ -19212,6 +19234,7 @@ components:
       - nextRunAt
       - createdAt
       - updatedAt
+      - trigger
       type: object
     AutomationRunResponse:
       properties:
@@ -21885,6 +21908,9 @@ components:
           type: string
         provisionError:
           type: string
+        provisionErrorId:
+          pattern: ^[1-9][0-9]{9}$
+          type: string
         provisionState:
           enum:
           - provisioning
@@ -23019,6 +23045,16 @@ components:
           - boolean
         harness:
           type: string
+        hookDedupeKey:
+          type: string
+        hookFilters:
+          items:
+            type: string
+          type: array
+        hookSecret:
+          type: string
+        hookSignatureHeader:
+          type: string
         kind:
           enum:
           - worker
@@ -23043,6 +23079,11 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          enum:
+          - schedule
+          - call
+          type: string
         useCase:
           enum:
           - pr_review
@@ -23061,7 +23102,6 @@ components:
       - displayName
       - prompt
       - kind
-      - timezone
       type: object
     CreateConversationSideChatRequest:
       properties:
@@ -23474,6 +23514,14 @@ components:
           type: string
         sessionId:
           type: string
+        starting:
+          description: AO is booting the device now.
+          type: boolean
+        suspended:
+          description: The device was shut down after going unused, to free memory.
+            The lease still holds it; opening it (or the agent's next command) starts
+            it again.
+          type: boolean
       required:
       - sessionId
       - provider
@@ -25813,6 +25861,8 @@ components:
           - "null"
           - boolean
         autoReview:
+          type: boolean
+        browserTemporary:
           type: boolean
         canonicalRepoURL:
           type: string
@@ -29850,6 +29900,24 @@ components:
           - "null"
           - boolean
         harness:
+          type:
+          - "null"
+          - string
+        hookDedupeKey:
+          type:
+          - "null"
+          - string
+        hookFilters:
+          items:
+            type: string
+          type:
+          - "null"
+          - array
+        hookSecret:
+          type:
+          - "null"
+          - string
+        hookSignatureHeader:
           type:
           - "null"
           - string

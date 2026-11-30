@@ -64,6 +64,7 @@ import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
+import { ErrorIdNote } from "./ErrorIdNote";
 import { Button } from "./ui/button";
 import { EndedShellTerminal } from "./EndedShellTerminal";
 import type { HostId } from "../lib/hosts";
@@ -1673,9 +1674,12 @@ function TerminalEndedStrip({ canRestore, contentExpired, error, isRestoring, on
 					) : variant === "session" && session?.cloud?.movedAway ? (
 						<MovedHereNote session={session} className="mt-0.5" />
 					) : (
-						<div className="mt-0.5 text-xs text-muted-foreground">
-							{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
-						</div>
+						<>
+							<div className="mt-0.5 text-xs text-muted-foreground">
+								{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
+							</div>
+							<ErrorIdNote errorId={startupFailed ? session?.provisionErrorId : undefined} className="mt-0.5" />
+						</>
 					)}
 				</div>
 				{error && <div className="max-w-content-max truncate text-xs text-destructive">{error}</div>}
