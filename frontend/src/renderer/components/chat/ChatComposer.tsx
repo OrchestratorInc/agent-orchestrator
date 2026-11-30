@@ -2185,7 +2185,7 @@ export const ChatComposer = memo(function ChatComposer({
 					const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
 					const previewSessionId = assetSessionId ?? attachmentScope.sessionId;
 					if (assetOrigin === undefined) throw new Error("Remote host disconnected");
-					if (!previewSessionId) throw new Error("Missing staged attachment");
+					if (!previewSessionId) throw new AoError("ATTACHMENT_PREVIEW_SESSION_MISSING", "Missing staged attachment");
 					const response = await fetch(attachmentURL(assetOrigin, previewSessionId, attachment.stagedPath));
 					if (!response.ok) throw new Error("Could not read staged attachment");
 					const blob = await response.blob();
