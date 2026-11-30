@@ -205,7 +205,9 @@ function useRoutedProjectIsCloud(): boolean {
 	const cloudSessions = useCloudSessionsQuery({ enabled: !hostId });
 	if (hostId) return false;
 	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return true;
-	if (scope.data?.project?.kind === CLOUD_PROJECT_KIND) return true;
+	// A project the scope resolved decides, so a local project keeps its
+	// precedence over a Cloud one that shares its id.
+	if (scope.data?.project) return scope.data.project.kind === CLOUD_PROJECT_KIND;
 	if (projectId && cloudProjects.data?.some((project) => project.id === projectId)) return true;
 	return Boolean(params.sessionId && cloudSessions.data?.some((session) => session.id === params.sessionId));
 }
