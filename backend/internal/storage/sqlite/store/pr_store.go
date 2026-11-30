@@ -724,6 +724,10 @@ func prState(r domain.PullRequest) domain.PRState {
 	}
 }
 
+// genPRParams maps a PR observation to its row. A merged row is neither draft
+// nor closed: GitHub's REST API reports a merged PR as closed, and the upsert's
+// conflict arm clears both flags once a row is merged, so a first insert must
+// agree. genLegacyPRParams does the same.
 func genPRParams(r domain.PullRequest) gen.UpsertPRParams {
 	return gen.UpsertPRParams{
 		URL:                      r.URL,
@@ -752,9 +756,9 @@ func genPRParams(r domain.PullRequest) gen.UpsertPRParams {
 		AuthorAvatarURL:          r.AuthorAvatarURL,
 		BaseSha:                  r.BaseSHA,
 		MergeCommitSha:           r.MergeCommitSHA,
-		IsDraft:                  boolInt(r.Draft),
+		IsDraft:                  boolInt(r.Draft && !r.Merged),
 		IsMerged:                 boolInt(r.Merged),
-		IsClosed:                 boolInt(r.Closed),
+		IsClosed:                 boolInt(r.Closed && !r.Merged),
 		ProviderState:            r.ProviderState,
 		ProviderMergeable:        r.ProviderMergeable,
 		ProviderMergeStateStatus: r.ProviderMergeStateStatus,
@@ -811,9 +815,9 @@ func genLegacyPRParams(r domain.PullRequest) gen.UpsertLegacyPRParams {
 		Mergeability:     mergeabilityOrDefault(r.Mergeability),
 		UpdatedAt:        r.UpdatedAt,
 		StateChangedAt:   nullTime(initialPRStateChangedAt(r)),
-		IsDraft:          boolInt(r.Draft),
+		IsDraft:          boolInt(r.Draft && !r.Merged),
 		IsMerged:         boolInt(r.Merged),
-		IsClosed:         boolInt(r.Closed),
+		IsClosed:         boolInt(r.Closed && !r.Merged),
 		ReviewObservedAt: nullTime(r.ReviewObservedAt),
 		ReviewPartial:    r.ReviewPartial,
 		ID:               r.SessionID,
