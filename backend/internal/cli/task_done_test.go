@@ -1311,7 +1311,7 @@ func TestTaskWaitUntilDoneNoPendingReportsConfirmsQuickly(t *testing.T) {
 	d := newTaskDaemon(t)
 	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
 	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
-	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed"}]}`)
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
 	d.set("GET /api/v1/reports", 200, `{"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
 	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"}],"messages":[
 		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},`+reportMsg("m3", "t3", 3, "w1")+`,
@@ -1508,6 +1508,112 @@ func TestTaskWaitUntilDoneSharedDigestDoesNotAdoptWorkers(t *testing.T) {
 	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
 	res := decodeTaskDoneResult(t, out)
 	if err != nil || res["reply"] != "w1 fixed calc; started wC to finish B's docs." || len(res["workers"].([]any)) != 1 {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A worker's final report written for an earlier turn does not count for its
+// latest turn: the fixed settle applies.
+func TestTaskWaitUntilDoneOldReportDoesNotCountForALaterTurn(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:00:00Z"},{"id":"x2","state":"completed","requestedAt":"2026-11-30T01:00:00Z"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", interimConv)
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+	if waited := deps.Now().Sub(start); waited < taskReportSettle {
+		t.Fatalf("returned after %s, want the %s settle", waited, taskReportSettle)
+	}
+}
+
+// After the settle window, a failed read keeps polling to the deadline: a
+// later successful read confirms the task.
+func TestTaskWaitUntilDoneFailedReadAfterTheWindowKeepsPolling(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	reportsFixture(t, deps, func() (int, string) { return 200, `{"reports":[]}` }, interimConv, func() (int, string) {
+		if e := deps.Now().Sub(start); e >= 19*time.Second && e < 30*time.Second {
+			return 503, `{"error":{"code":"UNAVAILABLE","message":"restarting"}}`
+		}
+		return 200, orchestratorSession("waiting_input")
+	})
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "2m", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// Report-list reads that fail before any succeeds keep the task running: the
+// reports' state is unknown, so the 20 s fallback does not apply.
+func TestTaskWaitUntilDoneReportListFailingFromTheStart(t *testing.T) {
+	deps := fakeClockDeps()
+	reportsFixture(t, deps, func() (int, string) { return 503, `{"error":{"code":"UNAVAILABLE","message":"busy"}}` }, interimConv, nil)
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "could not be read yet") {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// When delivery is first seen complete on a reading whose conversation was
+// read before it, the next reading must still read the conversation: an
+// answer that starts in between keeps the task running.
+func TestTaskWaitUntilDoneDeliveryNeedsALaterConversationRead(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	e := func() time.Duration { return deps.Now().Sub(start) }
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.setFunc("GET /api/v1/reports", func() (int, string) {
+		// Another task's report shows delivery state is tracked. w1's report
+		// is written and delivered at 10 s, between this reading's
+		// conversation read and its report read.
+		reports := `{"id":"r0","sessionId":"other","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}`
+		if e() >= 10*time.Second {
+			reports += `,{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}`
+		}
+		return 200, `{"reports":[` + reports + `]}`
+	})
+	d.setFunc("GET /api/v1/sessions/repo-orchestrator/conversation", func() (int, string) {
+		switch {
+		case e() <= 10*time.Second: // read just before the report lands
+			return interimConv()
+		case e() < 16*time.Second:
+			return 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"running"}],"messages":[
+				{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1, will report back."},` + reportMsg("m3", "t3", 3, "w1") + `],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`
+		}
+		return 200, `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"}],"messages":[
+			{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1, will report back."},` + reportMsg("m3", "t3", 3, "w1") + `,
+			{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: w1 is done."}],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`
+	})
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["reply"] != "FINAL: w1 is done." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A host turn that answered another task's report batched into it is
+// shared: its workers are not this task's.
+func TestTaskWaitUntilDoneHostOfAnotherTasksBatchedReport(t *testing.T) {
+	conv := `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"},{"id":"t4","state":"queued"},{"id":"t5","state":"queued"}],
+		"batchedDeliveries":[{"turnId":"t4","deliveredWithTurnId":"t3"},{"turnId":"t5","deliveredWithTurnId":"t3"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1, will report back."},
+		` + reportMsg("m3", "t3", 3, "w1") + `,
+		` + reportMsg("m4", "t4", 4, "wB") + `,
+		{"id":"m5","turnId":"t3","sequence":5,"role":"assistant","origin":"provider","text":"w1 fixed calc; started wC for B."}],"activities":[` +
+		spawnAct("a0", "t2", "w1") + `,` + spawnAct("a1", "t3", "wC") + `]}`
+	followUpFixture(t, conv, map[string]string{"w1": "completed", "wC": "running"})
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if err != nil || res["reply"] != "w1 fixed calc; started wC for B." || len(res["workers"].([]any)) != 1 {
 		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
 	}
 }

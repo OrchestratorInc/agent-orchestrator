@@ -96,6 +96,8 @@ type taskResult struct {
 	phase string
 	// activity is the session's activity state at that reading (not printed).
 	activity string
+	// turnSince is when the task's turn was requested (Chat only; not printed).
+	turnSince time.Time
 	// waitTimedOut marks a result a wait gave up on (not printed).
 	waitTimedOut bool
 	// waitInterrupted marks a wait its caller stopped (not printed).
@@ -127,6 +129,8 @@ type taskResult struct {
 	allReported bool
 	// reportsReadFailed: the report list could not be read this time.
 	reportsReadFailed bool
+	// reportsUnknown: no report-list read has succeeded during this wait.
+	reportsUnknown bool
 	// goneWorkers: the orchestrator finished and the only workers not done
 	// can no longer be read (for example deleted sessions); not printed.
 	goneWorkers []string
@@ -142,6 +146,10 @@ type taskWorkerReport struct {
 	ReplyTruncated bool   `json:"replyTruncated"`
 	// replyCommand prints the worker's full reply (not printed).
 	replyCommand string
+	// turnSince is when the worker's latest turn was requested (not
+	// printed); zero when unknown. A report counts for that turn only if it
+	// was written at or after it.
+	turnSince time.Time
 }
 
 // taskDoneJSON is the --json shape of `--until done`: the stable task fields
@@ -908,11 +916,12 @@ type taskSession struct {
 }
 
 type taskTurn struct {
-	ID            string `json:"id"`
-	State         string `json:"state"`
-	RetryOfTurnID string `json:"retryOfTurnId"`
-	ErrorMessage  string `json:"errorMessage"`
-	FailureCode   string `json:"failureCode"`
+	ID            string    `json:"id"`
+	State         string    `json:"state"`
+	RequestedAt   time.Time `json:"requestedAt"`
+	RetryOfTurnID string    `json:"retryOfTurnId"`
+	ErrorMessage  string    `json:"errorMessage"`
+	FailureCode   string    `json:"failureCode"`
 }
 
 type taskActivity struct {
@@ -1000,21 +1009,28 @@ type workerReportState struct {
 // pendingWorkerReports reads the project's reports for the task's workers.
 // An empty list, or one without delivery state (an older daemon), is not
 // known, so the wait keeps its fixed settle time.
-func (c *commandContext) pendingWorkerReports(ctx context.Context, projectID string, workers []string) workerReportState {
+func (c *commandContext) pendingWorkerReports(ctx context.Context, projectID string, workers []string, readings []taskWorkerReport) workerReportState {
 	var st workerReportState
 	if projectID == "" {
 		return st
 	}
 	var out struct {
 		Reports []struct {
-			SessionID     string `json:"sessionId"`
-			State         string `json:"state"`
-			DeliveryState string `json:"deliveryState"`
+			SessionID     string    `json:"sessionId"`
+			State         string    `json:"state"`
+			DeliveryState string    `json:"deliveryState"`
+			CreatedAt     time.Time `json:"createdAt"`
 		} `json:"reports"`
 	}
 	if err := c.getJSON(ctx, "reports?projectId="+url.QueryEscape(projectID), &out); err != nil {
-		st.readFailed = true
+		// A route an older daemon lacks says nothing is tracked; a passing
+		// failure says nothing at all.
+		st.readFailed = isTransientReadErr(err)
 		return st
+	}
+	since := map[string]time.Time{}
+	for _, r := range readings {
+		since[r.SessionID] = r.turnSince
 	}
 	reported := map[string]bool{}
 	for _, r := range out.Reports {
@@ -1034,6 +1050,12 @@ func (c *commandContext) pendingWorkerReports(ctx context.Context, projectID str
 				st.undelivered = append(st.undelivered, r.SessionID)
 			}
 		case "acknowledged":
+			// A final report counts only for the worker's latest turn: one
+			// written for an earlier turn says nothing about this one.
+			t := since[r.SessionID]
+			if t.IsZero() || r.CreatedAt.Before(t) {
+				continue
+			}
 			switch r.State {
 			case "done", "needs_input", "stuck":
 				reported[r.SessionID] = true
@@ -1106,6 +1128,8 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 	// hostsReports: turns that answered this task's reports batched into
 	// them (a steer, or a queue drain into another turn's input).
 	hostsReports := map[string]bool{}
+	// hostsOthers: those turns also received other work batched in.
+	hostsOthers := map[string]bool{}
 	for _, b := range conv.BatchedDeliveries {
 		if b.DeliveredWithTurnID == "" {
 			continue
@@ -1115,8 +1139,15 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 			if msg.TurnID != b.TurnID || msg.Role != "user" {
 				continue
 			}
-			if ours, _ := reportsFromWorkers(msg.Text, workers); ours || (msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID)) {
+			ours, others := reportsFromWorkers(msg.Text, workers)
+			if msg.Origin != "human" && slices.Contains(workers, msg.SenderSessionID) {
+				ours = true
+			}
+			if ours {
 				hostsReports[b.DeliveredWithTurnID] = true
+			}
+			if !ours || others {
+				hostsOthers[b.DeliveredWithTurnID] = true
 			}
 		}
 	}
@@ -1135,6 +1166,9 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string) t
 		ours, foreign := turn.RetryOfTurnID != "" && accepted[turn.RetryOfTurnID], false
 		if hostsReports[turn.ID] {
 			ours = true
+		}
+		if hostsOthers[turn.ID] {
+			foreign = true
 		}
 		for _, msg := range conv.Messages {
 			if msg.TurnID != turn.ID || msg.Role != "user" {
@@ -1500,13 +1534,18 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		res = c.foldTaskWorkers(ctx, res, workers, current)
 		res.followUp = follow
 		if id.untilDone && res.Status == taskStatusDone {
-			rs := c.pendingWorkerReports(ctx, sess.ProjectID, workers)
+			rs := c.pendingWorkerReports(ctx, sess.ProjectID, workers, res.workers)
 			res.pendingReports, res.undeliveredReports = rs.pending, rs.undelivered
 			res.reportsKnown, res.allReported, res.reportsReadFailed = rs.known, rs.allReported, rs.readFailed
 		}
 	}
 	res.phase = eval.phase
 	res.activity = sess.Activity.State
+	if conv != nil {
+		if i := conv.findTurn(eval.turnID); i >= 0 {
+			res.turnSince = conv.Turns[i].RequestedAt
+		}
+	}
 	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != "", activity: sess.Activity.State}
 }
 
@@ -1578,7 +1617,7 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 	for _, worker := range workers {
 		obs := c.observeTask(ctx, taskID{session: worker, latest: true})
 		w := obs.result
-		report := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand}
+		report := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, turnSince: w.turnSince}
 		if obs.readFailed {
 			report.Status, report.Reason = taskStatusRunning, "could not be read: "+w.Reason
 		} else if w.Status == taskStatusFailed && !slices.Contains(current, worker) {

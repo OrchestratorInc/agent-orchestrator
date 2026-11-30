@@ -91,10 +91,11 @@ With `--json` the object has three more fields, always present in this mode:
   The task reads `running` while a report from one of its workers has not
   reached the orchestrator yet (the daemon can hold a report for minutes,
   for example while another task's worker is still active) and while the
-  orchestrator is still answering one. When every worker's final report has
-  reached the orchestrator, one more poll confirms it; otherwise (a worker
-  that sends no report, or an older daemon that does not report delivery
-  state) the wait confirms for about 20 seconds. A timeout or interrupt
+  orchestrator is still answering one. It also reads `running` while the
+  report list cannot be read at all. When every worker's final report for
+  its latest turn has reached the orchestrator, one more poll confirms it;
+  otherwise (a worker that sends no report, or an older daemon that does
+  not report delivery state) the wait confirms for about 20 seconds. A timeout or interrupt
   before that confirmation exits `4`, not `0`. A report the daemon could not
   deliver (`failed` or `abandoned`) is not waited for: the task can read
   `done`, `reason` names that worker, and `reply` may not reflect its report.
