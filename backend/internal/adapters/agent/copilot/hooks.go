@@ -150,6 +150,7 @@ func installCopilotHooks(workspacePath string) error {
 	if file.Hooks == nil {
 		file.Hooks = map[string][]copilotHookEntry{}
 	}
+	pruneRetiredCopilotHooks(file.Hooks)
 	for _, spec := range copilotManagedHooks {
 		command := copilotHookCommandPrefix + spec.Command
 		if copilotHookCommandExists(file.Hooks[spec.Event], command) {
@@ -508,6 +509,31 @@ func writeCopilotHooks(hooksPath string, file copilotHookFile) error {
 func isCopilotManagedHook(entry copilotHookEntry) bool {
 	return strings.HasPrefix(entry.Bash, copilotHookCommandPrefix) ||
 		strings.HasPrefix(entry.Powershell, copilotHookCommandPrefix)
+}
+
+// pruneRetiredCopilotHooks drops AO entries an older install left under an
+// event AO no longer runs that command for, such as preToolUse's
+// permission-request, which read every tool call as waiting for input. User
+// entries keep their order.
+func pruneRetiredCopilotHooks(hooks map[string][]copilotHookEntry) {
+	declared := map[string]bool{}
+	for _, spec := range copilotManagedHooks {
+		declared[spec.Event+" "+copilotHookCommandPrefix+spec.Command] = true
+	}
+	for event, entries := range hooks {
+		kept := make([]copilotHookEntry, 0, len(entries))
+		for _, entry := range entries {
+			if isCopilotManagedHook(entry) && !declared[event+" "+entry.Bash] && !declared[event+" "+entry.Powershell] {
+				continue
+			}
+			kept = append(kept, entry)
+		}
+		if len(kept) == 0 {
+			delete(hooks, event)
+			continue
+		}
+		hooks[event] = kept
+	}
 }
 
 func copilotHookCommandExists(entries []copilotHookEntry, command string) bool {
