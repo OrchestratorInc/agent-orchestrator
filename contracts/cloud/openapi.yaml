@@ -1126,7 +1126,9 @@ paths:
         (modelConnectionId) without a native login for that harness, so a
         client counts it as ready; without it, a client offers the
         connections for management only. A connection is usable when its
-        listStatus is not blocked and it offers at least one model.
+        listStatus is not blocked and it offers at least one model: its
+        models or its manualModels is not empty. A blocked connection is
+        never usable, whatever models it lists.
       parameters:
         - name: If-None-Match
           in: header
@@ -1246,9 +1248,12 @@ paths:
         a different recipient, so when the connection has a key the request
         must also send apiKey, a new key or null to remove it; without one
         it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing
-        changes. A new base URL on the same origin keeps the key. Sessions
-        running on the connection use the new key or address from their
-        next model request.
+        changes. A new base URL on the same origin keeps the key. A harness
+        default on the connection (harnessDefaults) stays saved when the
+        change drops its agent from harnesses; new sessions skip it while
+        the agent is not in harnesses and use it again once it is
+        (setCustomModelHarnessDefault). Sessions running on the connection
+        use the new key or address from their next model request.
       requestBody:
         required: true
         content:
@@ -1393,7 +1398,12 @@ paths:
         model when it can, and takes this default only after that, in the
         order CreateWorkerChildInput model gives. A session that names a
         model, a connection or an account runs as it asks. Sessions already
-        running keep their model. Offered only when this organization's
+        running keep their model. A default is skipped, and the session
+        takes the next fallback (the harness default on its own login), while
+        its connection is not usable, does not list the agent in harnesses
+        (codex after a new base URL or protocol, until verified again) or
+        has no defaultModelId; it stays saved and applies again once the
+        connection qualifies. Offered only when this organization's
         offering.features (its entry in /me organizations) lists
         custom-model-sessions. 422 CUSTOM_MODEL_HARNESS_UNSUPPORTED when the
         connection cannot run the agent (its harnesses), 422
@@ -11325,7 +11335,8 @@ components:
             worker takes the first of: the project's worker model, on the
             harness's own login; the orchestrator's custom model connection
             (customModel) with the orchestrator's model, when the connection
-            still exists and the worker's harness is in its harnesses; the
+            still exists, the worker's harness is in its harnesses and the
+            model is still in its models or manualModels; the
             orchestrator's current model, when the worker runs on the
             orchestrator's harness and the orchestrator runs on that
             harness's own login; the orchestrator's creator's custom default
@@ -15305,7 +15316,10 @@ components:
           pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
           description: >-
             A model of the harness's own or, on a custom model connection,
-            one of its models or manualModels. Every model here matches the
+            one of its models or manualModels. To return to the connection's
+            default, send its defaultModelId; on a session running on a
+            connection, an absent model keeps the current one, so an effort,
+            mode or approval change keeps the model. Every model here matches the
             pattern, a custom one too: a custom model whose ID does not can
             be chosen only when the session is created (model on a session
             create), and a session running one reports it in customModel,
@@ -15315,11 +15329,14 @@ components:
             In an answer or a session.live frame, the custom model connection
             the session runs on now; null when it runs on the harness's own
             models, and absent from a control plane without
-            custom-model-sessions. In a request it is read on its own,
-            whatever else the request changes: absent keeps the connection
-            the session runs on, so a model change then names one of its
-            models (empty runs its defaultModelId), and an effort, mode or
-            approval change keeps both; null moves to the harness's own
+            custom-model-sessions. The connection is personal, so only its
+            owner (the session's creator) gets its ID here; for everyone
+            else it is absent while the session runs on a connection, and
+            Session.customModel names the connection and model. In a request
+            it is read on its own, whatever else the request changes: absent
+            keeps the connection the session runs on, so a model change then
+            names one of its models, and an effort, mode or approval change
+            keeps both; null moves to the harness's own
             models, with model one of them; a connection ID moves to that
             connection, with model one of its models. Moving an opencode
             session onto, between or off connections takes effect from its
@@ -16982,7 +16999,10 @@ components:
         - createdAt
         - updatedAt
       description: >-
-        A model endpoint the caller saved. Its key is never returned.
+        A model endpoint the caller saved. Its key is never returned. The
+        one exception to its being personal: people who can read a session
+        running on it see its name and the session's model
+        (Session.customModel), never its ID, base URL or key.
       properties:
         id:
           type: string
@@ -17205,7 +17225,9 @@ components:
         connectionId:
           type: string
           format: uuid
-          description: Absent once the connection was removed.
+          description: >-
+            Absent once the connection was removed, and for anyone but the
+            connection's owner (the session's creator).
         connectionName:
           type: string
         modelId:
