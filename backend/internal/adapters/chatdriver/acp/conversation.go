@@ -195,6 +195,11 @@ type conversation struct {
 	thoughtSegment     int
 	openUnnamedMessage string
 	openUnnamedThought string
+	// textStreams follows the item each stream of the running turn is writing,
+	// and settledText holds the turn's items that ended when the next item
+	// started; the turn's settle skips them. See text_items.go.
+	textStreams map[string]*textStream
+	settledText map[textItem]bool
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.
 	turnCtx context.Context
@@ -2359,6 +2364,17 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	messages := maps.Clone(c.messages)
 	thoughts := maps.Clone(c.thoughts)
 	nestedMessages := maps.Clone(c.nestedMessages)
+	// Items that ended when the next one started are complete already.
+	for item := range c.settledText {
+		switch item.kind {
+		case itemMessage:
+			delete(messages, item.id)
+		case itemThought:
+			delete(thoughts, item.id)
+		case itemNested:
+			delete(nestedMessages, item.id)
+		}
+	}
 	liveTools := c.tools
 	tools := make(map[string]toolState, len(liveTools))
 	for id, tool := range liveTools {
@@ -2372,24 +2388,16 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	}
 	messageIDs := sortedKeys(messages)
 	for _, id := range messageIDs {
-		text := messages[id]
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: turnID, ProviderItemID: id, Text: text})
+		c.emit(messageCompletedEvent(turnID, id, messages[id]))
 	}
 	thoughtIDs := sortedKeys(thoughts)
 	for _, id := range thoughtIDs {
-		text := thoughts[id]
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
-			ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
-			ActivityStatus: activityStatus, Summary: "Reasoning", Text: text})
+		c.emit(reasoningCompletedEvent(turnID, id, thoughts[id], activityStatus))
 	}
 	nestedIDs := sortedKeys(nestedMessages)
 	for _, id := range nestedIDs {
 		item := nestedMessages[id]
-		detail, _ := json.Marshal(map[string]any{"parentProviderItemId": item.parentID, "nestedAgent": true})
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
-			ProviderItemID: id, ActivityKind: domain.ActivityKindMCPTool,
-			ActivityStatus: activityStatus, Summary: "Subagent response",
-			Text: item.text, Detail: detail})
+		c.emit(nestedMessageCompletedEvent(turnID, id, item.text, item.parentID, activityStatus))
 	}
 	toolIDs := sortedKeys(tools)
 	for _, id := range toolIDs {
