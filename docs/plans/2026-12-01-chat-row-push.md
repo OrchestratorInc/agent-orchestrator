@@ -25,7 +25,7 @@ changes the order of magnitude.
 | Row content | The triggers add a row reference to `change_log`. A publisher reads the referenced rows after commit, once per poll batch, for every stream. | Row JSON in the trigger payload: it bloats the durable log, and a streamed row would be copied on every write. |
 | Payload | A partial page: the changed rows, the changed turns and the changed envelope fields, with the page's own DTOs. | A new row format: two decoders to keep in step. |
 | Deletions, undo, branch switch, compaction | A `chat_resync` frame. The client does today's full live-page read and drops older loaded pages. | Tombstones and patch rules for each case: the same rules #8502 deferred, for changes that happen a few times per chat. |
-| Ordering and gaps | The stream's durable cursor (`id:` = `change_log` seq, replay on reconnect). No new per-conversation counter. A turn-end digest checks the result. | A per-conversation change counter: one more write per streamed delta, for a guarantee the cursor already gives. |
+| Ordering and gaps | The stream's durable cursor (`id:` = `change_log` seq, replay on reconnect). Frames and pages say which snapshot their content shows, and newer content wins whatever order it lands in. No new per-conversation counter. A turn-end digest checks the result. | A per-conversation change counter: one more write per streamed delta, for a guarantee the cursor already gives. |
 | Size | The stream's `outputLimit` (512 B on a remote desktop). Frames split at 256 KiB. Whole rows in v1. | Append-only text deltas: they save 7 to 246 B per reply on the fixtures once compressed. |
 | Negotiation | Ask with query parameters. A new daemon confirms in-band with a `chat_rows_ready` frame. | A response header: `EventSource` cannot read headers. |
 | Slow clients | Keep today's rule: a stream that falls too far behind is closed and resumes from its cursor. Add a byte cap per stream. | Unbounded buffering, or silently dropping frames. |
@@ -239,12 +239,13 @@ that changed in one poll batch.
 ```text
 id: 48213
 event: chat_rows
-data: {"seq":48213,"v":1,"sessionId":"ao-12","conversationId":"6f1c…", …}
+data: {"seq":48213,"readSeq":48215,"v":1,"sessionId":"ao-12", …}
 ```
 
 ```json
 {
   "seq": 48213,
+  "readSeq": 48215,
   "v": 1,
   "sessionId": "ao-12",
   "conversationId": "6f1c…",
@@ -259,11 +260,15 @@ data: {"seq":48213,"v":1,"sessionId":"ao-12","conversationId":"6f1c…", …}
 }
 ```
 
+- `seq` is the frame's position in the stream, which is what `id:` resumes
+  from. `readSeq` is the `change_log` head the publisher read in the same read
+  transaction as the frame's rows, so it names the exact snapshot the content
+  shows. It is at or above `seq`, because rows are read after their batch
+  ([section 5](#5-ordering-gap-detection-and-fallback)).
 - `messages`, `activities` and `turns` hold every row and turn the batch
-  referenced, at the revision the publisher read. A frame can repeat a
-  revision an earlier frame already carried: a row read early at a newer
-  revision is sent again when its own reference comes. The client ignores the
-  repeat.
+  referenced, as the publisher read them. A frame can repeat a revision an
+  earlier frame already carried: a row read early at a newer revision is sent
+  again when its own reference comes. Applying the repeat changes nothing.
 - `controller`, `usage`, `rateLimits`, `capabilities`, `account` and
   `settings` appear only when they differ from the publisher's previous frame
   for that chat. These fields are compared per chat, not per stream, so every
@@ -306,7 +311,7 @@ every other response (`npm run api`).
 | --- | --- | --- | --- |
 | How | Triggers write the row's JSON into `change_log`. | Triggers add the conversation id, the row kind and the row id. A publisher reads the current rows. | The chat controller passes the rows it just committed to the publisher. |
 | For | No read at publish time. Replay needs nothing else. | `change_log` grows by about 80 B per chat change. One read serves every stream. The rows go through the page's own code: visibility, provider-turn filter, output cut. | No read at all. |
-| Against | `change_log` is durable (7 days, up to 100,000 rows). A streamed row would be stored again on every write: a 20 KB message written 200 times stores about 2 MB. SQL would repeat the Go DTO mapping, and a per-client `outputLimit` would be impossible. | One read per poll batch, about 4 statements. A row can be newer than the change it reports (harmless, see below). | It misses rows written elsewhere: startup repair settling stranded rows, row moves, handoffs. Post-commit callbacks from different goroutines do not follow commit order. It couples the chat service to a transport. |
+| Against | `change_log` is durable (7 days, up to 100,000 rows). A streamed row would be stored again on every write: a 20 KB message written 200 times stores about 2 MB. SQL would repeat the Go DTO mapping, and a per-client `outputLimit` would be impossible. | One read per poll batch, about 5 statements. A row can be newer than the change it reports (harmless, see below). | It misses rows written elsewhere: startup repair settling stranded rows, row moves, handoffs. Post-commit callbacks from different goroutines do not follow commit order. It couples the chat service to a transport. |
 
 **B, and why it is consistent with SQLite's commit order:**
 
@@ -318,14 +323,14 @@ every other response (`npm run api`).
    pushed row is at least at the revision its change recorded: never older,
    sometimes newer.
 3. A row that goes out early at a newer revision is sent again when its own
-   reference comes, and the client ignores the repeat. The publisher never
-   filters by what one stream has already received, so a frame suits every
-   stream that subscribes the chat.
-4. All rows in one frame come from one snapshot. Rows in consecutive frames
-   can come from snapshots up to one poll interval (100 ms) apart, which is the
-   same lag as today's notice followed by a read. To make each frame exactly
-   the state at its `id`, the batch and the rows could be read in one read
-   transaction. Correctness does not need it, so v1 does not.
+   reference comes, and applying the repeat changes nothing. The publisher
+   never filters by what one stream has already received, so a frame suits
+   every stream that subscribes the chat.
+4. All rows in one frame come from one snapshot. The publisher reads the
+   `change_log` head in the same read transaction and sends it as `readSeq`,
+   so the client knows exactly which snapshot a frame shows. Consecutive
+   frames can come from snapshots up to one poll interval (100 ms) apart,
+   which is the same lag as today's notice followed by a read.
 
 **What the change to `change_log` is.** Three nullable columns: the
 conversation id, the reference kind (`message`, `activity`, `turn`, or
@@ -341,9 +346,10 @@ publisher reads, in one read transaction:
   compaction time, `latestSequence`);
 - the referenced messages by id;
 - the referenced activities by id;
-- the changed turns, and the turns of the changed rows.
+- the changed turns, and the turns of the changed rows;
+- once per batch, the `change_log` head, sent as `readSeq`.
 
-That is about 4 statements per chat per batch. The row queries keep the page
+That is about 4 statements per chat per batch, plus the head. The row queries keep the page
 query's visibility rules (active branch path, hidden turns), so a row the page
 would not show is never pushed. The publisher serializes each chat's frame once
 for each `outputLimit` in use. Streams then share the bytes and only compress
@@ -438,38 +444,48 @@ and Y), then notice 102.
   at 103, which sends Y again.
 - A break after notice 102 resumes after 102, and replay sends Y again.
 
-Nothing is skipped, and the client ignores the repeats by revision.
+Nothing is skipped, and applying a repeat changes nothing. The frame's
+`readSeq` is at least 103, because its rows were read after the batch, and
+that is what the client compares, as the next part explains.
 
-**How the client applies a frame:**
+**Frames and pages compare snapshots, not positions.** A frame's position
+(`seq`) says nothing about how new its content is: frame 101 above already
+shows change 103. A page read that started before a frame landed can also land
+after it. Revisions do not settle this alone, because turns and envelope
+fields have none. So every piece of content carries the snapshot it was read
+at:
 
-- A row with a higher revision than the one it holds replaces it. A row at the
-  same or a lower revision is ignored.
-- A row above the live page's newest sequence is added in sequence order. The
-  page's `latestSequence` moves to the frame's value.
+- A frame carries `readSeq` (section 2).
+- A page carries `changeSeq`: the `change_log` head that its own read
+  transaction saw. A page read runs in one read transaction. Today each of
+  its queries runs on its own on the reader pool.
+- The client remembers, for each row and turn it holds and for the envelope,
+  the `readSeq` or `changeSeq` it came from.
+
+**How the client applies a frame or a page:**
+
+- An incoming row, turn or envelope field replaces the held one only if it
+  comes from a newer snapshot. Otherwise it is ignored.
+- A row above everything the client holds is added in sequence order. The live
+  page's `latestSequence` moves up with it.
 - A row the client holds in an older page is patched there. A row below
   everything it holds is ignored; scrolling up reads it.
-- Turns and envelope fields replace the held ones.
+- A page is complete for its sequence range. A row the client holds in that
+  range from an older snapshot, which the page does not have, is dropped.
+  Turns go with their rows, as the tail merge does today. Rows above the
+  page's newest sequence came from newer frames, and stay.
 - A `conversationId` or `activeBranchId` that differs from the held page is a
   resync. These are the checks `mergeRemoteConversationTail` makes today.
 - The composer's local echo clears when the prompt row for its turn appears
   in the cache (`SessionChatSurface`), as it does after a page read today.
   Pushed rows feed the same cache.
 
-**Page reads and frames.** A page read that started before a frame landed
-would put the older state back. Revisions alone do not prevent that, because
-turns and envelope fields have none. So:
-
-- A page read runs in one read transaction. Today each of its queries runs on
-  its own on the reader pool.
-- The page reports the `change_log` seq that transaction saw, as `changeSeq`.
-- While a page read for a chat is in flight, the client keeps the frames that
-  arrive for that chat.
-- When the page lands, the client applies it, then re-applies the kept frames
-  whose `seq` is above `changeSeq`.
-
-Anything newer than the page has a change above `changeSeq`, so its frame is
-either kept or still to come. Rows also keep the higher revision. The same rule
-covers the page read after a resync.
+So the order things land in does not matter. Take frame `seq` 101,
+`readSeq` 104, carrying rows X and Y, and a page read at `changeSeq` 102 that
+lands after it. The page's copies of X and Y are older than the frame's, so
+the frame's stay, and so do its turns and envelope fields. If the page lands
+first, the frame replaces what it covers. Either way the client ends with the
+newer state. The same rule covers the page read after a resync.
 
 **Gaps.** The transport cannot lose a frame without the client knowing. SSE
 over one connection delivers in order or breaks, and a broken stream resumes
@@ -513,8 +529,8 @@ reads, which stay in the code unchanged.
   the stream reopen can run at the same time. The reopened stream replays from
   the client's last `id`, which is older than the page read. So a change that
   lands between the two arrives in a frame even if the page already holds it.
-  A frame that lands before the page is re-applied on top of it by the
-  `changeSeq` rule in [section 5](#5-ordering-gap-detection-and-fallback).
+  A frame that lands before the page is kept over the page's older copy by the
+  snapshot rule in [section 5](#5-ordering-gap-detection-and-fallback).
 - **Replay coalesces.** On reconnect the daemon reads `change_log` after the
   cursor in batches, as today. It gathers all references of each subscribed
   chat in a batch into one read and one frame, placed at the chat's first
@@ -646,7 +662,7 @@ through a named tunnel) also gate rows on mobile.
 | Per reply (Codex fixture) | Today, per remote client | With rows |
 | --- | --- | --- |
 | HTTP requests | 48 | 0 (plus one stream reopen when a chat opens) |
-| SQL statements | About 13 per read, about 620 in all | About 4 per poll batch with changes, about 190 in all, shared by every client |
+| SQL statements | About 13 per read, about 620 in all | About 5 per poll batch with changes (4 for the chat, plus the `change_log` head), about 240 in all, shared by every client |
 | JSON serialized | 334 KB | 53 KB, serialized once per `outputLimit` |
 | Gzip input | 334 KB, in 48 separate streams | 53 KB in one stream |
 | Gzip CPU | Baseline | About 4× less (33 ms → 8 ms per reply on a loaded M1, pooled level-6 writer) |
@@ -680,7 +696,8 @@ about 6 MB at the 100,000-row cap.
     rules in section 5;
   - a resync that calls today's live-page read;
   - the turn-end digest check;
-  - frames kept during a page read and re-applied after it by `changeSeq`.
+  - each held row and turn, and the envelope, remembers the `readSeq` or
+    `changeSeq` it came from, and only newer content replaces it.
 
   `refreshRemoteConversation` stays as the path for unsubscribed chats and for
   old daemons. For subscribed chats, the reread of uncovered unsettled rows is
@@ -717,7 +734,7 @@ about 6 MB at the 100,000-row cap.
   - output cuts equal the page's;
   - frames split at the cap;
   - streams that subscribed at different times get the same frame bytes;
-  - a repeated revision is ignored by the client;
+  - every frame carries a `readSeq` at or above its `seq`;
   - envelope fields are diffed per chat, with full fields on replay and on a
     chat's first subscriber.
 - **`/events`:**
@@ -731,6 +748,7 @@ about 6 MB at the 100,000-row cap.
   - `Last-Event-ID` wins over `after`;
   - a row over the frame cap gives `chat_resync(too_large)`;
   - a page read reports the `changeSeq` of its one read transaction;
+  - a frame's `readSeq` is the head of the transaction that read its rows;
   - the byte cap and queue overflow close the stream;
   - heartbeats are unchanged;
   - with gzip, every frame decodes before the stream ends (extend
@@ -751,8 +769,12 @@ Unit tests next to `useConversation.remote-tail.test.ts`:
 - a row below the held pages ignored;
 - a turn settling with a matching and with a mismatching digest;
 - every resync reason, each dropping older loaded pages;
-- a frame that lands during a page read is re-applied after it by
-  `changeSeq`;
+- a frame and a page applied in either order end in the newer state. That
+  includes a frame whose content covers changes on both sides of the page's
+  `changeSeq` (frame `seq` 101 and `readSeq` 104, page at 102), for rows,
+  turns and envelope fields;
+- a page drops a row in its range that is older than the page and missing
+  from it;
 - a closed chat leaves the subscription when its grace ends;
 - a conversation or branch swap;
 - the local echo cleared by the pushed prompt row.
