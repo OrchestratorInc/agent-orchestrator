@@ -5,6 +5,7 @@ import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from ".
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
+import { artifactFindEngaged } from "../../lib/artifact-find-focus";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 /**
  * The Chat composer.
@@ -1256,7 +1257,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!autoFocus) return;
 
 		const onWindowFocus = () => {
-			if (isDialogOrMenuOpen() || window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body)) return;
+			if (isDialogOrMenuOpen() || artifactFindEngaged() || window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body)) return;
 			// A click that activates the window can land in another field (the Browser
 			// address bar, a terminal) before this fires; taking focus would send the
 			// user's typing into the composer instead.
@@ -2883,7 +2884,8 @@ export const ChatComposer = memo(function ChatComposer({
 				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
-						className="-mr-1 -mt-1 max-w-none pr-2.5 pt-2.5"
+						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
+						className="-mr-1 -mt-2.5 max-w-none pr-2.5 pt-2.5"
 						itemCount={stripAttachments.length + pendingAttachments.length}
 						data-testid="composer-attachments-and-annotations"
 					>

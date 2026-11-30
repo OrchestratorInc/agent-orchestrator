@@ -73,9 +73,9 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 
 // effortArg returns the reviewer's level for `chat --effort`, or "" to use the
 // model default. A per-pass `ao review trigger --effort` is checked before the
-// review starts, so an unknown level here comes from saved or inherited config,
-// which may be meant for another agent, and is dropped like a worker's. A CLI
-// older than 2.6 has no --effort.
+// review starts, for both an unknown level and a CLI older than 2.6, so what is
+// dropped here comes from saved or inherited config, which may be meant for
+// another agent, and is dropped like a worker's.
 func (r *Reviewer) effortArg(ctx context.Context, binary, level string) string {
 	effort, ok := workeragent.NormalizeEffort(level)
 	if !ok || effort == "" {

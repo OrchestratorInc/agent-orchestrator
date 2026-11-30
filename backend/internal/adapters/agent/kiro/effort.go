@@ -49,6 +49,19 @@ func EffortFlagSupported(ctx context.Context, binary string) (supported, known b
 	return versionAtLeast(version, MinimumEffortVersion), true, version
 }
 
+// ProbeEffortFlag resolves the Kiro CLI on this machine and reports whether it
+// accepts `chat --effort`. known is false when the binary or its version
+// cannot be read: the level is then left to the CLI, and a missing binary is
+// reported by the launch. Workers and reviewers both use it, so they agree on
+// what counts as an unknown version.
+func ProbeEffortFlag(ctx context.Context) (supported, known bool, version string) {
+	binary, err := ResolveKiroBinary(ctx)
+	if err != nil {
+		return false, false, ""
+	}
+	return EffortFlagSupported(ctx, binary)
+}
+
 // parseVersion returns the first dotted version in `kiro-cli --version`
 // output, for example "2.37.1" from "kiro-cli 2.37.1".
 func parseVersion(output string) string {

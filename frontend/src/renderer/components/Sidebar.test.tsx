@@ -80,7 +80,7 @@ const {
 		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
 		cloudSessionState: {
 			configured: false,
-			session: null as null | { user: { email: string; displayName?: string } },
+			session: null as null | { user: { email: string; displayName?: string; avatarUrl?: string } },
 			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
 			signIn: vi.fn(),
 			signOut: vi.fn().mockResolvedValue(undefined),
@@ -785,6 +785,40 @@ describe("Sidebar", () => {
 		// Signing out asks first, like logging out of an agent.
 		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
+	});
+
+	it("retries a footer picture that failed once the account menu draws it, or the network returns", async () => {
+		const user = userEvent.setup();
+		cloudSessionState.configured = true;
+		cloudSessionState.status = "authenticated";
+		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park", avatarUrl: "https://example.com/ada.png" } };
+		renderSidebar();
+
+		const account = screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!;
+		// Initials stay under the picture until it loads.
+		expect(account).toHaveTextContent("AP");
+		fireEvent.error(account.querySelector("img")!);
+		expect(account.querySelector("img")).toBeNull();
+		expect(account).toHaveTextContent("AP");
+
+		await user.click(account);
+		const menu = await screen.findByRole("menu");
+		fireEvent.load(menu.querySelector("img")!);
+		const retried = account.querySelector("img")!;
+		expect(retried).toHaveAttribute("src", "https://example.com/ada.png");
+		fireEvent.load(retried);
+		expect(account).not.toHaveTextContent("AP");
+
+		fireEvent.error(account.querySelector("img")!);
+		expect(account.querySelector("img")).toBeNull();
+		act(() => {
+			window.dispatchEvent(new Event("online"));
+		});
+		// The retried picture is new: initials stay until it loads too.
+		expect(account.querySelector("img")).not.toBeNull();
+		expect(account).toHaveTextContent("AP");
+		fireEvent.load(account.querySelector("img")!);
+		expect(account).not.toHaveTextContent("AP");
 	});
 
 	it("keeps the Cloud sign-in when the sign-out is cancelled", async () => {

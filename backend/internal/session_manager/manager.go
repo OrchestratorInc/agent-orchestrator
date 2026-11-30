@@ -1073,7 +1073,7 @@ func New(d Deps) *Manager {
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
 		lookPath:                       d.LookPath,
-		kiroEffortProbe:                probeKiroEffortFlag,
+		kiroEffortProbe:                kiroagent.ProbeEffortFlag,
 		executable:                     d.Executable,
 		newLaunchID:                    d.NewLaunchID,
 		codexOperationGate:             defaultCodexOperationGate(d.CodexOperationGate),
@@ -3029,16 +3029,6 @@ func (m *Manager) resolveKiroEffort(ctx context.Context, cfg ports.SpawnConfig, 
 		resolved.Effort = ""
 	}
 	return resolved, nil
-}
-
-// probeKiroEffortFlag reads the installed Kiro CLI's version. A binary that
-// cannot be resolved is left to the launch, which reports it.
-func probeKiroEffortFlag(ctx context.Context) (supported, known bool, version string) {
-	binary, err := kiroagent.ResolveKiroBinary(ctx)
-	if err != nil {
-		return false, false, ""
-	}
-	return kiroagent.EffortFlagSupported(ctx, binary)
 }
 
 // effectiveAgentConfig merges the role override's agent config over the
