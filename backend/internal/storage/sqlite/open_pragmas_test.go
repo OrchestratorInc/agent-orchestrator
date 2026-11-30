@@ -38,11 +38,13 @@ func TestPragmasSetJournalSizeLimit(t *testing.T) {
 // the daemon: the writer Open returns cuts it back at the next WAL reset.
 func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 	dir := t.TempDir()
-	store, err := Open(dir)
+	repaired := make(chan struct{})
+	store, err := openWithTimestampOptions(dir, timestampOpenOptions{fenceBudget: timestampFenceTimeout, repairDone: repaired})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	<-repaired
 
 	// Inflate the log from a connection that has no limit. It checkpoints the
 	// log into the database right after the commit, so the writer is free to
