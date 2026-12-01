@@ -203,7 +203,7 @@ describe("readSubagent", () => {
 			activityKind: "mcp_tool",
 			summary: "SubagentHandback",
 			status: "completed",
-			detail: { providerToolName: "SubagentHandback", nestedHandback: true, input: { message: "Inner done." } },
+			detail: { providerToolName: "SubagentHandback", nestedChild: true, input: { message: "Inner done." } },
 		});
 		const agent = readSubagent({ ...launch("a"), detail: { ...launch("a").detail, background: true } }, [step("a1", "tool-a"), inner], true);
 		expect(agent.state).toBe("working");
@@ -322,6 +322,23 @@ describe("readSubagent", () => {
 		const lost = readSubagent(grokLaunch("a"), [...first, run("r2", "failed", at(7))], false);
 		expect(lost.state).toBe("unknown");
 		expect(lost.report).toBeUndefined();
+		// Its time runs at least to the start of the run that never reported.
+		expect(lost.endedAt! - lost.startedAt).toBe(7_000);
+	});
+
+	it("stays done while a grandchild it started keeps working after its report", () => {
+		const nested = { nestedChild: true };
+		const reported = [run("r1", "completed", at(1)), handback("h1", "tool-a", "Only README.md.", at(5))];
+		const grandchild = [
+			step("g1", "tool-a", { status: "running", createdAt: at(6), detail: nested }),
+			step("g2", "tool-a", { activityKind: "mcp_tool", summary: "Subagent response", createdAt: at(7), detail: { ...nested, nestedAgent: true, progress: "Looking." } }),
+			step("g3", "tool-a", { activityKind: "mcp_tool", summary: "SubagentHandback", createdAt: at(8), detail: { ...nested, providerToolName: "SubagentHandback", input: { message: "Inner done." } } }),
+		];
+		for (const live of [false, true]) {
+			const agent = readSubagent(grokLaunch("a"), [...reported, ...grandchild], live);
+			expect(agent).toMatchObject({ state: "done", report: "Only README.md." });
+			expect(agent.steps.map((item) => item.id)).toEqual(["g1", "g2", "g3"]);
+		}
 	});
 
 	it("reads a failed or cancelled hand-back as failed or stopped", () => {

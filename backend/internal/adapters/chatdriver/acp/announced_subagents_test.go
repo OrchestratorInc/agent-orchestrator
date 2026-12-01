@@ -390,7 +390,7 @@ func TestGrokFinishEndsTheRunWhateverItsStatus(t *testing.T) {
 	} {
 		child := "child-" + test.status
 		conv.mu.Lock()
-		conv.announced = map[string]*announcedChild{child: {launch: "call_x", turn: "turn-1", run: "at1"}}
+		conv.announced = map[string]*announcedChild{child: {launch: "call_x", turn: "turn-1", run: "at1." + child}}
 		conv.mu.Unlock()
 		encoded, _ := json.Marshal(grokFinished("parent", child, test.status, test.output)["params"])
 		if !conv.announcedSubagentNotification(encoded) {
@@ -412,7 +412,7 @@ func TestGrokFinishEndsTheRunWhateverItsStatus(t *testing.T) {
 func TestGrokFinishSettlesToolsTheChildLeftOpen(t *testing.T) {
 	conv := announcedTestConversation("turn-1", 8)
 	conv.announced = map[string]*announcedChild{"child": {
-		launch: "call_x", turn: "turn-1", run: "at1",
+		launch: "call_x", turn: "turn-1", run: "at1.child",
 		tools: map[string]*toolState{"t1": {id: "t1", title: "Run tests", status: acpsdk.ToolCallStatusInProgress}},
 	}}
 	encoded, _ := json.Marshal(grokFinished("parent", "child", "killed", "")["params"])
@@ -458,10 +458,10 @@ func TestGrokGrandchildHandbackIsNotItsParentsReport(t *testing.T) {
 		_ = json.Unmarshal(event.Detail, &detail)
 		return detail
 	}
-	if detail := read("grandchild"); detail["nestedHandback"] != true {
-		t.Fatalf("grandchild hand-back = %v, want nestedHandback", detail)
+	if detail := read("grandchild"); detail["nestedChild"] != true {
+		t.Fatalf("grandchild hand-back = %v, want nestedChild", detail)
 	}
-	if detail := read("child"); detail["nestedHandback"] != nil {
+	if detail := read("child"); detail["nestedChild"] != nil {
 		t.Fatalf("child hand-back = %v, must be its launch's report", detail)
 	}
 }
@@ -519,5 +519,118 @@ func TestGrokLaunchKeepsTheTurnItFiledOn(t *testing.T) {
 	conv.announcedSubagentNotification(encoded)
 	if got := conv.announced["child-a"]; got == nil || got.turn != "turn-1" {
 		t.Fatalf("child-a = %+v, want it on turn-1, where its launch filed", got)
+	}
+}
+
+// Every row a grandchild files under its parent child's launch is marked
+// nestedChild, so the chat never reads it as that child working again.
+func TestGrokGrandchildRowsAreMarkedNested(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 8)
+	conv.announced = map[string]*announcedChild{
+		"child":      {launch: "call_x", turn: "turn-1", run: "at1.child", finished: true},
+		"grandchild": {launch: "call_x", parent: "child", turn: "turn-1", run: "at1.grandchild"},
+	}
+	detailOf := func() map[string]any {
+		t.Helper()
+		var detail map[string]any
+		_ = json.Unmarshal(nextEvent(t, conv.events).Detail, &detail)
+		return detail
+	}
+	conv.routeAnnouncedChild(acpsdk.SessionNotification{SessionId: "grandchild", Update: acpsdk.StartToolCall("t1", "Read file",
+		acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress))})
+	if detail := detailOf(); detail["nestedChild"] != true || detail["parentProviderItemId"] != conv.providerItemID("call_x") {
+		t.Fatalf("grandchild step = %v, want it nested under call_x", detail)
+	}
+	conv.routeAnnouncedChild(acpsdk.SessionNotification{SessionId: "grandchild", Update: acpsdk.UpdateAgentMessageText("Looking.")})
+	if detail := detailOf(); detail["nestedChild"] != true {
+		t.Fatalf("grandchild message = %v, want nestedChild", detail)
+	}
+	conv.routeAnnouncedChild(acpsdk.SessionNotification{SessionId: "child", Update: acpsdk.UpdateAgentMessageText("Mine.")})
+	if detail := detailOf(); detail["nestedChild"] != nil {
+		t.Fatalf("child message = %v, must not be nested", detail)
+	}
+}
+
+// A finish names its attempt: one for a run a resume replaced must not end the
+// run in progress or file its report there.
+func TestGrokFinishOfAReplacedRunIsIgnored(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 8)
+	conv.announced = map[string]*announcedChild{"child": {launch: "call_x", turn: "turn-1", run: "at2.child"}}
+	encoded, _ := json.Marshal(grokFinished("parent", "child", "completed", "old report")["params"])
+	if !conv.announcedSubagentNotification(encoded) {
+		t.Fatal("not handled")
+	}
+	if len(conv.events) != 0 || conv.announced["child"].finished {
+		t.Fatal("a finish for attempt at1 must leave run at2 open")
+	}
+}
+
+// A resume before the run finished ends the tools that run left open, as a
+// finish would.
+func TestGrokResumeSettlesTheReplacedRunsTools(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 8)
+	conv.announced = map[string]*announcedChild{"child": {
+		launch: "call_a", turn: "turn-1", run: "at1.child",
+		tools: map[string]*toolState{"t1": {id: "t1", title: "Run tests", status: acpsdk.ToolCallStatusInProgress}},
+	}}
+	tool := newToolStateFromCall(grokSpawnCall("call_b", "Again").ToolCall)
+	conv.tools["call_b"] = tool
+	conv.noteAnnouncedLaunch(tool, "turn-1")
+	resumed := grokSpawned("parent", "child", "Again")
+	resumed["params"].(map[string]any)["update"].(map[string]any)["attempt_id"] = "at2.child"
+	encoded, _ := json.Marshal(resumed["params"])
+	conv.announcedSubagentNotification(encoded)
+	if open := nextEvent(t, conv.events); open.ActivityStatus != domain.ActivityStatusCancelled ||
+		open.ProviderItemID != conv.providerItemID("subagent-tool:"+lengthPrefixedTuple("child", "t1")) {
+		t.Fatalf("open tool = %+v, want it cancelled", open)
+	}
+	if ended := nextEvent(t, conv.events); ended.Summary != announcedRunTool || ended.ActivityStatus != domain.ActivityStatusCancelled {
+		t.Fatalf("then = %+v, want the replaced run stopped", ended)
+	}
+	if opened := nextEvent(t, conv.events); opened.Kind != ports.ChatEventActivityStarted {
+		t.Fatalf("then = %+v, want the new run", opened)
+	}
+}
+
+// A result names a subagent by its whole id: child-1 is not child-10.
+func TestGrokLaunchResultNamesTheWholeID(t *testing.T) {
+	tool := &toolState{rawOutput: map[string]any{"text": "Subagent started in background.\nsubagent_id: child-10\n"}}
+	if launchResultNames(tool, "child-1") {
+		t.Fatal("child-10 must not name child-1")
+	}
+	if !launchResultNames(tool, "child-10") {
+		t.Fatal("the result names child-10")
+	}
+	foreground := &toolState{rawOutput: map[string]any{"type": "SubagentCompleted", "subagent_id": "child-1"}}
+	if !launchResultNames(foreground, "child-1") {
+		t.Fatal("a foreground result names child-1")
+	}
+}
+
+// With every slot live, an announcement leaves its launch unclaimed for a
+// later one; a finished child announcing a grandchild is kept, so the
+// grandchild's finish still finds it.
+func TestGrokFullChildListClaimsNothing(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 8)
+	conv.announced = map[string]*announcedChild{}
+	for i := range maxAnnouncedChildren {
+		conv.announced[fmt.Sprintf("live-%d", i)] = &announcedChild{launch: "call_old", turn: "turn-1"}
+	}
+	tool := newToolStateFromCall(grokSpawnCall("call_new", "New work").ToolCall)
+	conv.tools["call_new"] = tool
+	conv.noteAnnouncedLaunch(tool, "turn-1")
+	encoded, _ := json.Marshal(grokSpawned("parent", "new", "New work")["params"])
+	conv.announcedSubagentNotification(encoded)
+	if conv.announced["new"] != nil || conv.announcedLaunches[0].claimed {
+		t.Fatal("with no room, the launch must stay unclaimed")
+	}
+
+	for i := range maxAnnouncedChildren {
+		conv.announced[fmt.Sprintf("live-%d", i)].finished = true
+	}
+	encoded, _ = json.Marshal(grokSpawned("live-0", "grandchild", "Look closer")["params"])
+	conv.announcedSubagentNotification(encoded)
+	if conv.announced["grandchild"] == nil || conv.announced["live-0"] == nil {
+		t.Fatal("the announcing child must be kept for its grandchild's finish")
 	}
 }

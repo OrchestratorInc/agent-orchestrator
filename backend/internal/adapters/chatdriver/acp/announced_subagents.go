@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -79,8 +80,8 @@ type announcedChild struct {
 	launch string
 	// parent is the session of the child that started this one, empty for a
 	// child of the conversation's own session. A grandchild files under its
-	// parent's launch, so its hand-back is marked as nested and never read as
-	// that launch's report.
+	// parent's launch, so every row it files is marked nestedChild: a step of
+	// that child's, never its report or a sign it is working again.
 	parent string
 	// finished is set once the child's current run has ended; a finished child
 	// may be dropped to make room for a new one.
@@ -228,7 +229,9 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 		return true
 	}
 	child := c.announced[update.Child]
-	if child == nil || update.Status == "" {
+	if child == nil || update.Status == "" || (update.Attempt != "" && update.Attempt != child.run) {
+		// A finish names its run: one for a run a resume already replaced
+		// reports nothing about the run in progress.
 		c.mu.Unlock()
 		return true
 	}
@@ -240,20 +243,7 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 	if status != domain.ActivityStatusCompleted && report == "" {
 		report = "The subagent " + update.Status + "."
 	}
-	// A tool the child left open ends with its run: the run's outcome, or
-	// cancelled for one a completed run never finished.
-	toolStatus := status
-	if toolStatus == domain.ActivityStatusCompleted {
-		toolStatus = domain.ActivityStatusCancelled
-	}
-	events := make([]ports.ChatEvent, 0, len(child.tools)+2)
-	for _, id := range slices.Sorted(maps.Keys(child.tools)) {
-		snapshot := *child.tools[id]
-		snapshot.status = acpsdk.ToolCallStatusFailed
-		event := c.announcedToolEventLocked(child, update.Child, &snapshot, true)
-		event.ActivityStatus = toolStatus
-		events = append(events, event)
-	}
+	events := c.settleAnnouncedToolsLocked(child, update.Child, status)
 	if !child.finished {
 		events = append(events, c.closeAnnouncedRunLocked(child, update.Child, status)...)
 	}
@@ -270,6 +260,24 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 	return true
 }
 
+// settleAnnouncedToolsLocked ends the tools a child left open when its run
+// ends: with the run's outcome, or cancelled for one a completed run never
+// finished. The caller holds mu.
+func (c *conversation) settleAnnouncedToolsLocked(child *announcedChild, session string, status domain.ActivityStatus) []ports.ChatEvent {
+	if status == domain.ActivityStatusCompleted {
+		status = domain.ActivityStatusCancelled
+	}
+	events := make([]ports.ChatEvent, 0, len(child.tools)+2)
+	for _, id := range slices.Sorted(maps.Keys(child.tools)) {
+		snapshot := *child.tools[id]
+		snapshot.status = acpsdk.ToolCallStatusFailed
+		event := c.announcedToolEventLocked(child, session, &snapshot, true)
+		event.ActivityStatus = status
+		events = append(events, event)
+	}
+	return events
+}
+
 // registerAnnouncedChildLocked follows a child by the launch that started it,
 // and returns the events that open its run. The caller holds mu and emits them
 // once it lets go.
@@ -278,6 +286,15 @@ func (c *conversation) registerAnnouncedChildLocked(childID, parentSession strin
 	if child := c.announced[childID]; child != nil && attempt != "" && child.run == run && !child.finished {
 		// The run in progress, announced again.
 		return nil
+	}
+	existing := c.announced[childID]
+	if existing == nil && len(c.announced) >= maxAnnouncedChildren {
+		// Make room before claiming a launch, so a launch stays free for a
+		// later announcement when there is none.
+		c.reclaimFinishedChildrenLocked(parentSession)
+		if len(c.announced) >= maxAnnouncedChildren {
+			return nil
+		}
 	}
 	var launch, turn, parent string
 	if parentChild != nil {
@@ -292,22 +309,18 @@ func (c *conversation) registerAnnouncedChildLocked(childID, parentSession strin
 	if launch == "" {
 		return nil
 	}
-	if child := c.announced[childID]; child != nil {
+	if child := existing; child != nil {
 		// Resumed: its next run reports under its new launch. A run the agent
-		// never said finished ends here, so its launch stops reading as working.
+		// never said finished ends here, with the tools it left open, so its
+		// launch stops reading as working.
 		var events []ports.ChatEvent
-		if !child.finished {
-			events = c.closeAnnouncedRunLocked(child, childID, domain.ActivityStatusCancelled)
+		if !child.finished && child.turn != "" {
+			events = c.settleAnnouncedToolsLocked(child, childID, domain.ActivityStatusCancelled)
+			events = append(events, c.closeAnnouncedRunLocked(child, childID, domain.ActivityStatusCancelled)...)
 		}
 		child.launch, child.turn, child.run, child.parent = launch, turn, run, parent
 		child.tools, child.message, child.said, child.finished = nil, "", "", false
 		return append(events, c.openAnnouncedRunLocked(child, childID, description)...)
-	}
-	if len(c.announced) >= maxAnnouncedChildren {
-		c.reclaimFinishedChildrenLocked()
-		if len(c.announced) >= maxAnnouncedChildren {
-			return nil
-		}
 	}
 	if c.announced == nil {
 		c.announced = map[string]*announcedChild{}
@@ -380,10 +393,10 @@ func (c *conversation) announcedRunEvent(child *announcedChild, session string, 
 func announcedTaskID(session string) string { return "announced-subagent:" + session }
 
 // reclaimFinishedChildrenLocked drops the children whose runs have ended,
-// except one that started a child still running, whose announcements arrive on
-// its session. The caller holds mu.
-func (c *conversation) reclaimFinishedChildrenLocked() {
-	parents := map[string]bool{}
+// except one that started a child still running, or the one announcing a
+// child now, whose announcements arrive on its session. The caller holds mu.
+func (c *conversation) reclaimFinishedChildrenLocked(announcing string) {
+	parents := map[string]bool{announcing: true}
 	for _, child := range c.announced {
 		if !child.finished && child.parent != "" {
 			parents[child.parent] = true
@@ -431,13 +444,15 @@ func (c *conversation) claimAnnouncedLaunchLocked(subagentID, description string
 	return pick(func(launch *announcedLaunch, _ *toolState) bool { return thisTurn(launch) })
 }
 
-// launchResultNames reports whether a launch's result names the subagent.
+// launchResultNames reports whether a launch's result names the subagent: the
+// id whole, not as part of a longer one (child-1 in child-10).
 func launchResultNames(tool *toolState, subagentID string) bool {
+	named := regexp.MustCompile(`(^|[^\w.-])` + regexp.QuoteMeta(subagentID) + `($|[^\w.-])`)
 	for _, part := range []any{tool.rawOutput, tool.content} {
 		if part == nil {
 			continue
 		}
-		if encoded, err := json.Marshal(part); err == nil && strings.Contains(string(encoded), subagentID) {
+		if encoded, err := json.Marshal(part); err == nil && named.Match(encoded) {
 			return true
 		}
 	}
@@ -523,7 +538,11 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 		child.message = id
 		child.said += contentText(chunk.Content)
 		if strings.TrimSpace(child.said) != "" {
-			detail, _ := json.Marshal(map[string]any{"parentProviderItemId": c.providerItemID(child.launch), "nestedAgent": true})
+			fields := map[string]any{"parentProviderItemId": c.providerItemID(child.launch), "nestedAgent": true}
+			if child.parent != "" {
+				fields["nestedChild"] = true
+			}
+			detail, _ := json.Marshal(fields)
 			event = &ports.ChatEvent{
 				Kind: ports.ChatEventActivityCompleted, ProviderTurnID: child.turn,
 				ProviderItemID: c.providerItemID("subagent-message:" + lengthPrefixedTuple(session, child.run, id)),
@@ -545,13 +564,13 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 func (c *conversation) announcedToolEventLocked(child *announcedChild, session string, tool *toolState, terminal bool) ports.ChatEvent {
 	event := c.toolEvent(child.turn, tool, terminal)
 	event.ProviderItemID = c.providerItemID("subagent-tool:" + lengthPrefixedTuple(session, tool.id))
-	event.Detail = withParentItem(event.Detail, c.providerItemID(child.launch))
+	event.Detail = withParentItem(event.Detail, c.providerItemID(child.launch), child.parent != "")
 	return event
 }
 
 // announcedHandback is a child's report on one run, to the launch that started
 // it. Each run reports under its own item. A grandchild's report is marked
-// nestedHandback: it files under its parent's launch as a step, and is not that
+// nestedChild: it files under its parent's launch as a step, and is not that
 // launch's report. The caller holds mu.
 func (c *conversation) announcedHandback(child *announcedChild, session string, status domain.ActivityStatus, report string) ports.ChatEvent {
 	detail := map[string]any{
@@ -559,7 +578,7 @@ func (c *conversation) announcedHandback(child *announcedChild, session string, 
 		"providerToolName":     announcedHandbackTool,
 	}
 	if child.parent != "" {
-		detail["nestedHandback"] = true
+		detail["nestedChild"] = true
 	}
 	if report != "" {
 		detail["input"] = map[string]any{"message": report}
@@ -574,13 +593,16 @@ func (c *conversation) announcedHandback(child *announcedChild, session string, 
 }
 
 // withParentItem files a step's detail under the launch whose item id is
-// parent.
-func withParentItem(raw json.RawMessage, parent string) json.RawMessage {
+// parent, marked nestedChild for a grandchild's step.
+func withParentItem(raw json.RawMessage, parent string, nested bool) json.RawMessage {
 	detail := map[string]any{}
 	if len(raw) > 0 && json.Unmarshal(raw, &detail) != nil {
 		return raw
 	}
 	detail["parentProviderItemId"] = parent
+	if nested {
+		detail["nestedChild"] = true
+	}
 	encoded, err := json.Marshal(detail)
 	if err != nil {
 		return raw

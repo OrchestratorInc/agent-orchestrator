@@ -154,11 +154,13 @@ export function readSubagent(
 	// is among them. Only one addressed to this launch is its report, and a child that
 	// ran again (a Grok child resumed, a Codex follow-up) reports once per
 	// run, so the latest one stands. The rest are steps the reader can open like any other.
-	// A grandchild that files under this launch marks its hand-back nested (Grok), so it
-	// never stands in for this one's.
+	// A grandchild that files under this launch marks its rows nested (Grok): they are
+	// this child's steps, never its report or a sign it is working again.
 	const addressed = (step: ConversationActivity) =>
-		launch.providerItemId !== undefined && step.detail?.parentProviderItemId === launch.providerItemId;
-	const handback = allSteps.filter((step) => isHandback(step) && step.detail?.nestedHandback !== true && addressed(step)).at(-1);
+		launch.providerItemId !== undefined &&
+		step.detail?.parentProviderItemId === launch.providerItemId &&
+		step.detail?.nestedChild !== true;
+	const handback = allSteps.filter((step) => isHandback(step) && addressed(step)).at(-1);
 	const runs = allSteps.filter((step) => isRun(step) && addressed(step));
 	const steps = allSteps.filter((step) => step !== handback && !isRun(step));
 	// A run the child started after its latest report makes that report out of date.
@@ -191,7 +193,7 @@ export function readSubagent(
 	if (launch.status === "cancelled") return { ...base, state: "stopped", endedAt: lastStepAt };
 	if (!stopped && runs.some((run) => run.status === "running")) return { ...base, state: "working" };
 	// The latest run ended with no report, such as when its controller went away.
-	if (runAfterReport) return { ...base, state: "unknown", endedAt: lastStepAt };
+	if (runAfterReport) return { ...base, state: "unknown", endedAt: Math.max(lastStepAt, timeOf(lastRun?.createdAt ?? "")) };
 	// That turn is working only while it runs. One that ended with no report, such as
 	// when the app-server exited during it, leaves the earlier report out of date.
 	if (resumed) {
