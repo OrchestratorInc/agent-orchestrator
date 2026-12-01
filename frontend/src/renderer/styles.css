@@ -8687,7 +8687,7 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
  * appears at once, and both leave at once. */
 @media (prefers-reduced-motion: no-preference) {
 	html[data-new-desktop-ui] [data-slot="dialog-content"][data-state="open"]:not(:has(> [data-slot="command"])) {
-		animation: new-ui-menu-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+		animation: new-ui-menu-in var(--duration-normal) var(--ease-out);
 	}
 }
 
