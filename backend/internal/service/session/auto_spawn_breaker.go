@@ -91,6 +91,10 @@ type autoSpawnAttempt struct {
 	state     *autoSpawnStreak
 	automatic bool
 	settled   bool // guarded by the breaker mutex
+	// clears holds, for a manual attempt, the streaks of its launch
+	// configuration under its admitted settings. Its success ends only those,
+	// and only if they were not replaced since.
+	clears map[autoSpawnKey]*autoSpawnStreak
 }
 type autoSpawnAttemptKey struct{}
 
@@ -106,23 +110,28 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 	if b.streaks == nil {
 		b.streaks = map[autoSpawnKey]*autoSpawnStreak{}
 	}
+	if !automatic {
+		attempt := &autoSpawnAttempt{key: key, clears: map[autoSpawnKey]*autoSpawnStreak{}}
+		for other := range b.streaks {
+			if streak := b.current(other, settings); streak != nil && other.sameLaunch(key) {
+				attempt.clears[other] = streak
+			}
+		}
+		return attempt, nil
+	}
 	streak := b.current(key, settings)
 	if streak == nil {
-		if !automatic {
-			// Keep the key so a manual success can end this configuration's pauses.
-			return &autoSpawnAttempt{key: key}, nil
-		}
 		streak = &autoSpawnStreak{settings: settings}
 		b.streaks[key] = streak
 	}
-	if automatic && !streak.pausedAt.IsZero() {
+	if !streak.pausedAt.IsZero() {
 		if streak.probing || now.Before(streak.pausedAt.Add(autoSpawnCooldown)) {
 			pause := streak.pause(key)
 			return nil, &pause
 		}
 		streak.probing, streak.pausedAt = true, now
 	}
-	return &autoSpawnAttempt{key: key, state: streak, automatic: automatic}, nil
+	return &autoSpawnAttempt{key: key, state: streak, automatic: true}, nil
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
@@ -142,8 +151,8 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 		// pauses of tracker intake and every automation that shares it. Manual
 		// failures never count.
 		if code == "" {
-			for key := range b.streaks {
-				if key.sameLaunch(attempt.key) {
+			for key, streak := range attempt.clears {
+				if b.streaks[key] == streak {
 					delete(b.streaks, key)
 				}
 			}

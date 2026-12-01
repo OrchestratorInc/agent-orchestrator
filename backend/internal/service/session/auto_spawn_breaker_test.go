@@ -297,6 +297,24 @@ func TestAutoSpawnManualSuccessEndsAutomationPause(t *testing.T) {
 	}
 }
 
+// A manual start admitted under old settings must not end a pause earned
+// under newer settings when it finishes late.
+func TestAutoSpawnLateManualSuccessKeepsNewerPause(t *testing.T) {
+	svc, st, fc, _ := newBreakerService(t)
+	manual := openBreakerAttempt(t, svc, manualStart)
+	project := st.projects["mer"]
+	project.Config.AgentConfig.Mode = "changed"
+	st.projects["mer"] = project
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrRuntimeCreate)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+	}
+	svc.settleAutoSpawn(manual, true, nil)
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("intake after a stale manual success = %v, want still paused", err)
+	}
+}
+
 // Raw causes (git output, paths) never reach the pause; curated messages do.
 func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
 	for _, tc := range []struct {
