@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -103,6 +104,41 @@ func grokStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, err
 		}
 	}
 	return ports.AgentAuthStatusUnknown, false, nil
+}
+
+// AccountEmail returns the address Grok recorded beside the computer's xAI
+// login in auth.json, or "" when there is none. It decodes the email field
+// only and never touches a token.
+func AccountEmail() string {
+	grokHome, err := grokConfigDir()
+	if err != nil || grokHome == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(grokHome, "auth.json")) //nolint:gosec // Grok's own auth file under GROK_HOME.
+	if err != nil {
+		return ""
+	}
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(data, &entries) != nil {
+		return ""
+	}
+	keys := make([]string, 0, len(entries))
+	for key := range entries {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		var entry struct {
+			Email string `json:"email"`
+		}
+		if json.Unmarshal(entries[key], &entry) != nil {
+			continue
+		}
+		if email := strings.TrimSpace(entry.Email); email != "" {
+			return email
+		}
+	}
+	return ""
 }
 
 // grokConfigDir follows Grok Build's GROK_HOME override for all local state.

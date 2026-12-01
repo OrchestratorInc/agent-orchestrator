@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	grokagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
@@ -810,6 +811,7 @@ func Run(buildVersion string) (retErr error) {
 				domain.AgentAccountProviderClaude: domain.HarnessClaudeCode,
 				domain.AgentAccountProviderCodex:  domain.HarnessCodex,
 				domain.AgentAccountProviderAgy:    domain.HarnessAgy,
+				domain.AgentAccountProviderGrok:   domain.HarnessGrok,
 			}[p]
 			if harness != "" {
 				agentSvc.InvalidateAgentAuthentication(string(harness))
@@ -2169,6 +2171,7 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		claudeHome, claudeConfig = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
 	}
 	claudePlugin := claudecodeagent.New()
+	grokPlugin := grokagent.New()
 	providers := []ports.AgentAccountProviderCLI{
 		&agentaccount.Claude{
 			Binary: claudePlugin.ResolveBinary, DeviceHome: claudeHome, DeviceConfig: claudeConfig,
@@ -2180,6 +2183,15 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
 		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary},
+		&agentaccount.Grok{
+			Binary: grokPlugin.ResolveBinary,
+			Email:  func(context.Context) string { return grokagent.AccountEmail() },
+			// An API key has no plan usage but still launches Grok.
+			HasLogin: func(ctx context.Context) bool {
+				status, err := grokPlugin.AuthStatus(ctx)
+				return err == nil && status.HasCredential()
+			},
+		},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

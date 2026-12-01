@@ -35,7 +35,8 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 		`{"id":"device-claude","provider":"claude","device":true,"email":"me@example.com","plan":"max","default":true,"signedIn":true,"loggedIn":true},` +
 		`{"id":"work","provider":"claude","device":false,"email":"work@example.com","plan":"team","default":false,"signedIn":true,"loggedIn":true,"orgId":"org-team-1","orgName":"Team"},` +
 		`{"id":"device-codex","provider":"codex","device":true,"default":true,"signedIn":false,"loggedIn":false},` +
-		`{"id":"device-agy","provider":"agy","device":true,"default":false,"signedIn":true,"loggedIn":true}]}`
+		`{"id":"device-agy","provider":"agy","device":true,"default":false,"signedIn":true,"loggedIn":true},` +
+		`{"id":"device-grok","provider":"grok","device":true,"default":false,"plan":"SuperGrok","signedIn":true,"loggedIn":true}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/telemetry/cli-invoked" {
 			w.WriteHeader(http.StatusNoContent)
@@ -108,15 +109,22 @@ func TestAccountListFiltersByAgent(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "device-codex") || strings.Contains(out, "device-agy") {
+	if strings.Contains(out, "device-codex") || strings.Contains(out, "device-agy") || strings.Contains(out, "device-grok") {
 		t.Fatalf("non-claude account listed under --agent claude-code:\n%s", out)
 	}
 	agyOut, _, err := runAccountCLI(t, "completed", "account", "ls", "--agent", "agy")
 	if err != nil {
 		t.Fatalf("account ls --agent agy: %v", err)
 	}
-	if !strings.Contains(agyOut, "device-agy") || strings.Contains(agyOut, "device-claude") || strings.Contains(agyOut, "device-codex") {
+	if !strings.Contains(agyOut, "device-agy") || strings.Contains(agyOut, "device-claude") || strings.Contains(agyOut, "device-codex") || strings.Contains(agyOut, "device-grok") {
 		t.Fatalf("unexpected --agent agy output:\n%s", agyOut)
+	}
+	grokOut, _, err := runAccountCLI(t, "completed", "account", "ls", "--agent", "grok")
+	if err != nil {
+		t.Fatalf("account ls --agent grok: %v", err)
+	}
+	if !strings.Contains(grokOut, "device-grok") || !strings.Contains(grokOut, "SuperGrok") || strings.Contains(grokOut, "device-claude") || strings.Contains(grokOut, "device-agy") {
+		t.Fatalf("unexpected --agent grok output:\n%s", grokOut)
 	}
 }
 

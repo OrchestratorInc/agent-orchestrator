@@ -14,15 +14,16 @@ const (
 	AgentAccountProviderClaude AgentAccountProvider = "claude"
 	AgentAccountProviderCodex  AgentAccountProvider = "codex"
 	AgentAccountProviderAgy    AgentAccountProvider = "agy"
+	AgentAccountProviderGrok   AgentAccountProvider = "grok"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderGrok}
 
 // MultiAccount reports whether AO can manage separate isolated config folders
 // (saved accounts, default switching, and session handoff) for this provider.
-// Agy stores its Google sign-in in a single OS keyring entry, so only the
-// computer's own login exists.
+// Agy stores its Google sign-in in a single OS keyring entry, and Grok Build
+// keeps one login in its own auth file, so only the computer's own login exists.
 func (p AgentAccountProvider) MultiAccount() bool {
 	return p == AgentAccountProviderClaude || p == AgentAccountProviderCodex
 }
@@ -37,6 +38,8 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderCodex, true
 	case HarnessAgy:
 		return AgentAccountProviderAgy, true
+	case HarnessGrok:
+		return AgentAccountProviderGrok, true
 	}
 	return "", false
 }

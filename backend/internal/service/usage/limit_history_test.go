@@ -462,3 +462,31 @@ func TestLimitHistoryIncludesAgyDeviceLogin(t *testing.T) {
 		t.Fatalf("agy windows = %+v, want 2", history.Logins[0].Windows)
 	}
 }
+
+func TestLimitHistoryIncludesGrokDeviceLogin(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	resetWeekly := now.Add(4 * 24 * time.Hour)
+	reader := NewLimitHistoryReader(fakeLimitStore{
+		fakeLimitReadings: fakeLimitReadings{
+			{
+				AccountID: "device-grok", Provider: domain.AgentAccountProviderGrok, Plan: "SuperGrok",
+				WindowID: "weekly", Label: "Weekly", DurationMinutes: 10080,
+				UsedPercent: 21, ResetsAt: &resetWeekly, ReadAt: now.Add(-15 * time.Minute),
+			},
+		},
+	}, fakeConfirmedLogins{
+		"device-grok": {SignedIn: true, LoggedIn: true},
+	})
+	reader.now = func() time.Time { return now }
+
+	history, err := reader.History(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(history.Logins) != 1 || history.Logins[0].Provider != domain.AgentAccountProviderGrok || history.Logins[0].AccountID != "device-grok" {
+		t.Fatalf("logins = %+v, want single device-grok login", history.Logins)
+	}
+	if len(history.Logins[0].Windows) != 1 || history.Logins[0].Windows[0].Label != "Weekly" {
+		t.Fatalf("grok windows = %+v, want the Weekly window", history.Logins[0].Windows)
+	}
+}
