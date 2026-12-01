@@ -72,7 +72,7 @@ export function BoardBotChips({ chips, selectedBotId, onSelect }: {
 						className="gap-1.5"
 						onClick={() => onSelect(selected ? null : chip.id)}
 					>
-						<BotMascot color={chip.color} baton={false} size="xs" />
+						<BotMascot color={chip.color} size="xs" />
 						<span className="max-w-40 truncate">{chip.name}</span>
 						<span className="tabular-nums text-passive">{chip.count}</span>
 					</Button>
@@ -91,7 +91,7 @@ export function BotFaceTag({ face }: { face: BotFace }) {
 			data-bot-face=""
 			title={t("bots.board.startedBy", { name: face.name })}
 		>
-			<BotMascot color={face.color} baton={false} size="xs" />
+			<BotMascot color={face.color} size="xs" />
 			<span className="min-w-0 truncate">{face.name}</span>
 		</span>
 	);

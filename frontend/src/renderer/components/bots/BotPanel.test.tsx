@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render as renderRaw, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
@@ -15,7 +16,10 @@ vi.mock("./BotRepoAdder", () => ({
 	BotRepoAdder: ({ onAdd }: { onAdd: (path: string) => void }) => <button type="button" onClick={() => onAdd("/src/new")}>Add repo</button>,
 }));
 
+import { TooltipProvider } from "../ui/tooltip";
 import { BotPanel } from "./BotPanel";
+
+const render = (ui: ReactElement) => renderRaw(<TooltipProvider>{ui}</TooltipProvider>);
 
 const bot: Bot = {
 	id: "b1",
@@ -52,10 +56,25 @@ describe("BotPanel", () => {
 		expect(field).toHaveValue("Bot 3");
 	});
 
-	it("changes the colour", async () => {
-		render(<BotPanel bot={bot} />);
+	it("changes the colour and the character from the look popover, keeping the other", async () => {
+		render(<BotPanel bot={{ ...bot, color: "teal.tuner" }} />);
+		await userEvent.click(screen.getByRole("button", { name: "Change Bot 3's look" }));
 		await userEvent.click(screen.getByRole("radio", { name: "Violet" }));
-		expect(update).toHaveBeenCalledWith({ botId: "b1", color: "violet" });
+		expect(update).toHaveBeenLastCalledWith({ botId: "b1", color: "violet.tuner" });
+		await userEvent.click(screen.getByRole("button", { name: "Next character" }));
+		expect(update).toHaveBeenLastCalledWith({ botId: "b1", color: "teal.crash" });
+	});
+
+	it("names the bot's character under its name", () => {
+		render(<BotPanel bot={{ ...bot, color: "teal.listener" }} />);
+		expect(screen.getByText("Listener")).toBeInTheDocument();
+	});
+
+	it("closes from its own button", async () => {
+		const onClose = vi.fn();
+		render(<BotPanel bot={bot} onClose={onClose} />);
+		await userEvent.click(screen.getByRole("button", { name: "Close bot details" }));
+		expect(onClose).toHaveBeenCalled();
 	});
 
 	it("adds and removes repos as a whole list", async () => {

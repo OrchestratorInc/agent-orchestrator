@@ -1,9 +1,9 @@
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 import { useTranslation } from "react-i18next";
-import { BOT_COLOR_LABEL_KEYS, BOT_COLORS, botColorVar, type BotColor } from "../../lib/bot-palette";
+import { BOT_COLOR_LABEL_KEYS, BOT_COLORS, botColorVar, parseBotLook, type BotColor } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 
-/** The palette as one radio group: arrow keys move, Space picks, each swatch named. */
+/** The palette as one radio group: arrow keys move, Space picks, each swatch named. `value` may be a look token ("blue.tuner"). */
 export function BotColorPicker({ value, onChange, disabled, label }: {
 	value: string;
 	onChange: (color: BotColor) => void;
@@ -13,7 +13,7 @@ export function BotColorPicker({ value, onChange, disabled, label }: {
 	const { t } = useTranslation();
 	return (
 		<RadioGroupPrimitive.Root
-			value={value}
+			value={parseBotLook(value).color}
 			onValueChange={(next) => onChange(next as BotColor)}
 			disabled={disabled}
 			aria-label={label ?? t("bots.color")}

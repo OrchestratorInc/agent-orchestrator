@@ -131,12 +131,27 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onConversationWorkChange,
 	interfaceSwitch,
 	itemFilter,
+	welcomeHeading,
+	welcomeLead,
+	welcomePrompts,
+	composerTray,
+	onMessageSent,
 }: {
 	/**
 	 * Keeps only the timeline items this returns true for, such as a bot's chat
 	 * hiding its workers' reports. Absent shows every item.
 	 */
 	itemFilter?: (item: ConversationItem) => boolean;
+	/** The empty chat's heading, in place of the usual one (a bot's first page). */
+	welcomeHeading?: string;
+	/** Shown above the empty chat's heading, such as a bot's mascot. */
+	welcomeLead?: ReactNode;
+	/** Off to show no sample prompts in the empty chat. */
+	welcomePrompts?: boolean;
+	/** A tray tucked under the composer while the chat is empty, such as a bot's repos. */
+	composerTray?: ReactNode;
+	/** Called with the text of each message once the daemon has taken it. */
+	onMessageSent?: (text: string) => void;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -789,7 +804,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
 				onSessionLinkOpen={openSessionLink}
 				sessionTitle={session.title}
-				welcomeHeading={orchestratorHeading}
+				welcomeHeading={welcomeHeading ?? orchestratorHeading}
+				welcomeLead={welcomeLead}
+				welcomePrompts={welcomePrompts}
+				composerTray={composerTray}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
@@ -869,7 +887,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
-					if (!pendingSwitch) return sendWhenReady(message);
+					if (!pendingSwitch) {
+						const sent = await sendWhenReady(message);
+						onMessageSent?.(text);
+						return sent;
+					}
 					// The bar shows the mode the agent will start in only once its modes are known
 					// (Pi runs only with permissions bypassed); nothing goes before then.
 					if (!pendingPermissionModes) {

@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { render as renderRaw, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { create, openBot, state } = vi.hoisted(() => ({
@@ -18,19 +19,12 @@ vi.mock("../../hooks/useDefaultBotAgent", async (importOriginal) => ({
 	useDefaultBotAgent: () => ({ agent: state.agent, loading: false }),
 }));
 vi.mock("../../hooks/useBotCreation", () => ({ useOpenBot: () => openBot }));
-vi.mock("./BotRepoAdder", () => ({
-	BotRepoAdder: ({ onAdd }: { onAdd: (path: string) => void }) => <button type="button" onClick={() => onAdd("/src/web")}>Add repo</button>,
-}));
 
 import { useBotOnboardingStore } from "../../stores/bot-onboarding-store";
+import { TooltipProvider } from "../ui/tooltip";
 import { BotOnboarding } from "./BotOnboarding";
 
-async function toFocusStep() {
-	await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-	expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-	await userEvent.click(screen.getByRole("button", { name: "Add repo" }));
-	await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-}
+const render = (ui: ReactElement) => renderRaw(<TooltipProvider>{ui}</TooltipProvider>);
 
 describe("BotOnboarding", () => {
 	beforeEach(() => {
@@ -41,49 +35,60 @@ describe("BotOnboarding", () => {
 		useBotOnboardingStore.setState({ open: true });
 	});
 
-	it("walks colour and name, repos, then focus, and opens the new bot's chat with the panel", async () => {
+	it("picks a character, colour and name in a pop-up, then opens the new bot's page", async () => {
 		render(<BotOnboarding />);
+		expect(screen.getByRole("dialog", { name: "Pick your bot" })).toBeInTheDocument();
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Bot 2");
+		expect(screen.getByText("Conductor")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Next character" }));
+		expect(screen.getByText("Drummer")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("radio", { name: "Teal" }));
-		await toFocusStep();
-		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "Keep CI green");
 		await userEvent.click(screen.getByRole("button", { name: "Create bot" }));
 		expect(create).toHaveBeenCalledWith({
 			name: "Bot 2",
-			color: "teal",
-			objective: "Keep CI green",
-			repos: [{ path: "/src/web" }],
+			color: "teal.drummer",
+			objective: "",
+			repos: [],
 			settings: { version: 1, orchestrator: { agent: "claude-code" }, worker: { agent: "claude-code" } },
 		});
-		expect(openBot).toHaveBeenCalledWith("new-bot", true);
+		expect(openBot).toHaveBeenCalledWith("new-bot");
 		expect(useBotOnboardingStore.getState().open).toBe(false);
 	});
 
-	it("lets the focus step be skipped", async () => {
+	it("moves through the characters with the arrow keys", async () => {
 		render(<BotOnboarding />);
-		await toFocusStep();
-		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "ignored");
-		await userEvent.click(screen.getByRole("button", { name: "Skip" }));
-		expect(create).toHaveBeenCalledWith(expect.objectContaining({ objective: "" }));
+		await userEvent.click(screen.getByRole("button", { name: "Next character" }));
+		await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+		expect(screen.getByText("Listener")).toBeInTheDocument();
+		await userEvent.keyboard("{ArrowLeft}");
+		expect(screen.getByText("Trumpeter")).toBeInTheDocument();
+	});
+
+	it("needs a name", async () => {
+		render(<BotOnboarding />);
+		await userEvent.clear(screen.getByRole("textbox", { name: "Name" }));
+		expect(screen.getByRole("button", { name: "Create bot" })).toBeDisabled();
 	});
 
 	it("refuses to create without an agent that runs in Chat", async () => {
 		state.agent = "";
 		render(<BotOnboarding />);
-		await toFocusStep();
 		await userEvent.click(screen.getByRole("button", { name: "Create bot" }));
 		expect(create).not.toHaveBeenCalled();
 		expect(screen.getByRole("alert")).toHaveTextContent("No ready agent");
 	});
 
-	it("closes on Escape and never shows while the Bots Experience is off", async () => {
+	it("closes on Cancel and Escape, and never shows while the Bots Experience is off", async () => {
 		const { unmount } = render(<BotOnboarding />);
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(useBotOnboardingStore.getState().open).toBe(false);
+		useBotOnboardingStore.setState({ open: true });
 		await userEvent.keyboard("{Escape}");
 		expect(useBotOnboardingStore.getState().open).toBe(false);
 		unmount();
 		state.enabled = false;
 		useBotOnboardingStore.setState({ open: true });
-		const { container } = render(<BotOnboarding />);
-		expect(container).toBeEmptyDOMElement();
+		render(<BotOnboarding />);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 	});
 });
