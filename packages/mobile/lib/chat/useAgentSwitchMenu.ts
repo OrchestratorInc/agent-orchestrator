@@ -87,10 +87,10 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 			void getAgentModels(cfg, id, catalogProject, abort.signal)
 				.then((catalog) => {
 					if (cancelled) return;
-					const listed = menuModels(catalog.models ?? [], AUTOMATIC_MODEL);
+					const listed = menuModels(catalog?.models ?? [], AUTOMATIC_MODEL);
 					// Only a list worth keeping: a failed or empty read is read again
 					// on the next return rather than showing "Automatic" alone for minutes.
-					if (catalog.refreshState !== "error" && catalog.models?.length) readModels.mark(key, listed);
+					if (catalog?.refreshState !== "error" && catalog?.models?.length) readModels.mark(key, listed);
 					setModels((current) => ({ ...current, [id]: listed }));
 				}, () => {
 					if (cancelled) return;

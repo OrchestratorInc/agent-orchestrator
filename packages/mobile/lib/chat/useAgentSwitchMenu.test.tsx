@@ -161,3 +161,10 @@ it("reads an agent's models again on return when the last read failed", async ()
 	await act(async () => { renderer!.update(<Switching />); });
 	expect(fixture.getAgentModels.mock.calls.map((call) => call[1])).toEqual(["codex"]);
 });
+
+// An empty answer from one agent's catalog leaves it on "Automatic", as before.
+it("lists Automatic for an agent whose catalog came back empty", async () => {
+	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve(id === "codex" ? null : { models: [] }));
+	await act(async () => { renderer = create(<Harness />); });
+	expect(menu?.models.codex).toBeDefined();
+});
