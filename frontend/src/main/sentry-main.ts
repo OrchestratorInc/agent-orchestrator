@@ -12,7 +12,7 @@ import { sentryIdentityTitle, sentryMessageIdentity, sentryExceptionValue } from
 import { loadOrCreateTelemetryInstallId } from "../shared/telemetry";
 import type { DesktopTelemetryTransport } from "./desktop-telemetry-controller";
 import { isSafeMainErrorDetail, MAIN_ERROR_CATEGORIES, MAIN_ERROR_REASONS, sanitizeMainErrorCapture, type MainErrorCapture } from "./main-error-capture";
-import { onboardingFailureCause, onboardingSentryTarget, parseOnboardingFailureCode } from "../shared/onboarding-failures";
+import { onboardingFailureCause, onboardingInstallMethod, onboardingSentryTarget, parseOnboardingFailureCode } from "../shared/onboarding-failures";
 import { cloudPlan, isPaidCloudPlan, type CloudPlan } from "../shared/cloud-plan";
 
 export function electronMainSentryDsn(version: string, isDev: boolean): string {
@@ -101,6 +101,7 @@ const TAG_KEYS = new Set([
 	"error_code",
 	"flow",
 	"http_status",
+	"install_method",
 	"ipc_channel",
 	"operation",
 	"owner",
@@ -232,6 +233,7 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 		const target = onboardingSentryTarget(event.tags?.["ao.target"]);
 		// Like target, a tag to filter by: the issue stays grouped by action and reason.
 		const cause = onboarding.reason === "install_failed" ? onboardingFailureCause(event.tags?.["ao.cause"]) : undefined;
+		const installMethod = onboardingInstallMethod(event.tags?.["ao.install_method"]);
 		return {
 			type: undefined,
 			platform: "javascript",
@@ -240,7 +242,7 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 			level: event.level === "warning" ? "warning" : "error",
 			message: `Onboarding ${onboarding.action} failed (${onboarding.reason})`,
 			fingerprint: ["electron", "onboarding", onboarding.action, onboarding.reason, "renderer"],
-			tags: { surface: "renderer", kind, category: "onboarding", code: safeCode, action: onboarding.action, reason: onboarding.reason, ...(target ? { target } : {}), ...(cause ? { cause } : {}), flow: "onboarding" },
+			tags: { surface: "renderer", kind, category: "onboarding", code: safeCode, action: onboarding.action, reason: onboarding.reason, ...(target ? { target } : {}), ...(cause ? { cause } : {}), ...(installMethod ? { install_method: installMethod } : {}), flow: "onboarding" },
 			user: { id: installId },
 			release: version,
 			environment,
@@ -407,6 +409,7 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 					...(safe.tags?.flow && SAFE_FLOWS.has(safe.tags.flow) ? { "ao.flow": safe.tags.flow } : {}),
 					...(category === "onboarding" && onboardingSentryTarget(safe.tags?.target) ? { "ao.target": onboardingSentryTarget(safe.tags?.target) as string } : {}),
 					...(category === "onboarding" && onboardingFailureCause(safe.tags?.cause) ? { "ao.cause": onboardingFailureCause(safe.tags?.cause) as string } : {}),
+					...(category === "onboarding" && onboardingInstallMethod(safe.tags?.install_method) ? { "ao.install_method": onboardingInstallMethod(safe.tags?.install_method) as string } : {}),
 				},
 			});
 		},

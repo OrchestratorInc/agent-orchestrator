@@ -50,7 +50,7 @@ export function SessionStartupStatus({ startup, onRetry, retrying }: { startup: 
 			{startup.failed ? (
 				<View style={styles.failure}>
 					{startup.error ? <Text selectable style={styles.failureCopy}>{startup.error}</Text> : null}
-					<Text style={styles.failureCopy}>Your messages are saved here and will be sent if you retry.</Text>
+					{startup.errorIdLabel ? <Text selectable style={styles.failureCopy} testID="session-startup-error-id">{startup.errorIdLabel}</Text> : null}
 					{onRetry ? <Button title="Retry start" icon="refresh" variant="secondary" loading={retrying} onPress={onRetry} /> : null}
 				</View>
 			) : null}

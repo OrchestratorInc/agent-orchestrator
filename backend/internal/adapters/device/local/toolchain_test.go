@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -948,8 +949,13 @@ func TestOutsideBootAfterAnUnwatchedAOBootIsCaught(t *testing.T) {
 	p.run = simctlBoots(&boot, &mu)
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if _, err := p.Boot(ctx, ports.DeviceInfo{ID: "UDID-1", Name: "Lab", Platform: ports.DevicePlatformIOS}); err != nil {
+	booted, err := p.Boot(ctx, ports.DeviceInfo{ID: "UDID-1", Name: "Lab", Platform: ports.DevicePlatformIOS})
+	if err != nil {
 		t.Fatal(err)
+	}
+	// The device service records it as the boot AO started.
+	if booted.BootID != "boot-ao" {
+		t.Fatalf("Boot returned boot %q, want boot-ao", booted.BootID)
 	}
 	p.mu.Lock()
 	recorded, expected := p.bootIDs["UDID-1"], p.ownBoots["UDID-1"]
@@ -1153,5 +1159,223 @@ func TestBootRecordsTheBootItsHelperWasMadeFor(t *testing.T) {
 	p.NoteBooted(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS, Booted: true, BootID: "boot-outside"})
 	if n := replacementsSeen(replaced); n != 1 {
 		t.Fatalf("a reboot during Boot's finish replaced the hub %d times, want 1", n)
+	}
+}
+
+// A build or run tool outside AO naming the device keeps it in use; AO's own
+// processes and the simulator's insides do not.
+func TestDeviceInUseSeesToolsOutsideAO(t *testing.T) {
+	self := os.Getpid()
+	table := func(lines ...string) func(context.Context, string, ...string) ([]byte, error) {
+		return func(_ context.Context, name string, _ ...string) ([]byte, error) {
+			if name != "ps" {
+				return nil, errors.New("not here")
+			}
+			return []byte(strings.Join(lines, "\n") + "\n"), nil
+		}
+	}
+	iphone := ports.DeviceInfo{ID: "UDID-1", Name: "iPhone 17 Pro", Platform: ports.DevicePlatformIOS}
+	pixel := ports.DeviceInfo{ID: "emulator-5554", Name: "Pixel_9", Platform: ports.DevicePlatformAndroid}
+	background := []string{
+		// the simulator's own processes carry its UDID in their paths
+		"300 1 /Library/Developer/CoreSimulator/Devices/UDID-1/data/Containers/Bundle/App/MyApp.app/MyApp",
+		"301 1 launchd_sim /Users/x/Library/Developer/CoreSimulator/Devices/UDID-1/data/var/run/launchd_bootstrap.plist",
+		// the emulator itself
+		"302 1 /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd Pixel_9 -port 5554",
+		// AO's own: the hub and its helpers, the agent-device daemon, the daemon itself
+		fmt.Sprintf("400 %d node /ao/tools/expo-device-hub/dist/server/cli.mjs", self),
+		"401 400 xcrun simctl io UDID-1 recordVideo -",
+		"500 1 node /ao/tools/agent-device/bin/agent-device.mjs daemon",
+		"501 500 adb -s emulator-5554 shell input tap 1 1",
+		fmt.Sprintf("600 %d xcrun simctl shutdown UDID-1", self),
+		"601 600 /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/bin/simctl shutdown UDID-1",
+		// the agent's own processes sit under the daemon too, through its pty host
+		fmt.Sprintf("800 %d /ao/bin/ao pty-host --session ao-1", self),
+		"801 800 /bin/zsh -l",
+		"802 801 node /usr/local/bin/claude",
+		fmt.Sprintf("805 %d /bin/sh -c run-the-agent", self),
+	}
+	p := New(Config{DataDir: t.TempDir()})
+	p.run = table(background...)
+	if p.DeviceInUse(context.Background(), iphone) || p.DeviceInUse(context.Background(), pixel) {
+		t.Fatal("AO's own processes or the device's insides counted as use")
+	}
+	for _, c := range []struct {
+		name   string
+		device ports.DeviceInfo
+		line   string
+	}{
+		{"xcodebuild test by id", iphone, "700 1 /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild test -scheme App -destination id=UDID-1"},
+		{"xcodebuild by name", iphone, "701 1 xcodebuild test -destination platform=iOS Simulator,name=iPhone 17 Pro"},
+		{"expo run", iphone, "702 1 node /app/node_modules/.bin/expo run:ios --device UDID-1"},
+		{"adb logcat", pixel, "703 1 /sdk/platform-tools/adb -s emulator-5554 logcat"},
+		{"a tool that is a shell script", iphone, "704 1 /bin/bash /usr/local/bin/maestro test flow.yaml --udid UDID-1"},
+		// the normal case: a session the running daemon started
+		{"the agent's xcodebuild under its pty host", iphone, "803 802 xcodebuild test -destination id=UDID-1"},
+		{"the agent's adb under its pty host", pixel, "804 801 adb -s emulator-5554 logcat"},
+		{"a tool under a shell the daemon started", pixel, "806 805 adb -s emulator-5554 logcat"},
+	} {
+		p.run = table(append(slices.Clone(background), c.line)...)
+		if !p.DeviceInUse(context.Background(), c.device) {
+			t.Errorf("%s: not seen as in use", c.name)
+		}
+	}
+	// An argument that merely mentions agent-device is not AO's helper.
+	p.run = table(append(slices.Clone(background), "705 1 xcodebuild test -project /work/agent-device-tests/App.xcodeproj -destination id=UDID-1")...)
+	if !p.DeviceInUse(context.Background(), iphone) {
+		t.Error("a build in a project named agent-device-tests was taken for AO's")
+	}
+	p.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("ps failed") }
+	if !p.DeviceInUse(context.Background(), iphone) {
+		t.Error("a process table that cannot be read did not count as in use")
+	}
+}
+
+// The daemon's own path may hold an apostrophe (/opt/Pat's build/ao): the
+// lease command quotes it as one word instead of refusing it.
+func TestLeaseCommandRunsAnAOPathWithAnApostrophe(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "log")
+	odd := filepath.Join(dir, "Pat's build")
+	if err := os.MkdirAll(odd, 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	ao := filepath.Join(odd, "ao")
+	p := New(Config{DataDir: t.TempDir(), AOCommand: ao})
+	asleep := filepath.Join(p.leaseDir("aa-49"), leaseAsleepFile)
+	if err := os.WriteFile(ao, []byte("#!/bin/sh\necho \"ao $*\" >> \""+logPath+"\"\nrm -f \""+asleep+"\"\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	shim := filepath.Join(dir, "shim")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\necho \"shim $1\" >> \""+logPath+"\"\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p.ShimPath()), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shim, p.ShimPath()); err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-49")
+	if err != nil {
+		t.Fatalf("bind with an apostrophe in the AO path: %v", err)
+	}
+	if err := p.SetAgentAsleep("aa-49", true); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(ctl.Command, "snapshot").CombinedOutput(); err != nil { //nolint:gosec // test runs the wrapper it just wrote
+		t.Fatalf("run: %v %s", err, out)
+	}
+	if raw, _ := os.ReadFile(logPath); string(raw) != "ao device open\nshim snapshot\n" {
+		t.Fatalf("logged %q, want the device opened through that path, then the shim", raw)
+	}
+}
+
+// Revoking a lease's command does not hang on its asleep marker: a marker
+// that cannot be removed still leaves the command revoked.
+func TestRevokingACommandDoesNotDependOnItsMarker(t *testing.T) {
+	p := New(Config{DataDir: t.TempDir(), AOCommand: "/bin/false"})
+	ctl, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-50")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory with something in it cannot be removed as a file.
+	marker := filepath.Join(p.leaseDir("aa-50"), leaseAsleepFile)
+	if err := os.MkdirAll(filepath.Join(marker, "x"), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := p.RevokeControl("aa-50"); err == nil {
+		t.Fatal("a marker that could not be removed went unreported")
+	}
+	raw, err := os.ReadFile(ctl.Command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "has no device lease") {
+		t.Fatalf("the command was left as it was:\n%s", raw)
+	}
+}
+
+// Each run of a lease's command records itself, and a device that was put to
+// sleep is started again (through `ao device open`) before the command runs.
+func TestLeaseCommandRecordsUseAndWakesASleepingDevice(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "log")
+	ao := filepath.Join(dir, "ao")
+	p := New(Config{DataDir: t.TempDir(), AOCommand: ao})
+	asleep := filepath.Join(p.leaseDir("aa-47"), leaseAsleepFile)
+	shim := filepath.Join(dir, "shim")
+	if err := os.WriteFile(shim, []byte("#!/bin/sh\necho \"shim $1\" >> '"+logPath+"'\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	wakingAO := "#!/bin/sh\necho \"ao $AO_SESSION_ID $*\" >> '" + logPath + "'\nrm -f '" + asleep + "'\n"
+	if err := os.WriteFile(ao, []byte(wakingAO), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p.ShimPath()), 0o755); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shim, p.ShimPath()); err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-47")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.AgentLastUsed("aa-47").IsZero() {
+		t.Fatal("used before the command ever ran")
+	}
+	before := time.Now().Add(-time.Second)
+	if out, err := exec.Command(ctl.Command, "snapshot").CombinedOutput(); err != nil { //nolint:gosec // test runs the wrapper it just wrote
+		t.Fatalf("run awake: %v %s", err, out)
+	}
+	if used := p.AgentLastUsed("aa-47"); used.Before(before) {
+		t.Fatalf("last used %v, want the run just now", used)
+	}
+	if raw, _ := os.ReadFile(logPath); string(raw) != "shim snapshot\n" {
+		t.Fatalf("awake run logged %q, want only the shim", raw)
+	}
+
+	if err := p.SetAgentAsleep("aa-47", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(ctl.Command, "snapshot").CombinedOutput() //nolint:gosec // test runs the wrapper it just wrote
+	if err != nil {
+		t.Fatalf("run asleep: %v %s", err, out)
+	}
+	if raw, _ := os.ReadFile(logPath); string(raw) != "ao aa-47 device open\nshim snapshot\n" {
+		t.Fatalf("asleep run logged %q, want the device opened, then the shim", raw)
+	}
+	if !strings.Contains(string(out), "shut down while unused") {
+		t.Fatalf("asleep run said %q, want why it waits", out)
+	}
+
+	// An open that leaves the device asleep stops the command rather than
+	// trying again forever.
+	if err := os.WriteFile(ao, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	if err := p.SetAgentAsleep("aa-47", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	out, err = exec.Command(ctl.Command, "snapshot").CombinedOutput() //nolint:gosec // test runs the wrapper it just wrote
+	if err == nil || !strings.Contains(string(out), "did not start again") {
+		t.Fatalf("run with a device that stays asleep: err=%v out=%q", err, out)
+	}
+	if raw, _ := os.ReadFile(logPath); len(raw) != 0 {
+		t.Fatalf("the shim ran on a sleeping device: %q", raw)
+	}
+
+	if err := p.RevokeControl("aa-47"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(asleep); !os.IsNotExist(err) {
+		t.Fatalf("revoking left the asleep mark: %v", err)
 	}
 }
