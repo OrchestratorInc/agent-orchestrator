@@ -8,7 +8,7 @@ Current Connect Mobile also advertises managed remote/Tailscale secure endpoints
 around the authenticated listener; the primary listener remains loopback-only.
 The implementation persists the rotating password in a mode-`0600` file and
 derives its comparison hash in memory, rather than persisting only a hash.
-See the [current access guide](../../frontend/src/docs/content/configuration/remote-access.mdx)
+See the [current access guide](../../website/content/configuration/remote-access.mdx)
 and [identity-probe ADR](0003-unauthenticated-identity-probe.md). The historical
 decision below is retained for context.
 The current v2 Pairing QR carries the rotating bearer token, host identity, and all
