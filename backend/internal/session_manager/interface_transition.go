@@ -573,7 +573,7 @@ func (m *Manager) runInterfaceTransition(
 		transition.NativeConversationID = resolvedID
 	}
 	if err := m.moveInterfaceTransitionWithNativeID(
-		context.Background(),
+		context.WithoutCancel(ctx),
 		transition.ID,
 		domain.SessionInterfaceTransitionSourceStopping,
 		transition.NativeConversationID,
@@ -679,7 +679,7 @@ func (m *Manager) runInterfaceTransition(
 		// A provider that rejected the load outright is not retried: a second
 		// target would spend another full settle budget on the same refusal.
 		if stopErr := m.stopTransitionTargetConclusive(ctx, transition); stopErr != nil {
-			_ = m.retainUnconfirmedTransitionTarget(context.Background(), transition, errors.Join(err, stopErr))
+			_ = m.retainUnconfirmedTransitionTarget(context.WithoutCancel(ctx), transition, errors.Join(err, stopErr))
 			return
 		}
 		err = m.startTransitionTarget(ctx, rec.ID, fresh, replayHistory, transition.HistoryPolicy)
