@@ -35,10 +35,11 @@ describe("BotOnboarding", () => {
 		useBotOnboardingStore.setState({ open: true });
 	});
 
-	it("picks a character, colour and name in a pop-up, then opens the new bot's page", async () => {
+	it("picks a character, colour and name in a pop-up, then opens the new bot with its panel", async () => {
 		render(<BotOnboarding />);
 		expect(screen.getByRole("dialog", { name: "Name your bot" })).toBeInTheDocument();
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Bot 2");
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
 		expect(screen.getByText("Conductor")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Next character" }));
 		expect(screen.getByText("Drummer")).toBeInTheDocument();
@@ -51,7 +52,7 @@ describe("BotOnboarding", () => {
 			repos: [],
 			settings: { version: 1, orchestrator: { agent: "claude-code" }, worker: { agent: "claude-code" } },
 		});
-		expect(openBot).toHaveBeenCalledWith("new-bot");
+		expect(openBot).toHaveBeenCalledWith("new-bot", true);
 		expect(useBotOnboardingStore.getState().open).toBe(false);
 	});
 
@@ -78,9 +79,10 @@ describe("BotOnboarding", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("No ready agent");
 	});
 
-	it("closes on Cancel and Escape, and never shows while the Bots Experience is off", async () => {
+	it("closes from its close button and Escape, and never shows while the Bots Experience is off", async () => {
 		const { unmount } = render(<BotOnboarding />);
-		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Close" }));
 		expect(useBotOnboardingStore.getState().open).toBe(false);
 		useBotOnboardingStore.setState({ open: true });
 		await userEvent.keyboard("{Escape}");

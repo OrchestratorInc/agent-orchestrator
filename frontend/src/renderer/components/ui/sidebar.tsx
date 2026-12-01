@@ -48,11 +48,6 @@ function useSidebar() {
 	return context;
 }
 
-/** The sidebar's state where a provider is mounted, or null (a page rendered on its own, as in tests). */
-function useSidebarOptional() {
-	return React.useContext(SidebarContext);
-}
-
 function SidebarProvider({
 	defaultOpen = true,
 	open: openProp,
@@ -731,7 +726,6 @@ function SidebarMenuSubButton({
 }
 
 export {
-	useSidebarOptional,
 	Sidebar,
 	SidebarContent,
 	SidebarFooter,

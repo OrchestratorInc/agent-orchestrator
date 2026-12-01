@@ -1,5 +1,5 @@
 import type { Bot } from "../hooks/useBots";
-import { botLookToken, nextBotCharacter, nextBotColor } from "./bot-palette";
+import { nextBotColor } from "./bot-palette";
 
 /** "Bot N" for the first N, from the bot count up, that no bot is named. */
 export function nextBotName(bots: readonly Pick<Bot, "name">[], prefix = "Bot"): string {
@@ -22,12 +22,12 @@ export function lastUsedBotRepoPath(bots: readonly Pick<Bot, "repos">[]): string
 	return latest?.path;
 }
 
-/** Quick create's defaults: the next name, the next unused colour and character, and the last-used repo. */
+/** Quick create's defaults: the next name, the next unused colour and the last-used repo. */
 export function quickBotDefaults(bots: readonly Pick<Bot, "name" | "color" | "repos">[]) {
 	const repoPath = lastUsedBotRepoPath(bots);
 	return {
 		name: nextBotName(bots),
-		color: botLookToken(nextBotColor(bots.map((bot) => bot.color)), nextBotCharacter(bots.map((bot) => bot.color))),
+		color: nextBotColor(bots.map((bot) => bot.color)),
 		repos: repoPath ? [{ path: repoPath }] : [],
 	};
 }

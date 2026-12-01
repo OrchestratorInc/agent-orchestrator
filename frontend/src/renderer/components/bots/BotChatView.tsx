@@ -13,7 +13,7 @@ import { noDragStyle, PageTopbar } from "../PageTopbar";
 import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
-import { useSidebarOptional } from "../ui/sidebar";
+import { useSidebar } from "../ui/sidebar";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotMascot } from "./BotMascot";
 import { BotOverviewCard, type BotPanelSection, botOverviewHasContent } from "./BotOverviewCard";
@@ -29,14 +29,11 @@ const SIZING = { ...inspectorSizing("summary"), storageKey: "ao.bots.panelWidthP
  * in between is left alone.
  */
 function useSidebarHiddenWhile(active: boolean) {
-	const sidebar = useSidebarOptional();
-	const setOpen = sidebar?.setOpen;
-	const open = sidebar?.open ?? false;
+	const { open, setOpen } = useSidebar();
 	const hidIt = useRef(false);
 	const openRef = useRef(open);
 	openRef.current = open;
 	useEffect(() => {
-		if (!setOpen) return;
 		if (active && openRef.current && !hidIt.current) {
 			hidIt.current = true;
 			setOpen(false);
@@ -47,7 +44,7 @@ function useSidebarHiddenWhile(active: boolean) {
 		}
 	}, [active, setOpen]);
 	useEffect(() => () => {
-		if (hidIt.current) setOpen?.(true);
+		if (hidIt.current) setOpen(true);
 	}, [setOpen]);
 }
 
@@ -208,7 +205,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 					settledClosed={!panelOpen && settledClosed}
 					splitRef={splitRef}
 				>
-					<aside aria-label={t("bots.panel")} className="flex h-full min-h-0 flex-col">
+					<aside aria-label={t("bots.panel")} className="h-full min-h-0 overflow-y-auto">
 						<BotPanel bot={bot} focus={focus} />
 					</aside>
 				</SessionInspectorRail>

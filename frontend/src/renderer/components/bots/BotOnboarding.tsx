@@ -61,7 +61,7 @@ function BotOnboardingDialog() {
 				settings: botAgentSettings(agent),
 			});
 			closeBotOnboarding();
-			await openBot(bot.id);
+			await openBot(bot.id, true);
 		} catch (err) {
 			setError(apiErrorMessage(err, t("bots.createFailed")));
 		}
@@ -73,8 +73,8 @@ function BotOnboardingDialog() {
 				<DialogTitle className="text-md">{t("bots.onboarding.identityTitle")}</DialogTitle>
 			</DialogHeader>
 			<div className="flex flex-col items-center gap-3.5">
-				<BotCharacterPicker color={look} value={character} onChange={setCharacter} disabled={busy} />
-				<BotColorPicker value={color} onChange={setColor} disabled={busy} />
+				<BotCharacterPicker color={look} value={character} onChange={setCharacter} />
+				<BotColorPicker value={color} onChange={setColor} />
 			</div>
 			<div className="flex flex-col gap-1.5">
 				<label htmlFor="bot-onboarding-name" className="text-sm font-medium">{t("bots.name")}</label>
@@ -82,16 +82,12 @@ function BotOnboardingDialog() {
 					id="bot-onboarding-name"
 					value={name}
 					maxLength={64}
-					disabled={busy}
+					autoFocus
 					onChange={(event) => setName(event.target.value)}
-					onKeyDown={(event) => {
-						if (event.key === "Enter") void submit();
-					}}
 				/>
 			</div>
 			{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
 			<DialogFooter className="flex-row justify-end">
-				<Button variant="ghost" disabled={busy} onClick={closeBotOnboarding}>{t("bots.cancel")}</Button>
 				<Button variant="primary" disabled={busy || agentLoading || !name.trim()} onClick={() => void submit()}>{t("bots.onboarding.create")}</Button>
 			</DialogFooter>
 		</DialogContent>

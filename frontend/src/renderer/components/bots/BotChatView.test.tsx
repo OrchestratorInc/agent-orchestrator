@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { state, navigate, surface, update } = vi.hoisted(() => ({
+const { state, navigate, surface, update, setSidebarOpen } = vi.hoisted(() => ({
 	state: {
 		enabled: true,
 		settings: {} as object | undefined,
@@ -15,6 +15,7 @@ const { state, navigate, surface, update } = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	surface: vi.fn(),
 	update: vi.fn(),
+	setSidebarOpen: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
@@ -26,6 +27,7 @@ vi.mock("../../hooks/useBots", () => ({
 	useBotSessions: () => ({ data: state.sessions }),
 	useUpdateBot: () => ({ mutate: update, isPending: false }),
 }));
+vi.mock("../ui/sidebar", () => ({ useSidebar: () => ({ open: true, setOpen: setSidebarOpen }) }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceSession: () => ({ data: state.home }) }));
 vi.mock("../chat/SessionChatSurface", () => ({
 	SessionChatSurface: (props: { session: { id: string } }) => {
@@ -75,6 +77,7 @@ describe("BotChatView", () => {
 		navigate.mockReset();
 		surface.mockReset();
 		update.mockReset();
+		setSidebarOpen.mockReset();
 		state.enabled = true;
 		state.settings = {};
 		state.bot = bot;
@@ -113,9 +116,11 @@ describe("BotChatView", () => {
 	it("keeps the first message as the objective when the bot has none, and leaves the page", () => {
 		state.last = { isSuccess: true, data: null };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(setSidebarOpen).toHaveBeenLastCalledWith(false);
 		act(() => lastSurface().onMessageSent?.("  Keep CI green  "));
 		expect(update).toHaveBeenCalledWith({ botId: "b1", objective: "Keep CI green" });
 		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();
+		expect(setSidebarOpen).toHaveBeenLastCalledWith(true);
 	});
 
 	it("leaves an existing objective alone", () => {

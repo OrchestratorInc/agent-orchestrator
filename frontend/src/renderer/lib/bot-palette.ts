@@ -71,13 +71,6 @@ export function nextBotColor(used: readonly string[]): BotColor {
 	return free ?? BOT_COLORS[used.length % BOT_COLORS.length];
 }
 
-/** The first character no bot uses, in band order; once all are used, they repeat in order. */
-export function nextBotCharacter(used: readonly string[]): BotCharacter {
-	const characters = used.map((token) => parseBotLook(token).character);
-	const free = BOT_CHARACTERS.find((character) => !characters.includes(character));
-	return free ?? BOT_CHARACTERS[used.length % BOT_CHARACTERS.length];
-}
-
 /** i18n keys for each colour's name (shared with the account colour picker). */
 export const BOT_COLOR_LABEL_KEYS: Record<BotColor, MessageKey> = {
 	red: "settings.agentAccounts.color.red",

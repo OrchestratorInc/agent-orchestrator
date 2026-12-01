@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { botColorVar, botLookToken, nextBotCharacter, nextBotColor, parseBotLook } from "./bot-palette";
+import { botColorVar, botLookToken, nextBotColor, parseBotLook } from "./bot-palette";
 
 describe("bot looks", () => {
 	it("keeps the character after the colour, and the Conductor as the colour alone", () => {
@@ -15,8 +15,7 @@ describe("bot looks", () => {
 		expect(botColorVar("mauve")).toBe("var(--foreground)");
 	});
 
-	it("picks the next unused colour and character from stored tokens", () => {
+	it("picks the next unused colour from stored tokens", () => {
 		expect(nextBotColor(["red.tuner", "orange"])).toBe("amber");
-		expect(nextBotCharacter(["red", "orange.drummer"])).toBe("trumpeter");
 	});
 });
