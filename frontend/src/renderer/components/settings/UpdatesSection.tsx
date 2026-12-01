@@ -479,7 +479,9 @@ function UpdateActions({
 	const bytes = status.transferred !== undefined && status.total !== undefined
 		? t("settings.updates.bytes", { downloaded: (status.transferred / 1_000_000).toFixed(1), total: (status.total / 1_000_000).toFixed(1) })
 		: null;
-	const detailParts = [bytes, statusCopy.detail].filter((part): part is string => part !== null);
+	// Channel-switch guidance joins the detail line rather than adding a third
+	// line; the target version goes last, so it is the part that truncates.
+	const detailParts = [bytes, channelSwitchMessage, statusCopy.detail].filter((part): part is string => part !== null);
 	const showCheck = status.state !== "available" && !downloading;
 	const fillPercent = status.state === "preparing" ? 100 : Math.min(100, Math.max(0, status.percent ?? 0));
 
@@ -583,7 +585,6 @@ function UpdateActions({
 							<span title={checkedAt}>{now - status.checkedAt! < 60_000 ? t("settings.updates.checkedJustNow", { defaultValue: "Checked just now" }) : t("settings.updates.checkedMinutesAgo", { defaultValue: "Checked {{count}} minutes ago", count: Math.floor((now - status.checkedAt!) / 60_000) })}</span>
 						</p>
 					) : null}
-					{channelSwitchMessage && <p className="mt-0.5 text-control leading-4 text-settings-muted">{channelSwitchMessage}</p>}
 					{/* The visible progress is the Updating button's fill; this keeps the
 					    value for assistive tech. */}
 					{status.state === "downloading" && status.percent !== undefined && (
