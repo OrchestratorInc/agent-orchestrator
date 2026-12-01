@@ -8638,3 +8638,157 @@ html[data-new-desktop-ui] .cursor-chat-composer [data-context-meter] > svg {
 	width: 16px;
 	height: 16px;
 }
+
+/* Dialogs. One frame for every modal: the shared settings frame and the bare
+ * base frame alike. A 14px corner, the menus' 5% hairline edge, the menus'
+ * lift in translucent dark, and one modal shadow for elevation. The ✕ and the
+ * footer's buttons sit 12px in and keep the app's control corner, like every
+ * other button. Cmd+K and the glass New task dialog keep their own surfaces. */
+html[data-new-desktop-ui] {
+	--dialog-inset: 12px;
+	--radius-dialog: 14px;
+}
+
+/* Per theme, so each outranks that theme's own token block. */
+html[data-new-desktop-ui][data-theme="light"] {
+	--radius-settings-dialog-lg: var(--radius-dialog);
+	--color-border-settings-dialog: color-mix(in oklab, var(--foreground) 5%, transparent);
+	--shadow-settings-dialog: 0 24px 56px -16px oklch(0 0 0 / 18%), 0 6px 16px -6px oklch(0 0 0 / 10%);
+	--color-scrim: oklch(0 0 0 / 14%);
+}
+
+html[data-new-desktop-ui]:not([data-theme="light"]) {
+	--radius-settings-dialog-lg: var(--radius-dialog);
+	--color-border-settings-dialog: color-mix(in oklab, var(--foreground) 5%, transparent);
+	--color-border-settings-dialog-header: color-mix(in oklab, var(--foreground) 5%, transparent);
+	--shadow-settings-dialog: 0 24px 56px -16px oklch(0 0 0 / 50%), 0 6px 16px -6px oklch(0 0 0 / 30%);
+	--color-scrim: oklch(0 0 0 / 40%);
+}
+
+html[data-new-desktop-ui] [data-slot="dialog-content"]:not(:has(> [data-slot="command"]), .overlay-glass) {
+	border-radius: var(--radius-dialog);
+	border-color: var(--color-border-settings-dialog);
+	box-shadow: var(--shadow-settings-dialog);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="dialog-content"]:not(.overlay-glass) {
+	--popover: var(--ao-float-fill);
+	--color-bg-elevated: var(--ao-float-fill);
+}
+
+/* A dialog opens like a menu: scale 0.96 to 1, opaque throughout. The scrim
+ * appears at once, and both leave at once. */
+@media (prefers-reduced-motion: no-preference) {
+	html[data-new-desktop-ui] [data-slot="dialog-content"][data-state="open"]:not(:has(> [data-slot="command"])) {
+		animation: new-ui-menu-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+	}
+}
+
+/* Every dialog ✕ is the quiet icon button, pinned at the footer's inset. */
+html[data-new-desktop-ui] [data-slot="dialog-content"] > [data-dialog-x] {
+	top: var(--dialog-inset);
+	right: var(--dialog-inset);
+	border-radius: var(--radius-control);
+}
+
+html[data-new-desktop-ui] [data-slot="dialog-content"] > [data-dialog-x] {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--size-control-form);
+	height: var(--size-control-form);
+	color: var(--muted-foreground);
+	opacity: 1;
+}
+
+html[data-new-desktop-ui] [data-slot="dialog-content"] > [data-dialog-x]:hover {
+	background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+	color: var(--foreground);
+}
+
+/* Titles are the 15px dialog title; descriptions 13px on a 20px line. */
+html[data-new-desktop-ui] [data-slot="dialog-content"] [data-slot="dialog-title"] {
+	font-size: var(--font-size-subtitle);
+	line-height: 20px;
+	font-weight: var(--font-weight-semibold);
+	letter-spacing: -0.005em;
+}
+
+html[data-new-desktop-ui] [data-slot="dialog-content"] [data-slot="dialog-description"] {
+	font-size: 13px;
+	line-height: 20px;
+}
+
+/* Every dialog built from the shared sections (ui/dialog.tsx) takes the same
+ * insets: text 20px from the edges, clear of a corner ✕, and the footer's
+ * buttons 12px in. A body keeps the padding its
+ * dialog chose (lists run edge to edge); the default body takes 20px. */
+html[data-new-desktop-ui] {
+	--size-modal-padding: 20px;
+}
+
+/* A header that is a toolbar row (Keyboard shortcuts' search) keeps its own. */
+html[data-new-desktop-ui] .dialog-section-header:not(.flex-row) {
+	padding: 18px 20px;
+}
+
+html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > .dialog-section-header:not(.flex-row) {
+	padding-right: 52px;
+}
+
+html[data-new-desktop-ui] .dialog-section-footer {
+	gap: 8px;
+	padding: var(--dialog-inset);
+}
+
+/* A footer's text buttons are one size in every dialog: the 32px form
+ * control, as tall as the ✕. Icon buttons keep theirs. */
+html[data-new-desktop-ui] :is(.dialog-section-footer, [data-slot="dialog-footer"]) button[class*="h-control-"] {
+	height: var(--size-control-form);
+	padding-inline: 12px;
+	font-size: var(--text-sm);
+}
+
+/* Confirmations: text at 20px from the edges, the buttons at the 12px
+ * inset, no dividers. */
+html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
+	width: min(400px, calc(100vw - 24px));
+}
+
+html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
+	gap: 4px;
+	padding: 18px 20px 0;
+}
+
+/* Cancel closes a confirm, so it has no ✕; the title keeps the ✕'s room only when one is drawn. */
+html[data-new-desktop-ui] [data-dialog-layout="confirm"]:has(> [data-dialog-x]) > [data-slot="dialog-header"] {
+	padding-right: 52px;
+}
+
+html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-body"] {
+	padding: 12px 20px 0;
+}
+
+html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-footer"] {
+	gap: 8px;
+	padding: 20px var(--dialog-inset) var(--dialog-inset);
+}
+
+/* A dialog's secondary button (Cancel) is a flat tint of the text colour, a
+ * faint step lighter than the dialog itself, with no edge; hover brightens
+ * it and a press brightens it further. Primary, accent and destructive keep their own fills. */
+html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.button-classic, .button-emphasis, [aria-haspopup], [role="combobox"], [data-slot="select-trigger"]) {
+	--button-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+	border-color: transparent;
+	color: var(--foreground);
+}
+
+@media (hover: hover) {
+	html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.button-classic, .button-emphasis, [aria-haspopup], [role="combobox"], [data-slot="select-trigger"]):hover:not(:disabled) {
+		--button-color: color-mix(in oklab, var(--foreground) 12%, transparent);
+	}
+}
+
+html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.button-classic, .button-emphasis, [aria-haspopup], [role="combobox"], [data-slot="select-trigger"]):active:not(:disabled) {
+	--button-color: color-mix(in oklab, var(--foreground) 15%, transparent);
+}
