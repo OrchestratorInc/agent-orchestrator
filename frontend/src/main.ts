@@ -5057,9 +5057,10 @@ app.whenReady().then(async () => {
 	sampleResources();
 	setInterval(sampleResources, 10 * 60_000).unref();
 	if (process.platform === "darwin") {
+		const poolSize = Math.min(Number.parseInt(process.env.UV_THREADPOOL_SIZE ?? "", 10) || 4, 1024);
 		const wakePoolThreads = () => {
-			let pending = 4;
-			for (let i = 0; i < 4; i++) {
+			let pending = poolSize;
+			for (let i = 0; i < poolSize; i++) {
 				pbkdf2("", "", 6000, 32, "sha256", () => {
 					if (--pending === 0) setTimeout(wakePoolThreads, 60_000).unref();
 				});
