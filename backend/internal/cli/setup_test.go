@@ -1518,24 +1518,97 @@ func TestSetupFindsAnAgentInstalledAfterTheDaemonLooked(t *testing.T) {
 	}
 }
 
-// An agent that stays missing costs one refresh per run, however often setup
-// checks it.
+// countRequests counts the fake daemon's requests for one route.
+func countRequests(d *taskDaemon, key string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for _, r := range d.requests {
+		if r == key {
+			n++
+		}
+	}
+	return n
+}
+
+// Two agents that stay missing (one per role) cost one refresh per run.
 func TestSetupRefreshesAtMostOncePerRun(t *testing.T) {
 	d := newSetupDaemon(t)
 	repo := gitRepo(t, true)
 	registerOnPost(d, repo, "example/calc")
+	d.set("POST /api/v1/agents/aider/probe", 200, `{"agent":{"id":"aider","authStatus":"unknown"},"supported":true,"installed":false}`)
 	d.set("POST /api/v1/agents/refresh", 200, `{"supported":[],"installed":[],"authorized":[]}`)
-	_, _, _ = executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--agent", "gemini", "--json")
-	d.mu.Lock()
-	refreshes := 0
-	for _, r := range d.requests {
-		if r == "POST /api/v1/agents/refresh" {
-			refreshes++
-		}
+	_, _, _ = executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--worker-agent", "gemini", "--orchestrator-agent", "aider", "--json")
+	if !d.saw("POST /api/v1/agents/gemini/probe") || !d.saw("POST /api/v1/agents/aider/probe") {
+		t.Fatal("setup did not check both missing agents")
 	}
-	d.mu.Unlock()
-	if refreshes != 1 {
-		t.Fatalf("setup refreshed %d times, want once", refreshes)
+	if n := countRequests(d, "POST /api/v1/agents/refresh"); n != 1 {
+		t.Fatalf("setup refreshed %d times, want once", n)
+	}
+}
+
+// Plain `ao setup` with no installed agent checks installations again
+// before saying none is installed, so an agent installed after the daemon
+// looked is chosen.
+func TestSetupWithoutAgentFindsOneInstalledAfterTheDaemonLooked(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	missing := `{"agents":[{"id":"codex","label":"Agent B","installation":{"state":"not_installed"},"authentication":{"state":"unknown"},"effectiveReadiness":"not_ready"}]}`
+	var mu sync.Mutex
+	refreshed := false
+	d.setFunc("POST /api/v1/agents/readiness/ensure", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if refreshed {
+			return 200, setupReadinessBoth
+		}
+		return 200, missing
+	})
+	d.setFunc("POST /api/v1/agents/refresh", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		refreshed = true
+		return 200, `{"supported":[],"installed":[],"authorized":[]}`
+	})
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--json")
+	res := decodeSetup(t, out)
+	if res.Agent == nil || res.Agent.ID != "codex" {
+		t.Fatalf("agent = %+v, want codex found after the refresh (exit %d: %v)", res.Agent, ExitCode(err), err)
+	}
+	if n := countRequests(d, "POST /api/v1/agents/refresh"); n != 1 {
+		t.Fatalf("setup refreshed %d times, want once", n)
+	}
+}
+
+// A probe that fails after the refresh is reported, not hidden behind the
+// stale "not installed".
+func TestSetupReportsAProbeThatFailsAfterTheRefresh(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	var mu sync.Mutex
+	refreshed := false
+	d.setFunc("POST /api/v1/agents/gemini/probe", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if refreshed {
+			return 500, `{"error":{"code":"PROBE_FAILED","message":"probe broke"}}`
+		}
+		return 200, `{"agent":{"id":"gemini","authStatus":"unknown"},"supported":true,"installed":false}`
+	})
+	d.setFunc("POST /api/v1/agents/refresh", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		refreshed = true
+		return 200, `{"supported":[],"installed":[],"authorized":[]}`
+	})
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--agent", "gemini", "--json")
+	if got := ExitCode(err); got != setupExitFailed {
+		t.Fatalf("exit = %d (%v), want %d\n%s", got, err, setupExitFailed, out)
+	}
+	if !strings.Contains(out, "after checking installations again") {
+		t.Fatalf("output does not name the failed re-check:\n%s", out)
 	}
 }
 

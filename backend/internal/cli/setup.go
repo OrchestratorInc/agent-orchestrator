@@ -605,6 +605,15 @@ func (c *commandContext) setupAgentStep(ctx context.Context, opts setupOptions, 
 		step.Status, step.Detail = setupFailed, "could not read agent readiness: "+err.Error()
 		return step
 	}
+	// A cached "not installed" outlives an install made after the daemon
+	// looked. With no installed agent at all, check installations again
+	// before choosing one, so the rerun setup asks for finds the new CLI.
+	if !res.readOnly && firstReadyAgent(readiness.Agents) == "" && c.setupRefreshAgents(ctx, res) {
+		if readiness, err = c.ensureAgentReadiness(ctx, nil, "display"); err != nil {
+			step.Status, step.Detail = setupFailed, "could not read agent readiness after checking installations again: "+err.Error()
+			return step
+		}
+	}
 	byID := map[string]agentReadinessSnapshot{}
 	for _, a := range readiness.Agents {
 		byID[a.ID] = a
@@ -750,6 +759,18 @@ func (c *commandContext) setupSavedAgents(ctx context.Context, opts setupOptions
 	return project.Config
 }
 
+// setupRefreshAgents asks the daemon to check every agent's installation
+// again, at most once per run, and reports whether it did. A daemon that
+// cannot (an older one without the route) leaves the cached readings, as
+// before; the refresh is only a chance to see a newer install.
+func (c *commandContext) setupRefreshAgents(ctx context.Context, res *setupResult) bool {
+	if res.refreshed {
+		return false
+	}
+	res.refreshed = true
+	return c.postJSON(ctx, "agents/refresh", struct{}{}, nil) == nil
+}
+
 // setupCheckAgent probes one agent now and says whether it can run: not
 // supported fails, not installed or signed out needs a person.
 func (c *commandContext) setupCheckAgent(ctx context.Context, id string, res *setupResult) (setupAgentCheck, error) {
@@ -772,13 +793,10 @@ func (c *commandContext) setupCheckAgent(ctx context.Context, id string, res *se
 		// A probe re-reads the sign-in but keeps a cached "not installed", so
 		// an agent CLI installed after the daemon looked (the usual "install
 		// it, then run `ao setup` again") would stay missing until the daemon
-		// restarts. A refresh checks every agent's installation again; one
-		// run asks for it at most once.
-		if probe.Supported && !probe.Installed && !res.refreshed {
-			res.refreshed = true
-			var again setupProbe
-			if c.postJSON(ctx, "agents/refresh", struct{}{}, nil) == nil && c.postJSON(ctx, probePath, struct{}{}, &again) == nil {
-				probe = again
+		// restarts. After a refresh, probe once more.
+		if probe.Supported && !probe.Installed && c.setupRefreshAgents(ctx, res) {
+			if err := c.postJSON(ctx, probePath, struct{}{}, &probe); err != nil {
+				return setupAgentCheck{}, fmt.Errorf("could not check agent %s after checking installations again: %w", id, err)
 			}
 		}
 	}
