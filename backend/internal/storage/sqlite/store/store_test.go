@@ -392,7 +392,7 @@ func TestUpdateSessionPreservesConcurrentProvisionState(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("get session: %v, %v", ok, err)
 			}
-			if applied, err := s.SetSessionProvisionState(ctx, created.ID, tc.state, tc.cause, created.UpdatedAt.Add(time.Second)); err != nil || !applied {
+			if applied, err := s.SetSessionProvisionState(ctx, created.ID, tc.state, tc.cause, "", created.UpdatedAt.Add(time.Second)); err != nil || !applied {
 				t.Fatalf("publish provision state: %v, %v", applied, err)
 			}
 			published, ok, err := s.GetSession(ctx, created.ID)

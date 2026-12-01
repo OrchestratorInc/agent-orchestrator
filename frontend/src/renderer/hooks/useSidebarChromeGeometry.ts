@@ -72,7 +72,23 @@ export function useSidebarChromeGeometry(ready: boolean, gapRef: RefObject<HTMLD
 		});
 		observer.observe(gap);
 		observer.observe(container);
+		// Native fullscreen widens the rail (Interface v2). Its class lands on the
+		// shell root after the window's resize, through IPC and a render, so the
+		// width is re-read when that class flips, never on the per-frame slide.
+		const shellRoot = rail ? gap.closest(".app-shell-root") : null;
+		let fullscreen = shellRoot?.classList.contains("native-fullscreen") ?? false;
+		const classObserver = shellRoot
+			? new MutationObserver(() => {
+					const next = shellRoot.classList.contains("native-fullscreen");
+					if (next === fullscreen) return;
+					fullscreen = next;
+					railWidth = 0;
+					publish();
+				})
+			: null;
+		if (shellRoot) classObserver?.observe(shellRoot, { attributes: true, attributeFilter: ["class"] });
 		return () => {
+			classObserver?.disconnect();
 			observer.disconnect();
 			setSidebarChromeGeometry(null);
 		};

@@ -38,6 +38,9 @@ it("keeps the workspace and different revisions of one path in separate tabs", a
 	const snapshot = sessionFileTabKey(path, source);
 	const newer = sessionFileTabKey(path, { ...source, view: { ...source.view, expectedTipSha: "b".repeat(40) } });
 	expect(sessionFileTabKey(path)).toBe(path);
+	expect(sessionFileTabKey(path, { kind: "memory", rootId: "root-a" })).not.toBe(path);
+	expect(sessionFileTabKey(path, { kind: "memory", rootId: "root-a" })).toBe(sessionFileTabKey(path, { kind: "memory", rootId: "root-a" }));
+	expect(sessionFileTabKey(path, { kind: "memory", rootId: "root-a" })).not.toBe(sessionFileTabKey(path, { kind: "memory", rootId: "root-b" }));
 	expect(snapshot).not.toBe(path);
 	expect(newer).not.toBe(snapshot);
 	let tabs = openSessionFile(EMPTY_SESSION_FILE_TABS, path);
