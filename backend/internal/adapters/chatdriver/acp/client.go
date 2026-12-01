@@ -890,8 +890,14 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 				ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
 				ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"}
 			if parent != "" {
-				// A child's reasoning files under its launch.
+				// A child's reasoning files under its launch, also once settled.
 				started.Detail, _ = json.Marshal(map[string]any{"parentProviderItemId": c.providerItemID(parent)})
+				c.mu.Lock()
+				if c.thoughtParents == nil {
+					c.thoughtParents = map[string]string{}
+				}
+				c.thoughtParents[id] = c.providerItemID(parent)
+				c.mu.Unlock()
 			}
 			emit(started)
 		}
@@ -1004,6 +1010,7 @@ func (c *conversation) resetTurnItemsLocked() {
 	c.openUnnamedMessage = ""
 	c.openUnnamedThought = ""
 	c.thoughts = make(map[string]string)
+	c.thoughtParents = make(map[string]string)
 	c.nestedMessages = make(map[string]nestedMessageState)
 	c.tools = make(map[string]*toolState)
 }

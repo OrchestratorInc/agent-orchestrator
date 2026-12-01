@@ -158,7 +158,25 @@ func TestChildReasoningFilesUnderItsLaunch(t *testing.T) {
 	if child.ActivityKind != domain.ActivityKindReasoning || detail["parentProviderItemId"] != conv.providerItemID("launch") {
 		t.Fatalf("child reasoning = %+v %v; want it under its launch", child, detail)
 	}
-	if parent := thought("t-parent", ""); parent.ActivityKind != domain.ActivityKindReasoning || len(parent.Detail) != 0 {
+	parent := thought("t-parent", "")
+	if parent.ActivityKind != domain.ActivityKindReasoning || len(parent.Detail) != 0 {
 		t.Fatalf("parent reasoning = %+v; want a reasoning row with no detail", parent)
+	}
+
+	// The turn's settle completes both; the child's keeps its launch.
+	conv.settleOpenItems("turn-1", nil)
+	settled := map[string]map[string]any{}
+	for len(conv.events) > 0 {
+		if e := <-conv.events; e.ActivityKind == domain.ActivityKindReasoning && e.Kind == ports.ChatEventActivityCompleted {
+			var detail map[string]any
+			_ = json.Unmarshal(e.Detail, &detail)
+			settled[e.ProviderItemID] = detail
+		}
+	}
+	if got := settled[child.ProviderItemID]; got["parentProviderItemId"] != conv.providerItemID("launch") {
+		t.Fatalf("settled child reasoning detail = %v; want it still under its launch", got)
+	}
+	if got, ok := settled[parent.ProviderItemID]; !ok || got != nil {
+		t.Fatalf("settled parent reasoning detail = %v (seen %v); want none", got, ok)
 	}
 }
