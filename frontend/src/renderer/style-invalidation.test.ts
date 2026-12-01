@@ -41,6 +41,42 @@ function sourceFiles(directory: string): string[] {
 	});
 }
 
+function findRootHasSelectors(css: string): string[] {
+	const matches: string[] = [];
+	const rootRe = /(?:^|[},;\s])(?:html|body)(?=[:.[#\s>+~,{]|$)/gm;
+	for (const match of css.matchAll(rootRe)) {
+		const start = match.index! + (match[0].startsWith("h") || match[0].startsWith("b") ? 0 : 1);
+		let i = start + 4;
+		let parenDepth = 0;
+		let bracketDepth = 0;
+		while (i < css.length) {
+			const ch = css[i];
+			if (ch === '"' || ch === "'") {
+				const quote = ch;
+				i++;
+				while (i < css.length && css[i] !== quote) {
+					if (css[i] === "\\") i++;
+					i++;
+				}
+				i++;
+				continue;
+			}
+			if (ch === "[") { bracketDepth++; i++; continue; }
+			if (ch === "]" && bracketDepth > 0) { bracketDepth--; i++; continue; }
+			if (bracketDepth > 0) { i++; continue; }
+			if (css.startsWith(":has(", i)) {
+				matches.push(css.slice(start, i + 5));
+				break;
+			}
+			if (ch === "(") { parenDepth++; i++; continue; }
+			if (ch === ")" && parenDepth > 0) { parenDepth--; i++; continue; }
+			if (parenDepth === 0 && /[\s>+~,{};]/.test(ch)) break;
+			i++;
+		}
+	}
+	return matches;
+}
+
 describe("style invalidation", () => {
 	it("uses no Tailwind variant that restyles the whole app on DOM changes", () => {
 		const offenders = ROOTS.flatMap(sourceFiles).flatMap((file) => {
@@ -53,7 +89,7 @@ describe("style invalidation", () => {
 	it("uses no root-level :has() or :is(...:has()) selectors in styles.css", () => {
 		const cssPath = path.resolve(process.cwd(), "src/renderer/styles.css");
 		const css = readFileSync(cssPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-		const rootHas = [...css.matchAll(/(?:^|[},;\s])(?:html|body)(?:\[(?:[^\]"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*\]|[^,{\s>+~[])*:has\(/gm)].map((m) => m[0].trim());
+		const rootHas = findRootHasSelectors(css);
 		const isWithHas = [...css.matchAll(/:is\([^)]*:has\(/gm)].map((m) => m[0].trim());
 		expect(rootHas).toEqual([]);
 		expect(isWithHas).toEqual([]);
