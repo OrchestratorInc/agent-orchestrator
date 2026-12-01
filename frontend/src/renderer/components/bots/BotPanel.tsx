@@ -1,4 +1,4 @@
-import { Bot as BotIcon, Trash2, X } from "lucide-react";
+import { Bot as BotIcon, Trash2, X } from "@/components/app-icons";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { botColorVar, nextBotColor } from "./bot-palette";
-import { lastUsedBotRepoPath, nextBotName, quickBotDefaults } from "./bots";
+import { formatBotRowTime, lastUsedBotRepoPath, nextBotName, quickBotDefaults } from "./bots";
 
 const repo = (path: string, addedAt: string) => ({ id: path, name: path, path, addedAt, setup: {} });
 
@@ -40,5 +40,26 @@ describe("quick create defaults", () => {
 	it("paints known colours from the account tokens", () => {
 		expect(botColorVar("teal")).toBe("var(--account-color-teal)");
 		expect(botColorVar("mauve")).toBe("var(--foreground)");
+	});
+});
+
+describe("formatBotRowTime", () => {
+	const now = new Date(2026, 11, 1, 15, 30);
+	const local = (day: number, hour: number) => new Date(2026, 11, day, hour, 5).toISOString();
+
+	it("shows the time for today", () => {
+		expect(formatBotRowTime(local(1, 9), now, "en-US")).toBe("9:05 AM");
+	});
+
+	it("shows the weekday within the past week", () => {
+		expect(formatBotRowTime(new Date(2026, 10, 28, 12).toISOString(), now, "en-US")).toBe("Sat");
+	});
+
+	it("shows the day and month before that", () => {
+		expect(formatBotRowTime(new Date(2026, 10, 2, 12).toISOString(), now, "en-US")).toBe("Nov 2");
+	});
+
+	it("is empty for an unreadable time", () => {
+		expect(formatBotRowTime("not a time", now, "en-US")).toBe("");
 	});
 });

@@ -1,4 +1,4 @@
-import { FolderOpen, GitBranch, Plus } from "lucide-react";
+import { FolderOpen, GitBranch, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { usePreparedClone, type CloneProgress } from "../../hooks/usePreparedClone";

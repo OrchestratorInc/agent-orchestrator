@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { X } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOpenBot } from "../../hooks/useBotCreation";
