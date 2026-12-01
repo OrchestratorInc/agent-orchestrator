@@ -546,6 +546,9 @@ export type BrowserEntry = {
   // origin can drop the (now-stale) favicon immediately instead of leaving
   // the previous site's icon showing until the new one finishes loading.
   faviconOrigin?: string;
+  // Monotonic token incremented on each fetch or clearStaleFavicon so a
+  // superseded fetch completion cannot overwrite a newer page's favicon state.
+  faviconRequestToken?: number;
 };
 
 export type BrowserSessionEntry = {

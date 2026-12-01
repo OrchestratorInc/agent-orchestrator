@@ -14,6 +14,7 @@ export function clearStaleFavicon(entry: BrowserEntry, url: string): void {
   if (entry.agentTab !== undefined) return;
   const origin = originOf(url);
   if (origin && origin === entry.faviconOrigin) return;
+  entry.faviconRequestToken = (entry.faviconRequestToken ?? 0) + 1;
   entry.favicon = undefined;
   entry.faviconSourceUrl = undefined;
   entry.faviconPendingUrl = undefined;
@@ -39,8 +40,12 @@ export function wireFaviconEvents(
       url === entry.faviconPendingUrl
     )
       return;
+    const token = (entry.faviconRequestToken ?? 0) + 1;
+    entry.faviconRequestToken = token;
     entry.faviconPendingUrl = url;
+    const pageOrigin = originOf(contents.getURL()) ?? originOf(url);
     void fetchFavicon(entry, url).then((dataUrl) => {
+      if (entry.faviconRequestToken !== token) return;
       if (entry.faviconPendingUrl === url) entry.faviconPendingUrl = undefined;
       // Leave faviconSourceUrl unset on failure (rather than marking the
       // URL "seen") so a later page-favicon-updated event for the same
@@ -50,7 +55,7 @@ export function wireFaviconEvents(
       if (entry.faviconSourceUrl !== url && dataUrl) {
         entry.faviconSourceUrl = url;
         entry.favicon = dataUrl;
-        entry.faviconOrigin = originOf(url);
+        entry.faviconOrigin = pageOrigin;
         syncTabs();
       }
     });
