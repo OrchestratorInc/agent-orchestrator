@@ -2,8 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { queuedConversationMessages } from "../chat/timelineModel";
 import { startupVisible, stepStatus } from "../session/sessionStartup";
-import { vi } from "vitest";
-import { cloudStartupIndex, cloudStartupView, retryCloudStartup } from "./startup";
+import { cloudStartupIndex, cloudStartupView } from "./startup";
 import type { CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -58,8 +57,9 @@ describe("cloud startup checklist", () => {
 			observedState: "running", runtimeConnected: true,
 			startupError: { code: "repository_checkout_failed", at: "2026-11-01T00:01:00Z", message: "Couldn't check out the repository.", detail: "fatal: not found" },
 		}), turns({ id: "t1", state: "queued" }));
-		expect(failed).toMatchObject({ failed: true, error: "Couldn't check out the repository.\nfatal: not found" });
-		expect(statuses(failed)).toEqual(["done", "done", "failed"]);
+		expect(failed).toMatchObject({ failed: true, error: "Couldn't check out the repository.\nfatal: not found", labels: { worktree: "Prepare the workspace" } });
+		// A checkout fails at the workspace step, as on the desktop.
+		expect(statuses(failed)).toEqual(["failed", "pending", "pending"]);
 		expect(startupVisible(failed, turns({ id: "t1", state: "queued" }))).toBe(true);
 	});
 });
@@ -101,25 +101,11 @@ describe("a starting cloud session's opening brief", () => {
 		expect(queuedConversationMessages(snapshot)).toHaveLength(1);
 		expect(queuedConversationMessages(snapshot, view?.openingTurnId)).toEqual([]);
 		const screen = readFileSync(new URL("./CloudSessionScreen.tsx", import.meta.url), "utf8");
-		expect(screen).toMatch(/<ChatComposer[\s\S]*?openingTurnId=\{startup\?\.openingTurnId\}[\s\S]*?\/>/);
+		// Both are told the same: the brief (the timeline reads it from `startup`),
+		// else the message the worker takes next.
+		expect(screen).toMatch(/<ChatTimeline[\s\S]*?startup=\{timelineStartup\}[\s\S]*?nextTurnId=\{turnLifecycle\?\.nextTurnId\}[\s\S]*?\/>/);
+		expect(screen).toMatch(/<ChatComposer[\s\S]*?openingTurnId=\{startup\?\.openingTurnId \?\? turnLifecycle\?\.nextTurnId\}[\s\S]*?\/>/);
 	});
 });
 
 
-describe("Retry start", () => {
-	it("re-arms the start, and never does nothing: a missing organization or a session still stopped is an error", async () => {
-		const restarted = session({ observedState: "provisioning" });
-		const retryStartup = vi.fn().mockResolvedValue({ session: restarted });
-		await expect(retryCloudStartup({ retryStartup }, "o", "s1")).resolves.toBe(restarted);
-		expect(retryStartup).toHaveBeenCalledWith("o", "s1");
-
-		await expect(retryCloudStartup({ retryStartup }, undefined, "s1")).rejects.toThrow("organization");
-		expect(retryStartup).toHaveBeenCalledTimes(1);
-
-		const stillParked = session({
-			observedState: "terminated", runtimeState: "terminated",
-			startupError: { code: "workspace_create_failed", at: "2026-11-01T00:10:00Z", message: "AO couldn't create this session's workspace." },
-		} as Partial<CloudSession>);
-		await expect(retryCloudStartup({ retryStartup: vi.fn().mockResolvedValue({ session: stillParked }) }, "o", "s1")).rejects.toMatchObject({ name: "RetryStillStoppedError", session: stillParked });
-	});
-});

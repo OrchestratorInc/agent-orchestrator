@@ -522,6 +522,10 @@ type SessionRecord struct {
 	// the row rather than discarded with it, because the user is already looking
 	// at the session by the time the start can fail.
 	ProvisionError string `json:"provisionError,omitempty"`
+	// ProvisionErrorID is the error ID of that failed start (pkg/errid): ten
+	// digits naming the place and cause. It is written and cleared together
+	// with ProvisionError, and is empty when the failure had no ID.
+	ProvisionErrorID string `json:"provisionErrorId,omitempty" pattern:"^[1-9][0-9]{9}$"`
 	// ProvisionSteps is the checklist an asynchronous Chat start works through,
 	// in order. It is written only by that background start, at each stage
 	// boundary, and kept after the start settles. A step still running when the

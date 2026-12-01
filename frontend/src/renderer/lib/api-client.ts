@@ -7,6 +7,7 @@ import { IS_DEV } from "./is-dev";
 import { captureRendererEvent } from "./telemetry";
 import { captureApiErrorToSentry } from "./sentry";
 import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { errorIdOf, type ErrorId } from "../../../../packages/shared/telemetry/error-id";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -282,6 +283,10 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"HOST_IDENTITY_UNVERIFIED",
 	"CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE",
 	"SHELL_TERMINAL_NOT_FOUND",
+	// A page or pull request its host would not return to a link hover. The
+	// daemon keeps these 502s out of its own Sentry too.
+	"LINK_PREVIEW_FETCH_FAILED",
+	"PR_PREVIEW_FETCH_FAILED",
 ]);
 
 // Conversation probes that 409 while the chat controller is not ready.
@@ -497,6 +502,14 @@ export function apiErrorCode(error: unknown): string | undefined {
 		if (typeof body.code === "string" && body.code !== "") return body.code;
 	}
 	return undefined;
+}
+
+/**
+ * The error ID from the daemon's error envelope, or from an error thrown with
+ * that envelope as its cause: the ten digits naming the place and cause.
+ */
+export function apiErrorId(error: unknown): ErrorId | undefined {
+	return errorIdOf(error);
 }
 
 /** Structured recovery metadata from the daemon's stable error envelope. */

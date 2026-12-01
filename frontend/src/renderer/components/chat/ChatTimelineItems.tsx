@@ -151,6 +151,7 @@ import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { RenderFrame } from "./RenderFrame";
+import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
@@ -1696,9 +1697,9 @@ export function AssistantMessage({
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
 			data-find-message-id={message.origin !== "automation" && message.origin !== "daemon" ? message.id : undefined}
-			data-chat-message-id={!live && !renderingStreaming ? message.id : undefined}
-			data-chat-message-revision={!live && !renderingStreaming ? message.revision : undefined}
-			data-chat-message-role={!live && !renderingStreaming ? message.role : undefined}
+			data-chat-message-id={!renderingStreaming ? message.id : undefined}
+			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
+			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
 			<div data-chat-message-body=""><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
@@ -1798,7 +1799,7 @@ const LIVE_RECONNECT_CHIP =
  * when the turn settles this row fades out where it is and "Worked for" opens at the
  * top of the turn, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, compaction, reconnect, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -1821,6 +1822,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	compaction?: ConversationActivity;
 	/** The provider is retrying; the row says so in place of the task. */
 	reconnect?: { label: string; detail?: string };
+	/** Optional startup steps revealed when the reader clicks the single-line startup row. */
+	startupPeek?: ReactNode;
 	children?: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -1831,9 +1834,12 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// Per step: the row stays one line, even while the step prints, until the reader
 	// opens it. The next step starts closed again.
 	const [stepChoice, setStepChoice] = useState<{ id: string; open: boolean } | null>(null);
+	const [startupPeekOpen, setStartupPeekOpen] = useState(false);
 	const stepChoices = useContext(LiveStepChoices);
 	const expandable = Boolean(step && !startupLabel && !reconnect && !compacting && liveStepHasDetail(step));
 	const stepOpen = expandable && stepChoice?.id === step?.id && stepChoice!.open;
+	const startupPeekable = Boolean(startupLabel && !failed && startupPeek);
+	const showStartupPeek = startupPeekable && startupPeekOpen;
 	// A finished step stays on the row for a moment before it moves up. It says what
 	// it did ("Read a.ts"), and the shimmer that means "under way" stops.
 	const stepSettled = Boolean(step && isLiveStepKind(step) && !stepInProgress(step));
@@ -1875,10 +1881,10 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 				data-testid="live-working-label"
 				className="flex min-w-0 items-center gap-2 text-sm"
 			>
-				{/* Keyed by kind, so a new kind of label fades in once (see .chat-live-label)
-				    while the text inside updates in place. */}
+				{/* Keyed by kind (and by step text during startup), so a new kind or
+				    startup stage fades in cleanly while the live mark stays mounted. */}
 				{label && labelKind ? (
-					<span key={labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
+					<span key={labelKind === "startup" ? `startup:${label}` : labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
 						{reconnect && !startupLabel ? (
 							<span className={LIVE_RECONNECT_CHIP}>
 								<span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
@@ -1934,6 +1940,14 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						className="absolute inset-0"
 						data-testid="live-working-row"
 					/>
+				) : startupPeekable ? (
+					<Pressable
+						onClick={() => setStartupPeekOpen((open) => !open)}
+						aria-expanded={startupPeekOpen}
+						aria-labelledby={labelId}
+						className="absolute inset-0"
+						data-testid="live-startup-row"
+					/>
 				) : null}
 			</div>
 			<AnimatePresence initial={false}>
@@ -1970,6 +1984,17 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						className="overflow-hidden"
 					>
 						{children}
+					</motion.div>
+				) : showStartupPeek ? (
+					<motion.div
+						key="startup-peek"
+						initial={{ height: 0, opacity: 0 }}
+						animate={{ height: "auto", opacity: 1 }}
+						exit={{ height: 0, opacity: 0 }}
+						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						className="overflow-hidden"
+					>
+						{startupPeek}
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -2052,7 +2077,7 @@ export function ActivityRow({
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
 	else if (renderRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
-			{renderRef ? <RenderFrame render={renderRef} /> : <RenderFrame artifact={artifactRef!} foldKey={activity.id} />}
+			{renderRef ? <RenderFrame render={renderRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
 		</div>
 	);
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;

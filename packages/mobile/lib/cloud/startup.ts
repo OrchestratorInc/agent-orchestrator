@@ -2,9 +2,8 @@ import { useRef } from "react";
 import type { SessionProvisionStep } from "../api";
 import type { ConversationSnapshot } from "../chat/types";
 import { startupAgentName, type SessionStartupView } from "../session/sessionStartup";
-import { cloudLifecycleStage, cloudStartupProblem } from "./lifecycle";
+import { cloudFailedStartupSteps, cloudLifecycleStage, cloudStartupProblem } from "../../../shared/cloud/session-lifecycle";
 import type { CloudSession } from "./types";
-import type { CloudClient } from "./client";
 
 // A starting cloud session shows the setup checklist a local start shows
 // (SessionStartupStatus), with the cloud's own three stages: the desktop's
@@ -21,15 +20,14 @@ export const CLOUD_STARTUP_LABELS: SessionStartupView["labels"] = {
 	setup: "Connect to the worker",
 };
 
-/** Startup errors the worker reports once it is in: its checkout, setup or agent. */
-const AGENT_STEP_ERRORS = new Set([
-	"repository_checkout_failed",
-	"working_directory_unusable",
-	"working_directory_occupied",
-	"project_setup_failed",
-	"agent_start_failed",
-	"conversation_restore_failed",
-]);
+/**
+ * A failed workspace start's checklist, in the desktop's steps: the worker
+ * prepares the workspace (its checkout), runs the project's Setup, then starts
+ * the agent. Which step failed comes from the error's code (the shared model).
+ */
+export const CLOUD_WORKSPACE_LABELS: SessionStartupView["labels"] = {
+	worktree: "Prepare the workspace",
+};
 
 /**
  * Startup errors about creating the sandbox itself: the provider could not
@@ -46,12 +44,11 @@ const WORKSPACE_STEP_ERRORS = new Set([
 	"workspace_not_ready",
 ]);
 
-/** The stage a failed start failed at: the error's own stage, else the furthest one reached. */
-function failedStage(session: CloudSession): number {
+/** The stage a start the control plane gave up on failed at: creating the sandbox for its own codes, else the furthest one reached. */
+function failedStage(session: CloudSession, reached: number): number {
 	const code = session.startupError?.code;
-	if (code && AGENT_STEP_ERRORS.has(code)) return 2;
 	if (code && WORKSPACE_STEP_ERRORS.has(code)) return 0;
-	return Math.min(cloudStartupIndex(session), 2);
+	return Math.min(reached, 2);
 }
 
 /**
@@ -77,17 +74,30 @@ type Turns = Pick<ConversationSnapshot, "turns"> & Partial<Pick<ConversationSnap
  */
 export function cloudStartupView(session: CloudSession, snapshot: Turns | null | undefined): SessionStartupView | undefined {
 	if (session.isTerminated) return undefined;
-	const stage = cloudLifecycleStage(session);
-	if (stage === "paused" || stage === "resuming") return undefined;
 	const problem = cloudStartupProblem(session);
 	const agentName = startupAgentName(session.harness);
 	const turns = snapshot?.turns ?? [];
 	const opening = turns[0]?.state === "queued" || turns[0]?.state === "running" ? turns[0] : undefined;
-	const reached = cloudStartupIndex(session);
 	const base = { agentName, labels: CLOUD_STARTUP_LABELS, namingBranch: false, openingTurnId: opening?.id };
 
-	if (problem?.phase === "failed") {
-		const failedAt = failedStage(session);
+	// A workspace failure stays until the worker reports the workspace ready,
+	// whatever the sandbox does meanwhile: a paused or waking session shows it
+	// too, under the Paused or Waking up notice, with its Retry.
+	if (problem?.kind === "workspace_failed") {
+		return {
+			...base,
+			labels: CLOUD_WORKSPACE_LABELS,
+			failed: true,
+			steps: cloudFailedStartupSteps(problem.step),
+			error: [problem.message, problem.detail].filter(Boolean).join("\n"),
+			branch: session.branch || undefined,
+		};
+	}
+	const stage = cloudLifecycleStage(session);
+	if (stage === "paused" || stage === "resuming") return undefined;
+	const reached = cloudStartupIndex(session);
+	if (problem?.kind === "startup_failed") {
+		const failedAt = failedStage(session, reached);
 		return {
 			...base,
 			failed: true,
@@ -139,24 +149,3 @@ export function useCloudStartup(session: CloudSession | null | undefined, snapsh
 	};
 }
 
-/**
- * Retries a failed start and returns the session as the control plane left
- * it. Retry start never does nothing: it fails, for the screen to show, when
- * the session's organization is not known yet (there is nothing to send it
- * to), or when the control plane took the retry but the session still reads
- * as stopped after a failed start.
- */
-export async function retryCloudStartup(client: Pick<CloudClient, "retryStartup">, orgId: string | undefined, sessionId: string): Promise<CloudSession> {
-	if (!orgId) throw new Error("This session's organization hasn't loaded yet. Try again in a moment.");
-	const { session } = await client.retryStartup(orgId, sessionId);
-	if (cloudStartupProblem(session)?.phase === "failed") throw new RetryStillStoppedError(session);
-	return session;
-}
-
-/** The control plane took the retry, but the session it returned still reads as stopped; it carries that session to show. */
-export class RetryStillStoppedError extends Error {
-	constructor(readonly session: CloudSession) {
-		super("AO Cloud took the retry, but the session is still stopped. Try again shortly.");
-		this.name = "RetryStillStoppedError";
-	}
-}

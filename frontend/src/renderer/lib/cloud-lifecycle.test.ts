@@ -125,6 +125,7 @@ describe("cloudStartupProblem", () => {
 			code: "project_setup_failed",
 			detail: "missing secret",
 			at: "2026-10-13T18:31:39Z",
+			recovery: "workspace_checkout",
 		});
 		// A control-plane startup error still disappears once the worker connects.
 		expect(cloudStartupProblem(withRuntime("running", { startupError }, true))).toBeUndefined();
@@ -137,7 +138,7 @@ describe("cloudStartupProblem", () => {
 			at: "2026-10-20T10:00:00Z",
 		};
 		expect(cloudStartupProblem(withRuntime("running", { startupError: occupied }, true))).toEqual({
-			phase: "failed", message: occupied.message, code: "working_directory_occupied", detail: undefined, at: occupied.at,
+			phase: "failed", message: occupied.message, code: "working_directory_occupied", detail: undefined, at: occupied.at, recovery: "workspace_checkout",
 		});
 	});
 
@@ -149,7 +150,7 @@ describe("cloudStartupProblem", () => {
 			detail: "load coding-agent credential: control plane unavailable",
 		};
 		expect(cloudStartupProblem(withRuntime("running", { startupError: agentStart }, true))).toEqual({
-			phase: "failed", message: agentStart.message, code: "agent_start_failed", detail: agentStart.detail, at: agentStart.at,
+			phase: "failed", message: agentStart.message, code: "agent_start_failed", detail: agentStart.detail, at: agentStart.at, recovery: "workspace_checkout",
 		});
 	});
 
@@ -161,7 +162,7 @@ describe("cloudStartupProblem", () => {
 			detail: "fetch captured checkpoint: 502",
 		};
 		expect(cloudStartupProblem(withRuntime("running", { startupError: restore }, true))).toEqual({
-			phase: "failed", message: restore.message, code: "conversation_restore_failed", detail: restore.detail, at: restore.at,
+			phase: "failed", message: restore.message, code: "conversation_restore_failed", detail: restore.detail, at: restore.at, recovery: "workspace_checkout",
 		});
 	});
 
@@ -170,6 +171,7 @@ describe("cloudStartupProblem", () => {
 			phase: "failed",
 			message: startupError.message,
 			code: startupError.code,
+			recovery: "startup_retry",
 		});
 	});
 

@@ -11,7 +11,7 @@ import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
 import { refreshCloudSessionLifecycle } from "../../hooks/useWorkspaceQuery";
 import { annotationSource } from "../../lib/files-review-selection";
 import { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, withWorkspaceRepository, type CloudCpWorkspaceReviewFileSummary, type CloudCpWorkspaceReviewScope } from "../../lib/cloud-cp";
-import { cloudStartupProblem, isWorkspaceStartupError, resumeCloudSession, retryCloudSessionStartup } from "../../lib/cloud-lifecycle";
+import { cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, retryCloudSessionStartup } from "../../lib/cloud-lifecycle";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
 import { startupRetryErrorText } from "../CloudSessionStartupError";
@@ -72,7 +72,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	// resume leaves a session AO parked after a failed start parked. A worker
 	// that could not prepare its workspace is woken instead, and prepares it
 	// again as it starts.
-	const retryStartup = startupProblem?.phase === "failed" && !isWorkspaceStartupError(startupProblem.code);
+	const retryStartup = startupProblem?.phase === "failed" && !isWorkspaceFailure(startupProblem);
 	const restart = () => {
 		if (!orgId || restarting) return;
 		setRestartError(undefined);
