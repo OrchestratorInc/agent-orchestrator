@@ -475,12 +475,14 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	const attemptState = callback.searchParams.get("state") ?? "";
 	if (completing.has(attemptState)) return null;
 	const match = await mutateCredentials(async () => {
-		const found = (await liveAttempts()).find((attempt) => attempt.state === callback.searchParams.get("state"));
+		const known = (await readAttempts()).find((attempt) => attempt.state === attemptState);
+		// A cancelled attempt's callback is its own: it does nothing, to it or to a newer sign-in.
+		if (known?.cancelled) return "cancelled" as const;
 		// Consumed together: one sign-in per callback, and no second one from a duplicate.
-		if (found) await clearAttempts();
-		return found;
+		if (known) await clearAttempts();
+		return known;
 	});
-	if (!owns()) return null;
+	if (!owns() || match === "cancelled") return null;
 	if (!match) {
 		// The URL a cold start reads can be an old callback the activity kept
 		// (plugins/withAndroidKeepNewIntent): that is no sign-in failing.

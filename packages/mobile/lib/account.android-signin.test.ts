@@ -436,3 +436,26 @@ it("undoes a session saved while the person cancelled", async () => {
 	expect(secure.has("ao.account.session")).toBe(false);
 	await expect(account.getAccountAccessToken()).resolves.toBeNull();
 });
+
+// A cancelled attempt's callback, arriving late while a newer sign-in waits,
+// is that cancelled attempt's: it does nothing, and the newer one goes on.
+it("lets a cancelled attempt's late callback leave a newer sign-in alone", async () => {
+	platform.OS = "ios";
+	const { account, redirectSystemPath } = await load();
+	await account.signInToAccount();
+	const cancelled = opened()[0]!.searchParams.get("state")!;
+	const session = deferred<{ type: string; url?: string }>();
+	browser.openAuthSessionAsync.mockImplementationOnce(() => session.promise);
+	const newer = track(account.signInToAccount());
+	await flush();
+	const newerState = opened()[1]!.searchParams.get("state")!;
+	expect(newerState).not.toBe(cancelled);
+	redirectSystemPath({ path: callback(cancelled), initial: false });
+	await flush();
+	expect(newer.state).toBe("pending");
+	expect(account.getAccountState().kind).toBe("signing-in");
+	expect(exchanges).toHaveLength(0);
+	session.resolve({ type: "success", url: callback(newerState, "c2") });
+	await flush();
+	expect(newer).toMatchObject({ state: "resolved", value: PERSON });
+});
