@@ -313,6 +313,10 @@ func (c *commandContext) callHost(ctx context.Context, host accountHost, method,
 	if err != nil {
 		return nil, daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: err}
 	}
+	if resp.StatusCode == 530 {
+		_ = resp.Body.Close()
+		return nil, daemonUnavailableError{message: host.Label + " is offline"}
+	}
 	return resp, nil
 }
 

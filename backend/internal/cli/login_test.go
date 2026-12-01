@@ -495,12 +495,15 @@ func TestHostFlagSendNamesWhoSentIt(t *testing.T) {
 }
 
 func TestHostFlagNamesOneMachine(t *testing.T) {
+	offline := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(530) }))
+	t.Cleanup(offline.Close)
 	for _, tc := range []struct {
 		name, listed, host, want string
 	}{
 		{"two with the name", `[{"hostId":"h_1","label":"box","url":"https://a"},{"hostId":"h_2","label":"Box","url":"https://b"}]`, "box", "pass its ID"},
 		{"no such machine", `[{"hostId":"h_1","label":"box","url":"https://a"}]`, "desk", `no machine named "desk"`},
 		{"no address yet", `[{"hostId":"h_1","label":"box"}]`, "box", "box has no address yet"},
+		{"machine offline", `[{"hostId":"h_1","label":"box","url":"` + offline.URL + `"}]`, "box", "box is offline"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &linkFixture{listed: tc.listed}
