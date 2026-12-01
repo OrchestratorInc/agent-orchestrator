@@ -7837,11 +7837,11 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:is(.settings-
 	--button-face: color-mix(in oklab, var(--button-color), #fff 10%);
 }
 
-/* Filled buttons (Interface v2). Only the solid primary (`button-pro`) is
- * drawn with depth: a light inner edge along the top, a faint one along the
- * bottom and a 1px drop shadow; hover thins its fill to 80% and a press
- * nudges it down 1px. Every other filled button (accent, secondary,
- * destructive, triggers) is flat: its face and a faint edge. */
+/* Filled buttons (Interface v2). The solid coloured fills (`button-pro`:
+ * primary, accent, destructive) are drawn with depth: a light inner edge
+ * along the top, a faint one along the bottom and a 1px drop shadow; hover
+ * thins the fill to 80% and a press nudges it down 1px. Every other filled
+ * button (secondary, triggers) is flat: its face and a faint edge. */
 html[data-new-desktop-ui] .button-raised {
 	border-color: color-mix(in oklch, var(--color-text-primary) 4%, transparent);
 	box-shadow: none;
