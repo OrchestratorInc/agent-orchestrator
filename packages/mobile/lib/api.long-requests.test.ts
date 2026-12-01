@@ -17,9 +17,10 @@ let machines = 0;
 let config: { host: string; httpPort: string; muxPort: string; password: string; hostId: string };
 let started: string[];
 let machineAsleep: boolean;
+let identityRoundTripMs: number;
 
 beforeEach(() => {
-	vi.useFakeTimers(); started = []; machineAsleep = false;
+	vi.useFakeTimers(); started = []; machineAsleep = false; identityRoundTripMs = 0;
 	config = { host: `long${++machines}.test`, httpPort: "3011", muxPort: "3011", password: "secret", hostId: "h1" };
 	vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
 		const path = new URL(url).pathname;
@@ -28,7 +29,9 @@ beforeEach(() => {
 			init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
 			// A Setup runs on; everything else answers at once, unless the machine sleeps.
 			if (/\/(restore|device\/open|clone\/prepare|initialize|attachments)$/.test(path) || new Headers(init?.headers).has("X-AO-Attachment-Upload") || machineAsleep) return;
-			resolve(new Response(path.endsWith("/identity") ? JSON.stringify({ hostId: "h1" }) : "{}", { status: 200 }));
+			const answer = () => resolve(new Response(path.endsWith("/identity") ? JSON.stringify({ hostId: "h1" }) : "{}", { status: 200 }));
+			if (path.endsWith("/identity") && identityRoundTripMs > 0) setTimeout(answer, identityRoundTripMs);
+			else answer();
 		});
 	}));
 });
@@ -37,7 +40,8 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 it("keeps reads and the machine check going while Setups run", async () => {
 	const setups = Array.from({ length: LANE_LIMIT }, (_, i) => restoreSession(config, `s${i}`).then(() => "done", (error: unknown) => error));
 	await vi.advanceTimersByTimeAsync(0);
-	expect(started.filter((line) => line.endsWith("/restore"))).toHaveLength(LANE_LIMIT);
+	// As many as leave a read and an action a connection; the rest wait their turn.
+	expect(started.filter((line) => line.endsWith("/restore"))).toHaveLength(Math.max(1, LANE_LIMIT - 2));
 
 	let board: unknown;
 	void apiRequest(config, "/api/v1/sessions").then(() => { board = "answered"; });
@@ -45,7 +49,7 @@ it("keeps reads and the machine check going while Setups run", async () => {
 	expect(board).toBe("answered");
 
 	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_INTERVAL_MS);
-	expect(started.filter((line) => line.endsWith("/identity")).length).toBeGreaterThanOrEqual(LANE_LIMIT);
+	expect(started).toContain("GET /api/v1/identity");
 
 	// The machine goes to sleep: the Setups give up after the missed checks, not 32 minutes.
 	machineAsleep = true;
@@ -96,4 +100,13 @@ it("gives up on a message with images when the machine goes to sleep", async () 
 	void sendConversationMessage(config, "s1", { text: "look", clientMessageId: "m1", attachments: [image] } as never).then(() => { outcome = "sent"; }, (error: unknown) => { outcome = error; });
 	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_MISSES * (SETUP_LIVENESS_INTERVAL_MS + SETUP_LIVENESS_TIMEOUT_MS));
 	expect(outcome).toBeInstanceOf(Error);
+});
+
+// Every Setup on a machine asks it the same question; one check each crowded
+// the connections the Setups leave, so they share one.
+it("checks a machine once for all the Setups running on it", async () => {
+	identityRoundTripMs = 500;
+	for (let i = 0; i < 2; i++) void restoreSession(config, `shared${i}`).catch(() => undefined);
+	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_INTERVAL_MS);
+	expect(started.filter((line) => line.endsWith("/identity"))).toHaveLength(1);
 });

@@ -1,5 +1,5 @@
 import { AoError } from "../../shared/telemetry/ao-error";
-import { laneKey, requestLanes, requestPriority, type RequestPriority } from "./requestLanes";
+import { laneKey, requestLanes, requestPriority, type LanePlace } from "./requestLanes";
 
 // Every network request the app makes goes through here (see
 // request.source.test.ts for the few deliberate exceptions).
@@ -54,10 +54,10 @@ export type RequestOptions = RequestInit & {
 	 * reads; "background" (the default for a read; pass it for a POST the app
 	 * makes on its own) waits its turn; "immediate" (the reconnect's own probes)
 	 * goes out at once but is counted; "long" (a request that runs for minutes:
-	 * a Setup, a device boot, a clone, an upload) goes out at once and is counted
-	 * without ever taking the last read's or action's slot.
+	 * a Setup, a device boot, a clone, an upload) runs only while a read and an
+	 * action still have a connection beside it, and otherwise waits its turn.
 	 */
-	lanePriority?: RequestPriority | "immediate" | "long";
+	lanePriority?: LanePlace | "immediate";
 	/** False for a request that must not hold a slot: a long-lived stream, or one on its own native client. Defaults to !stream. */
 	lanes?: boolean;
 	/** Called when the request leaves its lane and goes out; its deadline runs from here. */
@@ -89,7 +89,6 @@ export async function request<T = Response>(
 	if (lanes) {
 		const lane = laneKey(input);
 		if (priority === "immediate") release = requestLanes.hold(lane);
-		else if (priority === "long") release = requestLanes.holdLong(lane);
 		else {
 			const place = priority ?? requestPriority(init.method);
 			release = requestLanes.take(lane, place) ?? await requestLanes.wait(lane, place, signal, abortError);

@@ -41,10 +41,11 @@ function nativeStackFetch() {
 		started.push(`${init?.method ?? "GET"} ${new URL(url).pathname}${new URL(url).search}`);
 		try {
 			await new Promise<void>((resolve, reject) => {
-				const timer = setTimeout(resolve, ROUND_TRIP_MS);
+				// A Setup runs on for minutes; everything else answers in a round trip.
+				const timer = url.endsWith("/restore") ? undefined : setTimeout(resolve, ROUND_TRIP_MS);
 				init?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(Object.assign(new Error("aborted"), { name: "AbortError" })); });
 			});
-			return new Response("{}", { status: 200 });
+			return new Response(url.endsWith("/identity") ? JSON.stringify({ hostId: "h1" }) : "{}", { status: 200 });
 		} finally {
 			release();
 		}
@@ -147,4 +148,28 @@ it("sends a message at once after a return while Setups are running", async () =
 	await vi.advanceTimersByTimeAsync(ROUND_TRIP_MS);
 	expect(sent).toBe(true);
 	await vi.advanceTimersByTimeAsync(30_000);
+});
+
+// As many Setups as the native stack runs, all at once: let out together they
+// held every native connection, so reads, a message and the Setups' own
+// liveness checks waited in the native queue with their deadlines running,
+// and the checks' timeouts cancelled Setups whose machine was there all along.
+// The lane lets out only so many long requests that one read and one action
+// still get a connection; the rest wait, without a deadline running.
+it("keeps a connection for reads and a message while as many Setups as the native stack runs are started", async () => {
+	const setups = Array.from({ length: NATIVE_PER_HOST }, (_, i) => restoreSession(config, `s${i}`).then(() => "done", (error: unknown) => error));
+	await vi.advanceTimersByTimeAsync(0);
+	const reads = burst.slice(0, 4).map((path) => apiRequest(config, path).then(() => "ok", (error: unknown) => error));
+	let sent: unknown;
+	void apiRequest(config, "/api/v1/sessions/s1/conversation/messages", { method: "POST", body: "{}" })
+		.then(() => { sent = "delivered"; }, (error: unknown) => { sent = error; });
+	await vi.advanceTimersByTimeAsync(ROUND_TRIP_MS);
+	expect(sent).toBe("delivered");
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect((await Promise.all(reads)).every((result) => result === "ok")).toBe(true);
+	// Their machine answered every check: no Setup was given up on.
+	let settled = 0;
+	for (const setup of setups) void setup.then(() => { settled++; });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(settled).toBe(0);
 });

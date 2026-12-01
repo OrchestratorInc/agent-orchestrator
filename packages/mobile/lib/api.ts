@@ -462,7 +462,20 @@ export const SETUP_LIVENESS_MISSES = 2;
  * Every daemon the phone connects to serves this (the endpoint race requires
  * it), so a refusal here is never a supported daemon's "not found".
  */
-async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
+// One check per machine at a time: every Setup running on it asks the same
+// question, and a check each would crowd the connections the Setups leave.
+const hostChecksInFlight = new Map<string, Promise<boolean>>();
+
+function hostAnswers(cfg: ServerConfig): Promise<boolean> {
+	const key = `${httpBase(cfg)}\n${cfg.hostId ?? ""}`;
+	const pending = hostChecksInFlight.get(key);
+	if (pending) return pending;
+	const check = askHost(cfg).finally(() => hostChecksInFlight.delete(key));
+	hostChecksInFlight.set(key, check);
+	return check;
+}
+
+async function askHost(cfg: ServerConfig): Promise<boolean> {
 	try {
 		// The answer, body included, inside the liveness timeout (lib/request.ts).
 		// Out at once whatever the lane holds (counted, like the endpoint race's
