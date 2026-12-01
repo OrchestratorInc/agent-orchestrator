@@ -19,16 +19,13 @@ import (
 // transcript, so it is read as a second native source shape: the database is
 // opened strictly read-only and queried by session id.
 //
-// Two schemas exist in the wild. Older OpenCode v1 builds store one row per
-// message in `message(session_id, data)`. Newer v1 builds and all v2 builds use
-// `session_message(session_id, type, seq, data)`, where `type` is already
-// `user`/`assistant`/`idle`. The reader probes which one the file has rather
-// than assuming a version.
-
+// Older v1 builds store messages in message, newer ones in session_message.
+// V2 uses session_v2 and stores ordered assistant parts in session_part.
 // openCodeStore is the read-only handle to one OpenCode database.
 type openCodeStore struct {
 	db   *sql.DB
 	path string
+	v2   bool
 }
 
 // openOpenCodeStore opens an OpenCode database read-only. The DSN carries
@@ -54,7 +51,13 @@ func openOpenCodeStore(ctx context.Context, path string) (*openCodeStore, error)
 	// One connection: this reader is sequential, and a pool would hold open
 	// handles on a provider-owned file.
 	db.SetMaxOpenConns(1)
-	return &openCodeStore{db: db, path: path}, nil
+	store := &openCodeStore{db: db, path: path}
+	store.v2, err = store.hasTable(ctx, "session_v2")
+	if err != nil {
+		store.close()
+		return nil, err
+	}
+	return store, nil
 }
 
 func (s *openCodeStore) close() {
@@ -73,10 +76,20 @@ func (s *openCodeStore) close() {
 // several provider sessions share it the most recently updated one wins.
 func (s *openCodeStore) resolveSession(ctx context.Context, nativeID, workspacePath string) (string, bool, error) {
 	var id string
+	const byDirectory = `
+WHERE directory = ?
+ORDER BY COALESCE(time_updated, time_created, 0) DESC
+LIMIT 1`
+	exactQuery := `SELECT id FROM session WHERE id = ?`
+	fallbackQuery := `SELECT id FROM session` + byDirectory
+	if s.v2 {
+		exactQuery = `SELECT id FROM session_v2 WHERE id = ?`
+		fallbackQuery = `SELECT id FROM session_v2` + byDirectory
+	}
 	// The provider session the AO session recorded is the one it ran, even when
 	// other AO sessions share its directory (a project root, a restart in place).
 	if nativeID = strings.TrimSpace(nativeID); nativeID != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT id FROM session WHERE id = ?`, nativeID).Scan(&id)
+		err := s.db.QueryRowContext(ctx, exactQuery, nativeID).Scan(&id)
 		if err == nil {
 			return id, true, nil
 		}
@@ -87,11 +100,7 @@ func (s *openCodeStore) resolveSession(ctx context.Context, nativeID, workspaceP
 	if strings.TrimSpace(workspacePath) == "" {
 		return "", false, nil
 	}
-	err := s.db.QueryRowContext(ctx, `
-SELECT id FROM session
-WHERE directory = ?
-ORDER BY COALESCE(time_updated, time_created, 0) DESC
-LIMIT 1`, workspacePath).Scan(&id)
+	err := s.db.QueryRowContext(ctx, fallbackQuery, workspacePath).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -107,6 +116,9 @@ LIMIT 1`, workspacePath).Scan(&id)
 // update time it saw, and the rows at or below the cursor it read again
 // because they changed (session_message only).
 func (s *openCodeStore) messages(ctx context.Context, sessionID string, afterSeq, afterUpdated int64) (openCodeRead, error) {
+	if s.v2 {
+		return s.v2Messages(ctx, sessionID, afterSeq, afterUpdated)
+	}
 	if ok, err := s.hasTable(ctx, "session_message"); err != nil {
 		return openCodeRead{}, err
 	} else if ok {
@@ -184,6 +196,75 @@ ORDER BY seq`, sessionID, afterSeq, afterUpdated, afterUpdated)
 	return read, rows.Err()
 }
 
+// v2Messages replays an entire changed message and its ordered parts. A
+// streaming update can change only a part, leaving the parent seq and
+// timestamp untouched. Select on both clocks, including the latest tick.
+func (s *openCodeStore) v2Messages(ctx context.Context, sessionID string, afterSeq, afterUpdated int64) (openCodeRead, error) {
+	rows, err := s.db.QueryContext(ctx, `
+WITH changed AS (
+    SELECT m.id, m.session_id, m.seq, m.type, m.data, m.time_created, m.time_updated
+    FROM session_message AS m
+    WHERE m.session_id = ?1 AND (m.seq > ?2 OR (?3 > 0 AND (
+        m.time_updated >= ?3 OR EXISTS (
+            SELECT 1 FROM session_part AS p
+            WHERE p.session_id = m.session_id AND p.message_id = m.id AND p.time_updated >= ?3
+        )
+    )))
+)
+SELECT m.seq, m.type, m.data, m.time_created, m.time_updated, p.data, p.time_updated
+FROM changed AS m
+LEFT JOIN session_part AS p ON p.session_id = m.session_id AND p.message_id = m.id
+ORDER BY m.seq, p.ordinal`, sessionID, afterSeq, afterUpdated)
+	if err != nil {
+		return openCodeRead{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	read := openCodeRead{cursor: afterSeq, updated: afterUpdated}
+	var message struct {
+		seq, created int64
+		kind, data   string
+		parts        []string
+	}
+	haveMessage := false
+	flush := func() {
+		if !haveMessage || (message.kind != "user" && message.kind != "assistant") {
+			return
+		}
+		at := time.UnixMilli(message.created).UTC()
+		for ordinal, unit := range openCodeMessageUnits(message.kind, message.data, message.parts...) {
+			unit.at, unit.offset, unit.ordinal = at, message.seq, ordinal
+			read.lines = append(read.lines, unit)
+		}
+	}
+	for rows.Next() {
+		var seq, created, updated int64
+		var kind, data string
+		var part sql.NullString
+		var partUpdated sql.NullInt64
+		if err := rows.Scan(&seq, &kind, &data, &created, &updated, &part, &partUpdated); err != nil {
+			return openCodeRead{}, err
+		}
+		if !haveMessage || seq != message.seq {
+			flush()
+			message.seq, message.created, message.kind, message.data = seq, created, kind, data
+			message.parts = message.parts[:0]
+			haveMessage = true
+			if seq <= afterSeq {
+				read.revisited = append(read.revisited, seq)
+			}
+		}
+		read.cursor, read.updated = max(read.cursor, seq), max(read.updated, updated, partUpdated.Int64)
+		if part.Valid {
+			message.parts = append(message.parts, part.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return openCodeRead{}, err
+	}
+	flush()
+	return read, nil
+}
+
 // legacyMessages reads the older schema, whose rows carry their own ordering.
 func (s *openCodeStore) legacyMessages(ctx context.Context, sessionID string) ([]nativeLine, int64, error) {
 	rows, err := s.db.QueryContext(ctx, `
@@ -226,16 +307,16 @@ ORDER BY COALESCE(time_created, 0), id`, sessionID)
 // not prose. Each part is its own unit, with the kind AO Chat gives the same
 // thing: a command and its output, a file change with its path, a tool call,
 // or prose. Reasoning parts are not indexed (coverage.go).
-func openCodeMessageUnits(role, data string) []nativeLine {
+func openCodeMessageUnits(role, data string, parts ...string) []nativeLine {
+	type messagePart struct {
+		Type  string          `json:"type"`
+		Text  string          `json:"text"`
+		Name  string          `json:"name"`
+		State openCodeToolRun `json:"state"`
+	}
 	var payload struct {
-		Text    string          `json:"text"`
-		Files   json.RawMessage `json:"files"`
-		Content []struct {
-			Type  string          `json:"type"`
-			Text  string          `json:"text"`
-			Name  string          `json:"name"`
-			State openCodeToolRun `json:"state"`
-		} `json:"content"`
+		Text    string        `json:"text"`
+		Content []messagePart `json:"content"`
 	}
 	if json.Unmarshal([]byte(data), &payload) != nil {
 		return nil
@@ -247,6 +328,17 @@ func openCodeMessageUnits(role, data string) []nativeLine {
 	var units []nativeLine
 	if strings.TrimSpace(payload.Text) != "" {
 		units = append(units, nativeLine{kind: proseKind, text: payload.Text})
+	}
+	// Some versions may still carry inline content. Prefer persisted parts when
+	// present to avoid indexing the same reply twice.
+	if len(parts) > 0 {
+		payload.Content = nil
+		for _, data := range parts {
+			var part messagePart
+			if json.Unmarshal([]byte(data), &part) == nil {
+				payload.Content = append(payload.Content, part)
+			}
+		}
 	}
 	for _, part := range payload.Content {
 		switch part.Type {
@@ -372,6 +464,9 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	// directory match, say), is read again from the start, and what it indexed
 	// from the other session is dropped.
 	fingerprint := nativeFormat + ":" + providerID
+	if store.v2 {
+		fingerprint = nativeFormat + "+opencode-v2-parts:" + providerID
+	}
 	// FileMtime holds the latest row update read (see sessionMessages).
 	cursor, updated := int64(0), int64(0)
 	if hadPrevious && previous.Path == path && previous.Fingerprint == fingerprint {
