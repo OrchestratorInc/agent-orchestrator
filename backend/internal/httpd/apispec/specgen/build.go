@@ -712,6 +712,13 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListBotsResponse":       "ListBotsResponse",
 	"DomainBotSettings":                 "BotSettings",
 	"DomainBotRepoSetup":                "BotRepoSetup",
+	// httpd/controllers — bot folder wire envelopes
+	"ControllersBotFolderPathRequest":      "BotFolderPathRequest",
+	"ControllersInitBotFolderRequest":      "InitBotFolderRequest",
+	"ControllersBotFolderGitHubRemote":     "BotFolderGitHubRemote",
+	"ControllersSetBotFolderRemoteRequest": "SetBotFolderRemoteRequest",
+	"ControllersBotFolderResponse":         "BotFolderResponse",
+	"ControllersBotFolderEnvelope":         "BotFolderEnvelope",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -954,6 +961,7 @@ func operations() []operation {
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, cueOperations()...)
 	ops = append(ops, botOperations()...)
+	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, identityOperations()...)
