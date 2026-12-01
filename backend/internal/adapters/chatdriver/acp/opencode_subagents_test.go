@@ -327,8 +327,19 @@ func TestOpenCodeV2SettledTurnReleasesHeldChildWork(t *testing.T) {
 		"sessionUpdate": "agent_message_chunk", "messageId": "msg_1",
 		"content": map[string]any{"type": "text", "text": "Looking."},
 	}})
-	// The child updates are read off the wire before the turn settles.
-	time.Sleep(50 * time.Millisecond)
+	// Both child updates are held, waiting on the launch, before the turn settles.
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		conv.mu.Lock()
+		held := conv.subagents != nil && conv.subagents.heldCount == 2
+		conv.mu.Unlock()
+		if held {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the child updates were never held for the launch")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	conv.settleOpenItems("turn-1", nil)
 	var stepStarted, messageCompleted bool
