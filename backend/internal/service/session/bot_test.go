@@ -78,6 +78,7 @@ func TestBotSpawnErrorsMapToAPIErrors(t *testing.T) {
 		{fmt.Errorf("fork: %w", sessionmanager.ErrBotSessionUnsupported), "BOT_SESSION_UNSUPPORTED"},
 		{sessionmanager.ErrBotsUnavailable, "BOTS_UNAVAILABLE"},
 		{domain.ErrBotNotFound, "BOT_NOT_FOUND"},
+		{fmt.Errorf("insert session: %w", domain.ErrBotRepoNotOwned), "BOT_REPO_NOT_OWNED"},
 	}
 	for _, tc := range cases {
 		var apiErr *apierr.Error

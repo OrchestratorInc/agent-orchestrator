@@ -20,15 +20,13 @@ import (
 )
 
 type fakeBotService struct {
-	bots      map[domain.BotID]domain.Bot
-	repos     map[domain.BotID][]domain.BotRepo
-	created   botsvc.CreateInput
-	updated   botsvc.UpdateInput
-	replaced  []botsvc.RepoInput
-	deleted   []domain.BotID
-	invoked   botsvc.InvokeInput
-	invokedID domain.BotID
-	err       error
+	bots     map[domain.BotID]domain.Bot
+	repos    map[domain.BotID][]domain.BotRepo
+	created  botsvc.CreateInput
+	updated  botsvc.UpdateInput
+	replaced []botsvc.RepoInput
+	deleted  []domain.BotID
+	err      error
 }
 
 func newFakeBotService() *fakeBotService {
@@ -103,12 +101,6 @@ func (f *fakeBotService) ReplaceRepos(_ context.Context, id domain.BotID, in []b
 
 func (f *fakeBotService) Delete(_ context.Context, id domain.BotID) error {
 	f.deleted = append(f.deleted, id)
-	return f.err
-}
-
-func (f *fakeBotService) Invoke(_ context.Context, id domain.BotID, in botsvc.InvokeInput) error {
-	f.invokedID = id
-	f.invoked = in
 	return f.err
 }
 
@@ -190,6 +182,8 @@ func TestBotsAPI_MapsBotErrors(t *testing.T) {
 		{fmt.Errorf("%w: /x: not a folder", domain.ErrInvalidBotRepo), http.StatusBadRequest, "BOT_INVALID"},
 		{fmt.Errorf("%w: %w", botsvc.ErrHomeSession, apierr.Invalid("BOT_AGENT_REQUIRED", "choose an agent for this bot", nil)), http.StatusBadRequest, "BOT_AGENT_REQUIRED"},
 		{fmt.Errorf("%w: boom", botsvc.ErrHomeSession), http.StatusInternalServerError, "BOT_HOME_SESSION_FAILED"},
+		{fmt.Errorf("%w: %w", botsvc.ErrHomeSession, domain.ErrBotSessionNotOwned), http.StatusConflict, "BOT_SESSION_NOT_OWNED"},
+		{domain.ErrBotRepoNotOwned, http.StatusConflict, "BOT_REPO_NOT_OWNED"},
 	}
 	for _, tc := range cases {
 		svc := newFakeBotService()
@@ -240,21 +234,10 @@ func TestBotsAPI_GetUpdateReplaceDelete(t *testing.T) {
 	}
 }
 
-func TestBotsAPI_InvokeQueuesOnHomeSession(t *testing.T) {
-	svc := newFakeBotService()
-	srv := newBotTestServer(t, svc)
-	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots/bot-1/messages",
-		`{"message":"fix the flaky test","from":"session ao-7","context":"PR #12 is red"}`)
-	if status != http.StatusAccepted {
-		t.Fatalf("POST messages = %d; body=%s", status, body)
-	}
-	if svc.invokedID != "bot-1" || svc.invoked.Message != "fix the flaky test" || svc.invoked.From != "session ao-7" || svc.invoked.Context != "PR #12 is red" {
-		t.Fatalf("invoke = %s %+v", svc.invokedID, svc.invoked)
-	}
-
-	svc.err = botsvc.ErrNoHomeSession
-	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/bots/bot-1/messages", `{"message":"hi"}`)
-	if status != http.StatusConflict {
-		t.Fatalf("invoke without home = %d; body=%s", status, body)
+func TestBotsAPI_HasNoInvokeRoute(t *testing.T) {
+	srv := newBotTestServer(t, newFakeBotService())
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots/bot-1/messages", `{"message":"hi"}`)
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+		t.Fatalf("POST messages = %d; body=%s; invoking a bot is not exposed yet", status, body)
 	}
 }

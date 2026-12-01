@@ -2312,6 +2312,8 @@ func mapSessionError(err error) error {
 		return apierr.Unavailable("BOTS_UNAVAILABLE", err.Error())
 	case errors.Is(err, domain.ErrBotNotFound):
 		return apierr.NotFound("BOT_NOT_FOUND", "Bot not found")
+	case errors.Is(err, domain.ErrBotRepoNotOwned):
+		return apierr.Conflict("BOT_REPO_NOT_OWNED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceAlreadySelected):
 		return apierr.Conflict("INTERFACE_ALREADY_SELECTED",
 			"The session is already using the requested interface", nil)
