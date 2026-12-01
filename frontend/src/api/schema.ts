@@ -10516,7 +10516,7 @@ export interface components {
             parentSessionId?: string;
             projectId?: string;
             prompt?: string;
-            /** @description Bot repo names the worker works in. Only valid when parentSessionId is a bot's session. */
+            /** @description Bot repo names the worker works in. Requires parentSessionId, the bot session that starts the worker. */
             repos?: string[];
             /** @enum {string} */
             requestedOutput?: "artifact";

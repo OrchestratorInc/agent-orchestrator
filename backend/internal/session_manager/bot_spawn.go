@@ -169,7 +169,15 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
 	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
-	err = m.provisionBotRepos(ctx, src, nil)
+	// Like a project spawn, setup gets time beyond the request's deadline for
+	// every repo's post-create commands.
+	var setupCommands []string
+	for _, repo := range src.Repos {
+		setupCommands = append(setupCommands, repo.Setup.PostCreate...)
+	}
+	setupCtx, cancelSetup := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, setupCommands))
+	err = m.provisionBotRepos(setupCtx, src, nil)
+	cancelSetup()
 	provisioned(err)
 	if err != nil {
 		m.rollbackBotSpawnWorkspace(ctx, src)
@@ -219,6 +227,9 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 		// The bot's model and effort belong to another agent.
 		base.Permissions = choice.AgentConfig.Permissions
 	}
+	// applySpawnAgentConfig fills in Auto, so whether permissions were chosen
+	// is read before it.
+	explicitPermissions := base.Permissions != "" || cfg.AgentConfig.Permissions != ""
 	resolved := applySpawnAgentConfig(base, cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, resolved.Model); err != nil {
 		return ports.AgentConfig{}, fmt.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
@@ -229,7 +240,7 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 		}
 		resolved.Effort = ""
 	}
-	if resolved.Permissions == "" && m.chat != nil {
+	if !explicitPermissions && m.chat != nil {
 		// Auto is AO's generic default, not a provider capability. An agent
 		// with no alternate modes keeps its native approval behavior.
 		if catalog, ok := m.chat.(interface {

@@ -397,6 +397,13 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
 	}
+	// A bot's worker gets its bot from the session that starts it, never
+	// from the caller, so repos without a parent cannot name a bot.
+	if len(in.Repos) > 0 && strings.TrimSpace(string(in.ParentSessionID)) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "BOT_PARENT_REQUIRED",
+			"repos starts a bot's worker: pass parentSessionId, the bot session that starts it", nil)
+		return
+	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)

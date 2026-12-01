@@ -721,7 +721,7 @@ type SpawnSessionRequest struct {
 	ParentSessionID domain.SessionID `json:"parentSessionId,omitempty"`
 	// Repos names the bot repos a bot's worker works in (`ao spawn --repo`).
 	// The bot is the parent session's; every name must be one of its repos.
-	Repos           []string               `json:"repos,omitempty" maxItems:"64" description:"Bot repo names the worker works in. Only valid when parentSessionId is a bot's session."`
+	Repos           []string               `json:"repos,omitempty" maxItems:"64" description:"Bot repo names the worker works in. Requires parentSessionId, the bot session that starts the worker."`
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
 	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
 	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
