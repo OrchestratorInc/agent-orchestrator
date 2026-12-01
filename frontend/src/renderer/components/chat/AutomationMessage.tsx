@@ -1357,7 +1357,6 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 	const style = REVIEW_DONE_STYLE[automation.verdict];
 	const Icon = style.icon;
 	const reviewHref = forgeURL(automation.reviewUrl);
-	const prHref = reviewHref ?? automation.pr?.url;
 	const hasMeta = Boolean(automation.model || automation.commit || reviewHref);
 	const hasDetails = Boolean(automation.reason || hasMeta);
 	const toggle = () => {
@@ -1388,7 +1387,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 							values={{ number: automation.pr.number }}
 							components={{
 								strong: <span className="font-medium text-foreground" />,
-								pr: <ForgeLink url={prHref} className="relative z-[1] font-medium text-foreground" />,
+								pr: <ForgeLink url={automation.pr.url} className="relative z-[1] font-medium text-foreground" />,
 							}}
 						/>
 					) : (

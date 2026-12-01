@@ -920,6 +920,10 @@ describe("AO review done notices", () => {
 		const row = screen.getByTestId("review-done-event");
 		expect(row).toHaveAttribute("data-verdict", "approved");
 		expect(row).toHaveTextContent("Review approved on #9453");
+		expect(within(row).getByRole("link", { name: "#9453" })).toHaveAttribute(
+			"href",
+			"https://github.com/OrchestratorInc/agent-orchestrator/pull/9453",
+		);
 		expect(row).toHaveTextContent("Claude Code");
 		expect(screen.queryByText("card")).toBeNull();
 		expect(screen.queryByText("claude-opus-5-5")).toBeNull();
