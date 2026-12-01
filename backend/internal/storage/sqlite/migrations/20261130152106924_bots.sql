@@ -118,6 +118,16 @@ END;
 
 -- +goose Down
 -- +goose StatementBegin
+-- Refuse before dropping anything: the vocabulary migration below refuses while
+-- a bot session exists, and goose commits each Down on its own, so checking
+-- only there would lose the bots, their repos and session links first.
+CREATE TEMP TABLE bots_down_guard (
+    bot_sessions INTEGER CHECK (bot_sessions = 0)
+);
+INSERT INTO bots_down_guard
+SELECT COUNT(*) FROM sessions WHERE kind = 'bot';
+DROP TABLE bots_down_guard;
+
 DROP TRIGGER IF EXISTS bot_repos_cdc_delete;
 DROP TRIGGER IF EXISTS bot_repos_cdc_update;
 DROP TRIGGER IF EXISTS bot_repos_cdc_insert;
