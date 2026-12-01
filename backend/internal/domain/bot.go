@@ -40,8 +40,11 @@ const BotSettingsVersion = 1
 
 // Bot field bounds, in bytes.
 const (
-	MaxBotNameLength      = 64
-	MaxBotColorLength     = 32
+	MaxBotNameLength  = 64
+	MaxBotColorLength = 32
+	// DefaultBotColor is the color a bot gets when none is chosen: the blue
+	// of the bot icon.
+	DefaultBotColor       = "blue"
 	MaxBotObjectiveLength = 4 << 10
 	MaxBotRulesLength     = 16 << 10
 	MaxBotRepoNameLength  = 64

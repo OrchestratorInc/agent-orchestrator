@@ -5480,7 +5480,7 @@ type BotRepoRequest struct {
 // CreateBotRequest is the body of POST /api/v1/bots.
 type CreateBotRequest struct {
 	Name      string              `json:"name" maxLength:"64"`
-	Color     string              `json:"color" maxLength:"32" description:"Palette token, such as violet."`
+	Color     string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
 	Objective string              `json:"objective,omitempty" maxLength:"4096"`
 	Settings  *domain.BotSettings `json:"settings,omitempty"`
 	Repos     []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`

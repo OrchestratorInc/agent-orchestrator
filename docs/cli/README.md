@@ -107,7 +107,7 @@ the report. Re-running skips rows that already exist.
 | `ao automation create/list/get/update/delete/runs` | `POST/GET/PATCH/DELETE /api/v1/automations` |
 | `ao cue create/list`                | `POST/GET /api/v1/projects/{id}/cues`         |
 | `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
-| `ao bot create <name> --color <c> --agent <a> [--worker-agent <a>] [--repo <path>]... [--objective <text>]` | `POST /api/v1/bots`; starts the bot's home session |
+| `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]... [--objective <text>]` | `POST /api/v1/bots`; starts the bot's home session |
 | `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; stops the bot's sessions and removes its folder (bots are never archived) |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
 | `ao spawn --repo <name>...`         | Inside a bot's session: `POST /api/v1/sessions` with `repos` and the calling session as parent; no project |
