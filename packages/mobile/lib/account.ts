@@ -474,14 +474,22 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	const owns = () => owner === signInOwner;
 	const attemptState = callback.searchParams.get("state") ?? "";
 	if (completing.has(attemptState)) return null;
-	const match = await mutateCredentials(async () => {
-		const known = (await readAttempts()).find((attempt) => attempt.state === attemptState);
-		// A cancelled attempt's callback is its own: it does nothing, to it or to a newer sign-in.
-		if (known?.cancelled) return "cancelled" as const;
-		// Consumed together: one sign-in per callback, and no second one from a duplicate.
-		if (known) await clearAttempts();
-		return known;
-	});
+	let match: Attempt | "cancelled" | undefined;
+	try {
+		match = await mutateCredentials(async () => {
+			const known = (await readAttempts()).find((attempt) => attempt.state === attemptState);
+			// A cancelled attempt's callback is its own: it does nothing, to it or to a newer sign-in.
+			if (known?.cancelled) return "cancelled" as const;
+			// Consumed together: one sign-in per callback, and no second one from a duplicate.
+			if (known) await clearAttempts();
+			return known;
+		});
+	} catch (error) {
+		// The attempt couldn't be read or consumed (the keystore refused): the
+		// sign-in it belongs to says so, rather than waiting on with nothing to show.
+		if (owns()) await failSignIn(error);
+		return null;
+	}
 	if (!owns() || match === "cancelled") return null;
 	if (!match) {
 		// A duplicate of a callback that is still being exchanged: that sign-in finishes it.
