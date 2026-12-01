@@ -100,6 +100,18 @@ export function toSessionArtifact(artifact: components["schemas"]["SessionArtifa
 	};
 }
 
+/**
+ * A session's bot link, for both session mappers: `botId` on a session a bot
+ * started, and `botHome` on a bot's own home session (kind `bot`). Sessions
+ * without a bot get neither key.
+ */
+export function botSessionFields(
+	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind">,
+): Pick<WorkspaceSession, "botId" | "botHome"> {
+	if (session.kind === "bot") return { botHome: true };
+	return session.botId ? { botId: session.botId } : {};
+}
+
 export function toWorkspaceSession(
 	session: components["schemas"]["ControllersSessionView"],
 	project: Pick<WorkspaceSummary, "id" | "name">,
@@ -134,8 +146,7 @@ export function toWorkspaceSession(
 			: undefined,
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
 		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
-		...(session.botId && session.kind !== "bot" ? { botId: session.botId } : {}),
-		...(session.kind === "bot" ? { botHome: true } : {}),
+		...botSessionFields(session),
 		mode: session.mode === "chat" ? "chat" : "tui",
 		branch: session.branch || undefined,
 		status,
@@ -249,6 +260,7 @@ function toLocalWorkspaceSession(
 			: undefined,
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
 		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
+		...botSessionFields(session),
 		// Carried through verbatim: the session surface must render from
 		// the mode this session was created with, not from the current default.
 		mode: session.mode === "chat" ? "chat" : "tui",
