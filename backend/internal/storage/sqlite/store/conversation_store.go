@@ -2088,12 +2088,21 @@ func cleanupOwnedControllerWork(
 		}); err != nil {
 		return false, fmt.Errorf("settle orphaned activities for %s: %w", session, err)
 	}
-	// A background child's turn-less rows end only through this controller.
-	if err := q.FailDetachedSubagentActivities(ctx,
-		gen.FailDetachedSubagentActivitiesParams{
-			UpdatedAt: now, ConversationID: conversationID,
-		}); err != nil {
-		return false, fmt.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
+	// A background child's turn-less rows end only through this controller,
+	// and only while the conversation is still this session's. A rebound
+	// project conversation's rows carry no session, so they may be the
+	// replacement's, whose children are still running.
+	conversation, err := q.SelectConversationByID(ctx, conversationID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("read conversation %s: %w", conversationID, err)
+	}
+	if err == nil && conversation.CurrentSessionID != nil && *conversation.CurrentSessionID == session {
+		if err := q.FailDetachedSubagentActivities(ctx,
+			gen.FailDetachedSubagentActivitiesParams{
+				UpdatedAt: now, ConversationID: conversationID,
+			}); err != nil {
+			return false, fmt.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
+		}
 	}
 	if interruptOnQuit {
 		if err := q.InterruptStoppedControllerTurns(ctx,
