@@ -4942,6 +4942,20 @@ func TestSessionsAPI_MemoryFile(t *testing.T) {
 	if got.Content != "# New\n" {
 		t.Fatalf("PUT response = %#v", got)
 	}
+
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("PUT memory file without content = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file with explicit empty content = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "" {
+		t.Fatalf("PUT empty content response = %#v", got)
+	}
 }
 
 func TestSessionsAPI_GetWorkspaceFileBlob(t *testing.T) {

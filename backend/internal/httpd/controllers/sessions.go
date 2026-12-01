@@ -1449,15 +1449,24 @@ func (c *SessionsController) updateMemoryFile(w http.ResponseWriter, r *http.Req
 		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/memory/file")
 		return
 	}
-	var in UpdateMemoryFileRequest
+	var in struct {
+		Path                    string  `json:"path"`
+		Content                 *string `json:"content"`
+		ExpectedFileFingerprint string  `json:"expectedFileFingerprint"`
+		RootID                  string  `json:"rootId"`
+	}
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.Content == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_CONTENT_REQUIRED", "content is required", nil)
 		return
 	}
 	c.writeUpdatedSessionFile(w, r, in.Path, func() (sessionsvc.WorkspaceFileDetail, error) {
 		return c.Svc.UpdateMemoryFile(r.Context(), sessionID(r), sessionsvc.UpdateWorkspaceFileInput{
 			Path:                    in.Path,
-			Content:                 in.Content,
+			Content:                 *in.Content,
 			ExpectedFileFingerprint: strings.TrimSpace(in.ExpectedFileFingerprint),
 		}, strings.TrimSpace(in.RootID))
 	})
