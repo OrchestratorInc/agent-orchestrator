@@ -1132,6 +1132,11 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // the raw ring's completed lines; runtimes without a rendered view fall back
 // to raw output.
 func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered, requireRendered bool) (string, error) {
+	if requireRendered {
+		if reader, ok := l.runtime.(ports.StyledTerminalViewportReader); ok {
+			return reader.GetStyledViewport(ctx, handle, lines)
+		}
+	}
 	if rendered {
 		if reader, ok := l.runtime.(ports.StyledTerminalOutputReader); ok {
 			output, err := reader.GetStyledOutput(ctx, handle, lines)
@@ -1291,7 +1296,24 @@ func (l *agentLauncher) Notify(ctx context.Context, handleID string, spec Launch
 	if l.pending.enqueue(handleID, taskKey(spec), msg, taskRunIDs(spec)) {
 		return nil
 	}
-	if err := l.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, msg); err != nil {
+	handle := ports.RuntimeHandle{ID: handleID}
+	if provider, ok := reviewer.(ports.ReviewerPromptReadinessProvider); ok {
+		hints, err := provider.ReviewPromptReadinessHints(ctx)
+		if err != nil {
+			return fmt.Errorf("reviewer prompt readiness: %w", err)
+		}
+		// An absent startup gate says nothing about the currently selected agent.
+		// In particular, an empty deferred gate can expire before Notify arrives.
+		if hints.RequireReady && hints.MatchRenderedScreen != nil {
+			lock := l.pending.handleLock(handleID)
+			lock.Lock()
+			defer lock.Unlock()
+			if _, err := l.waitForPromptReadiness(ctx, handle, reviewerHandleID(spec.WorkerID), hints, 0); err != nil {
+				return fmt.Errorf("reviewer prompt readiness: %w", err)
+			}
+		}
+	}
+	if err := l.runtime.SendMessage(ctx, handle, msg); err != nil {
 		return fmt.Errorf("notify reviewer: %w", err)
 	}
 	return nil

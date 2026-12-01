@@ -233,6 +233,18 @@ func TestReviewPromptReadinessWaitsForReviewerAgent(t *testing.T) {
 	if !hints.MatchRenderedScreen("review-w1", "  ┃  Ao-Review-W1 · Test model\n  ╹▀▀▀▀▀\n  commands") {
 		t.Fatal("configured reviewer footer was not recognized")
 	}
+	// 2.4.1 places the composer in the middle of the home screen, with the
+	// version on the bottom row, unlike a resumed conversation.
+	centered := "  ┃  Ao-Review-W1 · Test model\n  ╹▀▀▀▀▀" + strings.Repeat("\n", 18) + "  2.4.1"
+	if !hints.MatchRenderedScreen("review-w1", centered) {
+		t.Fatal("centered fresh reviewer footer was not recognized")
+	}
+	if hints.MatchRenderedScreen("review-w1", centered+"\n  ┃  Build · Test model\n  ╹▀▀▀▀▀") {
+		t.Fatal("older reviewer box hid the currently selected agent")
+	}
+	if hints.MatchRenderedScreen("review-w1", centered+"\n  Settings") {
+		t.Fatal("reviewer box above unrelated rendered UI was recognized")
+	}
 	if hints.Timeout < time.Minute || hints.PollInterval <= 0 || hints.Lines <= 0 {
 		t.Fatalf("hints = %+v, want a bounded poll long enough for a slow OpenCode 2 start", hints)
 	}

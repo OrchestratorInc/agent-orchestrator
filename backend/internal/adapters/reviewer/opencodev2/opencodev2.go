@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -114,17 +115,24 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 	}, nil
 }
 
+// The centered home layout shows the OpenCode release on its bottom row.
+// Do not accept an old prompt above unrelated rendered UI.
+var reviewerHomeVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
+
 // matchReviewerFooter recognizes the actual prompt metadata row, which sits
 // immediately above the bottom edge of the prompt box. A previous turn's
 // label is not proof that its agent is still selected. Look only at the
-// last prompt box near the bottom of the current viewport.
+// last prompt box in the current viewport; the fresh home screen centers it.
 func matchReviewerFooter(reviewerID, screen string) bool {
 	agent := workeragent.SessionAgentLabel(reviewerID)
 	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
-	for i := len(lines) - 1; i > 0 && i >= len(lines)-8; i-- {
+	for i := len(lines) - 1; i > 0; i-- {
 		edge := strings.TrimLeft(lines[i], " \t")
 		if !strings.HasPrefix(edge, "╹▀") {
 			continue
+		}
+		if i < len(lines)-8 && !reviewerHomeVersion.MatchString(strings.TrimSpace(lines[len(lines)-1])) {
+			return false
 		}
 		row := strings.TrimLeft(lines[i-1], " \t")
 		if len(lines[i])-len(edge) != len(lines[i-1])-len(row) {

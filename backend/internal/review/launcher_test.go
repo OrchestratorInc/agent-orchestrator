@@ -2058,3 +2058,41 @@ func TestRestoredOpenCodeReviewerRequiresCurrentPromptFooter(t *testing.T) {
 		})
 	}
 }
+
+func TestLauncherDeferredOpenCodeReviewerRechecksAfterEmptyGateExpires(t *testing.T) {
+	ctx := context.Background()
+	hints, err := opencodev2review.New().ReviewPromptReadinessHints(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints.InitialDelay, hints.PollInterval, hints.Timeout = 0, time.Millisecond, 16*time.Millisecond
+	reviewer := &fakeReviewerWithLaunchSpec{spec: ports.ReviewCommandSpec{Argv: []string{"inert-terminal-fixture"}}, hints: hints}
+	const ready = "  ┃  Ao-Review-Mer-1 · Test model\n  ╹▀▀▀▀▀▀"
+	rt := &fakeStyledRuntime{fakeRuntime: &fakeRuntime{alive: true, output: ready}, styled: "starting"}
+	l := newTestLauncher(t, reviewer, rt)
+	spec := launchSpec()
+	spec.DeferInitialMessage = true
+	launch, err := l.Spawn(ctx, spec)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	pending := &l.(*agentLauncher).pending
+	for pending.enqueue(launch.HandleID, "", "", nil) {
+		if time.Now().After(deadline) {
+			t.Fatal("empty readiness gate did not expire")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := l.Notify(ctx, launch.HandleID, spec); !errors.Is(err, errReviewerPromptNotReady) || len(rt.sentMsgs) != 0 {
+		t.Fatalf("unready reviewer: err=%v sends=%d, want readiness refusal and no sends", err, len(rt.sentMsgs))
+	}
+	rt.styled = ready + "\nNo provider selected"
+	if err := l.Notify(ctx, launch.HandleID, spec); !errors.Is(err, errReviewerPromptBlocked) || len(rt.sentMsgs) != 0 {
+		t.Fatalf("no provider: err=%v sends=%d, want blocked startup and no sends", err, len(rt.sentMsgs))
+	}
+	rt.styled = ready
+	if err := l.Notify(ctx, launch.HandleID, spec); err != nil || len(rt.sentMsgs) != 1 || rt.outputReads != 0 {
+		t.Fatalf("ready reviewer: err=%v sends=%d raw=%d, want one send and rendered-only evidence", err, len(rt.sentMsgs), rt.outputReads)
+	}
+}
