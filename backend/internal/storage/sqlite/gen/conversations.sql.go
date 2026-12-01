@@ -4337,6 +4337,25 @@ func (q *Queries) SelectFirstHumanTurnOnBranch(ctx context.Context, arg SelectFi
 	return id, err
 }
 
+const selectLastAssistantMessageTextForTurn = `-- name: SelectLastAssistantMessageTextForTurn :one
+SELECT text FROM conversation_messages
+WHERE turn_id = ?1
+  AND role = 'assistant'
+  AND text != ''
+ORDER BY sequence DESC
+LIMIT 1
+`
+
+// The text of the last non-empty assistant message in a turn, used as a
+// fallback failure detail when the turn's error_message is empty (e.g. the
+// reviewer settled as completed without submitting a review).
+func (q *Queries) SelectLastAssistantMessageTextForTurn(ctx context.Context, turnID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, selectLastAssistantMessageTextForTurn, turnID)
+	var text string
+	err := row.Scan(&text)
+	return text, err
+}
+
 const selectLatestAutoResumeConversationTurn = `-- name: SelectLatestAutoResumeConversationTurn :one
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
