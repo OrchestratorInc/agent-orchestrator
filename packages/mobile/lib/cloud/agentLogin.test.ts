@@ -72,6 +72,58 @@ describe("Codex (ChatGPT) device sign-in", () => {
 		expect(sleep).toHaveBeenCalledTimes(2);
 	});
 
+	it("keeps polling through a failed request: Android cuts a backgrounded app's network while the code is approved in the browser", async () => {
+		const responses: (() => Response)[] = [
+			() => { throw new TypeError("fetch failed: java.net.UnknownHostException: Unable to resolve host \"auth.openai.com\""); },
+			() => json({}, 403),
+			() => json({ authorization_code: "auth", code_verifier: "v" }),
+		];
+		const fetch = vi.fn(async () => responses.shift()!());
+		const sleep = vi.fn(async () => {});
+		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep })).resolves.toEqual({ authorizationCode: "auth", codeVerifier: "v" });
+		expect(sleep).toHaveBeenCalledTimes(2);
+	});
+
+	it("still stops at once when the poll is cancelled", async () => {
+		const controller = new AbortController();
+		const fetch = vi.fn(async () => { controller.abort(); throw Object.assign(new Error("aborted"), { name: "AbortError" }); });
+		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep: async () => {} }, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("ends as cancelled when a request fails after the person cancelled", async () => {
+		const controller = new AbortController();
+		const fetch = vi.fn(async () => { controller.abort(); throw new TypeError("fetch failed"); });
+		const sleep = vi.fn(async () => {});
+		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep }, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(sleep).not.toHaveBeenCalled();
+	});
+
+	it("reports the request failure, not an expired code, when the network never comes back", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const fetch = vi.fn(async () => { throw new TypeError("fetch failed: java.net.UnknownHostException"); });
+			// Each wait moves the clock 5 minutes, so the 15-minute window ends after a few tries.
+			const sleep = vi.fn(async () => { vi.setSystemTime(Date.now() + 5 * 60_000); });
+			await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep })).rejects.toThrow(/UnknownHostException/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still says the code expired when the last try got an answer", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const responses: (() => Response)[] = [() => { throw new TypeError("fetch failed"); }];
+			const fetch = vi.fn(async () => (responses.shift() ?? (() => json({}, 403)))());
+			const sleep = vi.fn(async () => { vi.setSystemTime(Date.now() + 5 * 60_000); });
+			await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep })).rejects.toThrow(/expired/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("stops on a hard failure", async () => {
 		const fetch = vi.fn(async () => json({}, 500));
 		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep: async () => {} })).rejects.toThrow(/500/);
