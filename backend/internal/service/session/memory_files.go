@@ -2,9 +2,14 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -16,15 +21,29 @@ import (
 
 var claudeProjectKeyNonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
 
-func claudeProjectKey(path string) string {
-	return claudeProjectKeyNonAlnum.ReplaceAllString(filepath.Clean(path), "-")
+type memoryRoot struct {
+	id  string
+	dir string
+}
+
+func claudeProjectKey(p string) string {
+	return claudeProjectKeyNonAlnum.ReplaceAllString(filepath.Clean(p), "-")
+}
+
+func memoryRootID(dir string) string {
+	canonical := filepath.Clean(dir)
+	if resolved, err := resolvedFilesystemPath(canonical); err == nil && resolved != "" {
+		canonical = filepath.Clean(resolved)
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:8])
 }
 
 // sessionMemoryRoots returns the deduplicated agent memory directories owned by
 // this session or its project in priority order. Each root is confined to a
 // Claude project's memory/ subdirectory so transcripts, credentials, and other
 // projects' directories are never exposed.
-func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionRecord) []string {
+func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionRecord) []memoryRoot {
 	var project domain.ProjectRecord
 	var hasProject bool
 	if s.store != nil && rec.ProjectID != "" {
@@ -109,16 +128,17 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 		}
 	}
 
-	roots := make([]string, 0, len(configDirs)*len(projectPaths))
+	roots := make([]memoryRoot, 0, len(configDirs)*len(projectPaths))
 	seenRoots := make(map[string]struct{}, len(configDirs)*len(projectPaths))
 	for _, cfgDir := range configDirs {
 		for _, p := range projectPaths {
-			root := filepath.Join(cfgDir, "projects", claudeProjectKey(p), "memory")
-			if _, ok := seenRoots[root]; ok {
+			dir := filepath.Join(cfgDir, "projects", claudeProjectKey(p), "memory")
+			id := memoryRootID(dir)
+			if _, ok := seenRoots[id]; ok {
 				continue
 			}
-			seenRoots[root] = struct{}{}
-			roots = append(roots, root)
+			seenRoots[id] = struct{}{}
+			roots = append(roots, memoryRoot{id: id, dir: dir})
 		}
 	}
 	return roots
@@ -132,28 +152,35 @@ func isMemoryNotFoundErr(err error) bool {
 	return apiErr.Code == "WORKSPACE_FILE_NOT_FOUND" || apiErr.Code == "SESSION_WORKSPACE_NOT_FOUND"
 }
 
-func (s *Service) resolveMemoryFile(ctx context.Context, rec domain.SessionRecord, rel string) (string, string, os.FileInfo, error) {
+func (s *Service) resolveMemoryFileRoot(ctx context.Context, rec domain.SessionRecord, rel, rootID string) (string, error) {
 	clean, err := cleanWorkspaceRelativePath(rel)
 	if err != nil {
-		return "", "", nil, err
+		return "", err
 	}
+	wantRoot := strings.TrimSpace(rootID)
 	for _, root := range s.sessionMemoryRoots(ctx, rec) {
-		fileName, info, err := confinedWorkspaceFile(root, clean)
-		if err == nil {
-			return root, fileName, info, nil
-		}
-		if isMemoryNotFoundErr(err) {
+		if wantRoot != "" && root.id != wantRoot {
 			continue
 		}
-		return "", "", nil, err
+		_, _, err := confinedWorkspaceFile(root.dir, clean)
+		if err == nil {
+			return root.dir, nil
+		}
+		if isMemoryNotFoundErr(err) {
+			if wantRoot != "" {
+				break
+			}
+			continue
+		}
+		return "", err
 	}
-	return "", "", nil, apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
+	return "", apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
 }
 
 // GetMemoryFile reads one bounded file inside the session's or project's agent
 // memory directory. Memory files are not git-tracked in the session worktree,
 // so they are returned as unmodified files with no diff.
-func (s *Service) GetMemoryFile(ctx context.Context, id domain.SessionID, rawPath string) (WorkspaceFileDetail, error) {
+func (s *Service) GetMemoryFile(ctx context.Context, id domain.SessionID, rawPath, rootID string) (WorkspaceFileDetail, error) {
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
@@ -162,11 +189,11 @@ func (s *Service) GetMemoryFile(ctx context.Context, id domain.SessionID, rawPat
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
-	root, _, _, err := s.resolveMemoryFile(ctx, rec, clean)
+	rootDir, err := s.resolveMemoryFileRoot(ctx, rec, clean, rootID)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
-	detail, err := scratchWorkspaceFile(root, id, clean)
+	detail, err := scratchWorkspaceFile(rootDir, id, clean)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
@@ -178,7 +205,7 @@ func (s *Service) GetMemoryFile(ctx context.Context, id domain.SessionID, rawPat
 
 // UpdateMemoryFile replaces one existing, bounded UTF-8 file inside the
 // session's or project's agent memory directory after verifying its fingerprint.
-func (s *Service) UpdateMemoryFile(ctx context.Context, id domain.SessionID, input UpdateWorkspaceFileInput) (WorkspaceFileDetail, error) {
+func (s *Service) UpdateMemoryFile(ctx context.Context, id domain.SessionID, input UpdateWorkspaceFileInput, rootID string) (WorkspaceFileDetail, error) {
 	if input.ExpectedFileFingerprint == "" {
 		return WorkspaceFileDetail{}, apierr.Invalid("WORKSPACE_FILE_FINGERPRINT_REQUIRED", "expectedFileFingerprint is required", nil)
 	}
@@ -195,7 +222,7 @@ func (s *Service) UpdateMemoryFile(ctx context.Context, id domain.SessionID, inp
 	s.workspaceEditsMu.Lock()
 	defer s.workspaceEditsMu.Unlock()
 
-	current, err := s.GetMemoryFile(ctx, id, input.Path)
+	current, err := s.GetMemoryFile(ctx, id, input.Path, rootID)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
@@ -210,56 +237,109 @@ func (s *Service) UpdateMemoryFile(ctx context.Context, id domain.SessionID, inp
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
-	_, fileName, info, err := s.resolveMemoryFile(ctx, rec, input.Path)
+	clean, err := cleanWorkspaceRelativePath(input.Path)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
-	latest, err := os.ReadFile(fileName)
+	rootDir, err := s.resolveMemoryFileRoot(ctx, rec, clean, rootID)
 	if err != nil {
-		return WorkspaceFileDetail{}, apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
-	}
-	if string(latest) != current.Content {
-		return WorkspaceFileDetail{}, apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
-	}
-	if err := atomicReplaceMemoryFile(fileName, info.Mode().Perm(), current.Content, []byte(input.Content)); err != nil {
 		return WorkspaceFileDetail{}, err
 	}
-	return s.GetMemoryFile(ctx, id, input.Path)
+	if err := atomicReplaceMemoryFileInRoot(rootDir, clean, current.Content, []byte(input.Content)); err != nil {
+		return WorkspaceFileDetail{}, err
+	}
+	return s.GetMemoryFile(ctx, id, input.Path, rootID)
 }
 
-func atomicReplaceMemoryFile(fileName string, mode os.FileMode, expected string, content []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(fileName), ".ao-memory-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create memory temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chmod memory temp file: %w", err)
-	}
-	if _, err := tmp.Write(content); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write memory temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close memory temp file: %w", err)
-	}
-	latest, err := os.ReadFile(fileName)
+// atomicReplaceMemoryFileInRoot opens rootDir with os.Root so the OS enforces
+// confinement for both the pre-commit read and the atomic temp-file rename,
+// rejecting any symlink swap that escapes rootDir.
+func atomicReplaceMemoryFileInRoot(rootDir, relPath, expected string, content []byte) error {
+	root, err := os.OpenRoot(rootDir)
 	if err != nil {
 		return apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
+	}
+	defer func() { _ = root.Close() }()
+
+	name := filepath.FromSlash(relPath)
+	info, err := root.Lstat(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
+		}
+		return apierr.Invalid("INVALID_WORKSPACE_PATH", "path escapes session memory directory", nil)
+	}
+	if !info.Mode().IsRegular() {
+		return apierr.Invalid("INVALID_WORKSPACE_PATH", "Memory path must be a regular file", nil)
+	}
+	latest, err := root.ReadFile(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
+		}
+		return fmt.Errorf("read memory file: %w", err)
 	}
 	if string(latest) != expected {
 		return apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
 	}
-	if err := os.Rename(tmpName, fileName); err != nil {
+
+	tmpRel, err := writeMemoryTempInRoot(root, relPath, info.Mode().Perm(), content)
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = root.Remove(tmpRel)
+		}
+	}()
+
+	// Re-check immediately before atomic rename to keep the race window minimal.
+	latest, err = root.ReadFile(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
+		}
+		return fmt.Errorf("read memory file: %w", err)
+	}
+	if string(latest) != expected {
+		return apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
+	}
+	if err := root.Rename(tmpRel, name); err != nil {
 		return fmt.Errorf("replace memory file: %w", err)
 	}
 	cleanup = false
 	return nil
+}
+
+func writeMemoryTempInRoot(root *os.Root, relPath string, mode os.FileMode, content []byte) (string, error) {
+	dir := path.Dir(relPath)
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", fmt.Errorf("generate memory temp name: %w", err)
+	}
+	tmpBase := ".ao-memory-" + hex.EncodeToString(suffix[:]) + ".tmp"
+	tmpRel := tmpBase
+	if dir != "." && dir != "" {
+		tmpRel = filepath.FromSlash(dir + "/" + tmpBase)
+	}
+	f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return "", fmt.Errorf("create memory temp file: %w", err)
+	}
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		_ = root.Remove(tmpRel)
+		return "", fmt.Errorf("chmod memory temp file: %w", err)
+	}
+	if _, err := f.Write(content); err != nil {
+		_ = f.Close()
+		_ = root.Remove(tmpRel)
+		return "", fmt.Errorf("write memory temp file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = root.Remove(tmpRel)
+		return "", fmt.Errorf("close memory temp file: %w", err)
+	}
+	return tmpRel, nil
 }

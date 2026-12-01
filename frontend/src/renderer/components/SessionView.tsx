@@ -2618,7 +2618,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return;
 			}
 			if (resolved?.kind === "memory") {
-				openCenterFile(resolved.path, { ...options, mode: "file", source: { kind: "memory" } });
+				openCenterFile(resolved.path, { ...options, mode: "file", source: { kind: "memory", rootId: resolved.rootId } });
 				return;
 			}
 			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path)) return;

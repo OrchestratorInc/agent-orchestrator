@@ -538,7 +538,16 @@ type WorkspaceResolveQuery struct {
 
 // MemoryFileQuery is the query string accepted by GET /api/v1/sessions/{sessionId}/memory/file.
 type MemoryFileQuery struct {
-	Path string `query:"path" required:"true" description:"Memory-relative file path to read."`
+	Path   string `query:"path" required:"true" description:"Memory-relative file path to read."`
+	RootID string `query:"rootId,omitempty" description:"Opaque memory root identifier from workspace/resolve."`
+}
+
+// UpdateMemoryFileRequest replaces one existing text file inside an allowed session or project memory root.
+type UpdateMemoryFileRequest struct {
+	Path                    string `json:"path" required:"true"`
+	Content                 string `json:"content"`
+	ExpectedFileFingerprint string `json:"expectedFileFingerprint" required:"true"`
+	RootID                  string `json:"rootId,omitempty" description:"Opaque memory root identifier from workspace/resolve."`
 }
 
 // WorkspaceTreeQuery is the query string accepted by GET /api/v1/sessions/{sessionId}/workspace/tree.
@@ -1176,6 +1185,7 @@ type WorkspacePathResolutionResponse struct {
 	SessionID domain.SessionID             `json:"sessionId"`
 	Kind      sessionsvc.WorkspacePathKind `json:"kind" enum:"workspace,artifact,memory,outside"`
 	Path      string                       `json:"path"`
+	RootID    string                       `json:"rootId,omitempty" description:"Opaque memory root identifier when kind is memory."`
 }
 
 // DesktopWorkspaceLocationResponse is returned only by the LAN-blocked desktop

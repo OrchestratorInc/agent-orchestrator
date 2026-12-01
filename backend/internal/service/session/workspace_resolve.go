@@ -34,6 +34,7 @@ type WorkspacePathResolution struct {
 	SessionID domain.SessionID
 	Kind      WorkspacePathKind
 	Path      string
+	RootID    string
 }
 
 // ResolveWorkspacePath classifies a path an agent wrote into chat. Agents link
@@ -74,8 +75,8 @@ func (s *Service) ResolveWorkspacePath(ctx context.Context, id domain.SessionID,
 		return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindArtifact, Path: rel}, nil
 	}
 	for _, memRoot := range s.sessionMemoryRoots(ctx, rec) {
-		if rel, ok := relativeWithinRoot(memRoot, target); ok {
-			return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindMemory, Path: rel}, nil
+		if rel, ok := relativeWithinRoot(memRoot.dir, target); ok {
+			return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindMemory, Path: rel, RootID: memRoot.id}, nil
 		}
 	}
 	return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindOutside}, nil

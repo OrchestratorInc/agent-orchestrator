@@ -164,9 +164,11 @@ export function FileContentPane({
 		? { ...annotationProp, targets: [], begin: () => {}, submit: async () => {} }
 		: annotationProp, [annotationProp, feedbackOff]);
 	// A comment already open on the file when its session is archived is closed.
+	// Memory panes share the annotation store by path, so never let a memory
+	// pane cancel an open workspace comment on a same-named file.
 	useEffect(() => {
-		if (feedbackOff && path) cancelFileAnnotations(annotationProp, (target) => target.path === path);
-	}, [annotationProp, feedbackOff, path]);
+		if (feedbackOff && path && source.kind !== "memory") cancelFileAnnotations(annotationProp, (target) => target.path === path);
+	}, [annotationProp, feedbackOff, path, source.kind]);
 	// The menu actions this render offers; published once it commits, and
 	// withdrawn while loading, on an error, or when the pane goes away.
 	const menuPublish = useRef<ArtifactMenuAction[]>([]);
@@ -180,7 +182,7 @@ export function FileContentPane({
 	const openInBrowser = useContext(AppBrowserLinkContext);
 	const setFileDisplayMode = useUiStore((state) => state.setFileDisplayMode);
 	const uiSessionId = sessionUiKey(sessionId,hostId);
- const displayModePath = source.kind === "snapshot" ? `${JSON.stringify(source)}:${path}` : source.kind === "memory" ? `memory:${path}` : path;
+ const displayModePath = source.kind === "snapshot" ? `${JSON.stringify(source)}:${path}` : source.kind === "memory" ? `memory:${source.rootId ?? ""}:${path}` : path;
 	// A mode picked in the toolbar outlives the pane: switching sessions
 	// unmounts it, and coming back should not drop Rich preview.
 	const restoredMode = () =>
@@ -192,6 +194,7 @@ export function FileContentPane({
 	const [editing, setEditing] = useState(false);
 	useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
 	const [draft, setDraft] = useState("");
+	const [draftFingerprint, setDraftFingerprint] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
 	// Warm syntax highlighting without withholding readable file contents.
@@ -263,6 +266,7 @@ export function FileContentPane({
 		setMode(restoredMode());
 		setEditing(initialEditing && source.kind !== "snapshot");
 		setDraft("");
+		setDraftFingerprint("");
 		setSaveError("");
 	}, [commitSha, hostId, initialEditing, initialMode, initialRequestKey, path, rememberDisplayMode, scope, sessionId, source, uiSessionId,displayModePath]);
 	const selectMode = (next: FileViewMode) => {
@@ -270,24 +274,28 @@ export function FileContentPane({
 		if (rememberDisplayMode && path) setFileDisplayMode(uiSessionId, displayModePath!, next, initialRequestKey);
 	};
 	useEffect(() => {
-		if (initialEditing && query.data) setDraft(query.data.content);
-	}, [initialEditing, initialRequestKey, path, query.data]);
+		if (initialEditing && query.data && !draftFingerprint) {
+			setDraft(query.data.content);
+			setDraftFingerprint(query.data.fileFingerprint ?? "");
+		}
+	}, [draftFingerprint, initialEditing, initialRequestKey, path, query.data]);
 	useEffect(() => {
 		onDirtyChange?.(hasUnsavedChanges);
 	}, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 	const saveEditing = useCallback(async () => {
 		const detail = query.data;
-		if (source.kind === "snapshot" || !path || !detail?.fileFingerprint || saving) return;
+		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
+		if (source.kind === "snapshot" || !path || !expectedFileFingerprint || saving) return;
 		setSaving(true);
 		setSaveError("");
 		try {
 			if (source.kind === "artifact") {
 				const saved = source.save
-					? await source.save({ content: draft, expectedFileFingerprint: detail.fileFingerprint, path })
+					? await source.save({ content: draft, expectedFileFingerprint, path })
 					: await updateSessionArtifactFile({
 						content: draft,
-						expectedFileFingerprint: detail.fileFingerprint,
+						expectedFileFingerprint,
 						path,
 						sessionId,
 						hostId,
@@ -302,25 +310,28 @@ export function FileContentPane({
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 				setEditing(false);
 				setDraft("");
+				setDraftFingerprint("");
 				setMode(initialMode);
 				return;
 			}
 			if (source.kind === "memory") {
 				const saved = await updateSessionMemoryFile({
 					content: draft,
-					expectedFileFingerprint: detail.fileFingerprint,
+					expectedFileFingerprint,
 					path,
+					rootId: source.rootId,
 					sessionId,
 					hostId,
 				});
-				queryClient.setQueryData(sessionMemoryFileQueryKey(sessionId, path, hostId), saved);
+				queryClient.setQueryData(sessionMemoryFileQueryKey(sessionId, path, hostId, source.rootId), saved);
 				setEditing(false);
 				setDraft("");
+				setDraftFingerprint("");
 				return;
 			}
 			const saved = await updateSessionWorkspaceFile({
 				content: draft,
-				expectedFileFingerprint: detail.fileFingerprint,
+				expectedFileFingerprint,
 				path,
 				sessionId,
 				hostId,
@@ -340,12 +351,13 @@ export function FileContentPane({
 			});
 			setEditing(false);
 			setDraft("");
+			setDraftFingerprint("");
 		} catch (error) {
 			setSaveError(error instanceof Error ? error.message : t("files.saveError"));
 		} finally {
 			setSaving(false);
 		}
-	}, [commitSha, draft, initialMode, path, query.data, queryClient, saving, scope, sessionId, source, hostId, t]);
+	}, [commitSha, draft, draftFingerprint, initialMode, path, query.data, queryClient, saving, scope, sessionId, source, hostId, t]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
@@ -461,14 +473,18 @@ export function FileContentPane({
 		: <SvgFileView content={detail.content} path={path} />;
 	const beginEditing = () => {
 		setMode("file");
-		cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
+		if (source.kind !== "memory") {
+			cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
+		}
 		setDraft(detail.content);
+		setDraftFingerprint(detail.fileFingerprint ?? "");
 		setSaveError("");
 		setEditing(true);
 	};
 	const cancelEditing = () => {
 		setEditing(false);
 		setDraft("");
+		setDraftFingerprint("");
 		setSaveError("");
 		if (singleView) setMode(initialMode);
 	};

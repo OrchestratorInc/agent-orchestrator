@@ -12710,6 +12710,12 @@ paths:
         schema:
           description: Memory-relative file path to read.
           type: string
+      - description: Opaque memory root identifier from workspace/resolve.
+        in: query
+        name: rootId
+        schema:
+          description: Opaque memory root identifier from workspace/resolve.
+          type: string
       responses:
         "200":
           content:
@@ -12758,7 +12764,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateWorkspaceFileRequest'
+              $ref: '#/components/schemas/UpdateMemoryFileRequest'
         required: true
       responses:
         "200":
@@ -30159,6 +30165,22 @@ components:
       required:
       - disabledModels
       type: object
+    UpdateMemoryFileRequest:
+      properties:
+        content:
+          type: string
+        expectedFileFingerprint:
+          type: string
+        path:
+          type: string
+        rootId:
+          description: Opaque memory root identifier from workspace/resolve.
+          type: string
+      required:
+      - path
+      - content
+      - expectedFileFingerprint
+      type: object
     UpdateProjectSettingsInput:
       properties:
         config:
@@ -31260,6 +31282,9 @@ components:
           - outside
           type: string
         path:
+          type: string
+        rootId:
+          description: Opaque memory root identifier when kind is memory.
           type: string
         sessionId:
           type: string

@@ -771,11 +771,11 @@ func (f *fakeSessionService) UpdateWorkspaceFile(_ context.Context, id domain.Se
 	return file, f.workspaceErr
 }
 
-func (f *fakeSessionService) GetMemoryFile(ctx context.Context, id domain.SessionID, path string) (sessionsvc.WorkspaceFileDetail, error) {
+func (f *fakeSessionService) GetMemoryFile(ctx context.Context, id domain.SessionID, path, _ string) (sessionsvc.WorkspaceFileDetail, error) {
 	return f.GetWorkspaceFile(ctx, id, path, "")
 }
 
-func (f *fakeSessionService) UpdateMemoryFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error) {
+func (f *fakeSessionService) UpdateMemoryFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput, _ string) (sessionsvc.WorkspaceFileDetail, error) {
 	return f.UpdateWorkspaceFile(ctx, id, input)
 }
 

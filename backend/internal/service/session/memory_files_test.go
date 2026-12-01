@@ -90,9 +90,34 @@ func TestResolveWorkspacePathClassifiesMemoryFiles(t *testing.T) {
 }
 
 func TestGetAndUpdateMemoryFile(t *testing.T) {
-	svc, projectMemory, _, _ := memoryFixture(t)
+	svc, projectMemory, worktreeMemory, _ := memoryFixture(t)
+	if err := os.WriteFile(filepath.Join(projectMemory, "MEMORY.md"), []byte("project memory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(worktreeMemory, "MEMORY.md"), []byte("worktree memory\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
-	detail, err := svc.GetMemoryFile(context.Background(), "ao-1", "no-artifacts-use-repo.md")
+	projRes, err := svc.ResolveWorkspacePath(context.Background(), "ao-1", filepath.Join(projectMemory, "MEMORY.md"))
+	if err != nil {
+		t.Fatalf("ResolveWorkspacePath project MEMORY.md: %v", err)
+	}
+	wtRes, err := svc.ResolveWorkspacePath(context.Background(), "ao-1", filepath.Join(worktreeMemory, "MEMORY.md"))
+	if err != nil {
+		t.Fatalf("ResolveWorkspacePath worktree MEMORY.md: %v", err)
+	}
+	if projRes.RootID == "" || wtRes.RootID == "" || projRes.RootID == wtRes.RootID {
+		t.Fatalf("expected distinct non-empty root IDs, got project=%q worktree=%q", projRes.RootID, wtRes.RootID)
+	}
+	wtSameName, err := svc.GetMemoryFile(context.Background(), "ao-1", "MEMORY.md", wtRes.RootID)
+	if err != nil {
+		t.Fatalf("GetMemoryFile worktree MEMORY.md: %v", err)
+	}
+	if wtSameName.Content != "worktree memory\n" {
+		t.Fatalf("worktree MEMORY.md content = %q, want %q", wtSameName.Content, "worktree memory\n")
+	}
+
+	detail, err := svc.GetMemoryFile(context.Background(), "ao-1", "no-artifacts-use-repo.md", projRes.RootID)
 	if err != nil {
 		t.Fatalf("GetMemoryFile project memory: %v", err)
 	}
@@ -100,7 +125,7 @@ func TestGetAndUpdateMemoryFile(t *testing.T) {
 		t.Fatalf("unexpected detail: %+v", detail)
 	}
 
-	wtDetail, err := svc.GetMemoryFile(context.Background(), "ao-1", "worktree-note.md")
+	wtDetail, err := svc.GetMemoryFile(context.Background(), "ao-1", "worktree-note.md", "")
 	if err != nil {
 		t.Fatalf("GetMemoryFile worktree memory: %v", err)
 	}
@@ -113,7 +138,7 @@ func TestGetAndUpdateMemoryFile(t *testing.T) {
 		Path:                    "no-artifacts-use-repo.md",
 		Content:                 "# Updated\n",
 		ExpectedFileFingerprint: "wrong-fingerprint",
-	})
+	}, projRes.RootID)
 	assertAPIErrorCode(t, err, "WORKSPACE_FILE_STALE")
 
 	// Update with matching fingerprint succeeds and writes to disk.
@@ -121,7 +146,7 @@ func TestGetAndUpdateMemoryFile(t *testing.T) {
 		Path:                    "no-artifacts-use-repo.md",
 		Content:                 "# Updated\nUse repo only.\n",
 		ExpectedFileFingerprint: detail.FileFingerprint,
-	})
+	}, projRes.RootID)
 	if err != nil {
 		t.Fatalf("UpdateMemoryFile: %v", err)
 	}
@@ -136,9 +161,11 @@ func TestGetAndUpdateMemoryFile(t *testing.T) {
 		t.Fatalf("disk content = %q", string(onDisk))
 	}
 
-	// Traversal and missing files are rejected.
-	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "../transcript.jsonl")
+	// Traversal, unknown rootId, and missing files are rejected.
+	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "../transcript.jsonl", "")
 	assertAPIErrorCode(t, err, "INVALID_WORKSPACE_PATH")
-	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "missing.md")
+	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "missing.md", "")
+	assertAPIErrorCode(t, err, "MEMORY_FILE_NOT_FOUND")
+	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "MEMORY.md", "unknown-root-id")
 	assertAPIErrorCode(t, err, "MEMORY_FILE_NOT_FOUND")
 }

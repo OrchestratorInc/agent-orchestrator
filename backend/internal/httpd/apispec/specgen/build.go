@@ -466,6 +466,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersPRFileQuery":                              "PRFileQuery",
 	"ControllersPRFileRevisionQuery":                      "PRFileRevisionQuery",
 	"ControllersUpdateWorkspaceFileRequest":               "UpdateWorkspaceFileRequest",
+	"ControllersUpdateMemoryFileRequest":                  "UpdateMemoryFileRequest",
 	"ControllersWorkspaceFileBlobQuery":                   "WorkspaceFileBlobQuery",
 	"ControllersWorkspaceFileRevisionQuery":               "WorkspaceFileRevisionQuery",
 	"ControllersWorkspaceSearchQuery":                     "WorkspaceSearchQuery",
@@ -4309,7 +4310,7 @@ func sessionOperations() []operation {
 			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/memory/file", id: "updateSessionMemoryFile", tag: "sessions",
 			summary:    "Replace one existing text file in a session or project agent memory directory",
 			pathParams: []any{controllers.SessionIDParam{}},
-			reqBody:    controllers.UpdateWorkspaceFileRequest{},
+			reqBody:    controllers.UpdateMemoryFileRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.WorkspaceFileResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

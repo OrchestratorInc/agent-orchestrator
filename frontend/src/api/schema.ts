@@ -10714,6 +10714,13 @@ export interface components {
         UpdateHarnessDefaultRequest: {
             disabledModels: null | string[];
         };
+        UpdateMemoryFileRequest: {
+            content: string;
+            expectedFileFingerprint: string;
+            path: string;
+            /** @description Opaque memory root identifier from workspace/resolve. */
+            rootId?: string;
+        };
         UpdateProjectSettingsInput: {
             config: components["schemas"]["ProjectConfig"];
             displayName: string;
@@ -11148,6 +11155,8 @@ export interface components {
             /** @enum {string} */
             kind: "workspace" | "artifact" | "memory" | "outside";
             path: string;
+            /** @description Opaque memory root identifier when kind is memory. */
+            rootId?: string;
             sessionId: string;
         };
         WorkspaceRepo: {
@@ -27013,6 +27022,8 @@ export interface operations {
             query: {
                 /** @description Memory-relative file path to read. */
                 path: string;
+                /** @description Opaque memory root identifier from workspace/resolve. */
+                rootId?: string;
             };
             header?: never;
             path: {
@@ -27082,7 +27093,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpdateWorkspaceFileRequest"];
+                "application/json": components["schemas"]["UpdateMemoryFileRequest"];
             };
         };
         responses: {
