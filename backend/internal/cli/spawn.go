@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // maxDisplayNameLen caps the sidebar label set by `--name`. Mirrored by the
@@ -76,7 +78,9 @@ type spawnedSession struct {
 	DisplayName    string `json:"displayName"`
 	ProvisionState string `json:"provisionState,omitempty"`
 	ProvisionError string `json:"provisionError,omitempty"`
-	IsTerminated   bool   `json:"isTerminated,omitempty"`
+	// ProvisionErrorID is the error ID of a start that failed in the background.
+	ProvisionErrorID string `json:"provisionErrorId,omitempty"`
+	IsTerminated     bool   `json:"isTerminated,omitempty"`
 }
 
 type spawnResult struct {
@@ -323,6 +327,7 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 		if reason == "" {
 			reason = "unknown error"
 		}
+		reason = withProvisionErrorID(reason, sess.ProvisionErrorID)
 		return sess, fmt.Errorf("session %s failed to start: %s (fix the cause, then retry with `ao session resume-agent %s`, or archive it with `ao session kill %s`)", sess.ID, reason, sess.ID, sess.ID)
 	}
 	return sess, nil
@@ -536,4 +541,14 @@ type rollbackSessionResponse struct {
 	SessionID string `json:"sessionId"`
 	Deleted   bool   `json:"deleted,omitempty"`
 	Killed    bool   `json:"killed,omitempty"`
+}
+
+// withProvisionErrorID appends a failed start's error ID to its reason in the
+// form an error body's ID takes ("[error 1-418-0001-21]"). A missing or
+// malformed ID leaves the reason as it is.
+func withProvisionErrorID(reason, errorID string) string {
+	if id, ok := errid.Parse(errorID); ok {
+		return reason + " [error " + id.Display() + "]"
+	}
+	return reason
 }

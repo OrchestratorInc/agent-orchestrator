@@ -1034,7 +1034,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							</Button>
 						</div>}
 						<div
-							className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-200", highlightedAgentId === selectedDetails.agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
+							className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-moderate", highlightedAgentId === selectedDetails.agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
 						>
 							<AgentAvatar className="size-7 shrink-0" decorative provider={selectedDetails.agentId} />
 							{/* Pane title: one step above row labels (15px), below the page heading. */}
@@ -1055,6 +1055,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 									installed={selectedDetails.isInstalled}
 									needsLogin={needsAuthentication(selectedDetails.agentId)}
 									onOpenAccount={() => setDetailTab("account")}
+									customEndpoint={selectedDetails.isInstalled ? agentAuthPlans.get(selectedDetails.agentId)?.customEndpoint : undefined}
 								/>
 							</TabsContent>
 							<TabsContent value="health" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
