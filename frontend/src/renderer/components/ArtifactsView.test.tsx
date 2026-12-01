@@ -77,6 +77,11 @@ vi.mock("../hooks/useSharedArtifacts", () => ({
 	sharedArtifactsQueryKey: ["shared-artifacts"],
 	useSharedArtifacts: () => ({ data: mocks.sharedFailed ? undefined : mocks.shared, isError: mocks.sharedFailed, refetch: mocks.refetchShared }),
 }));
+vi.mock("./SharedArtifactThumbnail", () => ({
+	SharedArtifactThumbnail: ({ row, previewLive }: { row: { shared?: { linkId: string } }; previewLive: boolean }) => (
+		<span data-link-id={row.shared?.linkId} data-live={String(previewLive)} data-testid="shared-artifact-thumbnail" />
+	),
+}));
 vi.mock("./SharedArtifactFrame", () => ({
 	// The control plane's answer is played by buttons: "Link opens" for a view that
 	// succeeded (as this account), "Link gone" for a 404, which shows the unavailable action.
@@ -1826,6 +1831,18 @@ describe("ArtifactsView Recently opened", () => {
 		renderView();
 		expect(screen.queryByText("roadmap.md")).not.toBeInTheDocument();
 		expect(within(recentList()).getAllByRole("listitem")).toHaveLength(3);
+	});
+
+	it("draws other people's links live on their Recently opened cards, their pages first in the live cap", () => {
+		seed([
+			{ ...opened("deck", "2026-10-13T00:00:00Z", "deck.html"), contentType: "text/html" },
+			{ ...opened("chart", "2026-10-12T23:00:00Z", "chart.png"), contentType: "image/png" },
+		]);
+		renderView();
+		const thumbnails = within(recentList()).getAllByTestId("shared-artifact-thumbnail");
+		expect(thumbnails.map((item) => [item.dataset.linkId, item.dataset.live])).toEqual([["deck", "true"], ["chart", "false"]]);
+		// Library keeps its icon-only shared cards and its own live previews.
+		expect(within(artifactList()).queryByTestId("shared-artifact-thumbnail")).not.toBeInTheDocument();
 	});
 
 	it("shows opened links even with no artifacts of one's own", () => {

@@ -228,18 +228,6 @@ export function ArtifactsView() {
 	const recentLayoutKey = useArtifactsViewStore((state) => String(state.collapsedSections.includes(RECENT_SECTION_ID)));
 	const recentCount = useRecentlyOpenedStore((state) => state.entries.length);
 	const grid = useVirtualGridRows(cards.length, scrollElement, `${recentLayoutKey}:${recentCount}:${view}`);
-	// Only the first few pages and PDFs render live; the rest show their thumbnail.
-	const livePreviews = useMemo(() => {
-		const live = new Set<string>();
-		for (const { row } of cards) {
-			if (live.size >= MAX_LIVE_PREVIEWS) break;
-			const remote = row.hostId && row.hostId !== LOCAL_HOST;
-			const page = row.kind === "html" && (row.cloud || (row.rawUrl && (row.inlineUrl || remote)));
-			const pdf = /\.pdf$/i.test(row.path) && (row.cloud || row.rawUrl);
-			if (page || pdf) live.add(artifactKey(row));
-		}
-		return live;
-	}, [cards]);
 	const createArtifact = useCreateArtifactSession();
 	const clearFilters = () => {
 		setQuery("");
@@ -429,6 +417,23 @@ export function ArtifactsView() {
 			.sort((left, right) => right.time - left.time)
 			.slice(0, view === "gallery" ? MAX_RECENT_GALLERY : MAX_RECENT_LIST);
 	}, [showSections, recentOthers, cards, view, untitled]);
+	// Only the first few pages and PDFs render live; the rest show their thumbnail.
+	// Someone else's page in the first two Recently opened cards (shown at every
+	// width) comes first: it has no snapshot to fall back on.
+	const livePreviews = useMemo(() => {
+		const live = new Set<string>();
+		for (const [index, item] of recentCards.entries()) {
+			if (index < 2 && "entry" in item && item.row.kind === "html") live.add(artifactKey(item.row));
+		}
+		for (const { row } of cards) {
+			if (live.size >= MAX_LIVE_PREVIEWS) break;
+			const remote = row.hostId && row.hostId !== LOCAL_HOST;
+			const page = row.kind === "html" && (row.cloud || (row.rawUrl && (row.inlineUrl || remote)));
+			const pdf = /\.pdf$/i.test(row.path) && (row.cloud || row.rawUrl);
+			if (page || pdf) live.add(artifactKey(row));
+		}
+		return live;
+	}, [recentCards, cards]);
 	const [confirmingRecentClear, setConfirmingRecentClear] = useState(false);
 	const removeRecent = (linkId: string) => {
 		useRecentlyOpenedStore.getState().remove(linkId);
@@ -498,7 +503,8 @@ export function ArtifactsView() {
 							owner="shared"
 							pinned={false}
 							view={view}
-							previewLive={false}
+							previewLive={livePreviews.has(artifactKey(item.row))}
+							sharedPreview
 							onPreview={openRecentShared}
 							openedAt={item.entry.openedAt}
 							onRemove={() => removeRecent(item.entry.linkId)}
@@ -894,7 +900,7 @@ function FilterOption({ checked, onToggle, children }: { checked: boolean; onTog
  * Opening it previews the file on this page; while selecting it toggles.
  */
 // Memoized: a row scrolling into view re-renders the list, and only the new cards need to render.
-const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, owner, pinned, view, previewLive = true, onPreview, selection, className, openedAt, onRemove }: {
+const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, owner, pinned, view, previewLive = true, onPreview, selection, className, openedAt, onRemove, sharedPreview }: {
 	row: ArtifactRow;
 	projectName: string;
 	placeName: string;
@@ -909,6 +915,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	openedAt?: string;
 	/** Takes it off Recently opened. */
 	onRemove?: () => void;
+	/** Someone else's link drawn live from its file host in the gallery (Recently opened). */
+	sharedPreview?: boolean;
 }) {
 	const { t } = useTranslation();
 	const id = artifactKey(row);
@@ -1043,6 +1051,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 			onPreview={open}
 			selection={selection}
 			openedAt={openedAt}
+			sharedPreview={sharedPreview}
 			actions={selection ? null : removeButton ?? (row.bundle || row.shared ? null : (
 				<DeferredArtifactActionsMenu
 					artifact={row}
