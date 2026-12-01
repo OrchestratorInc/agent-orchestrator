@@ -333,8 +333,8 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 						"gap-1 rounded-r-none px-2 text-xs",
 						"min-w-0 flex-1",
 						// The menu half stays live while this half is blocked, so the pair keeps one
-						// solid surface: only this half's words fade, never its face or edge.
-						"disabled:opacity-100",
+						// solid surface: only this half's words fade, never its face, edge or bevel.
+						"disabled:opacity-100 disabled:[box-shadow:var(--shadow-control-inset)]",
 						// The raised button draws its face, edge, hover and press from
 						// --button-color, so the merge green sets that, not just the fill.
 						primary.tone === "go" ? "[--button-color:var(--color-success)] text-on-foreground" : "",
