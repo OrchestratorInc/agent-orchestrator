@@ -457,6 +457,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersArtifactFileResponse":                     "ArtifactFileResponse",
 	"ControllersUpdateArtifactFileRequest":                "UpdateArtifactFileRequest",
 	"ControllersGitHubStatusResponse":                     "GitHubStatusResponse",
+	"ControllersGitHubRepositoryResponse":                 "GitHubRepositoryResponse",
 	"ControllersArtifactVersionQuery":                     "ArtifactVersionQuery",
 	"ControllersArtifactVersionSummary":                   "ArtifactVersionSummary",
 	"ControllersListArtifactVersionsResponse":             "ListArtifactVersionsResponse",
@@ -5234,6 +5235,12 @@ func prOperations() []operation {
 			method: http.MethodGet, path: "/api/v1/github/repos", id: "listGitHubRepos", tag: "github",
 			summary: "List repositories accessible with the stored GitHub token",
 			resps:   []respUnit{{http.StatusOK, map[string]any{"repos": []githubpat.Repo{}}}, {http.StatusUnauthorized, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/github/repository", id: "getGitHubRepository", tag: "github",
+			summary:    "Resolve a github.com repository URL to GitHub's current owner/name and the owner's avatar",
+			pathParams: []any{controllers.GitHubRepositoryQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.GitHubRepositoryResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}},
 		},
 	}
 }

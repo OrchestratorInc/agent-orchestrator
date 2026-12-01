@@ -80,7 +80,7 @@ const {
 		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
 		cloudSessionState: {
 			configured: false,
-			session: null as null | { user: { email: string; displayName?: string } },
+			session: null as null | { user: { email: string; displayName?: string; avatarUrl?: string } },
 			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
 			signIn: vi.fn(),
 			signOut: vi.fn().mockResolvedValue(undefined),
@@ -787,6 +787,40 @@ describe("Sidebar", () => {
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
 	});
 
+	it("retries a footer picture that failed once the account menu draws it, or the network returns", async () => {
+		const user = userEvent.setup();
+		cloudSessionState.configured = true;
+		cloudSessionState.status = "authenticated";
+		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park", avatarUrl: "https://example.com/ada.png" } };
+		renderSidebar();
+
+		const account = screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!;
+		// Initials stay under the picture until it loads.
+		expect(account).toHaveTextContent("AP");
+		fireEvent.error(account.querySelector("img")!);
+		expect(account.querySelector("img")).toBeNull();
+		expect(account).toHaveTextContent("AP");
+
+		await user.click(account);
+		const menu = await screen.findByRole("menu");
+		fireEvent.load(menu.querySelector("img")!);
+		const retried = account.querySelector("img")!;
+		expect(retried).toHaveAttribute("src", "https://example.com/ada.png");
+		fireEvent.load(retried);
+		expect(account).not.toHaveTextContent("AP");
+
+		fireEvent.error(account.querySelector("img")!);
+		expect(account.querySelector("img")).toBeNull();
+		act(() => {
+			window.dispatchEvent(new Event("online"));
+		});
+		// The retried picture is new: initials stay until it loads too.
+		expect(account.querySelector("img")).not.toBeNull();
+		expect(account).toHaveTextContent("AP");
+		fireEvent.load(account.querySelector("img")!);
+		expect(account).not.toHaveTextContent("AP");
+	});
+
 	it("keeps the Cloud sign-in when the sign-out is cancelled", async () => {
 		const user = userEvent.setup();
 		cloudSessionState.configured = true;
@@ -1203,6 +1237,10 @@ describe("Sidebar", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Archived sessions" }));
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
+		// The archive button doesn't toggle the section; its wrapper's padding does.
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(archiveAction as HTMLElement);
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
@@ -3256,6 +3294,10 @@ describe("Sidebar", () => {
 		expect(screen.getByText("Project One")).toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Show (more|fewer) projects/ })).not.toBeInTheDocument();
+
+		// The row's own padding beside the trailing + toggles it as well.
+		await user.click(screen.getByRole("button", { name: "Projects" }).parentElement as HTMLElement);
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("keeps the project list capped behind Show more while the sidebar is toggled off", () => {

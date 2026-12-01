@@ -38,7 +38,8 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
 import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { RenderFrame } from "./RenderFrame";
-import { artifactRenderRef, notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
+import { notifyRenderViewport, readArtifactRef, readRenderRef } from "./renderFrameModel";
+import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { HighlightedCodeText } from "./HighlightedCodeText";
 import { caretNotation, commandOutputText } from "./ansi";
 import { userMessageSurfaceStyle } from "./chatChrome";
@@ -67,7 +68,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { JumpToLatest } from "./JumpToLatest";
 import { useFlagValue, type Flag } from "./flag";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, followsAfterRest, matchesSend, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor } from "./timelineScroll";
+import { atTail, followsAfterRest, matchesSend, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
@@ -117,11 +118,13 @@ import {
 	canRollbackTurn,
 	conversationTimelineRenderPlan,
 	editableHumanTurns,
+	newestLiveGroupIndex,
 	sameEditableTurns,
 	countActivityNodes,
 	partitionTurnItems,
 	settledTurnItems,
 	readableConversationItems,
+	sameActivities,
 	startupPlacement,
 	summarizeActivities,
 	type ActivityNode,
@@ -140,8 +143,9 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
-import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, stripSenderPrefix } from "./automationMessages";
+import { ConversationHarness, LatestWorkerUpdates, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
+import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { SessionStartupView } from "../session/sessionStartup";
@@ -151,7 +155,9 @@ export type TimelineStartup = { view: SessionStartupView; visible: boolean; onRe
 
 type TimelineRow =
 	| { kind: "single"; key: string; items: [ConversationItem] }
-	| { kind: "activities"; key: string; items: ConversationActivity[] };
+	| { kind: "activities"; key: string; items: ConversationActivity[] }
+	// One PR's review comments and failing CI that came in back to back: one line.
+	| { kind: "pullRequestFeedback"; key: string; pullRequest: PullRequestRef; items: ConversationItem[] };
 
 /**
  * The groups, with each one that has not changed since the last render kept as
@@ -268,6 +274,13 @@ function Timeline({
 	// above as they scroll up change the content's size, and that must not read
 	// as a reason to pull them back down.
 	const followsTail = useRef(true);
+	// The same, for what the list draws from it (`visibleContentAnchor`). Set
+	// with the ref, through `setFollowsTail`.
+	const [following, setFollowing] = useState(true);
+	const setFollowsTail = useCallback((next: boolean) => {
+		followsTail.current = next;
+		setFollowing(next);
+	}, []);
 	// The list's own height and its content's, for `scrollToLatest`.
 	const viewportHeight = useRef(0);
 	const contentHeight = useRef(0);
@@ -427,7 +440,8 @@ function Timeline({
 	// Only while the turn is the newest row: room above a later row would be a gap.
 	// The message's row is measured from its first frame (so it is not redrawn
 	// once the room comes); the room follows once the keyboard is known.
-	const roomKey = sent && sent.index === groups.length - 1 ? groups[sent.index].key : undefined;
+	// PR feedback queued behind the running turn draws below it, and below its room.
+	const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;
 	const roomItem = roomKey ? sent?.item.id : undefined;
 	const room = roomKey && listHeight && roomKeyboard?.at === sentAt
 		? sentTurnRoom({ listHeight, keyboard: roomKeyboard?.keyboard ?? 0, topClear: underHeader + topInset + space.md, endPad, share: SENT_ROOM_SHARE })
@@ -439,7 +453,7 @@ function Timeline({
 	if (!sameEditableTurns(editsRef.current, nextEdits)) editsRef.current = nextEdits;
 	const edits = editsRef.current;
 	const latestForkTurnId = useMemo(() => latestForkableTurnId(snapshot.turns), [snapshot.turns]);
-	const stopFollowingTail = useCallback(() => { followsTail.current = false; }, []);
+	const stopFollowingTail = useCallback(() => setFollowsTail(false), [setFollowsTail]);
 	const { editDraft, editing, detached, startEdit, cancelEdit, submitEdit } = useMessageEdit({ items: snapshot.items, onEditMessage, onEditingChange, onStart: stopFollowingTail });
 	// Back closes the edit first, as Escape does on the desktop, rather than
 	// leaving the conversation with the draft. A JS back listener never hears
@@ -566,7 +580,7 @@ function Timeline({
 		if (sendScroll.current.pending !== undefined) followToLatest();
 		else scrollToLatest(false);
 	};
-	const jumpToLatest = () => { followsTail.current = true; setShowJump(false); scrollToLatest(true); };
+	const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
 
 	// The send's message is in the list: bring it up once, unless the person has
 	// their finger on the list. The move waits for the room below the message
@@ -577,7 +591,7 @@ function Timeline({
 		if (sentAt === undefined || broughtUp.current === sentAt) return;
 		broughtUp.current = sentAt;
 		if (dragging.current || (!followsTail.current && Date.now() - sentAt > SEND_INTENT_MS)) return;
-		followsTail.current = true;
+		setFollowsTail(true);
 		setShowJump(false);
 		sendScroll.current.awaiting = sentAt;
 		sendScroll.current.closesKeyboard = closesKeyboardRef.current;
@@ -626,12 +640,12 @@ function Timeline({
 		// turn never matched and the jump silently did nothing.
 		const index = groups.findIndex((group) => group.anchor === jumpToSequence || group.items.some((item) => item.sequence === jumpToSequence));
 		if (index >= 0) {
-			followsTail.current = index === groups.length - 1;
+			setFollowsTail(index === groups.length - 1);
 			setShowJump(!followsTail.current);
 			requestAnimationFrame(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: jumpViewPosition }));
 		}
 		onJumpHandled?.();
-	}, [groups, jumpToSequence, jumpViewPosition, onJumpHandled]);
+	}, [groups, jumpToSequence, jumpViewPosition, onJumpHandled, setFollowsTail]);
 
 	// The keyboard shrinks the list, so bring the prompt being edited back into view.
 	const editingTurnId = editDraft?.turnId;
@@ -701,7 +715,7 @@ function Timeline({
 					if (target === undefined || !isCurrent()) return;
 					// A move of ours, not the person's: the list stops following new
 					// output until it comes back to the end.
-					followsTail.current = false;
+					setFollowsTail(false);
 					listRef.current?.scrollToOffset({ offset: Math.max(target, Platform.OS === "ios" ? -underHeader : 0), animated: true });
 				};
 				if (fieldRevealOffset({ ...spans, offset: 0 }) === undefined) return;
@@ -712,7 +726,7 @@ function Timeline({
 				else scrollTo(scrollOffset.current);
 			})));
 		}));
-	}, [bottomInset, fieldReveals, topInset, underHeader]);
+	}, [bottomInset, fieldReveals, setFollowsTail, topInset, underHeader]);
 
 	if (plan.kind === "empty") openedAt.current = undefined;
 	if (plan.kind === "empty" && startup?.visible) {
@@ -755,7 +769,7 @@ function Timeline({
 		const offset = event.nativeEvent.contentOffset.y;
 		glide.place(offset);
 		const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
-		followsTail.current = released ? resting : followsAfterRest(releasedAt.current, offset, resting);
+		setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));
 		releasedAt.current = released ? { offset, atEnd: resting } : undefined;
 		setShowJump(!followsTail.current);
 		// A follow that resumes catches up on output that arrived meanwhile.
@@ -812,9 +826,10 @@ function Timeline({
 							updateCellsBatchingPeriod={32}
 							windowSize={5}
 							// Content off screen can resize (a page measured ahead, earlier history
-							// loading in); what is on screen stays put on both platforms.
-							maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-							onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
+							// loading in); what is on screen stays put on both platforms. Not on
+							// iOS while following the newest message (see `visibleContentAnchor`).
+							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}
+							onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
 							// Momentum after the person's own drag is still theirs. Android also
 							// reports momentum for the list's own animated scrolls (a send's
@@ -829,7 +844,7 @@ function Timeline({
 								// Whenever the list is not following, the jump to the newest message
 								// is offered, on this path and in `settle`.
 								const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
-								if (!dragging.current && resting) followsTail.current = true;
+								if (!dragging.current && resting) setFollowsTail(true);
 								setShowJump(!followsTail.current && !resting);
 								notifyRenderViewport();
 							}}
@@ -994,9 +1009,11 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	// `measured`: drawn in the turn itself, not inside the fold (see `roomStyleFor`).
 	const renderRows = (list: ConversationItem[], measured = true) => activityRuns(list).map((row) => row.kind === "activities"
 		? <ActivityRun key={row.key} activities={row.items} />
-		: measured && row.items[0].id === roomItem
-			? <View key={row.key} onLayout={placeRoom}>{renderItem(row.items[0])}</View>
-			: renderItem(row.items[0], row.key));
+		: row.kind === "pullRequestFeedback"
+			? <PullRequestFeedbackLine key={row.key} messages={row.items} queued={group.turn?.state === "queued"} />
+			: measured && row.items[0].id === roomItem
+				? <View key={row.key} onLayout={placeRoom}>{renderItem(row.items[0])}</View>
+				: renderItem(row.items[0], row.key));
 	const renderItem = (item: ConversationItem, key?: string) => <TimelineItem key={key} item={item} sessionId={sessionId} conversationId={conversationId} completed={group.turn?.state === "completed" && !group.turn.rolledBack} approvalPending={approvalPending} inputPending={inputPending} onDecide={onDecide} onResolveInput={onResolveInput} onEdit={item.turnId && editableTurns?.has(item.turnId) ? onEditMessage : undefined} editor={editorFor(item)} answeredBelow={answeredBelow} />;
 	if (startup) {
 		// The checklist sits exactly where the Working row will, under the brief,
@@ -1175,10 +1192,9 @@ const TimelineItem = memo(function TimelineItem({
 	// A page the agent published with html_render / ao render.
 	const render = item.activityKind === "system" ? readRenderRef(item.detail) : undefined;
 	if (render) return <RenderFrame render={render} />;
-	// An HTML page the agent reported with ao report --artifact, in the same frame.
+	// An HTML page the agent reported with ao report --artifact: named, not framed.
 	const artifact = item.activityKind === "system" ? readArtifactRef(item.detail) : undefined;
-	const artifactPage = artifact ? artifactRenderRef(sessionId, artifact) : undefined;
-	if (artifact && artifactPage) return <RenderFrame render={artifactPage} artifact={{ sessionId, path: artifact.path }} />;
+	if (artifact) return <ReportedArtifactRow sessionId={sessionId} artifact={artifact} reportedAt={item.createdAt} />;
 	if (item.detail?.event === "auth.reauth_required") return <SystemSignal icon="key" danger title="The provider asked you to sign in again" detail={item.detail.reason} />;
 	const handoff = accountHandoffNote(item.detail);
 	if (handoff) return <AccountHandoffRow note={handoff} />;
@@ -1385,6 +1401,13 @@ function activityRuns(items: ConversationItem[]): TimelineRow[] {
 			item.activityKind !== "reasoning" &&
 			item.detail?.event === undefined;
 		const previous = rows[rows.length - 1];
+		const pullRequest = pullRequestFeedbackOf(item);
+		if (pullRequest) {
+			// Keyed by its first message, so the line stays mounted as more arrive.
+			if (previous?.kind === "pullRequestFeedback" && samePullRequest(previous.pullRequest, pullRequest)) previous.items.push(item);
+			else rows.push({ kind: "pullRequestFeedback", key: `pr-feedback:${item.id}`, pullRequest, items: [item] });
+			continue;
+		}
 		if (runnable && previous?.kind === "activities" && previous.items[0]?.turnId === item.turnId) {
 			previous.items.push(item);
 		} else if (runnable) {
@@ -1548,7 +1571,9 @@ function PlanActivity({ activity }: { activity: ConversationActivity }) {
 			><Feather name="list" size={iconSize.xs} color={t.textTertiary} /><Text style={styles.planTitle}>{activity.summary || "Plan updated"}</Text><FoldChevron open={open} color={t.textTertiary} /></Pressable>{open ? <View style={styles.planBody}><Text style={styles.detailCopy}>{activity.detail?.text || activity.summary}</Text></View> : null}</View>;
 }
 
-function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
+// Memoised by its members: a live read re-renders the running turn, and every
+// run in it used to render again with it, though only the newest had changed.
+const ActivityRun = memo(function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
@@ -1576,7 +1601,7 @@ function ActivityRun({ activities }: { activities: ConversationActivity[] }) {
 		</Pressable>
 		{open ? <View style={styles.runDetail}>{hierarchy.map((node) => <ActivityTree key={node.activity.id} node={node} />)}</View> : null}
 	</View>;
-}
+}, (prev, next) => sameActivities(prev.activities, next.activities));
 
 function ActivityTree({ node }: { node: ActivityNode }) {
 	return <View><ActivityRow activity={node.activity} />{node.children.length ? <NestedAgentRun nodes={node.children} /> : null}</View>;

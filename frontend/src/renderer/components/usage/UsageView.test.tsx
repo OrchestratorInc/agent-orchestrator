@@ -20,14 +20,12 @@ vi.mock("../../hooks/useUsageReport", () => ({
 		mocks.report(days, offset, projectId);
 		return { data: undefined, isLoading: false, isFetching: false, error: null, isPlaceholderData: false, refetch: mocks.reportRefetch };
 	},
-	useUsageLimitWindows: () => ({ data: undefined, isLoading: false, isFetching: false, error: null, refetch: vi.fn() }),
 }));
 vi.mock("../../hooks/useAgentAccounts", () => ({
 	useAgentAccounts: () => ({ data: [], isLoading: false, isFetching: false, error: null }),
 	useAgentAccountActions: () => ({ refresh: vi.fn() }),
 }));
 vi.mock("./UsageLimits", () => ({ UsageLimits: () => <p>Limits content</p> }));
-vi.mock("./UsageWindows", () => ({ UsageWindows: () => <p>Windows content</p> }));
 
 function renderView() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -58,13 +56,6 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Previous period" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
-	});
-
-	it("offers the experimental windows view only in developer mode", () => {
-		useUiStore.setState({ developerMode: true });
-		renderView();
-		const views = screen.getByRole("group", { name: "Usage view" });
-		expect(within(views).getByRole("button", { name: /Windows/ })).toHaveTextContent("Experimental");
 	});
 
 	it("filters spend by project from the Filter menu and clears it from the chip", async () => {
