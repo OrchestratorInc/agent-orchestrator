@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	moderncsqlite "modernc.org/sqlite"
@@ -112,17 +113,22 @@ func openSearchFile(dataDir, owner string) (*sql.DB, error) {
 	return db, nil
 }
 
-// searchFileDamaged reports whether err says search.db's contents are unusable.
-func searchFileDamaged(err error) bool {
+func searchErrorHasBaseCode(err error, codes ...int) bool {
 	var sqliteErr *moderncsqlite.Error
 	if !errors.As(err, &sqliteErr) {
 		return false
 	}
-	switch sqliteErr.Code() & 0xff {
-	case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
-		return true
-	}
-	return false
+	return slices.Contains(codes, sqliteErr.Code()&0xff)
+}
+
+// searchFileDamaged reports whether err says search.db's contents are unusable.
+func searchFileDamaged(err error) bool {
+	return searchErrorHasBaseCode(err, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+}
+
+// searchDatabaseBusy reports whether err is transient SQLite lock contention.
+func searchDatabaseBusy(err error) bool {
+	return searchErrorHasBaseCode(err, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 }
 
 // removeSearchFiles deletes search.db and its WAL files.
@@ -165,6 +171,12 @@ func ensureSearchSchema(db *sql.DB, owner string) error {
 		if err == nil && recorded == owner {
 			for _, stmt := range searchSchemaIndexes {
 				if _, idxErr := db.ExecContext(ctx, stmt); idxErr != nil {
+					if searchDatabaseBusy(idxErr) {
+						// Defer optional upgrade index creation rather than
+						// disabling search for the process lifetime when
+						// another writer holds search.db past busy_timeout.
+						return nil
+					}
 					return fmt.Errorf("ensure session search index: %w", idxErr)
 				}
 			}

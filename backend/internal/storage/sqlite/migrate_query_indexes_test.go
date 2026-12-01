@@ -242,3 +242,93 @@ func TestSearchDBEnsureIndexesOnReopen(t *testing.T) {
 		t.Errorf("expected DELETE FROM session_search_sources to use idx_session_search_sources_session, got:\n%s", joined)
 	}
 }
+
+func TestSearchDBDefersMissingIndexesOnBusy(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// Simulate an upgraded search.db missing the new indexes while another
+	// connection holds search.db's write lock across busy_timeout.
+	locker, err := sql.Open("sqlite", searchDatabaseURI(dir)+searchPragmas)
+	if err != nil {
+		t.Fatalf("open locker search.db: %v", err)
+	}
+	defer func() { _ = locker.Close() }()
+	if _, err := locker.Exec(`DROP INDEX IF EXISTS idx_session_search_sources_session; DROP INDEX IF EXISTS idx_session_search_docs_session_seq;`); err != nil {
+		t.Fatalf("drop new search indexes: %v", err)
+	}
+	var owner string
+	if err := locker.QueryRow(`SELECT value FROM session_search_meta WHERE key = 'owner'`).Scan(&owner); err != nil {
+		t.Fatalf("read search owner: %v", err)
+	}
+
+	tx, err := locker.Begin()
+	if err != nil {
+		t.Fatalf("begin lock tx: %v", err)
+	}
+	if _, err := tx.Exec(`UPDATE session_search_meta SET value = value WHERE key = 'owner'`); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("acquire write lock: %v", err)
+	}
+
+	shortBusyDB, err := sql.Open("sqlite", searchDatabaseURI(dir)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(10)")
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("open contended search.db: %v", err)
+	}
+	if err := ensureSearchSchema(shortBusyDB, owner); err != nil {
+		_ = shortBusyDB.Close()
+		_ = tx.Rollback()
+		t.Fatalf("ensureSearchSchema on busy db = %v, want nil (deferred)", err)
+	}
+	_ = shortBusyDB.Close()
+
+	// Non-busy errors must still propagate rather than silently succeeding.
+	roDB, err := sql.Open("sqlite", searchDatabaseURI(dir)+"?mode=ro&_pragma=busy_timeout(10)")
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("open read-only search.db: %v", err)
+	}
+	if err := ensureSearchSchema(roDB, owner); err == nil || !strings.Contains(err.Error(), "ensure session search index") {
+		_ = roDB.Close()
+		_ = tx.Rollback()
+		t.Fatalf("ensureSearchSchema on read-only db = %v, want ensure session search index error", err)
+	}
+	_ = roDB.Close()
+
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("release lock tx: %v", err)
+	}
+	_ = locker.Close()
+
+	// Once the lock is gone, reopening creates the deferred indexes.
+	st, err = Open(dir)
+	if err != nil {
+		t.Fatalf("reopen after lock release: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.SessionSearchUnavailable(); err != nil {
+		t.Fatalf("search unavailable after lock release: %v", err)
+	}
+
+	sdb, err := sql.Open("sqlite", searchDatabaseURI(dir)+searchPragmas)
+	if err != nil {
+		t.Fatalf("open search.db after reopen: %v", err)
+	}
+	defer func() { _ = sdb.Close() }()
+	for _, name := range []string{"idx_session_search_sources_session", "idx_session_search_docs_session_seq"} {
+		var count int
+		if err := sdb.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Errorf("expected deferred index %s after reopen, got count=%d", name, count)
+		}
+	}
+}
