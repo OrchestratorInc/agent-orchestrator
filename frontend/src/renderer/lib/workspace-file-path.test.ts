@@ -57,6 +57,29 @@ describe("workspace file lookup for a catalog", () => {
 		expect(find("/repo/notes/")).toBe("notes/");
 	});
 
+	it("does not match shell commands or mismatched directories by basename or suffix", () => {
+		const paths = [
+			"src/a.ts",
+			"frontend/src/renderer/components/chat/SessionChatSurface.test.tsx",
+			"frontend/src/renderer/components/chat/ChatWorkspace.test.tsx",
+		];
+		const find = createWorkspaceFileLookup(paths);
+		const nonMatches = [
+			"vitest run src/renderer/components/chat/SessionChatSurface.test.tsx src/renderer/components/chat/ChatWorkspace.test.tsx",
+			"vitest run ./src/a.ts",
+			"cat /repo/src/a.ts",
+			"/Users/me/repo/src/a.ts /Users/me/repo/src/b.ts",
+			"/usr/bin/vitest ./src/a.ts",
+			"elsewhere/a.ts",
+		];
+		for (const reference of nonMatches) {
+			expect(find(reference), reference).toBeUndefined();
+			expect(findWorkspaceFilePath(reference, paths), reference).toBeUndefined();
+		}
+		expect(find("/Users/My Name/repo/src/a.ts")).toBe("src/a.ts");
+		expect(findWorkspaceFilePath("/Users/My Name/repo/src/a.ts", paths)).toBe("src/a.ts");
+	});
+
 	it("matches the linear resolver across path forms and catalog collisions", () => {
 		const catalogs = [
 			[], [""], ["/", ""], ["src/a.ts", "b.ts", "dir/", " spaced/file.ts "],

@@ -675,7 +675,7 @@ const ORIGIN_PREVIEW_COMPONENTS: Components = {
 		? <MarkdownLink href={href}>{children}</MarkdownLink>
 		: <>{children}</>,
 	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
-	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code">{children}</code>,
+	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code [overflow-wrap:anywhere]">{children}</code>,
 };
 
 /**
@@ -828,7 +828,7 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const name = <span {...positions} data-excerpt-kind="inline-code">{children}</span>;
 	if (insideArtifactLink) return name;
 	const code = (
-		<code {...positions} data-excerpt-kind="inline-code" className="rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code">
+		<code {...positions} data-excerpt-kind="inline-code" className="rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]">
 			{children}
 		</code>
 	);
@@ -849,13 +849,13 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 				data-excerpt-include=""
 				onClick={openFile}
 				aria-label={`Open ${file.filePath} in Files`}
-				className="group mx-0.5 inline rounded"
+				className="group mx-0.5 inline max-w-full rounded"
 			>
 				{/* The tint sits on the chip's inline span, sized like a plain code chip (a
 				    button's box follows the line height and would grow it). Its icon stays
 				    outside the code element, whose text alone carries the excerpt offsets. */}
 				<FileChip path={file.filePath}>
-					<code {...positions} data-excerpt-kind="inline-code" className="text-chat-file-foreground">
+					<code {...positions} data-excerpt-kind="inline-code" className="text-chat-file-foreground [overflow-wrap:anywhere]">
 						{children}
 					</code>
 				</FileChip>
