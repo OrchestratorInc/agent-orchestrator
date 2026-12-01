@@ -79,6 +79,9 @@ func newBotCommand(ctx *commandContext) *cobra.Command {
 			"Bots have no project. Deleting a bot stops its sessions and removes its folder; bots are never archived.",
 	}
 	cmd.AddCommand(newBotListCommand(ctx), newBotCreateCommand(ctx), newBotShowCommand(ctx), newBotDeleteCommand(ctx))
+	// TODO(bots): a command that asks a bot to do something (it calls the bot
+	// service's Invoke) belongs here with the external and @-tag invocation
+	// work. Until then the bot's own chat is its only caller.
 	return cmd
 }
 

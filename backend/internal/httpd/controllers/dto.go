@@ -5500,14 +5500,6 @@ type ReplaceBotReposRequest struct {
 	Repos []BotRepoRequest `json:"repos" maxItems:"64"`
 }
 
-// InvokeBotRequest is the body of POST /api/v1/bots/{botId}/messages. The
-// request is queued on the bot's home session and handled in order.
-type InvokeBotRequest struct {
-	Message string `json:"message" maxLength:"102400" description:"What the bot is asked to do."`
-	From    string `json:"from,omitempty" maxLength:"256" description:"Caller other than the user in the bot's chat, such as a session or an app."`
-	Context string `json:"context,omitempty" maxLength:"102400" description:"What the caller hands the bot to work on top of."`
-}
-
 // BotRepoResponse is one repo of a bot.
 type BotRepoResponse struct {
 	ID            string              `json:"id"`

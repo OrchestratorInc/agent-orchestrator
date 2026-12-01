@@ -16,7 +16,7 @@ import (
 )
 
 // maxBotBodyBytes bounds a bot request body: a definition with its repos'
-// setup, or one invocation with its context.
+// setup.
 const maxBotBodyBytes = 512 << 10
 
 // BotService is the controller-facing bot contract.
@@ -28,11 +28,10 @@ type BotService interface {
 	Update(ctx context.Context, id domain.BotID, in botsvc.UpdateInput) (domain.Bot, error)
 	ReplaceRepos(ctx context.Context, id domain.BotID, in []botsvc.RepoInput) ([]domain.BotRepo, error)
 	Delete(ctx context.Context, id domain.BotID) error
-	Invoke(ctx context.Context, id domain.BotID, in botsvc.InvokeInput) error
 }
 
-// BotsController owns the /bots routes: local bots, their repos, and requests
-// to them. Bots have no project.
+// BotsController owns the /bots routes: local bots and their repos. Bots have
+// no project.
 type BotsController struct {
 	Svc BotService
 }
@@ -45,7 +44,9 @@ func (c *BotsController) Register(r chi.Router) {
 	r.Patch("/bots/{botId}", c.update)
 	r.Delete("/bots/{botId}", c.delete)
 	r.Put("/bots/{botId}/repos", c.replaceRepos)
-	r.Post("/bots/{botId}/messages", c.invoke)
+	// TODO(bots): a route that calls the bot service's Invoke belongs here
+	// with the external and @-tag invocation work. Until then the bot's own
+	// chat is its only caller.
 }
 
 func (c *BotsController) list(w http.ResponseWriter, r *http.Request) {
@@ -173,27 +174,6 @@ func (c *BotsController) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// invoke queues a request on the bot's home session.
-func (c *BotsController) invoke(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "POST", "/api/v1/bots/{botId}/messages")
-		return
-	}
-	id, ok := botIDParam(w, r)
-	if !ok {
-		return
-	}
-	var req InvokeBotRequest
-	if !decodeBotBody(w, r, &req) {
-		return
-	}
-	if err := c.Svc.Invoke(r.Context(), id, botsvc.InvokeInput{Message: req.Message, From: req.From, Context: req.Context}); err != nil {
-		writeBotError(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusAccepted)
-}
-
 func (c *BotsController) writeBot(w http.ResponseWriter, r *http.Request, status int, bot domain.Bot) {
 	repos, err := c.Svc.Repos(r.Context(), bot.ID)
 	if err != nil {
@@ -273,10 +253,10 @@ func botAPIError(err error) error {
 		errors.Is(err, domain.ErrInvalidBotSettings),
 		errors.Is(err, domain.ErrInvalidBotRepo):
 		return apierr.Invalid("BOT_INVALID", err.Error(), nil)
-	case errors.Is(err, botsvc.ErrEmptyRequest):
-		return apierr.Invalid("BOT_MESSAGE_REQUIRED", err.Error(), nil)
-	case errors.Is(err, botsvc.ErrNoHomeSession):
-		return apierr.Conflict("BOT_NO_HOME_SESSION", err.Error(), nil)
+	case errors.Is(err, domain.ErrBotSessionNotOwned):
+		return apierr.Conflict("BOT_SESSION_NOT_OWNED", err.Error(), nil)
+	case errors.Is(err, domain.ErrBotRepoNotOwned):
+		return apierr.Conflict("BOT_REPO_NOT_OWNED", err.Error(), nil)
 	case errors.As(err, &typed):
 		return typed
 	case errors.Is(err, botsvc.ErrHomeSession):
