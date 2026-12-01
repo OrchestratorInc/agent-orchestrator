@@ -343,7 +343,7 @@ func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Cli
 	if _, ok := c.verifiedHosts.Load(key); ok {
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/identity", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/identity", http.NoBody)
 	if err != nil {
 		return err
 	}
