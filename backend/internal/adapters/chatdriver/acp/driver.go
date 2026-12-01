@@ -1479,14 +1479,11 @@ func sdkMadeRequestError(err *acpsdk.RequestError) bool {
 	return ok
 }
 
-// isACPCancelled reports whether err represents a cancelled ACP request:
-// either a Go context cancellation, a JSON-RPC -32800 RequestCancelled error
-// (including the RequestError the ACP SDK synthesizes when a prompt context is
-// cancelled), or an SDK-synthesized internal error carrying "context canceled".
-func isACPCancelled(err error) bool {
-	if errors.Is(err, context.Canceled) {
-		return true
-	}
+// isACPRequestCancelled reports a JSON-RPC "Request cancelled" (-32800)
+// answer or an SDK-synthesized internal error carrying "context canceled":
+// the peer or prompt context stopped the request on purpose, so the turn it
+// ends was interrupted, not failed.
+func isACPRequestCancelled(err error) bool {
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) {
 		return false

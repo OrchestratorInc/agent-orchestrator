@@ -28,14 +28,14 @@ import {
 } from "../../hooks/useAgentReadinessQuery";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
-import { useMigrationOffer } from "../../hooks/useMigrationOffer";
 import {
 	githubAuthRequirementQueryOptions,
 	systemRequirementsQueryKey,
 	useGitHubAuthRequirement,
 	useSystemRequirementsGate,
 } from "../../hooks/useSystemRequirementsGate";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import type { AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
@@ -175,7 +175,14 @@ function storeStep(step: Step | null) {
 export function FirstRunOnboarding() {
 	const { daemonStatus } = useShell();
 	const workspaceQuery = useWorkspaceQuery();
-	const migrationOffer = useMigrationOffer();
+	// The workspace query reports only the local list as loaded. Cloud projects,
+	// own and shared, count as projects too, so wait for them while they load; a signed-out
+	// (disabled) or failed cloud query does not hold onboarding back.
+	// The own-project query stays disabled until the organization resolves, so
+	// that lookup is waited on first.
+	const cloudOrg = useCloudOrg();
+	const cloudProjects = useCloudProjectsQuery();
+	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
@@ -192,7 +199,9 @@ export function FirstRunOnboarding() {
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
 		workspaceQuery.isSuccess &&
-		(usesPreviewWorkspaceData || !migrationOffer.isPending);
+		!cloudOrg.isLoading &&
+		!cloudProjects.isLoading &&
+		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
 		let mounted = true;
@@ -212,14 +221,14 @@ export function FirstRunOnboarding() {
 
 	useEffect(() => {
 		if (status !== "pending" || !ready || open) return;
-		if (projectCount > 0 || migrationOffer.data?.show) {
+		if (projectCount > 0) {
 			// A run left open on an earlier launch ends here, for the person.
 			supersedeOnboardingRun();
 			markSeen();
 			return;
 		}
 		setOpen(true);
-	}, [migrationOffer.data?.show, open, projectCount, ready, status]);
+	}, [open, projectCount, ready, status]);
 
 	// Developer mode's Replay onboarding: start again from the first page,
 	// whatever the first-run flag and the projects say.
