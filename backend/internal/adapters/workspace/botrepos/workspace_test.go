@@ -316,3 +316,40 @@ func TestEnsureReusesCopiesOfALinkedCheckout(t *testing.T) {
 		t.Fatalf("reconcile dropped a copy of the linked checkout: %v", err)
 	}
 }
+
+// A copy is kept when its source checkout cannot be read for now: an unknown
+// identity is not a mismatch.
+func TestReconcileKeepsACopyWhoseSourceIsAway(t *testing.T) {
+	ctx := context.Background()
+	main := newRepo(t, "web")
+	linked := filepath.Join(t.TempDir(), "web-linked")
+	git(t, main, "worktree", "add", "-q", "-b", "feature", linked)
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, err := w.SessionDir("bot-1", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos := []Repo{{Name: "web", Path: linked, Ref: "main"}}
+	if _, err := w.Ensure(ctx, folder, repos); err != nil {
+		t.Fatal(err)
+	}
+	away := linked + "-away"
+	if err := os.Rename(linked, away); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Reconcile(ctx, folder, repos); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "web")); err != nil {
+		t.Fatalf("copy removed while its source was away: %v", err)
+	}
+	if _, err := w.Ensure(ctx, folder, repos); err == nil || strings.Contains(err.Error(), "in the way") {
+		t.Fatalf("ensure with the source away = %v, want the read error", err)
+	}
+	if err := os.Rename(away, linked); err != nil {
+		t.Fatal(err)
+	}
+	if placed, err := w.Ensure(ctx, folder, repos); err != nil || placed[0].Created {
+		t.Fatalf("ensure once the source is back: %+v %v", placed, err)
+	}
+}
