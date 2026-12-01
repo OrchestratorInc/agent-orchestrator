@@ -221,7 +221,7 @@ export function loadAccountState(): Promise<AccountState> {
 		const stored = await readStored();
 		// A sign-in still open in the browser when the app was closed or
 		// reclaimed: its callback can still arrive, so it is still signing in.
-		const waiting = (!stored || stored.expired) && (await readAttempts()).length > 0;
+		const waiting = (!stored || stored.expired) && (await liveAttempts()).length > 0;
 		const next: AccountState = waiting ? { kind: "signing-in", ...(stored ? { account: person(stored) } : {}), waitingForBrowser: true } : stateFrom(stored);
 		if (generation === accountGeneration && state.kind !== "signing-in" && state.kind !== "sign-in-failed") setState(next);
 		return state;
@@ -275,8 +275,13 @@ export function clearPreviousAccount(id: string): Promise<void> {
 // recent attempt's callback finishes the sign-in: one whose tab was left open
 // from an earlier try included. Whichever arrives first wins; every attempt
 // is consumed with it, so the same callback twice does nothing.
+//
+// Android can't close a Custom Tab, so Cancel leaves its tab open, and the
+// next sign-in brings that tab back with its own page rather than a new one.
+// A cancelled attempt is therefore kept, marked: its callback alone does
+// nothing, and the next sign-in on Android picks it up again.
 
-type Attempt = { state: string; verifier: string; url: string; createdAt: number };
+type Attempt = { state: string; verifier: string; url: string; createdAt: number; cancelled?: true };
 
 async function readAttempts(now = Date.now()): Promise<Attempt[]> {
 	try {
@@ -286,6 +291,15 @@ async function readAttempts(now = Date.now()): Promise<Attempt[]> {
 	} catch {
 		return [];
 	}
+}
+
+/** Attempts whose callback may still sign in: not cancelled. */
+async function liveAttempts(): Promise<Attempt[]> {
+	return (await readAttempts()).filter((attempt) => !attempt.cancelled);
+}
+
+function writeAttempts(attempts: Attempt[]): Promise<void> {
+	return SecureStore.setItemAsync(ATTEMPTS_KEY, JSON.stringify(attempts.slice(-MAX_ATTEMPTS)));
 }
 
 function clearAttempts(): Promise<void> {
@@ -355,11 +369,21 @@ async function startAttempt(): Promise<Attempt> {
 	const attempt = { state: attemptState, verifier, url: url.toString(), createdAt: Date.now() };
 	// Kept before the browser opens: the callback may come to a runtime that
 	// has never seen this one.
-	await mutateCredentials(async () => {
-		const kept = [...(await readAttempts()), attempt].slice(-MAX_ATTEMPTS);
-		await SecureStore.setItemAsync(ATTEMPTS_KEY, JSON.stringify(kept));
-	});
+	await mutateCredentials(async () => writeAttempts([...(await readAttempts()), attempt]));
 	return attempt;
+}
+
+/**
+ * Android: the attempt whose Custom Tab may still be open, to open again: the
+ * browser shows that tab, not a new page. A cancelled one is taken back up.
+ */
+async function reopenAttempt(): Promise<Attempt | undefined> {
+	return mutateCredentials(async () => {
+		const attempts = await readAttempts();
+		const latest = attempts.at(-1);
+		if (latest?.cancelled) await writeAttempts(attempts.map((attempt) => attempt === latest ? { ...attempt, cancelled: undefined } : attempt));
+		return latest ? { ...latest, cancelled: undefined } : undefined;
+	});
 }
 
 /**
@@ -376,7 +400,7 @@ export async function signInToAccount({ resume = false }: { resume?: boolean } =
 	const before = state;
 	setState({ kind: "signing-in", ...(shownPerson(before) ? { account: shownPerson(before)! } : {}) });
 	try {
-		const latest = resume ? (await readAttempts()).at(-1) : undefined;
+		const latest = resume ? (await liveAttempts()).at(-1) : Platform.OS === "android" ? await reopenAttempt() : undefined;
 		const attempt = latest ?? await startAttempt();
 		if (Platform.OS === "android") {
 			stopWaitingForBrowser?.();
@@ -396,7 +420,8 @@ export async function signInToAccount({ resume = false }: { resume?: boolean } =
 
 /** Stop the sign-in under way; a callback for it that arrives later changes nothing. */
 export async function cancelSignIn(): Promise<void> {
-	await mutateCredentials(clearAttempts);
+	// Kept, marked: its tab stays open on Android (see Sign-in attempts).
+	await mutateCredentials(async () => writeAttempts((await readAttempts()).map((attempt) => ({ ...attempt, cancelled: true as const }))));
 	await restoreAfterSignIn();
 	emit({ type: "sign-in", result: "cancelled" });
 	settleSignIn({ account: null });
@@ -423,7 +448,7 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	try { callback = new URL(url); } catch { return null; }
 	if (callback.protocol !== "ao-app:" || callback.hostname !== "callback") return null;
 	const match = await mutateCredentials(async () => {
-		const found = (await readAttempts()).find((attempt) => attempt.state === callback.searchParams.get("state"));
+		const found = (await liveAttempts()).find((attempt) => attempt.state === callback.searchParams.get("state"));
 		// Consumed together: one sign-in per callback, and no second one from a duplicate.
 		if (found) await clearAttempts();
 		return found;

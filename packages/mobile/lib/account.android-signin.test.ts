@@ -176,6 +176,39 @@ it("lets the person cancel a sign-in left in the browser", async () => {
 	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
 });
 
+// Cancel can't close the Custom Tab (Android has no API for it), so the next
+// sign-in brings that tab back with its own page: the sign-in it opens is that
+// tab's, and finishing there signs in the first time.
+it("signs in again after a cancel through the Custom Tab the cancel left open", async () => {
+	const { account, redirectSystemPath } = await load();
+	void account.signInToAccount();
+	await flush();
+	const leftOpen = opened().at(-1)!.searchParams.get("state")!;
+	await account.cancelSignIn();
+	await flush();
+
+	const again = track(account.signInToAccount());
+	await flush();
+	expect(opened().at(-1)!.searchParams.get("state")).toBe(leftOpen);
+	redirectSystemPath({ path: callback(leftOpen), initial: false });
+	await flush();
+	expect(again).toMatchObject({ state: "resolved", value: PERSON });
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+	expect(exchanges).toHaveLength(1);
+});
+
+it("does not reopen a cancelled sign-in as waiting after a restart", async () => {
+	{
+		const { account } = await load();
+		void account.signInToAccount();
+		await flush();
+		await account.cancelSignIn();
+	}
+	vi.resetModules();
+	const { account } = await load();
+	await expect(account.loadAccountState()).resolves.toEqual({ kind: "signed-out" });
+});
+
 // iOS's auth session hands the callback straight back and never leaves the app.
 it("signs in on iOS through the auth session, as before", async () => {
 	platform.OS = "ios";
