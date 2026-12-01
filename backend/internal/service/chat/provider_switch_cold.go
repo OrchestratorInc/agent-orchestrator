@@ -89,27 +89,24 @@ func (s *Service) commitProviderSwitch(
 		targetRecord.Metadata.ControllerGeneration = started.ControllerGeneration
 		targetRecord.Metadata.Model, targetRecord.Metadata.Effort = request.Model, request.Effort
 		targetRecord.UpdatedAt = s.now()
-		var switchActivity domain.ConversationActivity
-		if source.recordMarker || source.chatPermissions != source.permissions {
-			marker := providerSwitchActivityDetail{
-				Event: "provider_switch", SourceHarness: source.harness,
-				TargetHarness: request.TargetHarness, BranchID: started.ProviderBoundary.ID,
-				SourceModel: source.model, TargetModel: request.Model, TargetEffort: request.Effort,
-				TargetAutoCompactWindow: source.autoCompactWindow,
-				PermissionMode:          source.permissions,
-				Silent:                  !source.recordMarker,
-			}
-			if source.chatPermissions != source.permissions {
-				marker.ChatPermissionMode = source.chatPermissions
-			}
-			detail, _ := json.Marshal(marker)
-			switchActivity = domain.ConversationActivity{
-				ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
-				Status:  domain.ActivityStatusCompleted,
-				Summary: "Switched provider from " + string(source.harness) + " to " + string(request.TargetHarness),
-				Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
-				ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
-			}
+		marker := providerSwitchActivityDetail{
+			Event: "provider_switch", SourceHarness: source.harness,
+			TargetHarness: request.TargetHarness, BranchID: started.ProviderBoundary.ID,
+			SourceModel: source.model, TargetModel: request.Model, TargetEffort: request.Effort,
+			TargetAutoCompactWindow: source.autoCompactWindow,
+			PermissionMode:          source.permissions,
+			Silent:                  !source.recordMarker,
+		}
+		if source.chatPermissions != source.permissions {
+			marker.ChatPermissionMode = source.chatPermissions
+		}
+		detail, _ := json.Marshal(marker)
+		switchActivity := domain.ConversationActivity{
+			ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
+			Status:  domain.ActivityStatusCompleted,
+			Summary: "Switched provider from " + string(source.harness) + " to " + string(request.TargetHarness),
+			Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
+			ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
 		}
 		// The target's settings are saved with the switch, so the source never
 		// resumes with them, whether the target fails or the daemon dies first.

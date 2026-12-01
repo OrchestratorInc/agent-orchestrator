@@ -873,7 +873,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// The transcript draws the "Switched" line from this while the daemon works,
 					// except on an untouched chat where no prior conversation is being handed over.
 					const hasPriorConversation = Boolean(
-						snapshot && (snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
+						snapshot && (snapshot.hasMoreBefore || snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
 					);
 					const switchDisplay = currentHarness && hasPriorConversation
 						? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }

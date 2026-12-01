@@ -51,7 +51,8 @@ type providerSwitchActivityDetail struct {
 	PermissionMode     ports.PermissionMode `json:"permissionMode,omitempty"`
 	ChatPermissionMode ports.PermissionMode `json:"chatPermissionMode,omitempty"`
 	// Silent hides the marker from the transcript when an untouched chat switched
-	// before its first message and only recorded the marker to remember ChatPermissionMode.
+	// before its first message, while keeping the newest marker aligned with the
+	// current agent for permission-mode restoration.
 	Silent bool `json:"silent,omitempty"`
 }
 
