@@ -163,6 +163,11 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 		refetchInterval: args.visible === false
 			? false as const
 			: (query: ReviewSummaryQuery) => reviewSummaryPollInterval(reviewSummaryFailedPolls(query)),
+		// A summary that stopped polling asks again when the window regains
+		// focus, so a worker that recovered meanwhile shows up without a
+		// Retry. The app's queries do not refetch on focus otherwise, and a
+		// summary still polled has no need to.
+		refetchOnWindowFocus: (query: ReviewSummaryQuery) => reviewSummaryPollingStopped(query),
 		// A worker still preparing its workspace is asked again after its
 		// Retry-After (or a growing wait) while the panel keeps loading, not
 		// every poll, for as long as the session's starting budget lasts

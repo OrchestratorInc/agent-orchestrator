@@ -1,4 +1,4 @@
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { focusManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference } from "../../shared/chat-file-reference";
 import { WorkspaceRequestError } from "./useSessionWorkspaceFiles";
@@ -300,6 +300,55 @@ describe("Cloud workspace review summary polling", () => {
 
 		unsubscribe();
 		queryClient.clear();
+	});
+
+	// The app's queries do not refetch on focus (query-client.ts). A summary
+	// that stopped polling does, so a worker that recovered while the person
+	// was away shows up when they come back, without a Retry; a summary still
+	// polled is not asked again on focus.
+	it("asks a stopped summary again when the window regains focus", async () => {
+		vi.useFakeTimers();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
+		queryClient.mount();
+		let answer = false;
+		const getWorkspaceReview = vi.fn(async () => {
+			if (answer) return { repositories: [], sections: { unstaged: [], staged: [], untracked: [], committed: [] }, summary: { files: 0 }, files: [], commits: [] };
+			throw new CloudCpError("The worker did not answer in time.", { status: 504 });
+		});
+		const options = cloudWorkspaceReviewSummaryQueryOptions({
+			client: { getWorkspaceReview } as unknown as CloudCpClient,
+			baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-focus", visible: true,
+		});
+		const find = () => queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
+		const observer = new QueryObserver(queryClient, options as never);
+		const unsubscribe = observer.subscribe(() => undefined);
+		const refocus = async () => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+			await vi.advanceTimersByTimeAsync(0);
+		};
+		try {
+			await vi.advanceTimersByTimeAsync(14 * 60 * 60_000);
+			expect(reviewSummaryPollingStopped(find())).toBe(true);
+			const sent = getWorkspaceReview.mock.calls.length;
+
+			// The worker recovered while the person was away.
+			answer = true;
+			await refocus();
+			expect(getWorkspaceReview.mock.calls.length).toBe(sent + 1);
+			expect(reviewSummaryPollingStopped(find())).toBe(false);
+
+			// Polled again, so a focus asks nothing more.
+			await vi.advanceTimersByTimeAsync(1_000);
+			const polled = getWorkspaceReview.mock.calls.length;
+			await refocus();
+			expect(getWorkspaceReview.mock.calls.length).toBe(polled);
+		} finally {
+			focusManager.setFocused(undefined);
+			unsubscribe();
+			queryClient.unmount();
+			queryClient.clear();
+		}
 	});
 
 	// The streak's baseline belongs to the Query instance: a summary query that
