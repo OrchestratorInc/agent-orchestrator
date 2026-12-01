@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	agyagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -31,6 +32,8 @@ import (
 	chatdriveracp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	chatdriverregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/cuadriver"
@@ -606,6 +609,12 @@ func Run(buildVersion string) (retErr error) {
 			return codexModelDriver.DiscoverModels(listCtx, request.WorkingDir, request.Env)
 		},
 		ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
+			"opencode": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return opencodeacp.DiscoverConfigOptions(listCtx, request, log)
+			},
+			"opencode-v2": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				return opencodev2acp.DiscoverConfigOptions(listCtx, request, log)
+			},
 			"cline": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
 				return chatdriveracp.DiscoverConfigOptions(listCtx, chatdriveracp.Launch{
 					Command: request.Binary,
@@ -800,6 +809,7 @@ func Run(buildVersion string) (retErr error) {
 			harness := map[domain.AgentAccountProvider]domain.AgentHarness{
 				domain.AgentAccountProviderClaude: domain.HarnessClaudeCode,
 				domain.AgentAccountProviderCodex:  domain.HarnessCodex,
+				domain.AgentAccountProviderAgy:    domain.HarnessAgy,
 			}[p]
 			if harness != "" {
 				agentSvc.InvalidateAgentAuthentication(string(harness))
@@ -1434,6 +1444,7 @@ func Run(buildVersion string) (retErr error) {
 		Cues:               cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
 		AgentAuth:          agentAuthSvc,
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
+		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
 		ConversationSearch: store,
 		Settings:           settingsSvc,
@@ -2168,6 +2179,7 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 			},
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
+		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

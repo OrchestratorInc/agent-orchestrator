@@ -178,7 +178,7 @@ export type ConversationLocalEcho = {
 	clientMessageId: string;
 	text: string;
 	/** A retained receipt can fail locally or have an uncertain dispatch. */
-	delivery?: "failed" | "uncertain";
+	delivery?: "failed" | "uncertain" | "held";
 	/** A continue after a stop, drawn as a marker while it is sent. */
 	continuation?: boolean;
 	createdAt: string;
@@ -485,6 +485,7 @@ export async function fetchActivityOutput(sessionId: string, hostId: string | un
  * or cancelled turn stays last in turns with no rows, so turns cannot name it.
  */
 export function remoteConversationFloor(page: ConversationSnapshot): number {
+	if (page.items.length === 0) return 0;
 	const live = new Set(page.turns.filter((turn) => turn.state === "queued" || turn.state === "running").map((turn) => turn.id));
 	const newest = page.items.findLast((item) => item.turnId)?.turnId;
 	if (newest) live.add(newest);
@@ -498,35 +499,38 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 
 /**
  * A tail holds every row that can still change, so it replaces the rows above its
- * floor. A turn that starts, settles or is taken back, a branch switch, compaction,
- * a new copy of a list kept across turns, which supersedes the older copy, or a tail
+ * floor — including turns above the floor that started or settled. A rollback, a
+ * kept turn below the floor changing state, a branch switch, compaction, a new
+ * copy of a list kept across turns (which supersedes the older copy), or a tail
  * that did not reach its floor can change rows below it, so those cases read the
  * whole live page instead.
  */
 export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number): ConversationSnapshot | undefined {
 	if (tail.conversationId !== prior.conversationId || tail.activeBranchId !== prior.activeBranchId || tail.hasMoreBefore) return undefined;
 	if (tail.compactedAt !== prior.compactedAt || tail.nativeForkAvailableAfterSequence !== prior.nativeForkAvailableAfterSequence) return undefined;
-	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
-	const turnsUnchanged = tail.turns.every((turn) => {
-		const before = priorTurns.get(turn.id);
-		return before?.state === turn.state && Boolean(before.rolledBack) === Boolean(turn.rolledBack);
-	});
-	if (!turnsUnchanged) return undefined;
-	const priorIds = new Set(prior.items.map((item) => item.id));
-	if (tail.items.some((item) => item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id))) return undefined;
+	if (tail.latestSequence < prior.latestSequence) return undefined;
 	const kept = prior.items.filter((item) => item.sequence <= floor);
 	const keptTurnIds = new Set(kept.map((item) => item.turnId));
+	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
+	const turnsCompatible = tail.turns.every((turn) => {
+		const before = priorTurns.get(turn.id);
+		if (Boolean(before?.rolledBack) !== Boolean(turn.rolledBack)) return false;
+		if (keptTurnIds.has(turn.id) && before?.state !== turn.state) return false;
+		return true;
+	});
+	if (!turnsCompatible) return undefined;
+	const priorIds = new Set(prior.items.map((item) => item.id));
+	if (tail.items.some((item) => item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id))) return undefined;
 	return mergeConversationPages([tail, { ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) }]);
 }
 
 /** Refresh only the live page; refetching an infinite query downloads all older history. */
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
+	const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 	let latest: ConversationSnapshot;
-	let priorControllerState: string | undefined;
+	const priorControllerState = prior?.controller.state;
 	try {
-		const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
-		priorControllerState = prior?.controller.state;
 		const floor = prior ? remoteConversationFloor(prior) : 0;
 		if (prior && floor >= 1) {
 			const wire = await fetchConversationWire(sessionId, hostId, { afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT });
@@ -555,6 +559,8 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		throw error;
 	}
 	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
+	const currentLive = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
+	if (prior && (currentLive?.conversationId !== prior.conversationId || currentLive?.activeBranchId !== prior.activeBranchId)) return;
 	applyLiveConversationPage(queryClient, key, latest);
 	forgetRereadsOnControllerChange(queryClient, sessionId, hostId, priorControllerState, latest.controller.state);
 	// Rows that slid out of the new page stay in the live page uncovered.
@@ -743,6 +749,26 @@ function cachedLivePage(queryClient: QueryClient, key: QueryKey): ConversationSn
 
 /** Each local chat's open read in flight, with the older-page load waiting on it. */
 const localConversationRefreshes = new WeakMap<QueryClient, Map<string, { afterRead?: () => void }>>();
+const localConversationRefreshListeners = new WeakMap<QueryClient, Set<() => void>>();
+
+function notifyLocalConversationRefreshes(queryClient: QueryClient): void {
+	const listeners = localConversationRefreshListeners.get(queryClient);
+	if (!listeners) return;
+	for (const listener of [...listeners]) listener();
+}
+
+export function isLocalConversationRefreshing(queryClient: QueryClient, sessionId: string): boolean {
+	return Boolean(localConversationRefreshes.get(queryClient)?.has(sessionId));
+}
+
+export function subscribeLocalConversationRefresh(queryClient: QueryClient, onChange: () => void): () => void {
+	let listeners = localConversationRefreshListeners.get(queryClient);
+	if (!listeners) localConversationRefreshListeners.set(queryClient, (listeners = new Set()));
+	listeners.add(onChange);
+	return () => {
+		listeners.delete(onChange);
+	};
+}
 
 /** Runs `then` once the chat's open read lands; false when no read is in flight. */
 function deferUntilLocalRefresh(queryClient: QueryClient, sessionId: string, then: () => void): boolean {
@@ -757,14 +783,17 @@ function deferUntilLocalRefresh(queryClient: QueryClient, sessionId: string, the
  * Events only mark a closed chat stale, and refetching it as an infinite query
  * reads every page it holds, one after another, before showing any of them, so
  * the chat sat on its old copy (a finished turn still "Thinking") until the
- * oldest page arrived. Reading the live page alone shows what changed at once.
+ * oldest page arrived. Reading only the tail after its floor catches up in a
+ * few kilobytes when possible, falling back to the live page when the tail
+ * cannot be merged.
  */
-function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: string): void {
+export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: string): void {
 	let running = localConversationRefreshes.get(queryClient);
 	if (!running) localConversationRefreshes.set(queryClient, (running = new Map()));
 	if (running.has(sessionId)) return;
 	const read: { afterRead?: () => void } = {};
 	running.set(sessionId, read);
+	notifyLocalConversationRefreshes(queryClient);
 	const key = conversationQueryKey(sessionId);
 	const hash = hashKey(key);
 	// An event while the chat is closed again mid-read may describe rows the read
@@ -785,8 +814,30 @@ function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: strin
 				// A full reload still running from before the chat closed (closing does not
 				// cancel it) read its pages before this read and would write them over it.
 				const earlierReload = query?.state.fetchStatus === "fetching" && !query.state.fetchMeta?.fetchMore ? query.promise : undefined;
-				const before = cachedLivePage(queryClient, key);
-				const latest = await fetchConversationPage(sessionId);
+				const loaded = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages;
+				const before = loaded?.[0];
+				const floor = before ? remoteConversationFloor(before) : 0;
+				const tailCovered = Boolean(
+					before &&
+					floor >= 1 &&
+					(loaded.length === 1 || remoteConversationFloor(mergeConversationPages(loaded) ?? before) >= before.oldestSequence - 1),
+				);
+				let latest: ConversationSnapshot | undefined;
+				let mergedTail: { tail: ConversationSnapshot; floor: number } | undefined;
+				if (tailCovered && before) {
+					const wire = await fetchConversationWire(sessionId, undefined, { afterSequence: floor, limit: LOCAL_INITIAL_PAGE_SIZE });
+					const tail = toSnapshot(wire);
+					if (wire.afterSequence === floor) {
+						const merged = mergeRemoteConversationTail(before, tail, floor);
+						if (merged) {
+							latest = merged;
+							mergedTail = { tail, floor };
+						}
+					} else if (!wire.afterSequence) {
+						latest = tail;
+					}
+				}
+				latest ??= await fetchConversationPage(sessionId);
 				const loading = queryClient.getQueryCache().find({ queryKey: key, exact: true });
 				if (loading?.state.fetchStatus === "fetching") {
 					// An older page that was already loading copied the previous live page when
@@ -801,6 +852,17 @@ function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: strin
 				// chat on its new branch; this page shows the one it left.
 				const now = cachedLivePage(queryClient, key);
 				if (now?.conversationId !== before?.conversationId || now?.activeBranchId !== before?.activeBranchId) continue;
+				if (mergedTail && now && now !== before) {
+					if (mergedTail.tail.latestSequence < now.latestSequence) continue;
+					const remerged = mergeRemoteConversationTail(now, mergedTail.tail, mergedTail.floor);
+					if (remerged) {
+						latest = remerged;
+					} else {
+						latest = await fetchConversationPage(sessionId);
+						const afterFallback = cachedLivePage(queryClient, key);
+						if (afterFallback?.conversationId !== now.conversationId || afterFallback?.activeBranchId !== now.activeBranchId) continue;
+					}
+				}
 				applyLiveConversationPage(queryClient, key, latest);
 			} while (missed && queryClient.getQueryCache().find({ queryKey: key, exact: true, type: "active" }));
 			// Still closed: the next open reads what changed.
@@ -811,6 +873,7 @@ function refreshLocalConversationOnce(queryClient: QueryClient, sessionId: strin
 		} finally {
 			stopWatching();
 			running.delete(sessionId);
+			notifyLocalConversationRefreshes(queryClient);
 			read.afterRead?.();
 		}
 	})();
@@ -938,10 +1001,17 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	};
 }
 
+// Model and agent choices can update the active orchestrator's project defaults.
+function refreshOrchestratorDefaults(queryClient: QueryClient, hostId?: string) {
+	void queryClient.invalidateQueries({ queryKey: hostId ? ["project", hostId] : ["project"] });
+	void queryClient.invalidateQueries({ queryKey: hostId ? ["project-config", hostId] : ["project-config"] });
+}
+
 /** Drops what was cached from a session's outgoing agent once it switched. */
 async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string) {
 	// Catalogs are keyed by AO session id, so the outgoing agent's go before the new one can show them.
 	clearConversationProviderCatalogs(queryClient, sessionId, hostId);
+	refreshOrchestratorDefaults(queryClient, hostId);
 	await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 	await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
 	invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
@@ -1345,6 +1415,7 @@ export function useConversationCommands(
 		// Confirm from the daemon's response before enabling Remember. A background
 		// snapshot refetch can be slow; it must not expose the previous permission.
 		onSuccess: async (settings, { targetSessionId }, context) => {
+			refreshOrchestratorDefaults(queryClient, hostId);
 			if (context?.write !== settingsWrites.current.latest) return;
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
 			await queryClient.cancelQueries({ queryKey });
@@ -1668,7 +1739,7 @@ export function useConversationCommands(
 	const editTargetsCurrentSession = editMessage.variables?.targetSessionId === sessionId;
 
 	return {
-		send: (input: string | ConversationSendInput) => {
+		send: (input: string | ConversationSendInput, whenReady?: Promise<void>) => {
 			if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
 			const clientMessageId = (typeof input === "string" ? undefined : input.clientMessageId) ?? crypto.randomUUID();
 			const normalizedInput: ConversationSendInput = typeof input === "string"
@@ -1687,13 +1758,17 @@ export function useConversationCommands(
 			}
 			recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
 			const variables = { targetSessionId: sessionId, clientMessageId, input: normalizedInput };
-			if (!terminated) return send.mutateAsync(variables);
+			if (!terminated && !whenReady) return send.mutateAsync(variables);
 			// An archived chat is restored by sending to it. The message shows at once,
 			// as any send's does, and goes out only after the restore succeeded, so it
 			// lands after it. A failed restore sent nothing: the composer gets the draft
 			// back with the reason, and the session stays archived.
-			addConversationLocalEcho(queryClient, stateKey(sessionId), sendLocalEcho(clientMessageId, normalizedInput));
-			return resume.mutateAsync().then(
+			const echo = {
+				...sendLocalEcho(clientMessageId, normalizedInput),
+				providerSwitch: switchEcho(normalizedInput.switchDisplay, normalizedInput.providerSwitch?.targetHarness, newestCachedSequence(queryClient, sessionId, hostId)),
+			};
+			addConversationLocalEcho(queryClient, stateKey(sessionId), whenReady ? { ...echo, delivery: "held" } : echo);
+			return (whenReady ?? resume.mutateAsync()).then(
 				() => send.mutateAsync(variables),
 				(error: unknown) => {
 					releaseConversationDispatch(queryClient, stateKey(sessionId), clientMessageId);
@@ -2180,6 +2255,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			return write;
 		},
 		onSuccess: ({ controllerEpoch, options }, _variables, context) => {
+			refreshOrchestratorDefaults(queryClient, hostId);
 			if (context?.write !== writes.current.latest) return;
 			if (controllerEpoch !== conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId))) {
 				return;

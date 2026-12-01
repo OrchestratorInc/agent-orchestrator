@@ -72,9 +72,9 @@ import { latestScriptRun } from "../lib/cloud-script-runs";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
-import { CloudPRGitStepButton, PRActionButton } from "./PRActions";
+import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
-import { PRChecksGroups, PRLabelsAndReviewers } from "./PRCardDetails";
+import { PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
 	sessionScmSummaryQueryKey,
 	useSessionScmSummary,
@@ -85,11 +85,11 @@ import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, use
 import { useCloudCp } from "../hooks/useCloudCp";
 import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
-import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
+import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -1152,12 +1152,10 @@ export function PRSummaryCard(props: ComponentProps<typeof PRViewSummaryCard>) {
 }
 
 function PRViewSummaryCard({
-	canOpenReviews,
 	elsewhere,
 	hostId,
 	cloudOrgId,
 	guest = false,
-	onOpenReviews,
 	pr,
 	projectId,
 	liveSessionId,
@@ -1166,6 +1164,7 @@ function PRViewSummaryCard({
 	showRepository = false,
 	work,
 }: {
+	/** Opens the Reviews tab; the classic card links to it from its review row. */
 	canOpenReviews: boolean;
 	/** In focus without the branch's work: where that work is instead. */
 	elsewhere?: ReactNode;
@@ -1197,6 +1196,7 @@ function PRViewSummaryCard({
 	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr, { noChecks });
 	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
+	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		// Cloud sessions merge from here; a local session merges from its action button.
 		mutationFn: async () => {
@@ -1207,6 +1207,9 @@ function PRViewSummaryCard({
 			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
 			queryClient.invalidateQueries({ queryKey: workspaceKey }),
 		]),
+		// A refused merge can change what the card offers: the control plane
+		// records who may merge when GitHub refuses, and the PR may have moved.
+		onError: () => queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
 	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
@@ -1221,14 +1224,7 @@ function PRViewSummaryCard({
 		href: prBrowserUrl(pr),
 		stateLabel: t(prStateLabelKeys[pr.state]),
 		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
-		reviewDetailsAction: canOpenReviews && pr.review.decision !== "none" ? (
-			<Button className="whitespace-nowrap text-settings-muted" onClick={onOpenReviews} type="button" variant="link">
-				<span className="text-xs">{t("pr.review.viewDetails")} ↗</span>
-			</Button>
-		) : undefined,
 	};
-	// The title row's action button writes its status lines here, under the card.
-	const [actionMessages, setActionMessages] = useState<HTMLDivElement | null>(null);
 	const cardView = (
 		<InspectorPullRequestCardView
 			compact
@@ -1239,7 +1235,7 @@ function PRViewSummaryCard({
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
-				canMerge && asksToMerge ? (
+				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1279,12 +1275,16 @@ function PRViewSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
+			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
-			details={<PRLabelsAndReviewers pr={pr} />}
-			readinessDetails={(pr.ci.checks ?? []).length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : undefined}
+			details={<PRLabels pr={pr} />}
+			readinessDetails={{
+				...((pr.ci.checks ?? []).length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : {}),
+				...(pr.mergeability.state === "conflicting" ? { merge: <PRConflictFiles pr={pr} /> } : {}),
+			}}
 		/>
 	);
 	if (layout === "card") return cardView;
@@ -1308,15 +1308,9 @@ function PRViewSummaryCard({
 			icon={pr.provider === "github" ? <GitHubIcon className="size-icon-sm shrink-0 text-passive" /> : undefined}
 		/>
 	);
-	// One button for everything on this PR, beside its title: the branch's next git step, then the PR's own.
-	const actionButton = !cloudOrgId && !guest && pr.state !== "merged" ? (
-		<PRActionButton canMerge={canMerge} git={work?.git} hostId={hostId} messages={actionMessages} pr={pr} sessionId={sessionId} />
-	) : cloudOrgId && !guest && pr.state !== "merged" && work?.git ? (
-		<CloudPRGitStepButton git={work.git} messages={actionMessages} />
-	) : null;
-	// A local PR's tab has Open on GitHub, so the row keeps its width for the button;
+	// A local PR's tab has Open on GitHub, so its title takes the row's full width;
 	// where the title can't open a tab (AO Cloud, a guest), the logo still links out.
-	const action = <>{actionButton}{opensTab ? null : providerLink}</>;
+	const action = opensTab ? undefined : providerLink;
 	return (
 		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus">
 			{/* The title opens the PR's tab, where its description already is. */}
@@ -1336,9 +1330,37 @@ function PRViewSummaryCard({
 			{work?.hasRows ? (
 				<div className="flex min-w-0 flex-col border-t border-(--color-border-settings-input) pt-2 pb-1">{work.content}</div>
 			) : elsewhere}
-			<div className="empty:hidden pb-2" ref={setActionMessages} />
+			{/* One button for everything on this PR, at the foot of its card: the branch's next git step, then the PR's own. */}
+			{!cloudOrgId && !guest && pr.state !== "merged" ? (
+				<div className={cn("pt-2 pb-2", !work?.hasRows && !elsewhere && "border-t border-(--color-border-settings-input)")}>
+					<PRActionButton canMerge={canMerge} git={work?.git} hostId={hostId} pr={pr} sessionId={sessionId} />
+				</div>
+			) : cloudOrgId && !guest && pr.state !== "merged" && work?.git ? (
+				<div className={cn("pt-2 pb-2", !work.hasRows && !elsewhere && "border-t border-(--color-border-settings-input)")}>
+					<CloudPRGitStepButton git={work.git} />
+				</div>
+			) : null}
 		</section>
 	);
+}
+
+/**
+ * A Cloud PR's merge control when AO can't merge it as the person (its
+ * mergeAccess): "Merge on GitHub" once it is ready, or, without write access,
+ * a note that a maintainer has to merge it while it is open. Undefined when
+ * Merge works as usual, as on every local PR.
+ */
+function cloudMergeOutsideAO(pr: SessionPRSummary, canMerge: boolean, cloudOrgId?: string): ReactNode {
+	if (!cloudOrgId) return undefined;
+	const route = prMergeRoute(pr);
+	if (route === "maintainer" && pr.state === "open") return <PRMergeOutsideAO pr={pr} route="maintainer" />;
+	if (route === "github" && canMerge) return <PRMergeOutsideAO pr={pr} route="github" />;
+	return undefined;
+}
+
+/** Why an open Cloud PR's merge is a maintainer's: the line under its merge status. */
+function cloudMaintainerMergeNotice(pr: SessionPRSummary, cloudOrgId?: string): ReactNode {
+	return cloudOrgId && pr.state === "open" && prMergeRoute(pr) === "maintainer" ? <PRMaintainerMergeNotice pr={pr} /> : undefined;
 }
 
 /** The card as it was before the PR view; shown while that preview is off. Delete with the prView flag. */
@@ -1375,6 +1397,7 @@ function ClassicPRSummaryCard({
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
 	const presentation = prCardPresentation(pr);
 	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
+	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		mutationFn: async () => {
 			if (usePreviewData) return;
@@ -1411,6 +1434,9 @@ function ClassicPRSummaryCard({
 				queryClient.invalidateQueries({ queryKey: workspaceKey }),
 			]);
 		},
+		// A refused Cloud merge can change what the card offers: the control
+		// plane records who may merge when GitHub refuses.
+		onError: () => cloudOrgId ? queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }) : undefined,
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
 	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
@@ -1437,7 +1463,7 @@ function ClassicPRSummaryCard({
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
-				canMerge && asksToMerge ? (
+				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1474,6 +1500,7 @@ function ClassicPRSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
+			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
@@ -2502,6 +2529,8 @@ function MergedReviewsSection({
 	const openInAOBrowser = useSessionBrowserLink(session);
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const sendMessageToWorker = useSendToSessionWorker(session, hostId);
+	// Only a terminal session's /send limits a message's size; chat and Cloud take one whole.
+	const workerMessageMaxBytes = sessionWorkerMessageMaxBytes(session);
 	const openPRs = sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft");
 	const blocks = buildReviewBlocks({
 		openPRs: openPRs.map((pr) => ({ url: pr.url, number: pr.number })),
@@ -2521,7 +2550,7 @@ function MergedReviewsSection({
 			await cloudClient.sendSessionReviewToWorker(session.cloud.orgId, session.id, comment.runId);
 			return;
 		}
-		await sendMessageToWorker(reviewCommentWorkerMessage(comment, block), t("inspector.sendToWorkerAgentError"));
+		await sendMessageToWorker(reviewCommentWorkerMessage(comment, block, workerMessageMaxBytes), t("inspector.sendToWorkerAgentError"));
 	};
 	const actions: ReviewCommentActions = {
 		onSend: async (comment, block) => {
@@ -2537,8 +2566,10 @@ function MergedReviewsSection({
 					onSent(comment);
 				}
 			} else {
-				await sendMessageToWorker(reviewCommentsWorkerMessage(block, comments), t("inspector.sendToWorkerAgentError"));
-				for (const comment of comments) onSent(comment);
+				// A batch too large for one message leaves its last comments out; they stay unsent.
+				const message = reviewCommentsWorkerMessage(block, comments, workerMessageMaxBytes);
+				await sendMessageToWorker(message.text, t("inspector.sendToWorkerAgentError"));
+				for (const comment of message.included) onSent(comment);
 			}
 			onWorkerMessageSent?.();
 		},

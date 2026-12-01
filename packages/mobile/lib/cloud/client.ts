@@ -1,4 +1,5 @@
 import { noteRequestAnswered } from "../answeredRequests";
+import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
 import { CloudAuthError, CloudError, isPlanRefusal } from "./errors";
 import type {
@@ -78,6 +79,17 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const ARTIFACT_SHA256_HEADER = "X-AO-Artifact-SHA256";
 // The ticket route waits up to 8s for the agent terminal; the model list asks the live worker.
 const WORKER_TIMEOUT_MS = 45_000;
+// Until the event stream's headers arrive; the stream itself runs under its signal.
+const STREAM_OPEN_TIMEOUT_MS = 30_000;
+/**
+ * How long an attachment may take to go up: by its size, at a weak phone
+ * link's pace (about 400 kbit/s up) plus a minute to answer, never under two
+ * minutes, and at most the daemon's own upload limit. A fixed limit failed a
+ * large file on a slow link as "couldn't reach Orchestrator Cloud".
+ */
+export function uploadTimeoutMs(bytes: number): number {
+	return Math.min(11 * 60_000, Math.max(2 * 60_000, 60_000 + Math.ceil(bytes / 50_000) * 1_000));
+}
 
 function seg(value: string): string {
 	return encodeURIComponent(value);
@@ -97,6 +109,17 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | u
 	if (/^\d+$/.test(header)) return Number(header) * 1_000;
 	const at = Date.parse(header);
 	return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
+/**
+ * A refusal whose body never finished: its status and retry-after came with
+ * the headers, so it is still that refusal (a 401 still the sign-in ending),
+ * only without the body's message and code.
+ */
+function refusalWithoutBody(response: Response): CloudError {
+	const message = `Orchestrator Cloud request failed (${response.status}).`;
+	if (response.status === 401) return new CloudAuthError(message, { status: 401 });
+	return new CloudError(message, { status: response.status, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }
 
 async function errorFromResponse(response: Response): Promise<CloudError> {
@@ -131,7 +154,8 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
  */
 export function createCloudClient(options: CloudClientOptions) {
 	const baseUrl = options.baseUrl.replace(/\/+$/, "");
-	const doFetch: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
+	// Unset, lib/request.ts sends with the global fetch.
+	const doFetch: typeof fetch | undefined = options.fetch;
 
 	// Checked once: the address is fixed for the client's life.
 	const addressSafe = cloudAddressIsSafe(baseUrl);
@@ -151,38 +175,38 @@ export function createCloudClient(options: CloudClientOptions) {
 		return token;
 	}
 
-	async function send(method: string, path: string, init: SendOptions = {}): Promise<Response> {
+	// Bounded by lib/request.ts, reading the answer included when `read` reads it.
+	async function send<T = Response>(method: string, path: string, init: SendOptions = {}, read?: (response: Response) => Promise<T>): Promise<T> {
 		const token = await bearer();
 		const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
-
-		const controller = new AbortController();
-		const abort = () => controller.abort();
-		if (init.signal?.aborted) controller.abort();
-		init.signal?.addEventListener("abort", abort);
-		const timer = setTimeout(abort, init.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-		let response: Response;
 		const startedAt = Date.now();
+		let answered = false;
+		let answer: Response | undefined;
 		try {
-			response = await doFetch(buildUrl(baseUrl, path, init.query), {
+			return await request(buildUrl(baseUrl, path, init.query), {
 				method,
 				headers,
 				body: init.body === undefined ? undefined : JSON.stringify(init.body),
-				signal: controller.signal,
+				signal: init.signal,
+				timeoutMs: init.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+				fetch: doFetch,
+			}, async (response) => {
+				answered = true;
+				answer = response;
+				noteRequestAnswered(startedAt);
+				if (!response.ok) throw await refusal(response);
+				return read ? read(response) : response as unknown as T;
 			});
-			noteRequestAnswered(startedAt);
 		} catch (cause) {
 			if (init.signal?.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+			// A refusal, or an answer that didn't parse, is the control plane's word.
+			if (answered && !isTimeoutError(cause)) throw cause;
+			// A refusal's headers settle what it was, whatever became of its body.
+			if (answer && !answer.ok) throw refusalWithoutBody(answer);
 			throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
-		} finally {
-			clearTimeout(timer);
-			init.signal?.removeEventListener("abort", abort);
 		}
-		if (!response.ok) {
-			throw await refusal(response);
-		}
-		return response;
 	}
 
 	/** A refused request's error, once the owner has heard of the refusals it acts on. */
@@ -193,10 +217,11 @@ export function createCloudClient(options: CloudClientOptions) {
 		return error;
 	}
 
-	async function json<T>(method: string, path: string, init?: SendOptions): Promise<T> {
-		const response = await send(method, path, init);
-		const text = await response.text();
-		return (text ? JSON.parse(text) : {}) as T;
+	function json<T>(method: string, path: string, init?: SendOptions): Promise<T> {
+		return send(method, path, init, async (response) => {
+			const text = await response.text();
+			return (text ? JSON.parse(text) : {}) as T;
+		});
 	}
 
 	const org = (orgId: string) => `/orgs/${seg(orgId)}`;
@@ -261,21 +286,31 @@ export function createCloudClient(options: CloudClientOptions) {
 		openEventStream: async (orgId: string, sessionId: string, input: { after: number; signal: AbortSignal }): Promise<Response> => {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
-			let response: Response;
+			let answered = false;
+			let answer: Response | undefined;
 			try {
-				response = await nativeFetch(buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after) }), {
+				// Bounded until the stream opens, a refusal's body included; an
+				// accepted stream's body then runs until `signal` aborts.
+				return await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/events`, { after: Math.max(0, input.after) }), {
 					method: "GET",
 					headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
 					signal: input.signal,
+					timeoutMs: STREAM_OPEN_TIMEOUT_MS,
+					stream: true,
+					fetch: nativeFetch,
+				}, async (response) => {
+					answered = true;
+					answer = response;
+					if (!response.ok) throw await refusal(response);
+					return response;
 				});
 			} catch (cause) {
 				if (input.signal.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+				if (answered && !isTimeoutError(cause)) throw cause;
+				// A refusal's headers settle what it was, whatever became of its body.
+				if (answer && !answer.ok) throw refusalWithoutBody(answer);
 				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 			}
-			if (!response.ok) {
-				throw await refusal(response);
-			}
-			return response;
 		},
 		/**
 		 * Uploads a file for a message to carry: its bytes, its plain file name,
@@ -284,23 +319,31 @@ export function createCloudClient(options: CloudClientOptions) {
 		uploadAttachment: async (orgId: string, sessionId: string, input: { name: string; bytes: Uint8Array; sha256: string; contentType: string; signal?: AbortSignal }): Promise<CloudAttachment> => {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
-			let response: Response;
+			let answered = false;
+			let answer: Response | undefined;
 			try {
-				response = await nativeFetch(buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name }), {
+				// The answer, refusal or attachment, is read inside the upload's deadline.
+				return await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name }), {
 					method: "POST",
 					headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": input.contentType || "application/octet-stream", [ARTIFACT_SHA256_HEADER]: input.sha256 },
 					body: input.bytes as unknown as BodyInit,
 					signal: input.signal,
+					timeoutMs: uploadTimeoutMs(input.bytes.byteLength),
+					fetch: nativeFetch,
+				}, async (response) => {
+					answered = true;
+					answer = response;
+					if (!response.ok) throw await refusal(response);
+					const { attachment } = JSON.parse(await response.text()) as { attachment: CloudAttachment };
+					return attachment;
 				});
 			} catch (cause) {
 				if (input.signal?.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
+				if (answered && !isTimeoutError(cause)) throw cause;
+				// A refusal's headers settle what it was, whatever became of its body.
+				if (answer && !answer.ok) throw refusalWithoutBody(answer);
 				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 			}
-			if (!response.ok) {
-				throw await refusal(response);
-			}
-			const { attachment } = JSON.parse(await response.text()) as { attachment: CloudAttachment };
-			return attachment;
 		},
 		/** Where an attachment's bytes download from, with the header that reads them. */
 		attachmentRequest: async (orgId: string, sessionId: string, attachmentId: string): Promise<{ url: string; headers: Record<string, string> }> => ({
@@ -333,6 +376,13 @@ export function createCloudClient(options: CloudClientOptions) {
 		touchPresence: (orgId: string, sessionId: string) => send("POST", `${session(orgId, sessionId)}/presence`).then(() => undefined),
 		retryStartup: (orgId: string, sessionId: string) =>
 			json<{ session: CloudSession }>("POST", `${session(orgId, sessionId)}/startup-retry`),
+		/**
+		 * Ask the session's connected worker to prepare its workspace again: the
+		 * Retry for a checkout, Setup or agent start that failed after it checked
+		 * in. Refused with WORKER_UNAVAILABLE or WORKER_STARTING until a worker is up.
+		 */
+		requestWorkspaceCheckout: (orgId: string, sessionId: string) =>
+			json<{ requested: boolean }>("POST", `${session(orgId, sessionId)}/workspace/checkout`, { timeoutMs: WORKER_TIMEOUT_MS }),
 
 		// ---- Switching between Chat and Terminal UI
 		getInterfaceTransition: (orgId: string, sessionId: string) =>
@@ -381,9 +431,10 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudSessionReviewState>("GET", `${session(orgId, sessionId)}/reviews`, { signal }),
 		/** Starts a review of every open pull request; `created` is false when each head was already reviewed. */
 		triggerSessionReviews: async (orgId: string, sessionId: string): Promise<CloudSessionReviewState & { created: boolean }> => {
-			const response = await send("POST", `${session(orgId, sessionId)}/reviews/trigger`, { timeoutMs: WORKER_TIMEOUT_MS });
-			const text = await response.text();
-			return { ...(JSON.parse(text || "{}") as CloudSessionReviewState), created: response.status === 201 };
+			return send("POST", `${session(orgId, sessionId)}/reviews/trigger`, { timeoutMs: WORKER_TIMEOUT_MS }, async (response) => {
+				const text = await response.text();
+				return { ...(JSON.parse(text || "{}") as CloudSessionReviewState), created: response.status === 201 };
+			});
 		},
 		cancelSessionReviews: (orgId: string, sessionId: string) =>
 			json<CloudSessionReviewState>("POST", `${session(orgId, sessionId)}/reviews/cancel`),

@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // ErrorKindAndCode extracts a telemetry-safe error category and optional code.
@@ -178,6 +179,15 @@ func RoutePattern(r *http.Request) SafeRoute {
 		}
 	}
 	return SafeRoute{}
+}
+
+// FingerprintWithID is Fingerprint with err's error ID as one more part, so
+// each ID groups on its own. An error with no ID gets exactly Fingerprint(parts...).
+func FingerprintWithID(err error, parts ...string) string {
+	if id, ok := errid.Of(err); ok {
+		parts = append(parts[:len(parts):len(parts)], id.String())
+	}
+	return Fingerprint(parts...)
 }
 
 // Fingerprint returns a short stable digest for grouping similar failures.

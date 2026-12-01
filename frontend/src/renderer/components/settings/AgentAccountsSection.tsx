@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { getAgentUILogin, type AgentLoginSnapshot } from "../../hooks/useAgentAuth";
+import type { AgentAccountColor } from "../../hooks/useAgentAccounts";
 import { useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../hooks/useAgentEndpoint";
-import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type AgentAccountProvider } from "../../hooks/useAgentAccounts";
+import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type ManagedAgentAccountProvider } from "../../hooks/useAgentAccounts";
+import { PROVIDER_HARNESS } from "../../lib/usage-limits";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { baseUrlForHost } from "../../lib/host-clients";
@@ -17,7 +19,11 @@ import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { TerminalPane } from "../TerminalPane";
+import { AccountBadge } from "../AccountBadge";
 import { Badge } from "../ui/badge";
+import { AccountEditDialog } from "./AccountEditDialog";
+import { takenAccountColors } from "./AccountColorPicker";
+import { accountLetters } from "../../lib/account-identity";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -31,14 +37,14 @@ type LoginMethod = components["schemas"]["AgentLoginMethod"];
 type AccountKind = AgentAccount["kind"];
 
 /** The harness whose CLI signs in an account of each provider. */
-const providerHarness: Record<AgentAccountProvider, "claude-code" | "codex"> = { claude: "claude-code", codex: "codex" };
+const providerHarness: Record<ManagedAgentAccountProvider, "claude-code" | "codex"> = { claude: "claude-code", codex: "codex" };
 
 /** Claude Code's API key method, which AO saves as an account's own key. */
 const API_KEY_METHOD = "env_ANTHROPIC_API_KEY";
 
 /** The harness's sign-in methods that add an account, and those that sign a
  * saved account of each kind in again; a method always makes its own kind. */
-const accountMethods: Record<AgentAccountProvider, { add: string[] } & Partial<Record<AccountKind, string[]>>> = {
+const accountMethods: Record<ManagedAgentAccountProvider, { add: string[] } & Partial<Record<AccountKind, string[]>>> = {
 	claude: {
 		add: ["browser", "console", "sso", "setup_token", API_KEY_METHOD],
 		subscription: ["browser", "sso"], metered: ["console"], setup_token: ["setup_token"], api_key: [API_KEY_METHOD],
@@ -67,7 +73,7 @@ export type CliLoginControls = {
  * are the harness's own sign-in methods; adding an account or signing one in
  * again offers those that suit it in the same panel, instead of a terminal. */
 export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostId, loginMethods, customEndpoint }: {
-	provider: AgentAccountProvider;
+	provider: ManagedAgentAccountProvider;
 	cliLogin?: CliLoginControls;
 	hostId?: string;
 	loginMethods?: LoginMethod[];
@@ -87,6 +93,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	// is off; the alert says where to turn it on. Other link failures stay errors.
 	const [needsDeveloperMode, setNeedsDeveloperMode] = useState(false);
 	const [removing, setRemoving] = useState<AgentAccount | null>(null);
+	const [editing, setEditing] = useState<AgentAccount | null>(null);
 	// The in-app sign-in: adding an account, or signing one in again. The
 	// account's own sign-in it started is kept to save or cancel it.
 	// endpoint opens it on the custom base URL, as Edit on a saved one does.
@@ -104,6 +111,9 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	const harness = providerHarness[provider];
 	const tokensByAccount = new Map((usage.data ?? []).map((row) => [row.accountId, row.inputTokens + row.outputTokens]));
 	const providerAccounts = (accounts.data ?? []).filter((account) => account.provider === provider);
+	// Letters and colors are unique across all the provider's accounts, hidden twins included.
+	const letters = accountLetters(providerAccounts);
+	const takenBy = (self?: AgentAccount) => takenAccountColors(providerAccounts, { id: self?.id, provider }, (account) => `${letters.get(account.id) ?? ""} · ${agentAccountLabel(account, providerAccounts, t)}`);
 	// Only subscriptions take part in moving at a usage limit.
 	const hasMultipleAccounts = withoutSameLogins(providerAccounts).filter((account) => !perToken(account) && (!account.device || account.signedIn)).length > 1;
 	// The harness's methods that suit adding an account, or account's kind.
@@ -212,7 +222,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	// daemon, a setup token saved at once; any other method signs the account's
 	// own folder in in the background, which the panel follows like the
 	// harness's own sign-in.
-	const startAccountSignIn = async (method: string, secret: string, name: string): Promise<AgentLoginSnapshot> => {
+	const startAccountSignIn = async (method: string, secret: string, name: string, color?: AgentAccountColor): Promise<AgentLoginSnapshot> => {
 		const target = signIn?.account;
 		// A start that resolves after the user opened or closed another sign-in
 		// belongs to a panel that is gone: it never writes the newer one's refs.
@@ -223,7 +233,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		try {
 			if (method === API_KEY_METHOD) {
 				if (target) await actions.replaceApiKey(target.id, secret);
-				else if (provider === "claude") await actions.addApiKey(provider, name, secret);
+				else if (provider === "claude") await actions.addApiKey(provider, name, secret, color);
 				if (current()) finishedAccount.current = target?.id;
 				return finishedAtOnce(method);
 			}
@@ -349,7 +359,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				agentId={harness}
 				methods={methodsFor(signInTarget)}
 				hostId={hostId}
-				account={{ start: startAccountSignIn, named: !signInTarget }}
+				account={{ start: startAccountSignIn, named: !signInTarget, colorMethod: API_KEY_METHOD, takenColors: takenBy() }}
 				onVerify={verifyAccountSignIn}
 				onClose={closeSignIn}
 				onTerminal={panelOnly(signInTarget) ? undefined : async () => {
@@ -386,9 +396,19 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				onSignInAgain={signInReady(account) ? () => openSignIn(account) : undefined}
 				onReplaceKey={signInReady(account) ? () => openSignIn(account) : undefined}
 				onRemove={() => { setError(""); setNeedsDeveloperMode(false); setRemoving(account); }}
+				onEdit={() => setEditing(account)}
+				badged={rows.length > 1}
+				letters={letters.get(account.id)}
 			/>; })}
 			{!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
 		</HarnessDetailGroup>
+		{editing ? <AccountEditDialog
+			account={editing}
+			label={agentAccountLabel(editing, rows, t)}
+			takenColors={takenBy(editing)}
+			onSave={(change) => actions.update(editing.id, change)}
+			onClose={() => setEditing(null)}
+		/> : null}
 		{removing ? <ConfirmDialog open destructive
 			title={t("settings.agentAccounts.remove")}
 			description={t(removing.kind === "api_key" ? "settings.agentAccounts.removeApiKeyDescription" : "settings.agentAccounts.removeDescription", { email: agentAccountLabel(removing, rows, t) })}
@@ -423,7 +443,7 @@ function EndpointRow({ endpoint, agent, disabled, onEdit }: { endpoint: AgentEnd
 	</div>;
 }
 
-function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, onUseReset, onSignInAgain, onReplaceKey, onRemove }: {
+function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, onUseReset, onSignInAgain, onReplaceKey, onRemove, onEdit, badged, letters }: {
 	account: AgentAccount;
 	name: string;
 	aoTokens: number | undefined;
@@ -436,6 +456,11 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 	onSignInAgain?: () => void;
 	onReplaceKey?: () => void;
 	onRemove: () => void;
+	onEdit?: () => void;
+	/** The provider has 2 or more accounts, so each shows its badge. */
+	badged?: boolean;
+	/** The badge's letters, unique among the provider's accounts. */
+	letters?: string;
 }) {
 	const { t, i18n } = useTranslation();
 	const kind = account.kind;
@@ -465,6 +490,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 		<div className="flex items-start justify-between gap-3">
 			<div className="min-w-0">
 				<p className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+					{badged ? <AccountBadge provider={PROVIDER_HARNESS[account.provider]} accountProvider={account.provider} name={account.name} email={account.email} color={account.color} letters={letters} /> : null}
 					<span className="truncate">{name}</span>
 					{badge ? <Badge>{badge}</Badge> : null}
 				</p>
@@ -479,6 +505,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 				{account.default
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: agentAccountUsable(account) ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button> : null}
+				{onEdit ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onEdit}>{t("settings.agentAccounts.edit")}</Button> : null}
 				{replaces ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || !onReplaceKey} onClick={onReplaceKey}>{t(kind === "api_key" ? "settings.agentAccounts.replaceKey" : "settings.agentAccounts.replaceToken")}</Button> : null}
 				{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onUseReset}>{busy === `reset:${account.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RotateCcw aria-hidden="true" />}{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}
 				{account.device
