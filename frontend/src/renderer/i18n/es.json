@@ -3865,7 +3865,6 @@
 	"chat.startup.status.running": "En curso",
 	"chat.startup.status.done": "Hecho",
 	"chat.startup.status.failed": "Error",
-	"chat.startup.saved": "Tus mensajes se guardan aquí y se enviarán si vuelves a intentarlo.",
 	"chat.startup.retry": "Reintentar inicio",
 	"chat.startup.retrying": "Reintentando",
 	"chat.edit.label": "Editar mensaje",

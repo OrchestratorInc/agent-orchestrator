@@ -196,6 +196,12 @@ export interface ConversationTurn {
 	 * starts the agent. It reads as the session getting ready, not as thinking.
 	 */
 	agentPending?: boolean;
+	/**
+	 * A Cloud message shown as the request being worked on that no worker has
+	 * taken yet (the control plane still has it queued). It cannot be stopped or
+	 * steered: cancelling a queued turn withdraws the message for good.
+	 */
+	unclaimed?: boolean;
 	usageLimit?: ConversationUsageLimit;
 	requestedAt: string;
 	startedAt?: string;

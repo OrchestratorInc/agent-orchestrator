@@ -15,7 +15,7 @@ import type {
 } from "../chat/types";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
-import { cloudLifecycleStage } from "./lifecycle";
+import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 // Projects a cloud session's durable chat events onto the phone's conversation
@@ -531,15 +531,10 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			return match ? { ...file, patch: file.patch ?? match.patch } : file;
 		}) as FileChange[];
 	}
+	// Each turn's state is the control plane's (see turnLifecycle.ts): a message
+	// stays queued until a worker takes it, however the session looks.
 	const ordered = [...turns.values()];
-	const stage = cloudLifecycleStage(session);
-	// A paused or starting sandbox runs nothing yet: its queued turn waits, it is not working.
-	const live = !stage || stage === "connected";
-	// The first durable send may wait for a worker to claim it; it is the active request.
-	if (live && !ordered.some((turn) => turn.state === "running") && !session.isTerminated) {
-		const next = ordered.find((turn) => turn.state === "queued");
-		if (next) next.state = "running";
-	}
+	const delivery = cloudDelivery(session);
 	const running = new Set(ordered.filter((turn) => turn.state === "running").map((turn) => turn.id));
 	for (const activity of activities.values()) {
 		if (activity.status === "running" && activity.turnId && !running.has(activity.turnId)) { activity.status = "cancelled"; activity.revision++; }
@@ -568,9 +563,9 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		controller: {
 			state: session.isTerminated ? "stopped"
 				: active ? "busy"
-					: stage === "paused" ? "hibernated"
-						: !live ? "connecting"
-							: "ready",
+					: delivery.state === "open" ? "ready"
+						: delivery.reason === "paused" ? "hibernated"
+							: "connecting",
 		},
 		turns: ordered,
 		items: items.filter((item) => !echoesLimit(item)),
