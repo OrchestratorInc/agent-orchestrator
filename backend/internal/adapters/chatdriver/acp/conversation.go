@@ -195,9 +195,8 @@ type conversation struct {
 	thoughtSegment     int
 	openUnnamedMessage string
 	openUnnamedThought string
-	// textStreams follows the item each stream of the running turn is writing,
-	// and settledText holds the turn's items that ended when the next item
-	// started; the turn's settle skips them. See text_items.go.
+	// textStreams holds the item each stream is writing; settledText holds items
+	// completed early, which settleOpenItems must not complete again.
 	textStreams map[string]*textStream
 	settledText map[textItem]bool
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
@@ -2364,7 +2363,6 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	messages := maps.Clone(c.messages)
 	thoughts := maps.Clone(c.thoughts)
 	nestedMessages := maps.Clone(c.nestedMessages)
-	// Items that ended when the next one started are complete already.
 	for item := range c.settledText {
 		switch item.kind {
 		case itemMessage:

@@ -24,8 +24,6 @@ func subagentMeta(parent string) map[string]any {
 	return map[string]any{"claudeCode": map[string]any{"parentToolUseId": parent}}
 }
 
-// thoughtChunk and messageChunk name their item with id unless it is empty,
-// and put it in the stream of the subagent running under parent, if any.
 func thoughtChunk(id, parent, text string) acpsdk.SessionUpdate {
 	update := acpsdk.UpdateAgentThoughtText(text)
 	if id != "" {
@@ -55,9 +53,8 @@ func toolDoneChunk(id string) acpsdk.SessionUpdate {
 	return acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted))
 }
 
-// textTrace writes the events that concern items, in order, one line each:
-// "+id" an item started, "id~delta" text streamed, "id=text" an item completed
-// with its text, "tool id status", "plan" and "turn state".
+// textTrace: "+id" started, "id~delta" streamed, "id=text" completed with its text,
+// "tool id status", "plan", "turn state".
 func textTrace(events []ports.ChatEvent) []string {
 	var trace []string
 	for _, event := range events {
@@ -94,7 +91,6 @@ func assertTrace(t *testing.T, events []ports.ChatEvent, want ...string) {
 	}
 }
 
-// liveConversation is a conversation running turn-1, fed updates directly.
 func liveConversation() *conversation {
 	return &conversation{
 		log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -107,9 +103,6 @@ func liveConversation() *conversation {
 	}
 }
 
-// feed applies updates as one frame each, then settles the turn when end is
-// set, and returns the events they produced. A frame with an id is journaled
-// by the host, as persistenthost stamps it.
 func feed(t *testing.T, c *conversation, end bool, frames ...acpsdk.SessionNotification) []ports.ChatEvent {
 	t.Helper()
 	for _, frame := range frames {
@@ -139,10 +132,7 @@ func frames(updates ...acpsdk.SessionUpdate) []acpsdk.SessionNotification {
 	return notifications
 }
 
-// A reply the way Claude Code streams it: each model response names its
-// reasoning and its message with the response's id, then calls a tool. Each
-// item is completed once, with the update that starts the next one; the turn's
-// end completes only what is still open.
+// Claude's ACP agent names a model response's reasoning and prose with the same id.
 func TestACPTextItemsCompleteWhenTheNextItemStarts(t *testing.T) {
 	agent := &fakeAgent{}
 	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
@@ -181,13 +171,13 @@ func TestACPTextItemsCompleteWhenTheNextItemStarts(t *testing.T) {
 	})
 	assertTrace(t, events,
 		"+msg_1", "msg_1~Look", "msg_1~ing.",
-		"msg_1~I'll check.", "msg_1=Looking.", // reasoning ends as the message starts
-		"tool call-1 running", "msg_1=I'll check.", // the message ends as the tool call starts
+		"msg_1~I'll check.", "msg_1=Looking.",
+		"tool call-1 running", "msg_1=I'll check.",
 		"tool call-1 completed",
 		"+msg_2", "msg_2~Done.",
 		"msg_2~All ", "msg_2=Done.",
 		"msg_2~good.",
-		"msg_2=All good.", // still open when the turn ends
+		"msg_2=All good.",
 		"turn completed",
 	)
 	for _, event := range events {
@@ -197,7 +187,6 @@ func TestACPTextItemsCompleteWhenTheNextItemStarts(t *testing.T) {
 	}
 }
 
-// A plan is an item of the agent's own stream too.
 func TestACPPlanEndsTheMessageBeforeIt(t *testing.T) {
 	c := liveConversation()
 	plan := acpsdk.SessionUpdate{Plan: &acpsdk.SessionUpdatePlan{SessionUpdate: "plan", Entries: []acpsdk.PlanEntry{
@@ -214,10 +203,6 @@ func TestACPPlanEndsTheMessageBeforeIt(t *testing.T) {
 	)
 }
 
-// An agent can write to an item after it ended. The item opens again with
-// all of its text, reasoning reports running again, and nothing is lost. The
-// stream then keeps its items open until the turn ends, rather than ending and
-// reopening one on every chunk.
 func TestACPLateChunkReopensAnEndedItem(t *testing.T) {
 	c := liveConversation()
 	events := feed(t, c, true, frames(
@@ -231,19 +216,14 @@ func TestACPLateChunkReopensAnEndedItem(t *testing.T) {
 	assertTrace(t, events,
 		"+msg_1", "msg_1~a",
 		"msg_1~b", "msg_1=a",
-		"msg_1~c", "+msg_1", "msg_1=b", // reopened: it streams again
-		"msg_1~d", // the stream interleaves now, so nothing ends early
+		"msg_1~c", "+msg_1", "msg_1=b",
+		"msg_1~d", // the stream interleaves, so nothing ends early
 		"tool call-1 running",
 		"msg_2~e",
-		// The turn's end completes each item once, with all of its text, and
-		// fails the tool it left running.
 		"msg_1=bd", "msg_2=e", "msg_1=ac", "tool call-1 failed",
 	)
 }
 
-// A subagent writes in a stream of its own, under the tool call that runs it.
-// Its items end with its next item or with that tool call, and never end its
-// parent's: a background subagent writes alongside the agent.
 func TestACPSubagentItemsEndApartFromTheirParent(t *testing.T) {
 	c := liveConversation()
 	events := feed(t, c, true, frames(
@@ -261,20 +241,18 @@ func TestACPSubagentItemsEndApartFromTheirParent(t *testing.T) {
 	assertTrace(t, events,
 		"msg_1~Delegating.", "tool task-1 running", "msg_1=Delegating.",
 		"+sub_1", "sub_1~Reading.",
-		"tool sub-call running", "sub_1=Reading.", // the subagent's next item
+		"tool sub-call running", "sub_1=Reading.",
 		"+sub_2", "sub_2~Hmm.",
 		"msg_2~Meanwhile.", // the agent writes; the subagent's reasoning stays open
 		"+sub_2", "sub_2~Found it.", "sub_2=Hmm.",
-		"+msg_3", "msg_3~Still going.", "msg_2=Meanwhile.", // the subagent's message stays open
+		"+msg_3", "msg_3~Still going.", "msg_2=Meanwhile.",
 		"tool sub-call completed",
-		"tool task-1 completed", "sub_2=Found it.", // the subagent ends with its tool call
+		"tool task-1 completed", "sub_2=Found it.",
 		"msg_3=Still going.",
 	)
 }
 
-// Items an agent leaves unnamed are sealed when the next item starts
-// (sealUnnamed); named ones end here. Interleaved, each completes once, with
-// all of its text.
+// sealUnnamed completes unnamed items and followTextItem named ones; neither completes the other's.
 func TestACPNamedAndUnnamedItemsEachCompleteOnce(t *testing.T) {
 	c := liveConversation()
 	events := feed(t, c, true, frames(
@@ -296,8 +274,6 @@ func TestACPNamedAndUnnamedItemsEachCompleteOnce(t *testing.T) {
 	)
 }
 
-// Stop ends the turn with its last message still streaming. The items that
-// ended earlier are not completed a second time.
 func TestACPInterruptCompletesOnlyTheItemsStillOpen(t *testing.T) {
 	streamed := make(chan struct{})
 	agent := &fakeAgent{}
@@ -360,8 +336,7 @@ func TestACPInterruptCompletesOnlyTheItemsStillOpen(t *testing.T) {
 	)
 }
 
-// A replayed session keeps every item open until its turn is rebuilt, so
-// replayed events, and the identities they derive, stay as they were.
+// Replay ends nothing early, so replayed event identities stay the same.
 func TestACPReplayCompletesItemsAtTheTurnEnd(t *testing.T) {
 	c := replayConversation()
 	c.beginHistoryReplay("session-1")
@@ -394,12 +369,8 @@ func TestACPReplayCompletesItemsAtTheTurnEnd(t *testing.T) {
 	)
 }
 
-// The completion an update causes carries that update's journaled identity,
-// after the update's own events, so it is projected once. Those events keep
-// the indices they had before items ended early, so a daemon upgraded during a
-// turn, which the host replays the prompt to, drops what the earlier version
-// already projected. A replay into records reset as at the prompt's start
-// derives the same events with the same identities.
+// Completions follow the update's own events, which keep the indices an earlier daemon
+// version journaled, so a host replay after an upgrade projects nothing twice.
 func TestACPEndedItemsShareTheirFrameIdentity(t *testing.T) {
 	journaled := func() []acpsdk.SessionNotification {
 		notifications := frames(
@@ -443,27 +414,22 @@ func TestACPEndedItemsShareTheirFrameIdentity(t *testing.T) {
 	}
 }
 
-// A daemon upgraded during a turn gets the prompt replayed from its first
-// frame, and drops the identities the earlier version already projected. That
-// version never ended items early, so a late chunk's delta was the first event
-// of its frame. It keeps that identity here: the start of the item it reopens
-// comes after it, with the frame's next index, as completions do. Moved, the
-// delta would be projected a second time.
+// An earlier version journaled a late chunk's delta at index 0; the reopen start must come
+// after it, or a replay after an upgrade projects the delta twice.
 func TestACPReopenedItemsKeepTheirDeltaIdentity(t *testing.T) {
 	updates := []acpsdk.SessionUpdate{
 		thoughtChunk("msg_1", "", "a"),
 		toolCallChunk("call-1", "", acpsdk.ToolCallStatusInProgress),
-		thoughtChunk("msg_1", "", "b"), // late reasoning, after a tool call
+		thoughtChunk("msg_1", "", "b"),
 		toolCallChunk("task-1", "", acpsdk.ToolCallStatusInProgress),
 		messageChunk("sub_1", "task-1", "x"),
 		toolCallChunk("sub-call", "task-1", acpsdk.ToolCallStatusInProgress),
-		messageChunk("sub_1", "task-1", "y"), // late subagent prose, after its tool call
+		messageChunk("sub_1", "task-1", "y"),
 	}
 	journaled := frames(updates...)
 	for i := range journaled {
 		journaled[i].Meta = map[string]any{persistenthost.ACPEventIDMetaKey: fmt.Sprintf("frame-%d", i+1)}
 	}
-	// What the earlier version projected for these frames.
 	earlier := []string{
 		"frame-1:0 activity.started msg_1", "frame-1:1 reasoning.delta msg_1",
 		"frame-2:0 activity.started call-1",
@@ -497,8 +463,6 @@ func TestACPReopenedItemsKeepTheirDeltaIdentity(t *testing.T) {
 	}
 }
 
-// Work the agent runs on its own between turns settles when that work ends,
-// as before: only a turn's items end early.
 func TestACPProviderCycleItemsDoNotEndEarly(t *testing.T) {
 	c := liveConversation()
 	c.activeTurn = ""

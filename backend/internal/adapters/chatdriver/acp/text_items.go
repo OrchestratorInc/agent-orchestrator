@@ -7,71 +7,33 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// An agent writes a turn as a sequence of items: reasoning, a message, a tool
-// call, more reasoning. Once the next item starts, the one before it is done,
-// so it is completed then rather than left streaming until the turn ends. The
-// chat shows the reasoning as finished as soon as the agent moves on, and a
-// re-read of the chat can leave out the rows that can no longer change.
-//
-// Each stream is followed on its own: the agent's output, and each subagent's,
-// keyed by the tool call the subagent runs under. A subagent's item ends when
-// its next item starts or its tool call ends. It never ends its parent's item:
-// a background subagent writes alongside its parent.
-//
-// Only an item the agent names with a message id is ended here. Items an
-// agent leaves unnamed get their ids from resolveStreamItemID, and sealUnnamed
-// completes them when a tool call or the other kind of text starts.
-//
-// A chunk for an item that has already ended opens it again, with all of its
-// text, and its stream stops ending items early for the rest of the turn: an
-// agent that interleaves two items would otherwise end and reopen one on every
-// chunk.
-//
-// Only a running turn ends items early. A provider cycle settles its items
-// when it ends, and a history replay settles each turn whole, so replayed
-// events keep their identities.
-//
-// What an update adds here, the completions it causes and the start of an item
-// it reopens, is emitted after its own events. A host-journaled update numbers
-// its events in order (frame:index), and a host replays a prompt from its
-// first frame, with these records empty as at the prompt's start, to a daemon
-// that drops the identities it has already projected. The replay ends the
-// same items at the same frames, and the update's own events, a late chunk's
-// delta among them, keep the indices an earlier daemon version gave them, so
-// one that projected part of a turn before an upgrade is neither repeated nor
-// lost.
+// A named reasoning or message item completes when the next item in its stream starts.
+// Each subagent is its own stream, keyed by its tool call, so it never ends its parent's item.
 
-// textItem is one message, reasoning or subagent-message item.
 type textItem struct {
 	kind itemKind
 	id   string
 }
 
-// textStream is the item one stream of the running turn is writing.
 type textStream struct {
 	current textItem
-	// open is set while current can still end early: the agent named it and
-	// it has not ended.
+	// open: current is agent-named and has not ended yet.
 	open        bool
 	interleaves bool
 }
 
-// endedText is an item that ended early, with its text so far.
 type endedText struct {
 	textItem
 	text     string
 	parentID string
 }
 
-// agentNamedItem reports whether the agent named a chunk's item, the same
-// test segmentedMessageID makes.
+// agentNamedItem must agree with segmentedMessageID; unnamed items are sealUnnamed's.
 func agentNamedItem(id *string) bool {
 	return id != nil && *id != ""
 }
 
-// followTextItem runs before a chunk of item, in stream, is applied. In a
-// running turn it returns the stream's item that this one follows, now ended,
-// and reports whether item had ended and opens again with this chunk.
+// followTextItem ends the stream's previous item and reports whether item reopens.
 func (c *conversation) followTextItem(inTurn bool, stream string, item textItem, named bool) ([]endedText, bool) {
 	if !inTurn {
 		return nil, false
@@ -93,15 +55,13 @@ func (c *conversation) followTextItem(inTurn bool, stream string, item textItem,
 	reopened := c.settledText[item]
 	if reopened {
 		delete(c.settledText, item)
+		// An interleaving agent would otherwise end and reopen an item on every chunk.
 		s.interleaves = true
 	}
 	s.current, s.open = item, named
 	return ended, reopened
 }
 
-// endTextItem ends, in a running turn, the item stream is writing: an item that
-// carries no text (a tool call, a plan) has started in the stream, or the
-// subagent writing the stream is done.
 func (c *conversation) endTextItem(inTurn bool, stream string) []endedText {
 	if !inTurn {
 		return nil
@@ -117,8 +77,6 @@ func (c *conversation) endTextItem(inTurn bool, stream string) []endedText {
 	return ended
 }
 
-// endTextLocked ends the stream's open item and records it as settled, so the
-// turn's settle does not complete it again. The caller holds mu.
 func (c *conversation) endTextLocked(s *textStream) []endedText {
 	if !s.open || s.interleaves {
 		return nil
@@ -159,8 +117,6 @@ func (c *conversation) completeEndedText(turnID string, ended []endedText, emit 
 	}
 }
 
-// reasoningStartedEvent and nestedMessageStartedEvent report an item running
-// again: a late chunk reopened it.
 func reasoningStartedEvent(turnID, id string) ports.ChatEvent {
 	return ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
 		ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,

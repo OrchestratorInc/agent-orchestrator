@@ -779,10 +779,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.completeProviderFailure(turnID, emit)
 		c.settleFinishedCompaction(emit)
 	}
-	// inTurn: an item of this update ends the one its stream was writing,
-	// and ended collects it, to complete after this update's own events;
-	// reopened collects the start of an ended item a late chunk opens again,
-	// emitted after them too (text_items.go).
+	// History replay ends nothing early, so replayed event identities stay the same.
 	inTurn := turnID != "" && cycle == nil && !replaying
 	var ended []endedText
 	var reopened []ports.ChatEvent
@@ -839,8 +836,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		}
 		c.sealUnnamed(cycle, turnID, false, true, emit)
 		id := c.resolveStreamItemID(cycle, turnID, itemTurn, itemMessage, update.AgentMessageChunk.MessageId, emit)
-		// A reopened message needs no event of its own: the store streams a
-		// message again when a delta reaches it while its turn runs.
+		// A reopened message needs no start event: the store re-streams it on the delta.
 		follows, _ := c.followTextItem(inTurn, "", textItem{itemMessage, id}, agentNamedItem(update.AgentMessageChunk.MessageId))
 		ended = append(ended, follows...)
 		_, late := c.appendItemText(cycle, itemMessage, id, "", delta)
@@ -859,8 +855,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		}
 		c.sealUnnamed(cycle, turnID, true, false, emit)
 		id := c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
-		// A subagent's reasoning is a top-level row, but it is written in the
-		// subagent's stream.
+		// A subagent's reasoning is a top-level row but belongs to the subagent's stream.
 		follows, opensAgain := c.followTextItem(inTurn, parentToolUseID(update.AgentThoughtChunk.Meta),
 			textItem{itemThought, id}, agentNamedItem(update.AgentThoughtChunk.MessageId))
 		ended = append(ended, follows...)
@@ -969,6 +964,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		}
 		c.trackClaudeRateLimit(update.UsageUpdate.Meta, time.Now())
 	}
+	// After this update's own events, so a replayed frame keeps its journaled event indices.
 	for _, event := range reopened {
 		emit(event)
 	}

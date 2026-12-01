@@ -261,9 +261,7 @@ func TestACPExplicitMessageIDPreservedAndUnseenToolUpdateSealsUnnamed(t *testing
 		return e.Kind == ports.ChatEventTurnCompleted && e.ProviderTurnID == turn
 	})
 
-	// The named message ends at the tool call and opens again when the agent
-	// writes to it after the call (text_items.go), so it completes twice; its
-	// last completion carries all of its text.
+	// The named message ends at the tool call and reopens after it, so count items, not completions.
 	byText := map[string]string{}
 	finalText := map[string]string{}
 	var items []string

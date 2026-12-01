@@ -17,10 +17,8 @@ func assistantByItem(s store.ConversationSnapshot, itemID string) domain.Convers
 	return domain.ConversationMessage{}
 }
 
-// The ACP driver completes a message or reasoning item as soon as the agent's
-// next item starts, and opens it again when a late chunk reaches it. Each step
-// lands on the same row with all of its text and a higher revision, which a
-// client that re-reads only the rows that changed relies on.
+// A reopened row stays one row with all its text, and every step raises its revision:
+// a re-read that skips unchanged rows relies on that.
 func TestReopenedItemKeepsItsTextAndRaisesItsRevision(t *testing.T) {
 	h := newHarnessForHarness(t, domain.HarnessClaudeCode)
 	reasoning := func(kind ports.ChatEventKind, status domain.ActivityStatus, text string) ports.ChatEvent {
@@ -44,8 +42,7 @@ func TestReopenedItemKeepsItsTextAndRaisesItsRevision(t *testing.T) {
 		t.Fatalf("ended reasoning = %q %q, want completed \"a\"", activity.Status, activity.StreamedText)
 	}
 
-	// Late chunks, in the driver's order: the delta reaches the completed row
-	// first, then reasoning reports running again; both rows stream on.
+	// The driver's order: the late delta reaches the completed row before the start.
 	h.conv.emit(
 		ports.ChatEvent{Kind: ports.ChatEventReasoningDelta, ProviderTurnID: "pt-1", ProviderItemID: "msg_1", Delta: "c"},
 		reasoning(ports.ChatEventActivityStarted, domain.ActivityStatusRunning, ""),
