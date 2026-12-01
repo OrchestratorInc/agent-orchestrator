@@ -246,7 +246,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 			<h4 id={titleId} className="text-sm leading-5 font-medium text-settings-label">{t("settings.harness.loginUi.title", { agent: agentLabel(agent) })}</h4>
 		</div>
 		{browserPending ? <div className="space-y-1">
-			<p role="status" aria-live="polite" className="flex items-center gap-2 text-[13px] leading-5 text-settings-label">
+			<p role="status" aria-live="polite" className="flex items-center gap-2 text-control leading-5 text-settings-label">
 				<LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
 				{t("cloudCredential.waitingForBrowser")}
 			</p>
@@ -293,7 +293,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 											<Trans
 												i18nKey={key}
 												values={{ command: "claude setup-token", prefix: "sk-ant-oat" }}
-												components={{ code: <code className="rounded bg-muted px-1 py-px font-mono text-[11px] text-settings-label" /> }}
+												components={{ code: <code className="rounded bg-muted px-1 py-px font-mono text-caption text-settings-label" /> }}
 											/>
 										</li>)}
 									</ol> : null}
@@ -305,7 +305,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 				</div>)}
 			</fieldset>
 		</form>}
-		{error && !errorInForm ? <p role="alert" className="text-[13px] leading-5 text-error">{error}</p> : null}
+		{error && !errorInForm ? <p role="alert" className="text-control leading-5 text-error">{error}</p> : null}
 		{/* The panel's own actions sit together at the trailing edge, as on the local panel. */}
 		<div className="flex flex-wrap items-center justify-end gap-2">
 			<Button type="button" variant="outline" size="sm" disabled={busy && !browserPending} onClick={browserPending ? cancelBrowserLogin : close}>{t("settings.harness.loginUi.cancel")}</Button>
