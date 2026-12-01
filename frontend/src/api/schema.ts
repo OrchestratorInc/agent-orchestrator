@@ -175,6 +175,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent}/endpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store a custom API base URL and key for one agent */
+        put: operations["setAgentEndpoint"];
+        post?: never;
+        /** Remove the custom API endpoint for one agent */
+        delete: operations["clearAgentEndpoint"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent}/install": {
         parameters: {
             query?: never;
@@ -360,7 +378,8 @@ export interface paths {
         delete: operations["removeAgentAccount"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename an account and set its color */
+        patch: operations["updateAgentAccount"];
         trace?: never;
     };
     "/api/v1/agents/accounts/{accountId}/api-key": {
@@ -1777,6 +1796,23 @@ export interface paths {
         };
         /** List repositories accessible with the stored GitHub token */
         get: operations["listGitHubRepos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/repository": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a github.com repository URL to GitHub's current owner/name and the owner's avatar */
+        get: operations["getGitHubRepository"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3260,6 +3296,23 @@ export interface paths {
         put?: never;
         /** Write images into a running session's worktree and return their paths */
         post: operations["stageSessionAttachments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/attachments/leases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release or renew files staged for an unsent chat draft */
+        post: operations["updateSessionAttachmentLeases"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5896,6 +5949,8 @@ export interface components {
                 [key: string]: unknown;
             };
             error: string;
+            /** @description The 10-digit ID of the place and cause this failure came from, when the daemon knows it. Shown to people grouped, as 1-418-0001-21. */
+            errorId?: string;
             message: string;
             /** @enum {string} */
             reporting_owner?: "http";
@@ -5964,6 +6019,8 @@ export interface components {
             windows: components["schemas"]["AgentAccountLimitWindow"][];
         };
         AgentAccountResponse: {
+            /** @enum {string} */
+            color?: "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink";
             /** Format: date-time */
             createdAt?: null | string;
             default: boolean;
@@ -6038,6 +6095,7 @@ export interface components {
             action: string;
             agentId: string;
             available: boolean;
+            customEndpoint?: components["schemas"]["AgentEndpointStatus"];
             displayCommand?: string;
             documentationUrl: string;
             guidance?: string;
@@ -6067,6 +6125,22 @@ export interface components {
             model?: string;
             permissions?: string;
             terminateOnPrMerge?: null | boolean;
+        };
+        AgentEndpointResponse: {
+            endpoint: components["schemas"]["AgentEndpointStatus"];
+        };
+        AgentEndpointStatus: {
+            /** @enum {string} */
+            authStyle?: "bearer" | "api-key";
+            authStyles: string[];
+            baseUrl?: string;
+            configured: boolean;
+            /** @enum {string} */
+            defaultAuthStyle: "bearer" | "api-key";
+            error?: string;
+            hasApiKey: boolean;
+            model?: string;
+            supportsModel: boolean;
         };
         AgentInfo: {
             /**
@@ -6428,12 +6502,18 @@ export interface components {
             automation: components["schemas"]["AutomationResponse"];
         };
         AutomationResponse: {
+            activeRun?: components["schemas"]["AutomationRunSummaryResponse"];
             /** Format: date-time */
             createdAt: string;
             displayName: string;
             effort?: string;
             enabled: boolean;
             harness?: string;
+            hookDedupeKey?: string;
+            hookFilters?: string[];
+            hookKey?: string;
+            hookSecretSet?: boolean;
+            hookSignatureHeader?: string;
             id: string;
             /** @enum {string} */
             kind: "worker" | "orchestrator";
@@ -6450,6 +6530,8 @@ export interface components {
             /** @enum {string} */
             templateId: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             timezone: string;
+            /** @enum {string} */
+            trigger: "schedule" | "call";
             /** Format: date-time */
             updatedAt: string;
             /** @enum {string} */
@@ -7141,6 +7223,8 @@ export interface components {
         };
         ControllersAddAgentAccountAPIKeyRequest: {
             apiKey: string;
+            /** @enum {string} */
+            color?: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink";
             name?: string;
             /** @enum {string} */
             provider: "claude";
@@ -7515,6 +7599,7 @@ export interface components {
             previewUrl?: string;
             projectId?: string;
             provisionError?: string;
+            provisionErrorId?: string;
             /** @enum {string} */
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
@@ -7933,6 +8018,10 @@ export interface components {
             effort?: string;
             enabled?: null | boolean;
             harness?: string;
+            hookDedupeKey?: string;
+            hookFilters?: string[];
+            hookSecret?: string;
+            hookSignatureHeader?: string;
             /** @enum {string} */
             kind: "worker" | "orchestrator";
             mode?: string;
@@ -7942,7 +8031,9 @@ export interface components {
             rrule?: string;
             /** @enum {string} */
             templateId?: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
-            timezone: string;
+            timezone?: string;
+            /** @enum {string} */
+            trigger?: "schedule" | "call";
             /** @enum {string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
         };
@@ -8089,6 +8180,10 @@ export interface components {
             /** @description Why the resolver picked this provider. */
             reason: string;
             sessionId: string;
+            /** @description AO is booting the device now. */
+            starting?: boolean;
+            /** @description The device was shut down after going unused, to free memory. The lease still holds it; opening it (or the agent's next command) starts it again. */
+            suspended?: boolean;
         };
         DevicePlatformStatus: {
             available: boolean;
@@ -8235,6 +8330,12 @@ export interface components {
             name?: string;
             owner?: string;
             private?: null | boolean;
+        };
+        GitHubRepositoryResponse: {
+            /** @description The owner's id-based avatar on avatars.githubusercontent.com. */
+            ownerAvatarUrl?: string;
+            /** @description GitHub's current owner/name, which differs from the URL's after a rename or transfer. */
+            repo?: string;
         };
         GitHubStatusResponse: {
             connected: boolean;
@@ -8968,7 +9069,10 @@ export interface components {
             agentRules?: string;
             agentRulesFile?: string;
             attribution?: components["schemas"]["AttributionConfig"];
+            autoInjectCI?: null | boolean;
+            autoInjectReview?: null | boolean;
             autoReview?: boolean;
+            browserTemporary?: boolean;
             canonicalRepoURL?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
             defaultBranch?: string;
@@ -9911,6 +10015,19 @@ export interface components {
             sessionId: string;
             state: string;
         };
+        SetAgentEndpointRequest: {
+            /** @description API key; omit to keep the stored key. */
+            apiKey?: string;
+            /**
+             * @description Credential form; defaults per harness.
+             * @enum {string}
+             */
+            authStyle?: "bearer" | "api-key";
+            /** @description Absolute http(s) provider endpoint URL. */
+            baseUrl: string;
+            /** @description Default model. Omit it to keep the saved model or use the first model the endpoint lists. */
+            model?: string;
+        };
         SetBrowserRemoteAccessRequest: {
             enabled: boolean;
         };
@@ -10272,6 +10389,7 @@ export interface components {
         };
         StageSessionAttachmentsRequest: {
             attachments: components["schemas"]["AttachmentInput"][];
+            draft?: boolean;
         };
         StageSessionAttachmentsResponse: {
             paths: string[];
@@ -10533,6 +10651,11 @@ export interface components {
         UpdateAccountHandoffRequest: {
             enabled: null | boolean;
         };
+        UpdateAgentAccountRequest: {
+            /** @enum {null|string} */
+            color?: "" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" | null;
+            name?: null | string;
+        };
         UpdateArtifactFileRequest: {
             /** @description The file's new UTF-8 text content. */
             content: string;
@@ -10547,6 +10670,10 @@ export interface components {
             effort?: null | string;
             enabled?: null | boolean;
             harness?: null | string;
+            hookDedupeKey?: null | string;
+            hookFilters?: null | string[];
+            hookSecret?: null | string;
+            hookSignatureHeader?: null | string;
             /** @enum {null|string} */
             kind?: "worker" | "orchestrator" | null;
             mode?: null | string;
@@ -10572,6 +10699,13 @@ export interface components {
         UpdateProjectSettingsInput: {
             config: components["schemas"]["ProjectConfig"];
             displayName: string;
+        };
+        UpdateSessionAttachmentLeasesRequest: {
+            release?: string[];
+            renew?: string[];
+        };
+        UpdateSessionAttachmentLeasesResponse: {
+            missing: string[];
         };
         UpdateSessionInterfaceRequest: {
             /** @enum {string} */
@@ -10615,6 +10749,9 @@ export interface components {
         UsageLimitLogin: {
             accountId: string;
             email?: string;
+            loginId?: string;
+            organizationName?: string;
+            organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
             provider: "claude" | "codex";
@@ -11626,6 +11763,110 @@ export interface operations {
             };
         };
     };
+    setAgentEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAgentEndpointRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEndpointResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    clearAgentEndpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentEndpointResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getAgentInstallStatus: {
         parameters: {
             query?: never;
@@ -12235,6 +12476,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentAccountsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                accountId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAgentAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAccountResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */
@@ -17035,6 +17339,47 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getGitHubRepository: {
+        parameters: {
+            query: {
+                /** @description Repository URL or Git SSH remote, such as a Cloud project's repository. */
+                url: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubRepositoryResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -22430,6 +22775,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StageSessionAttachmentsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateSessionAttachmentLeases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSessionAttachmentLeasesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateSessionAttachmentLeasesResponse"];
                 };
             };
             /** @description Bad Request */

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 
+import type { components } from "../../src/api/schema";
 import type { UpdateSettings, UpdateStatus } from "../../src/main/update-settings";
 import type { AoBridge } from "../../src/preload";
 import type { DaemonStatus } from "../../src/shared/daemon-status";
@@ -146,6 +147,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setEngaged: () => undefined,
 					onShortcut: () => () => undefined,
 				},
+				artifactEscape: {
+					setArmed: () => undefined,
+					onEscape: () => () => undefined,
+				},
 				window: {
 					getZoomFactor: async () => 1,
 					onZoomFactor: () => () => undefined,
@@ -276,6 +281,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 					onAnalyticsOptOut: () => () => undefined,
 					setCloudUser: async () => false,
+					setPlan: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
 					takeLaunchStart: async () => null,
@@ -510,6 +516,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
+					loopbackReach: async () => false,
 					hostUpdate: async () => null,
 					checkHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
@@ -594,6 +601,7 @@ export type FakeWorker = {
 	activity?: "active" | "idle" | "waiting_input" | "exited";
 	previewUrl?: string;
 	previewRevision?: number;
+	artifactFiles?: components["schemas"]["SessionArtifact"][];
 };
 
 export type FakeAgentOptions = {
@@ -747,6 +755,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				activity: { state: w.activity ?? "active", lastActivityAt: new Date().toISOString() },
 				previewUrl: w.previewUrl,
 				previewRevision: w.previewRevision,
+				artifactFiles: w.artifactFiles,
 				prs: [],
 			});
 
@@ -1199,6 +1208,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setEngaged: () => undefined,
 					onShortcut: () => () => undefined,
 				},
+				artifactEscape: {
+					setArmed: () => undefined,
+					onEscape: () => () => undefined,
+				},
 				window: {
 					getZoomFactor: async () => 1,
 					onZoomFactor: () => () => undefined,
@@ -1325,6 +1338,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 					onAnalyticsOptOut: () => () => undefined,
 					setCloudUser: async () => false,
+					setPlan: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
 					takeLaunchStart: async () => null,
@@ -1547,6 +1561,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 					agentBrowserUrl: async () => "",
 					externalUrl: async (_hostId: string, url: string) => url,
+					loopbackReach: async () => false,
 					hostUpdate: async () => null,
 					checkHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);

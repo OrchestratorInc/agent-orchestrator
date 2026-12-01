@@ -1,6 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
+import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
@@ -43,6 +44,7 @@ import {
 	TriangleAlert,
 	User,
 	ArrowLeft,
+	MessagesSquare,
 } from "@/components/app-icons";
 import {
 	useCallback,
@@ -91,7 +93,8 @@ import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConversation";
+import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
+import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
@@ -560,6 +563,7 @@ function useSelection() {
 	const goHome = useCallback(() => void navigate({ to: "/" }), [navigate]);
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
+	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -587,6 +591,7 @@ function useSelection() {
 		isHome: pathname === "/",
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
+		isThreads: pathname === "/threads",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -596,6 +601,7 @@ function useSelection() {
 		goHome,
 		goAutomations,
 		goArtifacts,
+		goThreads,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -605,7 +611,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -793,6 +799,8 @@ export const Sidebar = memo(function Sidebar({
 	const cloudArtifacts = useCloudOffering().artifacts;
 	// Kept artifacts are listed there too.
 	const kept = useKeptArtifacts().data;
+	// The Threads item and its unread count, once the control plane has the threads view.
+	const threads = useUnreadCommentThreads();
 	const artifactTotal = useMemo(
 		() => artifactCount(withKeptArtifacts(groupArtifactsByProject(cloudArtifacts ? workspaces : workspaces.filter((workspace) => workspace.kind !== "cloud")), kept, workspaces, "")),
 		[cloudArtifacts, workspaces, kept],
@@ -1212,6 +1220,21 @@ export const Sidebar = memo(function Sidebar({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
+					{/* The comment threads the person is in, once the control plane has the view. */}
+					{threads.supported ? (
+						<SidebarMenuItem>
+							<SidebarTopNavRow
+								active={selection.isThreads}
+								icon={<MessagesSquare aria-hidden="true" />}
+								label={t("threads.title")}
+								onClick={selection.goThreads}
+								tooltip={isCollapsed ? t("threads.title") : undefined}
+								trailing={threads.count > 0 ? String(threads.count) : undefined}
+								trailingLabel={threads.count > 0 ? t("threads.unreadCount", { count: threads.count }) : undefined}
+								trailingTone="unread"
+							/>
+						</SidebarMenuItem>
+					) : null}
 				</SidebarMenu>
 			</div>
 
@@ -1276,7 +1299,7 @@ export const Sidebar = memo(function Sidebar({
 											<ProjectItem
 												key={workspace.id}
 												workspace={workspace}
-												avatarUrl={projectAvatars.get(workspace.id)}
+												avatarUrl={projectAvatars.get(projectAvatarKey(workspace))}
 												expanded={expandedIds.has(workspace.id) || (initialActiveSessionProjectId === workspace.id && !dismissedInitialActiveProjectIds.has(workspace.id))}
 												selection={selection}
 												isDragged={draggingProjectId === workspace.id}
@@ -2838,7 +2861,13 @@ const SessionRow = memo(function SessionRow({
 		prefetchEditorHandoffState(queryClient, session);
 	};
 	const prefetchConversation = () => {
-		if (!canPrefetchChat || (!session.hostId && !hasTrustedApiBaseUrl()) || queryClient.getQueryData(conversationQueryKey(session.id, session.hostId))) return;
+		if (!canPrefetchChat || (!session.hostId && !hasTrustedApiBaseUrl())) return;
+		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
+		if (cached?.data !== undefined) {
+			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
+			else if (cached.isInvalidated) refreshLocalConversationOnce(queryClient, session.id);
+			return;
+		}
 		void queryClient.prefetchInfiniteQuery(conversationQueryOptions(session.id, session.hostId));
 	};
 	// Reads the chat once the pointer rests on the row, not as it passes over: every
@@ -3560,7 +3589,16 @@ function accountName(user: { displayName?: string; email?: string } | undefined)
 	return user?.email ?? "Orchestrator Cloud";
 }
 
-/** The profile picture from the sign-in provider, or the person's initials. */
+// Every account avatar shows the same picture, so one that loads tells the
+// others to retry a load that failed: the footer's avatar lives as long as the
+// window, and opening the account menu draws the picture again.
+const accountAvatarLoads = new EventTarget();
+
+/**
+ * The profile picture from the sign-in provider, over the person's initials,
+ * which stay while the picture loads and when it cannot. A failed load is
+ * retried when the network comes back or another copy of the picture loads.
+ */
 function AccountAvatar({
 	size = "md",
 	user,
@@ -3568,20 +3606,54 @@ function AccountAvatar({
 	size?: "md" | "sm" | "lg";
 	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
 }) {
-	const [broken, setBroken] = useState(false);
+	const url = user?.avatarUrl;
+	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const [failedUrl, setFailedUrl] = useState<string>();
+	useEffect(() => {
+		if (!failedUrl) return;
+		const retry = () => setFailedUrl(undefined);
+		window.addEventListener("online", retry);
+		accountAvatarLoads.addEventListener(failedUrl, retry);
+		return () => {
+			window.removeEventListener("online", retry);
+			accountAvatarLoads.removeEventListener(failedUrl, retry);
+		};
+	}, [failedUrl]);
 	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-md";
-	if (user?.avatarUrl && !broken) {
-		return (
-			<img
-				src={user.avatarUrl}
-				alt=""
-				aria-hidden="true"
-				referrerPolicy="no-referrer"
-				className={cn(sizeClass, "shrink-0 rounded-full object-cover")}
-				onError={() => setBroken(true)}
-			/>
-		);
-	}
+	const showImage = Boolean(url) && failedUrl !== url;
+	const loaded = showImage && loadedUrl === url;
+	const markLoaded = (loadedSrc: string) => {
+		setLoadedUrl(loadedSrc);
+		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
+	};
+	const image = showImage && url ? (
+		<img
+			key={url}
+			src={url}
+			alt=""
+			aria-hidden="true"
+			referrerPolicy="no-referrer"
+			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
+			onLoad={() => markLoaded(url)}
+			onError={() => {
+				setLoadedUrl(undefined);
+				setFailedUrl(url);
+			}}
+			// A cached picture can finish before React attaches onLoad.
+			ref={(node) => {
+				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
+			}}
+		/>
+	) : null;
+	return (
+		<span className="relative inline-grid shrink-0 place-items-center">
+			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
+			{image}
+		</span>
+	);
+}
+
+function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
 	const source = accountName(user);
 	const initials = source.includes("@")
 		? source.charAt(0).toUpperCase()
@@ -3719,15 +3791,23 @@ function SectionDisclosure({
 				className={cn(
 					SECTION_ROW_CLASS,
 					NAV_ROW_HIGHLIGHT_HOST_CLASS,
-					"rounded-lg pr-1",
+					// The toggle takes the row's left padding and the gap before the
+					// trailing control, so the whole row toggles except that control.
+					"gap-0 rounded-lg pl-0 pr-1",
 					className,
 				)}
+				// Pointer clicks on row area that isn't a control (the right padding,
+				// trailing wrappers' padding) toggle too; the toggle and trailing
+				// buttons handle their own clicks. Keyboard users have the button.
+				onClick={(event) => {
+					if (!(event.target as Element).closest("button, a, input, [role='button']")) onToggle?.();
+				}}
 			>
 				<NavRowHighlight />
 				<Pressable
 					aria-expanded={open}
 					aria-label={label}
-					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 text-left"
+					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 pl-2.5 pr-2 text-left"
 					onClick={onToggle}
 					type="button"
 				>
@@ -3769,6 +3849,8 @@ function SidebarTopNavRow({
 	onClick,
 	tooltip,
 	trailing,
+	trailingLabel,
+	trailingTone,
 }: {
 	active?: boolean;
 	disabled?: boolean;
@@ -3777,10 +3859,14 @@ function SidebarTopNavRow({
 	onClick: () => void;
 	tooltip?: string;
 	trailing?: string;
+	/** Says what the trailing number counts, for assistive tech. */
+	trailingLabel?: string;
+	/** "unread": a count of things the person hasn't read, in the working blue. */
+	trailingTone?: "unread";
 }) {
 	return (
 		<SidebarMenuButton
-			aria-label={label}
+			aria-label={trailingLabel ? `${label}, ${trailingLabel}` : label}
 			className={cn(
 				NAV_ROW_CLASS,
 				SIDEBAR_ROW_CLASS,
@@ -3800,7 +3886,13 @@ function SidebarTopNavRow({
 				{label}
 			</span>
 			{trailing ? (
-				<span className="sidebar-expanded-chrome relative z-[1] ml-auto shrink-0 font-sans text-caption text-passive group-data-[collapsible=icon]:hidden">
+				<span
+					className={cn(
+						"sidebar-expanded-chrome relative z-[1] ml-auto shrink-0 font-sans text-caption group-data-[collapsible=icon]:hidden",
+						trailingTone === "unread" ? "font-medium text-status-working" : "text-passive",
+					)}
+					data-trailing-tone={trailingTone}
+				>
 					{trailing}
 				</span>
 			) : null}
@@ -3889,7 +3981,12 @@ function CreateProjectButton({
 			hostLabel={host?.label ?? hostId}
 			connected={!hostId || host?.status === "connected"}
 			onSelectHost={setHostId}
-			onDismiss={() => setHostId(undefined)}
+			onDismiss={() => {
+				setHostId(undefined);
+				// Onboarding opens this flow for a new install; closing it with no
+				// project is a signal for its funnel (FirstTaskFunnel).
+				noteAddProjectClosed();
+			}}
 			mode="choose"
 			onCloneProject={onCloneProject}
 			onCreateProject={async (input) => {

@@ -1667,6 +1667,28 @@ describe("controller recovery", () => {
 		apiErrorMessageMock.mockReset();
 	});
 
+	it("shows a message held for the agent at once and sends it once the agent is ready", async () => {
+		const MESSAGES = "/api/v1/sessions/{sessionId}/conversation/messages";
+		postMock.mockResolvedValue({ data: { turnId: "turn-1", state: "running" }, error: undefined });
+		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
+		const ready = deferred<void>();
+
+		let sending: Promise<unknown> = Promise.resolve();
+		act(() => {
+			sending = result.current.send({ text: "go on", clientMessageId: "m1" }, ready.promise);
+		});
+		await waitFor(() => expect(result.current.localEchos).toMatchObject([{ clientMessageId: "m1", delivery: "held" }]));
+		expect(postMock.mock.calls.filter(([path]) => path === MESSAGES)).toEqual([]);
+
+		await act(async () => {
+			ready.resolve();
+			await sending;
+		});
+		expect(postMock.mock.calls.filter(([path]) => path === MESSAGES)).toHaveLength(1);
+		await waitFor(() => expect(result.current.localEchos).toMatchObject([{ clientMessageId: "m1", turnId: "turn-1" }]));
+		expect(result.current.localEchos[0]?.delivery).toBeUndefined();
+	});
+
 	describe("sending to an archived chat", () => {
 		const RESTORE = "/api/v1/sessions/{sessionId}/restore";
 		const MESSAGES = "/api/v1/sessions/{sessionId}/conversation/messages";
@@ -2281,6 +2303,57 @@ describe("opening a local chat it has cached", () => {
 		expect(getMock.mock.calls[2][1]).toMatchObject({ params: { query: { beforeSequence: undefined } } });
 		expect(second.result.current.snapshot).toMatchObject({ latestSequence: 21, oldestSequence: 1 });
 		expect(second.result.current.hasOlder).toBe(false);
+	});
+
+	it("uses an afterSequence delta to merge a settled turn on reopen instead of reading the whole page", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const initial = {
+			data: {
+				conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "busy", settings: {},
+				latestSequence: 4, oldestSequence: 1, hasMoreBefore: false,
+				turns: [
+					{ id: "t1", state: "completed", requestedAt: "2026-11-16T00:00:01Z" },
+					{ id: "t2", state: "running", requestedAt: "2026-11-16T00:00:02Z" },
+				],
+				messages: [
+					{ id: "m1", turnId: "t1", sequence: 1, revision: 1, role: "user", origin: "human", text: "hi", createdAt: "" },
+					{ id: "r1", turnId: "t1", sequence: 2, revision: 1, role: "assistant", origin: "provider", text: "hello", createdAt: "" },
+					{ id: "m2", turnId: "t2", sequence: 3, revision: 1, role: "user", origin: "human", text: "work", createdAt: "" },
+					{ id: "r2", turnId: "t2", sequence: 4, revision: 1, role: "assistant", origin: "provider", text: "working", createdAt: "" },
+				],
+				activities: [],
+			},
+			error: undefined,
+		};
+		const delta = {
+			data: {
+				conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "ready", settings: {},
+				afterSequence: 2, latestSequence: 5, oldestSequence: 3, hasMoreBefore: false,
+				turns: [{ id: "t2", state: "completed", requestedAt: "2026-11-16T00:00:02Z" }],
+				messages: [
+					{ id: "m2", turnId: "t2", sequence: 3, revision: 1, role: "user", origin: "human", text: "work", createdAt: "" },
+					{ id: "r2", turnId: "t2", sequence: 5, revision: 2, role: "assistant", origin: "provider", text: "all done", createdAt: "" },
+				],
+				activities: [],
+			},
+			error: undefined,
+		};
+		getMock.mockReset()
+			.mockResolvedValueOnce(initial)
+			.mockResolvedValueOnce(delta)
+			.mockRejectedValue(new Error("fell back to a full page read"));
+		const first = mount(queryClient);
+		await waitFor(() => expect(first.result.current.snapshot?.latestSequence).toBe(4));
+		first.unmount();
+
+		await queryClient.invalidateQueries({ queryKey: conversationQueryKey("ao-1") });
+		const second = mount(queryClient);
+		await waitFor(() => expect(second.result.current.snapshot?.controller.state).toBe("ready"));
+		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(getMock.mock.calls[1][1]).toMatchObject({ params: { query: { afterSequence: 2, limit: 30 } } });
+		expect(second.result.current.snapshot?.turns.map((turn) => `${turn.id}:${turn.state}`)).toEqual(["t1:completed", "t2:completed"]);
+		expect(second.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "r1", "m2", "r2"]);
+		second.unmount();
 	});
 
 	it("keeps the chat stale when it changes again before its open read lands", async () => {

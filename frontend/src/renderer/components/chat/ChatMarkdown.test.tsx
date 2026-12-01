@@ -11,6 +11,7 @@ import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
 import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
+import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -357,6 +358,26 @@ describe("ChatMarkdown", () => {
 		fireEvent.contextMenu(preview);
 		expect(onLinkOpen).not.toHaveBeenCalled();
 		expect(openExternal).not.toHaveBeenCalled();
+		openExternal.mockRestore();
+	});
+
+	it("opens a remote host-local link only in the Browser when the host shares its localhost", async () => {
+		const onLinkOpen = vi.fn();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		render(<ChatLinkProvider onLinkOpen={onLinkOpen} remoteHost hostLocalLinks sessionLinkHostId="box-a"><ChatMarkdown text="[preview](http://localhost:5173/app)" /></ChatLinkProvider>);
+		const link = screen.getByRole("link", { name: "preview" });
+		fireEvent.click(link);
+		fireEvent.click(link, { metaKey: true });
+		fireEvent(link, new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+		expect(onLinkOpen.mock.calls).toEqual([["http://localhost:5173/app"], ["http://localhost:5173/app"], ["http://localhost:5173/app"]]);
+
+		fireEvent.contextMenu(link);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
+		expect(writeText).toHaveBeenCalledWith("http://localhost:5173/app");
+		expect(screen.queryByRole("menuitem", { name: "Open in external browser" })).not.toBeInTheDocument();
+		expect(openExternal).not.toHaveBeenCalled();
+		writeText.mockRestore();
 		openExternal.mockRestore();
 	});
 
@@ -1355,6 +1376,37 @@ describe("ChatMarkdown block streaming", () => {
 		expect(new Set(ids).size).toBe(ids.length);
 		expect(container.textContent).toContain("Alpha");
 		expect(container.textContent).toContain("Beta");
+	});
+
+	it("skips streaming fade-in while the chat entrance gate is quiet, and animates live chunks after", () => {
+		let wallMs = 1_700_000_000_000;
+		let monoMs = 10_000;
+		const dateNow = vi.spyOn(Date, "now").mockImplementation(() => wallMs);
+		const perfNow = vi.spyOn(performance, "now").mockImplementation(() => monoMs);
+		try {
+			const gate = createChatEntranceGate();
+			gate.settled = true;
+			const { container, rerender } = render(
+				<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello" streaming /></ChatEntrance.Provider>,
+			);
+			// Catch-up chunk arriving right after open must not stamp animated spans.
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up" streaming /></ChatEntrance.Provider>);
+			expect(container.querySelectorAll('[data-animated="true"]')).toHaveLength(0);
+
+			// Once the open quiet window has elapsed, live chunks animate normally.
+			wallMs += STREAM_OPEN_QUIET_MS + 50;
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token" streaming /></ChatEntrance.Provider>);
+			const liveAnimated = container.querySelectorAll('[data-animated="true"]').length;
+			expect(liveAnimated).toBeGreaterThan(0);
+
+			// A later catch-up batch suppresses new fade-in spans again.
+			gate.catchUpAt = monoMs;
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token synced silently" streaming /></ChatEntrance.Provider>);
+			expect(container.querySelectorAll('[data-animated="true"]').length).toBeLessThanOrEqual(liveAnimated);
+		} finally {
+			dateNow.mockRestore();
+			perfNow.mockRestore();
+		}
 	});
 
 });

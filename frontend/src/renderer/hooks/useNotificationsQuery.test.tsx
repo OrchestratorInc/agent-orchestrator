@@ -9,6 +9,7 @@ const {
 	applyOptimisticNotificationDeleteMock,
 	clearAllNotificationsMock,
 	deleteNotificationMock,
+	markAllNotificationsReadMock,
 	reconcileNotificationsMock,
 	rollbackOptimisticNotificationDeleteMock,
 } = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const {
 	applyOptimisticNotificationDeleteMock: vi.fn(),
 	clearAllNotificationsMock: vi.fn(),
 	deleteNotificationMock: vi.fn(),
+	markAllNotificationsReadMock: vi.fn(),
 	reconcileNotificationsMock: vi.fn(),
 	rollbackOptimisticNotificationDeleteMock: vi.fn(),
 }));
@@ -28,12 +30,13 @@ vi.mock("../lib/notifications", async (importOriginal) => ({
 	applyOptimisticNotificationDelete: applyOptimisticNotificationDeleteMock,
 	clearAllNotifications: clearAllNotificationsMock,
 	deleteNotification: deleteNotificationMock,
+	markAllNotificationsRead: markAllNotificationsReadMock,
 	reconcileNotifications: reconcileNotificationsMock,
 	rollbackOptimisticNotificationDelete: rollbackOptimisticNotificationDeleteMock,
 }));
 
-import type { NotificationDTO } from "../lib/notifications";
-import { useClearAllNotificationsMutation, useClearNotificationMutation } from "./useNotificationsQuery";
+import { getCachedUnreadCount, recentNotificationsQueryKey, unreadNotificationsQueryKey, type NotificationDTO, type NotificationsCache } from "../lib/notifications";
+import { useClearAllNotificationsMutation, useClearNotificationMutation, useMarkAllNotificationsReadMutation } from "./useNotificationsQuery";
 
 const notification: NotificationDTO = {
 	id: "ntf_1",
@@ -47,6 +50,31 @@ const notification: NotificationDTO = {
 	createdAt: "2026-06-16T10:00:00Z",
 	target: { kind: "session", sessionId: "mer-1" },
 };
+
+it("reconciles an acknowledgement response arriving after the live read refresh", async () => {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const newNotification = { ...notification, id: "arrived-after-read" };
+	const snapshot: NotificationsCache = {
+		pageParams: [""],
+		pages: [{ notifications: [{ ...notification, status: "read" }, newNotification], unreadCount: 1, unresolvedCount: 2 }],
+	};
+	// The SSE-triggered fetch already includes the read, plus a newer unread row.
+	for (const key of [unreadNotificationsQueryKey, recentNotificationsQueryKey]) queryClient.setQueryData(key, snapshot);
+	markAllNotificationsReadMock.mockResolvedValue(1);
+	reconcileNotificationsMock.mockReset().mockImplementation(async () => {
+		for (const key of [unreadNotificationsQueryKey, recentNotificationsQueryKey]) queryClient.setQueryData(key, snapshot);
+	});
+	const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+	const { result, unmount } = renderHook(() => useMarkAllNotificationsReadMutation(), { wrapper });
+	try {
+		await act(async () => { await result.current.mutateAsync([notification.id]); });
+		expect(getCachedUnreadCount(queryClient.getQueryData(unreadNotificationsQueryKey))).toBe(1);
+		expect(reconcileNotificationsMock).toHaveBeenCalledWith(queryClient);
+	} finally {
+		unmount();
+		queryClient.clear();
+	}
+});
 
 describe("useClearAllNotificationsMutation", () => {
 	beforeEach(() => {

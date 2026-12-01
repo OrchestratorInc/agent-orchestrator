@@ -12,7 +12,8 @@ import { sentryIdentityTitle, sentryMessageIdentity, sentryExceptionValue } from
 import { loadOrCreateTelemetryInstallId } from "../shared/telemetry";
 import type { DesktopTelemetryTransport } from "./desktop-telemetry-controller";
 import { isSafeMainErrorDetail, MAIN_ERROR_CATEGORIES, MAIN_ERROR_REASONS, sanitizeMainErrorCapture, type MainErrorCapture } from "./main-error-capture";
-import { onboardingFailureCause, onboardingSentryTarget, parseOnboardingFailureCode } from "../shared/onboarding-failures";
+import { onboardingFailureCause, onboardingInstallMethod, onboardingSentryTarget, parseOnboardingFailureCode } from "../shared/onboarding-failures";
+import { cloudPlan, isPaidCloudPlan, type CloudPlan } from "../shared/cloud-plan";
 
 export function electronMainSentryDsn(version: string, isDev: boolean): string {
 	return process.env.AO_ELECTRON_SENTRY_DSN ?? (isPublishedSentryBuild(version, isDev) ? DEFAULT_ELECTRON_SENTRY_DSN : "");
@@ -27,8 +28,17 @@ export function electronMainSentryDsn(version: string, isDev: boolean): string {
 const ERROR_SAMPLE_RATE = "0.1";
 const ALWAYS_SENT_KINDS = new Set(["uncaught_exception", "process_exit"]);
 
+// The install's AO Cloud plan, as the renderer last reported it (telemetry:setPlan).
+// Every event is tagged with it, and a paid plan sends outside the sample.
+let currentPlan: CloudPlan = "unknown";
+
+export function setMainSentryPlan(plan: unknown): void {
+	currentPlan = cloudPlan(plan);
+}
+
 function alwaysSentEvent(event: Sentry.ErrorEvent): boolean {
 	if (ALWAYS_SENT_KINDS.has(String(event.tags?.kind))) return true;
+	if (isPaidCloudPlan(currentPlan)) return true;
 	return event.tags?.category === "onboarding" && parseOnboardingFailureCode(event.tags?.code) !== undefined;
 }
 
@@ -78,7 +88,7 @@ function admitMainSentryEvent(event: Sentry.ErrorEvent | null, sampled: boolean,
 	const alwaysSent = alwaysSentEvent(event);
 	if (!alwaysSent && !sampled) return null;
 	if (!budget(event.fingerprint ?? [])) return null;
-	return { ...event, tags: { ...event.tags, sample_rate: alwaysSent ? "1" : ERROR_SAMPLE_RATE } };
+	return { ...event, tags: { ...event.tags, plan: currentPlan, sample_rate: alwaysSent ? "1" : ERROR_SAMPLE_RATE } };
 }
 
 const CAPTURE_KEYS = new Set(["consentGeneration", "kind", "level", "message", "tags", "exception"]);
@@ -91,6 +101,7 @@ const TAG_KEYS = new Set([
 	"error_code",
 	"flow",
 	"http_status",
+	"install_method",
 	"ipc_channel",
 	"operation",
 	"owner",
@@ -230,6 +241,7 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 		const target = onboardingSentryTarget(event.tags?.["ao.target"]);
 		// Like target, a tag to filter by: the issue stays grouped by action and reason.
 		const cause = onboarding.reason === "install_failed" ? onboardingFailureCause(event.tags?.["ao.cause"]) : undefined;
+		const installMethod = onboardingInstallMethod(event.tags?.["ao.install_method"]);
 		return {
 			type: undefined,
 			platform: "javascript",
@@ -238,7 +250,7 @@ function scrubMainSentryEvent(event: Sentry.ErrorEvent, installId: string, versi
 			level: event.level === "warning" ? "warning" : "error",
 			message: `Onboarding ${onboarding.action} failed (${onboarding.reason})`,
 			fingerprint: ["electron", "onboarding", onboarding.action, onboarding.reason, "renderer"],
-			tags: { surface: "renderer", kind, category: "onboarding", code: safeCode, action: onboarding.action, reason: onboarding.reason, ...(target ? { target } : {}), ...(cause ? { cause } : {}), flow: "onboarding" },
+			tags: { surface: "renderer", kind, category: "onboarding", code: safeCode, action: onboarding.action, reason: onboarding.reason, ...(target ? { target } : {}), ...(cause ? { cause } : {}), ...(installMethod ? { install_method: installMethod } : {}), flow: "onboarding" },
 			user: { id: installId },
 			release: version,
 			environment,
@@ -409,6 +421,7 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 					...(safe.tags?.flow && SAFE_FLOWS.has(safe.tags.flow) ? { "ao.flow": safe.tags.flow } : {}),
 					...(category === "onboarding" && onboardingSentryTarget(safe.tags?.target) ? { "ao.target": onboardingSentryTarget(safe.tags?.target) as string } : {}),
 					...(category === "onboarding" && onboardingFailureCause(safe.tags?.cause) ? { "ao.cause": onboardingFailureCause(safe.tags?.cause) as string } : {}),
+					...(category === "onboarding" && onboardingInstallMethod(safe.tags?.install_method) ? { "ao.install_method": onboardingInstallMethod(safe.tags?.install_method) as string } : {}),
 				},
 			});
 		},
