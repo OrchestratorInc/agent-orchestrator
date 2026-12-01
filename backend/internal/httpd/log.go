@@ -151,7 +151,10 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 							captureSentry, category = true, "http_timeout"
 						}
 					}
-					if capErr != nil && errorCode == "LINK_PREVIEW_FETCH_FAILED" && ww.Status() == http.StatusBadGateway {
+					// A page or pull request its host would not return is the
+					// preview's expected outcome, not a daemon fault. Only the
+					// controllers' marked 502s qualify.
+					if capErr != nil && (errorCode == "LINK_PREVIEW_FETCH_FAILED" || errorCode == "PR_PREVIEW_FETCH_FAILED") && ww.Status() == http.StatusBadGateway {
 						captureSentry = false
 					}
 					// An unfinished Codex sign-in is user setup state, even when
