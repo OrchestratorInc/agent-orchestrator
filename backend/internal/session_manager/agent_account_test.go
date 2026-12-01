@@ -659,3 +659,22 @@ func TestAccountTransitionGivesEachChatStartRoomForASlowHistoryLoad(t *testing.T
 		}
 	}
 }
+
+func TestAccountTransitionKeepsTheStepLimitForTerminalStarts(t *testing.T) {
+	manager, store, runtime, _, _, _ := newAccountTransitionManager(t, domain.SessionModeTUI)
+	runtime.createErrSequence = []error{errors.New("claude exited: not logged in"), nil}
+
+	transition, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitTransition(t, store, transition.ID)
+	if len(runtime.budgets) != 2 {
+		t.Fatalf("terminal starts = %d, want the target and the restored source", len(runtime.budgets))
+	}
+	for i, budget := range runtime.budgets {
+		if budget > interfaceTransitionStepLimit {
+			t.Fatalf("terminal start %d had %s, want at most %s", i, budget.Round(time.Second), interfaceTransitionStepLimit)
+		}
+	}
+}

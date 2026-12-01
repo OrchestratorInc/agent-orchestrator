@@ -1486,6 +1486,11 @@ func (m *Manager) startTransitionTarget(
 	if !ok {
 		return ErrNotFound
 	}
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		var cancelStep context.CancelFunc
+		ctx, cancelStep = context.WithTimeout(ctx, interfaceTransitionStepLimit)
+		defer cancelStep()
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return err
