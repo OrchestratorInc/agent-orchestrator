@@ -314,6 +314,7 @@ var shippedMigrations = map[int64]string{
 	20261130152106684: "20261130152106684_bots_schema_vocabulary.sql",
 	20261130152106924: "20261130152106924_bots.sql",
 	20261201065135220: "20261201065135220_bot_reports.sql",
+	20261201073627152: "20261201073627152_bots_experience.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

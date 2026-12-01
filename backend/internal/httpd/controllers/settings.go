@@ -44,6 +44,7 @@ func (c *SettingsController) Register(r chi.Router) {
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
+	r.Patch("/settings/bots-experience", c.setBotsExperience)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
@@ -129,6 +130,37 @@ func (c *SettingsController) setSkillSharing(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	snapshot, err := c.Svc.SetSkillSharing(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// BotsExperienceSettings switches the Bots Experience setting. It is separate
+// from SettingsService so services that predate bots need not implement it.
+type BotsExperienceSettings interface {
+	SetBotsExperience(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+}
+
+// setBotsExperience switches whether the app shows the bot UI. Nothing in the
+// daemon is gated on it: the bot routes and the CLI work either way.
+func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(BotsExperienceSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
+		return
+	}
+	var req UpdateBotsExperienceRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"BOTS_EXPERIENCE_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := svc.SetBotsExperience(r.Context(), *req.Enabled)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -244,6 +276,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ComputerUse:            snapshot.ComputerUse,
 		CommitAttribution:      snapshot.CommitAttribution,
 		SkillSharing:           snapshot.SkillSharing,
+		BotsExperience:         snapshot.BotsExperience,
 		SessionRetentionDays:   snapshot.SessionRetentionDays,
 		CloudEnabled:           offering.CloudEnabled(),
 		AccountHandoff:         snapshot.AccountHandoff,
