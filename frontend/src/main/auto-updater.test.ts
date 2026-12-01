@@ -2971,7 +2971,7 @@ describe("startAutoUpdates", () => {
     } finally { resetMainErrorCaptureForTests(); }
   });
 
-  it("still reports a macOS staging failure while a timed-out check settles", async () => {
+  it("still reports install and staging failures while a timed-out check settles", async () => {
     vi.useFakeTimers();
     const h = await importAutoUpdater();
     const { setMainErrorSink, resetMainErrorCaptureForTests } = await import("./main-error-capture");
@@ -2983,9 +2983,11 @@ describe("startAutoUpdates", () => {
         try {
           await h.autoUpdater.httpExecutor.request({});
         } catch (err) {
-          // Unrelated staging error lands inside the settle window.
+          // Unrelated install and staging errors land inside the settle window.
           h.module.reportUpdateFailure(new Error("native staging failed"), "install", "stage");
+          h.module.reportUpdateFailure(new Error("install failed"), "install");
           h.module.reportUpdateFailure(new Error("cancelled check"), "check");
+          h.module.reportUpdateFailure(new Error("cancelled return check"), "return");
           throw err;
         }
       });
@@ -2993,7 +2995,7 @@ describe("startAutoUpdates", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       await checking;
       const reported = sink.mock.calls.filter(([capture]) => capture.category === "update");
-      expect(reported.map(([capture]) => capture.reason)).toEqual(["stage"]);
+      expect(reported.map(([capture]) => capture.reason)).toEqual(["stage", "install"]);
     } finally { resetMainErrorCaptureForTests(); }
   });
 

@@ -1398,6 +1398,8 @@ async function checkForUpdatesWithDeadline(): Promise<UpdateCheckOutcome> {
   const request = executor.request;
   const tokens = new Set<CancellationToken>();
   let timedOut = false;
+  // A check that never settled must not keep suppressing later checks' failures.
+  checkDeadlineHit = false;
   executor.request = async (options, parent, data) => {
     const token = new CancellationToken(parent);
     tokens.add(token);
@@ -1767,14 +1769,15 @@ const UNREPORTED_UPDATE_KINDS = new Set(["timeout", "unreachable", "rate-limited
 
 // A check that hit AO's deadline is a timeout: whatever electron-updater emits
 // for the cancelled request while it settles, and the deadline error rethrown after.
-// macOS staging failures ("stage") never come from the check, so they still report.
-function isUpdateCheckDeadline(err: unknown, phase: UpdateErrorPhase, reason?: MainErrorReason): boolean {
-  if (checkDeadlineHit && phase !== "download" && reason !== "stage") return true;
+// Only check-phase reports are scoped: install and staging failures (native macOS
+// errors arrive outside the update queue) still report while a check settles.
+function isUpdateCheckDeadline(err: unknown, phase: UpdateErrorPhase): boolean {
+  if (checkDeadlineHit && (phase === "check" || phase === "return")) return true;
   return err instanceof Error && err.message === UPDATE_CHECK_TIMEOUT_MESSAGE;
 }
 
 export function reportUpdateFailure(err: unknown, phase: UpdateErrorPhase, reason?: MainErrorReason): void {
-  if (isUpdateCheckDeadline(err, phase, reason)) return;
+  if (isUpdateCheckDeadline(err, phase)) return;
   const kind = describeUpdateFailure(err, phase).info?.kind;
   if (kind && UNREPORTED_UPDATE_KINDS.has(kind)) return;
   captureMainError({ category: "update", reason: reason ?? phase, error: err, ...(kind ? { detail: `kind:${kind}` } : {}) });
