@@ -33,6 +33,13 @@ type ArtifactRecorder interface {
 	RecordReportedArtifact(ctx context.Context, id domain.SessionID, reference string)
 }
 
+// BotReports takes the reports of a bot's workers. They go to the bot's home
+// session instead of a project's orchestrator, through their own table and
+// delivery loop.
+type BotReports interface {
+	CreateBotReport(ctx context.Context, session domain.SessionRecord, input CreateInput) (domain.ReportRecord, error)
+}
+
 // Service validates and creates durable worker reports.
 type Service struct {
 	store     Store
@@ -40,15 +47,17 @@ type Service struct {
 	newID     func() string
 	onCreated func(domain.ReportRecord)
 	artifacts ArtifactRecorder
+	bots      BotReports
 }
 
-// Deps configures a Service. Artifacts is optional.
+// Deps configures a Service. Artifacts and Bots are optional.
 type Deps struct {
 	Store     Store
 	Now       func() time.Time
 	NewID     func() string
 	OnCreated func(domain.ReportRecord)
 	Artifacts ArtifactRecorder
+	Bots      BotReports
 }
 
 // New constructs a report Service.
@@ -59,7 +68,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, bots: d.Bots}
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -113,6 +122,17 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if session.Kind != domain.KindWorker {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_WORKER_REQUIRED", "Reports can only be created by worker sessions", nil)
 	}
+	if session.ProjectID == "" && session.BotID != "" {
+		if s.bots == nil {
+			return domain.ReportRecord{}, apierr.Conflict("BOT_REPORTS_UNAVAILABLE", "Bot reports are not available in this build", nil)
+		}
+		created, err := s.bots.CreateBotReport(ctx, session, input)
+		if err != nil {
+			return created, err
+		}
+		s.recordArtifacts(ctx, created)
+		return created, nil
+	}
 
 	now := s.now().UTC()
 	var availableAt time.Time
@@ -139,15 +159,21 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if s.onCreated != nil {
 		s.onCreated(created)
 	}
-	// Synchronous on purpose: ao report --done is often the agent's last tool
-	// call, so a goroutine would race the turn's completion and could drop the
-	// artifact or put it on the next turn.
-	if s.artifacts != nil {
-		for _, output := range created.Outputs {
-			if output.Kind == domain.ReportOutputArtifact {
-				s.artifacts.RecordReportedArtifact(ctx, created.SessionID, output.Reference)
-			}
+	s.recordArtifacts(ctx, created)
+	return created, nil
+}
+
+// recordArtifacts shows a report's artifacts in the worker's chat thread.
+// Synchronous on purpose: ao report --done is often the agent's last tool
+// call, so a goroutine would race the turn's completion and could drop the
+// artifact or put it on the next turn.
+func (s *Service) recordArtifacts(ctx context.Context, created domain.ReportRecord) {
+	if s.artifacts == nil {
+		return
+	}
+	for _, output := range created.Outputs {
+		if output.Kind == domain.ReportOutputArtifact {
+			s.artifacts.RecordReportedArtifact(ctx, created.SessionID, output.Reference)
 		}
 	}
-	return created, nil
 }

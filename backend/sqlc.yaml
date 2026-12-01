@@ -379,6 +379,18 @@ sql:
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
               type: "BotID"
+          - column: "bot_reports.bot_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "BotID"
+          - column: "bot_reports.session_id"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "SessionID"
+          - column: "bot_reports.state"
+            go_type:
+              import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+              type: "ReportState"
           - column: "sessions.bot_id"
             go_type:
               import: "github.com/aoagents/agent-orchestrator/backend/internal/domain"

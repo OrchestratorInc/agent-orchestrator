@@ -271,6 +271,21 @@ type BotRepo struct {
 	AddedAt       time.Time
 }
 
+type BotReport struct {
+	ID          string
+	BotID       domain.BotID
+	SessionID   domain.SessionID
+	State       domain.ReportState
+	Note        string
+	Message     string
+	Outputs     string
+	CreatedAt   time.Time
+	AvailableAt time.Time
+	DeliveredAt sql.NullTime
+	Attempts    int64
+	LastError   string
+}
+
 type ChangeLog struct {
 	Seq       int64
 	ProjectID *domain.ProjectID
