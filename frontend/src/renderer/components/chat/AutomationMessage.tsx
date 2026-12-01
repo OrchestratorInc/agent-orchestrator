@@ -1416,6 +1416,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 						<span className={cn("shrink-0", hoverText)}>{t("chat.automation.reviewInlineCommentsUnknown")}</span>
 					</>
 				) : null}
+				{/* Opens the session's current Reviewer tab (which holds the reviewer conversation across runs). */}
 				{onOpenReviewer ? (
 					<>
 						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
