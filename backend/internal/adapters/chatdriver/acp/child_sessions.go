@@ -34,7 +34,8 @@ import (
 //   - what it says becomes nested "Subagent response" steps;
 //   - its report to the parent becomes a SubagentHandback step, one per report;
 //   - a SubagentRun step runs from the child's first tool call to its report,
-//     so the child reads as working between steps after the parent's turn.
+//     or until the child goes idle, so the child reads as working between
+//     steps after the parent's turn.
 //
 // The renderer groups those by parentProviderItemId (subagent-team.ts), so the
 // timeline needs no agent-specific code.
@@ -90,6 +91,13 @@ const (
 	maxChildSessions = 64
 )
 
+// childRunSettleGrace is how long a child stays quiet after a usage_update,
+// with none of its tool calls open, before its run ends. It is the rule that
+// ends the parent's own provider cycles (providerCycleSettleGrace): agy closes
+// every model response with a usage_update, and a response that calls a tool
+// reports the call right after it.
+var childRunSettleGrace = providerCycleSettleGrace
+
 // childSessionState is what the conversation knows about its children. It
 // outlives turns, as the children do, and is guarded by conversation.mu.
 type childSessionState struct {
@@ -125,6 +133,9 @@ type childSessionState struct {
 	run    map[string]string
 	runs   map[string]int
 	titles map[string]string
+	// quiet counts each child's updates, so a run's idle end armed by a
+	// usage_update is dropped once the child sends anything after it.
+	quiet map[string]int
 }
 
 type childSaying struct{ id, text string }
@@ -144,6 +155,7 @@ func (c *conversation) childStateLocked() *childSessionState {
 			run:      map[string]string{},
 			runs:     map[string]int{},
 			titles:   map[string]string{},
+			quiet:    map[string]int{},
 			// Random, not the clock, which can step back and name two
 			// attachments alike.
 			attachment: uuid.NewString(),
@@ -449,7 +461,15 @@ func (s *childSessionState) doneAdopting(child string) {
 func (c *conversation) childUpdate(child, launch string, params acpsdk.SessionNotification) {
 	emit := c.sourceEmitter(stableACPEventID(params.Meta))
 	update := params.Update
+	c.mu.Lock()
+	s := c.childStateLocked()
+	s.quiet[child]++
+	quiet := s.quiet[child]
+	c.mu.Unlock()
 	switch {
+	case update.UsageUpdate != nil:
+		c.armChildIdle(child, launch, quiet)
+
 	case update.ToolCall != nil, update.ToolCallUpdate != nil:
 		c.mu.Lock()
 		s := c.childStateLocked()
@@ -562,10 +582,48 @@ func (c *conversation) childWorking(child, launch string, opens bool, emit func(
 	}
 }
 
-// endChildRun closes child's open run, if any, with status.
-func (c *conversation) endChildRun(child, launch string, status domain.ActivityStatus, emit func(ports.ChatEvent)) {
+// armChildIdle ends child's open run once it stays quiet after the
+// usage_update that closed its model response, with none of its tool calls
+// open: agy says nothing else when a child stops, as when it ends with a plain
+// message, its model fails, or it made a tool call after its last report. The
+// child then reads as unknown, or done if a report follows. quiet is the
+// update's place among the child's updates; anything later keeps the run open.
+func (c *conversation) armChildIdle(child, launch string, quiet int) {
 	c.mu.Lock()
 	s := c.childStateLocked()
+	_, open := s.run[child]
+	for _, tool := range s.tools[child] {
+		if toolStatusOpen(tool.status) {
+			open = false
+		}
+	}
+	c.mu.Unlock()
+	if !open {
+		return
+	}
+	time.AfterFunc(childRunSettleGrace, func() {
+		c.endChildRunWhen(child, launch, domain.ActivityStatusCompleted, c.sourceEmitter(""), func(s *childSessionState) bool {
+			return !c.closed && s.quiet[child] == quiet
+		})
+	})
+}
+
+// endChildRun closes child's open run, if any, with status.
+func (c *conversation) endChildRun(child, launch string, status domain.ActivityStatus, emit func(ports.ChatEvent)) {
+	c.endChildRunWhen(child, launch, status, emit, nil)
+}
+
+// endChildRunWhen closes child's open run, if any, with status, when ends,
+// called under c.mu, allows it.
+func (c *conversation) endChildRunWhen(
+	child, launch string, status domain.ActivityStatus, emit func(ports.ChatEvent), ends func(*childSessionState) bool,
+) {
+	c.mu.Lock()
+	s := c.childStateLocked()
+	if ends != nil && !ends(s) {
+		c.mu.Unlock()
+		return
+	}
 	run, open := s.run[child]
 	delete(s.run, child)
 	c.mu.Unlock()

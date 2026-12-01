@@ -762,3 +762,80 @@ func TestChildSessionReportsEachOnItsOwn(t *testing.T) {
 		t.Fatalf("runs = %#v then %#v", firstRuns, secondRuns)
 	}
 }
+
+func shortChildRunSettleGrace(t *testing.T) {
+	t.Helper()
+	old := childRunSettleGrace
+	childRunSettleGrace = 50 * time.Millisecond
+	t.Cleanup(func() { childRunSettleGrace = old })
+}
+
+// agy says nothing when a child stops, so a child that ends without a report,
+// or makes a tool call after its last one, would keep its run open for as long
+// as the controller lives. The usage_update that closes its model response,
+// with none of its tool calls open and nothing after it, ends the run instead.
+func TestChildSessionRunEndsWhenTheChildGoesIdle(t *testing.T) {
+	shortChildRunSettleGrace(t)
+	records := newChildSessionRecords()
+	records.record(childTestParent, "call-launch", "child-1")
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	conv.mu.Lock()
+	conv.activeTurn = ""
+	conv.mu.Unlock()
+
+	childSessionUpdate(t, agent, "child-1", childRead("call-read"))
+	childSessionUpdate(t, agent, "child-1", childSays("I could not finish."))
+	childSessionUpdate(t, agent, "child-1", usageUpdate())
+	events := childEvents(t, conv)
+	runs := childEventsNamed(t, events, childSessionRunTool)
+	if len(runs) != 2 || runs[1].ProviderItemID != runs[0].ProviderItemID ||
+		runs[1].Kind != ports.ChatEventActivityCompleted || runs[1].ActivityStatus != domain.ActivityStatusCompleted {
+		t.Fatalf("runs = %#v", runs)
+	}
+	if handbacks := childEventsNamed(t, events, childSessionHandbackTool); len(handbacks) != 0 {
+		t.Fatalf("an idle child reported %#v", handbacks)
+	}
+	if !canHibernate(t, conv) {
+		t.Fatal("conversation cannot hibernate after its child went idle")
+	}
+
+	// A report that follows is the child's report, as after any run.
+	childSessionUpdate(t, agent, "child-1", childSendsMessage("call-send", childTestParent, "late"))
+	events = childEvents(t, conv)
+	if runs := childEventsNamed(t, events, childSessionRunTool); len(runs) != 0 {
+		t.Fatalf("a report opened a run: %#v", runs)
+	}
+	if handbacks := childEventsNamed(t, events, childSessionHandbackTool); len(handbacks) != 1 {
+		t.Fatalf("hand-backs = %#v", handbacks)
+	}
+}
+
+// A usage_update with a tool call still open closed the response that asked
+// for it, and one followed by more work ended a response that is answered in
+// the next: neither ends the run.
+func TestChildSessionRunStaysOpenWhileTheChildWorks(t *testing.T) {
+	shortChildRunSettleGrace(t)
+	records := newChildSessionRecords()
+	records.record(childTestParent, "call-launch", "child-1")
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+
+	childSessionUpdate(t, agent, "child-1", acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{
+		SessionUpdate: "tool_call", ToolCallId: "call-build", Title: "make", Kind: acpsdk.ToolKindExecute,
+		Status: acpsdk.ToolCallStatusInProgress,
+	}})
+	childSessionUpdate(t, agent, "child-1", usageUpdate())
+	done := acpsdk.ToolCallStatusCompleted
+	time.Sleep(4 * childRunSettleGrace)
+	childSessionUpdate(t, agent, "child-1", acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{
+		SessionUpdate: "tool_call_update", ToolCallId: "call-build", Status: &done,
+	}})
+	childSessionUpdate(t, agent, "child-1", usageUpdate())
+	childSessionUpdate(t, agent, "child-1", childRead("call-read"))
+	if runs := childEventsNamed(t, childEvents(t, conv), childSessionRunTool); len(runs) != 1 ||
+		runs[0].ActivityStatus != domain.ActivityStatusRunning {
+		t.Fatalf("runs while the child works = %#v", runs)
+	}
+	if canHibernate(t, conv) {
+		t.Fatal("conversation can hibernate while its child works")
+	}
+}
