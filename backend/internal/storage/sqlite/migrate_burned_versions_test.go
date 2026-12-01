@@ -310,6 +310,7 @@ var shippedMigrations = map[int64]string{
 	20261128100000000: "20261128100000000_chat_attachment_leases.sql",
 	20261128110000000: "20261128110000000_agent_limit_reading_org.sql",
 	20261129095254135: "20261129095254135_session_provision_error_id.sql",
+	20261130123509238: "20261130123509238_allow_agy_limit_readings.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

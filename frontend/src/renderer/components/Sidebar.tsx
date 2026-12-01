@@ -94,7 +94,7 @@ import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/u
 import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
-import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConversation";
+import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
@@ -2861,7 +2861,13 @@ const SessionRow = memo(function SessionRow({
 		prefetchEditorHandoffState(queryClient, session);
 	};
 	const prefetchConversation = () => {
-		if (!canPrefetchChat || (!session.hostId && !hasTrustedApiBaseUrl()) || queryClient.getQueryData(conversationQueryKey(session.id, session.hostId))) return;
+		if (!canPrefetchChat || (!session.hostId && !hasTrustedApiBaseUrl())) return;
+		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
+		if (cached?.data !== undefined) {
+			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
+			else if (cached.isInvalidated) refreshLocalConversationOnce(queryClient, session.id);
+			return;
+		}
 		void queryClient.prefetchInfiniteQuery(conversationQueryOptions(session.id, session.hostId));
 	};
 	// Reads the chat once the pointer rests on the row, not as it passes over: every

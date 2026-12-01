@@ -26,6 +26,9 @@ func (s *Service) coloredAccounts(ctx context.Context) ([]domain.AgentAccount, e
 	}
 	taken := map[domain.AgentAccountProvider]map[string]bool{}
 	for i, account := range accounts {
+		if !account.Provider.MultiAccount() {
+			continue
+		}
 		if taken[account.Provider] == nil {
 			taken[account.Provider] = map[string]bool{}
 		}

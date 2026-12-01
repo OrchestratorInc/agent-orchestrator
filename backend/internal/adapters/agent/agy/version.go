@@ -50,18 +50,31 @@ func CLIVersion(ctx context.Context, path string) (string, error) {
 	return version, nil
 }
 
-var agentsSkillsVersion = [3]int{1, 5, 16}
+var (
+	agentsSkillsVersion = [3]int{1, 5, 16}
+	printUsageVersion   = [3]int{1, 1, 11}
+)
 
 var versionNumbers = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
 // readsAgentsSkills reports whether this agy loads ~/.agents/skills itself,
 // which 1.5.16 added.
 func readsAgentsSkills(version string) bool {
+	return versionAtLeast(version, agentsSkillsVersion)
+}
+
+// SupportsPrintUsage reports whether this agy answers `-p /usage --output-format json`
+// non-interactively without starting an agent turn or spending quota (added in 1.1.11).
+func SupportsPrintUsage(version string) bool {
+	return versionAtLeast(version, printUsageVersion)
+}
+
+func versionAtLeast(version string, minimum [3]int) bool {
 	match := versionNumbers.FindStringSubmatch(version)
 	if match == nil {
 		return false
 	}
-	for i, want := range agentsSkillsVersion {
+	for i, want := range minimum {
 		got, err := strconv.Atoi(match[i+1])
 		if err != nil {
 			return false

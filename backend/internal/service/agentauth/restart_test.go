@@ -111,6 +111,9 @@ func TestTerminalLoginExclusionSurvivesDaemonRestart(t *testing.T) {
 
 func TestManagedAccountLoginDoesNotExcludeMainAuthentication(t *testing.T) {
 	for _, provider := range domain.AgentAccountProviders {
+		if !provider.MultiAccount() {
+			continue
+		}
 		for _, flow := range []string{"add", "sign-in-again"} {
 			for _, action := range []string{"inline", "terminal", "logout"} {
 				t.Run(string(provider)+"/"+flow+"/"+action, func(t *testing.T) {

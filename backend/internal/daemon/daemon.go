@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	agyagent "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	codexagent "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -808,6 +809,7 @@ func Run(buildVersion string) (retErr error) {
 			harness := map[domain.AgentAccountProvider]domain.AgentHarness{
 				domain.AgentAccountProviderClaude: domain.HarnessClaudeCode,
 				domain.AgentAccountProviderCodex:  domain.HarnessCodex,
+				domain.AgentAccountProviderAgy:    domain.HarnessAgy,
 			}[p]
 			if harness != "" {
 				agentSvc.InvalidateAgentAuthentication(string(harness))
@@ -2177,6 +2179,7 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 			},
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
+		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

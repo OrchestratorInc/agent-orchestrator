@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_SENTRY_REASONS, onboardingFailureCause, onboardingFailureCode, onboardingSentryTarget, parseOnboardingFailureCode } from "./onboarding-failures";
+import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_INSTALL_METHODS, ONBOARDING_SENTRY_REASONS, onboardingFailureCause, onboardingFailureCode, onboardingInstallMethod, onboardingSentryTarget, parseOnboardingFailureCode } from "./onboarding-failures";
 
 it("round-trips every reported action and reason", () => {
 	for (const action of ONBOARDING_ACTIONS) {
@@ -41,4 +41,12 @@ it("keeps only listed failure causes, and any other text as other", () => {
 	expect(onboardingFailureCause("")).toBeUndefined();
 	expect(onboardingFailureCause(undefined)).toBeUndefined();
 	expect(onboardingFailureCause(42)).toBeUndefined();
+});
+
+it("keeps only listed install methods, and any other text as other", () => {
+	for (const method of ONBOARDING_INSTALL_METHODS) expect(onboardingInstallMethod(method)).toBe(method);
+	expect(onboardingInstallMethod("C:\\Users\\someone\\install.ps1")).toBe("other");
+	expect(onboardingInstallMethod("")).toBeUndefined();
+	expect(onboardingInstallMethod(undefined)).toBeUndefined();
+	expect(onboardingInstallMethod(42)).toBeUndefined();
 });
