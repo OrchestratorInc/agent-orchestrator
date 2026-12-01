@@ -220,7 +220,7 @@ it("renders the nightly build date from the UTC instant", async () => {
 	const expected = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(
 		new Date(Date.UTC(2026, 8, 7, 3, 0)),
 	);
-	expect(await screen.findByText(`Nightly 0.12.11 · ${expected}`)).toBeVisible();
+	expect(await screen.findByText(`Nightly 0.12.11 · ${expected} is ready. It also installs when you quit.`)).toBeVisible();
 });
 
 it("names the sessions that would lose a turn and waits for confirmation", async () => {
@@ -485,7 +485,7 @@ it("shows the replacement build and requires another explicit confirmation", asy
 	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
 	expect(updInstall).toHaveBeenCalledWith("2.1.0");
 	expect(await screen.findByText("New release B")).toBeVisible();
-	expect(screen.getByText("v2.2.0")).toBeVisible();
+	expect(screen.getByText("v2.2.0 is ready. It also installs when you quit.")).toBeVisible();
 	expect(screen.queryByText("Old release A")).toBeNull();
 	expect(useUiStore.getState().updateInstallPromptOpen).toBe(true);
 	expect(updInstall).toHaveBeenCalledTimes(1);
@@ -500,9 +500,9 @@ it("does not reuse old release notes when a replacement has none and allows canc
 	renderDialog({ state: "downloaded", version: "2.1.0", releaseNotes: "Old release A" });
 	await screen.findByText("Old release A");
 	await userEvent.click(screen.getByRole("button", { name: "Restart" }));
-	expect(await screen.findByText("v2.2.0")).toBeVisible();
+	expect(await screen.findByText("v2.2.0 is ready. It also installs when you quit.")).toBeVisible();
 	expect(screen.queryByText("Old release A")).toBeNull();
-	expect(screen.getByRole("status")).toHaveTextContent("confirm again");
+	expect(screen.getByRole("status")).toHaveTextContent("restart again");
 	await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 	expect(updInstall).toHaveBeenCalledTimes(1);
 	expect(useUiStore.getState().updateInstallPromptOpen).toBe(false);
