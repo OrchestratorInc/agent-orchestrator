@@ -1283,9 +1283,10 @@ Properties on `mobile.resumes.timed`:
 Properties on `mobile.connection_waits.finished`:
 
 - `action` is `send`, `steer`, or `other`.
-- `outcome` is `connected` (the action then went out), `unreachable`,
-  `backgrounded`, or `failed` (any other reason, such as another machine being
-  selected meanwhile). `waited_ms` is how long it waited.
+- `outcome` is how the wait ended: `connected` (a route was found; the
+  action can still fail or be dropped afterwards, so this is not a delivery),
+  `unreachable`, `backgrounded`, or `failed` (any other reason, such as another
+  machine being selected meanwhile). `waited_ms` is how long it waited.
 
 Counting happens in memory and is saved in the app's storage when it goes to
 the background, and at most once a minute while screens change. The phone's
