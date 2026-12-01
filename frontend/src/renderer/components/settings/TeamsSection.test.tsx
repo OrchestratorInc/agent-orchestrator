@@ -431,7 +431,7 @@ describe("TeamsSection", () => {
 		renderSection();
 		await userEvent.click(await screen.findByRole("button", { name: "New team" }));
 		const dialog = document.querySelector<HTMLElement>("[data-new-team-dialog]")!;
-		expect(within(dialog).queryByRole("button", { name: "Close dialog" })).toBeNull();
+		expect(dialog.querySelector("[data-dialog-x]")).toBeNull();
 		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(document.querySelector("[data-new-team-dialog]")).toBeNull());
 	});

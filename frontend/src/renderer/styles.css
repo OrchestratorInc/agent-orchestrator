@@ -8736,6 +8736,12 @@ html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > 
 	padding-right: 52px;
 }
 
+/* A bare dialog (title straight inside the content's 16px padding) keeps its
+ * title clear of the ✕ too: 16px + 28px ends it at the ✕'s 44px. */
+html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > :is([data-slot="dialog-header"], [data-slot="dialog-title"]):not(.dialog-section-header) {
+	padding-right: 28px;
+}
+
 html[data-new-desktop-ui] .dialog-section-footer {
 	gap: 8px;
 	padding: var(--dialog-inset);
