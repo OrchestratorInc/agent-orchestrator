@@ -1345,11 +1345,14 @@ func TestShutdownWaitsForTheBackgroundReaper(t *testing.T) {
 	}
 
 	shutDown.Store(true)
-	returned := make(chan struct{})
+	started, returned := make(chan struct{}), make(chan struct{})
 	go func() {
+		close(started)
 		_ = svc.Shutdown()
 		close(returned)
 	}()
+	// The window below must not elapse before Shutdown has even been called.
+	<-started
 	select {
 	case <-returned:
 		t.Fatal("Shutdown returned while a reap pass was still running")
