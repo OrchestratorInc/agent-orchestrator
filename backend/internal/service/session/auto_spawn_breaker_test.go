@@ -321,6 +321,26 @@ func TestAutoSpawnLateManualSuccessKeepsNewerPause(t *testing.T) {
 	}
 }
 
+// A manual start in one project must not touch another project's pause, even
+// when the two projects' settings differ.
+func TestAutoSpawnManualStartKeepsOtherProjectsPauses(t *testing.T) {
+	svc, st, fc, _ := newBreakerService(t)
+	st.projects["other"] = domain.ProjectRecord{ID: "other", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "other-model"}}}
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrRuntimeCreate)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+	}
+	elsewhere := manualStart
+	elsewhere.ProjectID = "other"
+	for _, err := range []error{fc.spawnErr, nil} {
+		fc.spawnErr = err
+		_, _, _, _ = svc.Spawn(t.Context(), elsewhere)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("intake after manual starts in another project = %v, want still paused", err)
+	}
+}
+
 // Raw causes (git output, paths) never reach the pause; curated messages do.
 func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
 	for _, tc := range []struct {

@@ -113,7 +113,12 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 	if !automatic {
 		attempt := &autoSpawnAttempt{key: key, clears: map[autoSpawnKey]*autoSpawnStreak{}}
 		for other := range b.streaks {
-			if streak := b.current(other, settings); streak != nil && other.sameLaunch(key) {
+			// Match first: current drops streaks whose settings differ, which
+			// must never touch another project's or configuration's pause.
+			if !other.sameLaunch(key) {
+				continue
+			}
+			if streak := b.current(other, settings); streak != nil {
 				attempt.clears[other] = streak
 			}
 		}
