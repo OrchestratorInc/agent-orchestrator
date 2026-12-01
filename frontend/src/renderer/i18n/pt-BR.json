@@ -1338,6 +1338,7 @@
 	"inspector.reviewBySource.github": "Revisões externas",
 	"inspector.unresolvedCount_one": "{{count}} não resolvido",
 	"inspector.unresolvedCount_other": "{{count}} não resolvidos",
+	"inspector.unresolvedCount_many": "{{count}} não resolvidos",
 	"inspector.openComments": "Comentários em aberto",
 	"inspector.openInAOBrowser": "Abrir no navegador do Orchestrator",
 	"inspector.openInSystemBrowser": "Abrir no navegador do sistema",
