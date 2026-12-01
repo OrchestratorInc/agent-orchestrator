@@ -46,8 +46,9 @@ func (s *Store) InsertBotReport(ctx context.Context, report domain.BotReport) er
 	return nil
 }
 
-// ListDueBotReports returns undelivered reports available by now, grouped by
-// bot, oldest first within each bot.
+// ListDueBotReports returns, for each bot with an undelivered report
+// available by now, all of its undelivered reports, so checkpoints still
+// waiting go out with it. Grouped by bot, oldest first within each bot.
 func (s *Store) ListDueBotReports(ctx context.Context, now time.Time) ([]domain.BotReport, error) {
 	rows, err := s.qr.ListDueBotReports(ctx, now.UTC())
 	if err != nil {

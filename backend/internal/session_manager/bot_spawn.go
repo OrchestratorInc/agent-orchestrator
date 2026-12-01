@@ -353,7 +353,11 @@ func (m *Manager) launchBotChat(ctx context.Context, in botChatLaunch) (domain.S
 	}
 	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
-		if err := m.prepareWorkspace(ctx, agent, id, in.src.Folder, in.systemPrompt, in.systemPromptFile, agentConfig, env, workspaceRestoreContext{}); err != nil {
+		// Track records what preparing adds to the folder, so a later
+		// teardown removes it and keeps only the agent's own work.
+		if err := m.botWorkspace().Track(in.src.Folder, func() error {
+			return m.prepareWorkspace(ctx, agent, id, in.src.Folder, in.systemPrompt, in.systemPromptFile, agentConfig, env, workspaceRestoreContext{})
+		}); err != nil {
 			return fail(ErrSpawnPrepare, err, false)
 		}
 	}

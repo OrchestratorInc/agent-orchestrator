@@ -425,3 +425,89 @@ func TestRefreshKeepsLocalEdits(t *testing.T) {
 		t.Fatalf("clean copy at %s, want %s", got, want)
 	}
 }
+
+// The agent works in the session folder, so Destroy removes only what
+// Orchestrator put there and keeps the folder whole when the agent left
+// anything else at its top level.
+func TestDestroyKeepsAFolderHoldingTheAgentsOwnWork(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "s-1")
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "w"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Track(folder, func() error {
+		return os.MkdirAll(filepath.Join(folder, ".claude", "skills"), 0o750)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, SetupMarkerPrefix+"web"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	notes := filepath.Join(folder, "notes.md")
+	if err := os.WriteFile(notes, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy with a loose file: %v", err)
+	}
+	if err := os.Remove(notes); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(folder, "scratch")
+	if err := os.MkdirAll(scratch, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	git(t, scratch, "init", "-q")
+	if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy with a repo the agent made: %v", err)
+	}
+	// Nothing was torn down while the folder was kept.
+	if !strings.Contains(git(t, web, "worktree", "list"), folder) {
+		t.Fatal("the placed worktree was removed from a kept folder")
+	}
+	if _, err := os.Stat(filepath.Join(folder, ".claude")); err != nil {
+		t.Fatalf("prepared files removed from a kept folder: %v", err)
+	}
+
+	if err := os.RemoveAll(scratch); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, folder, false); err != nil {
+		t.Fatalf("Destroy once only Orchestrator's entries are left: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("folder still there: %v", err)
+	}
+	if strings.Contains(git(t, web, "worktree", "list"), folder) {
+		t.Fatal("worktree still registered")
+	}
+}
+
+// A placed repo name that is no longer a worktree (the agent replaced it) is
+// the agent's work too.
+func TestDestroyKeepsAReplacedWorktree(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "s-1")
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "w"}}); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(folder, "web")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "init", "-q")
+	if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy with a replaced worktree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		t.Fatalf("the agent's repo was removed: %v", err)
+	}
+}
