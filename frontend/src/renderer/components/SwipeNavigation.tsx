@@ -166,7 +166,7 @@ export function SwipeNavigation({
 			for (const direction of ["back", "forward"] as const) {
 				const el = puck(direction);
 				if (!el) continue;
-				el.style.transition = "opacity 150ms ease-in";
+				el.style.transition = "opacity 150ms cubic-bezier(0.23, 1, 0.32, 1)";
 				el.style.opacity = "0";
 			}
 		};

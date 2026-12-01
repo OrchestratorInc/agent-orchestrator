@@ -1,3 +1,4 @@
+import { useDocumentVisible } from "../lib/document-visibility";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check } from "@/components/app-icons";
@@ -48,16 +49,19 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 	const dismissMs = toast.durationMs ?? (isError ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
 	// Hovering or focusing a toast pauses its timer so it can be read and acted on.
 	const [paused, setPaused] = useState(false);
+	// A hidden window (minimized, covered, locked) holds the timer too, so a
+	// toast is still there to read when the app comes back.
+	const visible = useDocumentVisible();
 
 	useEffect(() => {
-		if (paused || dismissMs === 0) return;
+		if (paused || !visible || dismissMs === 0) return;
 		const exitTimer = window.setTimeout(() => setExiting(true), Math.max(0, dismissMs - 180));
 		const dismissTimer = window.setTimeout(() => dismissGlobalToast(toast.nonce), dismissMs);
 		return () => {
 			window.clearTimeout(exitTimer);
 			window.clearTimeout(dismissTimer);
 		};
-	}, [dismissGlobalToast, dismissMs, paused, toast.nonce]);
+	}, [dismissGlobalToast, dismissMs, paused, toast.nonce, visible]);
 
 	const runAction = () => {
 		toast.action?.run();

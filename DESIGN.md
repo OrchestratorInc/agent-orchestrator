@@ -339,7 +339,7 @@ Motion is functional and modest.
 - Fast feedback: `--duration-fast` (120ms) for hover, color, icon, and small opacity changes.
 - Normal movement: `--duration-normal` (150ms) for small layout and panel state changes.
 - Sidebar and route shell may use the established ~280ms settle transition where layout must remain spatially legible.
-- Use ease-out for entry, ease-in for exit, and ease-in-out for positional movement.
+- Use ease-out (`--ease-out`, `cubic-bezier(0.23, 1, 0.32, 1)`) for both entry and exit, so motion starts at once; never ease-in, which starts slow and reads as lag. Use ease-in-out only for elements already on screen that move or morph.
 - The working spinner/pulse may animate to show liveness. Do not animate text, metrics, or layout merely to make the interface feel busy.
 - Animations that loop or run while the user types animate only `transform` or `opacity`. Chromium runs those on the compositor; any other property (`background-position`, `mask-position`, `width`, `top`, `box-shadow`, color) restyles and repaints the element on the main thread every frame and delays input. `will-change` does not change that.
 - For a light sweep across text, copy `.sidebar-working-shimmer` in `styles.css`: a masked copy of the text moved with `transform`. Do not add new uses of `.chat-working-shimmer`, which animates `background-position`.

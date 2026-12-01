@@ -2329,7 +2329,7 @@ function ChatWorkspaceContent({
 		dock.style.transition = "none";
 		dock.style.transform = `translateY(${dy}px)`;
 		void dock.offsetHeight;
-		dock.style.transition = "transform 500ms cubic-bezier(0.22, 1, 0.36, 1)";
+		dock.style.transition = "transform 250ms cubic-bezier(0.22, 1, 0.36, 1)";
 		dock.style.transform = "translateY(0)";
 
 		const onEnd = (event: TransitionEvent) => {
@@ -2621,7 +2621,7 @@ function ChatWorkspaceContent({
 							<div
 								data-empty={conversationEmpty || undefined}
 								data-chat-column="composer"
-								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-500 ease-out data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
+								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-250 ease-out data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
 							>
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (

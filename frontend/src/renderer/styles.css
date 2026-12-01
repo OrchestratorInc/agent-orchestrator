@@ -339,10 +339,11 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--animate-overlay-in: overlay-in 80ms var(--ease-out);
 	--animate-modal-in: modal-in 120ms var(--ease-out);
 	--animate-popover-in: popover-in 150ms var(--ease-out);
-	/* Exits are shorter than entries: the system is responding, not deciding. */
-	--animate-overlay-out: overlay-out 60ms ease-in;
-	--animate-modal-out: modal-out 70ms cubic-bezier(0.4, 0, 1, 1);
-	--animate-popover-out: popover-out 100ms cubic-bezier(0.4, 0, 1, 1);
+	/* Exits are shorter than entries: the system is responding, not deciding.
+	   They ease out too, so they start moving at once instead of lagging. */
+	--animate-overlay-out: overlay-out 60ms var(--ease-out);
+	--animate-modal-out: modal-out 70ms var(--ease-out);
+	--animate-popover-out: popover-out 100ms var(--ease-out);
 }
 
 /* Pierre powers both the continuous review and focused source views. Keep its
@@ -423,7 +424,7 @@ html[data-modal-handoff] .dialog-overlay,
 }
 
 @utility toast-exit {
-	animation: toast-exit 180ms ease-in forwards;
+	animation: toast-exit 180ms var(--ease-out) forwards;
 }
 
 @utility w-daemon-failure-toast {
@@ -2085,7 +2086,7 @@ textarea,
 }
 
 .cloud-session-loader--complete {
-	animation: cloud-session-loader-complete 360ms ease-out both;
+	animation: cloud-session-loader-complete 250ms var(--ease-out) both;
 }
 
 @keyframes cloud-session-loader-complete {
@@ -4001,7 +4002,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .chat-transcript-reveal {
-	animation: chat-transcript-reveal 360ms ease-out both;
+	animation: chat-transcript-reveal 250ms var(--ease-out) both;
 }
 
 @keyframes chat-transcript-reveal {
@@ -7037,13 +7038,13 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	 * center panel with its own colour, as the app looks with transparency off.
 	 * Only these colours change, so the switch is one smooth ramp; the window's
 	 * contents keep the clear canvases throughout. */
-	transition: background-color 400ms cubic-bezier(0.23, 1, 0.32, 1);
+	transition: background-color 250ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .onboarding-preview-panel-backing {
 	border-radius: var(--radius-center-panel);
 	background-color: color-mix(in srgb, var(--background) 0%, transparent);
-	transition: background-color 400ms cubic-bezier(0.23, 1, 0.32, 1);
+	transition: background-color 250ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .onboarding-preview-stage[data-opaque="true"] .onboarding-preview-plate {
@@ -7346,7 +7347,7 @@ body.is-pane-dragging webview {
 
 .pane-drag-ghost[data-leaving] {
 	opacity: 0;
-	transition-timing-function: ease-in;
+	transition-timing-function: var(--ease-out);
 }
 
 .pane-drop-preview {
@@ -7557,7 +7558,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-pane
  * instead of the panel swapping frames in one frame. */
 html[data-new-desktop-ui] {
 	/* SHELL_PANEL_DRAWER, the sidebar's slide under Interface v2. */
-	--ease-shell-panel: 450ms cubic-bezier(0.32, 0.72, 0, 1);
+	--ease-shell-panel: 280ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* The animated top is a separate, non-inherited property that only the

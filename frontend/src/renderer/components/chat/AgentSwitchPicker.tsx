@@ -856,7 +856,7 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 		if (id && next.getAttribute("aria-disabled") !== "true" && id !== selected) onPick(id);
 	};
 	return (
-		<TooltipProvider delayDuration={400} skipDelayDuration={300}>
+		<TooltipProvider>
 			<div className="flex items-center gap-1" onKeyDown={onKeyDown}>
 				<div
 					ref={scrollRef}
