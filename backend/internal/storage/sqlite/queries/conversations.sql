@@ -2038,7 +2038,8 @@ WHERE conversation_provider_events.id > sqlc.arg(after_id)
       SELECT 1 FROM conversation_turns t
       WHERE t.conversation_id = conversation_provider_events.conversation_id
         AND t.requested_at > conversation_provider_events.received_at
-        AND t.state = 'completed' AND t.batched_input = 0)));
+        AND t.state = 'completed' AND t.batched_input = 0)))
+  AND conversation_provider_events.received_at < sqlc.arg(before);
 
 -- name: ClearSettledProviderEventPayloads :execrows
 UPDATE conversation_provider_events SET payload_json = '{}'
@@ -2047,7 +2048,8 @@ WHERE conversation_provider_events.id > sqlc.arg(after_id)
   AND conversation_provider_events.method <> 'turn.completed'
   AND conversation_provider_events.payload_json <> '{}'
   AND conversation_provider_events.conversation_id NOT IN (
-    SELECT conversation_id FROM conversation_turns WHERE state IN ('queued', 'running'));
+    SELECT conversation_id FROM conversation_turns WHERE state IN ('queued', 'running'))
+  AND conversation_provider_events.received_at < sqlc.arg(before);
 
 -- A retry re-dispatches a failed turn's durable prompt as a NEW turn. Content is
 -- loaded from AO's own rows, never from the caller, so the daemon owns what gets

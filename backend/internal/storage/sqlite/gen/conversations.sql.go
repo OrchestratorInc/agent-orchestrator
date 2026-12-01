@@ -558,15 +558,17 @@ WHERE conversation_provider_events.id > ?1
   AND conversation_provider_events.payload_json <> '{}'
   AND conversation_provider_events.conversation_id NOT IN (
     SELECT conversation_id FROM conversation_turns WHERE state IN ('queued', 'running'))
+  AND conversation_provider_events.received_at < ?3
 `
 
 type ClearSettledProviderEventPayloadsParams struct {
 	AfterID   int64
 	ThroughID int64
+	Before    time.Time
 }
 
 func (q *Queries) ClearSettledProviderEventPayloads(ctx context.Context, arg ClearSettledProviderEventPayloadsParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, clearSettledProviderEventPayloads, arg.AfterID, arg.ThroughID)
+	result, err := q.db.ExecContext(ctx, clearSettledProviderEventPayloads, arg.AfterID, arg.ThroughID, arg.Before)
 	if err != nil {
 		return 0, err
 	}
@@ -717,15 +719,17 @@ WHERE conversation_provider_events.id > ?1
       WHERE t.conversation_id = conversation_provider_events.conversation_id
         AND t.requested_at > conversation_provider_events.received_at
         AND t.state = 'completed' AND t.batched_input = 0)))
+  AND conversation_provider_events.received_at < ?3
 `
 
 type DeleteSettledProviderEventsParams struct {
 	AfterID   int64
 	ThroughID int64
+	Before    time.Time
 }
 
 func (q *Queries) DeleteSettledProviderEvents(ctx context.Context, arg DeleteSettledProviderEventsParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteSettledProviderEvents, arg.AfterID, arg.ThroughID)
+	result, err := q.db.ExecContext(ctx, deleteSettledProviderEvents, arg.AfterID, arg.ThroughID, arg.Before)
 	if err != nil {
 		return 0, err
 	}

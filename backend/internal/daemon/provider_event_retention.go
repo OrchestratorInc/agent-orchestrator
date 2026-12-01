@@ -14,6 +14,7 @@ const (
 	providerEventPruneWindow   = 250
 	storageMaintenancePause    = 50 * time.Millisecond
 	reclaimPagesPerStep        = 256
+	providerEventRewalkPasses  = 24
 )
 
 func runProviderEventRetention(ctx context.Context, bootDone <-chan struct{}, store *sqlite.Store, log *slog.Logger) {
@@ -25,7 +26,10 @@ func runProviderEventRetention(ctx context.Context, bootDone <-chan struct{}, st
 	var cursor int64
 	ticker := time.NewTicker(providerEventRetentionTick)
 	defer ticker.Stop()
-	for {
+	for pass := 0; ; pass++ {
+		if pass%providerEventRewalkPasses == 0 {
+			cursor = 0
+		}
 		cursor = pruneProviderEvents(ctx, store, cursor, time.Now().Add(-providerEventRetention), log)
 		reclaimFreePages(ctx, store, log)
 		select {

@@ -5348,10 +5348,10 @@ func (s *Store) PruneProviderEvents(ctx context.Context, afterID int64, before t
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "prune provider events", func(q *gen.Queries) error {
-		if deleted, err = q.DeleteSettledProviderEvents(ctx, gen.DeleteSettledProviderEventsParams{AfterID: afterID, ThroughID: end.ID}); err != nil {
+		if deleted, err = q.DeleteSettledProviderEvents(ctx, gen.DeleteSettledProviderEventsParams{AfterID: afterID, ThroughID: end.ID, Before: before.UTC()}); err != nil {
 			return err
 		}
-		_, err = q.ClearSettledProviderEventPayloads(ctx, gen.ClearSettledProviderEventPayloadsParams{AfterID: afterID, ThroughID: end.ID})
+		_, err = q.ClearSettledProviderEventPayloads(ctx, gen.ClearSettledProviderEventPayloadsParams{AfterID: afterID, ThroughID: end.ID, Before: before.UTC()})
 		return err
 	})
 	if err != nil {
