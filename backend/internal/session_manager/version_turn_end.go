@@ -51,7 +51,7 @@ func (m *Manager) SessionTurnEnded(rec domain.SessionRecord) {
 	}
 	id := rec.ID
 	time.AfterFunc(policy.MinIdle+time.Second, func() {
-		ctx, cancel := context.WithTimeout(m.versionContext(), versionMoveWakeTimeout+time.Minute)
+		ctx, cancel := context.WithTimeout(m.versionContext(), 2*time.Minute)
 		defer cancel()
 		current, err := m.getRecord(ctx, id)
 		if err != nil || current.StaleBinary == nil || current.Activity.State != domain.ActivityIdle {
@@ -67,14 +67,16 @@ func (m *Manager) SessionTurnEnded(rec domain.SessionRecord) {
 			return
 		}
 		defer release()
+		moveCtx, cancelMove := context.WithTimeout(m.versionContext(), versionMoveWakeTimeout+time.Minute)
+		defer cancelMove()
 		if chat {
 			if refresher, ok := m.chat.(ChatVersionRefresher); ok && policy.Chats {
-				_ = m.refreshStaleChat(ctx, refresher, id, policy.MinIdle)
+				_ = m.refreshStaleChat(moveCtx, refresher, id, policy.MinIdle)
 			}
 			return
 		}
 		if store, ok := m.store.(staleTerminalStore); ok && policy.Terminals {
-			_ = m.refreshStaleTerminal(ctx, store, id, policy.MinIdle)
+			_ = m.refreshStaleTerminal(moveCtx, store, id, policy.MinIdle)
 		}
 	})
 }
