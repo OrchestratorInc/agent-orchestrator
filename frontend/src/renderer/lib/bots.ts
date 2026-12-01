@@ -48,3 +48,13 @@ export function formatBotRowTime(iso: string, now: Date, locale: string): string
 	}
 	return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(at);
 }
+
+/**
+ * Whether a session belongs to a bot: its home chat or a session it started.
+ * Read from session fields, never text. These sessions live under the Bots
+ * section, so the sidebar's standalone Sessions list never lists them, with
+ * Bots Experience on or off (off hides every bot surface; the data stays).
+ */
+export function isBotSession(session: { botId?: string; botHome?: boolean }): boolean {
+	return Boolean(session.botId) || session.botHome === true;
+}

@@ -149,6 +149,8 @@ export type WorkspaceSession = {
 	workspaceName: string;
 	/** The bot that started this session, if one did (never set on a bot's own home session). Bot surfaces read it only while Bots Experience is on. */
 	botId?: string;
+	/** A bot's home session: its chat, which lives under the bot, not in session lists. */
+	botHome?: boolean;
 	title: string;
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;
