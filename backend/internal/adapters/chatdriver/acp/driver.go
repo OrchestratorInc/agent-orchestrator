@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const handshakeTimeout = 60 * time.Second
@@ -357,10 +358,69 @@ func DiscoverConfigOptionsForHarness(
 		Harness: harness,
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return launch, nil },
 	}, log)
-	return driver.discoverConfigOptions(ctx, workingDir)
+	return driver.discoverConfigOptions(ctx, workingDir, nil)
 }
 
-func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string) ([]ports.ChatConfigOption, error) {
+// ProbeSessionCleanup removes a discovery probe session that the agent could
+// not delete over ACP. It runs after the agent process has stopped.
+type ProbeSessionCleanup func(ctx context.Context, sessionID string) error
+
+// DiscoverConfigOptionsWithoutHistory is DiscoverConfigOptions for agents that
+// keep every session/new in the user's history. It deletes the probe session
+// over ACP when the agent advertises session/delete, and otherwise hands its
+// id to fallback, when non-nil, once the agent has stopped. A failed cleanup is
+// logged and never fails discovery.
+func DiscoverConfigOptionsWithoutHistory(
+	ctx context.Context,
+	launch Launch,
+	workingDir string,
+	fallback ProbeSessionCleanup,
+	log *slog.Logger,
+) ([]ports.ChatConfigOption, error) {
+	driver := New(Config{
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return launch, nil },
+	}, log)
+	return driver.discoverConfigOptions(ctx, workingDir, &probeCleanup{fallback: fallback})
+}
+
+// probeDeleteTimeout bounds the ACP session/delete of a discovery probe.
+const probeDeleteTimeout = 5 * time.Second
+
+// probeCleanup asks discoverConfigOptions to remove its probe session.
+type probeCleanup struct {
+	fallback ProbeSessionCleanup
+}
+
+func (c *probeCleanup) remove(
+	ctx context.Context,
+	conv *conversation,
+	init acpsdk.InitializeResponse,
+	sessionID string,
+	log *slog.Logger,
+) {
+	if sessionID == "" {
+		return
+	}
+	if init.AgentCapabilities.SessionCapabilities.Delete != nil {
+		deleteCtx, cancel := context.WithTimeout(ctx, probeDeleteTimeout)
+		_, err := conv.conn.UnstableDeleteSession(deleteCtx, acpsdk.UnstableDeleteSessionRequest{SessionId: acpsdk.SessionId(sessionID)})
+		cancel()
+		if err == nil {
+			return
+		}
+		log.Warn("failed to delete ACP discovery session", "error", err)
+	}
+	if c.fallback == nil {
+		return
+	}
+	// The agent may hold its session store open, so stop it first.
+	_ = conv.Close()
+	if err := c.fallback(ctx, sessionID); err != nil {
+		log.Warn("failed to remove ACP discovery session", "error", err)
+	}
+}
+
+func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string, cleanup *probeCleanup) ([]ports.ChatConfigOption, error) {
 	if !filepath.IsAbs(workingDir) {
 		return nil, fmt.Errorf("workspace path must be absolute, got %q", workingDir)
 	}
@@ -373,7 +433,7 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string) (
 	if err != nil {
 		return nil, err
 	}
-	conv, _, _, err := d.initialize(ctx, cfg, proc)
+	conv, init, _, err := d.initialize(ctx, cfg, proc)
 	if err != nil {
 		return nil, err
 	}
@@ -388,11 +448,17 @@ func (d *Driver) discoverConfigOptions(ctx context.Context, workingDir string) (
 	if err != nil {
 		return nil, normalizeACPError("ACP session/new", err)
 	}
+	var options []ports.ChatConfigOption
 	if d.cfg.Harness != domain.HarnessHermes {
-		return normalizeConfigOptions(resp.ConfigOptions), nil
+		options = normalizeConfigOptions(resp.ConfigOptions)
+	} else {
+		// Hermes lists its model catalog only in the legacy response field.
+		options = normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes))
 	}
-	// Hermes lists its model catalog only in the legacy response field.
-	return normalizeSessionOptions(d.suppressedModeOptions(resp.ConfigOptions), conv.legacyWire.modelState(), d.sessionModes(resp.Modes)), nil
+	if cleanup != nil {
+		cleanup.remove(ctx, conv, init, string(resp.SessionId), d.log)
+	}
+	return options, nil
 }
 
 // sessionModes drops a legacy session-mode list whose catalog the binding
@@ -502,13 +568,15 @@ func (d *Driver) SupportsPermissionMode(mode ports.PermissionMode) bool {
 func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
 	totalStarted := time.Now()
 	if !filepath.IsAbs(cfg.WorkspacePath) {
-		return nil, fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath)
+		return nil, errid.Wrap(
+			errid.ForCause(errid.ChatdriverAcpWorkspacePathCheckCauses, errid.ChatdriverAcpCauseInvalidRequest),
+			fmt.Errorf("workspace path must be absolute, got %q", cfg.WorkspacePath))
 	}
 	if d.cfg.ValidateTurnSettings != nil {
 		if err := d.cfg.ValidateTurnSettings(cfg.Permissions, ports.ChatTurnSettings{
 			Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions,
 		}); err != nil {
-			return nil, fmt.Errorf("validate ACP session settings: %w", err)
+			return nil, atPlace(errid.ChatdriverAcpSettingsValidateCauses, fmt.Errorf("validate ACP session settings: %w", err))
 		}
 	}
 	launchCfg := LaunchConfig{
@@ -521,7 +589,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		SkillSessionID:  ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 	}
 	if err := d.checkReadOnly(launchCfg); err != nil {
-		return nil, err
+		return nil, atPlace(errid.ChatdriverAcpReadOnlyCheckCauses, err)
 	}
 	connectStarted := time.Now()
 	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
@@ -533,7 +601,8 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		// A fresh-start request colliding with a surviving host is a durable-state
 		// mismatch. Detach without destroying a provider that may still be working.
 		conv.discard()
-		return nil, fmt.Errorf("%w: fresh ACP start found an existing initialized session", ports.ErrChatRecoveryInconclusive)
+		return nil, atPlace(errid.ChatdriverAcpFreshStartCheckCauses,
+			fmt.Errorf("%w: fresh ACP start found an existing initialized session", ports.ErrChatRecoveryInconclusive))
 	}
 	// An agent that does not advertise session/resume can still start new
 	// sessions; it just cannot be resumed after a disconnect. The resume
@@ -542,12 +611,12 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	additional, err := d.sessionDirectories(launchCfg, cfg.AdditionalDirectories, init)
 	if err != nil {
 		conv.discard()
-		return nil, err
+		return nil, atPlace(errid.ChatdriverAcpDirectoriesResolveCauses, err)
 	}
 	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
 	if err != nil {
 		conv.discard()
-		return nil, err
+		return nil, atPlace(errid.ChatdriverAcpMCPServersNormalizeCauses, err)
 	}
 
 	settings := ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}
@@ -585,10 +654,11 @@ func (d *Driver) openNewSession(
 	})
 	d.logStartStage(launchCfg.SessionID, "session_new", sessionStarted, err)
 	if err != nil {
-		return normalizeACPError("ACP session/new", err)
+		return atPlace(errid.ChatdriverAcpSessionNewCauses, normalizeACPError("ACP session/new", err))
 	}
 	if resp.SessionId == "" {
-		return errors.New("ACP session/new returned no session id")
+		return errid.Wrap(errid.ForCause(errid.ChatdriverAcpSessionNewCauses, errid.ChatdriverAcpCauseNoSessionID),
+			errors.New("ACP session/new returned no session id"))
 	}
 	modeFor, permissionFor := d.sessionPolicy(launchCfg, init)
 	conv.start(
@@ -602,7 +672,7 @@ func (d *Driver) openNewSession(
 	}
 	conv.setSessionPreamble(d.sessionPreamble(launchCfg))
 	if err := d.applyLaunchSessionOptions(ctx, conv, launchCfg); err != nil {
-		return fmt.Errorf("configure ACP session: %w", err)
+		return atPlace(errid.ChatdriverAcpLaunchOptionsApplyCauses, fmt.Errorf("configure ACP session: %w", err))
 	}
 	settingsStarted := time.Now()
 	err = conv.applyTurnSettings(ctx, settings)
@@ -613,7 +683,7 @@ func (d *Driver) openNewSession(
 		// does not implement the runtime ACP setters returns -32601; tolerate it
 		// at session start so those bindings can still open a session.
 		if !errors.Is(err, ErrACPSetterUnsupported) {
-			return fmt.Errorf("configure ACP session: %w", err)
+			return atPlace(errid.ChatdriverAcpInitialSettingsApplyCauses, fmt.Errorf("configure ACP session: %w", err))
 		}
 	}
 	return nil
@@ -904,7 +974,7 @@ func (d *Driver) connect(
 	proc, err := d.openProcess(ctx, cfg, prepareEnv)
 	d.logStartStage(cfg.SessionID, "process_open", processStarted, err)
 	if err != nil {
-		return nil, acpsdk.InitializeResponse{}, nil, err
+		return nil, acpsdk.InitializeResponse{}, nil, atPlace(errid.ChatdriverAcpProcessOpenCauses, err)
 	}
 	initializeStarted := time.Now()
 	conv, init, state, err := d.initialize(ctx, cfg, proc)
@@ -912,20 +982,20 @@ func (d *Driver) connect(
 	reopen := func(stage string) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, error) {
 		proc, err := d.openProcess(ctx, cfg, prepareEnv)
 		if err != nil {
-			return nil, acpsdk.InitializeResponse{}, nil, err
+			return nil, acpsdk.InitializeResponse{}, nil, atPlace(errid.ChatdriverAcpProcessOpenCauses, err)
 		}
 		started := time.Now()
 		conv, init, state, err := d.initialize(ctx, cfg, proc)
 		d.logStartStage(cfg.SessionID, stage, started, err)
-		return conv, init, state, err
+		return conv, init, state, atPlace(errid.ChatdriverAcpInitializeCauses, err)
 	}
 	if errors.Is(err, errHostNeverStarted) {
 		// Nothing to recover: stop the host so it does not block every later
 		// start, then start the agent afresh, which reloads the conversation.
 		d.log.Info("chat: ACP host never finished starting; replacing it", "sessionID", cfg.SessionID, "harness", d.cfg.Harness)
 		if stopErr := proc.terminate(); stopErr != nil {
-			return nil, acpsdk.InitializeResponse{}, nil, fmt.Errorf(
-				"%w: stop ACP host that never finished starting: %w", ports.ErrChatRecoveryInconclusive, stopErr)
+			return nil, acpsdk.InitializeResponse{}, nil, atPlace(errid.ChatdriverAcpStaleHostStopCauses, fmt.Errorf(
+				"%w: stop ACP host that never finished starting: %w", ports.ErrChatRecoveryInconclusive, stopErr))
 		}
 		if cfg.ReconnectOnly {
 			return nil, acpsdk.InitializeResponse{}, nil, ports.ErrChatHostNotRunning
@@ -933,7 +1003,7 @@ func (d *Driver) connect(
 		return reopen("initialize_replaced")
 	}
 	if err == nil || !d.cfg.RetryStartupExit || proc.reconnected || !isACPPeerDisconnected(err) {
-		return conv, init, state, err
+		return conv, init, state, atPlace(errid.ChatdriverAcpInitializeCauses, err)
 	}
 	// Some agents exit during a cold first handshake (pi-acp while its
 	// background daemon comes up); a second start finds it running.
@@ -944,7 +1014,7 @@ func (d *Driver) connect(
 	case <-ctx.Done():
 		// The caller classifies by its context: a retry wait cut short by the
 		// spawn's deadline is a timeout, not the agent's exit.
-		return nil, acpsdk.InitializeResponse{}, nil, errors.Join(ctx.Err(), err)
+		return nil, acpsdk.InitializeResponse{}, nil, atPlace(errid.ChatdriverAcpInitializeCauses, errors.Join(ctx.Err(), err))
 	}
 	return reopen("initialize_retry")
 }

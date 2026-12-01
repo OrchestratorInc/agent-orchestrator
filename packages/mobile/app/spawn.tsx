@@ -13,6 +13,7 @@ import { defaultAgent, rankAgents } from "../lib/agentPicker";
 import { ApiError, getAgentModels, getAgents, getProject, getSettings, type AgentCatalog, type AgentModelCatalog, type AgentModelInfo, type ProjectDetail, type SessionMode } from "../lib/api";
 import type { ServerConfig } from "../lib/config";
 import { userFacingError } from "../lib/connectionError";
+import { withErrorId } from "../lib/session/sessionStartup";
 import { chatErrorCopy, isChatPreflightError } from "../lib/chatError";
 import { haptics } from "../lib/haptics";
 import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRetry, spawnHostRequestIsCurrent } from "../lib/hostRoute";
@@ -551,9 +552,12 @@ function SpawnPage() {
 	const effortModel = aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, effort), [effort, effortModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
-	// names no default. Not a stand-in's fallback: no model is sent with it.
+	// names no default, and on Cloud any level shown. Not a stand-in's
+	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
-	const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn);
+	const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);
+	// The level the person picked, of the one sent: what a Start's identity compares.
+	const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
@@ -1024,12 +1028,13 @@ function SpawnPage() {
 			// catalog's, which a re-read can change between a Start whose answer
 			// was lost and its retry: the retry keeps the id, and the model it
 			// went with, so the server matches it instead of starting a second worker.
-			const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched) });
+			// So does an unpicked effort, the catalog's default on Cloud.
+			const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort });
 			// Compared by content, not by object: attachments read back from a
 			// restored draft are the same files the last Start sent.
 			const sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
 				? requestRef.current
-				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, ...(request.model ? { model: request.model } : {}) };
+				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, ...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}) };
 			requestRef.current = sent;
 			// The request id is on the phone before the request leaves: closed
 			// after the daemon took the task but before the draft is cleared, the
@@ -1047,7 +1052,7 @@ function SpawnPage() {
 				setBusy(false);
 				return;
 			}
-			const session = await spawn({ ...request, model: sent.model, clientRequestId: sent.id });
+			const session = await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id });
 			// Started: the draft goes, so the next New task opens empty. Only this
 			// Start's: another open page's draft saved meanwhile stays.
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
@@ -1101,7 +1106,7 @@ function SpawnPage() {
 	// The sheet follows the accounts while it is up, so the reload it starts
 	// (fresh usage, an account signed out) reaches the rows it shows.
 	const accountPicker = useMemo<AccountPickerState>(() => ({
-		options: agentAccountOptions(spawnAccounts.accounts, (account) => <AccountUsageAvatar account={account} size={28} />),
+		options: agentAccountOptions(spawnAccounts.accounts, shownAccountId, (account) => <AccountUsageAvatar account={account} size={28} />),
 		selected: shownAccountId ?? "",
 	}), [shownAccountId, spawnAccounts.accounts]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
@@ -1222,8 +1227,13 @@ function SpawnPage() {
 }
 
 // Human copy for a failed spawn, matching every other screen. Never the wire
-// string ("401 Unauthorized - missing or invalid connection password").
+// string ("401 Unauthorized - missing or invalid connection password"). The
+// daemon's error ID, when the refusal has one, goes on its own line under it.
 function spawnErrorCopy(e: unknown): string {
+	return withErrorId(spawnReasonCopy(e), e);
+}
+
+function spawnReasonCopy(e: unknown): string {
 	if (isChatPreflightError(e)) return chatErrorCopy(e);
 	if (e instanceof ApiError && e.code === "PROMPT_TOO_LONG") {
 		return "Task prompt is too long. Keep it to 100 KiB or fewer (emoji and other non-English characters use more than one byte). Shorten it and try again.";

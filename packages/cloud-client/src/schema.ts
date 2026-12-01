@@ -3347,7 +3347,9 @@ export interface paths {
          *     within the grace period) is on Free, which runs no billed sessions:
          *     creating or waking one answers 402 PLAN_REQUIRED. Usage counts every
          *     running billed session per minute. Plans lists what the organization
-         *     can buy, cheapest first, for self-serve organizations only.
+         *     can buy, cheapest first, for self-serve organizations only; a plan
+         *     also sold yearly carries that price as yearly, and billingInterval
+         *     says which one the organization pays.
          *      */
         get: operations["getOrgBilling"];
         put?: never;
@@ -3758,6 +3760,11 @@ export interface components {
             /** Format: date-time */
             currentPeriodEnd?: string;
             /**
+             * @description How often the organization's subscription renews. Absent without a subscription, and from control planes that do not report it; read absent as month.
+             * @enum {string}
+             */
+            billingInterval?: "month" | "year";
+            /**
              * Format: date-time
              * @description When a subscription set to cancel ends and the organization moves to Free.
              */
@@ -3819,6 +3826,27 @@ export interface components {
             interval: string;
             limits?: components["schemas"]["PlanLimits"];
             /** @description Days of free trial that a Checkout of this plan starts. Present only while the organization can still start a free trial. */
+            trialDays?: number;
+            yearly?: components["schemas"]["PlanOfferPrice"];
+        };
+        /** @description Another price the same plan is sold at, with the same limits: the
+         *     plan's yearly price. Present only when the deployment sells the plan
+         *     yearly. A Checkout with interval year subscribes at it; without this
+         *     price, a control plane refuses interval year. The price fields are
+         *     zero or empty when Stripe could not be read.
+         *      */
+        PlanOfferPrice: {
+            /** @description The Stripe price. */
+            id: string;
+            /**
+             * Format: int64
+             * @description In the currency's smallest unit, for the whole interval.
+             */
+            unitAmount: number;
+            currency: string;
+            /** @description year. */
+            interval: string;
+            /** @description Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it. */
             trialDays?: number;
         };
         PutPushDeviceInput: {
@@ -4306,6 +4334,8 @@ export interface components {
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
             orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
+            sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
+            agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
             trackerIntake?: components["schemas"]["ProjectTrackerIntake"];
             /** @description "standalone" for a project created without a repository; "scratch" for one whose repository AO created. */
             source?: string;
@@ -4494,6 +4524,8 @@ export interface components {
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
             orchestratorSandboxProvider?: components["schemas"]["ProjectOrchestratorSandboxProvider"];
+            sandboxDocker?: components["schemas"]["ProjectSandboxDocker"];
+            agentsCanUseSudo?: components["schemas"]["ProjectAgentsCanUseSudo"];
             trackerIntake?: components["schemas"]["ProjectTrackerIntake"];
         };
         /**
@@ -4505,6 +4537,10 @@ export interface components {
         ProjectWorkersRequestReview: boolean;
         /** @description Commits a session's agent makes carry a Co-authored-by trailer naming the AO GitHub App's bot account, so GitHub shows the App as a co-author beside the person the commit is authored as. Defaults to on. */
         ProjectCoAuthorCommits: boolean;
+        /** @description Docker inside the project's Coder sandboxes. New projects are created with false; absent, as on a project from before the setting, means on. Read when a sandbox is created, so it applies to new sandboxes. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
+        ProjectSandboxDocker: boolean;
+        /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
+        ProjectAgentsCanUseSudo: boolean;
         /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches gets one worker session, started as the organization owner or admin who last saved the rule. Only issues opened by the repository's owners, members and collaborators are taken; an issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
         ProjectTrackerIntake: {
             enabled?: boolean;
@@ -4783,6 +4819,8 @@ export interface components {
             standalone?: boolean;
             /** @description True for a standalone agent's project: its owner's one worker session, with no orchestrator. Only its owner lists it. */
             standaloneAgent?: boolean;
+            /** @description Whether the caller may change what this project's agents may do in the sandbox (config.sandboxDocker, config.agentsCanUseSudo): the project's creator or an organization owner or admin. Set on the project GET and the settings PATCH responses; absent from older servers and other responses. A settings PATCH that changes either from anyone else is refused whole with 403 and error code sandbox_settings_forbidden. */
+            canEditSandbox?: boolean;
             config: components["schemas"]["ProjectConfig"];
             /** Format: date-time */
             createdAt: string;
@@ -6792,7 +6830,7 @@ export interface components {
             message: string;
             /** Format: date-time */
             at: string;
-            /** @description Redacted detail behind the error: operator detail for an organization's own (bring-your-own) compute, and the failed command's output for project_setup_failed. */
+            /** @description Redacted detail behind the error, shown to the session's organization members (never through a project share): operator detail for an organization's own (bring-your-own) compute, and on any compute the session's own workspace output the worker reports for project_setup_failed (the failed command's output), repository_checkout_failed (git's error, including a stash's, then each of the session's repositories' state: branch, an operation left in progress, lock files, commits not on origin, uncommitted changes), agent_start_failed and conversation_restore_failed. */
             detail?: string;
         };
         CreateSessionInput: {
@@ -6992,6 +7030,19 @@ export interface components {
             githubLogin?: string;
             avatarUrl?: string;
         };
+        /** @description Whether the person AO merges this pull request as may merge it, and where. An older control plane omits it; a client then treats it as unknown and shows merging as before. */
+        PullRequestMergeAccess: {
+            /**
+             * @description That person's permission on the pull request's repository, as GitHub last reported it: write (write, maintain or admin), read (read or triage: they can't merge), or unknown (not read yet, or no GitHub token could read it).
+             * @enum {string}
+             */
+            permission: "write" | "read" | "unknown";
+            /**
+             * @description Where they can merge it: ao (AO can merge it as them, so the client offers Merge), github (only on GitHub: AO can't write to the repository as them, for example its GitHub App isn't installed there), or none (they don't have write access: a maintainer has to merge it).
+             * @enum {string}
+             */
+            via: "ao" | "github" | "none";
+        };
         PullRequestSummary: {
             url: string;
             htmlUrl?: string;
@@ -7012,6 +7063,7 @@ export interface components {
             ci: components["schemas"]["PullRequestCISummary"];
             review: components["schemas"]["PullRequestReviewSummary"];
             mergeability: components["schemas"]["PullRequestMergeabilitySummary"];
+            mergeAccess?: components["schemas"]["PullRequestMergeAccess"];
             /** Format: date-time */
             stateChangedAt?: string;
             /** Format: date-time */
@@ -7300,9 +7352,62 @@ export interface components {
                  */
                 asideId?: string;
                 fromAside?: components["schemas"]["FromAside"];
+                /** @description automation for a message AO sent, not a person: the project's orchestrator, a worker's report, or feedback from the session's pull request. Absent for a person's message. */
+                origin?: string;
+                /** @description With origin automation, who sent the message (Orchestrator, a worker, GitHub). */
+                senderLabel?: string;
+                /** @description How the message reads in the transcript when text carries more for the agent: an automation message without its relay prefix, or a person's message without the quotes and file captures inlined into text. */
+                displayText?: string;
+                automation?: components["schemas"]["ChatAutomation"];
             };
             /** Format: date-time */
             createdAt: string;
+        };
+        /** @description With origin automation, the pull request event that made AO send the message, so a client can show it as that event rather than as the prompt the agent received. A client that does not know the kind shows the message text. */
+        ChatAutomation: {
+            /**
+             * @description ci_failing: checks failed (checks). review_comment: an unresolved review comment (comment). changes_requested: a review requested changes (review). merge_conflict: the branch conflicts with its base.
+             * @enum {string}
+             */
+            kind: "ci_failing" | "review_comment" | "changes_requested" | "merge_conflict";
+            pullRequest: components["schemas"]["ChatAutomationPullRequest"];
+            /** @description ci_failing only. The checks that failed. */
+            checks?: {
+                name: string;
+                url?: string;
+            }[];
+            /** @description review_comment only. */
+            comment?: {
+                /** @description The commenter's forge login. */
+                author: string;
+                body: string;
+                /** @description The commented file, relative to the repository root. */
+                path?: string;
+                line?: number;
+                url?: string;
+            };
+            /** @description changes_requested only. */
+            review?: {
+                /** @description The reviewer's forge login. */
+                author?: string;
+                /** @description The review's own text; empty when the reviewer wrote none. */
+                body: string;
+                url?: string;
+            };
+            /**
+             * Format: date-time
+             * @description When the event happened on the forge, when known.
+             */
+            at?: string;
+        };
+        ChatAutomationPullRequest: {
+            number: number;
+            url?: string;
+            title?: string;
+            /** @description owner/name on the forge. */
+            repository?: string;
+            sourceBranch?: string;
+            targetBranch?: string;
         };
         /** @description A queued message was edited (editQueuedMessage). Its chat.user_message event (payload.messageSequence) now reads as edited; a client holding that event shows payload.text and payload.attachments in its place. */
         UserMessageEditedEvent: {
@@ -7375,10 +7480,41 @@ export interface components {
                 /** @description 0 for a turn stopped while still queued, before the agent started on it. */
                 attempt: number;
                 /**
-                 * @description Why a turn ended before it started. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. Absent for a stopped running turn and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
+                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted, interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
                  * @enum {string}
                  */
-                reason?: "deleted" | "interface_switch" | "steered";
+                reason?: "deleted" | "interface_switch" | "session_ended" | "steered";
+                /** @description With reason session_ended, who ended the session. orchestrator: the orchestrator session sessionId killed this worker (ao kill). user: the person userId deleted the session or its project. automation: the automation automationId ended its run's session (its time limit, or its next run). Absent when nobody is known to have ended it (a system cleanup, or a control plane that does not record enders). A client reads an unknown kind as nobody known. */
+                endedBy?: {
+                    /** @enum {string} */
+                    kind: "automation" | "orchestrator" | "user";
+                    /**
+                     * Format: uuid
+                     * @description The orchestrator's session, for kind orchestrator.
+                     */
+                    sessionId?: string;
+                    /**
+                     * Format: uuid
+                     * @description The person, for kind user.
+                     */
+                    userId?: string;
+                    /**
+                     * Format: uuid
+                     * @description The automation, for kind automation.
+                     */
+                    automationId?: string;
+                    /** @description For kind user, a snapshot of the person's display name when the session ended, as a prompt's authorName is. Absent when it could not be read. */
+                    name?: string;
+                };
+                /** @description Without a reason, the person whose Stop (cancelTurn) ended the running turn, so a client tells the viewer's own Stop from a teammate's. Absent when nobody asked for the stop (the agent stopped by itself), and from a control plane that does not record it; a client then shows the turn as interrupted, as before. */
+                stoppedBy?: {
+                    /** @enum {string} */
+                    kind: "user";
+                    /** Format: uuid */
+                    userId: string;
+                    /** @description A snapshot of the person's display name when the turn stopped. Absent when it could not be read. */
+                    name?: string;
+                };
             };
             /** Format: date-time */
             createdAt: string;
@@ -7439,10 +7575,11 @@ export interface components {
                 queuedTurnId?: string;
                 /** @description With queuedTurnId: the person deleted the message while the agent was taking its steer (deleteQueuedMessage). On chat.turn_steered the agent took it anyway, so it was delivered; on chat.turn_steer_failed it was deleted. */
                 deleteRequested?: boolean;
-                /** @description With queuedTurnId: automation for a message the project's orchestrator sent (senderLabel names it), absent for a person's. */
+                /** @description With queuedTurnId: automation for a message AO sent (the project's orchestrator, or feedback from the session's pull request; senderLabel names it), absent for a person's. */
                 origin?: string;
-                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator). */
+                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
                 /** @description With authorUserId, their name when they sent it. */
@@ -7508,10 +7645,11 @@ export interface components {
                 queuedTurnId?: string;
                 /** @description With queuedTurnId: the person deleted the message while the agent was taking its steer (deleteQueuedMessage). On chat.turn_steered the agent took it anyway, so it was delivered; on chat.turn_steer_failed it was deleted. */
                 deleteRequested?: boolean;
-                /** @description With queuedTurnId: automation for a message the project's orchestrator sent (senderLabel names it), absent for a person's. */
+                /** @description With queuedTurnId: automation for a message AO sent (the project's orchestrator, or feedback from the session's pull request; senderLabel names it), absent for a person's. */
                 origin?: string;
-                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator). */
+                /** @description With queuedTurnId and origin automation, who sent the message (Orchestrator, GitHub). */
                 senderLabel?: string;
+                automation?: components["schemas"]["ChatAutomation"];
                 /** @description With queuedTurnId, the person whose message it is. */
                 authorUserId?: string;
                 /** @description With authorUserId, their name when they sent it. */
