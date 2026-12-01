@@ -633,6 +633,7 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 			}
 			: {}),
 		...(project.standaloneAgent ? { standaloneAgent: true } : {}),
+		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",
 		sessions: sessions

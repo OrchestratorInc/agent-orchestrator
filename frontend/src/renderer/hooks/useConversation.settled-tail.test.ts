@@ -152,12 +152,12 @@ const risks: Array<[string, ReturnType<typeof wire>]> = [
 	// A rollback is refused while a turn runs: the turn is stopped, then undone.
 	// Its rows are hidden, so the daemon's copies no longer match the digest.
 	["the running turn is stopped and undone", wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "interrupted", { rolledBack: true })] })],
-	["the running turn settles", leftOutTail({ turns: [wireTurn("t2", "completed")] })],
 	["the tail no longer reports the running turn", leftOutTail({ turns: [], messages: [], activities: [] })],
-	["another turn starts", leftOutTail({ turns: [wireTurn("t2", "running"), wireTurn("t3", "queued")], messages: [...changedRows.messages, wireMessage("m3", "t3", 8)] })],
 	["the history is compacted", leftOutTail({ compactedAt: "2026-11-29T10:00:00Z" })],
 	["the branch switches", leftOutTail({ activeBranchId: "b2" })],
 	["a new copy of a list kept across turns arrives", leftOutTail({ activities: [...changedRows.activities, wireActivity("p2", "t2", 8, "completed", 1, { activityKind: "plan", detail: { spansTurns: true } })] })],
+	// t1 has rows below the floor that the tail neither read nor checked.
+	["a turn with rows below the floor changes state", leftOutTail({ turns: [wireTurn("t1", "failed"), wireTurn("t2", "running")] })],
 	["the tail leaves out rows other than the ones named", leftOutTail({ settledThrough: 4 })],
 	["the tail did not reach its floor", wholeTail({ hasMoreBefore: true })],
 ];
@@ -212,6 +212,21 @@ describe.each(["remote", "local"] as const)("a %s chat's tail refresh", (name) =
 		}));
 		await expect(path.refresh(client)).resolves.toBe("merged");
 		expect(live().items.find((item) => item.id === "q3")).toMatchObject({ revision: 2, text: "edited while queued" });
+	});
+
+	// The settled rows left out were checked by digest, so a turn holding only
+	// those, and rows above the floor, still merges as it settles or starts.
+	it("merges the running turn settling and another turn starting, keeping the settled rows left out", async () => {
+		getMock.mockResolvedValueOnce(leftOutTail({
+			latestSequence: 8,
+			turns: [wireTurn("t2", "completed"), wireTurn("t3", "queued")],
+			messages: [...changedRows.messages, wireMessage("m3", "t3", 8)],
+		}));
+		await expect(path.refresh(client)).resolves.toBe("merged");
+		expect(getMock).toHaveBeenCalledOnce();
+		expect(ids(live())).toEqual(["m1", "a1", "r1", "m2", "a2", "a3", "r2", "m3"]);
+		expect(live().items.find((item) => item.id === "a2")).toBe(prior.items[4]);
+		expect(live().turns.map((entry) => [entry.id, entry.state])).toEqual([["t1", "completed"], ["t2", "completed"], ["t3", "queued"]]);
 	});
 
 	it.each(risks)("reads the whole live page when %s", async (_label, tail) => {

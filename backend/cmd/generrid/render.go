@@ -91,6 +91,82 @@ func renderGo(entries []entry) string {
 	return b.String()
 }
 
+// renderGoCauses writes what Go code needs to pick a cause at a place: the
+// shared causes, each area's own causes, and for every active place its cause
+// table for errid.ForCause, with active causes only. It is appended to the Go
+// output, so it may be empty.
+func (reg *registry) renderGoCauses(digit int) string {
+	var b strings.Builder
+	if len(reg.SharedCauses) > 0 {
+		b.WriteString("\n// Shared causes: the same failure in every area (docs/error-ids.md).\nconst (\n")
+		for _, sc := range reg.SharedCauses {
+			fmt.Fprintf(&b, "\t// %s\n\tCause%s Cause = %d\n", sentence(sc.Meaning), sc.Name, sc.Number)
+		}
+		b.WriteString(")\n")
+	}
+	shared := map[int]sharedCause{}
+	for _, sc := range reg.SharedCauses {
+		shared[sc.Number] = sc
+	}
+	var tables strings.Builder
+	for _, cb := range reg.Codebases {
+		if cb.Digit != digit {
+			continue
+		}
+		for _, a := range cb.Areas {
+			if own := areaCauses(a); len(own) > 0 {
+				fmt.Fprintf(&b, "\n// %s causes.\nconst (\n", a.Name)
+				for _, c := range own {
+					fmt.Fprintf(&b, "\t// %s\n\t%sCause%s Cause = %d\n", sentence(c.Meaning), a.Name, c.Name, c.Number)
+				}
+				b.WriteString(")\n")
+			}
+			for _, pl := range a.Places {
+				if pl.Status == statusRetired {
+					continue
+				}
+				fmt.Fprintf(&tables, "\t// %s\n\t%s%sCauses = Causes{0: %s%s", sentence(pl.Meaning), a.Name, pl.Name, a.Name, pl.Name)
+				for _, c := range pl.Causes {
+					if c.Status == statusRetired {
+						continue
+					}
+					cause, name := a.Name+"Cause"+c.Name, c.Name
+					if c.Shared {
+						cause, name = "Cause"+shared[c.Number].Name, shared[c.Number].Name
+					}
+					fmt.Fprintf(&tables, ", %s: %s%s%s", cause, a.Name, pl.Name, name)
+				}
+				tables.WriteString("}\n")
+			}
+		}
+	}
+	if tables.Len() > 0 {
+		b.WriteString("\n// Cause tables for errid.ForCause, one per active place.\nvar (\n")
+		b.WriteString(tables.String())
+		b.WriteString(")\n")
+	}
+	return b.String()
+}
+
+// areaCauses returns an area's own causes, one per number in number order,
+// taken from the first place that lists each.
+func areaCauses(a area) []cause {
+	byNumber := map[int]cause{}
+	for _, pl := range a.Places {
+		for _, c := range pl.Causes {
+			if _, seen := byNumber[c.Number]; !c.Shared && !seen {
+				byNumber[c.Number] = c
+			}
+		}
+	}
+	out := make([]cause, 0, len(byNumber))
+	for _, c := range byNumber {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
+	return out
+}
+
 // renderTS writes the TypeScript constants of one codebase. The file sits one
 // folder below error-id.ts.
 func renderTS(entries []entry) string {
