@@ -252,6 +252,11 @@ func NewRootCommand(deps Deps) *cobra.Command {
 			}
 			ctx.fromSession = callerSession()
 			if ctx.host != "" {
+				host, err := ctx.resolveHost(cmd.Context(), false)
+				if err != nil {
+					return err
+				}
+				ctx.host = host.HostID
 				return os.Unsetenv("AO_SESSION_ID")
 			}
 			return nil

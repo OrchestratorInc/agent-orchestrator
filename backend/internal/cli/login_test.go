@@ -468,6 +468,19 @@ func TestHostFlagRunsTheCommandOnTheAccountsMachine(t *testing.T) {
 	}
 }
 
+func TestHostFlagStaysOnTheMachineTheNameFirstMatched(t *testing.T) {
+	var calls []hostCall
+	other := remoteDaemon(t, "tok-b", &calls)
+	moved := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusMisdirectedRequest) }))
+	t.Cleanup(moved.Close)
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"build","url":"` + other.URL + `","token":"tok-b"}]`}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_a", Label: "build", URL: moved.URL, Token: "tok-a"})
+	if _, err := f.exec(t, "project", "ls", "--host", "build"); err == nil || len(calls) != 0 {
+		t.Fatalf("err = %v, calls to the other machine = %d; want an error and none", err, len(calls))
+	}
+}
+
 func TestHostFlagSendNamesWhoSentIt(t *testing.T) {
 	var calls []hostCall
 	remote := remoteDaemon(t, "tok", &calls)
