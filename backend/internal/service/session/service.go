@@ -568,16 +568,18 @@ func (s *Service) SetUsageArchiveFlush(flush func(context.Context)) {
 // ephemeral prompt size measurements.
 func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	if rec, found, err := s.replayClientRequest(ctx, cfg.ClientRequestID, cfg.ClientRequestHash); err != nil {
-		return domain.Session{}, 0, 0, err
+		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionClientRequestReplayCauses, clientRequestCause(err), err)
 	} else if found {
 		sess, err := s.toSession(ctx, rec)
 		return sess, 0, 0, err
 	}
 	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
-		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
+		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionClientRequestKindCheckCauses, errid.ServiceSessionCauseRequestInvalid,
+			apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil))
 	}
 	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker {
-		return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil)
+		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionStandaloneKindCheckCauses, errid.ServiceSessionCauseRequestInvalid,
+			apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil))
 	}
 	if cfg.Kind == domain.KindOrchestrator {
 		cfg.Async = true
@@ -586,7 +588,7 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 
 		existing, err := s.activeOrchestrators(ctx, cfg.ProjectID)
 		if err != nil {
-			return domain.Session{}, 0, 0, err
+			return domain.Session{}, 0, 0, storeAt(errid.ServiceSessionOrchestratorListReadCauses, err)
 		}
 		if len(existing) > 0 {
 			if cfg.AutomationRunID != nil {
@@ -595,11 +597,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 						return candidate, 0, 0, nil
 					}
 				}
-				return domain.Session{}, 0, 0, apierr.Conflict(
+				return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionOrchestratorActiveCheckCauses, errid.ServiceSessionCauseOrchestratorActive, apierr.Conflict(
 					"ORCHESTRATOR_ALREADY_ACTIVE",
 					"Another orchestrator is already active for this project",
 					nil,
-				)
+				))
 			}
 			return newestSession(existing), 0, 0, nil
 		}
@@ -613,7 +615,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	if cfg.ProjectID != "" {
 		project, err = s.requireProject(ctx, cfg.ProjectID)
 		if err != nil {
-			return domain.Session{}, 0, 0, err
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionProjectLookupCauses, projectLookupCause(err), err)
 		}
 		needsHarness := cfg.Harness == "" && roleHarness(project, cfg.Kind) == ""
 		project = s.fillMissingRoleAgents(ctx, project)
@@ -624,28 +626,32 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 	} else {
 		if cfg.IssueID != "" || strings.TrimSpace(cfg.Branch) != "" {
-			return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil)
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionStandaloneFeatureCheckCauses, errid.ServiceSessionCauseRequestInvalid,
+				apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil))
 		}
 		if cfg.Harness == "" {
-			return domain.Session{}, 0, 0, apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil)
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionHarnessRequiredCheckCauses, errid.ServiceSessionCauseRequestInvalid,
+				apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil))
 		}
 	}
 	if err := refuseUnsupportedStartSettings(cfg, project); err != nil {
-		return domain.Session{}, 0, 0, err
+		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionStartSettingsCheckCauses, errid.ServiceSessionCauseSettingUnsupported, err)
 	}
 	if s.agentReadiness != nil && cfg.Harness != "" {
 		readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(cfg.Harness), domain.AgentReadinessPurposeLaunch)
 		if err != nil {
-			return domain.Session{}, 0, 0, err
+			return domain.Session{}, 0, 0, storeAt(errid.ServiceSessionReadinessCheckCauses, err)
 		}
 		if readiness.Installation.State == domain.AgentInstallationNotInstalled {
-			return domain.Session{}, 0, 0, apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness})
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionInstallCheckCauses, errid.CauseBinaryMissing,
+				apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness}))
 		}
 		if cfg.Harness == domain.HarnessCodex &&
 			readiness.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 			readiness.Authentication.Freshness == domain.AgentReadinessFresh &&
 			(s.runsOnComputerLogin == nil || s.runsOnComputerLogin(ctx, cfg.Harness, cfg.AgentAccountID)) {
-			return domain.Session{}, 0, 0, apierr.Conflict("CODEX_ACCOUNT_AUTH_UNVERIFIED", "Add or sign in to a Codex account in Settings before starting a Codex session", nil)
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionCodexAuthCheckCauses, errid.CauseNotSignedIn,
+				apierr.Conflict("CODEX_ACCOUNT_AUTH_UNVERIFIED", "Add or sign in to a Codex account in Settings before starting a Codex session", nil))
 		}
 	}
 	cfg = s.withIssueContext(ctx, cfg, project)
@@ -680,7 +686,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
 	firstSession, err := s.isFirstSession(ctx)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("count sessions: %w", err)
+		return domain.SessionRecord{}, 0, 0, storeAt(errid.ServiceSessionSessionCountCauses, fmt.Errorf("count sessions: %w", err))
 	}
 	// Registered before Spawn writes its seed row, so a concurrent spawn that
 	// sees that row cannot take this spawn's first_for_install claim.
@@ -739,6 +745,29 @@ func (s *Service) invalidateAgentReadinessAfterLaunchFailure(harness domain.Agen
 	if invalidated {
 		s.agentReadiness.RecheckAgent(id)
 	}
+}
+
+// projectLookupCause names why requireProject refused the start.
+func projectLookupCause(err error) errid.Cause {
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case "PROJECT_NOT_FOUND":
+			return errid.ServiceSessionCauseProjectNotFound
+		case "PROJECT_ID_REQUIRED":
+			return errid.ServiceSessionCauseRequestInvalid
+		}
+	}
+	return errid.SharedCause(err)
+}
+
+// clientRequestCause names why replaying a client request refused the start.
+func clientRequestCause(err error) errid.Cause {
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) && strings.HasPrefix(apiErr.Code, "CLIENT_REQUEST_") {
+		return errid.ServiceSessionCauseRequestConflict
+	}
+	return errid.SharedCause(err)
 }
 
 // requireProject verifies the project is registered before any spawn write

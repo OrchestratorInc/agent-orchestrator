@@ -107,7 +107,8 @@ func (e redactedErrorWithCause) FailureCause() string { return e.failureCause }
 // PinnedPATH prepends an AO-only directory to the supplied
 // PATH. It rejects executables not named ao because their directory cannot
 // guarantee the identity of a bare ao command.
-func PinnedPATH(executable func() (string, error), getenv func(string) string, configured map[string]string, dataDir string) (string, error) {
+func PinnedPATH(executable func() (string, error), getenv func(string) string, configured map[string]string, dataDir string) (_ string, err error) {
+	defer func() { err = atPlace(errid.AgentlaunchPinnedPathResolveCauses, err) }()
 	exe, err := executable()
 	if err != nil {
 		return "", fmt.Errorf("resolve daemon executable: %w", err)

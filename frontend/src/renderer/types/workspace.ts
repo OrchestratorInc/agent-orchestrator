@@ -530,7 +530,8 @@ function sessionRecentlyMessagedNewer(a: WorkspaceSession, b: WorkspaceSession):
 }
 
 /** The sidebar's direction-age label and sort share the same timestamp. */
-function sessionLastMessageTimestamp(session: WorkspaceSession): number {
+/** When the person last worked in a session, as the sidebar orders and dates it. */
+export function sessionLastMessageTimestamp(session: WorkspaceSession): number {
 	return (
 		validTimestamp(session.lastInteractionAt) ??
 		validTimestamp(session.lastUserMessageAt) ??

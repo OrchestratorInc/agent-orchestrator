@@ -47,12 +47,16 @@ func compactionRowTurn(key string) string {
 }
 
 type providerCycle struct {
-	id       string
-	items    map[string]bool // message, reasoning and subagent-message ids
-	tools    map[string]bool // tool calls started in this cycle
-	timerGen int
-	timer    *time.Timer
-	lastSeen time.Time
+	id                 string
+	items              map[string]bool // message, reasoning and subagent-message ids
+	tools              map[string]bool // tool calls started in this cycle
+	messageSegment     int
+	thoughtSegment     int
+	openUnnamedMessage string
+	openUnnamedThought string
+	timerGen           int
+	timer              *time.Timer
+	lastSeen           time.Time
 	// settled is what the cycle left open when it was detached, with any text
 	// that arrived after; nil while it is open. Guarded by mu.
 	settled *settledCycle

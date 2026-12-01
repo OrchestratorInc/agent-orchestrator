@@ -164,6 +164,7 @@ export class AgentBrowserRuntime {
 	private runtimeRootPromise: Promise<void> | null = null;
 	private runtimeRoot: string | null = null;
 	private disposed = false;
+	private preparePromise: Promise<void> | null = null;
 	private disposePromise: Promise<void> | null = null;
 
 	constructor(private readonly options: AgentBrowserRuntimeOptions) {
@@ -178,10 +179,19 @@ export class AgentBrowserRuntime {
 	/** Reclaim confirmed-dead run roots before the browser UI is created. */
 	async prepare(): Promise<void> {
 		if (this.disposed) throw runtimeError("AGENT_BROWSER_RUNTIME_CLOSED", "Browser automation runtime is closed");
-		if (this.platform !== "win32") {
-			await scavengeBrowserSocketAliases(this.options.dataDir, this.processAlive, this.log);
+		if (!this.preparePromise) {
+			const pending = (async () => {
+				if (this.platform !== "win32") {
+					await scavengeBrowserSocketAliases(this.options.dataDir, this.processAlive, this.log);
+				}
+				await scavengeBrowserRuntime(this.options.dataDir, this.processAlive, this.log);
+			})();
+			this.preparePromise = pending;
+			pending.catch(() => {
+				if (this.preparePromise === pending) this.preparePromise = null;
+			});
 		}
-		await scavengeBrowserRuntime(this.options.dataDir, this.processAlive, this.log);
+		await this.preparePromise;
 	}
 
 	async run(
@@ -192,6 +202,9 @@ export class AgentBrowserRuntime {
 		timeoutMs = COMMAND_TIMEOUT_MS,
 	): Promise<AgentBrowserRunResult> {
 		if (this.disposed) throw runtimeError("AGENT_BROWSER_RUNTIME_CLOSED", "Browser automation runtime is closed");
+		if (this.preparePromise) {
+			await this.preparePromise.catch(() => undefined);
+		}
 		await this.assertBinary();
 		validateAgentBrowserArguments(args);
 		const runtime = await this.ensureSession(sessionId, provider);
@@ -384,6 +397,7 @@ export class AgentBrowserRuntime {
 		if (this.disposePromise) return this.disposePromise;
 		this.disposed = true;
 		this.disposePromise = (async () => {
+			if (this.preparePromise) await this.preparePromise.catch(() => undefined);
 			const sessionIds = new Set([...this.sessions.keys(), ...this.initializing.keys(), ...this.closing.keys()]);
 			await Promise.all([...sessionIds].map((sessionId) => this.closeSession(sessionId)));
 			await Promise.all([...this.closing.values()]);
