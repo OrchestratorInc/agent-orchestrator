@@ -1513,7 +1513,6 @@ describe("local chat tail refresh", () => {
 			remoteGetMock.mockResolvedValueOnce(wire({ afterSequence: 2, oldestSequence: 3, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 3), wireMessage("r2", "t2", 4, "partial and more")] }));
 			emit();
 			await vi.waitFor(() => expect(text("r2")).toBe("partial and more"));
-			// t2 has no row still changing, so the tail names m2 and r2 as held settled.
 			expect(queries()).toEqual([{ beforeSequence: undefined, limit: 30 }, { afterSequence: 2, limit: 30, settledThrough: 4, settledDigest: "2-52c58bb33ed4f4d7" }]);
 
 			// The turn settles: the tail merges in one delta read without refetching the whole chat.

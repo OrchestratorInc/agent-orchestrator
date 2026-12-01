@@ -1036,14 +1036,8 @@ func capActivityOutput(detail map[string]any, limit int) {
 	detail["outputBytes"] = len(output)
 }
 
-// leaveOutSettledRows drops from a tail the rows its client already holds
-// settled: those after the floor up to settledThrough, when the client's digest
-// of them (ids, sequences and revisions) matches this page's. A later change to any of them, an output appended
-// to a finished command or a queued prompt edited, raises that row's revision, so
-// the digests differ and the client gets every row after the floor, as before.
-// The turns stay those of the whole tail, so every turn the client holds open or
-// newest is still reported. A floor that was not applied, or a page that did not
-// reach it, keeps every row: the client cannot merge those anyway.
+// leaveOutSettledRows drops the rows after the floor up to through when the client's digest of them matches.
+// Sound only while every change to a stored row raises its revision.
 func leaveOutSettledRows(out *ConversationSnapshotResponse, through int64, digest string) {
 	if through <= out.AfterSequence || out.AfterSequence <= 0 || out.HasMoreBefore || digest == "" {
 		return
@@ -1066,10 +1060,8 @@ func leaveOutSettledRows(out *ConversationSnapshotResponse, through int64, diges
 	out.Messages, out.Activities, out.SettledThrough = messages, activities, through
 }
 
-// settledRowsDigest fingerprints the rows after `after` up to `through`, as the
-// renderer does for its copies: their count, and the 64-bit FNV-1a hash of
-// "id:sequence:revision;" for each, in sequence order, written "count-hash"
-// with the hash as 16 lowercase hex digits.
+// settledRowsDigest must match the renderer's settledRowsDigest: the row count, then the 64-bit
+// FNV-1a hash of "id:sequence:revision;" per row in sequence order, as count-%016x.
 func settledRowsDigest(messages []ConversationMessageResponse, activities []ConversationActivityResponse, after, through int64) string {
 	type row struct {
 		id                 string

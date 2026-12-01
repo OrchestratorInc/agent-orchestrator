@@ -35,9 +35,8 @@ func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string)
 	return s, session, conversation
 }
 
-// guardedConversationFixture is conversationFixture with its database path. The
-// database refuses any change to a conversation row that keeps its revision
-// (installRowRevisionGuard), so every test built on it checks that invariant.
+// guardedConversationFixture is conversationFixture plus its database path. The database
+// refuses any conversation row change that keeps the row's revision (installRowRevisionGuard).
 func guardedConversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string, string) {
 	t.Helper()
 	dir := t.TempDir()

@@ -14,11 +14,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-// A client keeps the conversation rows it already holds and asks the daemon to
-// leave out the settled ones when its copies match the daemon's by id, sequence
-// and revision (the tail's settledThrough). That is only sound while every
-// change to a stored message or activity raises its revision. These tests hold
-// the write paths to it.
+// Tail refreshes leave out rows the client holds at the same id, sequence and revision,
+// so every change to a stored message or activity must raise its revision.
 
 var (
 	rowUpdate     = regexp.MustCompile(`(?is)\bUPDATE\s+(conversation_messages|conversation_activities)\b(.*?)(;|\z)`)
@@ -29,15 +26,7 @@ var (
 	queryNameLine = regexp.MustCompile(`(?m)^-- name: (\w+)`)
 )
 
-// Statements that change a row without raising its revision, and why a client
-// still cannot keep a stale copy of it.
 var rowUpdatesWithoutRevision = map[string]string{
-	// While a session adopts its provisioning queue, rows that move get a new
-	// conversation and new sequences. A message of a turn left behind (its prompt
-	// already reached the target) keeps its coordinates, but its conversation is
-	// detached from the session in the same transaction: the session's chat is
-	// read from the adopting conversation from then on, so a client that held the
-	// row sees another conversation id and reads the whole page.
 	"SetConversationMessageDeliveryContent":  "retargets excerpts while a session adopts its provisioning queue; rows that stay behind are in a conversation detached from the session in the same transaction",
 	"MoveConversationMessages":               "moves rows to another conversation at new sequences, so a client holding them holds another conversation",
 	"MoveConversationActivities":             "moves rows to another conversation at new sequences, so a client holding them holds another conversation",
@@ -45,15 +34,13 @@ var rowUpdatesWithoutRevision = map[string]string{
 	"MoveUndispatchedTurnActivitiesToBranch": "changes only branch_id, together with the conversation's active branch, which every tail merge compares",
 }
 
-// Migrations with statements that change rows without raising their revision,
-// and how many. A migration runs once, while the daemon upgrades and before it
-// serves; every client re-reads its conversations in full when it reconnects.
-// The branch triggers fill branch_id on a row in the statement that inserts it.
+// Migrations run only while the daemon upgrades, and clients re-read in full on reconnect.
+// The counts are frozen: a new statement must raise the revision or be listed here.
 var migrationRowUpdatesWithoutRevision = map[string]int{
-	"0087_conversation_branches.sql":                      4, // branch_id backfill, and the insert triggers that fill it
-	"0107_recovered_conversation_turns.sql":               1, // the activity insert trigger, recreated
-	"0149_reviewer_chat_conversations.sql":                2, // the insert triggers, recreated
-	"20261103094403671_backfill_spanning_plan_copies.sql": 2, // one-time spansTurns/superseded backfill
+	"0087_conversation_branches.sql":                      4,
+	"0107_recovered_conversation_turns.sql":               1,
+	"0149_reviewer_chat_conversations.sql":                2,
+	"20261103094403671_backfill_spanning_plan_copies.sql": 2,
 }
 
 func TestConversationRowUpdatesRaiseRevision(t *testing.T) {
@@ -154,12 +141,8 @@ func readAuditFile(t *testing.T, path string) string {
 	return string(data)
 }
 
-// installRowRevisionGuard makes the database at dbPath refuse any update that
-// changes a stored message or activity while keeping its revision. Moving a row
-// to another conversation or sequence is left alone (allowlisted above), and so
-// are its update time and its branch. Every store test built on
-// conversationFixture runs under it, so a write path that forgets the bump
-// fails there with the statement that did it.
+// installRowRevisionGuard makes dbPath abort any update that changes a message or activity but keeps
+// its revision. Moves to another conversation or sequence, branch_id and updated_at are exempt.
 func installRowRevisionGuard(t testing.TB, dbPath string) {
 	t.Helper()
 	if _, err := os.Stat(dbPath); err != nil {
@@ -215,8 +198,6 @@ func tableColumns(ctx context.Context, db *sql.DB, table string) ([]string, erro
 	return columns, rows.Err()
 }
 
-// The guard itself: a change without a bump is refused, the same change with
-// one goes through.
 func TestRowRevisionGuardRefusesAChangeWithoutABump(t *testing.T) {
 	s, session, conversation, dbPath := guardedConversationFixture(t)
 	ctx := context.Background()

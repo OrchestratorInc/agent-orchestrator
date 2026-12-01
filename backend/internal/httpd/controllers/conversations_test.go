@@ -998,8 +998,6 @@ func TestConversationFileAnnotationsRoundTripAndValidateOwnership(t *testing.T) 
 	}
 }
 
-// A tail whose client names the rows it holds settled leaves those rows out
-// when they match its digest, and keeps every turn the whole tail reports.
 func TestSnapshotLeavesOutSettledRowsTheClientHolds(t *testing.T) {
 	now := time.Now().UTC()
 	tail := func(settledRevision int64) chatsvc.Snapshot {
@@ -1028,7 +1026,7 @@ func TestSnapshotLeavesOutSettledRowsTheClientHolds(t *testing.T) {
 		}
 		return ids
 	}
-	// m2 and a2 hashed as "m2:4:1;a2:5:2;", the same value the renderer's test pins.
+	// Must equal the renderer test's SETTLED_DIGEST for the same m2 and a2.
 	const named = "?afterSequence=3&settledThrough=5&settledDigest=2-27987ef6afad2e29"
 
 	body := conversationSnapshotBodyQuery(t, tail(2), named)
@@ -1042,8 +1040,6 @@ func TestSnapshotLeavesOutSettledRowsTheClientHolds(t *testing.T) {
 		t.Fatalf("turns = %#v, want the running turn still reported", body["turns"])
 	}
 
-	// An output appended to a2 after it finished raised its revision: the client's
-	// copy is stale, so every row after the floor comes back.
 	for name, tc := range map[string]struct {
 		snapshot chatsvc.Snapshot
 		query    string

@@ -30,9 +30,7 @@ const page = (turns: ConversationTurn[], items: ConversationItem[], extra: Parti
 	}) as ConversationSnapshot;
 const ids = (snapshot: ConversationSnapshot | undefined) => snapshot?.items.map((item) => item.id);
 
-// t1 settled at 1-3. t2 runs at 4-7: its prompt m2 and the finished command a2
-// (revision 2) are settled; a3 is still running and r2 still streams. The tail
-// floor stays under t2's prompt (3); the rows held settled end just below a3 (5).
+// Tail floor 3, below t2's prompt; the settled rows end at 5, below the running a3.
 const prior = page(
 	[turn("t1", "completed"), turn("t2", "running")],
 	[
@@ -41,19 +39,16 @@ const prior = page(
 	],
 	{ hasMoreBefore: true, oldestSequence: 1 },
 );
-// id:sequence:revision of m2 and a2, "m2:4:1;a2:5:2;", hashed with 64-bit
-// FNV-1a. The daemon's controller test pins the same value.
+// Must equal the daemon controller test's digest for the same m2 and a2.
 const SETTLED_DIGEST = "2-27987ef6afad2e29";
 
 describe("settled rows of a tail", () => {
 	it("end just below the lowest row that can still change in place", () => {
 		expect(remoteConversationFloor(prior)).toBe(3);
 		expect(settledConversationFloor(prior)).toBe(5);
-		// An approval waiting for an answer can still change, and so can a streaming message.
 		const approval = { ...tool("q1", "t2", 5), activityKind: "approval", status: "pending" } as ConversationItem;
 		expect(settledConversationFloor(page(prior.turns, [message("m2", "t2", 4), approval, message("r2", "t2", 6)]))).toBe(4);
 		expect(settledConversationFloor(page(prior.turns, [message("m2", "t2", 4), message("r2", "t2", 5, { streaming: true })]))).toBe(4);
-		// With nothing left to change, every row up to the newest one is settled.
 		expect(settledConversationFloor(page([turn("t1", "completed")], [message("m1", "t1", 1), tool("a1", "t1", 2)], { latestSequence: 9 }))).toBe(9);
 		expect(settledConversationFloor(page([], []))).toBe(0);
 	});
@@ -62,10 +57,8 @@ describe("settled rows of a tail", () => {
 		expect(settledConversationRows(prior, 3)).toEqual({ through: 5, digest: SETTLED_DIGEST });
 		expect(settledRowsDigest(prior, 3, 4)).toBe("1-2c1758eba2aef93a");
 		expect(settledRowsDigest(prior, 7, 9)).toBe("0-cbf29ce484222325");
-		// A later change to a settled row raises its revision, which changes the digest.
 		const revised = { ...prior, items: prior.items.map((item) => item.id === "a2" ? { ...item, revision: 3 } : item) };
 		expect(settledRowsDigest(revised, 3, 5)).toBe("2-279b7ef6afaf6400");
-		// Nothing is named when no row sits between the floor and the first row that can change.
 		expect(settledConversationRows(prior, 5)).toBeUndefined();
 		expect(settledConversationRows(page([turn("t2", "running")], [tool("a3", "t2", 6, "running")]), 3)).toBeUndefined();
 	});
@@ -79,15 +72,12 @@ describe("settled rows of a tail", () => {
 		expect(merged.turns.map((entry) => entry.id)).toEqual(["t1", "t2"]);
 		expect(merged).toMatchObject({ oldestSequence: 1, hasMoreBefore: true, latestSequence: 7 });
 
-		// The page no longer holds the rows the daemon matched, so the tail cannot be merged.
 		const changed = { ...prior, items: prior.items.map((item) => item.id === "a2" ? { ...item, revision: 3 } : item) };
 		expect(mergeRemoteConversationTail(changed, tail, 3, { through: 5, digest: SETTLED_DIGEST })).toBeUndefined();
 	});
 
 	it("never stand in for a turn the page holds as open or newest", () => {
-		// t2 is open: a tail that does not report it cannot say whether it settled or was undone.
 		expect(mergeRemoteConversationTail(prior, page([], [], { latestSequence: 7 }), 3, { through: 5, digest: SETTLED_DIGEST })).toBeUndefined();
-		// The newest turn of a settled chat must be reported too.
 		const idle = page([turn("t1", "completed"), turn("t2", "completed")], [message("m1", "t1", 1), message("m2", "t2", 2), message("r2", "t2", 3)]);
 		expect(remoteConversationFloor(idle)).toBe(1);
 		expect(mergeRemoteConversationTail(idle, page([], [], { latestSequence: 3 }), 1, settledConversationRows(idle, 1))).toBeUndefined();
@@ -104,15 +94,12 @@ const wireMessage = (id: string, turnId: string, sequence: number, extra: Record
 const wireActivity = (id: string, turnId: string, sequence: number, status = "completed", revision = 1, extra: Record<string, unknown> = {}) =>
 	({ kind: "activity", id, turnId, sequence, revision, activityKind: "command", status, summary: id, createdAt: "", ...extra });
 
-// What a daemon answers after a3 finished and r2 streamed on.
 const changedRows = {
 	activities: [wireActivity("a3", "t2", 6, "completed", 2)],
 	messages: [wireMessage("r2", "t2", 7, { revision: 2, streaming: true, text: "partial and more" })],
 };
-// A daemon that matched the digest leaves out m2 and a2 and says so.
 const leftOutTail = (extra: Record<string, unknown> = {}) =>
 	wire({ afterSequence: 3, settledThrough: 5, oldestSequence: 4, turns: [wireTurn("t2", "running")], ...changedRows, ...extra });
-// An older daemon, or one whose copies differ from the digest, sends every row after the floor.
 const wholeTail = (extra: Record<string, unknown> = {}) =>
 	wire({
 		afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")],
@@ -139,24 +126,19 @@ const paths = {
 	local: {
 		key: conversationQueryKey("s1"),
 		query: { afterSequence: 3, limit: 30, settledThrough: 5, settledDigest: SETTLED_DIGEST },
-		// The event transport refetches the chat when the local tail answers false.
 		async refresh(client: QueryClient): Promise<Outcome> {
 			return (await refreshLocalConversationTail(client, "s1")) ? "merged" : "full read";
 		},
 	},
 };
 
-// Each change a settled row below the narrow floor could miss. The daemon still
-// reports every turn above the tail floor, so these reach the client as before.
 const risks: Array<[string, ReturnType<typeof wire>]> = [
-	// A rollback is refused while a turn runs: the turn is stopped, then undone.
-	// Its rows are hidden, so the daemon's copies no longer match the digest.
+	// Rollback is refused while a turn runs, so an undo arrives as a stop, then a rollback.
 	["the running turn is stopped and undone", wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "interrupted", { rolledBack: true })] })],
 	["the tail no longer reports the running turn", leftOutTail({ turns: [], messages: [], activities: [] })],
 	["the history is compacted", leftOutTail({ compactedAt: "2026-11-29T10:00:00Z" })],
 	["the branch switches", leftOutTail({ activeBranchId: "b2" })],
 	["a new copy of a list kept across turns arrives", leftOutTail({ activities: [...changedRows.activities, wireActivity("p2", "t2", 8, "completed", 1, { activityKind: "plan", detail: { spansTurns: true } })] })],
-	// t1 has rows below the floor that the tail neither read nor checked.
 	["a turn with rows below the floor changes state", leftOutTail({ turns: [wireTurn("t1", "failed"), wireTurn("t2", "running")] })],
 	["the tail leaves out rows other than the ones named", leftOutTail({ settledThrough: 4 })],
 	["the tail did not reach its floor", wholeTail({ hasMoreBefore: true })],
@@ -190,15 +172,12 @@ describe.each(["remote", "local"] as const)("a %s chat's tail refresh", (name) =
 	});
 
 	it("takes a settled row that changed late, which the daemon sends again", async () => {
-		// a2's command got more output after it finished: its revision rose, so the
-		// daemon's digest differs and every row after the floor comes back.
 		getMock.mockResolvedValueOnce(wholeTail({ activities: [wireActivity("a2", "t2", 5, "completed", 3, { summary: "a2 with late output" }), ...changedRows.activities] }));
 		await expect(path.refresh(client)).resolves.toBe("merged");
 		expect(live().items.find((item) => item.id === "a2")).toMatchObject({ revision: 3, summary: "a2 with late output" });
 	});
 
 	it("takes a late change to a queued prompt the same way", async () => {
-		// m2 is the queued prompt of t3 here; editing it raises its revision.
 		const queued = page([turn("t1", "completed"), turn("t2", "running"), turn("t3", "queued")], [
 			message("m1", "t1", 1), message("m2", "t2", 2), message("q3", "t3", 3), tool("a2", "t2", 4), tool("a3", "t2", 5, "running"),
 		]);
@@ -214,8 +193,6 @@ describe.each(["remote", "local"] as const)("a %s chat's tail refresh", (name) =
 		expect(live().items.find((item) => item.id === "q3")).toMatchObject({ revision: 2, text: "edited while queued" });
 	});
 
-	// The settled rows left out were checked by digest, so a turn holding only
-	// those, and rows above the floor, still merges as it settles or starts.
 	it("merges the running turn settling and another turn starting, keeping the settled rows left out", async () => {
 		getMock.mockResolvedValueOnce(leftOutTail({
 			latestSequence: 8,
@@ -243,7 +220,6 @@ describe("a remote chat whose live page changed during the tail read", () => {
 		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [prior, page([], [])], pageParams: [undefined, 1] });
 		getMock
 			.mockImplementationOnce(async () => {
-				// Another refresh commits a newer a2 before this tail answers.
 				client.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
 					...current,
 					pages: current.pages.map((entry, index) => index === 0 ? { ...entry, items: entry.items.map((item) => item.id === "a2" ? { ...item, revision: 3 } as ConversationItem : item) } : entry),

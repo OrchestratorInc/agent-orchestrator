@@ -483,9 +483,6 @@ export async function fetchActivityOutput(sessionId: string, hostId: string | un
  * Rows above this sequence can still change: the newest turn with rows (an undo
  * always takes it back), every open turn, and every unsettled activity. An undone
  * or cancelled turn stays last in turns with no rows, so turns cannot name it.
- * A tail read from here reports each of those turns. The rows it holds settled
- * below the first one that can still change are named by digest instead
- * (`settledConversationRows`), and come back only if one of them changed.
  */
 export function remoteConversationFloor(page: ConversationSnapshot): number {
 	if (page.items.length === 0) return 0;
@@ -500,10 +497,7 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 	return floor;
 }
 
-/**
- * Just below the lowest row of the page that can still change in place: a running
- * or pending activity, or a streaming message. With none, the newest sequence.
- */
+/** Just below the lowest running or pending activity or streaming message, else the newest sequence. */
 export function settledConversationFloor(page: ConversationSnapshot): number {
 	let floor = page.latestSequence;
 	for (const item of page.items) {
@@ -513,7 +507,7 @@ export function settledConversationFloor(page: ConversationSnapshot): number {
 	return floor;
 }
 
-/** The rows of a page after a tail's floor that it holds settled, named to the daemon so a tail can leave them out. */
+/** Rows after a tail's floor that the page holds settled, named to the daemon by digest. */
 export interface SettledConversationRows {
 	through: number;
 	digest: string;
@@ -525,11 +519,8 @@ const FNV64_MASK = 0xffffffffffffffffn;
 const utf8 = new TextEncoder();
 
 /**
- * Fingerprint of the page's rows after `after` up to `through`, as the daemon
- * computes it for its copies: how many, and the 64-bit FNV-1a hash of the UTF-8
- * bytes of "id:sequence:revision;" for each in sequence order, as 16 hex digits.
- * Every change to a stored row raises its revision, so equal digests mean both
- * hold the same rows.
+ * Must match the daemon's settledRowsDigest: the row count, then the 64-bit FNV-1a hash
+ * of each row's UTF-8 "id:sequence:revision;" in sequence order, as 16 hex digits.
  */
 export function settledRowsDigest(page: ConversationSnapshot, after: number, through: number): string {
 	let count = 0;
@@ -543,9 +534,8 @@ export function settledRowsDigest(page: ConversationSnapshot, after: number, thr
 }
 
 /**
- * The settled rows between a tail's floor and the lowest row that can still change.
- * The floor stays below the newest and every open turn, so the daemon still reports
- * each of those turns; these rows ride along only as a digest unless one changed.
+ * The settled rows between the tail floor and the first row that can still change. The floor
+ * itself stays below the newest and open turns so the daemon keeps reporting those turns.
  */
 export function settledConversationRows(page: ConversationSnapshot, floor: number): SettledConversationRows | undefined {
 	const through = settledConversationFloor(page);
@@ -553,16 +543,12 @@ export function settledConversationRows(page: ConversationSnapshot, floor: numbe
 	return { through, digest: settledRowsDigest(page, floor, through) };
 }
 
-/** A tail query that names the rows held settled. Older daemons ignore the two fields and send every row. */
+/** Older daemons ignore these two fields and send every row. */
 function withSettledRows(query: ConversationPageQuery, settled: SettledConversationRows | undefined): ConversationPageQuery {
 	return settled ? { ...query, settledThrough: settled.through, settledDigest: settled.digest } : query;
 }
 
-/**
- * Merges a tail read into the live page it was asked against, or answers undefined
- * when it cannot. A daemon leaves out settled rows only when they match the ones
- * named, so a tail that left out any others cannot be merged.
- */
+/** A tail that left out rows other than the ones named cannot be merged. */
 function mergeConversationTailRead(prior: ConversationSnapshot, wire: WireSnapshot, floor: number, settled: SettledConversationRows | undefined): ConversationSnapshot | undefined {
 	if (wire.afterSequence !== floor) return undefined;
 	if (wire.settledThrough && wire.settledThrough !== settled?.through) return undefined;
@@ -575,21 +561,16 @@ function mergeConversationTailRead(prior: ConversationSnapshot, wire: WireSnapsh
  * kept turn below the floor changing state, a branch switch, compaction, a new
  * copy of a list kept across turns (which supersedes the older copy), or a tail
  * that did not reach its floor can change rows below it, so those cases read the
- * whole live page instead. So does a tail that leaves out a turn the page holds as
- * open or newest: it cannot say whether that turn settled or was taken back.
- *
- * With `settled`, the daemon left out the rows after the floor up to
- * `settled.through` because they matched the page's digest of them. They are kept
- * from the page, which must still hold exactly those rows.
+ * whole live page instead. So does a tail missing a turn the page holds as open or newest,
+ * and, with `settled`, a page whose rows up to `settled.through` don't match the digest.
  */
 export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: ConversationSnapshot, floor: number, settled?: SettledConversationRows): ConversationSnapshot | undefined {
 	if (tail.conversationId !== prior.conversationId || tail.activeBranchId !== prior.activeBranchId || tail.hasMoreBefore) return undefined;
 	if (tail.compactedAt !== prior.compactedAt || tail.nativeForkAvailableAfterSequence !== prior.nativeForkAvailableAfterSequence) return undefined;
 	if (tail.latestSequence < prior.latestSequence) return undefined;
 	if (settled && (settled.through <= floor || settledRowsDigest(prior, floor, settled.through) !== settled.digest)) return undefined;
-	// Only a turn with rows at or below the floor keeps rows the tail did not read
-	// or check: settled rows the daemon left out were matched by digest, so a turn
-	// holding only those may still start or settle.
+	// Settled rows left out above the floor were matched by digest, so only turns with rows
+	// at or below the floor may not change state.
 	const floorTurnIds = new Set(prior.items.filter((item) => item.sequence <= floor).map((item) => item.turnId));
 	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
 	const turnsCompatible = tail.turns.every((turn) => {
@@ -622,8 +603,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 			const wire = await fetchConversationWire(sessionId, hostId, withSettledRows({ afterSequence: floor, limit: REMOTE_LIVE_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT }, settled));
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
-			// The settled rows are checked against the page as it is now, which another
-			// write may have changed during the read.
+			// The digest is rechecked against the current page: another write may land during the read.
 			const merged = current?.pages.length ? mergeConversationTailRead(current.pages[0], wire, floor, settled) : undefined;
 			if (merged && current) {
 				queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
