@@ -828,8 +828,10 @@ describe("GlobalSettingsForm", () => {
 
 		act(() => emit({ state: "not-available", checkedAt: Date.now(), requestId }));
 
-		await waitFor(() => expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version."), { timeout: 1_500 });
-		expect(button).toBeEnabled();
+		// The row shows the updater's answer at once; the button is released after
+		// the manual check's minimum visible time.
+		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
+		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
 	});
 
 	it("stops manual loading when a completed check is immediately followed by the restored staged update", async () => {
