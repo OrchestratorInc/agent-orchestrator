@@ -307,6 +307,7 @@ var shippedMigrations = map[int64]string{
 	20261128072745042: "20261128072745042_conversation_turn_lineage_indexes.sql",
 	20261128100000000: "20261128100000000_chat_attachment_leases.sql",
 	20261128110000000: "20261128110000000_agent_limit_reading_org.sql",
+	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

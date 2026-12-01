@@ -163,6 +163,11 @@ func ensureSearchSchema(db *sql.DB, owner string) error {
 		var recorded string
 		err := db.QueryRowContext(ctx, `SELECT value FROM session_search_meta WHERE key = 'owner'`).Scan(&recorded)
 		if err == nil && recorded == owner {
+			for _, stmt := range searchSchemaIndexes {
+				if _, idxErr := db.ExecContext(ctx, stmt); idxErr != nil {
+					return fmt.Errorf("ensure session search index: %w", idxErr)
+				}
+			}
 			return nil
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -246,6 +251,7 @@ var createSearchSchema = []string{
     UNIQUE (source_key, doc_key, kind)
 )`,
 	`CREATE INDEX idx_session_search_docs_session ON session_search_docs (session_id)`,
+	`CREATE INDEX idx_session_search_docs_session_seq ON session_search_docs (session_id, seq DESC)`,
 	// The text, compressed (searchtext.Encode), apart from the metadata that
 	// ranking scans; hash skips rewriting an unchanged document's index row.
 	`CREATE TABLE session_search_text (
@@ -296,6 +302,12 @@ END`,
     updated_at      INTEGER NOT NULL
 )`,
 	`CREATE INDEX idx_session_search_sources_state ON session_search_sources (state, updated_at)`,
+	`CREATE INDEX idx_session_search_sources_session ON session_search_sources (session_id)`,
+}
+
+var searchSchemaIndexes = []string{
+	`CREATE INDEX IF NOT EXISTS idx_session_search_docs_session_seq ON session_search_docs (session_id, seq DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_session_search_sources_session ON session_search_sources (session_id)`,
 }
 
 // searchAttachingConnector opens reader connections to ao.db with search.db
