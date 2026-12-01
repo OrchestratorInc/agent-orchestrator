@@ -98,10 +98,10 @@ describe("SessionRestoreComposerRow", () => {
 		});
 	});
 
-	it.each([
+	it.each<[string, WorkspaceSession]>([
 		[
 			"a shared cloud session",
-			{ ...baseSession, isTerminated: true, status: "terminated", cloud: { orgId: "org-1", shared: true as const } },
+			{ ...baseSession, isTerminated: true, status: "terminated", cloud: { orgId: "org-1", shared: true } },
 		],
 		[
 			"a session moved to cloud",
@@ -109,7 +109,7 @@ describe("SessionRestoreComposerRow", () => {
 		],
 		[
 			"a cloud session moved away",
-			{ ...baseSession, isTerminated: true, status: "terminated", cloud: { orgId: "org-1", movedAway: true as const } },
+			{ ...baseSession, isTerminated: true, status: "terminated", cloud: { orgId: "org-1", movedAway: true } },
 		],
 	])("renders nothing for %s", (_label, session) => {
 		const { container } = renderRow(session);
