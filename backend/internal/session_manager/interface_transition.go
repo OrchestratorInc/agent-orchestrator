@@ -1700,7 +1700,7 @@ func (m *Manager) tryMoveInterfaceTransition(
 	for attempt := 0; attempt < 4; attempt++ {
 		current, ok, err := store.GetSessionInterfaceTransition(ctx, id)
 		if err != nil {
-			return fmt.Errorf("%w: %w", errTransitionStateWrite, err)
+			return transitionStateWriteError(err)
 		}
 		if !ok {
 			return ErrNotFound
@@ -1722,13 +1722,20 @@ func (m *Manager) tryMoveInterfaceTransition(
 				nativeConversationID, errorCode, errorDetail, m.clock())
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %w", errTransitionStateWrite, err)
+			return transitionStateWriteError(err)
 		}
 		if moved {
 			return nil
 		}
 	}
 	return fmt.Errorf("transition %s changed concurrently", id)
+}
+
+func transitionStateWriteError(err error) error {
+	if ports.IsTransientStoreError(err) {
+		return fmt.Errorf("%w: %w", errTransitionStateWrite, err)
+	}
+	return err
 }
 
 func (m *Manager) finishInterfaceTransition(

@@ -236,7 +236,14 @@ func TestAccountTransitionRollsBackToTheOldAccountWhenTheTargetFails(t *testing.
 func TestAccountTransitionRecordsItsRollbackAfterAWriterStall(t *testing.T) {
 	manager, store, runtime, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeTUI)
 	runtime.createErrSequence = []error{errors.New("claude exited: not logged in"), nil}
-	store.busyTerminalWrites = 3
+	busy := 3
+	store.advanceErr = func(next domain.SessionInterfaceTransitionPhase) error {
+		if next.Terminal() && busy > 0 {
+			busy--
+			return sqliteCodeError(5)
+		}
+		return nil
+	}
 
 	transition, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
 	if err != nil {
@@ -253,6 +260,36 @@ func TestAccountTransitionRecordsItsRollbackAfterAWriterStall(t *testing.T) {
 		t.Fatalf("created = %d, want the restored source", runtime.created)
 	}
 }
+
+func TestAccountTransitionFailsFastOnAPermanentStateWriteError(t *testing.T) {
+	manager, store, runtime, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeTUI)
+	store.advanceErr = func(next domain.SessionInterfaceTransitionPhase) error {
+		if next == domain.SessionInterfaceTransitionPreflighting {
+			return sqliteCodeError(13)
+		}
+		return nil
+	}
+
+	transition, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionFailed || settled.ErrorCode != "TRANSITION_STATE_FAILED" {
+		t.Fatalf("transition = %s %s %s, want failed without retrying", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+	}
+	if got := accounts.boundTo("session-1"); got != "device-claude" {
+		t.Fatalf("binding = %q, want unchanged device-claude", got)
+	}
+	if runtime.destroyed != 0 {
+		t.Fatalf("destroyed = %d, want the agent left running", runtime.destroyed)
+	}
+}
+
+type sqliteCodeError int
+
+func (e sqliteCodeError) Error() string { return fmt.Sprintf("sqlite error %d", int(e)) }
+func (e sqliteCodeError) Code() int     { return int(e) }
 
 // Everything that can fail without touching the conversation is checked while
 // the old agent still runs, so a bad target never stops it.

@@ -27,16 +27,16 @@ import (
 
 type transitionStore struct {
 	*fakeStore
-	mu                 sync.Mutex
-	transitions        map[string]domain.SessionInterfaceTransition
-	messages           map[string][]domain.SessionInterfaceTransitionMessage
-	nextMessage        int64
-	loseCancelCAS      bool
-	activeErr          error
-	messenger          *fakeMessenger
-	markMessageErr     error
-	beforeCreate       func(domain.SessionInterfaceTransition)
-	busyTerminalWrites int
+	mu             sync.Mutex
+	transitions    map[string]domain.SessionInterfaceTransition
+	messages       map[string][]domain.SessionInterfaceTransitionMessage
+	nextMessage    int64
+	loseCancelCAS  bool
+	activeErr      error
+	messenger      *fakeMessenger
+	markMessageErr error
+	beforeCreate   func(domain.SessionInterfaceTransition)
+	advanceErr     func(domain.SessionInterfaceTransitionPhase) error
 }
 
 type blockingRestoreLifecycle struct {
@@ -270,9 +270,10 @@ func (s *transitionStore) AdvanceSessionInterfaceTransition(_ context.Context, i
 	if !ok || rec.Phase != expected {
 		return false, nil
 	}
-	if next.Terminal() && s.busyTerminalWrites > 0 {
-		s.busyTerminalWrites--
-		return false, errors.New("database is locked (5) (SQLITE_BUSY)")
+	if s.advanceErr != nil {
+		if err := s.advanceErr(next); err != nil {
+			return false, err
+		}
 	}
 	if next == domain.SessionInterfaceTransitionCancelled && s.loseCancelCAS {
 		rec.Phase = domain.SessionInterfaceTransitionSourceStopping
