@@ -5228,6 +5228,7 @@ type BrowserRemoteCommandResponse struct {
 	Output string            `json:"output"`
 	Error  string            `json:"error,omitempty"`
 	Files  map[string]string `json:"files,omitempty" description:"Files the command wrote, by path, base64."`
+	Change map[string]any    `json:"change,omitempty" description:"What a command that acted on the Browser panel's page changed there."`
 }
 
 // MovePreviewResponse is what a move to AO Cloud would push now: the branch

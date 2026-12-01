@@ -3650,6 +3650,69 @@ paths:
       summary: Execute a target-scoped command in a session's desktop browser
       tags:
       - browser
+  /api/v1/browser/engine-commands:
+    post:
+      operationId: executeEngineBrowserCommand
+      parameters:
+      - description: Opaque browser capability injected into the owning AO worker.
+        in: header
+        name: X-AO-Browser-Capability
+        schema:
+          description: Opaque browser capability injected into the owning AO worker.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserRemoteCommandRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserRemoteCommandResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Run a command in agent-browser's own syntax on a session's Browser
+        panel, after the approval gate
+      tags:
+      - browser
   /api/v1/browser/remote-commands:
     post:
       operationId: executeRemoteBrowserCommand
@@ -19874,6 +19937,11 @@ components:
       type: object
     BrowserRemoteCommandResponse:
       properties:
+        change:
+          additionalProperties: {}
+          description: What a command that acted on the Browser panel's page changed
+            there.
+          type: object
         error:
           type: string
         files:

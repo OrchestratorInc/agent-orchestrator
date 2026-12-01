@@ -64,6 +64,36 @@ func (f *fakeBrowserRuntime) ExecuteRemote(
 	return browsersvc.RemoteResponse{Output: "clicked", Files: map[string]string{"/tmp/s.png": "cG5n"}}, nil
 }
 
+func (f *fakeBrowserRuntime) ExecuteEngine(
+	_ context.Context,
+	_ domain.SessionID,
+	_ string,
+	args []string,
+) (browsersvc.RemoteResponse, error) {
+	f.action = "engine:" + strings.Join(args, " ")
+	if f.err != nil {
+		return browsersvc.RemoteResponse{}, f.err
+	}
+	return browsersvc.RemoteResponse{Output: "true"}, nil
+}
+
+func TestBrowserEngineCommandRoute(t *testing.T) {
+	runtime := &fakeBrowserRuntime{}
+	srv := browserServer(t, runtime)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/browser/engine-commands",
+		strings.NewReader(`{"sessionId":"s1","args":["is","visible","e3"]}`))
+	req.Header.Set("X-AO-Browser-Capability", "cap")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || runtime.action != "engine:is visible e3" || !strings.Contains(string(body), `"output":"true"`) {
+		t.Fatalf("status %d, action %q, body %s", resp.StatusCode, runtime.action, body)
+	}
+}
+
 func TestBrowserRemoteCommandRoute(t *testing.T) {
 	runtime := &fakeBrowserRuntime{}
 	srv := browserServer(t, runtime)
@@ -128,7 +158,7 @@ func TestBrowserCoreInteractionActionsReachRuntime(t *testing.T) {
 	runtime := &fakeBrowserRuntime{}
 	srv := browserServer(t, runtime)
 	actions := []string{
-		"act", "type", "press", "hover", "highlight", "unhighlight",
+		"type", "press", "hover", "highlight", "unhighlight",
 		"tabs", "tab-new", "tab-select", "tab-close",
 		"scroll", "select", "check", "uncheck", "get",
 		"network-start", "network-status", "network-list", "network-stop", "network-clear",

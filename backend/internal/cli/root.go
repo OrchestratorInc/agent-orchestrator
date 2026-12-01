@@ -41,6 +41,13 @@ func executeWithDeps(deps Deps, args []string) error {
 		}
 		return runRemoteBrowserCommand(context.Background(), deps, *remote, rest)
 	}
+	// A command in agent-browser's own syntax goes to the Browser panel;
+	// Orchestrator's own browser commands go through Cobra.
+	if len(args) > 1 && args[0] == "browser" && isBrowserEngineCommand(args[1:]) {
+		c := &commandContext{deps: deps}
+		c.emitBrowserEngineInvoked(context.Background(), args[1])
+		return c.runBrowserEngine(context.Background(), args[1:])
+	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
 	err := cmd.Execute()
@@ -336,17 +343,32 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 }
 
 func (c *commandContext) emitCLIInvoked(ctx context.Context, cmd *cobra.Command) {
+	c.postCLIInvoked(ctx, cmd.Name(), cmd.CommandPath())
+}
+
+// emitBrowserEngineInvoked reports a command in agent-browser's syntax, which
+// never reaches Cobra's hook, as `ao browser <word>`: the command word only,
+// never what follows it, and only for a command the CLI knows, so a mistyped
+// word followed by a password is never sent.
+func (c *commandContext) emitBrowserEngineInvoked(ctx context.Context, word string) {
+	if !browserEngineCommandWords[word] {
+		return
+	}
+	c.postCLIInvoked(ctx, word, "ao browser "+word)
+}
+
+func (c *commandContext) postCLIInvoked(ctx context.Context, command, commandPath string) {
 	reqCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	_ = c.postLoopbackJSON(reqCtx, "/internal/telemetry/cli-invoked", map[string]string{
-		"command":     cmd.Name(),
-		"commandPath": cmd.CommandPath(),
-		"actorType":   cliInvocationActorType(cmd),
+		"command":     command,
+		"commandPath": commandPath,
+		"actorType":   cliInvocationActorType(commandPath),
 	})
 }
 
-func cliInvocationActorType(cmd *cobra.Command) string {
-	if strings.TrimSpace(cmd.CommandPath()) == "ao hooks" {
+func cliInvocationActorType(commandPath string) string {
+	if strings.TrimSpace(commandPath) == "ao hooks" {
 		return "agent"
 	}
 	if sessionIDPattern.MatchString(strings.TrimSpace(os.Getenv("AO_SESSION_ID"))) {

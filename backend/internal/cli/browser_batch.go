@@ -27,8 +27,9 @@ const maxBrowserBatchSteps = 50
 // exist to return page state. Every other successful step prints one status
 // line, so the agent pays tokens only for what it asked to read.
 var browserBatchReadCommands = map[string]bool{
-	"get": true, "snapshot": true, "tabs": true, "console": true, "errors": true,
+	"get": true, "snapshot": true, "console": true, "errors": true,
 	"screenshot": true, "status": true, "network": true, "dialog": true,
+	"find": true, "is": true, "diff": true,
 }
 
 // browserBatchForbiddenCommands are not page actions: nesting, and commands
@@ -44,12 +45,14 @@ type browserBatchStepResult struct {
 	Args       []string `json:"args"`
 	Status     string   `json:"status"`
 	DurationMS int64    `json:"durationMs,omitempty"`
-	Summary    string   `json:"summary,omitempty"`
 	Output     string   `json:"output,omitempty"`
 	Error      string   `json:"error,omitempty"`
 	// remote marks a step forwarded to a remote agent browser, whose query
 	// commands (is, eval, cookies, ...) answer only in their output.
 	remote bool
+	// changed marks a step whose output reports what it changed on the page,
+	// which is worth showing like a read step's output.
+	changed bool
 }
 
 type browserBatchResult struct {
@@ -86,9 +89,7 @@ func newBrowserBatchCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comman
 			"command, valid flags, and argument count before any step runs. On a remote\n" +
 			"host (AO_AGENT_BROWSER_URL) the service checks each step's syntax when it\n" +
 			"runs, so a typo fails after earlier steps ran. Steps then run in order through the same path as the\n" +
-			"single command, and the batch stops at the first failure: a command error,\n" +
-			"an `act` that is ambiguous or matches nothing, or an `act` postcondition that\n" +
-			"is unmet or cancelled.\n\n" +
+			"single command, and the batch stops at the first command that fails.\n\n" +
 			"Output is one status line per step, printed as each step finishes, with the\n" +
 			"summary line last. Read steps (get, snapshot, tabs, console,\n" +
 			"errors, screenshot, status, network, dialog) also print their output; the\n" +
@@ -99,9 +100,9 @@ func newBrowserBatchCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comman
 			"Orchestrator, one step at a time; while it waits, a hint prints on stderr.",
 		Example: "  # after a snapshot of the login page showed button \"Sign in\" [ref=e2]\n" +
 			"  ao browser batch <<'EOF'\n" +
-			"  act \"Email\" --action fill --value ada@example.test\n" +
-			"  act \"Password\" --action fill --value hunter2\n" +
-			"  click e2\n" +
+			"  find label \"Email\" fill ada@example.test\n" +
+			"  find label \"Password\" fill hunter2\n" +
+			"  click @e2\n" +
 			"  wait --text \"Welcome\"\n" +
 			"  get text body\n" +
 			"  EOF",
@@ -128,7 +129,13 @@ func newBrowserBatchCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comman
 			}
 			for i, step := range steps {
 				if err := validateBrowserBatchStep(step, remote == nil); err != nil {
-					return usageError{fmt.Errorf("step %d (%s): %w", i+1, browserBatchEcho(browserBatchReportArgs(step)), err)}
+					echo := browserBatchEcho(browserBatchReportArgs(step))
+					if !browserEngineCommandWords[step[0]] && !browserOrchestratorCommands[step[0]] {
+						// The words after an unknown command could be anything,
+						// a secret included.
+						echo = browserBatchEcho(step[:1]) + " ..."
+					}
+					return usageError{fmt.Errorf("step %d (%s): %w", i+1, echo, err)}
 				}
 			}
 			// Text output streams one line per step as it finishes, so a
@@ -361,6 +368,13 @@ func validateBrowserBatchStep(step []string, checkTree bool) error {
 	if !checkTree {
 		return nil
 	}
+	// A step in the engine's syntax that Orchestrator runs as one of its
+	// actions is checked here; the panel checks any other when it runs, as a
+	// remote host does.
+	if isBrowserEngineCommand(step) {
+		_, _, _, err := browserEngineAction(step)
+		return err
+	}
 	tree := newBrowserCommand(&commandContext{})
 	target, rest, err := tree.Find(step)
 	if err != nil {
@@ -401,7 +415,7 @@ func validateBrowserBatchStep(step []string, checkTree bool) error {
 		}
 	}
 	// PreRunE holds each command's option-combination checks and has no side
-	// effects, so running it here rejects `--expect-text a --expect-url b`
+	// effects, so running it here rejects `network start --duration 0`
 	// before an earlier step has touched the page.
 	if target.PreRunE != nil {
 		if err := target.PreRunE(target, positional); err != nil {
@@ -430,15 +444,12 @@ func browserBatchIsReadStep(step []string) bool {
 	if browserBatchReadCommands[step[0]] {
 		return true
 	}
-	return len(step) > 1 && step[0] == "tab" && step[1] == "list"
+	return step[0] == "tab" && (len(step) == 1 || len(step) == 2 && step[1] == "list")
 }
 
 func (c *commandContext) runBrowserBatch(ctx context.Context, steps [][]string, snapshotMode string, onStep func(browserBatchStepResult) error) (browserBatchResult, error) {
 	started := c.batchNow()
 	result := browserBatchResult{OK: true, Total: len(steps)}
-	// An `act` with no match already printed the latest snapshot; a second
-	// copy would only cost tokens.
-	failureHasSnapshot := false
 	// A browser that did not answer the failed step would not answer a
 	// recovery snapshot either; asking only doubles the wait.
 	failureNoResponse := false
@@ -458,15 +469,15 @@ func (c *commandContext) runBrowserBatch(ctx context.Context, steps [][]string, 
 		output, observations, err := c.runBrowserBatchStep(ctx, step)
 		stepResult.DurationMS = c.batchNow().Sub(stepStarted).Milliseconds()
 		stepResult.Output = output
-		summary, failure := browserBatchAssess(observations)
-		stepResult.Summary = summary
+		for _, observation := range observations {
+			if _, ok := observation.result["change"].(map[string]any); ok {
+				stepResult.changed = true
+			}
+		}
 		switch {
 		case err != nil:
 			stepResult.Status = "failed"
 			stepResult.Error = err.Error()
-		case failure != "":
-			stepResult.Status = "failed"
-			stepResult.Error = failure
 		default:
 			stepResult.Status = "ok"
 			result.Completed++
@@ -475,11 +486,6 @@ func (c *commandContext) runBrowserBatch(ctx context.Context, steps [][]string, 
 			result.OK = false
 			result.FailedStep = i + 1
 			failureNoResponse = err != nil && browserBatchNoResponse(err)
-			for _, observation := range observations {
-				if outcome, _ := observation.result["outcome"].(string); observation.action == "act" && outcome == "no-match" {
-					failureHasSnapshot = true
-				}
-			}
 		}
 		result.Steps = append(result.Steps, stepResult)
 		if onStep != nil {
@@ -488,7 +494,7 @@ func (c *commandContext) runBrowserBatch(ctx context.Context, steps [][]string, 
 			}
 		}
 	}
-	wantSnapshot := snapshotMode == "always" || (snapshotMode == "auto" && !result.OK && !failureHasSnapshot)
+	wantSnapshot := snapshotMode == "always" || (snapshotMode == "auto" && !result.OK)
 	if wantSnapshot && failureNoResponse {
 		result.SnapshotSkipped = "the browser did not respond to the failed step"
 		wantSnapshot = false
@@ -538,7 +544,7 @@ func (c *commandContext) batchNow() time.Time {
 // capturing its output. A configured remote agent browser receives the step
 // through the same forwarder as a single command; otherwise the step runs
 // through a fresh browser command tree (fresh flag state per step) that sends
-// the same daemon request, so postconditions, ref checks, and any approval the
+// the same daemon request, so ref checks and any approval the
 // browser runtime requires apply to each step unchanged.
 func (c *commandContext) runBrowserBatchStep(ctx context.Context, step []string) (string, []browserBatchObservation, error) {
 	var out bytes.Buffer
@@ -561,6 +567,11 @@ func (c *commandContext) runBrowserBatchStep(ctx context.Context, step []string)
 			observations = append(observations, browserBatchObservation{action: action, result: result})
 		},
 	}
+	if isBrowserEngineCommand(step) {
+		stepCtx.deps.Out, stepCtx.deps.Err = &out, browserBatchHintWriter{c.batchStderr()}
+		err := stepCtx.runBrowserEngine(ctx, step)
+		return out.String(), observations, err
+	}
 	tree := newBrowserCommand(stepCtx)
 	tree.SilenceErrors, tree.SilenceUsage = true, true
 	tree.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
@@ -572,65 +583,16 @@ func (c *commandContext) runBrowserBatchStep(ctx context.Context, step []string)
 	return out.String(), observations, err
 }
 
-// browserBatchAssess turns a step's structured results into a short summary
-// and, for an `act` that did not do what was asked, a failure reason. The
-// single command reports these outcomes with exit 0 and leaves the judgment
-// to the reader; a batch must stop instead of acting on a page it misread.
-func browserBatchAssess(observations []browserBatchObservation) (summary, failure string) {
-	for _, observation := range observations {
-		if observation.action != "act" {
-			continue
-		}
-		outcome, _ := observation.result["outcome"].(string)
-		switch outcome {
-		case "ambiguous":
-			candidates, _ := observation.result["candidates"].([]any)
-			return "", fmt.Sprintf("act was ambiguous (%d candidates); refine the description or add --nth", len(candidates))
-		case "no-match":
-			return "", "act matched no element"
-		case "matched":
-		default:
-			continue
-		}
-		candidate, _ := observation.result["candidate"].(map[string]any)
-		role, _ := candidate["role"].(string)
-		ref, _ := observation.result["resolvedRef"].(string)
-		summary = fmt.Sprintf("matched %s [ref=%s]", role, ref)
-		if postcondition, ok := observation.result["postcondition"].(map[string]any); ok {
-			status, _ := postcondition["status"].(string)
-			kind, _ := postcondition["kind"].(string)
-			summary += fmt.Sprintf("; postcondition %s: %s", kind, status)
-			if status == "unmet" || status == "cancelled" {
-				reason, _ := postcondition["reason"].(string)
-				failure = fmt.Sprintf("postcondition %s %s", kind, status)
-				if reason != "" {
-					failure += " (" + reason + ")"
-				}
-			}
-		}
-		if navigation, ok := observation.result["navigation"].(map[string]any); ok {
-			if status, _ := navigation["status"].(string); status == "cancelled" && failure == "" {
-				reason, _ := navigation["reason"].(string)
-				failure = "navigation cancelled (" + reason + ")"
-			}
-		}
-	}
-	return summary, failure
-}
-
 // writeBrowserBatchStep prints one finished (or skipped) step.
 func writeBrowserBatchStep(w io.Writer, step browserBatchStepResult, verbose bool) error {
 	var b strings.Builder
 	label := map[string]string{"ok": "ok", "failed": "FAILED", "skipped": "not run"}[step.Status]
 	fmt.Fprintf(&b, "[%d] %s: %s", step.Index, label, browserBatchEcho(step.Args))
-	if step.Summary != "" {
-		fmt.Fprintf(&b, " -> %s", step.Summary)
-	}
 	if step.Error != "" {
 		fmt.Fprintf(&b, "\n    error: %s", step.Error)
 	}
 	b.WriteString("\n")
-	showOutput := step.Status == "failed" || (step.Status == "ok" && (verbose || step.remote || browserBatchIsReadStep(step.Args)))
+	showOutput := step.Status == "failed" || (step.Status == "ok" && (verbose || step.remote || step.changed || browserBatchIsReadStep(step.Args)))
 	if output := strings.TrimRight(step.Output, "\n"); showOutput && output != "" {
 		b.WriteString(output + "\n")
 	}
@@ -666,7 +628,7 @@ const browserBatchRedacted = "<redacted>"
 // credential, so it is replaced. The step that runs keeps the real value.
 func browserBatchReportArgs(step []string) []string {
 	out := append([]string(nil), step...)
-	// Desktop `fill/type <ref> <text>`, and remote agent-browser
+	// `fill/type <ref> <text>`, and agent-browser's
 	// `keyboard type|inserttext <text>`: everything from index 2 is text.
 	keyboardText := out[0] == "keyboard" && len(out) > 1 && (out[1] == "type" || out[1] == "inserttext")
 	// Remote `set credentials <user> <pass>` sets HTTP auth.
@@ -676,7 +638,7 @@ func browserBatchReportArgs(step []string) []string {
 			out[i] = browserBatchRedacted
 		}
 	}
-	// Remote `find <locator> <value> [--name <n>] [--exact] fill|type <text>`.
+	// `find <locator> <value> [--name <n>] [--exact] fill|type <text>`.
 	if out[0] == "find" {
 		if action := browserBatchFindActionIndex(out); action > 0 && (out[action] == "fill" || out[action] == "type") {
 			for i := action + 1; i < len(out); i++ {
@@ -686,15 +648,6 @@ func browserBatchReportArgs(step []string) []string {
 	}
 	for i := 0; i < len(out); i++ {
 		out[i] = browserBatchMaskURLCredentials(out[i])
-	}
-	for i := 0; i < len(out); i++ {
-		switch {
-		case out[i] == "--value" && i+1 < len(out):
-			out[i+1] = browserBatchRedacted
-			i++
-		case strings.HasPrefix(out[i], "--value="):
-			out[i] = "--value=" + browserBatchRedacted
-		}
 	}
 	return out
 }

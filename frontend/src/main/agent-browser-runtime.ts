@@ -249,12 +249,10 @@ export class AgentBrowserRuntime {
 			// A failed --json command exits 1 with its envelope on stdout. Classify
 			// it like any other envelope so a stale ref reaches act's retry and a
 			// wait timeout reaches postcondition observation.
+			const message = result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`;
 			throw (
 				failedEnvelopeError(result.stdout) ??
-				runtimeError(
-					"AGENT_BROWSER_COMMAND_FAILED",
-					result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`,
-				)
+				runtimeError(coveredCode(message) ?? "AGENT_BROWSER_COMMAND_FAILED", message)
 			);
 		}
 		return { ...result, command: args[0], untrustedExternalContent: true };
@@ -905,7 +903,7 @@ function failedEnvelopeError(stdout: string): (Error & { code: string }) | undef
 
 function envelopeFailure(error: unknown): Error & { code: string } {
 	return runtimeError(
-		staleReferenceCode(error) ?? waitTimeoutCode(error) ?? "AGENT_BROWSER_COMMAND_FAILED",
+		staleReferenceCode(error) ?? waitTimeoutCode(error) ?? coveredCode(stringError(error)) ?? "AGENT_BROWSER_COMMAND_FAILED",
 		stringError(error) || "Browser automation failed",
 	);
 }
@@ -956,6 +954,14 @@ function stringError(value: unknown): string {
 const STALE_REFERENCE_MESSAGE =
 	/^(?:Unknown ref:|Could not locate element with|Stale ref for role=|Ref @?e\d+ is from a document that is no longer loaded)/;
 const WAIT_TIMEOUT_MESSAGE = /^Wait timed out after \d+ms$/;
+// agent-browser refuses input whose point another element covers ("Element
+// '@e3' is covered by <div> at its click point, …") before dispatching it.
+const COVERED_MESSAGE = /is covered by <[^>]*> at its click point/;
+
+/** ELEMENT_COVERED when agent-browser refused input because another element covers its target. */
+export function coveredCode(message: string): "ELEMENT_COVERED" | undefined {
+	return COVERED_MESSAGE.test(message) ? "ELEMENT_COVERED" : undefined;
+}
 
 // Preserve only the stale-reference signal needed by `act`. Other native
 // command failures stay generic so tab drift and close recovery paths continue
@@ -980,6 +986,56 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 	return { nonce: value.nonce, origin: value.origin };
 }
 
+// Engine commands an agent may send in the engine's own syntax (`ao browser
+// find …`, `ao browser click "#save"`). A command naming its element by ref
+// reaches Orchestrator's own action instead, which binds an approval to that
+// element; tabs, frames, dialogs, and key presses always do. Keep in step with
+// browserEngineCommandWords in backend/internal/cli/browser_engine.go.
+const AGENT_ENGINE_COMMANDS = new Set([
+	"snapshot",
+	"click",
+	"dblclick",
+	"fill",
+	"type",
+	"check",
+	"uncheck",
+	"select",
+	"drag",
+	"highlight",
+	"find",
+	"is",
+	"get",
+	"wait",
+	"hover",
+	"focus",
+	"scrollintoview",
+	"scroll",
+	"diff",
+]);
+
+// Flags that run script in the page. Agents cannot run script in the Browser
+// panel: it could read a password Orchestrator filled.
+const SCRIPT_FLAGS = ["--fn", "-f"];
+
+/**
+ * Checks a command an agent sends in the engine's syntax: one of
+ * AGENT_ENGINE_COMMANDS, without script, then the engine-wide limits.
+ */
+export function validateAgentEngineCommand(args: string[]): void {
+	validateAgentBrowserArguments(args);
+	const command = args[0].toLowerCase();
+	if (!AGENT_ENGINE_COMMANDS.has(command)) {
+		throw runtimeError(
+			"AGENT_BROWSER_COMMAND_BLOCKED",
+			`\`${command}\` is not available in the engine's syntax here; use \`ao browser ${command}\` as the Orchestrator browser guide describes`,
+		);
+	}
+	if (command === "wait" && args.some((arg) => SCRIPT_FLAGS.includes(arg.toLowerCase().split("=")[0]!))) {
+		throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", "wait --fn runs script in the page, which agents cannot do here");
+	}
+}
+
+/** The engine-wide limits for any command Orchestrator runs. */
 export function validateAgentBrowserArguments(args: string[]): void {
 	if (args.length === 0) throw runtimeError("INVALID_ARGUMENT", "An agent-browser command is required");
 	if (args.length > MAX_ARGUMENTS) throw runtimeError("INVALID_ARGUMENT", "Too many agent-browser arguments");

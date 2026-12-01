@@ -84,6 +84,7 @@ type remoteBrowserResponse struct {
 	Output string            `json:"output"`
 	Error  string            `json:"error,omitempty"`
 	Files  map[string]string `json:"files,omitempty"`
+	Change map[string]any    `json:"change,omitempty"`
 }
 
 // runRemoteBrowserCommand forwards one `ao browser <args...>` invocation to

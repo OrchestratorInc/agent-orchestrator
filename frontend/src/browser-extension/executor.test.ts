@@ -292,7 +292,6 @@ function setup() {
 	const consent = new ConsentManager(chrome);
 	consent.start();
 	const executor = new Executor({ chrome, sessions, consent, trusted: new TrustedInput(chrome), network: new NetworkCapture(chrome, sessions) });
-	executor.start();
 	const run = (action: string, args: Record<string, unknown> = {}, sessionId = "s1") =>
 		executor.execute(sessionId, action, args, new AbortController().signal) as Promise<Record<string, unknown>>;
 	const approve = async (sessionId = "s1", trusted = true) => {
@@ -582,14 +581,6 @@ describe("Executor", () => {
 			target: { role: "button", name: "Buy now", tag: "button", pageUrl: "https://shop.test/", pageTitle: "Shop" },
 			untrustedExternalContent: true,
 		});
-		expect(await run("describe", { action: "act", instruction: "the buy now button" })).toMatchObject({
-			target: { role: "button", name: "Buy now", instruction: "the buy now button" },
-		});
-		expect(await run("describe", { action: "act", instruction: "the checkout button" })).toEqual({
-			target: { pageUrl: "https://shop.test/", pageTitle: "Shop", instruction: "the checkout button" },
-			binding: { tabId: "t1", document: expect.any(String) },
-			untrustedExternalContent: true,
-		});
 		(document.getElementById("q") as HTMLInputElement).focus();
 		expect(await run("describe", { action: "press", key: "Enter" })).toMatchObject({
 			target: { role: "textbox", name: "Search", isSubmit: false },
@@ -633,11 +624,13 @@ describe("Executor", () => {
 		await run("open", { url: "https://shop.test/" });
 		let clicks = 0;
 		document.getElementById("buy")!.addEventListener("click", () => clicks++);
-		const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
-		expect(binding).toMatchObject({ tabId: "t1", ref: expect.any(String), document: expect.any(String) });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const buy = Object.entries(refs).find(([, info]) => info.name === "Buy now")![0];
+		const { binding } = (await run("describe", { action: "click", ref: buy })) as { binding: Record<string, unknown> };
+		expect(binding).toMatchObject({ tabId: "t1", ref: buy, document: expect.any(String) });
 
 		// Another element.
-		await expect(run("act", { instruction: "the buy now button", approvalBinding: { ...binding, ref: "e999" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		await expect(run("click", { ref: buy, approvalBinding: { ...binding, ref: "e999" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		// Another document with the same refs (the page navigated while waiting).
 		await expect(run("click", { ref: binding.ref, approvalBinding: { ...binding, document: "older-document" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		// Another tab.
@@ -645,7 +638,7 @@ describe("Executor", () => {
 		expect(clicks).toBe(0);
 		expect(fake.debuggerCalls.some((call) => call.method.startsWith("Input."))).toBe(false);
 
-		expect(await run("act", { instruction: "the buy now button", approvalBinding: binding })).toMatchObject({ outcome: "matched" });
+		await run("click", { ref: buy, approvalBinding: binding });
 		expect(clicks).toBe(1);
 	});
 
@@ -654,9 +647,10 @@ describe("Executor", () => {
 		await approve("s1", false);
 		await run("open", { url: "https://shop.test/" });
 		const field = document.getElementById("q") as HTMLInputElement;
-		const { binding } = (await run("describe", { action: "act", instruction: "the search box" })) as { binding: Record<string, unknown> };
-		expect(binding).toMatchObject({ ref: expect.any(String) });
-		const ref = binding.ref as string;
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const ref = Object.entries(refs).find(([, info]) => info.name === "Search")![0];
+		const { binding } = (await run("describe", { action: "type", ref })) as { binding: Record<string, unknown> };
+		expect(binding).toMatchObject({ ref });
 		await expect(run("type", { ref, text: "shoes\n", approvalBinding: { ...binding, ref: "e999" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		await expect(run("type", { ref, text: "shoes\n", approvalBinding: { ...binding, document: "older-document" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		await expect(run("type", { ref, text: "shoes\n", approvalBinding: { ...binding, tabId: "t2" } })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
@@ -795,19 +789,6 @@ describe("Executor", () => {
 		});
 	});
 
-	it("refuses an approved act whose description found no element", async () => {
-		const { run, approve } = setup();
-		await approve("s1", false);
-		await run("open", { url: "https://shop.test/" });
-		let clicks = 0;
-		document.getElementById("buy")!.addEventListener("click", () => clicks++);
-		// Nothing matched when the user was asked, so they approved no element.
-		const { binding } = (await run("describe", { action: "act", instruction: "the checkout button" })) as { binding: Record<string, unknown> };
-		expect(binding.ref).toBeUndefined();
-		await expect(run("act", { instruction: "the buy now button", approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
-		expect(clicks).toBe(0);
-	});
-
 	it("refuses an approved Enter once focus has moved", async () => {
 		const { run, approve } = setup();
 		await approve("s1", false);
@@ -819,20 +800,6 @@ describe("Executor", () => {
 		await expect(run("press", { key: "Enter", approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		(document.getElementById("q") as HTMLInputElement).focus();
 		expect(await run("press", { key: "Enter", approvalBinding: binding })).toMatchObject({ pressed: "Enter" });
-	});
-
-	it("resolves act instructions and reports unmatched ones with the snapshot", async () => {
-		const { run, approve } = setup();
-		await approve("s1", false);
-		await run("open", { url: "https://shop.test/" });
-		const matched = await run("act", { instruction: "the buy now button" });
-		expect(matched).toMatchObject({ outcome: "matched", candidate: { role: "button", name: "Buy now" }, inputDispatched: true, retried: false });
-		const filled = await run("act", { instruction: "search", action: "fill", value: "socks" });
-		expect(filled).toMatchObject({ outcome: "matched" });
-		expect((document.getElementById("q") as HTMLInputElement).value).toBe("socks");
-		const missing = await run("act", { instruction: "the checkout wizard" });
-		expect(missing).toMatchObject({ outcome: "no-match" });
-		expect(String(missing.snapshot)).toContain("Buy now");
 	});
 
 	it("keeps agents inside their tab group", async () => {

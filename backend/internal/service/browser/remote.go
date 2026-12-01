@@ -19,6 +19,9 @@ type RemoteResponse struct {
 	Output string            `json:"output"`
 	Error  string            `json:"error,omitempty"`
 	Files  map[string]string `json:"files,omitempty"`
+	// Change is what a command that acts on the Browser panel's page changed
+	// there, as Orchestrator's own click reports it.
+	Change map[string]interface{} `json:"change,omitempty"`
 }
 
 // RemoteBrowser forwards raw agent-browser commands to the host's own
@@ -594,14 +597,16 @@ func (s *Service) remotePage(ctx context.Context) (string, string) {
 // performance.timeOrigin, new on every navigation or reload); 0 when unread.
 func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target approval.Target, identified, partial bool, document float64) {
 	target = approval.Target{Action: gate.action, Key: gate.key, Role: gate.role, Name: gate.name}
-	var request map[string]string
+	var request map[string]interface{}
+	// An element with neither a name nor an icon cannot be judged: ask.
+	unnamedWithoutIcon := false
 	switch ref, isRef := snapshotRef(gate.selector); {
 	case gate.name != "":
 		// find: text locators match any control; role locators one role.
-		request = map[string]string{"mode": "named", "role": gate.role, "name": gate.name}
+		request = map[string]interface{}{"mode": "named", "role": gate.role, "name": gate.name}
 	case gate.action == "press":
 		// Enter and Space act on the focused element.
-		request = map[string]string{"mode": "focused"}
+		request = map[string]interface{}{"mode": "focused"}
 	case isRef:
 		// The snapshot gives only role and name; the element itself says
 		// what form it would submit.
@@ -616,27 +621,104 @@ func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target app
 		if target.Role == "" && target.Name == "" {
 			return target, false, false, 0
 		}
-		request = map[string]string{"mode": "named", "role": target.Role, "name": target.Name}
+		if target.Name == "" {
+			text, _ := data["snapshot"].(string)
+			target.Name = snapshotIconName(text, ref)
+			unnamedWithoutIcon = target.Name == ""
+		}
+		request = map[string]interface{}{"mode": "named", "role": target.Role, "name": target.Name}
+		// The engine knows the exact element behind the ref: its box finds
+		// that element on the page and no other.
+		if box, ok := s.remoteData(ctx, "get", "box", "@"+ref, "--json"); ok && positiveBox(box) {
+			request = map[string]interface{}{"mode": "box", "role": target.Role, "name": target.Name,
+				"box": map[string]interface{}{"x": box["x"], "y": box["y"], "width": box["width"], "height": box["height"]}}
+		}
 	default:
-		request = map[string]string{"mode": "selector", "selector": gate.selector}
+		request = map[string]interface{}{"mode": "selector", "selector": gate.selector}
 		if gate.nth != "" {
 			request["nth"] = gate.nth
 		}
 	}
-	named := request["mode"] == "named"
+	named := request["mode"] == "named" || request["mode"] == "box"
 	if named && target.Role == "" && gate.action != "type" {
 		target.Role = "button"
 	}
 	described, ok := s.remoteDescribe(ctx, request)
-	if !ok || described.Partial {
+	if !ok || described.Partial || unnamedWithoutIcon {
 		// A named element without its form facts may still submit one.
-		return typedEnter(gate, target), named, named, described.DocumentOrigin
+		return typedEnter(gate, target), named, named || unnamedWithoutIcon, described.DocumentOrigin
 	}
 	described.Action, described.Key = gate.action, gate.key
 	if named && described.Name == "" {
 		described.Role, described.Name = target.Role, target.Name
 	}
+	// An unnamed control picked by a CSS selector is judged by its icon, as
+	// a snapshot ref is by its hint. One with neither still asks.
+	if described.Name == "" {
+		if icon := iconWords(described.Icon); icon != "" {
+			described.Name = icon
+			if described.Role == "" {
+				described.Role = "button"
+			}
+		}
+	}
 	return typedEnter(gate, described.Target), described.Role != "" || described.Name != "" || described.IsSubmit, false, described.DocumentOrigin
+}
+
+// positiveBox reports whether an engine `get box` answer is a box with area.
+func positiveBox(box map[string]interface{}) bool {
+	for _, key := range []string{"x", "y", "width", "height"} {
+		if _, ok := box[key].(float64); !ok {
+			return false
+		}
+	}
+	width, _ := box["width"].(float64)
+	height, _ := box["height"].(float64)
+	return width > 0 && height > 0
+}
+
+// snapshotIconName is what an unnamed element shows, from the engine's
+// snapshot hint (hint="icon:icon-zoom-out; in:Seat map"), as words the gate
+// can classify ("zoom out"). Its icon, image, and id say what the control
+// does; in: only says where it sits. Empty when the hint names none.
+func snapshotIconName(text, ref string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, "[ref="+ref+"]") && !strings.Contains(line, "ref="+ref+",") {
+			continue
+		}
+		_, after, ok := strings.Cut(line, `hint="`)
+		if !ok {
+			return ""
+		}
+		hint, _, _ := strings.Cut(after, `"`)
+		var values []string
+		for _, part := range strings.Split(hint, ";") {
+			kind, value, ok := strings.Cut(strings.TrimSpace(part), ":")
+			if ok && (kind == "icon" || kind == "img" || kind == "id") {
+				values = append(values, value)
+			}
+		}
+		return iconWords(values)
+	}
+	return ""
+}
+
+// iconWords turns icon identifiers (icon-zoom-out, fa-trash_can, a sprite
+// fragment, an image file name) into the words the gate classifies ("zoom
+// out", "trash can"), without the icon-set prefixes that say nothing about
+// what the control does.
+func iconWords(values []string) string {
+	var words []string
+	for _, value := range values {
+		for _, word := range strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(" _.-/#", r) }) {
+			switch strings.ToLower(word) {
+			case "icon", "icons", "ico", "fa", "fas", "far", "bi", "mdi", "material", "symbol", "symbols", "btn", "svg", "png", "jpg", "img", "glyphicon":
+				continue
+			}
+			words = append(words, word)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // typedEnter classifies a typed line break as the Enter press it becomes.
@@ -651,10 +733,13 @@ type remoteFacts struct {
 	approval.Target
 	Partial        bool    `json:"partial"`
 	DocumentOrigin float64 `json:"documentOrigin"`
+	// Icon is what an unnamed control shows: sprite fragments, image file
+	// names, icon classes.
+	Icon []string `json:"icon"`
 }
 
 // remoteDescribe runs remoteDescribeScript for request.
-func (s *Service) remoteDescribe(ctx context.Context, request map[string]string) (remoteFacts, bool) {
+func (s *Service) remoteDescribe(ctx context.Context, request map[string]interface{}) (remoteFacts, bool) {
 	raw, _ := json.Marshal(request)
 	data, ok := s.remoteData(ctx, "eval", fmt.Sprintf(remoteDescribeScript, raw), "--json")
 	if !ok {
@@ -694,7 +779,7 @@ func (s *Service) remoteData(ctx context.Context, args ...string) (map[string]in
 	if scope, _ := ctx.Value(remoteScopeKey{}).([]string); len(scope) > 0 {
 		args = append(slices.Clone(scope), args...)
 	}
-	resp, err := s.remote.Forward(ctx, args, nil)
+	resp, err := s.engineFor(ctx).Forward(ctx, args, nil)
 	if err != nil || resp.Error != "" {
 		return nil, false
 	}
@@ -760,6 +845,22 @@ if (req.mode === "named") {
     .filter((c) => (!req.role || roleOf(c) === req.role) && nameOf(c).toLowerCase() === want);
   if (hits.length !== 1) return { partial: true, documentOrigin: performance.timeOrigin };
   el = hits[0];
+} else if (req.mode === "box") {
+  // The exact element the engine resolved a snapshot ref to, at the box it
+  // reported: a repeated name or a clickable div cannot hide it. Among
+  // wrappers sharing the box, the one with the ref's role or name, then the
+  // innermost.
+  const b = req.box;
+  const near = (x, y) => Math.abs(x - y) <= 1;
+  const atBox = b.width > 0 && b.height > 0 ? [...document.querySelectorAll("*")].filter((c) => {
+    const r = c.getBoundingClientRect();
+    return near(r.x, b.x) && near(r.y, b.y) && near(r.width, b.width) && near(r.height, b.height);
+  }) : [];
+  const want = clean(req.name).toLowerCase();
+  const named = atBox.filter((c) => (req.role && roleOf(c) === req.role) || (want && nameOf(c).toLowerCase() === want));
+  const pool = named.length ? named : atBox;
+  el = pool.find((c) => !pool.some((o) => o !== c && c.contains(o)));
+  if (!el) return { partial: true, documentOrigin: performance.timeOrigin };
 } else {
   if (req.mode === "focused") el = document.activeElement;
   else if (req.nth === undefined) el = document.querySelector(req.selector);
@@ -772,6 +873,15 @@ const role = roleOf(el);
 const name = nameOf(el);
 const form = el.form || el.closest("form");
 const out = { documentOrigin: performance.timeOrigin, role, name, tag, inputType: type || undefined, isSubmit: false, formHasPayment: false, formHasPassword: false };
+// An unnamed control is known by the icon it shows: an SVG sprite fragment
+// (#icon-zoom-out), an image's alt or file name, or an icon class.
+if (!name) {
+  const icon = [];
+  for (const u of el.querySelectorAll("use")) { const h = u.getAttribute("href") || u.getAttribute("xlink:href") || ""; const i = h.lastIndexOf("#"); if (i >= 0) icon.push(h.slice(i + 1)); }
+  for (const img of el.querySelectorAll("img")) { const src = (img.getAttribute("src") || "").split(/[?#]/)[0]; icon.push(img.alt || src.slice(src.lastIndexOf("/") + 1).replace(/\.[a-z0-9]+$/i, "")); }
+  for (const c of [el, ...el.querySelectorAll("[class]")]) for (const k of (c.getAttribute("class") || "").split(/\s+/)) if (/^(icon|fa|bi|mdi|glyphicon)[-_]/i.test(k)) icon.push(k);
+  out.icon = icon.filter(Boolean).slice(0, 6).map((v) => clean(v).slice(0, 60));
+}
 if (form) {
   const pay = (f) => /cc-(number|csc|exp)/.test(f.getAttribute("autocomplete") || "") || /card.?num|cc.?num|\bcvc\b|\bcvv\b|security.?code/i.test((f.name || "") + " " + (f.id || "") + " " + (f.placeholder || ""));
   // Controls are collected by their own form owner, so fields outside the

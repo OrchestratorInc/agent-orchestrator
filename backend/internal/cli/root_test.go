@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -166,15 +167,15 @@ func TestCLIInvocationActorType(t *testing.T) {
 		byName[cmd.Name()] = cmd
 	}
 
-	if got := cliInvocationActorType(byName["hooks"]); got != "agent" {
+	if got := cliInvocationActorType(byName["hooks"].CommandPath()); got != "agent" {
 		t.Fatalf("hooks actor = %q, want agent", got)
 	}
-	if got := cliInvocationActorType(byName["status"]); got != "user" {
+	if got := cliInvocationActorType(byName["status"].CommandPath()); got != "user" {
 		t.Fatalf("status actor without session env = %q, want user", got)
 	}
 
 	t.Setenv("AO_SESSION_ID", "ao-session-1")
-	if got := cliInvocationActorType(byName["status"]); got != "agent" {
+	if got := cliInvocationActorType(byName["status"].CommandPath()); got != "agent" {
 		t.Fatalf("status actor with session env = %q, want agent", got)
 	}
 }
@@ -471,6 +472,11 @@ func executeCLI(t *testing.T, deps Deps, args ...string) (string, string, error)
 	deps.Err = &errOut
 	if deps.Sleep == nil {
 		deps.Sleep = func(time.Duration) {}
+	}
+	// As executeWithDeps does: agent-browser's syntax never reaches Cobra.
+	if len(args) > 1 && args[0] == "browser" && isBrowserEngineCommand(args[1:]) {
+		err := (&commandContext{deps: deps.withDefaults()}).runBrowserEngine(context.Background(), args[1:])
+		return out.String(), errOut.String(), err
 	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)

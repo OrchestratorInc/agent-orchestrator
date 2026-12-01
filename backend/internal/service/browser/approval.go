@@ -257,9 +257,6 @@ func unidentifiedSummary(action string, args map[string]interface{}, pageURL str
 	case "press":
 		key, _ := args["key"].(string)
 		text = fmt.Sprintf("Press %s", strings.TrimSpace(key))
-	case "act":
-		instruction, _ := args["instruction"].(string)
-		text = fmt.Sprintf("Act: %q", strings.TrimSpace(instruction))
 	case "type":
 		ref, _ := args["ref"].(string)
 		text = fmt.Sprintf("Type a line break into element %s", strings.TrimSpace(ref))
@@ -314,7 +311,7 @@ type describedTarget struct {
 func (s *Service) describe(ctx context.Context, sessionID domain.SessionID, rt runtime, action string, args map[string]interface{}, withImage bool) describedTarget {
 	fallback := approval.Target{Action: action}
 	describeArgs := map[string]interface{}{"action": action}
-	for _, key := range []string{"ref", "instruction", "nth", "key"} {
+	for _, key := range []string{"ref", "key"} {
 		if value, ok := args[key]; ok {
 			describeArgs[key] = value
 		}
@@ -326,7 +323,6 @@ func (s *Service) describe(ctx context.Context, sessionID domain.SessionID, rt r
 	if withImage {
 		describeArgs["image"] = true
 	}
-	fallback.Instruction, _ = args["instruction"].(string)
 	fallback.Key, _ = args["key"].(string)
 
 	limit := s.describeTimeout
@@ -354,9 +350,6 @@ func (s *Service) describe(ctx context.Context, sessionID domain.SessionID, rt r
 	}
 	target := described.Target
 	target.Action = action
-	if target.Instruction == "" {
-		target.Instruction = fallback.Instruction
-	}
 	if target.Key == "" {
 		target.Key = fallback.Key
 	}

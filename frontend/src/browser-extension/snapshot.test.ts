@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { matchInstruction } from "../main/browser-act-matcher";
 import { accessibleName, buildSnapshot, RefRegistry, roleOf } from "./snapshot";
 
 // The live jsdom window document, so computed styles (display/visibility)
@@ -118,16 +117,14 @@ describe("buildSnapshot", () => {
 		]);
 	});
 
-	it("keeps refs stable across snapshots and works with the act matcher", () => {
+	it("keeps refs stable across snapshots and resolves them to their elements", () => {
 		const document = page(html);
 		const registry = new RefRegistry();
 		const first = buildSnapshot(document, registry, { interactive: true });
 		const second = buildSnapshot(document, registry, { interactive: true });
 		expect(second.refs).toEqual(first.refs);
-		const match = matchInstruction("the sign in button", first.refs);
-		expect(match.outcome).toBe("matched");
-		if (match.outcome !== "matched") return;
-		expect(registry.resolve(match.candidate.ref).textContent).toBe("Sign in");
+		const [ref] = Object.entries(first.refs).find(([, info]) => info.role === "button" && info.name === "Sign in")!;
+		expect(registry.resolve(ref).textContent).toBe("Sign in");
 	});
 
 	it("reports stale refs after an element leaves the page", () => {

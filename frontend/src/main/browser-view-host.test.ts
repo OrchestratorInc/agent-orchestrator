@@ -16,6 +16,7 @@ import {
 	sessionBrowserPartition,
 	shouldHandleAppShortcutInBrowserContext,
 } from "./browser-view-host";
+import { PAGE_SETTLE } from "./browser-page-settle";
 import { browserProfilePartition, type BrowserProfile } from "../shared/browser-profiles";
 import type { BrowserProfileStore } from "./browser-profile-store";
 import type { BrowserHistoryStore } from "./browser-history-store";
@@ -30,7 +31,6 @@ import type {
 	BrowserAnnotationSession,
 	BrowserAnnotationSubmitPayload,
 } from "../shared/browser-annotations";
-import { parseAgentBrowserJSON } from "./agent-browser-runtime";
 
 vi.mock("electron", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("electron")>();
@@ -1783,607 +1783,6 @@ describe("browser:openTab navigation failure", () => {
 		};
 
 		expect(result.tabs.map((tab) => tab.id)).toEqual(["t1", "t2"]);
-	});
-});
-
-describe("browser:act", () => {
-	function setupActHost(
-		runAction: (
-			sessionId: string,
-			action: string,
-			args: Record<string, unknown>,
-			provider?: unknown,
-			signal?: AbortSignal,
-		) => Promise<unknown>,
-	) {
-		const runtime = {
-			runAction: vi.fn(runAction),
-			reconcileTargets: vi.fn(),
-			closeSession: vi.fn(async () => undefined),
-			dispose: vi.fn(async () => undefined),
-		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
-		return { ...setupHost(runtime), runAction: runtime.runAction as unknown as ReturnType<typeof vi.fn> };
-	}
-
-	it("resolves an instruction to a ref via snapshot, then performs the action", async () => {
-		const { host, runAction } = setupActHost(async (_sessionId, action, args) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Wrong display text" [ref=e99]', refs: { e3: { role: "button", name: "Submit" } } };
-			}
-			if (action === "click") return { clicked: args.ref };
-			return {};
-		});
-
-		const result = await host.execute("sess-1", "act", { instruction: "the submit button" });
-
-		expect(result).toMatchObject({ outcome: "matched", resolvedRef: "e3", retried: false });
-		expect(runAction).toHaveBeenCalledWith(
-			"sess-1",
-			"click",
-			{ ref: "e3" },
-			expect.objectContaining({ listTargets: expect.any(Function) }),
-			undefined,
-		);
-	});
-
-	it("reports before/after facts and a satisfied navigation postcondition separately from matching", async () => {
-		let page: ReturnType<typeof setupActHost>;
-		page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Continue" [ref=e1]', refs: { e1: { role: "button", name: "Continue" } } };
-			}
-			if (action === "click") {
-				page.setCurrentURL("http://localhost:5173/next");
-				page.webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/next" as never);
-				return { clicked: true };
-			}
-			return {};
-		});
-		await page.host.execute("sess-1", "tabs");
-		page.setCurrentURL("http://localhost:5173/start");
-
-		const result = (await page.host.execute("sess-1", "act", {
-			instruction: "continue",
-			postcondition: { kind: "navigation", timeoutMs: 50 },
-		})) as Record<string, unknown>;
-
-		expect(result).toMatchObject({
-			outcome: "matched",
-			inputDispatched: true,
-			before: { url: "http://localhost:5173/start", documentGeneration: 0, navigationGeneration: 0 },
-			after: { url: "http://localhost:5173/next", documentGeneration: 1, navigationGeneration: 1 },
-			postcondition: { kind: "navigation", status: "satisfied" },
-		});
-	});
-
-	it("does not report a pre-existing URL postcondition as an effect of the action", async () => {
-		const page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Refresh" [ref=e1]', refs: { e1: { role: "button", name: "Refresh" } } };
-			}
-			if (action === "wait") return { waited: "url" };
-			return { clicked: true };
-		});
-		await page.host.execute("sess-1", "tabs");
-		page.setCurrentURL("http://localhost:5173/already-there");
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "refresh",
-			postcondition: { kind: "url", value: "/already-there", timeoutMs: 50 },
-		});
-
-		expect(result).toMatchObject({
-			inputDispatched: true,
-			postcondition: { kind: "url", status: "already-satisfied", reason: "pre-existing" },
-		});
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "wait")).toHaveLength(0);
-	});
-
-	it("checks whether expected text existed before dispatch", async () => {
-		const callOrder: string[] = [];
-		const page = setupActHost(async (_sessionId, action) => {
-			callOrder.push(action);
-			if (action === "snapshot") {
-				return { snapshot: '- button "Save" [ref=e1]', refs: { e1: { role: "button", name: "Save" } } };
-			}
-			if (action === "get") return { text: "Saved before this action" };
-			if (action === "wait") return { waited: "text" };
-			return { clicked: true };
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "save",
-			postcondition: { kind: "text", value: "Saved", timeoutMs: 50 },
-		});
-
-		expect(result).toMatchObject({
-			inputDispatched: true,
-			postcondition: { kind: "text", status: "already-satisfied", reason: "pre-existing" },
-		});
-		expect(callOrder).toEqual(["snapshot", "get", "click"]);
-	});
-
-	it("reports a beforeunload-cancelled navigation without retrying the action", async () => {
-		let page: ReturnType<typeof setupActHost>;
-		page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Leave" [ref=e1]', refs: { e1: { role: "button", name: "Leave" } } };
-			}
-			if (action === "click") {
-				page.webContentsListeners.get("will-prevent-unload")?.({} as never);
-				return { clicked: true };
-			}
-			return {};
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "leave",
-			postcondition: { kind: "navigation", timeoutMs: 50 },
-		});
-
-		expect(result).toMatchObject({
-			outcome: "matched",
-			navigation: { status: "cancelled", reason: "beforeunload" },
-			postcondition: { kind: "navigation", status: "cancelled", reason: "beforeunload" },
-		});
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-	});
-
-	it("reports an unmet postcondition without retrying a non-idempotent action", async () => {
-		const page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Pay" [ref=e1]', refs: { e1: { role: "button", name: "Pay" } } };
-			}
-			return { clicked: true };
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "pay",
-			postcondition: { kind: "navigation", timeoutMs: 1 },
-		});
-
-		expect(result).toMatchObject({
-			outcome: "matched",
-			inputDispatched: true,
-			postcondition: { kind: "navigation", status: "unmet" },
-		});
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-	});
-
-	it("cancels a pending postcondition promptly without retrying the action", async () => {
-		const controller = new AbortController();
-		const page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Submit" [ref=e1]', refs: { e1: { role: "button", name: "Submit" } } };
-			}
-			return { clicked: true };
-		});
-
-		const pending = page.host.execute(
-			"sess-1",
-			"act",
-			{ instruction: "submit", postcondition: { kind: "navigation", timeoutMs: 10_000 } },
-			controller.signal,
-		);
-		await vi.waitFor(() => expect(page.runAction).toHaveBeenCalledWith("sess-1", "click", expect.anything(), expect.anything(), controller.signal));
-		controller.abort();
-
-		await expect(pending).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-	});
-
-	it("satisfies a DOM-change postcondition only from a fresh snapshot", async () => {
-		let snapshots = 0;
-		const page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				snapshots += 1;
-				return snapshots === 1
-					? { snapshot: '- button "Save" [ref=e1]', refs: { e1: { role: "button", name: "Save" } } }
-					: { snapshot: '- status "Saved"', refs: {} };
-			}
-			return { clicked: true };
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "save",
-			postcondition: { kind: "dom-change", timeoutMs: 50 },
-		});
-
-		expect(result).toMatchObject({ postcondition: { kind: "dom-change", status: "satisfied" } });
-		expect(snapshots).toBe(2);
-	});
-
-	it("does not treat an identical fresh snapshot as a DOM change", async () => {
-		const page = setupActHost(async (_sessionId, action, args) => {
-			if (action === "snapshot") {
-				expect(args).toMatchObject({ interactive: true });
-				return { snapshot: '- button "Save" [ref=e1]', refs: { e1: { role: "button", name: "Save" } } };
-			}
-			return { clicked: true };
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "save",
-			postcondition: { kind: "dom-change", timeoutMs: 1 },
-		});
-
-		expect(result).toMatchObject({ postcondition: { kind: "dom-change", status: "unmet", reason: "timeout" } });
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-	});
-
-	it("prefers a committed navigation over an earlier beforeunload attempt", async () => {
-		let page: ReturnType<typeof setupActHost>;
-		page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Leave" [ref=e1]', refs: { e1: { role: "button", name: "Leave" } } };
-			}
-			if (action === "click") {
-				page.webContentsListeners.get("will-prevent-unload")?.({} as never);
-				page.setCurrentURL("http://localhost:5173/destination");
-				page.webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/destination" as never);
-				return { clicked: true };
-			}
-			return {};
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "leave",
-			postcondition: { kind: "navigation", timeoutMs: 50 },
-		});
-
-		expect(result).toMatchObject({
-			navigation: { status: "observed" },
-			postcondition: { kind: "navigation", status: "satisfied" },
-		});
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-	});
-
-	it("correlates a newly activated popup and reports facts for that tab", async () => {
-		const page = setupTabHost();
-		const runAction = page.runtime.runAction as unknown as ReturnType<typeof vi.fn>;
-		const originalRunAction = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
-		runAction.mockImplementation(async (...callArgs: unknown[]) => {
-			const [, action] = callArgs as [string, string, Record<string, unknown>];
-			if (action === "snapshot") {
-				return { snapshot: '- button "Open" [ref=e1]', refs: { e1: { role: "button", name: "Open" } } };
-			}
-			if (action === "click") {
-				page.views[0].webContents.openWindow("http://localhost:3000/popup");
-				await vi.waitFor(() => expect(page.views[1]?.webContents.getURL()).toBe("http://localhost:3000/popup"));
-				return { clicked: true };
-			}
-			return originalRunAction(...callArgs);
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "open",
-			postcondition: { kind: "navigation", timeoutMs: 50 },
-		});
-
-		expect(result).toMatchObject({
-			before: { tabId: "t1" },
-			after: { tabId: "t2", url: "http://localhost:3000/popup" },
-			navigation: { status: "observed" },
-			postcondition: { kind: "navigation", status: "satisfied" },
-		});
-		expect(runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-	});
-
-	it("does not satisfy navigation from an iframe history change", async () => {
-		let page: ReturnType<typeof setupActHost>;
-		page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Update frame" [ref=e1]', refs: { e1: { role: "button", name: "Update frame" } } };
-			}
-			if (action === "click") {
-				page.webContentsListeners.get("did-navigate-in-page")?.(
-					{} as never,
-					"http://localhost:5173/frame#changed" as never,
-					false as never,
-				);
-				return { clicked: true };
-			}
-			return {};
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "update frame",
-			postcondition: { kind: "navigation", timeoutMs: 1 },
-		});
-
-		expect(result).toMatchObject({
-			navigation: { status: "not-observed" },
-			postcondition: { kind: "navigation", status: "unmet", reason: "timeout" },
-		});
-	});
-
-	it.each([0, 55_001, 1.5, "1000"])("rejects invalid direct postcondition timeout %j", async (timeoutMs) => {
-		const page = setupActHost(async () => {
-			throw new Error("native runtime should not run for invalid input");
-		});
-
-		await expect(
-			page.host.execute("sess-1", "act", {
-				instruction: "continue",
-				postcondition: { kind: "navigation", timeoutMs },
-			}),
-		).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-		expect(page.runAction).not.toHaveBeenCalled();
-	});
-
-	it("maps a native URL wait timeout to an unmet postcondition", async () => {
-		const page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Continue" [ref=e1]', refs: { e1: { role: "button", name: "Continue" } } };
-			}
-			if (action === "wait") {
-				throw Object.assign(new Error("Wait timed out after 50ms"), { code: "AGENT_BROWSER_WAIT_TIMEOUT" });
-			}
-			return { clicked: true };
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "continue",
-			postcondition: { kind: "url", value: "/destination", timeoutMs: 50 },
-		});
-
-		expect(result).toMatchObject({
-			inputDispatched: true,
-			postcondition: { kind: "url", status: "unmet", expected: "/destination", reason: "timeout" },
-		});
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-	});
-
-	it("polls DOM observations conservatively within the postcondition budget", async () => {
-		vi.useFakeTimers();
-		try {
-			let snapshots = 0;
-			const page = setupActHost(async (_sessionId, action) => {
-				if (action === "snapshot") {
-					snapshots += 1;
-					return { snapshot: '- button "Save" [ref=e1]', refs: { e1: { role: "button", name: "Save" } } };
-				}
-				return { clicked: true };
-			});
-
-			const pending = page.host.execute("sess-1", "act", {
-				instruction: "save",
-				postcondition: { kind: "dom-change", timeoutMs: 450 },
-			});
-			await vi.waitFor(() => expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1));
-			await vi.advanceTimersByTimeAsync(450);
-
-			await expect(pending).resolves.toMatchObject({
-				postcondition: { kind: "dom-change", status: "unmet", reason: "timeout" },
-			});
-			// One matching snapshot plus no more than three observations at a
-			// conservative interval. A 25 ms loop would issue about nineteen.
-			expect(snapshots).toBe(4);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("caps a slow native observation to the remaining postcondition deadline", async () => {
-		vi.useFakeTimers();
-		try {
-			let snapshots = 0;
-			const page = setupActHost(async (_sessionId, action, _args, _provider, signal) => {
-				if (action === "snapshot") {
-					snapshots += 1;
-					if (snapshots === 1) {
-						return { snapshot: '- button "Save" [ref=e1]', refs: { e1: { role: "button", name: "Save" } } };
-					}
-					return new Promise((_resolve, reject) => {
-						signal?.addEventListener(
-							"abort",
-							() => reject(Object.assign(new Error("observation cancelled"), { code: "AGENT_BROWSER_CANCELLED" })),
-							{ once: true },
-						);
-					});
-				}
-				return { clicked: true };
-			});
-
-			const pending = page.host.execute("sess-1", "act", {
-				instruction: "save",
-				postcondition: { kind: "dom-change", timeoutMs: 50 },
-			});
-			await vi.waitFor(() => expect(snapshots).toBe(2));
-			await vi.advanceTimersByTimeAsync(50);
-
-			await expect(pending).resolves.toMatchObject({
-				postcondition: { kind: "dom-change", status: "unmet", reason: "timeout" },
-			});
-			expect(snapshots).toBe(2);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("propagates a native observation failure without redispatching the action", async () => {
-		let snapshots = 0;
-		const page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				snapshots += 1;
-				if (snapshots === 1) {
-					return { snapshot: '- button "Pay" [ref=e1]', refs: { e1: { role: "button", name: "Pay" } } };
-				}
-				throw Object.assign(new Error("browser target crashed"), { code: "AGENT_BROWSER_COMMAND_FAILED" });
-			}
-			return { clicked: true };
-		});
-
-		await expect(
-			page.host.execute("sess-1", "act", {
-				instruction: "pay",
-				postcondition: { kind: "dom-change", timeoutMs: 50 },
-			}),
-		).rejects.toMatchObject({ code: "AGENT_BROWSER_COMMAND_FAILED", message: "browser target crashed" });
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(1);
-	});
-
-	it("uses the action result as immediate evidence of a newly opened dialog", async () => {
-		const page = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return { snapshot: '- button "Delete" [ref=e1]', refs: { e1: { role: "button", name: "Delete" } } };
-			}
-			if (action === "click") return { clicked: true, dialogOpened: true };
-			throw new Error(`unexpected observation: ${action}`);
-		});
-
-		const result = await page.host.execute("sess-1", "act", {
-			instruction: "delete",
-			postcondition: { kind: "dialog", timeoutMs: 50 },
-		});
-
-		expect(result).toMatchObject({ postcondition: { kind: "dialog", status: "satisfied" } });
-		expect(page.runAction.mock.calls.filter(([, action]) => action === "dialog")).toHaveLength(0);
-	});
-
-	it("uses --nth to check an unnamed checkbox instead of a button named Check", async () => {
-		const { host, runAction } = setupActHost(async (_sessionId, action, args) => {
-			if (action === "snapshot") {
-				return {
-					snapshot: '- checkbox [checked=false, ref=e1]\n- button "Check" [ref=e2]',
-					refs: { e1: { role: "checkbox", name: "" }, e2: { role: "button", name: "Check" } },
-				};
-			}
-			if (action === "check") return { checked: args.ref };
-			return {};
-		});
-
-		const result = await host.execute("sess-1", "act", {
-			instruction: "check the checkbox",
-			action: "check",
-			nth: 0,
-		});
-
-		expect(result).toMatchObject({ outcome: "matched", resolvedRef: "e1", retried: false });
-		expect(runAction.mock.calls.filter(([, action]) => action === "check")).toEqual([
-			expect.arrayContaining(["sess-1", "check", { ref: "e1" }]),
-		]);
-	});
-
-	it("retries once after a stale reference: re-snapshots, re-matches, and completes", async () => {
-		let snapshotCalls = 0;
-		const { host, runAction } = setupActHost(async (_sessionId, action, args) => {
-			if (action === "snapshot") {
-				snapshotCalls += 1;
-				const ref = snapshotCalls === 1 ? "e3" : "e5";
-				return { snapshot: `- button "Submit" [ref=${ref}]`, refs: { [ref]: { role: "button", name: "Submit" } } };
-			}
-			if (action === "click") {
-				if (args.ref === "e3") {
-					parseAgentBrowserJSON(JSON.stringify({ success: false, data: null, error: "Unknown ref: e3" }));
-				}
-				return { clicked: args.ref };
-			}
-			return {};
-		});
-
-		const result = await host.execute("sess-1", "act", { instruction: "the submit button" });
-
-		expect(result).toMatchObject({ outcome: "matched", resolvedRef: "e5", retried: true });
-		expect(snapshotCalls).toBe(2);
-		expect(runAction.mock.calls.filter(([, action]) => action === "click")).toHaveLength(2);
-	});
-
-	// Regression guard: retrying must not become an unbounded loop — exactly
-	// one retry, then the real failure surfaces as itself (an honest error
-	// beats silently doing nothing on a mutating action).
-	it("rethrows a stale reference as-is once the single retry is also stale", async () => {
-		let snapshotCalls = 0;
-		const { host } = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				snapshotCalls += 1;
-				return { snapshot: '- button "Submit" [ref=e3]', refs: { e3: { role: "button", name: "Submit" } } };
-			}
-			throw Object.assign(new Error("Reference no longer resolves"), { code: "STALE_REFERENCE" });
-		});
-
-		await expect(host.execute("sess-1", "act", { instruction: "the submit button" })).rejects.toMatchObject({
-			code: "STALE_REFERENCE",
-		});
-		expect(snapshotCalls).toBe(2);
-	});
-
-	it("does not retry a generic command failure whose message says expired", async () => {
-		let snapshotCalls = 0;
-		let clickCalls = 0;
-		const { host } = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				snapshotCalls += 1;
-				return { snapshot: '- button "Submit" [ref=e3]', refs: { e3: { role: "button", name: "Submit" } } };
-			}
-			clickCalls += 1;
-			throw Object.assign(new Error("Browser session expired"), { code: "AGENT_BROWSER_COMMAND_FAILED" });
-		});
-
-		await expect(host.execute("sess-1", "act", { instruction: "the submit button" })).rejects.toMatchObject({
-			code: "AGENT_BROWSER_COMMAND_FAILED",
-		});
-		expect(snapshotCalls).toBe(1);
-		expect(clickCalls).toBe(1);
-	});
-
-	it("reports ambiguous without performing an action when multiple elements match equally", async () => {
-		const { host, runAction } = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") {
-				return {
-					snapshot: ['- button "Add to Cart" [ref=e1]', '- button "Add to Cart" [ref=e2]'].join("\n"),
-					refs: { e1: { role: "button", name: "Add to Cart" }, e2: { role: "button", name: "Add to Cart" } },
-				};
-			}
-			return {};
-		});
-
-		const result = await host.execute("sess-1", "act", { instruction: "add to cart" });
-
-		expect(result).toMatchObject({ outcome: "ambiguous" });
-		expect(runAction.mock.calls.every((call: unknown[]) => call[1] === "snapshot")).toBe(true);
-	});
-
-	it("reports no-match without performing an action when nothing scores", async () => {
-		const { host, runAction } = setupActHost(async (_sessionId, action) => {
-			if (action === "snapshot") return { snapshot: '- textbox "Email" [ref=e1]', refs: {} };
-			return {};
-		});
-
-		const result = await host.execute("sess-1", "act", { instruction: "the submit button" });
-
-		expect(result).toMatchObject({ outcome: "no-match" });
-		expect(runAction.mock.calls.every((call: unknown[]) => call[1] === "snapshot")).toBe(true);
-	});
-
-	it("uses --nth to disambiguate a tie instead of declining", async () => {
-		const { host } = setupActHost(async (_sessionId, action, args) => {
-			if (action === "snapshot") {
-				return {
-					snapshot: ['- button "Add to Cart" [ref=e1]', '- button "Add to Cart" [ref=e2]'].join("\n"),
-					refs: { e1: { role: "button", name: "Add to Cart" }, e2: { role: "button", name: "Add to Cart" } },
-				};
-			}
-			if (action === "click") return { clicked: args.ref };
-			return {};
-		});
-
-		const result = await host.execute("sess-1", "act", { instruction: "add to cart", nth: 1 });
-
-		expect(result).toMatchObject({ outcome: "matched", resolvedRef: "e2" });
-	});
-
-	it("requires an instruction", async () => {
-		const { host } = setupActHost(async () => ({}));
-		await expect(host.execute("sess-1", "act", {})).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-	});
-
-	it("rejects an unsupported verb rather than silently defaulting", async () => {
-		const { host } = setupActHost(async () => ({}));
-		await expect(host.execute("sess-1", "act", { instruction: "the submit button", action: "drag" })).rejects.toMatchObject({
-			code: "INVALID_ARGUMENT",
-		});
 	});
 });
 
@@ -7306,13 +6705,12 @@ describe("browser snapshot deltas", () => {
 		});
 	});
 
-	it("forces full state after the agent takes a plain snapshot, but not after act", async () => {
+	it("forces full state after the agent takes a plain snapshot", async () => {
 		const { host, snapshotCalls } = setupDeltaHost((args) =>
 			args.delta ? full(1) : ('- button "Save" [ref=e1]' as unknown as NativeSnapshot),
 		);
 
 		await host.execute("sess-1", "snapshot", { delta: true });
-		await host.execute("sess-1", "act", { instruction: "the Save button" });
 		await host.execute("sess-1", "snapshot", { delta: true });
 		await host.execute("sess-1", "snapshot", {});
 		await host.execute("sess-1", "snapshot", { delta: true });
@@ -7323,19 +6721,6 @@ describe("browser snapshot deltas", () => {
 			{ interactive: false, delta: true },
 			{ interactive: false, delta: true, full: true },
 		]);
-	});
-
-	it("drops the delta baseline when an unresolved act hands the agent a snapshot", async () => {
-		const { host, snapshotCalls } = setupDeltaHost((args) =>
-			args.delta ? full(1) : ('- button "Save" [ref=e1]' as unknown as NativeSnapshot),
-		);
-
-		await host.execute("sess-1", "snapshot", { delta: true });
-		await host.execute("sess-1", "act", { instruction: "nothing matches this instruction" });
-		await host.execute("sess-1", "snapshot", { delta: true });
-
-		const deltaCalls = snapshotCalls().filter((call) => (call as { delta?: boolean }).delta);
-		expect(deltaCalls.at(-1)).toEqual({ interactive: false, delta: true, full: true });
 	});
 
 	it("rejects delta output it cannot interpret", async () => {
@@ -7482,25 +6867,6 @@ describe("browser human pointer and annotated screenshots", () => {
 		expect(dialogCalls()).toBe(0);
 		await host.execute("sess-1", "dialog", { operation: "accept", dialogTab: tabs.activeTabId });
 		expect(dialogCalls()).toBe(1);
-	});
-
-	it("refuses an approved act whose description found no element", async () => {
-		const { host, runtime, invoke, emit } = setupPointerHost();
-		const ensure = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		emit("browser:setBounds", 1, { viewId: ensure.viewId, revision: 1, rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true });
-		(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (...call: unknown[]) =>
-			call[1] === "snapshot"
-				? { snapshot: "- button \"Save\" [ref=e1]", refs: { e1: { role: "button", name: "Save" } } }
-				: {},
-		);
-		const tabs = (await host.execute("sess-1", "tabs")) as { activeTabId: string };
-		// The element exists now, but nothing matched when the user was asked,
-		// so the binding names none.
-		await expect(
-			host.execute("sess-1", "act", { instruction: "the save button", approvalBinding: { tabId: tabs.activeTabId, document: 0 } }),
-		).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
-		const acted = (runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((call: unknown[]) => call[1] === "click");
-		expect(acted).toHaveLength(0);
 	});
 
 	it("dispatches an approved line-break type only on the tab, document, and element approved", async () => {
@@ -8067,5 +7433,534 @@ describe("remote session partitions", () => {
 		expect(sessionBrowserPartition(profile, "h_box/1")).not.toBe(sessionBrowserPartition(profile, "h_box_1"));
 		expect(sessionBrowserPartition(profile)).toBe(browserProfilePartition(profile));
 		expect(sessionBrowserPartition(null, "h_box")).not.toContain("-host-");
+	});
+});
+
+describe("browser action change reports", () => {
+	const compact = (...lines: string[]) => lines.join("\n");
+	// Compact reads (snapshot without --interactive) answer from `pages` in
+	// order, repeating the last one; interactive snapshots serve act matching.
+	function setupChangeHost(
+		pages: (string | Error)[],
+		onAction?: (action: string, host: ReturnType<typeof setupHost>) => void,
+	) {
+		const reads = [...pages];
+		let last: string | Error = reads[0] ?? "";
+		let page: ReturnType<typeof setupHost>;
+		const runtime = {
+			runAction: vi.fn(async (
+				_sessionId: string,
+				action: string,
+				args: Record<string, unknown>,
+				provider: { createTarget: (url: string) => Promise<unknown>; activateTarget: (id: string) => Promise<unknown> },
+			) => {
+				if (action === "tab-new") {
+					await provider.createTarget("about:blank");
+					return {};
+				}
+				if (action === "tab-select") {
+					await provider.activateTarget(String(args.tabId));
+					return {};
+				}
+				if (action === "snapshot" && args.interactive) {
+					return {
+						snapshot: '- button "Select seat 1" [ref=e3]',
+						refs: { e3: { role: "button", name: "Select seat 1" } },
+					};
+				}
+				if (action === "snapshot") {
+					if (reads.length) last = reads.shift()!;
+					if (last instanceof Error) throw last;
+					return { snapshot: last, refs: {} };
+				}
+				onAction?.(action, page);
+				return { clicked: true };
+			}),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		page = setupHost(runtime);
+		const calls = () =>
+			(runtime.runAction as unknown as ReturnType<typeof vi.fn>).mock.calls
+				.filter((call: unknown[]) => call[1] !== "tab-list")
+				.map((call: unknown[]) => [call[1], call[2]]);
+		return { ...page, calls };
+	}
+	const before = compact('- button "Select seat 1" [ref=e3]', '- button "Close picker" [ref=e5]');
+	const selected = compact(
+		'- button "Seat 1 selected" [ref=e3]',
+		'- button "Close picker" [ref=e5]',
+		'- button "Pay ₹300" [ref=e8]',
+	);
+
+	it("reads the page before and after a click and reports what changed", async () => {
+		const { host, calls } = setupChangeHost([before, selected]);
+
+		const result = (await host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as Record<string, unknown>;
+
+		expect(result.change).toMatchObject({
+			status: "changed",
+			changed: 1,
+			added: 1,
+			removed: 0,
+			lines: ['~ button "Seat 1 selected" [ref=e3] (was: button "Select seat 1")', '+ button "Pay ₹300" [ref=e8]'],
+		});
+		expect(calls()).toEqual([
+			["snapshot", { interactive: false }],
+			["click", { ref: "e3" }],
+			["snapshot", { interactive: false }],
+		]);
+	});
+
+	it("measures the next action from the last read instead of reading again first", async () => {
+		const cleared = compact('- button "Select seat 1" [ref=e3]', '- button "Close picker" [ref=e5]');
+		const { host, calls } = setupChangeHost([before, selected, cleared]);
+
+		await host.execute("sess-1", "click", { ref: "e3", reportChanges: true });
+		const result = (await host.execute("sess-1", "click", { ref: "e5", reportChanges: true })) as Record<string, unknown>;
+
+		expect(result.change).toMatchObject({
+			status: "changed",
+			lines: ['~ button "Select seat 1" [ref=e3] (was: button "Seat 1 selected")', '- button "Pay ₹300" [ref=e8]'],
+		});
+		expect(calls().filter(([action]) => action === "snapshot")).toHaveLength(3);
+	});
+
+	it("checks again briefly before reporting that nothing changed", async () => {
+		const { host, calls } = setupChangeHost([before]);
+
+		const result = (await host.execute("sess-1", "click", { ref: "e5", reportChanges: true })) as Record<string, unknown>;
+
+		expect(result.change).toMatchObject({ status: "unchanged" });
+		expect((result.change as { waitedMs: number }).waitedMs).toBeGreaterThanOrEqual(450);
+		// One read before, then three after: right away and after two pauses.
+		expect(calls().filter(([action]) => action === "snapshot")).toHaveLength(4);
+	});
+
+	it("reports a new document as navigation and reads it afresh before the next action", async () => {
+		let navigations = 0;
+		const next = '- heading "Next" [ref=e1]';
+		const { host, calls } = setupChangeHost([before, next, `${next}\n- StaticText "Saved"`], (action, page) => {
+			if (action !== "click" || navigations++ > 0) return;
+			page.setCurrentURL("http://localhost:5173/next");
+			page.webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:5173/next" as never);
+		});
+
+		const result = (await host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as Record<string, unknown>;
+		await host.execute("sess-1", "click", { ref: "e1", reportChanges: true });
+
+		expect(result.change).toMatchObject({ status: "navigated", url: "http://localhost:5173/next" });
+		// The navigation report diffs nothing; the next action reads the new page first.
+		expect(calls().map(([action]) => action)).toEqual(["snapshot", "click", "snapshot", "click", "snapshot"]);
+	});
+
+	it("reads nothing extra and reports nothing unless asked", async () => {
+		const { host, calls } = setupChangeHost([before, selected]);
+
+		const result = (await host.execute("sess-1", "click", { ref: "e3" })) as Record<string, unknown>;
+
+		expect(result.change).toBeUndefined();
+		expect(calls()).toEqual([["click", { ref: "e3" }]]);
+	});
+
+	it("never echoes a typed value, then or in a later report on the same page", async () => {
+		const field = compact('- textbox "Password" [ref=e6]', '- button "Clear" [ref=e7]');
+		const filled = compact('- textbox "Password" [ref=e6]: s3cret-pw', '- button "Clear" [ref=e7]');
+		const { host } = setupChangeHost([field, filled, field]);
+
+		const fill = await host.execute("sess-1", "fill", { ref: "e6", text: "s3cret-pw", reportChanges: true });
+		const clear = await host.execute("sess-1", "click", { ref: "e7", reportChanges: true });
+
+		expect(JSON.stringify([fill, clear])).not.toContain("s3cret-pw");
+		expect((fill as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6]: <typed value 1> (was: textbox "Password")',
+		]);
+		expect((clear as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6] (was: textbox "Password": <typed value 1>)',
+		]);
+	});
+
+	it("keeps a typed value masked when the read after the fill failed", async () => {
+		const field = compact('- textbox "Password" [ref=e6]', '- button "Show" [ref=e7]');
+		const filled = compact('- textbox "Password" [ref=e6]: s3cret-pw', '- button "Show" [ref=e7]');
+		const { host } = setupChangeHost([field, new Error("document changed while capturing"), filled]);
+
+		const fill = await host.execute("sess-1", "fill", { ref: "e6", text: "s3cret-pw", reportChanges: true });
+		// Measured from the read before the fill, so the filled field shows up here.
+		const show = await host.execute("sess-1", "click", { ref: "e7", reportChanges: true });
+
+		expect(fill).toMatchObject({ change: { status: "unavailable" } });
+		expect(JSON.stringify(show)).not.toContain("s3cret-pw");
+		expect((show as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6]: <typed value 1> (was: textbox "Password")',
+		]);
+	});
+
+	it("keeps a typed value masked after the agent works in another tab and comes back", async () => {
+		const field = compact('- textbox "Password" [ref=e6]', '- button "Clear" [ref=e7]');
+		const filled = compact('- textbox "Password" [ref=e6]: s3cret-pw', '- button "Clear" [ref=e7]');
+		const other = compact('- button "Next" [ref=e2]');
+		const { host } = setupChangeHost([field, filled, other, `${other}\n- heading "Done" [ref=e3]`, filled, field]);
+		const firstTab = ((await host.execute("sess-1", "tabs")) as BrowserTabsState).tabs[0]!.id;
+
+		await host.execute("sess-1", "fill", { ref: "e6", text: "s3cret-pw", reportChanges: true });
+		await host.execute("sess-1", "tab-new", {});
+		await host.execute("sess-1", "click", { ref: "e2", reportChanges: true });
+		await host.execute("sess-1", "tab-select", { tabId: firstTab });
+		const clear = await host.execute("sess-1", "click", { ref: "e7", reportChanges: true });
+
+		expect(JSON.stringify(clear)).not.toContain("s3cret-pw");
+		expect((clear as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6] (was: textbox "Password": <typed value 1>)',
+		]);
+	});
+
+	it("records a typed value against the tab that received it when the agent's tab changes meanwhile", async () => {
+		const field = compact('- textbox "Password" [ref=e6]', '- button "Clear" [ref=e7]');
+		const filled = compact('- textbox "Password" [ref=e6]: s3cret-pw', '- button "Clear" [ref=e7]');
+		const { host } = setupChangeHost([field, filled, field]);
+		const firstTab = ((await host.execute("sess-1", "tabs")) as BrowserTabsState).tabs[0]!.id;
+		await host.execute("sess-1", "tab-new", {});
+
+		// The fill starts while the tab selection is still queued, so it is
+		// dispatched to the first tab, not the one it started on.
+		const [, fill] = await Promise.all([
+			host.execute("sess-1", "tab-select", { tabId: firstTab }),
+			host.execute("sess-1", "fill", { ref: "e6", text: "s3cret-pw", reportChanges: true }),
+		]);
+		const clear = await host.execute("sess-1", "click", { ref: "e7", reportChanges: true });
+
+		expect(JSON.stringify([fill, clear])).not.toContain("s3cret-pw");
+		expect((clear as { change: { lines: string[] } }).change.lines).toEqual([
+			'~ textbox "Password" [ref=e6] (was: textbox "Password": <typed value 1>)',
+		]);
+	});
+
+	it("still returns the action's result when the page cannot be read afterwards", async () => {
+		const { host } = setupChangeHost([before, new Error("document changed while capturing")]);
+
+		const result = (await host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as Record<string, unknown>;
+
+		expect(result).toMatchObject({
+			clicked: true,
+			change: { status: "unavailable", reason: "Orchestrator could not read the page after the action." },
+		});
+	});
+
+	describe("on a page Orchestrator can watch", () => {
+		// The page watcher's answers: DOM changes so far, when the last one
+		// happened, and whether a navigation is waiting for its server.
+		function watchable(host: { webContents: object }) {
+			const page = { changes: 0, last: Date.now() - 10_000, waiting: false, churning: false };
+			const probe = vi.fn(async () => {
+				if (page.churning) {
+					page.changes += 1;
+					page.last = Date.now();
+				}
+				return { changes: page.changes, quietMs: Date.now() - page.last, loading: false };
+			});
+			Object.assign(host.webContents, {
+				executeJavaScriptInIsolatedWorld: probe,
+				isWaitingForResponse: () => page.waiting,
+			});
+			const mutate = () => {
+				page.changes += 1;
+				page.last = Date.now();
+			};
+			return { page, probe, mutate };
+		}
+		const reads = (calls: () => unknown[][]) => calls().filter(([action]) => action === "snapshot").length;
+
+		it("waits for the click's effect to settle, then reads the page once", async () => {
+			let watched: ReturnType<typeof watchable> | undefined;
+			const changeHost = setupChangeHost([before, selected], (action) => {
+				if (action === "click") watched?.mutate();
+			});
+			watched = watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as {
+				change: { status: string; waitedMs: number; stillLoading?: true };
+			};
+
+			expect(result.change).toMatchObject({ status: "changed", changed: 1, added: 1 });
+			expect(result.change.stillLoading).toBeUndefined();
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.quietMs);
+			expect(changeHost.calls()).toEqual([
+				["snapshot", { interactive: false }],
+				["click", { ref: "e3" }],
+				["snapshot", { interactive: false }],
+			]);
+		});
+
+		it("reports no change after the effect window, with a single read", async () => {
+			const changeHost = setupChangeHost([before]);
+			watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "click", { ref: "e5", reportChanges: true })) as {
+				change: { status: string; waitedMs: number };
+			};
+
+			expect(result.change.status).toBe("unchanged");
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.effectMs);
+			expect(reads(changeHost.calls)).toBe(2);
+		});
+
+		it("does not wait for an effect after a fill: its value is the effect", async () => {
+			const field = compact('- textbox "Search" [ref=e6]');
+			const changeHost = setupChangeHost([field, compact('- textbox "Search" [ref=e6]: Ramayana')]);
+			watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "fill", {
+				ref: "e6",
+				text: "Ramayana",
+				reportChanges: true,
+			})) as { change: { status: string; waitedMs: number } };
+
+			expect(result.change.status).toBe("changed");
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.quietMs);
+			expect(result.change.waitedMs).toBeLessThan(PAGE_SETTLE.effectMs);
+		});
+
+		it("says when the page was still changing at the cap", async () => {
+			let watched: ReturnType<typeof watchable> | undefined;
+			const changeHost = setupChangeHost([before, selected], (action) => {
+				if (action === "click" && watched) watched.page.churning = true;
+			});
+			watched = watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as {
+				change: { status: string; waitedMs: number; stillLoading?: true };
+			};
+
+			expect(result.change).toMatchObject({ status: "changed", stillLoading: true });
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.capMs);
+		});
+
+		it("reports a navigation still waiting for its server without reading the old page", async () => {
+			let watched: ReturnType<typeof watchable> | undefined;
+			const changeHost = setupChangeHost([before, selected], (action) => {
+				if (action === "click" && watched) watched.page.waiting = true;
+			});
+			watched = watchable(changeHost);
+
+			const result = (await changeHost.host.execute("sess-1", "click", { ref: "e3", reportChanges: true })) as {
+				change: { status: string; waitedMs: number };
+			};
+
+			expect(result.change.status).toBe("navigating");
+			expect(result.change.waitedMs).toBeGreaterThanOrEqual(PAGE_SETTLE.capMs);
+			expect(reads(changeHost.calls)).toBe(1);
+		});
+
+		it("waits for a loading page before a snapshot when asked, and only then", async () => {
+			const changeHost = setupChangeHost([before]);
+			const { page, probe } = watchable(changeHost);
+
+			const plain = (await changeHost.host.execute("sess-1", "snapshot", {})) as Record<string, unknown>;
+			expect(probe).not.toHaveBeenCalled();
+			expect(plain.settle).toBeUndefined();
+
+			page.waiting = true;
+			setTimeout(() => {
+				page.waiting = false;
+				page.changes += 1;
+				page.last = Date.now();
+			}, 300);
+			const settled = (await changeHost.host.execute("sess-1", "snapshot", { settle: true })) as {
+				text: string;
+				settle: { waitedMs: number; busy?: string };
+			};
+
+			expect(settled.text).toBe(before);
+			expect(settled.settle.busy).toBeUndefined();
+			expect(settled.settle.waitedMs).toBeGreaterThanOrEqual(300 + PAGE_SETTLE.quietMs);
+		});
+	});
+});
+
+describe("browser engine commands", () => {
+	// A runtime whose raw engine runs answer `outputs` by command word.
+	function setupEngineHost(outputs: Record<string, string>, extra: Partial<Parameters<typeof setupHost>[1]> = {}) {
+		const run = vi.fn(async (_sessionId: string, argv: string[]) => ({
+			command: argv[0],
+			stdout: outputs[argv[0]!] ?? "",
+			stderr: "",
+			exitCode: 0,
+			untrustedExternalContent: true as const,
+		}));
+		const runtime = {
+			run,
+			runAction: vi.fn(async () => ({})),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const page = setupHost(runtime, extra);
+		return { ...page, run, runtime };
+	}
+
+	describe("a click another element covers", () => {
+		const covered = () =>
+			Object.assign(new Error("Element '@e1' is covered by <div> at its click point, so the input would land on that element instead."), {
+				code: "ELEMENT_COVERED",
+			});
+		// The engine's box for the target (y in CSS pixels from the top of the
+		// view) and a 600-pixel-high view.
+		function coveredHost(boxY: number) {
+			const page = setupEngineHost({});
+			page.run.mockImplementation(async (_sessionId: string, argv: string[]) => ({
+				command: argv[0],
+				stdout: argv[0] === "get" ? JSON.stringify({ success: true, data: { x: 10, y: boxY, width: 80, height: 20 } }) : "Done",
+				stderr: "",
+				exitCode: 0,
+				untrustedExternalContent: true as const,
+			}));
+			Object.assign(page.webContents, {
+				executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, scripts: Array<{ code: string }>) =>
+					scripts[0]?.code === "innerHeight" ? 600 : undefined,
+				),
+			});
+			const runAction = page.runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+			const actions = () => runAction.mock.calls.map((call: unknown[]) => [call[1], call[2]]);
+			return { ...page, runAction, actions };
+		}
+
+		it("scrolls the target to the middle of the view and clicks once more", async () => {
+			const { host, runAction, actions, run } = coveredHost(50);
+			runAction.mockRejectedValueOnce(covered());
+			await host.execute("sess-1", "tabs");
+
+			await host.execute("sess-1", "click", { ref: "e1" });
+
+			expect(run).toHaveBeenCalledWith("sess-1", ["get", "box", "@e1", "--json"], expect.anything(), undefined);
+			// 50 + 20 / 2 - 600 / 2 = -240: scroll up 240 pixels.
+			expect(actions().filter(([action]) => action !== "tab-select")).toEqual([
+				["click", { ref: "e1" }],
+				["scroll", { direction: "up", amount: 240 }],
+				["click", { ref: "e1" }],
+			]);
+		});
+
+		it("reports the refusal when the target is still covered, after one more try", async () => {
+			const { host, runAction, actions } = coveredHost(500);
+			runAction.mockImplementation(async (_sessionId: string, action: string) => {
+				if (action === "click") throw covered();
+				return {};
+			});
+			await host.execute("sess-1", "tabs");
+
+			await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({ code: "ELEMENT_COVERED" });
+			expect(actions().filter(([action]) => action === "click")).toHaveLength(2);
+		});
+
+		it("keeps the refusal when the target is already in the middle of the view", async () => {
+			const { host, runAction, actions } = coveredHost(290);
+			runAction.mockRejectedValueOnce(covered());
+			await host.execute("sess-1", "tabs");
+
+			await expect(host.execute("sess-1", "check", { ref: "e1" })).rejects.toMatchObject({ code: "ELEMENT_COVERED" });
+			expect(actions().filter(([action]) => action === "scroll" || action === "check")).toEqual([["check", { ref: "e1" }]]);
+		});
+
+		it("never retries any other failure", async () => {
+			const { host, runAction, actions, run } = coveredHost(50);
+			runAction.mockRejectedValueOnce(Object.assign(new Error("Element not found"), { code: "AGENT_BROWSER_COMMAND_FAILED" }));
+			await host.execute("sess-1", "tabs");
+
+			await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({ code: "AGENT_BROWSER_COMMAND_FAILED" });
+			expect(actions().filter(([action]) => action === "click")).toHaveLength(1);
+			expect(run).not.toHaveBeenCalled();
+		});
+
+		it("retries a covered click written in the engine's syntax against its selector", async () => {
+			const { host, run } = coveredHost(700);
+			let clicks = 0;
+			run.mockImplementation(async (_sessionId: string, argv: string[]) => {
+				if (argv[0] === "click" && ++clicks === 1) throw covered();
+				return {
+					command: argv[0],
+					stdout: argv[0] === "get" ? JSON.stringify({ success: true, data: { x: 0, y: 700, width: 80, height: 20 } }) : "Done",
+					stderr: "",
+					exitCode: 0,
+					untrustedExternalContent: true as const,
+				};
+			});
+			await host.execute("sess-1", "tabs");
+
+			const result = (await host.execute("sess-1", "engine", { argv: ["click", "#save"] })) as Record<string, unknown>;
+
+			expect(result.output).toBe("Done");
+			expect(run.mock.calls.map((call) => call[1])).toEqual([
+				["click", "#save"],
+				["get", "box", "#save", "--json"],
+				["click", "#save"],
+			]);
+		});
+	});
+
+	it("runs an agent's engine command on its tab as written and redacts addresses in the output", async () => {
+		const { host, run } = setupEngineHost({ get: "https://shop.example/pay?token=s3cret" });
+		await host.execute("sess-1", "tabs");
+
+		const result = (await host.execute("sess-1", "engine", { argv: ["get", "attr", "e3", "href"] })) as Record<string, unknown>;
+
+		expect(run).toHaveBeenCalledWith("sess-1", ["get", "attr", "e3", "href"], expect.anything(), undefined);
+		expect(result).toEqual({ output: "https://shop.example/pay?token=%5Bredacted%5D", untrustedExternalContent: true });
+	});
+
+	it("attaches a change report to an engine command that acts on the page, and only to one", async () => {
+		const { host } = setupEngineHost({ find: "Done", is: "true" });
+		await host.execute("sess-1", "tabs");
+
+		const found = (await host.execute("sess-1", "engine", {
+			argv: ["find", "role", "button", "click", "--name", "Zoom out"],
+			reportChanges: true,
+		})) as Record<string, unknown>;
+		const read = (await host.execute("sess-1", "engine", { argv: ["is", "visible", "e3"], reportChanges: true })) as Record<string, unknown>;
+
+		expect(found).toMatchObject({ output: "Done", change: { status: expect.any(String) } });
+		expect(read).not.toHaveProperty("change");
+	});
+
+	it("checks without running, and refuses what agents cannot send", async () => {
+		const { host, run } = setupEngineHost({});
+		await host.execute("sess-1", "tabs");
+
+		await expect(host.execute("sess-1", "engine", { argv: ["is", "visible", "e3"], check: true })).resolves.toEqual({ ok: true });
+		for (const argv of [["press", "Enter"], ["eval", "document.cookie"], ["wait", "--fn", "1"]]) {
+			await expect(host.execute("sess-1", "engine", { argv })).rejects.toMatchObject({ code: "AGENT_BROWSER_COMMAND_BLOCKED" });
+		}
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it("runs the approval gate's describe script in the approval world, never through the engine", async () => {
+		const { host, run, webContents } = setupEngineHost({});
+		const describe = vi.fn(async () => ({ role: "button", name: "Place order" }));
+		Object.assign(webContents, { executeJavaScriptInIsolatedWorld: describe });
+		await host.execute("sess-1", "tabs");
+
+		const result = (await host.execute("sess-1", "engine", {
+			argv: ["eval", "(() => ({}))()", "--json"],
+			internal: true,
+		})) as { output: string };
+
+		expect(describe).toHaveBeenCalledWith(1013, [{ code: "(() => ({}))()" }]);
+		expect(JSON.parse(result.output)).toEqual({ success: true, data: { result: { role: "button", name: "Place order" } } });
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it("refuses a word that tests a value while the page holds a filled secret", async () => {
+		const selectorProbeBlocked = vi.fn((_s: string, _d: string, args: Record<string, unknown>) =>
+			String(args.selector).includes("value") ? "Selectors that test a value are refused" : undefined,
+		);
+		const filler = { scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, selectorProbeBlocked, forget: () => undefined };
+		const { host, run } = setupEngineHost({}, { credentialFiller: filler as never });
+		await host.execute("sess-1", "tabs");
+
+		await expect(
+			host.execute("sess-1", "engine", { argv: ["get", "count", "input[value^='a']"] }),
+		).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+		expect(run).not.toHaveBeenCalled();
 	});
 });

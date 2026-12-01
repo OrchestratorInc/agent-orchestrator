@@ -49,7 +49,6 @@ export class Bridge {
 	start(): void {
 		this.sessions.start();
 		this.consent.start();
-		this.executor.start();
 		this.chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 			if (!isRecord(message) || typeof message.type !== "string" || !message.type.startsWith("ao-ui-")) return;
 			// Popup and options pages only; content scripts and pages cannot ask.

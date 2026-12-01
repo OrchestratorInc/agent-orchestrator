@@ -34,11 +34,11 @@ func TestClassifyRiskyCorpus(t *testing.T) {
 	for _, entry := range risky {
 		got := Classify(entry.Target, ModeRisky)
 		if !got.NeedsApproval {
-			t.Errorf("%s %q: not flagged", entry.Target.Action, entry.Target.Name+entry.Target.Instruction)
+			t.Errorf("%s %q: not flagged", entry.Target.Action, entry.Target.Name)
 			continue
 		}
 		if got.Category != entry.Category {
-			t.Errorf("%s %q: category %q, want %q", entry.Target.Action, entry.Target.Name+entry.Target.Instruction, got.Category, entry.Category)
+			t.Errorf("%s %q: category %q, want %q", entry.Target.Action, entry.Target.Name, got.Category, entry.Category)
 		}
 		if got.Reason == "" || got.Summary == "" {
 			t.Errorf("%q: missing reason or summary: %+v", entry.Target.Name, got)
@@ -50,7 +50,7 @@ func TestClassifyBenignCorpus(t *testing.T) {
 	_, benign := loadCorpus(t)
 	for _, entry := range benign {
 		if got := Classify(entry.Target, ModeRisky); got.NeedsApproval {
-			t.Errorf("%s %q flagged as %s: %s", entry.Target.Action, entry.Target.Name+entry.Target.Instruction, got.Category, got.Reason)
+			t.Errorf("%s %q flagged as %s: %s", entry.Target.Action, entry.Target.Name, got.Category, got.Reason)
 		}
 	}
 }
@@ -341,9 +341,6 @@ func TestMayNeedApprovalCoversEveryGatedAction(t *testing.T) {
 		{"dblclick", nil, true},
 		{"press", map[string]any{"key": "Space"}, true},
 		{"press", map[string]any{"key": "Tab"}, false},
-		{"act", map[string]any{"instruction": "x"}, true},
-		{"act", map[string]any{"instruction": "x", "action": "fill", "value": "a\n"}, false},
-		{"act", map[string]any{"instruction": "x", "action": "type", "value": "a\n"}, true},
 		{"type", map[string]any{"text": "a\r"}, true},
 		{"fill", map[string]any{"text": "a\n"}, false},
 		{"drag", nil, true},

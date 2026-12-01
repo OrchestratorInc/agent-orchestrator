@@ -406,46 +406,6 @@ func TestBrowserSnapshotDeltaOutput(t *testing.T) {
 	}
 }
 
-func TestBrowserActOutputKeepsTrustBoundaryLineDelimited(t *testing.T) {
-	tests := []struct {
-		name   string
-		result map[string]any
-	}{
-		{
-			name: "matched",
-			result: map[string]any{
-				"outcome": "matched", "resolvedRef": "e3",
-				"candidate": map[string]any{"role": "button", "name": "Submit"},
-			},
-		},
-		{
-			name: "ambiguous",
-			result: map[string]any{
-				"outcome":    "ambiguous",
-				"candidates": []any{map[string]any{"role": "button", "name": "Submit", "ref": "e3"}},
-			},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			var output bytes.Buffer
-			cmd := &cobra.Command{}
-			cmd.SetOut(&output)
-			if err := writeBrowserResult(cmd, "act", test.result); err != nil {
-				t.Fatal(err)
-			}
-			text := output.String()
-			wantBlock := "\n" + browserUntrustedBegin + "\nSubmit\n" + browserUntrustedEnd + "\n"
-			if !strings.Contains(text, wantBlock) {
-				t.Fatalf("trust boundary is not line-delimited: %q", text)
-			}
-			if strings.Contains(text, `\n`) {
-				t.Fatalf("trust boundary contains escaped newlines: %q", text)
-			}
-		})
-	}
-}
-
 func TestBrowserClickAndWaitArguments(t *testing.T) {
 	setBrowserIdentity(t)
 	cfg := setConfigEnv(t)
@@ -468,60 +428,6 @@ func TestBrowserClickAndWaitArguments(t *testing.T) {
 	}
 }
 
-func TestBrowserActForwardsExplicitEmptyValue(t *testing.T) {
-	setBrowserIdentity(t)
-	cfg := setConfigEnv(t)
-	capture := &browserRequestCapture{}
-	srv := browserCLIServer(t, capture)
-	writeRunFileFor(t, cfg, srv)
-	deps := Deps{ProcessAlive: func(int) bool { return true }}
-
-	_, errOut, err := executeCLI(t, deps, "browser", "act", "the search field", "--action", "fill", "--value", "")
-	if err != nil {
-		t.Fatalf("act err=%v stderr=%s", err, errOut)
-	}
-	value, ok := capture.body.Args["value"]
-	if !ok || value != "" {
-		t.Fatalf("act value = %#v, present=%v; want explicit empty string", value, ok)
-	}
-}
-
-func TestBrowserActForwardsOnePostcondition(t *testing.T) {
-	setBrowserIdentity(t)
-	cfg := setConfigEnv(t)
-	capture := &browserRequestCapture{}
-	srv := browserCLIServer(t, capture)
-	writeRunFileFor(t, cfg, srv)
-	deps := Deps{ProcessAlive: func(int) bool { return true }}
-
-	_, errOut, err := executeCLI(
-		t,
-		deps,
-		"browser",
-		"act",
-		"the continue button",
-		"--expect-url",
-		"/next",
-		"--postcondition-timeout",
-		"2500",
-	)
-	if err != nil {
-		t.Fatalf("act err=%v stderr=%s", err, errOut)
-	}
-	postcondition, ok := capture.body.Args["postcondition"].(map[string]any)
-	if !ok {
-		t.Fatalf("postcondition = %#v", capture.body.Args["postcondition"])
-	}
-	if postcondition["kind"] != "url" || postcondition["value"] != "/next" || postcondition["timeoutMs"] != float64(2500) {
-		t.Fatalf("postcondition = %#v", postcondition)
-	}
-
-	_, _, err = executeCLI(t, deps, "browser", "act", "continue", "--expect-dialog", "--expect-navigation")
-	if err == nil || !strings.Contains(err.Error(), "at most one action postcondition") {
-		t.Fatalf("conflicting postconditions err = %v", err)
-	}
-}
-
 func TestBrowserExpandedWaitArguments(t *testing.T) {
 	setBrowserIdentity(t)
 	cfg := setConfigEnv(t)
@@ -536,10 +442,12 @@ func TestBrowserExpandedWaitArguments(t *testing.T) {
 		key  string
 		want any
 	}{
-		{name: "text disappears", args: []string{"--text-gone", "Saving..."}, key: "textGone", want: "Saving..."},
-		{name: "selector disappears", args: []string{"--selector-gone", ".spinner"}, key: "selectorGone", want: ".spinner"},
-		{name: "page load", args: []string{"--load"}, key: "load", want: true},
-		{name: "DOM stability", args: []string{"--dom-stable", "750"}, key: "stableMs", want: float64(750)},
+		{name: "text disappears", args: []string{"text=Saving...", "--state", "hidden"}, key: "textGone", want: "Saving..."},
+		{name: "selector disappears", args: []string{".spinner", "--state", "detached"}, key: "selectorGone", want: ".spinner"},
+		{name: "selector appears", args: []string{".ready"}, key: "selector", want: ".ready"},
+		{name: "page load", args: []string{"--load", "load"}, key: "load", want: true},
+		{name: "url", args: []string{"--url", "**/done**"}, key: "url", want: "/done"},
+		{name: "fixed time", args: []string{"750"}, key: "ms", want: float64(750)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -567,7 +475,7 @@ func TestBrowserCoreInteractionArguments(t *testing.T) {
 		action string
 		want   map[string]any
 	}{
-		{name: "type", args: []string{"type", "e1", "hello"}, action: "type", want: map[string]any{"ref": "e1", "text": "hello"}},
+		{name: "type", args: []string{"type", "@e1", "hello"}, action: "type", want: map[string]any{"ref": "e1", "text": "hello"}},
 		{name: "double click", args: []string{"dblclick", "e1"}, action: "dblclick", want: map[string]any{"ref": "e1"}},
 		{name: "focus", args: []string{"focus", "e1"}, action: "focus", want: map[string]any{"ref": "e1"}},
 		{name: "scroll into view", args: []string{"scrollintoview", "e1"}, action: "scrollintoview", want: map[string]any{"ref": "e1"}},
@@ -576,11 +484,12 @@ func TestBrowserCoreInteractionArguments(t *testing.T) {
 		{name: "hover", args: []string{"hover", "e2"}, action: "hover", want: map[string]any{"ref": "e2"}},
 		{name: "highlight", args: []string{"highlight", "e2"}, action: "highlight", want: map[string]any{"ref": "e2"}},
 		{name: "unhighlight", args: []string{"unhighlight"}, action: "unhighlight", want: map[string]any{}},
-		{name: "tabs", args: []string{"tabs"}, action: "tabs", want: map[string]any{}},
+		{name: "tab list", args: []string{"tab", "list"}, action: "tabs", want: map[string]any{}},
+		{name: "tab", args: []string{"tab"}, action: "tabs", want: map[string]any{}},
 		{name: "tab new", args: []string{"tab", "new", "localhost:4173"}, action: "tab-new", want: map[string]any{"url": "localhost:4173"}},
-		{name: "tab select", args: []string{"tab", "select", "t2"}, action: "tab-select", want: map[string]any{"tabId": "t2"}},
+		{name: "tab select", args: []string{"tab", "t2"}, action: "tab-select", want: map[string]any{"tabId": "t2"}},
 		{name: "tab close", args: []string{"tab", "close", "t1"}, action: "tab-close", want: map[string]any{"tabId": "t1"}},
-		{name: "scroll", args: []string{"scroll", "down", "--amount", "450"}, action: "scroll", want: map[string]any{"direction": "down", "amount": float64(450)}},
+		{name: "scroll", args: []string{"scroll", "down", "450"}, action: "scroll", want: map[string]any{"direction": "down", "amount": float64(450)}},
 		{name: "select", args: []string{"select", "e3", "large"}, action: "select", want: map[string]any{"ref": "e3", "value": "large"}},
 		{name: "check", args: []string{"check", "e4"}, action: "check", want: map[string]any{"ref": "e4"}},
 		{name: "uncheck", args: []string{"uncheck", "e4"}, action: "uncheck", want: map[string]any{"ref": "e4"}},
@@ -634,7 +543,7 @@ func TestBrowserTabsPrintStableIDsAndActiveTab(t *testing.T) {
 	srv := browserCLIServer(t, capture)
 	writeRunFileFor(t, cfg, srv)
 
-	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "browser", "tabs")
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "browser", "tab", "list")
 	if err != nil {
 		t.Fatalf("tabs err=%v stderr=%s", err, errOut)
 	}
@@ -861,8 +770,8 @@ func TestBrowserRequiresSessionAndValidWait(t *testing.T) {
 	if _, _, err := executeCLI(t, Deps{}, "browser", "wait", "--text", "x", "--url", "y"); ExitCode(err) != 2 {
 		t.Fatalf("wait error = %v code=%d", err, ExitCode(err))
 	}
-	if _, _, err := executeCLI(t, Deps{}, "browser", "wait", "--dom-stable", "5000", "--timeout", "1000"); ExitCode(err) != 2 {
-		t.Fatalf("dom-stable timeout error = %v code=%d", err, ExitCode(err))
+	if _, _, err := executeCLI(t, Deps{}, "browser", "wait", "--text", "x", "--timeout", "99999999"); ExitCode(err) != 2 {
+		t.Fatalf("wait timeout error = %v code=%d", err, ExitCode(err))
 	}
 	if _, _, err := executeCLI(t, Deps{}, "browser", "get"); ExitCode(err) != 2 {
 		t.Fatalf("get error = %v code=%d", err, ExitCode(err))
@@ -936,8 +845,6 @@ func TestMayWaitForApproval(t *testing.T) {
 		{"click", nil, true},
 		{"press", map[string]any{"key": "Enter"}, true},
 		{"press", map[string]any{"key": "Tab"}, false},
-		{"act", map[string]any{"instruction": "x"}, true},
-		{"act", map[string]any{"instruction": "x", "action": "fill"}, false},
 		{"snapshot", nil, false},
 		// Everything else the daemon gates waits too.
 		{"press", map[string]any{"key": "Space"}, true},
@@ -945,7 +852,6 @@ func TestMayWaitForApproval(t *testing.T) {
 		{"drag", map[string]any{"ref": "e1", "targetRef": "e2"}, true},
 		{"type", map[string]any{"ref": "e1", "text": "hi\n"}, true},
 		{"type", map[string]any{"ref": "e1", "text": "hi"}, false},
-		{"act", map[string]any{"instruction": "x", "action": "type", "value": "hi\n"}, true},
 		{"dialog", map[string]any{"operation": "accept"}, true},
 		{"dialog", map[string]any{"operation": "dismiss"}, false},
 	} {

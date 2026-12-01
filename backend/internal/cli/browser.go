@@ -121,164 +121,6 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 
-	var interactiveOnly, snapshotDelta, snapshotFull bool
-	snapshot := &cobra.Command{
-		Use:   "snapshot",
-		Short: "Print a compact accessibility snapshot with actionable element refs",
-		Long: "Print a compact accessibility snapshot with actionable element refs.\n\n" +
-			"With --delta, the first call returns the full tree and later calls return only\n" +
-			"\"unchanged\" or the changes since the snapshot you last received. Use --delta --full\n" +
-			"to get the full tree again.",
-		Args: noArgs,
-		PreRunE: func(*cobra.Command, []string) error {
-			if snapshotFull && !snapshotDelta {
-				return usageError{errors.New("--full requires --delta")}
-			}
-			return nil
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			args := map[string]any{"interactive": interactiveOnly}
-			if snapshotDelta {
-				args["delta"] = true
-			}
-			if snapshotFull {
-				args["full"] = true
-			}
-			return ctx.runBrowserAction(cmd, "snapshot", args, jsonOutput)
-		},
-	}
-	snapshot.Flags().BoolVar(&interactiveOnly, "interactive", false, "include only actionable elements")
-	snapshot.Flags().BoolVar(&snapshotDelta, "delta", false, "return the full tree once, then only unchanged or the changes since your last snapshot")
-	snapshot.Flags().BoolVar(&snapshotFull, "full", false, "with --delta, return the full tree and reset the delta baseline")
-	cmd.AddCommand(snapshot)
-
-	var actVerb, actValue, actExpectURL, actExpectText string
-	var actNth int
-	var actNthSet, actExpectDialog, actExpectNavigation, actExpectDOMChange bool
-	var actPostconditionTimeout int
-	act := &cobra.Command{
-		Use:   "act <instruction>",
-		Short: "Resolve an element by description and act on it, snapshotting and retrying automatically",
-		Long: "Snapshots, finds the best-matching element for <instruction> against role/name/text\n" +
-			"(no LLM call — deterministic matching, same as reading a snapshot yourself), and performs\n" +
-			"--action on it (default click). Retries once on a stale reference. If the match is\n" +
-			"ambiguous or absent, returns the candidates or snapshot instead of guessing — fall back\n" +
-			"to a manual snapshot/click, retry with --nth, or refine the instruction.",
-		Args: exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			actArgs := map[string]any{"instruction": args[0], "action": actVerb}
-			if cmd.Flags().Changed("value") {
-				actArgs["value"] = actValue
-			}
-			if actNthSet {
-				actArgs["nth"] = actNth
-			}
-			var postcondition map[string]any
-			switch {
-			case actExpectURL != "":
-				postcondition = map[string]any{"kind": "url", "value": actExpectURL}
-			case actExpectText != "":
-				postcondition = map[string]any{"kind": "text", "value": actExpectText}
-			case actExpectDialog:
-				postcondition = map[string]any{"kind": "dialog"}
-			case actExpectNavigation:
-				postcondition = map[string]any{"kind": "navigation"}
-			case actExpectDOMChange:
-				postcondition = map[string]any{"kind": "dom-change"}
-			}
-			if postcondition != nil {
-				postcondition["timeoutMs"] = actPostconditionTimeout
-				actArgs["postcondition"] = postcondition
-			}
-			return ctx.runBrowserAction(cmd, "act", actArgs, jsonOutput)
-		},
-	}
-	act.Flags().StringVar(&actVerb, "action", "click", "verb to perform on the matched element (click, dblclick, focus, hover, fill, type, check, uncheck)")
-	act.Flags().StringVar(&actValue, "value", "", "text to fill/type; required when --action is fill or type")
-	act.Flags().IntVar(&actNth, "nth", 0, "0-based index to disambiguate when multiple candidates match equally")
-	act.Flags().StringVar(&actExpectURL, "expect-url", "", "wait for a URL containing this value after dispatch")
-	act.Flags().StringVar(&actExpectText, "expect-text", "", "wait for this page text after dispatch")
-	act.Flags().BoolVar(&actExpectDialog, "expect-dialog", false, "wait for a pending confirm or prompt dialog after dispatch")
-	act.Flags().BoolVar(&actExpectNavigation, "expect-navigation", false, "wait for a main-frame or in-page navigation after dispatch")
-	act.Flags().BoolVar(&actExpectDOMChange, "expect-dom-change", false, "wait for the accessibility snapshot to change after dispatch")
-	act.Flags().IntVar(&actPostconditionTimeout, "postcondition-timeout", 10_000, "postcondition timeout in milliseconds")
-	act.PreRunE = func(cmd *cobra.Command, _ []string) error {
-		actNthSet = cmd.Flags().Changed("nth")
-		selected := 0
-		for _, active := range []bool{actExpectURL != "", actExpectText != "", actExpectDialog, actExpectNavigation, actExpectDOMChange} {
-			if active {
-				selected++
-			}
-		}
-		if selected > 1 {
-			return usageError{errors.New("choose at most one action postcondition")}
-		}
-		if actPostconditionTimeout < 1 || actPostconditionTimeout > maxBrowserWaitMillis {
-			return usageError{fmt.Errorf("--postcondition-timeout must be between 1 and %d milliseconds", maxBrowserWaitMillis)}
-		}
-		return nil
-	}
-	cmd.AddCommand(act)
-
-	var clickHuman bool
-	click := &cobra.Command{
-		Use:   "click <ref>",
-		Short: "Click an element reference from the latest snapshot",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			clickArgs := map[string]any{"ref": args[0]}
-			if clickHuman {
-				clickArgs["human"] = true
-			}
-			return ctx.runBrowserAction(cmd, "click", clickArgs, jsonOutput)
-		},
-	}
-	click.Flags().BoolVar(&clickHuman, "human", false, "approach the element along a curved, human-like pointer path")
-	cmd.AddCommand(click)
-
-	for _, action := range []struct {
-		name  string
-		short string
-	}{
-		{name: "dblclick", short: "Double-click an element reference from the latest snapshot"},
-		{name: "focus", short: "Focus an element reference from the latest snapshot"},
-		{name: "scrollintoview", short: "Scroll an element reference into view"},
-	} {
-		cmd.AddCommand(&cobra.Command{
-			Use:   action.name + " <ref>",
-			Short: action.short,
-			Args:  exactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return ctx.runBrowserAction(cmd, action.name, map[string]any{"ref": args[0]}, jsonOutput)
-			},
-		})
-	}
-
-	var dragHuman bool
-	drag := &cobra.Command{
-		Use:   "drag <source-ref> <target-ref>",
-		Short: "Drag one element onto another",
-		Args:  exactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			dragArgs := map[string]any{"ref": args[0], "targetRef": args[1]}
-			if dragHuman {
-				dragArgs["human"] = true
-			}
-			return ctx.runBrowserAction(cmd, "drag", dragArgs, jsonOutput)
-		},
-	}
-	drag.Flags().BoolVar(&dragHuman, "human", false, "move along a curved, human-like pointer path")
-	cmd.AddCommand(drag)
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "fill <ref> <text>",
-		Short: "Replace the value of a form control",
-		Args:  exactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "fill", map[string]any{"ref": args[0], "text": args[1]}, jsonOutput)
-		},
-	})
-
 	var secretItem, secretField string
 	var secretTOTP bool
 	fillSecret := &cobra.Command{
@@ -337,42 +179,6 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(login)
 
 	cmd.AddCommand(&cobra.Command{
-		Use:   "type <ref> <text>",
-		Short: "Type text at the current cursor position in a form control",
-		Args:  exactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "type", map[string]any{"ref": args[0], "text": args[1]}, jsonOutput)
-		},
-	})
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "press <key>",
-		Short: "Press a key or modifier chord such as Enter or Control+A",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "press", map[string]any{"key": args[0]}, jsonOutput)
-		},
-	})
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "hover <ref>",
-		Short: "Move the pointer over an element",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "hover", map[string]any{"ref": args[0]}, jsonOutput)
-		},
-	})
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "highlight <ref>",
-		Short: "Visually highlight an element without changing page state",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "highlight", map[string]any{"ref": args[0]}, jsonOutput)
-		},
-	})
-
-	cmd.AddCommand(&cobra.Command{
 		Use:   "unhighlight",
 		Short: "Remove the current element highlight",
 		Args:  noArgs,
@@ -380,54 +186,6 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			return ctx.runBrowserAction(cmd, "unhighlight", nil, jsonOutput)
 		},
 	})
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "tabs",
-		Short: "List this session's browser tabs",
-		Args:  noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return ctx.runBrowserAction(cmd, "tabs", nil, jsonOutput)
-		},
-	})
-
-	tabCmd := &cobra.Command{
-		Use:   "tab",
-		Short: "Create, select, or close a browser tab",
-		Args:  noArgs,
-	}
-	tabCmd.AddCommand(&cobra.Command{
-		Use:   "new [url]",
-		Short: "Open a new tab, optionally navigating to a URL",
-		Args:  atMostOneArg,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			actionArgs := map[string]any{}
-			if len(args) == 1 {
-				actionArgs["url"] = args[0]
-			}
-			return ctx.runBrowserAction(cmd, "tab-new", actionArgs, jsonOutput)
-		},
-	})
-	tabCmd.AddCommand(&cobra.Command{
-		Use:   "select <tab-id>",
-		Short: "Make a browser tab active",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "tab-select", map[string]any{"tabId": args[0]}, jsonOutput)
-		},
-	})
-	tabCmd.AddCommand(&cobra.Command{
-		Use:   "close [tab-id]",
-		Short: "Close a browser tab, defaulting to the active tab",
-		Args:  atMostOneArg,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			actionArgs := map[string]any{}
-			if len(args) == 1 {
-				actionArgs["tabId"] = args[0]
-			}
-			return ctx.runBrowserAction(cmd, "tab-close", actionArgs, jsonOutput)
-		},
-	})
-	cmd.AddCommand(tabCmd)
 
 	devtoolsCmd := &cobra.Command{
 		Use:   "devtools",
@@ -455,139 +213,6 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		},
 	})
 	cmd.AddCommand(devtoolsCmd)
-
-	var scrollAmount int
-	scroll := &cobra.Command{
-		Use:   "scroll <up|down|left|right>",
-		Short: "Scroll the page in one direction",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(
-				cmd,
-				"scroll",
-				map[string]any{"direction": args[0], "amount": scrollAmount},
-				jsonOutput,
-			)
-		},
-	}
-	scroll.Flags().IntVar(&scrollAmount, "amount", 600, "scroll distance in CSS pixels")
-	cmd.AddCommand(scroll)
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "select <ref> <value>",
-		Short: "Select an option value",
-		Args:  exactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "select", map[string]any{"ref": args[0], "value": args[1]}, jsonOutput)
-		},
-	})
-
-	for _, checked := range []bool{true, false} {
-		action := "check"
-		short := "Check a checkbox or switch"
-		if !checked {
-			action = "uncheck"
-			short = "Uncheck a checkbox or switch"
-		}
-		cmd.AddCommand(&cobra.Command{
-			Use:   action + " <ref>",
-			Short: short,
-			Args:  exactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return ctx.runBrowserAction(cmd, action, map[string]any{"ref": args[0]}, jsonOutput)
-			},
-		})
-	}
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "get <property> [ref]",
-		Short: "Read a page or element property",
-		Long:  "Read url, title, or text from the page, or text, value, or checked from an element reference.",
-		Args:  rangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			actionArgs := map[string]any{"property": args[0]}
-			if len(args) == 2 {
-				actionArgs["ref"] = args[1]
-			}
-			return ctx.runBrowserAction(cmd, "get", actionArgs, jsonOutput)
-		},
-	})
-
-	var waitText, waitTextGone, waitSelector, waitSelectorGone, waitURL string
-	var waitMS, waitStableMS, timeoutMS int
-	var waitLoad bool
-	waitCmd := &cobra.Command{
-		Use:   "wait",
-		Short: "Wait for page load, DOM stability, time, text, selector, or URL state",
-		Args:  noArgs,
-		PreRunE: func(*cobra.Command, []string) error {
-			selected := 0
-			for _, active := range []bool{
-				waitText != "",
-				waitTextGone != "",
-				waitSelector != "",
-				waitSelectorGone != "",
-				waitURL != "",
-				waitLoad,
-				waitStableMS > 0,
-				waitMS > 0,
-			} {
-				if active {
-					selected++
-				}
-			}
-			if selected != 1 {
-				return usageError{errors.New(
-					"choose exactly one of --text, --text-gone, --selector, --selector-gone, --url, --load, --dom-stable, or --ms",
-				)}
-			}
-			if timeoutMS < 1 || timeoutMS > maxBrowserWaitMillis {
-				return usageError{fmt.Errorf("--timeout must be between 1 and %d milliseconds", maxBrowserWaitMillis)}
-			}
-			if waitMS > maxBrowserWaitMillis {
-				return usageError{fmt.Errorf("--ms must not exceed %d milliseconds", maxBrowserWaitMillis)}
-			}
-			if waitStableMS > maxBrowserWaitMillis {
-				return usageError{fmt.Errorf("--dom-stable must not exceed %d milliseconds", maxBrowserWaitMillis)}
-			}
-			if waitStableMS > timeoutMS {
-				return usageError{errors.New("--timeout must be at least as long as --dom-stable")}
-			}
-			return nil
-		},
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			args := map[string]any{"timeoutMs": timeoutMS}
-			switch {
-			case waitText != "":
-				args["text"] = waitText
-			case waitTextGone != "":
-				args["textGone"] = waitTextGone
-			case waitSelector != "":
-				args["selector"] = waitSelector
-			case waitSelectorGone != "":
-				args["selectorGone"] = waitSelectorGone
-			case waitURL != "":
-				args["url"] = waitURL
-			case waitLoad:
-				args["load"] = true
-			case waitStableMS > 0:
-				args["stableMs"] = waitStableMS
-			default:
-				args["ms"] = waitMS
-			}
-			return ctx.runBrowserAction(cmd, "wait", args, jsonOutput)
-		},
-	}
-	waitCmd.Flags().StringVar(&waitText, "text", "", "wait until visible page text contains this value")
-	waitCmd.Flags().StringVar(&waitTextGone, "text-gone", "", "wait until visible page text no longer contains this value")
-	waitCmd.Flags().StringVar(&waitSelector, "selector", "", "wait until this CSS selector exists")
-	waitCmd.Flags().StringVar(&waitSelectorGone, "selector-gone", "", "wait until this CSS selector no longer exists")
-	waitCmd.Flags().StringVar(&waitURL, "url", "", "wait until the current URL contains this value")
-	waitCmd.Flags().BoolVar(&waitLoad, "load", false, "wait until the current page finishes loading")
-	waitCmd.Flags().IntVar(&waitStableMS, "dom-stable", 0, "wait until the DOM has not mutated for this many milliseconds")
-	waitCmd.Flags().IntVar(&waitMS, "ms", 0, "wait for a fixed number of milliseconds")
-	waitCmd.Flags().IntVar(&timeoutMS, "timeout", 10_000, "condition timeout in milliseconds")
-	cmd.AddCommand(waitCmd)
 
 	var screenshotBase64, screenshotAnnotate bool
 	screenshot := &cobra.Command{
@@ -676,40 +301,6 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		})
 	}
 	cmd.AddCommand(networkCmd)
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "frame <ref|main>",
-		Short: "Switch automation into a frame or back to the main document",
-		Args:  exactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runBrowserAction(cmd, "frame", map[string]any{"target": args[0]}, jsonOutput)
-		},
-	})
-
-	dialogCmd := &cobra.Command{Use: "dialog", Short: "Inspect or handle a page dialog", Args: noArgs}
-	dialogCmd.AddCommand(&cobra.Command{
-		Use:   "accept [text]",
-		Short: "Accept a dialog, optionally supplying prompt text",
-		Args:  atMostOneArg,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			actionArgs := map[string]any{"operation": "accept"}
-			if len(args) == 1 {
-				actionArgs["text"] = args[0]
-			}
-			return ctx.runBrowserAction(cmd, "dialog", actionArgs, jsonOutput)
-		},
-	})
-	for _, operation := range []string{"dismiss", "status"} {
-		dialogCmd.AddCommand(&cobra.Command{
-			Use:   operation,
-			Short: operation + " the current page dialog",
-			Args:  noArgs,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return ctx.runBrowserAction(cmd, "dialog", map[string]any{"operation": operation}, jsonOutput)
-			},
-		})
-	}
-	cmd.AddCommand(dialogCmd)
 
 	cmd.AddCommand(newBrowserTargetCommand(ctx, &jsonOutput))
 	cmd.AddCommand(newBrowserChromeCommand(ctx, &jsonOutput))
@@ -853,7 +444,23 @@ func withApprovalHint(stderr io.Writer, run func() error) error {
 	return err
 }
 
+// browserChangeReportingActions are page actions whose result can report what
+// they changed on the page. The CLI asks for that report on every one, so an
+// agent sees an action's effect without another snapshot.
+var browserChangeReportingActions = map[string]bool{
+	"click": true, "dblclick": true, "check": true, "uncheck": true, "fill": true,
+	"type": true, "select": true, "press": true, "drag": true,
+}
+
 func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, args map[string]any, jsonOutput bool) error {
+	if browserChangeReportingActions[action] {
+		withReport := make(map[string]any, len(args)+1)
+		for key, value := range args {
+			withReport[key] = value
+		}
+		withReport["reportChanges"] = true
+		args = withReport
+	}
 	var resp browserCommandResponseDTO
 	call := func() (err error) {
 		resp, err = c.browserAction(cmd.Context(), action, args)
@@ -881,10 +488,10 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 	if action == "fill-secret" || action == "login" {
 		return writeBrowserCredentialResult(cmd, action, result)
 	}
-	if action == "act" {
-		return writeBrowserActResult(cmd, result)
-	}
 	if action == "snapshot" {
+		if err := writeBrowserSettleNote(cmd.OutOrStdout(), result); err != nil {
+			return err
+		}
 		if kind, ok := result["kind"].(string); ok {
 			return writeBrowserSnapshotDelta(cmd, kind, result)
 		}
@@ -949,12 +556,95 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 	if strings.HasPrefix(action, "network-") {
 		return writeBrowserNetworkResult(cmd, action, result)
 	}
+	if change, ok := result["change"].(map[string]any); ok {
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Browser "+action+" completed."); err != nil {
+			return err
+		}
+		return writeBrowserChange(cmd.OutOrStdout(), change)
+	}
 	if currentURL, ok := result["url"].(string); ok && currentURL != "" {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), browserUntrustedText(currentURL))
 		return err
 	}
 	_, err := fmt.Fprintln(cmd.OutOrStdout(), "Browser "+action+" completed.")
 	return err
+}
+
+// writeBrowserChange prints what an action changed on the page, as the
+// browser host reported it. Page text stays inside the untrusted markers.
+func writeBrowserChange(w io.Writer, change map[string]any) error {
+	status, _ := change["status"].(string)
+	currentURL, _ := change["url"].(string)
+	var b strings.Builder
+	switch status {
+	case "changed":
+		var counts []string
+		for _, key := range []string{"changed", "added", "removed"} {
+			if n := numberInt(change[key]); n > 0 {
+				counts = append(counts, fmt.Sprintf("%d %s", n, key))
+			}
+		}
+		var lines []string
+		for _, raw := range anySlice(change["lines"]) {
+			if line, ok := raw.(string); ok {
+				lines = append(lines, line)
+			}
+		}
+		fmt.Fprintf(&b, "Page changes (%s):\n%s\n", strings.Join(counts, ", "), browserUntrustedText(strings.Join(lines, "\n")))
+		if omitted := numberInt(change["omitted"]); omitted > 0 {
+			fmt.Fprintf(&b, "%d more change lines not shown; run `ao browser snapshot` to read the whole page.\n", omitted)
+		}
+	case "replaced":
+		fmt.Fprintf(&b, "Most of the page changed (%d changed, %d added, %d removed); run `ao browser snapshot` to read it.\n",
+			numberInt(change["changed"]), numberInt(change["added"]), numberInt(change["removed"]))
+	case "unchanged":
+		fmt.Fprintf(&b, "No page change seen within %.1f s.\n", browserSeconds(change["waitedMs"]))
+	case "navigated":
+		b.WriteString("The page navigated; run `ao browser snapshot` to read it:\n" + browserUntrustedText(currentURL) + "\n")
+		currentURL = ""
+	case "navigating":
+		fmt.Fprintf(&b, "A navigation started and was still waiting for the server after %.1f s; "+
+			"run `ao browser snapshot`, which waits for the new page.\n", browserSeconds(change["waitedMs"]))
+	case "unavailable":
+		reason, _ := change["reason"].(string)
+		b.WriteString("No change report: " + reason + "\n")
+	default:
+		return nil
+	}
+	if stillLoading, _ := change["stillLoading"].(bool); stillLoading {
+		fmt.Fprintf(&b, "The page was still loading or changing after %.1f s; "+
+			"run `ao browser snapshot` to read it once it settles.\n", browserSeconds(change["waitedMs"]))
+	}
+	if currentURL != "" {
+		b.WriteString("The page URL is now:\n" + browserUntrustedText(currentURL) + "\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// writeBrowserSettleNote warns that a snapshot was read before the page
+// settled: the browser host waits for that only so long.
+func writeBrowserSettleNote(w io.Writer, result map[string]any) error {
+	settle, _ := result["settle"].(map[string]any)
+	busy, _ := settle["busy"].(string)
+	seconds := browserSeconds(settle["waitedMs"])
+	var note string
+	switch busy {
+	case "navigation":
+		note = fmt.Sprintf("A navigation was still waiting for the server after %.1f s; this snapshot shows the page before it.", seconds)
+	case "loading":
+		note = fmt.Sprintf("The page was still loading after %.1f s; this snapshot may be incomplete.", seconds)
+	case "changing":
+		note = fmt.Sprintf("The page was still changing after %.1f s; this snapshot may be incomplete.", seconds)
+	default:
+		return nil
+	}
+	_, err := fmt.Fprintln(w, note)
+	return err
+}
+
+func browserSeconds(milliseconds any) float64 {
+	return float64(numberInt(milliseconds)) / 1000
 }
 
 func browserUntrustedText(value string) string {
@@ -1018,72 +708,6 @@ func writeBrowserSnapshotDelta(cmd *cobra.Command, kind string, result map[strin
 			return err
 		}
 		_, err = fmt.Fprintln(out, browserUntrustedText(string(encoded)))
-		return err
-	}
-}
-
-func writeBrowserActResult(cmd *cobra.Command, result map[string]any) error {
-	outcome, _ := result["outcome"].(string)
-	switch outcome {
-	case "matched":
-		candidate, _ := result["candidate"].(map[string]any)
-		role, _ := candidate["role"].(string)
-		name, _ := candidate["name"].(string)
-		ref, _ := result["resolvedRef"].(string)
-		retried, _ := result["retried"].(bool)
-		suffix := ""
-		if retried {
-			suffix = " (after retrying a stale reference)"
-		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Element matched; input dispatched: %s [ref=%s]%s\n%s\n", role, ref, suffix, browserUntrustedText(name)); err != nil {
-			return err
-		}
-		if postcondition, ok := result["postcondition"].(map[string]any); ok {
-			status, _ := postcondition["status"].(string)
-			kind, _ := postcondition["kind"].(string)
-			reason, _ := postcondition["reason"].(string)
-			if reason != "" {
-				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Postcondition %s: %s (%s)\n", kind, status, reason)
-				return err
-			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Postcondition %s: %s\n", kind, status)
-			return err
-		}
-		if navigation, ok := result["navigation"].(map[string]any); ok {
-			status, _ := navigation["status"].(string)
-			reason, _ := navigation["reason"].(string)
-			if status == "cancelled" {
-				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Navigation: cancelled (%s)\n", reason)
-				return err
-			}
-		}
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "No application postcondition requested; element matching is not proof of application success.")
-		return err
-	case "ambiguous":
-		candidates, _ := result["candidates"].([]any)
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Ambiguous — multiple elements matched equally well:"); err != nil {
-			return err
-		}
-		for _, raw := range candidates {
-			candidate, _ := raw.(map[string]any)
-			role, _ := candidate["role"].(string)
-			name, _ := candidate["name"].(string)
-			ref, _ := candidate["ref"].(string)
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s [ref=%s]\n%s\n", role, ref, browserUntrustedText(name)); err != nil {
-				return err
-			}
-		}
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "Pick a ref and act/click directly, retry with --nth, or refine the instruction.")
-		return err
-	case "no-match":
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "No element matched that instruction. Latest snapshot:"); err != nil {
-			return err
-		}
-		text, _ := result["snapshot"].(string)
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), browserUntrustedText(text))
-		return err
-	default:
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "Browser act completed.")
 		return err
 	}
 }
