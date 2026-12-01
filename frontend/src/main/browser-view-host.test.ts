@@ -7797,8 +7797,107 @@ describe("browser engine commands", () => {
 			dispose: vi.fn(async () => undefined),
 		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
 		const page = setupHost(runtime, extra);
-		return { ...page, run };
+		return { ...page, run, runtime };
 	}
+
+	describe("a click another element covers", () => {
+		const covered = () =>
+			Object.assign(new Error("Element '@e1' is covered by <div> at its click point, so the input would land on that element instead."), {
+				code: "ELEMENT_COVERED",
+			});
+		// The engine's box for the target (y in CSS pixels from the top of the
+		// view) and a 600-pixel-high view.
+		function coveredHost(boxY: number) {
+			const page = setupEngineHost({});
+			page.run.mockImplementation(async (_sessionId: string, argv: string[]) => ({
+				command: argv[0],
+				stdout: argv[0] === "get" ? JSON.stringify({ success: true, data: { x: 10, y: boxY, width: 80, height: 20 } }) : "Done",
+				stderr: "",
+				exitCode: 0,
+				untrustedExternalContent: true as const,
+			}));
+			Object.assign(page.webContents, {
+				executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, scripts: Array<{ code: string }>) =>
+					scripts[0]?.code === "innerHeight" ? 600 : undefined,
+				),
+			});
+			const runAction = page.runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+			const actions = () => runAction.mock.calls.map((call: unknown[]) => [call[1], call[2]]);
+			return { ...page, runAction, actions };
+		}
+
+		it("scrolls the target to the middle of the view and clicks once more", async () => {
+			const { host, runAction, actions, run } = coveredHost(50);
+			runAction.mockRejectedValueOnce(covered());
+			await host.execute("sess-1", "tabs");
+
+			await host.execute("sess-1", "click", { ref: "e1" });
+
+			expect(run).toHaveBeenCalledWith("sess-1", ["get", "box", "@e1", "--json"], expect.anything(), undefined);
+			// 50 + 20 / 2 - 600 / 2 = -240: scroll up 240 pixels.
+			expect(actions().filter(([action]) => action !== "tab-select")).toEqual([
+				["click", { ref: "e1" }],
+				["scroll", { direction: "up", amount: 240 }],
+				["click", { ref: "e1" }],
+			]);
+		});
+
+		it("reports the refusal when the target is still covered, after one more try", async () => {
+			const { host, runAction, actions } = coveredHost(500);
+			runAction.mockImplementation(async (_sessionId: string, action: string) => {
+				if (action === "click") throw covered();
+				return {};
+			});
+			await host.execute("sess-1", "tabs");
+
+			await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({ code: "ELEMENT_COVERED" });
+			expect(actions().filter(([action]) => action === "click")).toHaveLength(2);
+		});
+
+		it("keeps the refusal when the target is already in the middle of the view", async () => {
+			const { host, runAction, actions } = coveredHost(290);
+			runAction.mockRejectedValueOnce(covered());
+			await host.execute("sess-1", "tabs");
+
+			await expect(host.execute("sess-1", "check", { ref: "e1" })).rejects.toMatchObject({ code: "ELEMENT_COVERED" });
+			expect(actions().filter(([action]) => action === "scroll" || action === "check")).toEqual([["check", { ref: "e1" }]]);
+		});
+
+		it("never retries any other failure", async () => {
+			const { host, runAction, actions, run } = coveredHost(50);
+			runAction.mockRejectedValueOnce(Object.assign(new Error("Element not found"), { code: "AGENT_BROWSER_COMMAND_FAILED" }));
+			await host.execute("sess-1", "tabs");
+
+			await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({ code: "AGENT_BROWSER_COMMAND_FAILED" });
+			expect(actions().filter(([action]) => action === "click")).toHaveLength(1);
+			expect(run).not.toHaveBeenCalled();
+		});
+
+		it("retries a covered click written in the engine's syntax against its selector", async () => {
+			const { host, run } = coveredHost(700);
+			let clicks = 0;
+			run.mockImplementation(async (_sessionId: string, argv: string[]) => {
+				if (argv[0] === "click" && ++clicks === 1) throw covered();
+				return {
+					command: argv[0],
+					stdout: argv[0] === "get" ? JSON.stringify({ success: true, data: { x: 0, y: 700, width: 80, height: 20 } }) : "Done",
+					stderr: "",
+					exitCode: 0,
+					untrustedExternalContent: true as const,
+				};
+			});
+			await host.execute("sess-1", "tabs");
+
+			const result = (await host.execute("sess-1", "engine", { argv: ["click", "#save"] })) as Record<string, unknown>;
+
+			expect(result.output).toBe("Done");
+			expect(run.mock.calls.map((call) => call[1])).toEqual([
+				["click", "#save"],
+				["get", "box", "#save", "--json"],
+				["click", "#save"],
+			]);
+		});
+	});
 
 	it("runs an agent's engine command on its tab as written and redacts addresses in the output", async () => {
 		const { host, run } = setupEngineHost({ get: "https://shop.example/pay?token=s3cret" });

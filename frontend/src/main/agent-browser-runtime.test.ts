@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+	coveredCode,
 	AgentBrowserRuntime,
 	AGENT_BROWSER_UNIX_SOCKET_PATH_MAX_BYTES,
 	BROWSER_RUNTIME_RECLAIM_GRACE_MS,
@@ -38,6 +39,17 @@ describe("agent-browser command policy", () => {
 		]) {
 			expect(() => validateAgentBrowserArguments(args)).toThrow();
 		}
+	});
+
+	it("recognizes agent-browser's refusal of a covered click point, and nothing else", () => {
+		expect(
+			coveredCode(
+				"Element '@e1' is covered by <div> at its click point, so the input would land on that element instead. Dismiss or interact with the covering element first (it is often a dialog, banner, or sticky header).",
+			),
+		).toBe("ELEMENT_COVERED");
+		expect(coveredCode("✗ Element '#save' is covered by <header class=\"top\"> at its click point, so …")).toBe("ELEMENT_COVERED");
+		expect(coveredCode("Element not found: #save")).toBeUndefined();
+		expect(coveredCode("The banner is covered by snow")).toBeUndefined();
 	});
 
 	it("lets agents send page commands in the engine's syntax, but not tabs, keys, or script", () => {

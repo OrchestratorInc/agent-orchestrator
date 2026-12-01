@@ -46,6 +46,11 @@ on what you saw:
 
 Never guess a ref you have not seen in the current page's snapshot.
 
+When another element covers the one you click (a sticky header or a banner),
+Orchestrator scrolls it to the middle of the view and clicks once more. If it is
+still covered, the command fails with `ELEMENT_COVERED`: dismiss whatever covers
+it first, such as a dialog or a cookie banner.
+
 ## Do a multi-step task in one call
 
 Every `ao browser` command costs you a full turn, and turns, not the browser,

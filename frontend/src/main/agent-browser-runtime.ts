@@ -236,12 +236,10 @@ export class AgentBrowserRuntime {
 			// A failed --json command exits 1 with its envelope on stdout. Classify
 			// it like any other envelope so a stale ref reaches act's retry and a
 			// wait timeout reaches postcondition observation.
+			const message = result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`;
 			throw (
 				failedEnvelopeError(result.stdout) ??
-				runtimeError(
-					"AGENT_BROWSER_COMMAND_FAILED",
-					result.stderr.trim() || result.stdout.trim() || `agent-browser exited with code ${result.exitCode}`,
-				)
+				runtimeError(coveredCode(message) ?? "AGENT_BROWSER_COMMAND_FAILED", message)
 			);
 		}
 		return { ...result, command: args[0], untrustedExternalContent: true };
@@ -891,7 +889,7 @@ function failedEnvelopeError(stdout: string): (Error & { code: string }) | undef
 
 function envelopeFailure(error: unknown): Error & { code: string } {
 	return runtimeError(
-		staleReferenceCode(error) ?? waitTimeoutCode(error) ?? "AGENT_BROWSER_COMMAND_FAILED",
+		staleReferenceCode(error) ?? waitTimeoutCode(error) ?? coveredCode(stringError(error)) ?? "AGENT_BROWSER_COMMAND_FAILED",
 		stringError(error) || "Browser automation failed",
 	);
 }
@@ -942,6 +940,14 @@ function stringError(value: unknown): string {
 const STALE_REFERENCE_MESSAGE =
 	/^(?:Unknown ref:|Could not locate element with|Stale ref for role=|Ref @?e\d+ is from a document that is no longer loaded)/;
 const WAIT_TIMEOUT_MESSAGE = /^Wait timed out after \d+ms$/;
+// agent-browser refuses input whose point another element covers ("Element
+// '@e3' is covered by <div> at its click point, …") before dispatching it.
+const COVERED_MESSAGE = /is covered by <[^>]*> at its click point/;
+
+/** ELEMENT_COVERED when agent-browser refused input because another element covers its target. */
+export function coveredCode(message: string): "ELEMENT_COVERED" | undefined {
+	return COVERED_MESSAGE.test(message) ? "ELEMENT_COVERED" : undefined;
+}
 
 // Preserve only the stale-reference signal needed by `act`. Other native
 // command failures stay generic so tab drift and close recovery paths continue

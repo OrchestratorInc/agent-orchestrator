@@ -5285,6 +5285,47 @@ export function createBrowserViewHost(
           const watched = watch ? { watch, evident: SELF_EVIDENT_ACTIONS.has(verb) } : undefined;
           return { ...result, change: await observeActionChange(before, baseline, watched) };
         };
+        // agent-browser refuses input whose point another element covers (a
+        // sticky header, a banner) before dispatching anything. Scroll the
+        // target to the middle of the view and try once more; each attempt is
+        // its own queued operation, so an approval binding is checked again. A
+        // page that cannot scroll the target clear keeps the first refusal.
+        const centerAgentTarget = async (target: string): Promise<boolean> => {
+          try {
+            const box = (await runNative("get", {}, signal, undefined, async () => {
+              const ran = await options.agentBrowserRuntime!.run(
+                sessionId,
+                ["get", "box", /^@?e\d+$/.test(target) ? `@${target.replace(/^@/, "")}` : target, "--json"],
+                agentBrowserTargets(session),
+                signal,
+              );
+              return parseAgentBrowserJSON(ran.stdout);
+            })) as Record<string, unknown>;
+            const viewport = await agentEntry(session).view.webContents.executeJavaScriptInIsolatedWorld(
+              APPROVAL_DESCRIBE_WORLD_ID,
+              [{ code: "innerHeight" }],
+            );
+            const { y, height } = box;
+            if (typeof y !== "number" || typeof height !== "number" || typeof viewport !== "number") return false;
+            const offset = Math.round(y + height / 2 - viewport / 2);
+            if (Math.abs(offset) < 2) return false;
+            await runNative("scroll", { direction: offset > 0 ? "down" : "up", amount: Math.min(Math.abs(offset), 5_000) });
+            return true;
+          } catch (error) {
+            if (signal?.aborted) throw error;
+            return false;
+          }
+        };
+        const retryCovered = async <T,>(target: string | undefined, attempt: () => Promise<T>): Promise<T> => {
+          try {
+            return await attempt();
+          } catch (error) {
+            const code = (error as { code?: unknown } | null)?.code;
+            if (!target || code !== "ELEMENT_COVERED" || signal?.aborted) throw error;
+            if (!(await centerAgentTarget(target))) throw error;
+            return attempt();
+          }
+        };
         switch (action) {
           case "open": {
             const url = stringArg(
@@ -5395,10 +5436,12 @@ export function createBrowserViewHost(
               "ref is required",
             );
             return withActionChange(() =>
-              runNative(action, {
-                ref,
-                ...(args.human === true ? { human: true } : {}),
-              }, signal, args.human === true ? async () => assertPanelPainted(session) : undefined),
+              retryCovered(ref, () =>
+                runNative(action, {
+                  ref,
+                  ...(args.human === true ? { human: true } : {}),
+                }, signal, args.human === true ? async () => assertPanelPainted(session) : undefined),
+              ),
             );
           }
           case "dblclick":
@@ -5410,20 +5453,22 @@ export function createBrowserViewHost(
               "REFERENCE_REQUIRED",
               "ref is required",
             );
-            return withActionChange(() => runNative(action, { ref }));
+            return withActionChange(() => retryCovered(ref, () => runNative(action, { ref })));
           }
           case "focus":
           case "hover":
           case "highlight":
-          case "scrollintoview":
-            return runNative(action, {
-              ref: stringArg(
-                args,
-                "ref",
-                "REFERENCE_REQUIRED",
-                "ref is required",
-              ),
-            });
+          case "scrollintoview": {
+            const ref = stringArg(
+              args,
+              "ref",
+              "REFERENCE_REQUIRED",
+              "ref is required",
+            );
+            return action === "hover"
+              ? retryCovered(ref, () => runNative(action, { ref }))
+              : runNative(action, { ref });
+          }
           case "fill":
           case "type": {
             const nativeArgs = {
@@ -5636,7 +5681,11 @@ export function createBrowserViewHost(
             // A command that acts on the page reports what it changed, as
             // Orchestrator's own click and fill do.
             const verb = internal ? undefined : engineChangingVerb(argv);
-            const ran = verb ? await withActionChange(dispatchEngine, undefined, verb) : await dispatchEngine();
+            // `click "#save"`: the element a covered click aims at, to scroll clear.
+            const coveredTarget =
+              !internal && ENGINE_COVERABLE_COMMANDS.has(argv[0]!) && argv[1] && !argv[1].startsWith("-") ? argv[1] : undefined;
+            const attempt = () => retryCovered(coveredTarget, dispatchEngine);
+            const ran = verb ? await withActionChange(attempt, undefined, verb) : await attempt();
             return {
               output: sanitizeURLsInText(typeof ran.output === "string" ? ran.output : ""),
               ...("change" in ran && ran.change ? { change: ran.change } : {}),
@@ -6194,6 +6243,10 @@ const ACTION_CHANGE_RECHECK_DELAYS_MS = [150, 350];
 // Actions that change a value without changing the DOM: their effect is
 // certain, so the wait after them looks only for the page to go quiet.
 const SELF_EVIDENT_ACTIONS = new Set(["fill", "type", "select", "check", "uncheck"]);
+
+// Engine commands that aim the pointer at one element, which another element
+// can cover.
+const ENGINE_COVERABLE_COMMANDS = new Set(["click", "dblclick", "check", "uncheck", "hover"]);
 
 // Engine verbs that act on the page, so their result reports what changed.
 const ENGINE_CHANGING_VERBS = new Set(["click", "dblclick", "fill", "type", "check", "uncheck", "select", "drag"]);
