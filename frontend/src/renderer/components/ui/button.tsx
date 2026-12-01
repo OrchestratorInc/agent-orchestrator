@@ -18,7 +18,7 @@ import { cn } from "../../lib/utils";
 export const GHOST_PILL_CLASS = [
 	"relative isolate hover:bg-transparent data-[state=open]:bg-transparent",
 	"before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0",
-	"before:transition-none hover:before:transition-[inset] focus-visible:before:transition-[inset] active:before:transition-[inset] before:duration-normal before:ease-[var(--ease-out)] motion-reduce:before:inset-0 motion-reduce:before:transition-none!",
+	"before:transition-none hover:before:transition-[inset] focus-visible:before:transition-[inset] active:before:transition-[inset] before:duration-normal before:ease-out motion-reduce:before:inset-0 motion-reduce:before:transition-none!",
 	"hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100",
 	"active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active",
 	"aria-pressed:before:inset-0 aria-pressed:before:opacity-100 aria-pressed:before:bg-interactive-active aria-pressed:text-foreground",
@@ -29,7 +29,7 @@ export const GHOST_PILL_CLASS = [
 // The default 16px icon size has zero specificity (`:where`) so a caller's
 // `[&_svg]:size-*` always wins over it.
 const buttonVariants = cva(
-	"group/button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-(--radius-control) border bg-clip-padding text-sm font-normal transition-[background-color,border-color,color,box-shadow,opacity] duration-[200ms] ease-out outline-none select-none motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [:where(&_svg:not([class*='size-']))]:size-4",
+	"group/button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-(--radius-control) border bg-clip-padding text-sm font-normal transition-[background-color,border-color,color,box-shadow,opacity] duration-moderate ease-out outline-none select-none motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [:where(&_svg:not([class*='size-']))]:size-4",
 	{
 		variants: {
 			variant: {

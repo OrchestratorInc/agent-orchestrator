@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { useReducedMotion } from "motion/react";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useResizable } from "../hooks/useResizable";
-import { INSPECTOR_SEPARATOR_RESERVE_PX, inspectorMaxWidthPx } from "../lib/inspector-width";
+import { INSPECTOR_SEPARATOR_RESERVE_PX, INSPECTOR_SWEEP_END, INSPECTOR_SWEEP_START, inspectorMaxWidthPx } from "../lib/inspector-width";
+import { stepSpring, type SpringState } from "../lib/motion";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import type { InspectorView } from "../stores/ui-store";
@@ -11,6 +12,8 @@ import { ResizeHandle } from "./ResizeHandle";
 const inspectorWidthVar = "--ao-inspector-w";
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
 export const INSPECTOR_SPRING_MS = 300;
+/** A sweep's backstop: a hidden window runs no animation frames, so its spring never lands. */
+const INSPECTOR_SWEEP_BACKSTOP_MS = 1_000;
 export const INSPECTOR_SPRING_EASING = "linear(0, 0.333 12.5%, 0.642 25%, 0.813 37.5%, 0.902 50%, 0.949 62.5%, 0.974 75%, 0.986 87.5%, 1)";
 
 export type InspectorSizing = {
@@ -161,6 +164,7 @@ export function SessionInspectorRail({
 		isOpen,
 		quickDetailsOpen,
 		quickDetailsDocked,
+		fromInspector: false,
 		animate: false,
 	});
 	if (
@@ -174,9 +178,13 @@ export function SessionInspectorRail({
 			isOpen,
 			quickDetailsOpen,
 			quickDetailsDocked,
+			// Sticky through a run of retargets until the motion lands.
+			fromInspector: motionState.isOpen || (motionState.animate && motionState.fromInspector),
 			animate: motionState.sessionKey === sessionKey,
 		});
 	}
+	// Which mode the rail last opened in, so a closing rail keeps that mode's
+	// width and chrome until it is swept away.
 	const [lastOpenMode, setLastOpenMode] = useState<"inspector" | "quick-details">(
 		isOpen ? "inspector" : "quick-details",
 	);
@@ -184,73 +192,114 @@ export function SessionInspectorRail({
 	else if (!isOpen && quickDetailsOpen && lastOpenMode !== "quick-details") setLastOpenMode("quick-details");
 	const [railSettledClosed, setRailSettledClosed] = useState(!railExpanded);
 	if (railExpanded && railSettledClosed) setRailSettledClosed(false);
-	// The toggle owns the transition only until it lands, so later width-var
-	// changes (window reclamp, view profile) never inherit it. Expiring also
-	// settles a close whose transitionend was skipped (e.g. a hidden window).
+	// The toggle owns the geometry only until its spring lands, so later
+	// width-var changes (window reclamp, view profile) never inherit it. The
+	// backstop also settles a close in a hidden window, which runs no frames.
+	const endMotion = useCallback((ended: typeof motionState) => {
+		setMotionState((state) => (state === ended ? { ...state, animate: false } : state));
+	}, []);
 	useEffect(() => {
 		if (!motionState.animate) return;
-		const timer = window.setTimeout(
-			() => setMotionState((state) => (state === motionState ? { ...state, animate: false } : state)),
-			INSPECTOR_SPRING_MS + 100,
-		);
+		const timer = window.setTimeout(() => endMotion(motionState), INSPECTOR_SWEEP_BACKSTOP_MS);
 		return () => window.clearTimeout(timer);
-	}, [motionState]);
+	}, [endMotion, motionState]);
 	const animate = !prefersReducedMotion && motionState.animate;
 	const motionMode = animate ? "animated" : "instant";
 	const inspectorHidden = !isOpen && settledClosed;
 	const containerHidden = !railExpanded && settledClosed && railSettledClosed;
-	// Settle a full-inspector close before paint when it is instant, otherwise
-	// when the width morph (to Quick Details) or slide-out (to closed) ends.
-	useLayoutEffect(() => {
-		if (isOpen || settledClosed || !onCloseAnimationComplete) return;
-		if (!animate) {
-			onCloseAnimationComplete();
-			return;
-		}
-		const panel = panelRef.current;
-		const expectedProp = quickDetailsOpen ? "width" : "transform";
-		const onTransitionEnd = (event: TransitionEvent) => {
-			if (event.target === panel && event.propertyName === expectedProp) onCloseAnimationComplete();
-		};
-		panel?.addEventListener("transitionend", onTransitionEnd);
-		return () => panel?.removeEventListener("transitionend", onTransitionEnd);
-	}, [animate, isOpen, onCloseAnimationComplete, quickDetailsOpen, settledClosed]);
-	// Settle the shared container itself when sliding completely closed.
-	useLayoutEffect(() => {
-		if (railExpanded || railSettledClosed) return;
-		if (!animate) {
-			setRailSettledClosed(true);
-			return;
-		}
-		const panel = panelRef.current;
-		const onTransitionEnd = (event: TransitionEvent) => {
-			if (event.target === panel && event.propertyName === "transform") setRailSettledClosed(true);
-		};
-		panel?.addEventListener("transitionend", onTransitionEnd);
-		const fallbackTimer = window.setTimeout(() => setRailSettledClosed(true), INSPECTOR_SPRING_MS + 100);
-		return () => {
-			panel?.removeEventListener("transitionend", onTransitionEnd);
-			window.clearTimeout(fallbackTimer);
-		};
-	}, [animate, railExpanded, railSettledClosed]);
-
 	const inspectorWidth = `var(${inspectorWidthVar}, ${sizing.defaultWidth}px)`;
 	const quickDetailsWidth = `${quickDetailsWidthPx}px`;
-	const gapWidth = isOpen ? inspectorWidth : 0;
-	const panelWidth = isOpen
+	// Quick Details floats below the topbar, so only the full inspector takes a
+	// column out of the session.
+	const gapWidth = isOpen ? inspectorWidth : "0px";
+	// A motion to or from the inspector keeps the inspector's box until it
+	// lands: the Quick Details card is pinned to the box's right edge, so the
+	// sweep simply narrows to it instead of the box snapping to the card's width.
+	const panelWidth = isOpen || (animate && motionState.fromInspector)
 		? inspectorWidth
-		: quickDetailsOpen
+		: quickDetailsOpen || lastOpenMode === "quick-details"
 			? quickDetailsWidth
-			: lastOpenMode === "quick-details"
-				? quickDetailsWidth
-				: inspectorWidth;
-	// A closing Quick Details keeps its transparent chrome until the slide-out
-	// settles; otherwise the container's background and border flash in mid-slide.
+			: inspectorWidth;
+	// A closing Quick Details keeps its transparent chrome until the sweep
+	// lands; otherwise the container's background and border flash in mid-sweep.
 	const railMode = isOpen
 		? "inspector"
 		: quickDetailsOpen || (lastOpenMode === "quick-details" && !railSettledClosed)
 			? "quick-details"
 			: "closed";
+	// The panel never moves: it sits at its open position and a clip sweeps
+	// across it from the right, so the content is revealed in place like the
+	// left sidebar's rail. Two springs run together frame by frame: the gap (the
+	// column the session gives up) and the reveal (how much of the panel shows).
+	// They match for the full inspector; Quick Details reveals its card without
+	// taking a column. Their state outlives a toggle, so reversing mid-sweep
+	// keeps the velocity: the rail slows, turns and lands, where a CSS
+	// transition would replay its reversal in a fraction of its duration and snap.
+	const springRef = useRef<{ gap: SpringState; reveal: SpringState } | null>(null);
+	const restModeRef = useRef<"inspector" | "quick-details" | "closed">(isOpen ? "inspector" : quickDetailsOpen ? "quick-details" : "closed");
+	useLayoutEffect(() => {
+		const gap = gapRef.current;
+		const panel = panelRef.current;
+		if (!gap || !panel) return;
+		if (!animate) {
+			const sweeping = springRef.current !== null;
+			springRef.current = null;
+			restModeRef.current = isOpen ? "inspector" : quickDetailsOpen ? "quick-details" : "closed";
+			gap.style.width = gapWidth;
+			panel.style.removeProperty("clip-path");
+			if (sweeping) gap.dispatchEvent(new Event(INSPECTOR_SWEEP_END, { bubbles: true }));
+			return;
+		}
+		const full = panel.getBoundingClientRect().width;
+		const quick = Math.min(quickDetailsWidthPx, full);
+		const gapTarget = isOpen ? full : 0;
+		const revealTarget = isOpen ? full : quickDetailsOpen ? quick : 0;
+		if (!springRef.current) {
+			const rest = restModeRef.current;
+			springRef.current = {
+				gap: { x: rest === "inspector" ? full : 0, v: 0 },
+				reveal: { x: rest === "inspector" ? full : rest === "quick-details" ? quick : 0, v: 0 },
+			};
+		}
+		const springs = springRef.current;
+		// Every retarget, so a long run of toggles keeps the page tracking.
+		gap.dispatchEvent(new Event(INSPECTOR_SWEEP_START, { bubbles: true }));
+		const paint = () => {
+			gap.style.width = `${springs.gap.x}px`;
+			const covered = full - springs.reveal.x;
+			// Fully open, the class's clip (2px out for the resize line) applies.
+			if (covered > 0.5) panel.style.clipPath = `inset(0 0 0 ${covered}px)`;
+			else panel.style.removeProperty("clip-path");
+		};
+		paint();
+		let frame = 0;
+		let last: number | null = null;
+		const tick = (now: number) => {
+			const dt = last === null ? 1 / 60 : (now - last) / 1000;
+			last = now;
+			const gapLanded = stepSpring(springs.gap, gapTarget, dt);
+			const revealLanded = stepSpring(springs.reveal, revealTarget, dt);
+			paint();
+			if (gapLanded && revealLanded) {
+				endMotion(motionState);
+				return;
+			}
+			frame = window.requestAnimationFrame(tick);
+		};
+		frame = window.requestAnimationFrame(tick);
+		return () => window.cancelAnimationFrame(frame);
+	}, [animate, endMotion, gapWidth, isOpen, motionState, quickDetailsOpen, quickDetailsWidthPx]);
+	// Settle a full-inspector close before paint once its sweep has landed (or
+	// when it is instant), whether it closed outright or handed over to Quick Details.
+	useLayoutEffect(() => {
+		if (isOpen || settledClosed || !onCloseAnimationComplete || animate) return;
+		onCloseAnimationComplete();
+	}, [animate, isOpen, onCloseAnimationComplete, settledClosed]);
+	// Settle the shared container itself once it is swept completely closed.
+	useLayoutEffect(() => {
+		if (railExpanded || railSettledClosed || animate) return;
+		setRailSettledClosed(true);
+	}, [animate, railExpanded, railSettledClosed]);
 
 	// The rail clips to its box except 2px past its left edge: the resize line is
 	// centered on the divider, which can be the session column's last pixel just

@@ -17,6 +17,8 @@ import {
 	useRef,
 	useState,
 	type CSSProperties,
+	type ReactNode,
+	type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -89,7 +91,7 @@ import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
 import { sessionBrowserUnavailable } from "../lib/artifact-preview";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
-import { SessionInspector } from "./SessionInspector";
+import { InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
 	QUICK_DETAILS_INSET_PX,
@@ -105,7 +107,7 @@ import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to
 import { PRTabChip, PRTabPane } from "./PRTabPane";
 import { activatePRTab, closePRTab, deactivatePRTab, prTabKey, prTabUrl, usePRTabs, type PRTabsState } from "../lib/pr-tabs";
 import { usePRViewEnabled } from "../lib/pr-view";
-import { useModularSidebarEnabled } from "../lib/modular-sidebar";
+import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import type { ArtifactOpenRequest } from "./SessionArtifactsView";
@@ -196,6 +198,7 @@ import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
+import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
 	INSPECTOR_SEPARATOR_RESERVE_PX,
@@ -292,6 +295,143 @@ function reviewerChatFromReviews(data?: ReviewsResponse): ReviewerChatTarget | u
 	const surface = workingReviewerSurface(data) ?? data?.reviewerSurface;
 	if (surface?.mode !== "chat" || !surface.reviewId) return undefined;
 	return { reviewId: surface.reviewId, harness: surface.harness || "codex" };
+}
+
+/**
+ * Owns the inspector rail's open state. Opening or closing the rail re-renders
+ * this host, the rail and the top bar button, not SessionView: a toggle used to
+ * re-render the whole chat and the inspector's content before the slide could
+ * start, a few hundred milliseconds in a long chat. The content reads whether
+ * it is on screen from InspectorPanelVisibleContext.
+ */
+function SessionInspectorRailHost({
+	uiSessionId,
+	children,
+	onPanelVisibleChange,
+	onRestoreSessionLayout,
+	quickDetailsDocked,
+	quickDetailsOpen,
+	quickDetailsWidthPx,
+	renderQuickDetails,
+	restoreMinWidth,
+	sizing,
+	splitRef,
+	startTerminalLiveResize,
+	stopTerminalLiveResize,
+}: {
+	uiSessionId: string;
+	children: ReactNode;
+	onPanelVisibleChange: (visible: boolean) => void;
+	onRestoreSessionLayout: () => void;
+	quickDetailsDocked?: boolean;
+	quickDetailsOpen?: boolean;
+	quickDetailsWidthPx?: number;
+	/** The Quick Details card the rail hosts, given whether the full inspector is open. */
+	renderQuickDetails?: (inspectorOpen: boolean) => ReactNode;
+	restoreMinWidth?: number;
+	sizing: InspectorSizing;
+	splitRef: RefObject<HTMLDivElement | null>;
+	startTerminalLiveResize: (labelMode: "compact" | "expanded", topbarLabelMode: "compact" | "expanded") => void;
+	stopTerminalLiveResize: () => void;
+}) {
+	const isOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
+	const [settledClosed, setSettledClosed] = useState(!isOpen);
+	const panelVisible = isOpen || !settledClosed;
+	const motionReadyRef = useRef<string | null>(null);
+	const handleCloseAnimationComplete = useCallback(() => {
+		setSettledClosed(true);
+	}, []);
+	// Another session's layout lands at once, settled.
+	useLayoutEffect(() => {
+		if (motionReadyRef.current === uiSessionId) return;
+		setSettledClosed(!isOpen);
+		stopTerminalLiveResize();
+		onRestoreSessionLayout();
+	}, [isOpen, uiSessionId, stopTerminalLiveResize, onRestoreSessionLayout]);
+	useEffect(() => {
+		if (motionReadyRef.current !== uiSessionId) return;
+		const groupWidth = splitRef.current?.clientWidth || window.innerWidth;
+		if (isOpen) {
+			setSettledClosed(false);
+			const availableWidth = Math.max(0, groupWidth - INSPECTOR_SEPARATOR_RESERVE_PX);
+			const targetInspectorWidth = Number.parseFloat(initialInspectorSize(sizing, availableWidth));
+			startTerminalLiveResize(
+				targetInspectorWidth <= INSPECTOR_COMPACT_MAX_PX ? "compact" : "expanded",
+				topbarSecondaryLabelMode(Math.max(0, availableWidth - targetInspectorWidth)),
+			);
+			return;
+		}
+		startTerminalLiveResize("expanded", topbarSecondaryLabelMode(groupWidth));
+	}, [isOpen, uiSessionId, sizing, splitRef, startTerminalLiveResize]);
+	useEffect(() => {
+		motionReadyRef.current = uiSessionId;
+		return () => {
+			motionReadyRef.current = null;
+		};
+	}, [uiSessionId]);
+	useEffect(() => stopTerminalLiveResize, [stopTerminalLiveResize]);
+	useLayoutEffect(() => {
+		onPanelVisibleChange(panelVisible);
+	}, [panelVisible, onPanelVisibleChange]);
+	useEffect(() => () => onPanelVisibleChange(false), [onPanelVisibleChange]);
+	return (
+		<SessionInspectorRail
+			sessionKey={uiSessionId}
+			isOpen={isOpen}
+			onCloseAnimationComplete={handleCloseAnimationComplete}
+			quickDetails={renderQuickDetails?.(isOpen)}
+			quickDetailsDocked={quickDetailsDocked}
+			quickDetailsOpen={quickDetailsOpen}
+			quickDetailsWidthPx={quickDetailsWidthPx}
+			restoreMinWidth={restoreMinWidth}
+			sizing={sizing}
+			settledClosed={!isOpen && settledClosed}
+			splitRef={splitRef}
+		>
+			<InspectorPanelVisibleContext.Provider value={panelVisible}>{children}</InspectorPanelVisibleContext.Provider>
+		</SessionInspectorRail>
+	);
+}
+
+/** The top bar's Quick Details toggle: hidden while the full inspector is open, subscribed on its own like the inspector's. */
+function QuickDetailsTriggerSlot({ uiSessionId, isOpen, onToggle }: { uiSessionId: string; isOpen: boolean; onToggle: () => void }) {
+	const inspectorOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
+	return inspectorOpen ? null : <SessionQuickDetailsTrigger isOpen={isOpen} onToggle={onToggle} />;
+}
+
+/** The top bar's inspector toggle, subscribed on its own so its label follows the rail without re-rendering SessionView. */
+function InspectorToggleButton({ uiSessionId, showBrowserUnseen, onToggle }: { uiSessionId: string; showBrowserUnseen: boolean; onToggle: () => void }) {
+	const { t } = useTranslation();
+	const isOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
+	const label = isOpen ? t("shell.closeInspector") : t("shell.openInspector");
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button type="button" size="icon-sm"
+					data-telemetry-id="topbar.inspector"
+					aria-label={label}
+					aria-pressed={isOpen}
+					onClick={onToggle}
+					style={noDragStyle}
+					variant="quiet"
+				>
+					<span className="relative inline-flex">
+						<PanelRight className="size-icon-md" aria-hidden="true" />
+						{showBrowserUnseen && !isOpen ? (
+							<span
+								aria-hidden="true"
+								className="pointer-events-none absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background"
+								data-testid="orchestrator-browser-unseen-indicator"
+							/>
+						) : null}
+					</span>
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent shortcut="toggle-inspector" side="bottom">
+				{label}
+			</TooltipContent>
+		</Tooltip>
+	);
 }
 
 type SessionViewProps = {
@@ -505,7 +645,7 @@ function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" }) {
 			aria-live="polite"
 			className={cn(
 				"absolute right-3 top-3 z-20 flex h-7 items-center gap-2 rounded-sm border px-2.5",
-				"bg-background/92 font-mono text-[11px] tracking-tight shadow-sm backdrop-blur-sm",
+				"bg-background/92 font-mono text-caption tracking-tight shadow-sm backdrop-blur-sm",
 				"border-border/80 text-foreground",
 			)}
 			data-cloud-lifecycle-stage={stage}
@@ -642,8 +782,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const sessionOffering = useCloudOffering(Boolean(session?.cloud), session?.cloud?.orgId);
 	const theme = useResolvedTheme();
 	const browserOnly = Boolean(session && isOrchestratorSession(session));
-	const isInspectorOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
-	const isQuickDetailsOpen = useUiStore((state) => state.isQuickDetailsOpen);
+	// Only Browser needs this view to re-render when the rail opens or closes (its
+	// native page follows the rail). Every other toggle stays inside the rail's
+	// host and the top bar button, so it never re-renders the chat beside it.
+	const browserInspectorOpen = useUiStore((state) =>
+		inspectorIsOpen(state.inspectorSessions, uiSessionId) && (state.inspectorSessions[uiSessionId]?.view ?? "summary") === "browser",
+	);
+	// Quick Details shows only while the inspector is closed. One derived flag,
+	// so an inspector toggle without Quick Details never re-renders this view.
+	const quickDetailsShown = useUiStore((state) =>
+		modularSidebarEnabled(state) && state.isQuickDetailsOpen && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
+	);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
@@ -742,8 +891,23 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const sessionSplitRef = useRef<HTMLDivElement | null>(null);
 	const terminalLiveResizeTimerRef = useRef<number | null>(null);
 	const workspaceResizeTimerRef = useRef<number | null>(null);
-	const [inspectorSettledClosed, setInspectorSettledClosed] = useState(!isInspectorOpen);
-	const inspectorPanelVisible = isInspectorOpen || !inspectorSettledClosed;
+	// Browser's slot stays live while the rail slides closed. The rail's host
+	// reports its visibility; this view keeps it only while Browser is the view.
+	const inspectorPanelVisibleRef = useRef(browserInspectorOpen);
+	const [browserPanelVisible, setBrowserPanelVisible] = useState(browserInspectorOpen);
+	const inspectorViewRef = useRef(inspectorView);
+	inspectorViewRef.current = inspectorView;
+	const handleInspectorPanelVisibleChange = useCallback((visible: boolean) => {
+		inspectorPanelVisibleRef.current = visible;
+		if (inspectorViewRef.current === "browser") setBrowserPanelVisible(visible);
+	}, []);
+	useLayoutEffect(() => {
+		setBrowserPanelVisible(inspectorView === "browser" && inspectorPanelVisibleRef.current);
+	}, [inspectorView]);
+	// The rail itself runs SHELL_SPRING (SessionInspectorRail); these timings are
+	// for the top bar chrome that follows it in CSS, on Interface v2 the left
+	// sidebar's drawer.
+	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>({ kind: "worker" });
 	const [reviewerChatId, setReviewerChatId] = useState<string | null>(null);
 	const [browserPopOutState, setBrowserPopOutState] = useState<BrowserPopOutState>({
@@ -1803,7 +1967,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const browserSlotVisible = Boolean(
 		session &&
 			hasInspector &&
-			(browserPoppedOut || (inspectorPanelVisible && inspectorView === "browser")),
+			(browserPoppedOut || (browserPanelVisible && inspectorView === "browser")),
 	);
 	useEffect(() => {
 		if (hostId && remoteBase && browserSlotVisible) void remoteSessionQuery.refetch();
@@ -2826,7 +2990,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		browserView.viewId,
 		hasInspector,
 		inspectorView,
-		isInspectorOpen,
+		browserInspectorOpen,
 		uiSessionId,
 		setBrowserUnseen,
 		terminated,
@@ -2841,7 +3005,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (hasInspector && browserIsVisible(uiSessionId, browserPoppedOut)) {
 			setBrowserUnseen(uiSessionId, false);
 		}
-	}, [browserPoppedOut, hasInspector, inspectorView, isInspectorOpen, uiSessionId, setBrowserUnseen]);
+	}, [browserPoppedOut, hasInspector, inspectorView, browserInspectorOpen, uiSessionId, setBrowserUnseen]);
 
 	const navigate = useNavigate();
 	const terminateSession = useTerminateSession();
@@ -2867,7 +3031,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return () => observer.disconnect();
 	}, [hasInspector]);
 	const modularSidebar = useModularSidebarEnabled();
-	const isQuickDetailsVisible = modularSidebar && isQuickDetailsOpen && !isInspectorOpen;
+	const isQuickDetailsVisible = quickDetailsShown;
 
 	const handleToggleQuickDetails = useCallback(() => {
 		toggleQuickDetails(uiSessionId, { closeInspector: true });
@@ -2940,7 +3104,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => {
 			if (browserOnly) return;
 			const showingDiff =
-				isInspectorOpen &&
+				inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId) &&
 				inspectorView === "files" &&
 				(useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true);
 			if (showingDiff) setInspectorOpenForSession(uiSessionId, false);
@@ -2986,51 +3150,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useSessionShortcut("model-picker", () => { openComposerModelPicker(); }, hasInspector);
 	useSessionShortcut("dictate", toggleComposerDictation, hasInspector);
 
-	const inspectorMotionReadyRef = useRef<string | null>(null);
-	const handleInspectorCloseAnimationComplete = useCallback(() => {
-		setInspectorSettledClosed(true);
+	// Leaving a session drops its in-flight width transition and Browser floor;
+	// the rail's host calls this when it restores another session's layout.
+	const resetInspectorWorkspaceResize = useCallback(() => {
+		if (workspaceResizeTimerRef.current !== null) window.clearTimeout(workspaceResizeTimerRef.current);
+		workspaceResizeTimerRef.current = null;
+		sessionSplitRef.current?.removeAttribute("data-workspace-resizing");
+		browserEntryWidthFloorRef.current = null;
 	}, []);
-	useLayoutEffect(() => {
-		if (!hasInspector) {
-			setInspectorSettledClosed(true);
-			stopTerminalLiveResize();
-			return;
-		}
-		if (inspectorMotionReadyRef.current !== uiSessionId) {
-			setInspectorSettledClosed(!isInspectorOpen);
-			stopTerminalLiveResize();
-			if (workspaceResizeTimerRef.current !== null) window.clearTimeout(workspaceResizeTimerRef.current);
-			workspaceResizeTimerRef.current = null;
-			sessionSplitRef.current?.removeAttribute("data-workspace-resizing");
-			browserEntryWidthFloorRef.current = null;
-		}
-	}, [hasInspector, isInspectorOpen, uiSessionId, stopTerminalLiveResize]);
-	useEffect(() => {
-		if (!hasInspector || inspectorMotionReadyRef.current !== uiSessionId) return;
-		if (isInspectorOpen) {
-			setInspectorSettledClosed(false);
-			const groupWidth = sessionSplitRef.current?.clientWidth || window.innerWidth;
-			const availableWidth = Math.max(0, groupWidth - INSPECTOR_SEPARATOR_RESERVE_PX);
-			const targetInspectorWidth = Number.parseFloat(initialInspectorSize(sizing, availableWidth));
-			startTerminalLiveResize(
-				targetInspectorWidth <= INSPECTOR_COMPACT_MAX_PX ? "compact" : "expanded",
-				topbarSecondaryLabelMode(Math.max(0, availableWidth - targetInspectorWidth)),
-			);
-			return;
-		}
-		const groupWidth = sessionSplitRef.current?.clientWidth || window.innerWidth;
-		startTerminalLiveResize("expanded", topbarSecondaryLabelMode(groupWidth));
-	}, [hasInspector, isInspectorOpen, uiSessionId, sizing, startTerminalLiveResize]);
-	useEffect(() => {
-		if (!hasInspector) {
-			inspectorMotionReadyRef.current = null;
-			return;
-		}
-		inspectorMotionReadyRef.current = uiSessionId;
-		return () => {
-			inspectorMotionReadyRef.current = null;
-		};
-	}, [hasInspector, uiSessionId]);
 	// A Cloud tab may arrive before the paginated workspace cache contains its
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
@@ -3091,8 +3218,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.maxPercent,
 							sizing.chatMinWidth,
 						),
-						"--session-inspector-motion-duration": `${INSPECTOR_SPRING_MS}ms`,
-						"--session-inspector-motion-easing": INSPECTOR_SPRING_EASING,
+						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-panel)" : `${INSPECTOR_SPRING_MS}ms`,
+						"--session-inspector-motion-easing": newDesktopUi ? "var(--ease-drawer)" : INSPECTOR_SPRING_EASING,
 					} as CSSProperties
 				}
 			>
@@ -3465,15 +3592,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					</div>
 				</div>
 				{hasInspector ? (
-					<SessionInspectorRail
-						sessionKey={uiSessionId}
-						isOpen={isInspectorOpen}
-						onCloseAnimationComplete={handleInspectorCloseAnimationComplete}
-						quickDetails={
-							modularSidebar && session ? (
+					<SessionInspectorRailHost
+						uiSessionId={uiSessionId}
+						onPanelVisibleChange={handleInspectorPanelVisibleChange}
+						onRestoreSessionLayout={resetInspectorWorkspaceResize}
+						renderQuickDetails={
+							modularSidebar && session ? (inspectorOpen: boolean) => (
 								<SessionQuickDetailsFloatingPanel
 									embedded
-									inspectorOpen={isInspectorOpen}
+									inspectorOpen={inspectorOpen}
 									isOpen={isQuickDetailsVisible}
 									maxHeight={`calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
 									onDismiss={handleCloseQuickDetails}
@@ -3503,8 +3630,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.mode === "browser" ? (browserEntryWidthFloorRef.current ?? undefined) : undefined
 						}
 						sizing={sizing}
-						settledClosed={!isInspectorOpen && inspectorSettledClosed}
 						splitRef={sessionSplitRef}
+						startTerminalLiveResize={startTerminalLiveResize}
+						stopTerminalLiveResize={stopTerminalLiveResize}
 					>
 						<SessionInspector
 							// Keyed per session: a kept, hidden chat still portals into the container it
@@ -3534,7 +3662,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									)
 								) : null
 							}
-							isInspectorVisible={inspectorPanelVisible}
 							artifactRequest={artifactRequestsBySession[uiSessionId] ?? null}
 							onArtifactRequestConsumed={handleArtifactRequestConsumed}
 							onOpenArtifact={handleOpenArtifact}
@@ -3550,12 +3677,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							session={session}
 							standaloneAgent={sessionWorkspace?.standaloneAgent === true}
 						/>
-					</SessionInspectorRail>
+					</SessionInspectorRailHost>
 				) : null}
 			</div>
 			<PageTopbarTrailingAction>
-				{modularSidebar && hasInspector && session && !isInspectorOpen ? (
-					<SessionQuickDetailsTrigger
+				{modularSidebar && hasInspector && session ? (
+					<QuickDetailsTriggerSlot
+						uiSessionId={uiSessionId}
 						isOpen={isQuickDetailsVisible}
 						onToggle={() => {
 							captureTopbarAction("quick_details", isOrchestrator ? "orchestrator" : "worker");
@@ -3563,35 +3691,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						}}
 					/>
 				) : null}
-				{hasInspector ? <Tooltip>
-					<TooltipTrigger asChild>
-						<Button type="button" size="icon-sm"
-							data-telemetry-id="topbar.inspector"
-							aria-label={isInspectorOpen ? t("shell.closeInspector") : t("shell.openInspector")}
-							aria-pressed={isInspectorOpen}
-							onClick={() => {
-								captureTopbarAction("inspector", isOrchestrator ? "orchestrator" : "worker");
-								handleToggleInspector();
-							}}
-							style={noDragStyle}
-							variant="quiet"
-						>
-							<span className="relative inline-flex">
-								<PanelRight className="size-icon-md" aria-hidden="true" />
-								{browserOnly && !isInspectorOpen && browserUnseen ? (
-									<span
-										aria-hidden="true"
-										className="pointer-events-none absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background"
-										data-testid="orchestrator-browser-unseen-indicator"
-									/>
-								) : null}
-							</span>
-						</Button>
-					</TooltipTrigger>
-					<TooltipContent shortcut="toggle-inspector" side="bottom">
-						{isInspectorOpen ? t("shell.closeInspector") : t("shell.openInspector")}
-					</TooltipContent>
-				</Tooltip> : null}
+				{hasInspector ? (
+					<InspectorToggleButton
+						uiSessionId={uiSessionId}
+						showBrowserUnseen={browserOnly && browserUnseen}
+						onToggle={() => {
+							captureTopbarAction("inspector", isOrchestrator ? "orchestrator" : "worker");
+							handleToggleInspector();
+						}}
+					/>
+				) : null}
 			</PageTopbarTrailingAction>
 			{interfaceUi.cloudLoader
 				? <CloudInterfaceSwitchLoader target={interfaceUi.target} agent={interfaceUi.agentSwitchTo} />

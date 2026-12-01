@@ -69,7 +69,14 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--text-sm: var(--font-size-md);
 	--text-base: var(--font-size-md);
 
+	/* Size-only twins of text-xs/text-sm: Tailwind's own keys also set a line-height. */
+	--text-label: var(--font-size-sm);
+	--text-body: var(--font-size-md);
+
 	/* Typography — token-named half-steps (text-control = dense 13px chrome) */
+	--text-glyph-xs: var(--font-size-glyph-xs);
+	--text-nano: var(--font-size-nano);
+	--text-glyph: var(--font-size-glyph);
 	--text-micro: var(--font-size-xs);
 	--text-2xs: var(--font-size-2xs);
 	--text-caption: var(--font-size-caption);
@@ -79,6 +86,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--text-brand: var(--font-size-brand);
 	--text-subtitle: var(--font-size-subtitle);
 	--text-heading-sm: var(--font-size-heading-sm);
+	--text-dialog-title: var(--font-size-dialog-title);
 	--text-heading: var(--font-size-heading);
 	--text-heading-lg: var(--font-size-heading-lg);
 
@@ -221,6 +229,14 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 
 	--duration-fast: var(--duration-fast);
 	--duration-normal: var(--duration-normal);
+	/* Tailwind's duration-* utilities read --transition-duration-*: without
+	   these, duration-fast/duration-normal emitted nothing. */
+	--transition-duration-quick: var(--duration-quick);
+	--transition-duration-fast: var(--duration-fast);
+	--transition-duration-normal: var(--duration-normal);
+	--transition-duration-moderate: var(--duration-moderate);
+	--transition-duration-slow: var(--duration-slow);
+	--transition-duration-panel: var(--duration-panel);
 
 	/* Motion — press-feedback scale for interactive elements */
 	--scale-press: 0.97;
@@ -334,15 +350,18 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	/* Drawer settle for the sidebar and shell panel. */
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
 	--animate-status-pulse: status-pulse 1.8s ease-in-out infinite;
-	--animate-overlay-in: overlay-in 80ms var(--ease-out);
-	--animate-modal-in: modal-in 120ms var(--ease-out);
-	--animate-popover-in: popover-in 150ms var(--ease-out);
-	/* Exits are shorter than entries: the system is responding, not deciding. */
-	--animate-overlay-out: overlay-out 60ms ease-in;
-	--animate-modal-out: modal-out 70ms cubic-bezier(0.4, 0, 1, 1);
-	--animate-popover-out: popover-out 100ms cubic-bezier(0.4, 0, 1, 1);
+	--animate-overlay-in: overlay-in var(--duration-quick) var(--ease-out);
+	--animate-modal-in: modal-in var(--duration-fast) var(--ease-out);
+	--animate-popover-in: popover-in var(--duration-normal) var(--ease-out);
+	/* Exits are shorter than entries: the system is responding, not deciding.
+	   They ease out too, so they start moving at once instead of lagging. */
+	--animate-overlay-out: overlay-out var(--duration-quick) var(--ease-out);
+	--animate-modal-out: modal-out var(--duration-quick) var(--ease-out);
+	--animate-popover-out: popover-out var(--duration-quick) var(--ease-out);
 }
 
 /* Pierre powers both the continuous review and focused source views. Keep its
@@ -415,15 +434,15 @@ html[data-modal-handoff] .dialog-overlay,
 }
 
 @utility modal-shake {
-	animation: project-import-shake 280ms ease-in-out;
+	animation: project-import-shake var(--duration-panel) var(--ease-in-out);
 }
 
 @utility toast-enter {
-	animation: toast-enter 180ms var(--ease-out);
+	animation: toast-enter var(--duration-moderate) var(--ease-out);
 }
 
 @utility toast-exit {
-	animation: toast-exit 180ms ease-in forwards;
+	animation: toast-exit var(--duration-moderate) var(--ease-out) forwards;
 }
 
 @utility w-daemon-failure-toast {
@@ -550,7 +569,7 @@ html[data-modal-handoff] .dialog-overlay,
 	padding-bottom: var(--size-center-panel-bottom-inset);
 	padding-left: 0;
 	/* Match the sidebar spring settle time (~280ms). */
-	transition: padding 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+	transition: padding var(--duration-panel) var(--ease-out);
 }
 
 @utility center-panel-surface {
@@ -565,8 +584,8 @@ html[data-modal-handoff] .dialog-overlay,
 	border: 1px solid var(--color-border-strong);
 	background-color: var(--color-bg-primary);
 	transition:
-		border-color 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
-		border-radius 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+		border-color var(--duration-panel) var(--ease-out),
+		border-radius var(--duration-panel) var(--ease-out);
 }
 
 /* A fully hidden sidebar no longer contributes a left layout gutter. Restore
@@ -590,7 +609,7 @@ html[data-modal-handoff] .dialog-overlay,
  * resize line sit on the panel border. Fullscreen drops the inset. */
 html[data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"] {
 	/* Match the sidebar spring settle time (~280ms). */
-	transition: margin-right 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+	transition: margin-right var(--duration-panel) var(--ease-out);
 }
 html[data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"][data-state="expanded"] {
 	margin-right: calc(-1 * var(--size-center-panel-inset-mac));
@@ -975,7 +994,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 /* Arriving from a floating page the surface is square; the corners snap to
  * the frame instead of morphing while its edge is visible. */
 .center-panel-shell--bare > .center-panel-surface {
-	transition: border-color 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+	transition: border-color var(--duration-panel) var(--ease-out);
 }
 
 /* The tab bar's header is 1px taller than the band; unfilled, it leaves the
@@ -1214,7 +1233,7 @@ button.settings-row-bar {
 	padding-block: var(--space-1);
 	font-size: var(--font-size-base);
 	transition-property: background-color, border-color, box-shadow;
-	transition-duration: 200ms;
+	transition-duration: var(--duration-moderate);
 }
 
 .review-run-controls-container {
@@ -1524,7 +1543,7 @@ button.settings-row-bar {
 	&::-webkit-search-cancel-button {
 		opacity: 0.4;
 		cursor: pointer;
-		transition: opacity var(--duration-fast) ease-out;
+		transition: opacity var(--duration-fast) var(--ease-out);
 	}
 
 	&::-webkit-search-cancel-button:hover {
@@ -1608,7 +1627,7 @@ button.settings-row-bar {
 }
 
 @utility import-title {
-	font-size: 20px;
+	font-size: var(--font-size-import-title);
 	font-weight: 700;
 	line-height: 1.75rem;
 	color: var(--color-text-import-title);
@@ -1769,7 +1788,7 @@ textarea,
 	width: 7px;
 	opacity: 0;
 	pointer-events: none;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .terminal-scrollbar[data-scrollable="true"] {
@@ -2085,7 +2104,7 @@ textarea,
 }
 
 .cloud-session-loader--complete {
-	animation: cloud-session-loader-complete 360ms ease-out both;
+	animation: cloud-session-loader-complete var(--duration-slow) var(--ease-out) both;
 }
 
 @keyframes cloud-session-loader-complete {
@@ -2409,7 +2428,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 /* The live row's label (current step, retry chip, setup label) fades in once when the
    row changes what it is showing; the text inside then updates in place. */
 .chat-live-label {
-	animation: chat-live-label-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	animation: chat-live-label-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* Usage-limit sign (right of the model) and its tooltip: the status hue on the icon and label only. */
@@ -2431,7 +2450,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	border-radius: 999px;
 	color: var(--quota-tone);
 	cursor: default;
-	animation: quota-sign-in 280ms var(--ease-out);
+	animation: quota-sign-in var(--duration-slow) var(--ease-out);
 }
 .quota-sign:focus-visible {
 	outline: 2px solid var(--color-ring);
@@ -2448,7 +2467,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	display: flex;
 	flex-direction: column;
 	gap: 3px;
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	line-height: 16px;
 }
 .quota-tip-title {
@@ -2466,7 +2485,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 }
 .quota-tip-meta {
 	color: var(--color-muted-foreground);
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	font-variant-numeric: tabular-nums;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2524,7 +2543,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
    and a filling animation never ends, so a long reply kept a thousand finished
    animations alive and re-layerized them on every frame. */
 .stream-char {
-	animation: stream-char-in 300ms ease;
+	animation: stream-char-in var(--duration-slow) var(--ease-out);
 }
 
 @keyframes stream-char-in {
@@ -2557,7 +2576,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center opacity-0 transition-opacity duration-150; }
 .chat-md-stream [data-markdown="code-block"]:is(:hover, :focus-within) [data-markdown="code-header"] > span:last-child { @apply opacity-100; }
 .chat-md-stream pre > [data-markdown="code"] { @apply font-mono text-xs leading-[1.6] text-foreground; }
-.chat-md-stream [data-animated="true"] { animation: stream-char-in 300ms ease backwards; }
+.chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
 
 @keyframes chat-working-shimmer {
@@ -2627,8 +2646,8 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 		transparent
 	);
 	transition:
-		--edge-fade-start 150ms ease-out,
-		--edge-fade-end 150ms ease-out;
+		--edge-fade-start var(--duration-normal) var(--ease-out),
+		--edge-fade-end var(--duration-normal) var(--ease-out);
 }
 
 .edge-fade-x {
@@ -2708,7 +2727,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 }
 
 .session-marker-pop {
-	animation: session-marker-pop 200ms var(--ease-out) both;
+	animation: session-marker-pop var(--duration-moderate) var(--ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2797,7 +2816,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
  * staggered delay (set inline per-row via animation-delay). `both` holds the "from" state
  * (invisible) for the duration of that delay instead of flashing in early. */
 .ao-startup-checklist__row {
-	animation: ao-startup-status-in 220ms ease-out both;
+	animation: ao-startup-status-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* Mobile device "Removed · Undo" row: a hairline at the row's bottom edge that
@@ -2862,7 +2881,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .ao-install-progress__bar--determinate {
 	left: 0;
 	animation: none;
-	transition: width 300ms ease-out;
+	transition: width var(--duration-slow) var(--ease-out);
 }
 
 @keyframes overlay-in {
@@ -2960,11 +2979,13 @@ body.is-resizing-x [data-slot="inspector-container"] {
 
 /* Inspector rail geometry is plain CSS so a session switch paints the
  * destination's open state and width in its first frame. Only an open/close
- * inside the current session (data-motion="animated") slides. Quick Details and
- * the right sidebar share this single gap and container so switching between
- * them morphs one width instead of running two competing spacers. */
+ * inside the current session (data-motion="animated") animates: one spring in
+ * SessionInspectorRail sets the gap's width and sweeps the panel's clip along
+ * its edge each frame. The panel itself never moves. Quick Details and the
+ * right sidebar share this single gap and container, so switching between
+ * them turns one spring instead of running two competing spacers. */
 [data-slot="inspector-container"][data-rail-state="collapsed"] {
-	transform: translateX(100%);
+	clip-path: inset(0 0 0 100%);
 }
 
 [data-slot="inspector-container"][data-rail-mode="quick-details"],
@@ -2978,34 +2999,23 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	pointer-events: auto;
 }
 
-[data-slot="inspector-gap"][data-motion="animated"],
+/* Width and reveal ride the spring; only the chrome cross-fades in CSS. */
 [data-slot="inspector-container"][data-motion="animated"] {
 	transition:
-		width var(--session-inspector-motion-duration, 300ms)
-			var(--session-inspector-motion-easing, ease-out),
-		transform var(--session-inspector-motion-duration, 300ms)
-			var(--session-inspector-motion-easing, ease-out),
-		background-color 160ms ease-out,
-		border-left-color 160ms ease-out;
+		background-color var(--duration-normal) var(--ease-out),
+		border-left-color var(--duration-normal) var(--ease-out);
 }
 
 /* A docked Quick Details card reserves room on the content below the topbar
- * (never the topbar itself), riding the same spring as the rail. */
+ * (never the topbar itself), riding the same timing as the rail's chrome. */
 .session-split:has(> [data-slot="inspector-gap"][data-motion="animated"]) [data-slot="session-content"] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
 		var(--session-inspector-motion-easing, ease-out);
 }
 
-/* Opening a settled (display: none) rail has no before-change style. */
-@starting-style {
-	[data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"] {
-		transform: translateX(100%);
-	}
-}
-
 /* Cross-fade full inspector content when morphing between Quick Details and the right sidebar. */
 [data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"] > [data-slot="inspector-content"] {
-	transition: opacity 160ms ease-out;
+	transition: opacity var(--duration-normal) var(--ease-out);
 }
 
 [data-slot="inspector-container"][data-rail-state="expanded"] > [data-slot="inspector-content"][data-state="collapsed"] {
@@ -3027,7 +3037,7 @@ body.is-resizing-x [data-slot="inspector-container"] {
 
 /* Embedded inside the shared right rail (or handing over with the inspector):
  * keep the card anchored in place and cross-fade cleanly while the shared rail
- * owns all horizontal slide and width motion. */
+ * owns all horizontal reveal and width motion. */
 [data-slot="quick-details-card"][data-embedded="true"][data-state="collapsed"],
 [data-slot="quick-details-card"][data-transition="handover"][data-state="collapsed"] {
 	transform: translateX(0);
@@ -3046,7 +3056,7 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	transition:
 		transform var(--session-inspector-motion-duration, 300ms)
 			var(--session-inspector-motion-easing, ease-out),
-		opacity 180ms ease-out;
+		opacity var(--duration-moderate) var(--ease-out);
 }
 
 [data-slot="quick-details-card"][data-motion="animated"][data-embedded="true"][data-transition="slide"] {
@@ -3054,11 +3064,11 @@ body.is-resizing-x [data-slot="inspector-container"] {
 }
 
 [data-slot="quick-details-card"][data-motion="animated"][data-transition="handover"][data-state="collapsed"] {
-	transition: opacity 120ms ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 [data-slot="quick-details-card"][data-motion="animated"][data-transition="handover"][data-state="expanded"] {
-	transition: opacity 180ms ease-out 40ms;
+	transition: opacity var(--duration-moderate) var(--ease-out) 40ms;
 }
 
 @starting-style {
@@ -3075,7 +3085,6 @@ body.is-resizing-x [data-slot="inspector-container"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	[data-slot="inspector-gap"][data-motion="animated"],
 	[data-slot="inspector-container"][data-motion="animated"],
 	[data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"] > [data-slot="inspector-content"],
 	[data-slot="quick-details-gap"][data-motion="animated"],
@@ -3095,13 +3104,17 @@ body.is-resizing-x [data-slot="inspector-container"] {
 		width var(--session-inspector-motion-duration, 300ms)
 			var(--session-inspector-motion-easing, ease-out),
 		max-width var(--session-inspector-motion-duration, 300ms)
-			var(--session-inspector-motion-easing, ease-out),
-		transform var(--session-inspector-motion-duration, 300ms)
 			var(--session-inspector-motion-easing, ease-out);
 }
 
 body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="inspector-gap"],
 body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="inspector-container"] {
+	transition: none;
+}
+
+/* The open/close spring sets the gap's width every frame; a transition would
+ * trail it, even one a view switch armed at the same moment. */
+.session-split [data-slot="inspector-gap"][data-motion="animated"] {
 	transition: none;
 }
 
@@ -3350,11 +3363,11 @@ html.sidebar-reordering * {
 }
 
 .chat-worked-accordion-content[data-state="open"] {
-	animation: chat-worked-accordion-down 200ms cubic-bezier(0.22, 1, 0.36, 1);
+	animation: chat-worked-accordion-down var(--duration-moderate) var(--ease-out);
 }
 
 .chat-worked-accordion-content[data-state="closed"] {
-	animation: chat-worked-accordion-up 200ms cubic-bezier(0.22, 1, 0.36, 1);
+	animation: chat-worked-accordion-up var(--duration-moderate) var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3432,7 +3445,7 @@ html.sidebar-reordering * {
    a tagged message's dashed box, a focused steer), so they lay out alike. */
 .cursor-chat-timeline .cursor-chat-human-message,
 .cursor-chat-timeline .chat-bubble {
-	font-size: 14px;
+	font-size: var(--font-size-md);
 }
 
 /* The dock is layout only. The composer paints its own surface, so a filled
@@ -3444,7 +3457,7 @@ html.sidebar-reordering * {
 }
 
 .cursor-chat-composer textarea {
-	font-size: 16px !important;
+	font-size: var(--font-size-composer-input) !important;
 }
 
 /* FLIP docking uses transform only so the move stays on the compositor. */
@@ -3476,7 +3489,7 @@ html.sidebar-reordering * {
 	background: color-mix(in oklch, var(--foreground) 18%, var(--composer-bg-solid, var(--color-bg-elevated)));
 	color: color-mix(in oklch, var(--foreground) 88%, transparent);
 	box-shadow: 0 0 0 1px var(--color-border);
-	transition: background-color 150ms ease-out, color 150ms ease-out;
+	transition: background-color var(--duration-normal) var(--ease-out), color var(--duration-normal) var(--ease-out);
 }
 
 .composer-tile-remove:hover {
@@ -3493,7 +3506,7 @@ html.sidebar-reordering * {
 	border-radius: var(--radius-chat-composer);
 	background: var(--composer-bg);
 	box-shadow: none;
-	transition: box-shadow 300ms ease-out;
+	transition: box-shadow var(--duration-slow) var(--ease-out);
 }
 
 /* With a tray tucked under it, a hairline edge keeps the composer the layer on top. */
@@ -3568,7 +3581,7 @@ html.sidebar-reordering * {
 	border-radius: inherit;
 	pointer-events: none;
 	opacity: 0;
-	transition: opacity 300ms ease-out;
+	transition: opacity var(--duration-slow) var(--ease-out);
 	background: linear-gradient(90deg, color-mix(in srgb, var(--color-text-primary) 2%, transparent) 25%, color-mix(in srgb, var(--color-text-primary) 6%, transparent) 50%, color-mix(in srgb, var(--color-text-primary) 2%, transparent) 75%);
 	background-size: 200% 100%;
 	animation: chat-composer-starting 1.5s ease-in-out infinite paused;
@@ -3605,7 +3618,7 @@ html.sidebar-reordering * {
  */
 [data-chat-flash] {
 	border-radius: var(--radius-lg);
-	animation: chat-target-flash 1.6s ease-out;
+	animation: chat-target-flash 1.6s var(--ease-out);
 }
 
 @keyframes chat-target-flash {
@@ -3641,7 +3654,7 @@ html.sidebar-reordering * {
 }
 
 .chat-header-slide-in {
-	animation: chat-header-slide-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	animation: chat-header-slide-in var(--duration-slow) var(--ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3660,7 +3673,7 @@ html.sidebar-reordering * {
 }
 
 .queue-dock-enter {
-	animation: queue-dock-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	animation: queue-dock-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* A question already waiting when its chat opens is drawn in place (ChatComposer's useDockEntrance). */
@@ -3901,7 +3914,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 /* Opacity only, so the fade stays on the compositor. */
 .chat-welcome-leaving {
-	animation: chat-welcome-out 150ms ease-out both;
+	animation: chat-welcome-out var(--duration-normal) var(--ease-out) both;
 }
 
 @keyframes chat-welcome-out {
@@ -3914,7 +3927,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .chat-human-message-enter {
-	animation: chat-human-message-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	animation: chat-human-message-in var(--duration-moderate) var(--ease-out) both;
 }
 
 @keyframes chat-human-message-in {
@@ -3953,8 +3966,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .chat-human-fold[data-animating] {
 	transition:
-		height 220ms cubic-bezier(0.4, 0, 0.2, 1),
-		--chat-human-fade 220ms cubic-bezier(0.4, 0, 0.2, 1);
+		height var(--duration-moderate) var(--ease-out),
+		--chat-human-fade var(--duration-moderate) var(--ease-out);
 }
 
 /* The message editor keeps the fold's height and scrolls inside it, so the
@@ -4099,7 +4112,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .chat-transcript-reveal {
-	animation: chat-transcript-reveal 360ms ease-out both;
+	animation: chat-transcript-reveal var(--duration-slow) var(--ease-out) both;
 }
 
 @keyframes chat-transcript-reveal {
@@ -4140,9 +4153,9 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
 	transition:
-		width 180ms cubic-bezier(0.16, 1, 0.3, 1),
-		background-color 140ms ease,
-		opacity 140ms ease;
+		width var(--duration-moderate) var(--ease-out),
+		background-color var(--duration-fast) var(--ease-out),
+		opacity var(--duration-fast) var(--ease-out);
 }
 
 [data-minimap-side="left"] .chat-scroll-marker {
@@ -4380,9 +4393,9 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	white-space: nowrap;
 	interpolate-size: allow-keywords;
 	transition:
-		inline-size var(--duration-normal) ease,
-		opacity var(--duration-fast) ease,
-		transform var(--duration-normal) ease;
+		inline-size var(--duration-normal) var(--ease-out),
+		opacity var(--duration-fast) var(--ease-out),
+		transform var(--duration-normal) var(--ease-out);
 }
 
 /* Session switches restore the destination's topbar in its first frame; these
@@ -4514,8 +4527,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	color: var(--fg-muted);
 	-webkit-app-region: no-drag;
 	transition:
-		background-color 0.12s ease,
-		color 0.12s ease;
+		background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .window-titlebar__toggle:hover {
@@ -4549,12 +4562,12 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	height: 24px;
 	padding: 0 8px;
 	border-radius: 6px;
-	font-size: 12.5px;
+	font-size: var(--font-size-md-sm);
 	line-height: 1;
 	color: var(--fg-muted);
 	transition:
-		background-color 0.12s ease,
-		color 0.12s ease;
+		background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .window-titlebar__menu-btn:hover,
@@ -4588,8 +4601,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	place-items: center;
 	color: var(--fg-muted);
 	transition:
-		background-color 0.12s ease,
-		color 0.12s ease;
+		background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .platform-windows .window-titlebar__control:hover {
@@ -4629,7 +4642,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .topbar-identity-sep {
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	line-height: 1;
 	color: var(--fg-passive);
 }
@@ -4642,7 +4655,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid var(--border);
 	border-radius: 6px;
 	padding: 0 8px;
-	font-size: 10px;
+	font-size: var(--font-size-xs);
 	font-weight: 600;
 	line-height: 1;
 	letter-spacing: 0.05em;
@@ -4666,7 +4679,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 5px;
 	font-family: var(--font-mono);
-	font-size: 10.5px;
+	font-size: var(--font-size-2xs);
 	line-height: 1;
 	color: var(--fg-passive);
 }
@@ -4701,13 +4714,13 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	min-width: 0;
 	padding: 7px 6px;
 	border-radius: 7px;
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	font-weight: 600;
 	color: var(--fg-passive);
 	cursor: pointer;
 	transition:
-		background 0.12s ease,
-		color 0.12s ease;
+		background var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .session-inspector__tab:hover {
@@ -4780,7 +4793,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	width: 1px;
 	transform: translateX(-50%);
 	background: var(--border-1);
-	transition: background 0.12s ease;
+	transition: background var(--duration-fast) var(--ease-out);
 }
 
 .session-inspector__resize-handle:hover::after,
@@ -4811,11 +4824,11 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid var(--border);
 	background: var(--bg-1);
 	padding: 0 8px;
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	color: var(--fg-muted);
 	transition:
-		background 0.12s ease,
-		color 0.12s ease;
+		background var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .reviewer-terminal-header__back:hover {
@@ -4840,7 +4853,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid color-mix(in srgb, var(--green) 34%, transparent);
 	background: color-mix(in srgb, var(--green) 9%, transparent);
 	padding: 0 9px;
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	font-weight: 700;
 	color: #8bdc75;
 	text-transform: uppercase;
@@ -4855,7 +4868,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 13px;
+	font-size: var(--font-size-base);
 	font-weight: 650;
 	color: var(--fg);
 }
@@ -4888,7 +4901,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	grid-column: 2;
 	width: min(100%, 240px);
 	justify-self: center;
-	transition: width var(--duration-fast) ease;
+	transition: width var(--duration-fast) var(--ease-out);
 }
 
 .session-inspector__topbar--browser:has(.browser-panel__address-bar--editing) > .browser-panel__topbar-host {
@@ -4925,7 +4938,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 		grid-row: 2;
 		width: 180px;
 		justify-self: center;
-		transition: width var(--duration-fast) ease;
+		transition: width var(--duration-fast) var(--ease-out);
 	}
 
 	.session-inspector__topbar--browser:has(.browser-panel__address-bar--editing)
@@ -4944,10 +4957,10 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-radius: var(--radius-md);
 	background: var(--color-interactive-active);
 	font-family: var(--font-family-base);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	transition:
-		border-color var(--duration-fast) ease,
-		box-shadow var(--duration-fast) ease;
+		border-color var(--duration-fast) var(--ease-out),
+		box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .inspector-field-input:focus,
@@ -4986,7 +4999,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	grid-column: 2;
 	width: min(100%, 240px);
 	justify-self: center;
-	transition: width var(--duration-fast) ease;
+	transition: width var(--duration-fast) var(--ease-out);
 }
 
 .session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__trailing {
@@ -5019,7 +5032,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 		grid-row: 2;
 		width: 180px;
 		justify-self: center;
-		transition: width var(--duration-fast) ease;
+		transition: width var(--duration-fast) var(--ease-out);
 	}
 
 	.session-inspector__topbar > .files-panel__topbar-host:focus-within {
@@ -5051,7 +5064,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	justify-content: space-between;
 	margin-bottom: 11px;
-	font-size: 10.5px;
+	font-size: var(--font-size-2xs);
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.09em;
@@ -5059,7 +5072,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-section__link {
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	font-weight: 500;
 	text-transform: none;
 	letter-spacing: 0;
@@ -5071,7 +5084,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-empty {
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	color: var(--fg-muted);
 	line-height: 1.5;
 }
@@ -5088,7 +5101,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 12.5px;
+	font-size: var(--font-size-md-sm);
 	font-weight: 500;
 	color: var(--fg);
 }
@@ -5110,7 +5123,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 8px;
 	font-family: var(--font-mono);
-	font-size: 13px;
+	font-size: var(--font-size-base);
 	font-weight: 700;
 	color: var(--fg);
 }
@@ -5131,7 +5144,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .reviewer-kicker span:last-child {
 	font-family: var(--font-sans);
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	font-weight: 500;
 	color: var(--fg-passive);
 }
@@ -5142,7 +5155,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid color-mix(in srgb, var(--red) 28%, transparent);
 	background: color-mix(in srgb, var(--red) 8%, transparent);
 	padding: 8px 10px;
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	line-height: 1.45;
 	color: var(--red);
 }
@@ -5153,7 +5166,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid color-mix(in srgb, var(--green) 28%, transparent);
 	background: color-mix(in srgb, var(--green) 8%, transparent);
 	padding: 8px 10px;
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	line-height: 1.45;
 	color: var(--green);
 }
@@ -5190,7 +5203,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 8px;
 	font-family: var(--font-mono);
-	font-size: 12.5px;
+	font-size: var(--font-size-md-sm);
 	font-weight: 600;
 	color: var(--fg);
 }
@@ -5221,7 +5234,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	font-weight: 650;
 	color: var(--fg-muted);
 }
@@ -5236,7 +5249,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	border-radius: 6px;
 	padding: 0 8px;
-	font-size: 10.5px;
+	font-size: var(--font-size-2xs);
 	font-weight: 650;
 	line-height: 1;
 	white-space: nowrap;
@@ -5292,15 +5305,15 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid var(--border);
 	background: var(--bg-2);
 	padding: 0 10px;
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	font-weight: 650;
 	color: var(--fg-muted);
 	white-space: nowrap;
 	text-overflow: ellipsis;
 	transition:
-		background 0.12s ease,
-		border-color 0.12s ease,
-		color 0.12s ease;
+		background var(--duration-fast) var(--ease-out),
+		border-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .reviewer-card__action svg {
@@ -5404,7 +5417,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: baseline;
 	column-gap: 6px;
 	row-gap: 2px;
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	font-weight: 650;
 	color: var(--fg);
 }
@@ -5434,13 +5447,13 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 .reviewer-row__number {
 	grid-column: 1;
 	font-family: var(--font-mono);
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	color: var(--fg-passive);
 }
 
 .reviewer-row__verdict {
 	white-space: nowrap;
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	font-weight: 650;
 	color: var(--fg-muted);
 }
@@ -5487,7 +5500,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 10px;
 	padding: 6px 2px;
-	font-size: 12.5px;
+	font-size: var(--font-size-md-sm);
 }
 
 .inspector-kv__k {
@@ -5506,7 +5519,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .inspector-kv__v--mono {
 	font-family: var(--font-mono);
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 }
 
 @container (max-width: 300px) {
@@ -5612,7 +5625,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-timeline__et {
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	color: var(--fg);
 	line-height: 1.45;
 }
@@ -5631,7 +5644,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-timeline__ets {
-	font-size: 10.5px;
+	font-size: var(--font-size-2xs);
 	color: var(--fg-passive);
 	font-family: var(--font-mono);
 	margin-top: 2px;
@@ -5646,7 +5659,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid var(--border);
 	border-radius: 0;
 	background: var(--bg);
-	transition: border-color var(--duration-normal) ease;
+	transition: border-color var(--duration-normal) var(--ease-out);
 }
 
 /* Maximized browser overlay: a fixed layer over the app workspace (portaled to
@@ -5825,7 +5838,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	height: auto;
 	min-height: 0;
 	transform: translateX(-50%);
-	transition: width var(--duration-fast) ease;
+	transition: width var(--duration-fast) var(--ease-out);
 }
 
 .browser-popout-titlebar > .browser-panel__address-bar--editing {
@@ -5883,7 +5896,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	left: 50%;
 	width: min(480px, calc(100vw - 32px));
 	transform: translateX(-50%);
-	transition: width var(--duration-fast) ease;
+	transition: width var(--duration-fast) var(--ease-out);
 }
 
 .files-popout-titlebar > label:focus-within {
@@ -6193,10 +6206,10 @@ html[data-shell-linux] body > .files-popout-overlay {
 	translate: none;
 	scale: 1;
 	transition:
-		background-color var(--duration-fast) ease,
-		border-color var(--duration-fast) ease,
-		color var(--duration-fast) ease,
-		opacity var(--duration-fast) ease;
+		background-color var(--duration-fast) var(--ease-out),
+		border-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out),
+		opacity var(--duration-fast) var(--ease-out);
 }
 
 .browser-panel__toolbar.browser-panel__toolbar--annotation button:not(.browser-panel__annotation-send):not(:disabled):hover,
@@ -6296,11 +6309,11 @@ html[data-shell-linux] body > .files-popout-overlay {
 	color: var(--fg-muted);
 	transform-origin: center;
 	transition:
-		transform var(--duration-fast) ease-out,
-		filter var(--duration-fast) ease-out,
-		background-color var(--duration-fast) ease,
-		color var(--duration-fast) ease,
-		border-color var(--duration-fast) ease;
+		transform var(--duration-fast) var(--ease-out),
+		filter var(--duration-fast) var(--ease-out),
+		background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out),
+		border-color var(--duration-fast) var(--ease-out);
 }
 
 .browser-panel__tab-actions button:not(:disabled):hover,
@@ -6400,7 +6413,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	flex: 1;
 	max-width: 240px;
 	height: var(--size-control-md);
-	transition: max-width var(--duration-fast) ease;
+	transition: max-width var(--duration-fast) var(--ease-out);
 }
 
 .browser-panel > .browser-panel__address-bar--editing .browser-panel__url-wrap {
@@ -6439,11 +6452,11 @@ html[data-shell-linux] body > .files-popout-overlay {
 	border-radius: var(--radius-md);
 	background: var(--color-interactive-active);
 	font-family: var(--font-family-base);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	text-align: center;
 	transition:
-		border-color var(--duration-fast) ease,
-		box-shadow var(--duration-fast) ease;
+		border-color var(--duration-fast) var(--ease-out),
+		box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .browser-panel__url-input:focus,
@@ -6535,7 +6548,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	padding: 20px;
 	text-align: center;
 	font-family: var(--font-mono);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	color: var(--fg-passive);
 	pointer-events: none;
 }
@@ -6551,7 +6564,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	border-radius: 7px;
 	background: color-mix(in srgb, var(--red) 8%, var(--bg));
 	color: var(--red);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 }
 
 /* Native composition keeps the browser page in an Electron
@@ -6696,7 +6709,7 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 }
 
 .notification-row-enter {
-	animation: notification-row-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+	animation: notification-row-in var(--duration-moderate) var(--ease-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6846,7 +6859,7 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 .settings-focus-target {
 	background-color: var(--color-accent-weak);
 	box-shadow: inset 0 0 0 2px var(--color-accent);
-	transition: background-color 200ms, box-shadow 200ms;
+	transition: background-color var(--duration-moderate) var(--ease-out), box-shadow var(--duration-moderate) var(--ease-out);
 }
 
 /* The top effort level ("Ultra", "Ultracode"): a slow colour sweep on its label. */
@@ -7144,13 +7157,13 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	 * center panel with its own colour, as the app looks with transparency off.
 	 * Only these colours change, so the switch is one smooth ramp; the window's
 	 * contents keep the clear canvases throughout. */
-	transition: background-color 400ms cubic-bezier(0.23, 1, 0.32, 1);
+	transition: background-color var(--duration-slow) var(--ease-out);
 }
 
 .onboarding-preview-panel-backing {
 	border-radius: var(--radius-center-panel);
 	background-color: color-mix(in srgb, var(--background) 0%, transparent);
-	transition: background-color 400ms cubic-bezier(0.23, 1, 0.32, 1);
+	transition: background-color var(--duration-slow) var(--ease-out);
 }
 
 .onboarding-preview-stage[data-opaque="true"] .onboarding-preview-plate {
@@ -7406,7 +7419,7 @@ body.is-pane-dragging webview {
 [data-pane-drag-source] [data-pane-drag-chip],
 [data-pane-drag-source][data-terminal-tab-frame] {
 	opacity: 0.4;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .pane-drag-ghost {
@@ -7423,7 +7436,7 @@ body.is-pane-dragging webview {
 	box-shadow: var(--shadow-popover);
 	opacity: 0;
 	will-change: transform;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .pane-drag-ghost > [data-terminal-tab-frame],
@@ -7453,7 +7466,7 @@ body.is-pane-dragging webview {
 
 .pane-drag-ghost[data-leaving] {
 	opacity: 0;
-	transition-timing-function: ease-in;
+	transition-timing-function: var(--ease-out);
 }
 
 .pane-drop-preview {
@@ -7466,11 +7479,11 @@ body.is-pane-dragging webview {
 	opacity: 0;
 	contain: strict;
 	transition:
-		opacity var(--duration-fast) ease-out,
-		left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-		top 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-		width 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-		height 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+		opacity var(--duration-fast) var(--ease-out),
+		left var(--duration-moderate) var(--ease-in-out),
+		top var(--duration-moderate) var(--ease-in-out),
+		width var(--duration-moderate) var(--ease-in-out),
+		height var(--duration-moderate) var(--ease-in-out);
 }
 
 .pane-drop-preview[data-visible] {
@@ -7495,7 +7508,7 @@ body.is-pane-dragging webview {
 	background: color-mix(in oklch, var(--background) 90%, transparent);
 	box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 32%, transparent);
 	color: var(--foreground);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	line-height: 16px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -7579,7 +7592,7 @@ body.is-pane-dragging webview {
 	border-radius: 9999px;
 	background: color-mix(in oklch, var(--foreground) 30%, transparent);
 	opacity: 0;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .pane-split-junction:hover::after {
@@ -7589,7 +7602,7 @@ body.is-pane-dragging webview {
 /* The hover grip, matching ResizeHandle: 2px, fading at both ends. */
 .pane-split-divider::after {
 	opacity: 0;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .pane-split-divider[data-orientation="vertical"]::after {
@@ -7664,7 +7677,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-pane
  * instead of the panel swapping frames in one frame. */
 html[data-new-desktop-ui] {
 	/* SHELL_PANEL_DRAWER, the sidebar's slide under Interface v2. */
-	--ease-shell-panel: 450ms cubic-bezier(0.32, 0.72, 0, 1);
+	--ease-shell-panel: var(--duration-panel) var(--ease-drawer);
 }
 
 /* The animated top is a separate, non-inherited property that only the
@@ -7760,10 +7773,10 @@ html[data-new-desktop-ui] {
 }
 
 /* Open, 2px past the right edge stay painted: the resize line is centered on
- * the panel's border, which starts where the sidebar ends. */
+ * the panel's border, which starts where the sidebar ends. A toggle's clip is
+ * set each frame from the gap's spring (ui/sidebar.tsx), so no transition. */
 html[data-new-desktop-ui] .sidebar-rail-clip {
 	clip-path: inset(0 -2px 0 0);
-	transition: clip-path var(--ease-shell-panel);
 }
 
 html[data-new-desktop-ui] [data-collapsible="rail"] .sidebar-rail-clip {
@@ -7801,7 +7814,7 @@ html[data-new-desktop-ui] [data-collapsible="rail"] :is([data-sidebar-topnav], [
 }
 
 html[data-new-desktop-ui] .sidebar-rail-clip :is(:is([data-sidebar-topnav], [data-sidebar-settings-nav]) .sidebar-expanded-chrome, [data-sidebar-settings-nav] [role="status"], [data-sidebar-sections], [data-sidebar-footer-expanded]) {
-	transition: opacity 150ms ease-out;
+	transition: opacity var(--duration-normal) var(--ease-out);
 }
 
 html[data-new-desktop-ui] [data-collapsible="rail"] :is(:is([data-sidebar-topnav], [data-sidebar-settings-nav]) .sidebar-expanded-chrome, [data-sidebar-settings-nav] [role="status"], [data-sidebar-sections], [data-sidebar-footer-expanded]) {
@@ -8339,7 +8352,7 @@ html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme=
 }
 
 html[data-new-desktop-ui] [class*="animate-popover-in"]:not([data-state="closed"]) {
-	animation: new-ui-menu-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+	animation: new-ui-menu-in var(--duration-normal) var(--ease-out);
 }
 
 html[data-new-desktop-ui] :is([class*="animate-popover-out"], [class*="animate-overlay-out"], [class*="animate-modal-out"])[data-state="closed"],
@@ -8674,18 +8687,26 @@ html[data-new-desktop-ui] :is([data-field="field"], [data-field="compact"], [dat
 }
 
 /* Registered so it computes to a length: the inspector's resize line reads it
- * (SessionInspectorRail) to sit in the middle of the gap. 0 = no split. */
+ * (SessionInspectorRail) to sit in the middle of the gap. 0 = no split (the
+ * previous UI). */
 @property --split-panel-gap {
 	syntax: "<length>";
 	inherits: true;
 	initial-value: 0px;
 }
 
-/* Interface v2: while the inspector is open or sliding closed (:not([data-settled="true"])),
- * the session and the inspector are two panels, each with the centre panel's fill, edge and
- * corners, divided by a narrow gap instead of a line. Keeping the split styling until the
- * close slide settles avoids a frame-0 corner and padding snap as the rail slides out. */
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"]:not([data-settled="true"])) {
+/* Interface v2: with the inspector open, the session and the inspector are
+ * two panels, each with the centre panel's fill, edge and corners, divided by
+ * a narrow gap instead of a line. The shared surface stops drawing its
+ * fill and edge; the session column draws its own from the panel's top, and
+ * the rail draws one that starts an inset in from its left edge, which its
+ * content clears. The split holds until a close's sweep lands
+ * (data-settled), so nothing inside the rail shifts while it is swept away.
+ * Quick Details floats over the session, so it never splits it. */
+/* Set whether or not the rail is open: these inherit into the whole session,
+ * so switching them with the rail re-styled every element in the chat (about
+ * 30 ms a toggle). Only the rules below that draw the split switch. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface {
 	/* Half the window inset: close enough to read as one workspace. */
 	--split-panel-gap: calc(var(--size-center-panel-inset-mac) / 2);
 	/* Each panel paints what the shared surface's ::before would have. */
@@ -8694,19 +8715,19 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-s
 
 /* Translucent dark: that fill is the darker centre plate, not the clear
  * primary surface, so both panels stay a step darker than the frame. */
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]):not([data-browser-native-live]) .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"]:not([data-settled="true"])) {
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]):not([data-browser-native-live]) .center-panel-shell--floating-topbar > .center-panel-surface {
 	--split-panel-fill: var(--ao-center-plate);
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"]))::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"]))::before {
 	background-color: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"]))::after {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"]))::after {
 	border-color: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"])) > [data-panel]:first-child {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"])) > [data-panel]:first-child {
 	isolation: isolate;
 	-webkit-mask:
 		linear-gradient(#000 0 0) 0 0 / 100% var(--floating-panel-top) no-repeat,
@@ -8718,8 +8739,8 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:ha
 		radial-gradient(circle, #000 70%, transparent 71%) 100% 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"])) > [data-panel]:first-child::before,
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"])::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"])) > [data-panel]:first-child::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::before {
 	content: "";
 	position: absolute;
 	inset: var(--floating-panel-top) 0 0;
@@ -8731,8 +8752,8 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 
 /* Each split panel draws its own border above content (like .center-panel-surface::after)
  * so opaque chat, terminal, or file surfaces cannot paint over the rounded edge. */
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"]:not([data-settled="true"]):not([data-rail-mode="quick-details"])) > [data-panel]:first-child::after,
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"])::after {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"])) > [data-panel]:first-child::after,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::after {
 	content: "";
 	position: absolute;
 	inset: var(--floating-panel-top) 0 0;
@@ -8744,13 +8765,13 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	pointer-events: none;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"]) {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"] {
 	padding-left: var(--split-panel-gap);
 	background: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"])::before,
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"]:not([data-settled="true"])::after {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::after {
 	left: var(--split-panel-gap);
 }
 
@@ -8803,7 +8824,7 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
  * appears at once, and both leave at once. */
 @media (prefers-reduced-motion: no-preference) {
 	html[data-new-desktop-ui] [data-slot="dialog-content"][data-state="open"]:not(:has(> [data-slot="command"])) {
-		animation: new-ui-menu-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+		animation: new-ui-menu-in var(--duration-normal) var(--ease-out);
 	}
 }
 
@@ -8926,7 +8947,7 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.butto
  * container, fade out the split-panel chrome in sync with the inspector body. */
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"]::before,
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"]::after {
-	transition: opacity 160ms ease-out;
+	transition: opacity var(--duration-normal) var(--ease-out);
 }
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-rail-state="expanded"][data-state="collapsed"]::before,
