@@ -129,7 +129,7 @@ func TestDetectTerminalActivityReadsApprovalDialogsAsNeedingInput(t *testing.T) 
 		want   domain.ActivityState
 		wantOK bool
 	}{
-		{"approval dialog", fixtureApproval, domain.ActivityWaitingInput, true},
+		{"approval dialog", fixtureApproval, domain.ActivityBlocked, true},
 		{"working", fixtureWorking, domain.ActivityActive, true},
 		{"block-style working", fixtureBlockWorking, domain.ActivityActive, true},
 		{"idle", fixtureIdle, domain.ActivityIdle, true},

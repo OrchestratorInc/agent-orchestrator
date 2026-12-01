@@ -769,25 +769,61 @@ func TestMemcodeObservationUsesCurrentRenderedScreen(t *testing.T) {
 	}
 }
 
-func TestPollReadsACopilotApprovalDialogAsWaitingInput(t *testing.T) {
+// copilotApprovalDialog is the bottom of a Copilot CLI approval prompt.
+var copilotApprovalDialog = strings.Join([]string{
+	"╭──────────────────────────────────────────────────────╮",
+	"│ Allow Copilot to run: go test ./...                  │",
+	"│ ❯ 1. Yes                                             │",
+	"│   2. No, and tell Copilot what to do differently     │",
+	"│ ↑/↓ to navigate · enter to select · esc to cancel    │",
+	"╰──────────────────────────────────────────────────────╯",
+}, "\n")
+
+// copilotBusyFrame is Copilot's composer under its busy footer.
+var copilotBusyFrame = strings.Join([]string{
+	"────────────────────────────────",
+	"❯",
+	"────────────────────────────────",
+	"◉ Working esc edit prompt",
+}, "\n")
+
+func TestPollReadsACopilotApprovalDialogAsBlocked(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
 	session := activeSession(now, domain.HarnessCopilot)
 	sink := &fakeSink{}
-	dialog := strings.Join([]string{
-		"╭──────────────────────────────────────────────────────╮",
-		"│ Allow Copilot to run: go test ./...                  │",
-		"│ ❯ 1. Yes                                             │",
-		"│   2. No, and tell Copilot what to do differently     │",
-		"│ ↑/↓ to navigate · enter to select · esc to cancel    │",
-		"╰──────────────────────────────────────────────────────╯",
-	}, "\n")
-	rt := &renderedMemcodeRuntime{fakeRuntime: &fakeRuntime{output: "◉ Working esc edit prompt"}, rendered: dialog}
+	rt := &renderedMemcodeRuntime{fakeRuntime: &fakeRuntime{output: "◉ Working esc edit prompt"}, rendered: copilotApprovalDialog}
 	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, rt, fakeAgents{domain.HarnessCopilot: copilot.New()}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
 	if err := observer.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if rt.calls != 0 || rt.styledCalls != 1 || len(sink.signals) != 1 || sink.signals[0].State != domain.ActivityWaitingInput {
-		t.Fatalf("raw reads=%d styled reads=%d signals=%+v, want one waiting_input from the rendered screen", rt.calls, rt.styledCalls, sink.signals)
+	if rt.calls != 0 || rt.styledCalls != 1 || len(sink.signals) != 1 || sink.signals[0].State != domain.ActivityBlocked {
+		t.Fatalf("raw reads=%d styled reads=%d signals=%+v, want one blocked from the rendered screen", rt.calls, rt.styledCalls, sink.signals)
+	}
+}
+
+// A permissionRequest hook already blocked the session. A frame read while the
+// dialog is up must leave that block alone: reported as waiting_input, it would
+// become a sticky state the blocked tool's postToolUse cannot clear. The next
+// busy frame resolves it.
+func TestPollKeepsACopilotHookBlockUntilTheDialogCloses(t *testing.T) {
+	now := time.Unix(500, 0).UTC()
+	session := activeSession(now, domain.HarnessCopilot)
+	session.Activity.State = domain.ActivityBlocked
+	sink := &fakeSink{}
+	rt := &renderedMemcodeRuntime{fakeRuntime: &fakeRuntime{}, rendered: copilotApprovalDialog}
+	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, rt, fakeAgents{domain.HarnessCopilot: copilot.New()}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.signals) != 0 {
+		t.Fatalf("signals while the dialog is up = %+v, want none", sink.signals)
+	}
+	rt.rendered = copilotBusyFrame
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.signals) != 1 || sink.signals[0].State != domain.ActivityActive || sink.signals[0].Event != "permission-resolved" {
+		t.Fatalf("signals after the dialog closed = %+v, want one active permission-resolved", sink.signals)
 	}
 }
 

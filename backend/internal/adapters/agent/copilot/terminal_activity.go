@@ -23,18 +23,21 @@ var (
 // RequiresRenderedActivity asks every terminal reader for the rendered screen.
 func (*Plugin) RequiresRenderedActivity() bool { return true }
 
-// ContinuouslyDetectTerminalActivity reads the screen on every pass: an
-// approval dialog fires no hook, so the screen is the only evidence of it.
+// ContinuouslyDetectTerminalActivity reads the screen on every pass: it is the
+// only evidence of a dialog on Copilot versions without permissionRequest, and
+// of a block whose postToolUse never came.
 func (*Plugin) ContinuouslyDetectTerminalActivity() bool { return true }
 
 // DetectTerminalActivity maps a recognized frame onto activity: an approval or
-// folder-trust dialog waits for the user, the busy footer is a running turn,
+// folder-trust dialog is a pending decision, the busy footer is a running turn,
 // and an empty composer under the idle footer is idle. Any other frame is
-// unknown.
+// unknown. A dialog reads blocked, as the permissionRequest hook does, so a
+// frame read during the dialog keeps the hook's block, and the next busy or
+// idle frame resolves it.
 func (p *Plugin) DetectTerminalActivity(output string) (domain.ActivityState, bool) {
 	switch p.InspectTerminalSurface(output).Work {
 	case ports.TerminalSurfaceWorkWaitingInput:
-		return domain.ActivityWaitingInput, true
+		return domain.ActivityBlocked, true
 	case ports.TerminalSurfaceWorkActive:
 		return domain.ActivityActive, true
 	case ports.TerminalSurfaceWorkIdle:

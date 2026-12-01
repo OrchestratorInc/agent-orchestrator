@@ -77,23 +77,23 @@ type copilotHookSpec struct {
 }
 
 // copilotManagedHooks is the source of truth for the hooks AO installs. The AO
-// sub-command names (session-start, user-prompt-submit, pre-tool-use,
-// post-tool-use, stop) are exactly what DeriveActivityState in activity.go
-// switches on.
+// sub-command names are what DeriveActivityState (activity.go) switches on.
 //
-// Native event names use Copilot's camelCase form, taken verbatim from
-// https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-hooks
-// (sessionStart, sessionEnd, userPromptSubmitted, preToolUse, postToolUse,
-// errorOccurred, agentStop). preToolUse fires before every tool invocation,
-// approved or not, so it is tool traffic (active), as Cline's and Kiro's are.
-// Copilot documents no permission event; its approval dialogs are read from
-// the rendered screen instead (DetectTerminalActivity). agentStop is the
-// per-turn completion signal and maps to the "stop" sub-command (turn end →
-// idle).
+// Native event names use Copilot's camelCase form, from
+// https://docs.github.com/en/copilot/reference/hooks-reference. preToolUse
+// fires before every tool call, approved or not, so it is tool traffic
+// (active). permissionRequest (Copilot CLI 1.0.16 and later) fires when a call
+// needs the user's decision and reads blocked until that tool's postToolUse.
+// Older versions ignore the event; their approval dialogs are read from the
+// rendered screen (DetectTerminalActivity). agentStop ends the turn (idle).
+//
+// permissionRequest hooks can approve or deny by printing a decision, so
+// `ao hooks copilot permission-request` must never write to stdout.
 var copilotManagedHooks = []copilotHookSpec{
 	{Event: "sessionStart", Command: "session-start"},
 	{Event: "userPromptSubmitted", Command: "user-prompt-submit"},
 	{Event: "preToolUse", Command: "pre-tool-use"},
+	{Event: "permissionRequest", Command: "permission-request"},
 	{Event: "postToolUse", Command: "post-tool-use"},
 	{Event: "agentStop", Command: "stop"},
 }

@@ -1160,6 +1160,7 @@ func TestCopilotManagedHooksUseDocumentedEventNames(t *testing.T) {
 		"session-start":      "sessionStart",
 		"user-prompt-submit": "userPromptSubmitted",
 		"pre-tool-use":       "preToolUse",
+		"permission-request": "permissionRequest",
 		"post-tool-use":      "postToolUse",
 		"stop":               "agentStop",
 	}
