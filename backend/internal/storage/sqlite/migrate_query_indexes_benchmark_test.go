@@ -289,10 +289,51 @@ func BenchmarkQueryIndexes(b *testing.B) {
 	})
 
 	b.Run("PruneChatAttachmentTombstones_10k", func(b *testing.B) {
-		cutoff := baseTime.Add(-24 * time.Hour)
+		// Each iteration prunes 10 expired tombstones out of 10,000 leases
+		// (reclaimed_at_ms in [baseMs, baseMs+10) < cutoff) and restores them
+		// with the timer stopped so every iteration performs a real delete.
+		const expiredCount = 10
+		baseMs := baseTime.UnixMilli()
+		cutoff := baseTime.Add(expiredCount * time.Millisecond)
+
+		reseedExpired := func(b *testing.B) {
+			b.Helper()
+			tx, err := writeDB.BeginTx(ctx, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			seedPrepared(b, tx,
+				`INSERT OR REPLACE INTO chat_attachment_leases (session_id, name, created_at_ms, renewed_at_ms, reclaimed_at_ms, accepting)
+				 VALUES (?, ?, ?, ?, ?, 0)`,
+				expiredCount,
+				func(i int) []any {
+					return []any{fmt.Sprintf("s-%05d", i%3000), fmt.Sprintf("att-%05d.png", i), baseMs, baseMs, baseMs + int64(i)}
+				},
+			)
+			if err := tx.Commit(); err != nil {
+				b.Fatal(err)
+			}
+		}
+
+		// Verify a single prune deletes the 10 expired rows and leaves the rest.
+		if err := st.PruneChatAttachmentTombstones(ctx, cutoff); err != nil {
+			b.Fatalf("PruneChatAttachmentTombstones(check): %v", err)
+		}
+		var remaining int
+		if err := readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_attachment_leases`).Scan(&remaining); err != nil {
+			b.Fatal(err)
+		}
+		if remaining != 10000-expiredCount {
+			b.Fatalf("remaining chat_attachment_leases = %d, want %d", remaining, 10000-expiredCount)
+		}
+
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
+			b.StopTimer()
+			reseedExpired(b)
+			b.StartTimer()
 			if err := st.PruneChatAttachmentTombstones(ctx, cutoff); err != nil {
 				b.Fatalf("PruneChatAttachmentTombstones: %v", err)
 			}
