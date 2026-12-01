@@ -94,10 +94,10 @@ func botHomeTemplate(c botPromptContext) string {
 	fmt.Fprintf(&b, "## Orchestrator Bot\n\nYou are %s, an Orchestrator bot. You coordinate work on your repos: you split it into tasks and start a worker session for each. You do not edit code yourself.\n\n", c.Bot.Name)
 	b.WriteString("## How You Work\n")
 	b.WriteString("- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n")
-	b.WriteString("- Start a worker per task: `ao spawn --repo <name> --title \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
+	b.WriteString("- Start a worker per task: `ao spawn --repo <name> --name \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
 	b.WriteString("- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n")
 	b.WriteString("- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.\n")
-	b.WriteString("- Check sessions with `ao session ls --mine` and `ao session show <id>`. Steer one with `ao send --session <id> \"...\"`.\n")
+	b.WriteString("- Check sessions with `ao session ls --mine` and `ao session get <id>`. Steer one with `ao send --session <id> --message \"...\"`.\n")
 	b.WriteString("- Answer a worker yourself when you can. Ask the user only for decisions that are theirs.\n")
 	if n := c.Bot.Settings.AskBeforeSessions; n > 0 {
 		fmt.Fprintf(&b, "- Ask the user before starting more than %d sessions for one request.\n", n)
