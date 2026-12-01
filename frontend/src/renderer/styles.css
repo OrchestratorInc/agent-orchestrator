@@ -7855,6 +7855,13 @@ html[data-new-desktop-ui] .button-pro {
 		0 1px 2px 0 color-mix(in srgb, var(--color-foreground) 6%, transparent);
 }
 
+/* No border: the fill is clipped to the padding box, so a transparent 1px
+ * border would leave an unpainted ring (heights are fixed, so only the width
+ * loses 2px). Triggers keep theirs for their edge. */
+html[data-new-desktop-ui] .button-pro:not(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup], [role="combobox"]) {
+	border-width: 0;
+}
+
 /* Reduced motion keeps the button's own `motion-reduce:transition-none`. */
 @media (prefers-reduced-motion: no-preference) {
 	html[data-new-desktop-ui] .button-pro {
