@@ -30,7 +30,8 @@ import { headerBackOptions } from "../headerBack";
 import { HeaderPill, HeaderPillButton, pillBackOptions } from "../headerPill";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { getWorkspacePaths, openSessionShell, forkSession, getForkOptions, resolveWorkspacePath, type ForkOptions } from "./api";
+import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
+import { useForkOptions } from "./useForkOptions";
 import { requestDockModel } from "./requestDockModel";
 import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
@@ -486,23 +487,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
 	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
 	// Session fork: offered when the daemon supports it.
-	const [forkOptions, setForkOptions] = useState<ForkOptions | null>(null);
-	const forkTurnCount = conversation.snapshot?.turns.length ?? 0;
-	const forkLatestState = conversation.snapshot?.turns.at(-1)?.state;
-	// Keyed on the connection, not the config object, which can be rebuilt on
-	// a render without anything changing; refetching then would never settle.
-	const forkConfigRef = useRef(config);
-	forkConfigRef.current = config;
-	const forkConnection = config ? `${config.secure ? "https" : "http"}://${config.host}:${config.httpPort}` : "";
-	useEffect(() => {
-		const cfg = forkConfigRef.current;
-		if (!cfg) return;
-		let live = true;
-		getForkOptions(cfg, session.id)
-			.then((options) => { if (live) setForkOptions(options); })
-			.catch(() => { if (live) setForkOptions(null); });
-		return () => { live = false; };
-	}, [forkConnection, session.id, forkTurnCount, forkLatestState]);
+	const forkOptions = useForkOptions(config, session.id, conversation.snapshot?.turns.length ?? 0, conversation.snapshot?.turns.at(-1)?.state);
 	const forkTurn = useCallback(async (turnId: string) => {
 		if (!config) return;
 		const fork = await forkSession(config, session.id, turnId, clientMessageId());
