@@ -204,6 +204,7 @@ function Timeline({
 	topInset = 0,
 	bottomInset = 0,
 	keyboardOffset,
+	dragDismissesKeyboard = false,
 	composerGrowth,
 	jumpHidden,
 	sendAnchor,
@@ -250,6 +251,12 @@ function Timeline({
 	 * keyboard itself, less this much (see `listKeyboardOffset`).
 	 */
 	keyboardOffset?: number;
+	/**
+	 * On iOS a drag that reaches the keyboard pulls it down with the finger
+	 * (interactive dismissal). Only for a screen that does the same on Android
+	 * (ChatSessionScreen's KeyboardGestureArea), so the two platforms match.
+	 */
+	dragDismissesKeyboard?: boolean;
 	/** How much the floating composer has grown past one line; the conversation rises by it. */
 	composerGrowth?: SharedValue<number>;
 	/** Hides the jump to the newest message (while the composer is open); a flag, so only the jump re-renders. */
@@ -860,6 +867,9 @@ function Timeline({
 							scrollToOverflowEnabled={Platform.OS === "ios" && underHeader > 0}
 							scrollIndicatorInsets={{ bottom: bottomInset }}
 							keyboardShouldPersistTaps="handled"
+							// A drag that reaches the keyboard pulls it down with the finger;
+							// a scroll above it leaves it open (`dragDismissesKeyboard`).
+							keyboardDismissMode={dragDismissesKeyboard && Platform.OS === "ios" ? "interactive" : "none"}
 							// A tap gives Android's selectable text focus, and scrolling it into
 							// view nudged the conversation as the keyboard closed. The list's
 							// fields reveal themselves: the message editor (`revealEdit`) and a

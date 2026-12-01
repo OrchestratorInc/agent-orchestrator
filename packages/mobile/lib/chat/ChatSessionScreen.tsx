@@ -3,6 +3,7 @@ import { Stack, useIsFocused, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
 import { haptics } from "../haptics";
@@ -36,6 +37,7 @@ import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
 import { useKeepUnchanged } from "../keepUnchanged";
 import { useStableFunctionProps } from "../useStableFunctionProps";
+import { keyboardDragOffset } from "../session/keyboardInset";
 import { KeyboardFollower } from "./KeyboardFollower";
 import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -201,12 +203,21 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// (ChatTimeline's `composerGrowth`), so neither waits on React.
 	const composerDeficit = useSharedValue(0);
 	const composerFieldGrowth = useSharedValue(0);
+	// The composer's height as drawn, lines typed and all: where a drag down the
+	// conversation takes hold of the keyboard (`dragOffset`).
+	const [composerDrawnHeight, setComposerDrawnHeight] = useState(0);
 	const measureComposer = useCallback((event: LayoutChangeEvent) => {
 		const height = event.nativeEvent.layout.height;
 		clearTimeout(composerSettle.current);
-		composerSettle.current = setTimeout(() => setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value)), COMPOSER_SETTLE_MS);
+		composerSettle.current = setTimeout(() => {
+			setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value));
+			setComposerDrawnHeight(Math.round(height));
+		}, COMPOSER_SETTLE_MS);
 	}, [composerDeficit, composerFieldGrowth]);
 	const keyboardVisible = chatKeyboard.keyboardVisible;
+	// A drag down the conversation that reaches the composer pulls the keyboard
+	// down with the finger; a scroll above it leaves the keyboard open.
+	const dragOffset = keyboardDragOffset(composerDrawnHeight, chatKeyboard.restingInset);
 	const turnOptionsRequestedFor = useRef<string | undefined>(undefined);
 	const terminated = "projectName" in session ? Boolean(session.isTerminal) : Boolean(session.isTerminated);
 	const failedStart = "projectName" in session || session.provisionState !== "failed"
@@ -1045,7 +1056,30 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		<KeyboardMotionScope>
 		<View style={styles.screen}>
 		{/* Not padded for the keyboard: the timeline moves its content with the
-		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`). */}
+		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`).
+		    A drag down the conversation that reaches the keyboard moves it with
+		    the finger, and let go it closes or springs back, as in Messages and
+		    WhatsApp; a scroll above leaves it open. On Android 11+ this view
+		    drives the keyboard ("ios": only once the finger reaches it), from the
+		    composer's top edge (`offset`); a drag that starts in the conversation
+		    keeps reaching this view over the composer. The composer itself is
+		    outside it, so a drag on a long draft or a card there scrolls them and
+		    leaves the keyboard alone. Older Android leaves the keyboard alone, as
+		    before. iOS does it natively for the list (ChatTimeline's
+		    `dragDismissesKeyboard`) from the keys' own edge: keyboard-controller's
+		    iOS `offset` (`textInputNativeID`) reported the keyboard back at the
+		    offset's height once a drag let go of it, which threw the composer up
+		    and back down as it closed. Below Android 11 keyboard-controller
+		    renders the area's children alone, without its style, so the
+		    conversation's root is the view inside it. */}
+		<KeyboardGestureArea
+			style={styles.screen}
+			interpolator="ios"
+			showOnSwipeUp={false}
+			offset={dragOffset}
+			// Android only: its insets takeover is what misleads React Native (useChatKeyboard).
+			{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}
+		>
 		<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>
 			{headerItems}
 			{CLEAR_HEADER ? null : banners}
@@ -1078,6 +1112,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					topInset={bannersHeight}
 					bottomInset={composerHeight}
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
+					dragDismissesKeyboard
 					composerGrowth={composerFieldGrowth}
 					jumpHidden={composerOpen}
 					sendAnchor={sendAnchor}
@@ -1126,6 +1161,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			</View>
 			{editingMessage ? <View style={{ height: chatKeyboard.restingInset }} /> : null}
 		</View>
+		</KeyboardGestureArea>
 		{/* The composer floats over the conversation, which scrolls on under its
 		    glass; the timeline leaves its measured height clear at the end. It is
 		    out of the padded root above and rides the keyboard by a transform: the
