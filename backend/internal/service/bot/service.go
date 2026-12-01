@@ -52,7 +52,8 @@ type Folders interface {
 	// SyncBotHome gives a running home session a read-only copy of each of
 	// the bot's repos at its default branch, and drops copies of removed ones.
 	SyncBotHome(ctx context.Context, home domain.SessionID) error
-	// RemoveBotFolders removes a bot's whole folder.
+	// RemoveBotFolders removes a bot's folder, keeping any session folder
+	// with uncommitted changes.
 	RemoveBotFolders(ctx context.Context, id domain.BotID) error
 }
 
@@ -295,10 +296,12 @@ func (s *Service) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoIn
 
 // Delete deletes a bot for good. A bot is never archived: deleting it kills
 // every session it has, home session and workers alike, removes the bot's
-// folder with every session's worktrees, then the bot with its repos. The
-// sessions stay in history, no longer linked to a bot, and their branches stay
-// in the repos. If a session or the folder cannot be removed the bot is kept,
-// so the delete can be retried.
+// folder with every session's worktrees, then the bot with its repos. As when
+// a session is archived, nothing is forced: a worker with uncommitted changes
+// keeps its folder for `ao session cleanup`. The sessions stay in history, no
+// longer linked to a bot, and their branches stay in the repos. If a session
+// cannot be ended, or the folder cannot be read, the bot is kept so the delete
+// can be retried.
 func (s *Service) Delete(ctx context.Context, id domain.BotID) error {
 	if _, err := s.Get(ctx, id); err != nil {
 		return err

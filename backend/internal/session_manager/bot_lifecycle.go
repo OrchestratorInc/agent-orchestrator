@@ -55,8 +55,8 @@ func (m *Manager) killBot(ctx context.Context, rec domain.SessionRecord) (KillRe
 }
 
 // cleanupBotOne removes a terminated bot session's folder: each repo's
-// cleanup steps, then its worktrees. Uncommitted work in a worker's worktree
-// keeps the folder. A home session's copies are removed regardless.
+// cleanup steps, then its worktrees. Uncommitted changes in any worktree keep
+// the folder; nothing is forced.
 func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (ports.WorkspaceReclaim, cleanupRefusal) {
 	folder := rec.Metadata.WorkspacePath
 	if _, err := os.Stat(folder); errors.Is(err, os.ErrNotExist) {
@@ -79,7 +79,7 @@ func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (
 	}
 	teardown, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancel()
-	if err := m.botWorkspace().Destroy(teardown, folder, rec.Kind == domain.KindBot); err != nil {
+	if err := m.botWorkspace().Destroy(teardown, folder, false); err != nil {
 		if errors.Is(err, botrepos.ErrDirty) {
 			return ports.WorkspaceReclaimRemoved, refusedDirty
 		}
@@ -219,22 +219,39 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord)
 		return SessionSource{}, fmt.Errorf("session folder %s is not where its bot keeps it", rec.Metadata.WorkspacePath)
 	}
 	if src.Kind == domain.KindBot {
+		// A stale copy that cannot be removed cleanly is kept; Ensure then
+		// reports one that is in the way of a current repo.
 		if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
-			return SessionSource{}, err
+			m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
 		}
 	}
-	placed, err := m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos())
-	if err != nil {
-		return SessionSource{}, err
-	}
-	created := map[string]bool{}
-	for _, repo := range placed {
-		if repo.Created {
-			created[repo.Name] = true
+	placed, ensureErr := m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos())
+	if src.Kind != domain.KindBot {
+		// Each worktree made here owes its setup until that setup succeeds,
+		// across failed attempts: the marker outlives this call.
+		for _, repo := range placed {
+			if repo.Created {
+				if err := markBotSetupPending(src.Folder, repo.Name); err != nil {
+					return SessionSource{}, fmt.Errorf("repo %s: %w", repo.Name, err)
+				}
+			}
 		}
 	}
-	if err := m.provisionBotRepos(ctx, src, created); err != nil {
-		return SessionSource{}, fmt.Errorf("repo setup: %w", err)
+	if ensureErr != nil {
+		return SessionSource{}, ensureErr
+	}
+	if src.Kind != domain.KindBot {
+		for _, repo := range placed {
+			if !botSetupPending(src.Folder, repo.Name) {
+				continue
+			}
+			if err := m.provisionBotRepos(ctx, src, map[string]bool{repo.Name: true}); err != nil {
+				return SessionSource{}, fmt.Errorf("repo setup: %w", err)
+			}
+			if err := os.Remove(botSetupMarker(src.Folder, repo.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return SessionSource{}, fmt.Errorf("repo %s: %w", repo.Name, err)
+			}
+		}
 	}
 	if src.Kind == domain.KindBot {
 		if err := m.botWorkspace().Refresh(ctx, src.Folder, src.WorkRepos()); err != nil {
@@ -242,6 +259,21 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord)
 		}
 	}
 	return src, nil
+}
+
+// botSetupMarker is the file that says a worker worktree still needs its
+// repo's setup. It sits in the session folder, beside the worktree.
+func botSetupMarker(folder, repo string) string {
+	return filepath.Join(folder, ".setup-pending-"+repo)
+}
+
+func markBotSetupPending(folder, repo string) error {
+	return os.WriteFile(botSetupMarker(folder, repo), nil, 0o600)
+}
+
+func botSetupPending(folder, repo string) bool {
+	_, err := os.Stat(botSetupMarker(folder, repo))
+	return err == nil
 }
 
 func samePathString(a, b string) bool {
@@ -484,9 +516,15 @@ func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	return nil
 }
 
-// RemoveBotFolders removes a deleted bot's whole folder: every session folder
-// in it, with their worktrees unregistered from the bot's repos. Branches stay
-// in the repos. The caller has ended the bot's sessions first.
+// RemoveBotFolders removes a deleted bot's folder: every session folder in it,
+// with their worktrees unregistered from the bot's repos. As when a session is
+// archived, nothing is forced: a folder with uncommitted changes stays for
+// `ao session cleanup` to retry, and the delete goes on. Branches stay in the
+// repos. The caller has ended the bot's sessions first.
 func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error {
-	return m.botWorkspace().DestroyBot(ctx, string(bot))
+	kept, err := m.botWorkspace().DestroyBot(ctx, string(bot))
+	for _, k := range kept {
+		m.logger.Warn("bot delete: session folder kept", "bot", bot, "folder", k.Folder, "error", k.Err)
+	}
+	return err
 }
