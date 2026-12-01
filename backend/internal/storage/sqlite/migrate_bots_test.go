@@ -10,7 +10,7 @@ import (
 // and it is refused before anything is dropped: the bot, its repo and the
 // session's link all survive. With no bot session left it goes through.
 func TestBotsRollbackIsRefusedBeforeAnyBotDataIsDropped(t *testing.T) {
-	const before = 20261129095254135
+	const before = 20261130123509238
 	db := openMigratedDatabaseCopy(t, before)
 	upTo(t, db, 20261130152106924)
 	mustExec(t, db, `INSERT INTO bots (id, name, color, created_at, updated_at) VALUES ('bot-1', 'Ops', 'blue', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
