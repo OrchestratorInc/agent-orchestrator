@@ -5057,9 +5057,15 @@ app.whenReady().then(async () => {
 	sampleResources();
 	setInterval(sampleResources, 10 * 60_000).unref();
 	if (process.platform === "darwin") {
-		setInterval(() => {
-			for (let i = 0; i < 4; i++) pbkdf2("", "", 6000, 32, "sha256", () => {});
-		}, 60_000).unref();
+		const wakePoolThreads = () => {
+			let pending = 4;
+			for (let i = 0; i < 4; i++) {
+				pbkdf2("", "", 6000, 32, "sha256", () => {
+					if (--pending === 0) setTimeout(wakePoolThreads, 60_000).unref();
+				});
+			}
+		};
+		setTimeout(wakePoolThreads, 60_000).unref();
 	}
 	// Before any browser partition exists; both run in the background.
 	void sweepTemporaryBrowserPartitions(app.getPath("userData")).then(({ removed, failed }) => {
