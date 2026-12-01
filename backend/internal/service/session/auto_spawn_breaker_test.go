@@ -301,11 +301,17 @@ func TestAutoSpawnManualSuccessEndsAutomationPause(t *testing.T) {
 // under newer settings when it finishes late.
 func TestAutoSpawnLateManualSuccessKeepsNewerPause(t *testing.T) {
 	svc, st, fc, _ := newBreakerService(t)
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrRuntimeCreate)
+	// An old-settings streak exists when the manual start is admitted, so the
+	// manual attempt records it.
+	_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
 	manual := openBreakerAttempt(t, svc, manualStart)
+	if len(manual.clears) != 1 {
+		t.Fatalf("manual attempt recorded %d streaks, want the old one", len(manual.clears))
+	}
 	project := st.projects["mer"]
 	project.Config.AgentConfig.Mode = "changed"
 	st.projects["mer"] = project
-	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrRuntimeCreate)
 	for i := 0; i < autoSpawnFailureLimit; i++ {
 		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
 	}
