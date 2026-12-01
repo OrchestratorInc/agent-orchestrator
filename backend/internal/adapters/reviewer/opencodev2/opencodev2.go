@@ -32,11 +32,6 @@ var _ ports.ReviewerCanceller = (*Reviewer)(nil)
 var _ ports.ReviewerRestorer = (*Reviewer)(nil)
 var _ ports.ReviewerPromptReadinessProvider = (*Reviewer)(nil)
 
-// reviewerAgentMarker is how the OpenCode 2 TUI footer names AO's reviewer
-// agent (ao-review-<worker>) once the inline config has loaded. Before that,
-// the footer names OpenCode's built-in default agent.
-var reviewerAgentMarker = workeragent.AgentLabel("ao-review-")
-
 // reviewerReadinessTimeout bounds the wait for the reviewer agent. A busy
 // machine can take tens of seconds to start OpenCode 2; the launcher caps the
 // wait below the caller's deadline, and the hints' RequireReady fails the
@@ -102,12 +97,12 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 		return ports.PromptReadinessHints{}, err
 	}
 	return ports.PromptReadinessHints{
-		InitialDelay:     500 * time.Millisecond,
-		Patterns:         []string{reviewerAgentMarker},
-		BlockingPatterns: []string{workeragent.NoProviderSelected},
-		PollInterval:     250 * time.Millisecond,
-		Timeout:          reviewerReadinessTimeout,
-		Lines:            200,
+		InitialDelay:        500 * time.Millisecond,
+		MatchRenderedScreen: matchReviewerFooter,
+		BlockingPatterns:    []string{workeragent.NoProviderSelected},
+		PollInterval:        250 * time.Millisecond,
+		Timeout:             reviewerReadinessTimeout,
+		Lines:               200,
 		// The marker is the only evidence the inline config loaded. Without
 		// it the task could start on OpenCode's default agent, with neither
 		// the configured model nor the reviewer's deny-all permissions, in
@@ -117,6 +112,32 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 		// so only the rendered screen shows it.
 		RenderedScreen: true,
 	}, nil
+}
+
+// matchReviewerFooter recognizes the actual prompt metadata row, which sits
+// immediately above the bottom edge of the prompt box. A previous turn's
+// label is not proof that its agent is still selected. Look only at the
+// last prompt box near the bottom of the current viewport.
+func matchReviewerFooter(reviewerID, screen string) bool {
+	agent := workeragent.SessionAgentLabel(reviewerID)
+	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
+	for i := len(lines) - 1; i > 0 && i >= len(lines)-8; i-- {
+		edge := strings.TrimLeft(lines[i], " \t")
+		if !strings.HasPrefix(edge, "╹▀") {
+			continue
+		}
+		row := strings.TrimLeft(lines[i-1], " \t")
+		if len(lines[i])-len(edge) != len(lines[i-1])-len(row) {
+			return false
+		}
+		body, ok := strings.CutPrefix(row, "┃")
+		if !ok {
+			return false
+		}
+		name, model, ok := strings.Cut(strings.TrimSpace(body), "·")
+		return ok && strings.TrimSpace(name) == agent && strings.TrimSpace(model) != ""
+	}
+	return false
 }
 
 // ReviewMessage returns the centrally-authored task for an existing pane.

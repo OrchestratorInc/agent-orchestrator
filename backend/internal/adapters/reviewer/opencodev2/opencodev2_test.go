@@ -227,8 +227,11 @@ func TestReviewPromptReadinessWaitsForReviewerAgent(t *testing.T) {
 	}
 	// OpenCode 2 renders the selected agent ao-review-<worker> as
 	// Ao-Review-<Worker> once the inline config is active.
-	if !reflect.DeepEqual(hints.Patterns, []string{"Ao-Review-"}) {
-		t.Fatalf("patterns = %#v, want the reviewer agent marker", hints.Patterns)
+	if hints.MatchRenderedScreen == nil || len(hints.Patterns) != 0 {
+		t.Fatal("expected a structured footer matcher without a raw readiness marker")
+	}
+	if !hints.MatchRenderedScreen("review-w1", "  ┃  Ao-Review-W1 · Test model\n  ╹▀▀▀▀▀\n  commands") {
+		t.Fatal("configured reviewer footer was not recognized")
 	}
 	if hints.Timeout < time.Minute || hints.PollInterval <= 0 || hints.Lines <= 0 {
 		t.Fatalf("hints = %+v, want a bounded poll long enough for a slow OpenCode 2 start", hints)
