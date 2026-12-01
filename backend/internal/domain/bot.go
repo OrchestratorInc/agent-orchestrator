@@ -25,6 +25,11 @@ const (
 	BotRuntimeLocal BotRuntime = "local"
 )
 
+// BotsDirName is the folder under the data dir that holds every bot's
+// folder, with one folder per session inside it and one worktree per repo
+// inside that: ~/.ao/data/bots/<bot>/<session>/<repo>.
+const BotsDirName = "bots"
+
 // LocalBotOwnerID is the owner of every bot on this machine until sharing
 // exists. Every read and write still goes through one access check.
 const LocalBotOwnerID = "local"

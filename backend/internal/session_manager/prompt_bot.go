@@ -1,0 +1,199 @@
+package sessionmanager
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
+)
+
+// Bot prompts are their own templates. Neither reuses the project
+// orchestrator or worker prompt, project rules or orchestratorRules. They
+// share only the project-free sections every session gets (publishing scope,
+// time zone, the AO guide pointer, skills, artifacts).
+
+// botPromptContext is what the daemon fills a bot template with.
+type botPromptContext struct {
+	Bot   domain.Bot
+	Repos []domain.BotRepo
+	// Worked are the repos a worker works in; empty for the home session.
+	Worked []string
+}
+
+// botContextProvider renders one piece of a bot's context, or "" for none.
+// Memory and connectors become more providers later.
+type botContextProvider func(botPromptContext) string
+
+// botContextProviders are rendered in order into both bot templates and into
+// the context update a running home session receives.
+var botContextProviders = []botContextProvider{
+	botObjectiveContext,
+	botReposContext,
+	botRulesContext,
+}
+
+func botContextSections(c botPromptContext) []string {
+	sections := make([]string, 0, len(botContextProviders))
+	for _, provider := range botContextProviders {
+		if section := strings.TrimSpace(provider(c)); section != "" {
+			sections = append(sections, section)
+		}
+	}
+	return sections
+}
+
+func botObjectiveContext(c botPromptContext) string {
+	objective := strings.TrimSpace(c.Bot.Objective)
+	if objective == "" {
+		return ""
+	}
+	return "## Focus\n" + objective
+}
+
+// botReposContext names the bot's repos. It never names the user's own
+// clones: sessions work only in the worktrees in their folder.
+func botReposContext(c botPromptContext) string {
+	if len(c.Repos) == 0 {
+		return "## Repos\nNone yet. If a task needs code, ask the user to add a repo to you first."
+	}
+	var b strings.Builder
+	b.WriteString("## Repos\n")
+	for _, repo := range c.Repos {
+		fmt.Fprintf(&b, "- `%s`", repo.Name)
+		if repo.DefaultBranch != "" {
+			fmt.Fprintf(&b, " (default branch `%s`)", repo.DefaultBranch)
+		}
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func botRulesContext(c botPromptContext) string {
+	rules := strings.TrimSpace(c.Bot.Settings.Rules)
+	if rules == "" {
+		return ""
+	}
+	return "## Rules\n" + rules
+}
+
+// botVerbosityContract is shared by both bot templates.
+func botVerbosityContract() string {
+	return `## How You Talk
+- Confirm a request in one or two lines, then get on with it.
+- Never narrate your planning. Never show commands, tool calls or their output.
+- Speak only when the user needs to act or decide, or when the work is done. Most notes from sessions need no message.
+- When work is done, say what changed in a few lines, with PR links.`
+}
+
+// botHomeTemplate is the home session's template: it plans and starts
+// sessions and never edits code itself.
+func botHomeTemplate(c botPromptContext) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "## Orchestrator Bot\n\nYou are %s, an Orchestrator bot. You coordinate work on your repos: you split it into tasks and start a worker session for each. You do not edit code yourself.\n\n", c.Bot.Name)
+	b.WriteString("## How You Work\n")
+	b.WriteString("- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n")
+	b.WriteString("- Start a worker per task: `ao spawn --repo <name> --title \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
+	b.WriteString("- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n")
+	b.WriteString("- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.\n")
+	b.WriteString("- Check sessions with `ao session ls --mine` and `ao session show <id>`. Steer one with `ao send --session <id> \"...\"`.\n")
+	b.WriteString("- Answer a worker yourself when you can. Ask the user only for decisions that are theirs.\n")
+	if n := c.Bot.Settings.AskBeforeSessions; n > 0 {
+		fmt.Fprintf(&b, "- Ask the user before starting more than %d sessions for one request.\n", n)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// botWorkerTemplate is the template for sessions a bot starts: the task
+// arrives as the prompt; this adds where to work, who to report to and the
+// bot's rules.
+func botWorkerTemplate(c botPromptContext) string {
+	var b strings.Builder
+	b.WriteString("## Bot Worker\n\n")
+	fmt.Fprintf(&b, "The bot %s started this session", c.Bot.Name)
+	if len(c.Worked) > 0 {
+		names := make([]string, 0, len(c.Worked))
+		for _, name := range c.Worked {
+			names = append(names, "`"+name+"`")
+		}
+		fmt.Fprintf(&b, " to work in its %s repo", strings.Join(names, ", "))
+		if len(names) > 1 {
+			b.WriteString("s")
+		}
+		b.WriteString(". Each is a worktree in this folder (`./<repo>`), on your own branch")
+	}
+	b.WriteString(".\n\n")
+	b.WriteString("- Do the task in your prompt. Keep changes scoped to it and verify what you touched.\n")
+	b.WriteString("- Follow each repo's own agent rules (AGENTS.md, CLAUDE.md and similar) and the bot's rules below.\n")
+	b.WriteString("- Report to the bot only with `ao report`: `--done` when finished (what changed, with `--pr-created <url>`), `--needs-input` when you need a decision, `--stuck` when blocked, `--checkpoint` after a milestone. Keep the note to a few lines. Do not message the bot any other way.\n")
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// buildBotSystemPromptText assembles a bot session's standing instructions
+// from the bot template, the bot's context and the project-free sections
+// every session gets.
+func buildBotSystemPromptText(kind domain.SessionKind, c botPromptContext, timeZone string, additional []string) string {
+	sections := make([]string, 0, 12)
+	if kind == domain.KindBot {
+		sections = append(sections, botHomeTemplate(c))
+	} else {
+		sections = append(sections, botWorkerTemplate(c))
+	}
+	sections = append(sections, botContextSections(c)...)
+	if kind != domain.KindBot {
+		sections = append(sections, workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt())
+	}
+	// Bots speak only when needed, which the per-call narration asked of
+	// other sessions contradicts.
+	sections = append(sections, botVerbosityContract(), publishingScopePrompt())
+	if zone := timeZonePrompt(timeZone); zone != "" {
+		sections = append(sections, zone)
+	}
+	sections = append(sections, systemPromptGuard())
+	for _, section := range additional {
+		if section = strings.TrimSpace(section); section != "" {
+			sections = append(sections, section)
+		}
+	}
+	return strings.Join(sections, "\n\n")
+}
+
+// botSystemPrompt builds a bot session's standing instructions from its
+// source and the bot's repos as they are now. Restores rebuild it the same
+// way, so edits to the bot apply on the next start.
+func (m *Manager) botSystemPrompt(ctx context.Context, src SessionSource, id domain.SessionID, output domain.RequestedOutput, chat bool) (string, error) {
+	var all []domain.BotRepo
+	if bots, ok := m.botStore(); ok {
+		repos, err := bots.ListBotRepos(ctx, src.Bot.ID)
+		if err != nil {
+			return "", fmt.Errorf("load repos of bot %s: %w", src.Bot.ID, err)
+		}
+		all = repos
+	}
+	var additional []string
+	additional = append(additional, m.aoSkillPointer(chat), m.skillIndexPrompt(ctx, id, chat))
+	if chat && m.computerUseEnabled(ctx) {
+		additional = append(additional, computerUsePrompt(skillassets.Dir(m.dataDir)))
+	}
+	additional = append(additional, macPrivacyPromptFor(chat, desktopOwnedDaemon()), m.artifactPrompt(id, chat))
+	if src.Kind != domain.KindBot && output == domain.RequestedOutputArtifact {
+		additional = append(additional, artifactOutputPrompt)
+	}
+	return buildBotSystemPromptText(src.Kind, src.promptContext(all), userTimeZone(ctx, m.dataDir), additional), nil
+}
+
+// botContextUpdate is what a running home session receives when its
+// objective, repos or rules change, instead of being restarted.
+func botContextUpdate(c botPromptContext) string {
+	sections := append([]string{"Your settings changed. This replaces the earlier focus, repos and rules. No reply needed."}, botContextSections(c)...)
+	return strings.Join(sections, "\n\n")
+}
+
+// BotContextUpdate is the note a running home session receives when its
+// bot's objective, repos or rules change, instead of being restarted. A
+// restarted or restored home session reads the same context from its system
+// prompt, which is rebuilt from the bot as it is then.
+func BotContextUpdate(bot domain.Bot, repos []domain.BotRepo) string {
+	return botContextUpdate(botPromptContext{Bot: bot, Repos: repos})
+}
