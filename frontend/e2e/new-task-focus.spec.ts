@@ -122,7 +122,8 @@ async function expectPromptTakesTyping(page: Page) {
 	await expect(page).toHaveURL(new RegExp(`#/new\\?project=${projectId}`));
 	const prompt = page.getByRole("combobox", { name: "Message the agent" });
 	await expect(prompt).toBeVisible();
-	await expect(page.getByTestId("chat-conversation-panel").getByRole("button", { name: /^Project: / })).toHaveText(projectId);
+	// The picker's text also holds the project icon's letter tile; its name is the project alone.
+	await expect(page.getByTestId("chat-conversation-panel").getByRole("button", { name: /^Project: / })).toHaveAccessibleName(`Project: ${projectId}`);
 	await expect.poll(async () => (await activeElementInfo(page)).label).toBe("Message the agent");
 	await page.keyboard.type("caret is here");
 	await expect(prompt).toHaveText("caret is here");
@@ -192,8 +193,8 @@ test("renderer: switching project with a draft never flashes the sample requests
 
 	const projectPicker = page.getByTestId("chat-conversation-panel").getByRole("button", { name: /^Project: / });
 	await projectPicker.click();
-	await page.getByRole("menuitem", { name: "Sessions" }).click();
-	await expect(projectPicker).toHaveText("Sessions");
+	await page.getByRole("menuitem", { name: "Session" }).click();
+	await expect(projectPicker).toHaveText("Session");
 	await expect(prompt).toHaveText("keep this");
 	expect(await page.evaluate(() => (window as unknown as { __samples: { flashed: boolean } }).__samples.flashed)).toBe(false);
 });

@@ -81,8 +81,10 @@ func accountProvider(agent string) (string, error) {
 		return "claude", nil
 	case "codex":
 		return "codex", nil
+	case "agy":
+		return "agy", nil
 	}
-	return "", usageError{fmt.Errorf("--agent must be claude-code or codex, got %q", agent)}
+	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, or agy, got %q", agent)}
 }
 
 func newAccountListCommand(ctx *commandContext) *cobra.Command {
@@ -118,7 +120,7 @@ func newAccountListCommand(ctx *commandContext) *cobra.Command {
 			return writeAccountList(cmd, accounts)
 		},
 	}
-	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code or codex")
+	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, or agy")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Read each account's sign-in and limits again instead of using cached values")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output JSON")
 	return cmd

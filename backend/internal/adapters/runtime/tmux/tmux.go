@@ -25,6 +25,7 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const (
@@ -348,21 +349,23 @@ func New(opts Options) *Runtime {
 func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	id, err := tmuxSessionName(cfg.SessionID)
 	if err != nil {
-		return ports.RuntimeHandle{}, tmuxCreateFailure(err)
+		return ports.RuntimeHandle{}, tmuxCreateFailure(atCause(errid.RuntimeTmuxSessionNameCheckCauses, errid.RuntimeTmuxCauseInvalidRequest, err))
 	}
 	if cfg.WorkspacePath == "" {
-		return ports.RuntimeHandle{}, tmuxCreateFailure(errors.New("tmux runtime: workspace path is required"))
+		return ports.RuntimeHandle{}, tmuxCreateFailure(atCause(errid.RuntimeTmuxWorkspaceCheckCauses, errid.RuntimeTmuxCauseInvalidRequest,
+			errors.New("tmux runtime: workspace path is required")))
 	}
 	if len(cfg.Argv) == 0 {
-		return ports.RuntimeHandle{}, tmuxCreateFailure(errors.New("tmux runtime: launch command is required"))
+		return ports.RuntimeHandle{}, tmuxCreateFailure(atCause(errid.RuntimeTmuxLaunchCommandCheckCauses, errid.RuntimeTmuxCauseInvalidRequest,
+			errors.New("tmux runtime: launch command is required")))
 	}
 	if err := validateEnvKeys(cfg.Env); err != nil {
-		return ports.RuntimeHandle{}, tmuxCreateFailure(err)
+		return ports.RuntimeHandle{}, tmuxCreateFailure(atCause(errid.RuntimeTmuxEnvKeysCheckCauses, errid.RuntimeTmuxCauseInvalidRequest, err))
 	}
 
 	envFile, err := r.writeLaunchEnv(ctx, cfg)
 	if err != nil {
-		return ports.RuntimeHandle{}, tmuxCreateFailure(err)
+		return ports.RuntimeHandle{}, tmuxCreateFailure(atPlace(errid.RuntimeTmuxLaunchEnvWriteCauses, err))
 	}
 	// The pane's shell deletes the file once it has read it. Delete it here
 	// too when the session never comes up, so no secret is left behind.
@@ -378,7 +381,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 	args := newSessionArgs(id, cfg.WorkspacePath, "/bin/sh", launchCmd)
 	if _, err := r.run(ctx, args...); err != nil {
 		return ports.RuntimeHandle{}, tmuxPossibleCreateFailure(
-			fmt.Errorf("tmux runtime: create session %s: %w", id, err),
+			atPlace(errid.RuntimeTmuxSessionNewCauses, fmt.Errorf("tmux runtime: create session %s: %w", id, err)),
 			ports.RuntimeHandle{ID: id},
 			ports.RuntimeCleanupNotAttempted,
 		)
@@ -386,41 +389,42 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 	r.rememberSessionSocket(id, r.socketName)
 	handle := ports.RuntimeHandle{ID: id}
 	if err := r.verifyPaneWorkingDirectory(ctx, id, cfg.WorkspacePath); err != nil {
-		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, err)
+		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atPlace(errid.RuntimeTmuxPaneDirVerifyCauses, err))
 	}
 
 	// Hide the status bar in the embedded terminal: it clutters the view and
 	// was not designed for the in-browser display context.
 	if _, err := r.run(ctx, setStatusOffArgs(id)...); err != nil {
-		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, fmt.Errorf("tmux runtime: set status %s: %w", id, err))
+		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atPlace(errid.RuntimeTmuxStatusSetCauses, fmt.Errorf("tmux runtime: set status %s: %w", id, err)))
 	}
 
 	// Enable mouse mode so the embedded terminal's SGR wheel reports scroll the
 	// pane (see setMouseOnArgs). Without it, wheel scrolling silently no-ops.
 	if _, err := r.run(ctx, setMouseOnArgs(id)...); err != nil {
-		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, fmt.Errorf("tmux runtime: set mouse %s: %w", id, err))
+		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atPlace(errid.RuntimeTmuxMouseSetCauses, fmt.Errorf("tmux runtime: set mouse %s: %w", id, err)))
 	}
 
 	// Size the shared window to the largest attached client, not the most recent
 	// one, so a small secondary viewer (e.g. the phone) can't strip down a larger
 	// client's view (see setWindowSizeLargestArgs).
 	if _, err := r.run(ctx, setWindowSizeLargestArgs(id)...); err != nil {
-		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, fmt.Errorf("tmux runtime: set window-size %s: %w", id, err))
+		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atPlace(errid.RuntimeTmuxWindowSizeSetCauses, fmt.Errorf("tmux runtime: set window-size %s: %w", id, err)))
 	}
 
 	// Make the attach client exit when this session is destroyed rather than
 	// hop onto one of the user's own sessions under a `detach-on-destroy off`
 	// tmux.conf (see setDetachOnDestroyOnArgs).
 	if _, err := r.run(ctx, setDetachOnDestroyOnArgs(id)...); err != nil {
-		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, fmt.Errorf("tmux runtime: set detach-on-destroy %s: %w", id, err))
+		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atPlace(errid.RuntimeTmuxDetachOnDestroySetCauses, fmt.Errorf("tmux runtime: set detach-on-destroy %s: %w", id, err)))
 	}
 
 	alive, err := r.IsAlive(ctx, handle)
 	if err != nil {
-		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, fmt.Errorf("tmux runtime: verify session %s: %w", id, err))
+		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atPlace(errid.RuntimeTmuxSessionVerifyCauses, fmt.Errorf("tmux runtime: verify session %s: %w", id, err)))
 	}
 	if !alive {
-		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, fmt.Errorf("tmux runtime: session %s exited before ready", id))
+		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atCause(errid.RuntimeTmuxSessionVerifyCauses, errid.RuntimeTmuxCauseAgentExitedEarly,
+			fmt.Errorf("tmux runtime: session %s exited before ready", id)))
 	}
 	created = true
 	return handle, nil

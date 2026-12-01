@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const openedBy = vi.hoisted(() => vi.fn());
+const completeSignIn = vi.hoisted(() => vi.fn(async () => null));
+vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
 vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
 
 import { redirectSystemPath } from "./auth-callback-intent";

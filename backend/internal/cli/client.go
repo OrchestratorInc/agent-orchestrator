@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // commandTimeout bounds a mutating daemon call. Calls do real work (tmux
@@ -30,9 +31,11 @@ const maxDrainedBodyBytes = 4 << 10
 
 // apiError is the subset of the daemon's JSON error envelope the CLI surfaces.
 // RequestID is surfaced so a failed command can be correlated with daemon logs.
+// ErrorID is the 10-digit ID of the place and cause, when the daemon sent one.
 type apiError struct {
 	Message   string `json:"message"`
 	Code      string `json:"code"`
+	ErrorID   string `json:"errorId"`
 	RequestID string `json:"requestId"`
 }
 
@@ -82,12 +85,18 @@ func (e apiResponseError) Error() string {
 	return e.ErrorBody.String()
 }
 
-// String renders the envelope for the user: "<message> (<code>) [request <id>]",
-// omitting whichever parts the daemon left empty.
+// String renders the envelope for the user:
+// "<message> (<code>) [error <grouped id>] [request <id>]", omitting whichever
+// parts the daemon left empty. The error ID is shown grouped, as
+// 1-418-0001-21, so it can be read aloud and quoted in a bug report; a value
+// that is not an error ID is not shown.
 func (e apiError) String() string {
 	msg := e.Message
 	if e.Code != "" {
 		msg = fmt.Sprintf("%s (%s)", msg, e.Code)
+	}
+	if id, ok := errid.Parse(e.ErrorID); ok {
+		msg = fmt.Sprintf("%s [error %s]", msg, id.Display())
 	}
 	if e.RequestID != "" {
 		msg = fmt.Sprintf("%s [request %s]", msg, e.RequestID)

@@ -76,7 +76,7 @@ vi.mock("expo-router", async () => {
 });
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), runOnJS: <F,>(fn: F) => fn }));
-vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
+vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn() }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
@@ -148,7 +148,7 @@ vi.mock("./types", async (importOriginal) => ({
 	can: () => false,
 	sendWaitsInQueue: (await importOriginal<typeof import("./types")>()).sendWaitsInQueue,
 }));
-vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation }));
+vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation, clientMessageId: () => "send-1" }));
 vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitchMenu }));
 // Whether the chat says its content is on screen, for session-open timing.
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
@@ -362,5 +362,37 @@ describe("Switching the chat's agent", () => {
 	it("offers none to a terminated orchestrator, which must be restarted first", async () => {
 		await mount({ ...(orchestrator as object), isTerminal: true } as never);
 		expect(lastEnabled()).toBe(false);
+	});
+});
+
+// A send waiting for the machine's connection (the check after a resume) is
+// drawn like any sent message: a "Waiting to send…" label read as broken for
+// what is usually a blink. A wait that fails puts the text back in the
+// composer with its error (useConversation).
+describe("A send waiting for the machine's connection", () => {
+	const waiting = { id: "send-1", draftText: "Ship it", text: "Ship it", kind: "send", state: "waiting", hasAttachments: false };
+	const waitingCopy = () => JSON.stringify(renderer!.toJSON()).includes("Waiting to send");
+
+	it("shows no waiting copy, whatever kind of send it is", async () => {
+		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
+		await mount();
+		expect(bannerTitles()).toEqual([]);
+		expect(waitingCopy()).toBe(false);
+	});
+
+	it("shows no waiting copy for a plain message sent while the agent is idle", async () => {
+		const sendConversation = vi.fn(() => new Promise<string>(() => {}));
+		fixtures.conversation = {
+			...fixtures.conversation,
+			snapshot: { ...fixtures.conversation.snapshot, conversationId: "c-1", controller: { state: "ready" } },
+			send: sendConversation,
+		} as typeof fixtures.conversation;
+		await mount();
+		await act(async () => { void composer().props.onSend("Ship it"); });
+		expect(sendConversation).toHaveBeenCalled();
+		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
+		await rerender();
+		expect(bannerTitles()).toEqual([]);
+		expect(waitingCopy()).toBe(false);
 	});
 });

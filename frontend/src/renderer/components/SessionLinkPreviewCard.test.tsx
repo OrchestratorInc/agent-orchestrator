@@ -85,6 +85,25 @@ describe("SessionLinkPreviewCard", () => {
 		expect(screen.getByText("Remote worker")).toBeInTheDocument();
 	});
 
+	// A worker whose start failed says why on its card, with the error ID under
+	// the reason. The whole card opens the session, so the ID has no copy button.
+	it("shows a failed start's reason and error ID, without a copy button", () => {
+		const failed = session({ provisionState: "failed" });
+		mocks.source.mockReturnValue(source({ workspaces: [workspace(failed)] }));
+
+		const { unmount } = render(
+			<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" detail="could not create the worktree" errorId="1418000121" />,
+		);
+		expect(screen.getByText("could not create the worktree")).toBeInTheDocument();
+		expect(screen.getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
+		expect(screen.queryByRole("button", { name: "Copy error ID" })).not.toBeInTheDocument();
+		unmount();
+
+		render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" detail="could not create the worktree" />);
+		expect(screen.getByText("could not create the worktree")).toBeInTheDocument();
+		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
+	});
+
 	it("keeps stale session data visible when the source refresh fails", () => {
 		const stale = session({ title: "Cached worker" });
 		mocks.source.mockReturnValue(source({ isError: true, ready: false, workspaces: [workspace(stale)] }));

@@ -241,9 +241,12 @@ export function BrowserImportDialog({
 	return (
 		<Dialog open={open} onOpenChange={(next) => canClose && onOpenChange(next)}>
 			<DialogContent className={view === "result" ? `${settingsDialogContentClass} w-[min(30rem,calc(100vw-var(--space-8)))]` : settingsDialogContentClass} showCloseButton={false}>
-				<DialogClose asChild>
-					<CloseButton aria-label={t("common.close")} disabled={!canClose} floating />
-				</DialogClose>
+				{/* Cancel closes every other step; while the import runs the footer has none. */}
+				{view === "running" ? (
+					<DialogClose asChild>
+						<CloseButton aria-label={t("common.close")} disabled={!canClose} floating />
+					</DialogClose>
+				) : null}
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle className="settings-dialog-title">{t(view === "result" ? resultTitle : "settings.browserImport.title")}</DialogTitle>
 					<DialogDescription className={view === "result" ? "sr-only" : undefined}>{t("settings.browserImport.description")}</DialogDescription>
