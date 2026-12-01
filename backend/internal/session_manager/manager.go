@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	kiroagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -422,7 +423,7 @@ type Store interface {
 	// Kill and successful RestoreAll must remove these rows to prevent
 	// resurrecting sessions the user intentionally terminated.
 	DeleteSessionWorktrees(ctx context.Context, id domain.SessionID) error
-	SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error)
+	SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message, errorID string, now time.Time) (bool, error)
 	SetSessionProvisionSteps(ctx context.Context, id domain.SessionID, steps []domain.SessionProvisionStep, now time.Time) error
 	SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error)
 	SetSessionTaskBranch(ctx context.Context, id domain.SessionID, expectedBranch, branch string, repoBranches map[string]string, now time.Time) (bool, error)
@@ -536,6 +537,9 @@ type Manager struct {
 	// they don't need real binaries on PATH. Returns ports.ErrAgentBinaryNotFound
 	// when the binary is missing so the sentinel propagates through toAPIError.
 	lookPath func(string) (string, error)
+	// kiroEffortProbe reports whether the installed Kiro CLI accepts
+	// `chat --effort`. Nil skips the check and leaves it to the CLI.
+	kiroEffortProbe func(context.Context) (supported, known bool, version string)
 	// executable resolves the daemon's own binary (os.Executable in
 	// production); its directory is prepended to spawned sessions' PATH so the
 	// workspace hook commands resolve back to this daemon. Tests inject a stub.
@@ -1069,6 +1073,7 @@ func New(d Deps) *Manager {
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
 		lookPath:                       d.LookPath,
+		kiroEffortProbe:                kiroagent.ProbeEffortFlag,
 		executable:                     d.Executable,
 		newLaunchID:                    d.NewLaunchID,
 		codexOperationGate:             defaultCodexOperationGate(d.CodexOperationGate),
@@ -2068,16 +2073,19 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		}
 		return resolved, nil
 	}
-	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessCommandCode && cfg.Harness != domain.HarnessHermes && cfg.Harness != domain.HarnessPi && cfg.Harness != domain.HarnessPrimeAgent && cfg.Harness != domain.HarnessOMP && cfg.Harness != domain.HarnessOpenInterpreter {
+	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessCommandCode && cfg.Harness != domain.HarnessHermes && cfg.Harness != domain.HarnessKiro && cfg.Harness != domain.HarnessPi && cfg.Harness != domain.HarnessPrimeAgent && cfg.Harness != domain.HarnessOMP && cfg.Harness != domain.HarnessOpenInterpreter {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
 		// the harness cannot honor. Unflagged or inherited effort still clears
 		// silently so role/project defaults keep working for every harness.
 		if cfg.EffortOverride && strings.TrimSpace(requested.Effort) != "" {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, pi, prime-agent, omp, and open-interpreter agents, or Grok Chat", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, kiro, pi, prime-agent, omp, and open-interpreter agents, or Grok Chat", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
 		resolved.Effort = ""
 		return resolved, nil
+	}
+	if cfg.Harness == domain.HarnessKiro {
+		return m.resolveKiroEffort(ctx, cfg, requested, resolved)
 	}
 	if cfg.Harness == domain.HarnessCommandCode || cfg.Harness == domain.HarnessHermes {
 		// Command Code's `cmd --list-models` catalog advertises no per-model
@@ -2986,6 +2994,42 @@ func roleConfigName(kind domain.SessionKind) string {
 	return "worker"
 }
 
+// resolveKiroEffort checks a Kiro effort before launch. Kiro's
+// `chat --list-models` catalog lists no per-model levels, and Kiro only warns
+// about an unknown one and runs at the model's default, so AO checks the level
+// against kiroagent.EffortLevels. A CLI older than 2.6 has no --effort at all.
+// A level the request carries fails loudly in both cases. An inherited project
+// or role level, which may be meant for another agent (for example Codex's
+// "minimal"), is dropped as it was before Kiro supported effort.
+func (m *Manager) resolveKiroEffort(ctx context.Context, cfg ports.SpawnConfig, requested, resolved ports.AgentConfig) (ports.AgentConfig, error) {
+	explicit := cfg.EffortOverride || strings.TrimSpace(requested.Effort) != ""
+	effort, ok := kiroagent.NormalizeEffort(resolved.Effort)
+	if !ok {
+		if explicit {
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort %q is not a Kiro level (%s)",
+				ports.ErrUnsupportedEffort, cfg.Harness, resolved.Effort, strings.Join(kiroagent.EffortLevels, ", "))
+		}
+		m.logger.Info("spawn: inherited effort is not a Kiro level; using the model default",
+			"effort", resolved.Effort, "levels", strings.Join(kiroagent.EffortLevels, ","))
+		resolved.Effort = ""
+		return resolved, nil
+	}
+	resolved.Effort = effort
+	if effort == "" || m.kiroEffortProbe == nil {
+		return resolved, nil
+	}
+	if supported, known, version := m.kiroEffortProbe(ctx); known && !supported {
+		if explicit {
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: Kiro CLI %s has no --effort; it needs %s or newer",
+				ports.ErrUnsupportedEffort, cfg.Harness, version, kiroagent.MinimumEffortVersion)
+		}
+		m.logger.Info("spawn: installed Kiro CLI has no --effort; using the model default",
+			"effort", effort, "version", version, "minimum", kiroagent.MinimumEffortVersion)
+		resolved.Effort = ""
+	}
+	return resolved, nil
+}
+
 // effectiveAgentConfig merges the role override's agent config over the
 // project's base agent config; set override fields win.
 //
@@ -2999,8 +3043,9 @@ func effectiveAgentConfig(harness domain.AgentHarness, kind domain.SessionKind, 
 	role := roleOverride(kind, cfg)
 	override := role.AgentConfig
 	harnessMatches := role.Harness == "" || role.Harness == harness
-	if harnessMatches && override.Model != "" {
+	if harnessMatches && (override.Model != "" || override.DefaultModel) {
 		merged.Model = override.Model
+		merged.DefaultModel = override.DefaultModel
 	}
 	if harnessMatches && override.Effort != "" {
 		merged.Effort = override.Effort
@@ -8880,10 +8925,7 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	if err != nil {
 		return nil, fmt.Errorf("resolve ao executable: %w", err)
 	}
-	wrapped := make([]string, 0, 8+len(argv))
-	wrapped = append(wrapped, executable, "agent-process", "supervise", "--session", string(id), "--launch", launchID, "--")
-	wrapped = append(wrapped, argv...)
-	return wrapped, nil
+	return agentlaunch.WrapCommand([]string{executable, "agent-process", "supervise", "--session", string(id), "--launch", launchID, "--"}, argv), nil
 }
 
 func runtimeHandle(meta domain.SessionMetadata) ports.RuntimeHandle {

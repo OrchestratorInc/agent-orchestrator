@@ -77,6 +77,20 @@ not run setup yourself unless the user asked for device support.
    minute, and a simulator or emulator AO started is powered off then unless
    another session has taken it. One that was already running stays on.
 
+A device AO started that nobody uses for 15 minutes (less when the machine
+is low on memory) is shut down to free memory, and so may one unused for 10
+minutes when another session needs the room. `ao device open`, `install`,
+`launch` and `screenshot`, and every run of the agent-device command, count as
+use (`ao device status` does not). A build, test run,
+install or log stream naming the device id (`xcodebuild -destination
+id=<udid>`, `simctl`, `adb -s <serial>`, `expo run:ios --device <udid>`)
+keeps it awake while it runs; Metro on its own, or an app left running on the
+device, does not. Before a long manual session, run `ao device open` again to
+count as use. This session keeps its device while it sleeps: `ao device open`,
+`install`, `launch`, `screenshot`, and the agent-device command all start it
+again first, which takes up to a minute. An emulator may come back under a new
+serial: use the `Device id:` the latest `ao device open` printed.
+
 ## Other commands
 
 - `ao device status` lists platform availability, simulators, emulators and
@@ -85,6 +99,10 @@ not run setup yourself unless the user asked for device support.
   tools under the AO data directory and starts the device hub.
 - Every command accepts `--json`.
 
-If `ao device open` answers `NO_DEVICE_AVAILABLE` or `NO_FREE_DEVICE`, report
-its message to the user: it says what is missing (Xcode, the Android SDK, a
-free device) and what they can do.
+If `ao device open` answers `NO_DEVICE_ROOM`, the devices running now fill
+the machine's room for them, or the machine is critically low on memory: wait
+a minute and run it again (another device may go idle, or the pressure ease),
+and tell the user which sessions hold them if it keeps failing. If it answers
+`NO_DEVICE_AVAILABLE` or `NO_FREE_DEVICE`, report its message to the user: it
+says what is missing (Xcode, the Android SDK, a free device) and what they
+can do.
