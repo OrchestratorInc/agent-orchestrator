@@ -1,20 +1,22 @@
 import { app } from "electron";
-import { parseArtifactLink, parseSessionLink, sessionLink } from "../renderer/lib/session-links";
+import { artifactLink, parseArtifactLink, parseSessionLink, sessionLink } from "../renderer/lib/session-links";
 
 // ao://sessions/{project}/{session} opens a session from outside the app. The
 // URL shape is the in-app contract in renderer/lib/session-links.ts; this module
-// only decides whether an OS-delivered string may reach the renderer at all.
-// Links navigate and nothing else: they are never run, spawned, or handed to a
-// shell, and only the session route is allowed through.
+// only decides whether an OS-delivered string may reach the renderer at all;
+// accepted links then take the existing ao-app://sessions/… path, which the
+// shell resolves. Links navigate and nothing else: they are never run,
+// spawned, or handed to a shell, and only the sessions route is allowed through.
 
 const SCHEME_PREFIX = /^ao:\/\//i;
 const MAX_LINK_LENGTH = 2048;
 // Whitespace and control characters, raw or after percent-decoding.
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 const UNSAFE_CHARACTERS = /[\s\u0000-\u001f\u007f]/;
 
-export type SessionDeepLinkEvent =
-	| { url: string }
-	| { error: "malformed" | "unsupported" };
+export type SessionDeepLinkVerdict =
+	| { ok: true; /** The same link on the existing ao-app://sessions/… path (shared/deep-links.ts). */ url: string }
+	| { ok: false; reason: "malformed" | "unsupported" };
 
 /** The first argv entry that claims the ao:// scheme. */
 export function findSessionDeepLinkArg(argv: readonly string[]): string | undefined {
@@ -22,54 +24,29 @@ export function findSessionDeepLinkArg(argv: readonly string[]): string | undefi
 }
 
 /**
- * Turn an OS-delivered ao:// string into the canonical session URL, or say why
- * it cannot be opened: `malformed` for anything that is not a well-formed AO
- * link (credentials, ports, other authorities, bad escapes, query or fragment),
- * `unsupported` for a well-formed link to a route this app does not open.
+ * Gate for an OS-delivered ao:// string. Accepted links are re-encoded
+ * canonically and handed on as `ao-app://sessions/…`, the form the shell's
+ * existing session deep-link handler resolves (workspaces, hosts, terminated
+ * sessions, artifacts). Rejected: `malformed` for anything that is not a
+ * well-formed AO link (credentials, ports, other authorities, bad escapes,
+ * query or fragment), `unsupported` for a well-formed link to another route.
  */
-export function classifySessionDeepLink(raw: string): SessionDeepLinkEvent {
-	if (raw.length > MAX_LINK_LENGTH || UNSAFE_CHARACTERS.test(raw) || !SCHEME_PREFIX.test(raw)) return { error: "malformed" };
+export function classifySessionDeepLink(raw: string): SessionDeepLinkVerdict {
+	if (raw.length > MAX_LINK_LENGTH || UNSAFE_CHARACTERS.test(raw) || !SCHEME_PREFIX.test(raw)) return { ok: false, reason: "malformed" };
 	// Some launchers (Windows browsers) append a slash to a bare URL.
 	const rest = raw.replace(SCHEME_PREFIX, "").replace(/\/$/, "");
 	const slash = rest.indexOf("/");
 	const authority = (slash < 0 ? rest : rest.slice(0, slash)).toLowerCase();
-	if (/[@:?#%]/.test(authority) || rest.includes("?") || rest.includes("#")) return { error: "malformed" };
-	if (authority !== "sessions") return authority ? { error: "unsupported" } : { error: "malformed" };
+	if (/[@:?#%]/.test(authority) || rest.includes("?") || rest.includes("#")) return { ok: false, reason: "malformed" };
+	if (authority !== "sessions") return { ok: false, reason: authority ? "unsupported" : "malformed" };
 	const normalized = `ao://sessions${slash < 0 ? "" : rest.slice(slash)}`;
-	const target = parseSessionLink(normalized);
-	if (target) {
-		if (UNSAFE_CHARACTERS.test(target.projectId) || UNSAFE_CHARACTERS.test(target.sessionId)) return { error: "malformed" };
-		return { url: sessionLink(target.projectId, target.sessionId) };
-	}
-	return { error: parseArtifactLink(normalized) ? "unsupported" : "malformed" };
-}
-
-export type SessionDeepLinkRouter = {
-	/** Focus the window and deliver the link, or queue it until the renderer asks. */
-	handle(raw: string): void;
-	/** The queued link, once; the renderer calls this after it starts listening. */
-	take(): SessionDeepLinkEvent | null;
-};
-
-export function createSessionDeepLinkRouter(options: {
-	focus: () => void;
-	/** Send to a renderer that is listening; false when it is not ready yet. */
-	deliver: (event: SessionDeepLinkEvent) => boolean;
-}): SessionDeepLinkRouter {
-	let pending: SessionDeepLinkEvent | null = null;
-	return {
-		handle(raw) {
-			options.focus();
-			const event = classifySessionDeepLink(raw);
-			if (options.deliver(event)) pending = null;
-			else pending = event;
-		},
-		take() {
-			const event = pending;
-			pending = null;
-			return event;
-		},
-	};
+	const artifact = parseArtifactLink(normalized);
+	const target = artifact ?? parseSessionLink(normalized);
+	if (!target) return { ok: false, reason: "malformed" };
+	// Artifact file names may hold spaces; ids and control characters may not.
+	if ([target.projectId, target.sessionId].some((part) => UNSAFE_CHARACTERS.test(part)) || CONTROL_CHARACTERS.test(artifact?.path ?? "")) return { ok: false, reason: "malformed" };
+	const canonical = artifact ? artifactLink(artifact.projectId, artifact.sessionId, artifact.path) : sessionLink(target.projectId, target.sessionId);
+	return { ok: true, url: `ao-app://${canonical.slice("ao://".length)}` };
 }
 
 /**

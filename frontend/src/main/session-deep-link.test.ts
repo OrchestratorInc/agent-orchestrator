@@ -1,3 +1,4 @@
+import { normalizeSessionDeepLink } from "../shared/deep-links";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const electron = vi.hoisted(() => ({ app: { isPackaged: false, setAsDefaultProtocolClient: vi.fn() } }));
@@ -5,22 +6,30 @@ vi.mock("electron", () => electron);
 
 import {
 	classifySessionDeepLink,
-	createSessionDeepLinkRouter,
 	findSessionDeepLinkArg,
 	registerSessionProtocol,
-	type SessionDeepLinkEvent,
 } from "./session-deep-link";
 
+const ok = (url: string) => ({ ok: true, url });
+const rejected = (reason: "malformed" | "unsupported") => ({ ok: false, reason });
+
 describe("classifySessionDeepLink", () => {
-	it("accepts a session route and returns the canonical URL", () => {
-		expect(classifySessionDeepLink("ao://sessions/proj/s-1")).toEqual({ url: "ao://sessions/proj/s-1" });
-		expect(classifySessionDeepLink("AO://Sessions/proj/s-1/")).toEqual({ url: "ao://sessions/proj/s-1" });
+	it("accepts a session route and hands it on as the ao-app:// form", () => {
+		expect(classifySessionDeepLink("ao://sessions/proj/s-1")).toEqual(ok("ao-app://sessions/proj/s-1"));
+		expect(classifySessionDeepLink("AO://Sessions/proj/s-1/")).toEqual(ok("ao-app://sessions/proj/s-1"));
 	});
 
-	it("decodes and re-encodes ids so the URL is stable", () => {
-		const link = "ao://sessions/my_project/s%C3%A9";
-		expect(classifySessionDeepLink(link)).toEqual({ url: link });
-		expect(classifySessionDeepLink("ao://sessions/a%2Dz/s%31")).toEqual({ url: "ao://sessions/a-z/s1" });
+	it("keeps ids stable across decode and re-encode", () => {
+		expect(classifySessionDeepLink("ao://sessions/my_project/s%C3%A9")).toEqual(ok("ao-app://sessions/my_project/s%C3%A9"));
+		expect(classifySessionDeepLink("ao://sessions/a%2Dz/s%31")).toEqual(ok("ao-app://sessions/a-z/s1"));
+	});
+
+	it("accepts artifact routes, which the shell resolves like ao-app:// ones", () => {
+		expect(classifySessionDeepLink("ao://sessions/proj/s-1/artifacts/dir/notes%20a.md")).toEqual(
+			ok("ao-app://sessions/proj/s-1/artifacts/dir/notes%20a.md"),
+		);
+		expect(classifySessionDeepLink("ao://sessions/proj/s-1/artifacts/..")).toEqual(rejected("malformed"));
+		expect(classifySessionDeepLink("ao://sessions/proj/s-1/artifacts/a%0Ab")).toEqual(rejected("malformed"));
 	});
 
 	it.each([
@@ -46,17 +55,21 @@ describe("classifySessionDeepLink", () => {
 		"https://sessions/proj/s-1",
 		"ao-app://sessions/proj/s-1",
 	])("rejects malformed link %j", (link) => {
-		expect(classifySessionDeepLink(link)).toEqual({ error: "malformed" });
+		expect(classifySessionDeepLink(link)).toEqual(rejected("malformed"));
 	});
 
 	it("reports well-formed links to other routes as unsupported", () => {
-		expect(classifySessionDeepLink("ao://settings")).toEqual({ error: "unsupported" });
-		expect(classifySessionDeepLink("ao://kill/proj/s-1")).toEqual({ error: "unsupported" });
-		expect(classifySessionDeepLink("ao://sessions/proj/s-1/artifacts/notes.md")).toEqual({ error: "unsupported" });
+		expect(classifySessionDeepLink("ao://settings")).toEqual(rejected("unsupported"));
+		expect(classifySessionDeepLink("ao://kill/proj/s-1")).toEqual(rejected("unsupported"));
 	});
 
 	it("never carries actions: a route-looking verb is not a session link", () => {
-		expect(classifySessionDeepLink("ao://sessions/proj/s-1/kill")).toEqual({ error: "malformed" });
+		expect(classifySessionDeepLink("ao://sessions/proj/s-1/kill")).toEqual(rejected("malformed"));
+	});
+
+	it("produces links the existing ao-app:// handler accepts", () => {
+		const verdict = classifySessionDeepLink("ao://sessions/proj/s-1");
+		expect(verdict.ok && normalizeSessionDeepLink(verdict.url)).toBe("ao-app://sessions/proj/s-1");
 	});
 });
 
@@ -64,52 +77,6 @@ describe("findSessionDeepLinkArg", () => {
 	it("finds the ao:// entry in argv and ignores ao-app://", () => {
 		expect(findSessionDeepLinkArg(["app", "--flag", "ao://sessions/p/s"])).toBe("ao://sessions/p/s");
 		expect(findSessionDeepLinkArg(["app", "ao-app://callback?token=1"])).toBeUndefined();
-	});
-});
-
-describe("createSessionDeepLinkRouter", () => {
-	function setup(ready: boolean) {
-		const state = { ready };
-		const delivered: SessionDeepLinkEvent[] = [];
-		const focus = vi.fn();
-		const router = createSessionDeepLinkRouter({
-			focus,
-			deliver: (event) => {
-				if (!state.ready) return false;
-				delivered.push(event);
-				return true;
-			},
-		});
-		return { router, state, delivered, focus };
-	}
-
-	it("delivers a warm link at once and focuses the window", () => {
-		const { router, delivered, focus } = setup(true);
-		router.handle("ao://sessions/p/s");
-		expect(focus).toHaveBeenCalledOnce();
-		expect(delivered).toEqual([{ url: "ao://sessions/p/s" }]);
-		expect(router.take()).toBeNull();
-	});
-
-	it("queues a cold-launch link until the renderer takes it, once", () => {
-		const { router, delivered } = setup(false);
-		router.handle("ao://sessions/p/s");
-		expect(delivered).toEqual([]);
-		expect(router.take()).toEqual({ url: "ao://sessions/p/s" });
-		expect(router.take()).toBeNull();
-	});
-
-	it("keeps only the newest queued link", () => {
-		const { router } = setup(false);
-		router.handle("ao://sessions/p/one");
-		router.handle("ao://sessions/p/two");
-		expect(router.take()).toEqual({ url: "ao://sessions/p/two" });
-	});
-
-	it("forwards a rejected link as an error rather than dropping it", () => {
-		const { router, delivered } = setup(true);
-		router.handle("ao://sessions/p/s?x=1");
-		expect(delivered).toEqual([{ error: "malformed" }]);
 	});
 });
 

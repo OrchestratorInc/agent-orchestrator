@@ -206,7 +206,7 @@ import {
 import { createPendingCloudSignIn } from "./main/pending-cloud-sign-in";
 import { installCloudLocalAuthIPC } from "./main/cloud-auth-local";
 import {
-	createSessionDeepLinkRouter,
+	classifySessionDeepLink,
 	findSessionDeepLinkArg,
 	registerSessionProtocol,
 } from "./main/session-deep-link";
@@ -4822,25 +4822,23 @@ function isShareDeepLink(raw: string): boolean {
 	}
 }
 
-// ao://sessions/<project>/<session> links, from anywhere on the OS. The shell
-// renderer asks for the queued one once its listener is installed
-// (session-link:take); until then a link waits here.
-let sessionLinkRendererContentsId: number | undefined;
-
-ipcMain.handle("session-link:take", (event) => {
-	sessionLinkRendererContentsId = event.sender.id;
-	return sessionDeepLinks.take();
-});
-
-const sessionDeepLinks = createSessionDeepLinkRouter({
-	focus: focusCloudWindow,
-	deliver: (link) => {
-		const contents = getShellWebContents();
-		if (!contents || contents.isDestroyed() || contents.isLoading() || contents.id !== sessionLinkRendererContentsId) return false;
-		contents.send("session-link:open", link);
-		return true;
-	},
-});
+// ao://sessions/… links, from anywhere on the OS. The gate validates them,
+// then they join the ao-app://sessions/… path in handleCloudDeepLinkAndFocus
+// (queued until the shell is ready, resolved by the shell). A rejected link
+// only says so.
+async function handleSessionSchemeLink(raw: string): Promise<void> {
+	const verdict = classifySessionDeepLink(raw);
+	if (verdict.ok) {
+		await handleCloudDeepLinkAndFocus(verdict.url);
+		return;
+	}
+	focusCloudWindow();
+	await dialog.showMessageBox({
+		type: "error",
+		title: "Can't open AO link",
+		message: verdict.reason === "malformed" ? "This AO link is malformed." : "This AO link points to something AO can't open.",
+	});
+}
 
 async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// A published artifact's "Open on orchestrator": the Artifacts page opens it,
@@ -4957,7 +4955,7 @@ function isBillingDeepLink(raw: string): boolean {
 app.on("open-url", (event, url) => {
 	event.preventDefault();
 	if (/^ao:\/\//i.test(url)) {
-		sessionDeepLinks.handle(url);
+		void handleSessionSchemeLink(url);
 		return;
 	}
 	void handleCloudDeepLinkAndFocus(url);
@@ -4966,7 +4964,7 @@ app.on("open-url", (event, url) => {
 app.on("second-instance", (_event, argv) => {
 	const sessionLinkArg = findSessionDeepLinkArg(argv);
 	if (sessionLinkArg) {
-		sessionDeepLinks.handle(sessionLinkArg);
+		void handleSessionSchemeLink(sessionLinkArg);
 		return;
 	}
 	const deepLink = argv.find((value) => value.startsWith("ao-app://"));
@@ -5323,7 +5321,7 @@ app.whenReady().then(async () => {
 
 	// Windows/Linux cold launch from an ao:// link; macOS delivers it as open-url.
 	const sessionLinkArg = findSessionDeepLinkArg(process.argv);
-	if (sessionLinkArg) sessionDeepLinks.handle(sessionLinkArg);
+	if (sessionLinkArg) void handleSessionSchemeLink(sessionLinkArg);
 
 	// Windows/Linux: a folder dropped on the taskbar icon/shortcut while the
 	// app was not running launches it with the folder's path in argv. The
