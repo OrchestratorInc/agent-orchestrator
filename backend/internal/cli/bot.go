@@ -76,7 +76,7 @@ func newBotCommand(ctx *commandContext) *cobra.Command {
 		Aliases: []string{"bots"},
 		Short:   "Create, list, show and delete bots",
 		Long: "A bot is a standing assistant with its own repos and a home chat session.\n" +
-			"Bots have no project. Deleting a bot stops its sessions and removes its folder; bots are never archived.",
+			"Bots have no project. Deleting a bot stops its sessions and removes its folder, keeping any session folder with uncommitted changes; bots are never archived.",
 	}
 	cmd.AddCommand(newBotListCommand(ctx), newBotCreateCommand(ctx), newBotShowCommand(ctx), newBotDeleteCommand(ctx))
 	// TODO(bots): a command that asks a bot to do something (it calls the bot
@@ -210,6 +210,7 @@ func newBotDeleteCommand(ctx *commandContext) *cobra.Command {
 		Short: "Delete a bot: stop its sessions, remove its folder, then the bot",
 		Long: "Delete a bot by id or name. Every session of the bot is stopped (home session first), " +
 			"the bot's folder under the data directory is removed, then the bot and its repo list. " +
+			"As when archiving a session, a session folder with uncommitted changes is kept, inside the bot's folder. " +
 			"The sessions stay in history and branches stay in your repos. Bots are never archived.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -232,7 +233,7 @@ func newBotDeleteCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.doJSONPathWithHeadersAndTimeout(cmd.Context(), http.MethodDelete, "/api/v1/bots/"+url.PathEscape(bot.ID), nil, nil, nil, 0); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(out, "deleted bot %s %q\n", bot.ID, bot.Name)
+			_, err = fmt.Fprintf(out, "deleted bot %s %q (session folders with uncommitted changes, if any, were kept)\n", bot.ID, bot.Name)
 			return err
 		},
 	}

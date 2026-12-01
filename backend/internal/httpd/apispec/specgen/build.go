@@ -5126,7 +5126,7 @@ func botOperations() []operation {
 		},
 		{
 			method: http.MethodDelete, path: "/api/v1/bots/{botId}", id: "deleteBot", tag: "bots",
-			summary:    "Delete a bot: stop its sessions, remove its folder, then the bot",
+			summary:    "Delete a bot: stop its sessions, remove its folder (keeping session folders with uncommitted changes), then the bot",
 			pathParams: []any{controllers.BotIDParam{}},
 			resps: append([]respUnit{{http.StatusNoContent, nil}},
 				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),

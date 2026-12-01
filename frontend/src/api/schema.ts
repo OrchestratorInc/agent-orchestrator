@@ -1386,7 +1386,7 @@ export interface paths {
         get: operations["getBot"];
         put?: never;
         post?: never;
-        /** Delete a bot: stop its sessions, remove its folder, then the bot */
+        /** Delete a bot: stop its sessions, remove its folder (keeping session folders with uncommitted changes), then the bot */
         delete: operations["deleteBot"];
         options?: never;
         head?: never;
