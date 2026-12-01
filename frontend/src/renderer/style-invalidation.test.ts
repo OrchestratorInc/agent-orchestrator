@@ -50,6 +50,15 @@ describe("style invalidation", () => {
 		expect(offenders).toEqual([]);
 	});
 
+	it("uses no root-level :has() or :is(...:has()) selectors in styles.css", () => {
+		const cssPath = path.resolve(process.cwd(), "src/renderer/styles.css");
+		const css = readFileSync(cssPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+		const rootHas = [...css.matchAll(/(?:^|[},;\s])(?:html|body)[^,{]*:has\(/gm)].map((m) => m[0].trim());
+		const isWithHas = [...css.matchAll(/:is\([^)]*:has\(/gm)].map((m) => m[0].trim());
+		expect(rootHas).toEqual([]);
+		expect(isWithHas).toEqual([]);
+	});
+
 	it("catches the forms it is meant to catch", () => {
 		const hits = (value: string) => FORBIDDEN.some((pattern) => value.match(new RegExp(pattern.source)) !== null);
 		expect(hits("group-has-\u005b:focus-visible]/session-row:opacity-100")).toBe(true);

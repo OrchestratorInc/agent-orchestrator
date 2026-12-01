@@ -24,7 +24,23 @@ export type SessionArchiveChoice = { deleteArtifacts: boolean };
 // artifacts" box. Checking it turns Confirm destructive, since the delete
 // cannot be undone and a restored session comes back without the files. It
 // says how many are published: their links stop working with the files.
-export function SessionArchiveDialog({
+export function SessionArchiveDialog(props: {
+	onConfirm: (choice: SessionArchiveChoice) => void;
+	onOpenChange: (open: boolean) => void;
+	open: boolean;
+	session?: WorkspaceSession;
+	/** Omitted when a shortcut, not a visible control, opens the confirm. */
+	trigger?: ReactElement;
+}) {
+	// Defer mounting the modal + artifact queries until the confirm is actually
+	// opened; once opened, keep it mounted so restore-focus-on-close runs cleanly.
+	const [mounted, setMounted] = useState(props.open);
+	if (props.open && !mounted) setMounted(true);
+	if (!mounted) return props.trigger ?? null;
+	return <SessionArchiveDialogModal {...props} />;
+}
+
+function SessionArchiveDialogModal({
 	onConfirm,
 	onOpenChange,
 	open,
@@ -35,7 +51,6 @@ export function SessionArchiveDialog({
 	onOpenChange: (open: boolean) => void;
 	open: boolean;
 	session?: WorkspaceSession;
-	/** Omitted when a shortcut, not a visible control, opens the confirm. */
 	trigger?: ReactElement;
 }) {
 	const { t } = useTranslation();
