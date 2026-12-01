@@ -96,6 +96,9 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	if !opts.asMe {
 		prefix, sender = c.sender(ctx)
 	}
+	if sender == "" && strings.HasPrefix(strings.TrimSpace(opts.message), "/") {
+		prefix = ""
+	}
 	if !opts.recoverOnly {
 		message = prefix + message
 	}

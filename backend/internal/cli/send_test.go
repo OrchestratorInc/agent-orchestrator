@@ -664,3 +664,21 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 		})
 	}
 }
+
+func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "demo-1", "--message", "/compact"); err != nil {
+		t.Fatalf("err=%v stderr=%s", err, stderr)
+	}
+	var req sendAPIRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if want := (sendAPIRequest{Message: "/compact", UserAuthored: true}); req != want {
+		t.Fatalf("request = %+v, want %+v", req, want)
+	}
+}
