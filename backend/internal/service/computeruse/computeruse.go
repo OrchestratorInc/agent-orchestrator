@@ -409,16 +409,24 @@ func (s *Service) run(ctx context.Context, binary, scope, tool, sessionID string
 		stepErr = batchFailure(stdout)
 		runErr = nil
 	}
+	// A failed call keeps a screenshot the driver saved before failing, so its
+	// timeline step still shows what the window looked like.
+	failed := func(err error) (CallResult, error, error) {
+		if screenshot != "" {
+			saved.adopt(screenshot)
+		}
+		return CallResult{Tool: tool, Images: saved.images}, nil, err
+	}
 	if runErr != nil {
 		var apiErr *apierr.Error
 		if errors.As(runErr, &apiErr) {
-			return CallResult{}, nil, runErr
+			return failed(runErr)
 		}
 		if daemonNotRunning(stdout, stderr) {
-			return CallResult{}, nil, errDaemonStopped
+			return failed(errDaemonStopped)
 		}
 		if ctx.Err() != nil {
-			return CallResult{}, nil, ctx.Err()
+			return failed(ctx.Err())
 		}
 		message := commandFailure(runErr, stdout, stderr)
 		if code, _ := refusalCode(stdout); driverRefusalHints[code] != "" {
@@ -429,7 +437,7 @@ func (s *Service) run(ctx context.Context, binary, scope, tool, sessionID string
 		if needsWebTextAdvice(tool, stdout, stderr) {
 			message += "\n" + webTextAdvice
 		}
-		return CallResult{}, nil, apierr.New(driverFailureKind(stdout, stderr), "COMPUTER_USE_CALL_FAILED", message, map[string]any{"tool": tool})
+		return failed(apierr.New(driverFailureKind(stdout, stderr), "COMPUTER_USE_CALL_FAILED", message, map[string]any{"tool": tool}))
 	}
 
 	var result any

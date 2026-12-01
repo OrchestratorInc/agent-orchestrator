@@ -8,7 +8,7 @@ import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
 import { Chat, CheckWaves, Folder, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
 import { ComputerUsePanel } from "./ComputerUsePanel";
-import { localComputerUseSessionId, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useSettings } from "../hooks/useSettings";
 import { DevicePanel } from "./DevicePanel";
 import { useDevicesEnabled } from "../lib/devices-enabled";
@@ -93,7 +93,7 @@ import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
 import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
-import { sessionIsActive, type SessionArtifact, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
 	resolveNextNavigationAfterSessionKill,
@@ -278,7 +278,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
 	const { settings: localSettings } = useSettings(undefined, computerUseSessionId !== undefined);
 	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
-		live: localSettings?.computerUse === true && session !== undefined && sessionIsActive(session),
+		live: pollsComputerUseTimeline(session, localSettings?.computerUse === true),
 		open: requestedView === "computerUse" && isInspectorVisible,
 	});
 	const computerUseEntries = computerUseTimeline.data ?? [];

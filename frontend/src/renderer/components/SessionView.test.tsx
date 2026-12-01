@@ -148,6 +148,7 @@ const stepBefore = (id: string) => ({ id, at: "2020-01-01T00:00:00Z" });
 const stepNow = (id: string) => ({ id, at: new Date(Date.now() + 1_000).toISOString() });
 vi.mock("../hooks/useComputerUseTimeline", async (importOriginal) => ({
 	localComputerUseSessionId: (await importOriginal<typeof import("../hooks/useComputerUseTimeline")>()).localComputerUseSessionId,
+	pollsComputerUseTimeline: (await importOriginal<typeof import("../hooks/useComputerUseTimeline")>()).pollsComputerUseTimeline,
 	useComputerUseTimeline: (sessionId: string | undefined, options: { live: boolean }) => {
 		computerUseTimelineState.sessionId = sessionId;
 		computerUseTimelineState.live = options.live;

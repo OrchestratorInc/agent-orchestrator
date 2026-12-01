@@ -310,3 +310,152 @@ func TestTimelineRecordsAFailedBatchAsFailed(t *testing.T) {
 		t.Fatalf("entry = %+v, want a failed step with its reason", entries[0])
 	}
 }
+
+func TestTimelineLeavesOutTypedTextUnderAnyStepName(t *testing.T) {
+	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
+	scope, err := s.images.scope("ao-20")
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := []any{
+		map[string]any{"tool": "type", "args": map[string]any{"text": "secret-1"}},
+		map[string]any{"tool": "Type_Text", "args": map[string]any{"text": "secret-2"}},
+		map[string]any{"type": map[string]any{"text": "secret-3"}},
+		map[string]any{"tool": "set", "args": map[string]any{"value": "secret-4", "name": "Password"}},
+		map[string]any{"type": "secret-5"},
+		map[string]any{"tool": "type", "text": "secret-6"},
+		map[string]any{"tool": "press_key", "args": map[string]any{"key": "return"}},
+	}
+	s.recordCall(scope, "run_steps", map[string]any{"steps": steps, "note": "secret-7"}, nil, nil)
+	s.recordCall(scope, "TYPE_TEXT", map[string]any{"text": "secret-8"}, nil, nil)
+
+	data, err := os.ReadFile(filepath.Join(scope, timelineFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "secret") {
+		t.Fatalf("typed text was logged: %s", data)
+	}
+	entries, _ := s.Timeline(context.Background(), "ao-20")
+	logged, _ := entries[0].Arguments["steps"].([]any)
+	if len(logged) != len(steps) {
+		t.Fatalf("steps = %v", logged)
+	}
+	set, _ := logged[3].(map[string]any)
+	press, _ := logged[6].(map[string]any)
+	if setArgs, _ := set["args"].(map[string]any); set["tool"] != "set" || setArgs["name"] != "Password" {
+		t.Fatalf("set step = %v", set)
+	}
+	if pressArgs, _ := press["args"].(map[string]any); pressArgs["key"] != "return" {
+		t.Fatalf("press step = %v", press)
+	}
+}
+
+func TestTimelineSurvivesATornWrite(t *testing.T) {
+	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
+	scope, err := s.images.scope("ao-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.recordCall(scope, "list_windows", nil, nil, nil)
+	path := filepath.Join(scope, timelineFile)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = file.WriteString(`{"id":"torn","tool":"cli`)
+	_ = file.Close()
+	s.recordCall(scope, "click", nil, nil, nil)
+
+	entries, err := s.Timeline(context.Background(), "ao-21")
+	if err != nil || len(entries) != 2 || entries[0].Tool != "list_windows" || entries[1].Tool != "click" {
+		t.Fatalf("entries = %+v, %v", entries, err)
+	}
+}
+
+func TestTimelineSkipsAnOverlongLine(t *testing.T) {
+	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
+	scope, err := s.images.scope("ao-22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.recordCall(scope, "list_windows", nil, nil, nil)
+	path := filepath.Join(scope, timelineFile)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Written straight to the log: recording a call would compact the huge
+	// line away first.
+	_, _ = file.WriteString(`{"id":"huge","tool":"` + strings.Repeat("x", maxTimelineLine+10) + "\"}\n")
+	_, _ = file.WriteString(`{"id":"after","at":"2026-12-01T00:00:00Z","tool":"click","ok":true,"screenshots":[]}` + "\n")
+	_ = file.Close()
+
+	entries, err := s.Timeline(context.Background(), "ao-22")
+	if err != nil || len(entries) != 2 || entries[1].Tool != "click" {
+		t.Fatalf("entries after an overlong line = %d, %v", len(entries), err)
+	}
+}
+
+func TestTimelineKeepsABoundedNumberOfReads(t *testing.T) {
+	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
+	for index := 0; index < maxTimelineReads+8; index++ {
+		session := fmt.Sprintf("ao-r%d", index)
+		scope, err := s.images.scope(session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.recordCall(scope, "list_windows", nil, nil, nil)
+		if entries, _ := s.Timeline(context.Background(), session); len(entries) != 1 {
+			t.Fatalf("%s entries = %+v", session, entries)
+		}
+	}
+	s.timeline.mu.Lock()
+	kept := len(s.timeline.reads)
+	s.timeline.mu.Unlock()
+	if kept > maxTimelineReads {
+		t.Fatalf("kept %d reads, want at most %d", kept, maxTimelineReads)
+	}
+}
+
+func TestTimelineLocksEachSessionOnItsOwn(t *testing.T) {
+	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
+	busy, err := s.images.scope("ao-23")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.images.scope("ao-24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := s.timeline.lock(busy)
+	held.Lock()
+	defer held.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.recordCall(other, "click", nil, nil, nil)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a held session's lock blocked another session's call")
+	}
+}
+
+func TestFailedCallKeepsItsScreenshot(t *testing.T) {
+	driver := screenshotDriver()
+	saveShot := driver.onCall
+	driver.onCall = func(args []string) ([]byte, []byte, error) {
+		_, _, _ = saveShot(args)
+		return []byte("window went away"), nil, errors.New("exit status 1")
+	}
+	s := newTestService(t, driver, "darwin")
+	if _, err := s.Call(context.Background(), CallRequest{Tool: "get_window_state", Arguments: map[string]any{"pid": 7, "window_id": 9}, SessionID: "ao-25"}); err == nil {
+		t.Fatal("Call() succeeded, want the driver's failure")
+	}
+	entries, _ := s.Timeline(context.Background(), "ao-25")
+	if len(entries) != 1 || entries[0].OK || len(entries[0].Screenshots) != 1 {
+		t.Fatalf("entries = %+v", entries)
+	}
+}

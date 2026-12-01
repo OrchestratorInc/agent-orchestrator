@@ -182,7 +182,7 @@ import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
-import { localComputerUseSessionId, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useSettings } from "../hooks/useSettings";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
@@ -2836,7 +2836,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
 	const { settings: computerUseSettings } = useSettings(undefined, computerUseSessionId !== undefined);
 	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
-		live: computerUseSettings?.computerUse === true && !terminated,
+		live: pollsComputerUseTimeline(session, computerUseSettings?.computerUse === true),
 		open: isInspectorOpen && inspectorView === "computerUse",
 	});
 	const latestComputerUseStep = computerUseTimeline.data?.at(-1)?.id ?? null;

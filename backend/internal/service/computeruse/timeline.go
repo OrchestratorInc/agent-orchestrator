@@ -8,7 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -51,12 +51,18 @@ type TimelineEntry struct {
 	Screenshots []string `json:"screenshots" description:"Screenshot file names, served by GET /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}."`
 }
 
-// timelineLog serializes writes to every session's log, and keeps each
-// session's last read so a poll of an unchanged log costs two stats.
+// timelineLog serializes each session's log on its own lock, so a slow read
+// in one session never holds up another session's calls, and keeps recent
+// reads so a poll of an unchanged log costs two stats.
 type timelineLog struct {
-	mu    sync.Mutex
+	mu    sync.Mutex // guards locks and reads
+	locks map[string]*sync.Mutex
 	reads map[string]timelineRead
 }
+
+// maxTimelineReads bounds the kept reads: the least recently used session's
+// is dropped first.
+const maxTimelineReads = 32
 
 // timelineRead is one session's last Timeline result and the state of its
 // folder and log when it was read.
@@ -65,6 +71,57 @@ type timelineRead struct {
 	fileModTime time.Time
 	fileSize    int64
 	entries     []TimelineEntry
+	usedAt      time.Time
+}
+
+// lock returns the lock of the session whose folder is dir.
+func (l *timelineLog) lock(dir string) *sync.Mutex {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.locks == nil {
+		l.locks = map[string]*sync.Mutex{}
+	}
+	lock := l.locks[dir]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		l.locks[dir] = lock
+	}
+	return lock
+}
+
+// cached returns dir's last read when its folder and log are unchanged.
+func (l *timelineLog) cached(dir string, dirInfo, fileInfo os.FileInfo) ([]TimelineEntry, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	last, ok := l.reads[dir]
+	if !ok || !last.dirModTime.Equal(dirInfo.ModTime()) || !last.fileModTime.Equal(fileInfo.ModTime()) || last.fileSize != fileInfo.Size() {
+		return nil, false
+	}
+	last.usedAt = time.Now()
+	l.reads[dir] = last
+	return slices.Clone(last.entries), true
+}
+
+// keep stores dir's read, dropping the least recently used beyond the bound.
+func (l *timelineLog) keep(dir string, dirInfo, fileInfo os.FileInfo, entries []TimelineEntry) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.reads == nil {
+		l.reads = map[string]timelineRead{}
+	}
+	l.reads[dir] = timelineRead{
+		dirModTime: dirInfo.ModTime(), fileModTime: fileInfo.ModTime(), fileSize: fileInfo.Size(),
+		entries: slices.Clone(entries), usedAt: time.Now(),
+	}
+	for len(l.reads) > maxTimelineReads {
+		oldest := ""
+		for key, read := range l.reads {
+			if oldest == "" || read.usedAt.Before(l.reads[oldest].usedAt) {
+				oldest = key
+			}
+		}
+		delete(l.reads, oldest)
+	}
 }
 
 // recordCall appends one call to its session's timeline, dated when the call
@@ -77,7 +134,7 @@ func (s *Service) recordCall(scope, tool string, arguments map[string]any, image
 		ID:          timelineID(finished),
 		At:          finished.UTC(),
 		Tool:        tool,
-		Arguments:   timelineArguments(tool, arguments),
+		Arguments:   timelineArguments(arguments),
 		OK:          callErr == nil,
 		Screenshots: []string{},
 	}
@@ -93,12 +150,21 @@ func (s *Service) recordCall(scope, tool string, arguments map[string]any, image
 	if err != nil {
 		return
 	}
-	s.timeline.mu.Lock()
-	defer s.timeline.mu.Unlock()
+	lock := s.timeline.lock(scope)
+	lock.Lock()
+	defer lock.Unlock()
 	path := filepath.Join(scope, timelineFile)
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return
+	}
+	// A write cut short by a crash leaves a line without its newline. Start
+	// on a new line, so only the torn entry is lost, not this one too.
+	if info, err := file.Stat(); err == nil && info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := file.ReadAt(last, info.Size()-1); err == nil && last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
 	}
 	_, writeErr := file.Write(append(line, '\n'))
 	info, statErr := file.Stat()
@@ -135,6 +201,10 @@ func compactTimeline(path string) {
 	}
 }
 
+// maxTimelineLine bounds one log line. A longer line is skipped, and the
+// entries after it are still read.
+const maxTimelineLine = 4 << 20
+
 // Timeline returns sessionID's computer-use calls, oldest first. A session
 // that never made one has an empty timeline.
 func (s *Service) Timeline(_ context.Context, sessionID string) ([]TimelineEntry, error) {
@@ -146,8 +216,9 @@ func (s *Service) Timeline(_ context.Context, sessionID string) ([]TimelineEntry
 	if dir == "" {
 		return entries, nil
 	}
-	s.timeline.mu.Lock()
-	defer s.timeline.mu.Unlock()
+	lock := s.timeline.lock(dir)
+	lock.Lock()
+	defer lock.Unlock()
 	path := filepath.Join(dir, timelineFile)
 	dirInfo, dirErr := os.Stat(dir)
 	fileInfo, err := os.Stat(path)
@@ -155,30 +226,39 @@ func (s *Service) Timeline(_ context.Context, sessionID string) ([]TimelineEntry
 		return entries, nil
 	}
 	if err != nil {
-		return nil, apierr.InternalCause("COMPUTER_USE_TIMELINE_UNREADABLE", "The computer-use timeline could not be read.", err)
+		return nil, timelineUnreadable(err)
 	}
 	// Screenshots and the log change the folder or the log; neither changed
 	// means the last read still holds.
-	if last, ok := s.timeline.reads[dir]; ok && dirErr == nil && last.dirModTime.Equal(dirInfo.ModTime()) &&
-		last.fileModTime.Equal(fileInfo.ModTime()) && last.fileSize == fileInfo.Size() {
-		return slices.Clone(last.entries), nil
+	if dirErr == nil {
+		if cached, ok := s.timeline.cached(dir, dirInfo, fileInfo); ok {
+			return cached, nil
+		}
 	}
 	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return entries, nil
 		}
-		return nil, apierr.InternalCause("COMPUTER_USE_TIMELINE_UNREADABLE", "The computer-use timeline could not be read.", err)
+		return nil, timelineUnreadable(err)
 	}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	for scanner.Scan() {
+	defer func() { _ = file.Close() }()
+	reader := bufio.NewReaderSize(file, 64<<10)
+	for {
+		line, err := readTimelineLine(reader)
 		var entry TimelineEntry
-		if json.Unmarshal(scanner.Bytes(), &entry) == nil && entry.ID != "" {
+		if len(line) > 0 && json.Unmarshal(line, &entry) == nil && entry.ID != "" {
 			entries = append(entries, entry)
 		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			// A read that stopped early would hide every newer entry: report
+			// it, and keep nothing.
+			return nil, timelineUnreadable(err)
+		}
 	}
-	_ = file.Close()
 	if len(entries) > keepTimelineEntries {
 		entries = entries[len(entries)-keepTimelineEntries:]
 	}
@@ -193,14 +273,34 @@ func (s *Service) Timeline(_ context.Context, sessionID string) ([]TimelineEntry
 		entries[index].Screenshots = kept
 	}
 	if dirErr == nil {
-		if s.timeline.reads == nil {
-			s.timeline.reads = map[string]timelineRead{}
-		}
-		s.timeline.reads[dir] = timelineRead{
-			dirModTime: dirInfo.ModTime(), fileModTime: fileInfo.ModTime(), fileSize: fileInfo.Size(), entries: slices.Clone(entries),
-		}
+		s.timeline.keep(dir, dirInfo, fileInfo, entries)
 	}
 	return entries, nil
+}
+
+// readTimelineLine reads the log's next line without its newline. A line
+// longer than maxTimelineLine is read past and returned empty.
+func readTimelineLine(reader *bufio.Reader) ([]byte, error) {
+	var line []byte
+	tooLong := false
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		if !tooLong {
+			if len(line)+len(chunk) > maxTimelineLine {
+				tooLong, line = true, nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return bytes.TrimRight(line, "\r\n"), err
+	}
+}
+
+func timelineUnreadable(err error) error {
+	return apierr.InternalCause("COMPUTER_USE_TIMELINE_UNREADABLE", "The computer-use timeline could not be read.", err)
 }
 
 // ScreenshotPath returns the file of one of sessionID's screenshots.
@@ -262,64 +362,73 @@ func screenshotNames(dir string) map[string]bool {
 	return names
 }
 
-// typedArguments are the arguments that carry text the agent typed or set,
-// by tool. The log outlives the chat and the text may be a password, so it
-// keeps only that something was typed.
-var typedArguments = map[string]string{"type_text": "text", "set_value": "value"}
-
-// timelineArguments copies the agent's arguments without the ones AO or the
-// driver set for their own use, and without typed text, including inside a
-// run_steps batch's steps.
-func timelineArguments(tool string, arguments map[string]any) map[string]any {
-	if len(arguments) == 0 {
-		return nil
-	}
-	copied := maps.Clone(arguments)
-	for _, key := range []string{"session", "screenshot_out_file", "debug_image_out"} {
-		delete(copied, key)
-	}
-	if key, ok := typedArguments[tool]; ok {
-		delete(copied, key)
-	}
-	if steps, ok := copied["steps"].([]any); ok && tool == "run_steps" {
-		copied["steps"] = withoutTypedText(steps)
-	}
-	return copied
+// timelineArgumentKeys are the arguments a timeline entry keeps: the ones
+// that say what the agent acted on, never free text. The log outlives the
+// chat, and text the agent typed or set may be a password; listing what to
+// keep instead of what to drop holds for every tool and step alias the
+// driver accepts.
+var timelineArgumentKeys = map[string]bool{
+	"app": true, "bundle_id": true, "pid": true, "window_id": true, "name": true, "element_index": true,
+	"x": true, "y": true, "button": true, "count": true, "key": true, "keys": true, "modifier": true,
+	"modifiers": true, "direction": true, "amount": true,
 }
 
-// withoutTypedText copies run_steps steps, `{tool, args}` or
-// `{<tool>: args}`, without the typed text in their args.
-func withoutTypedText(steps []any) []any {
-	copied := make([]any, len(steps))
-	for index, raw := range steps {
+// timelineArguments copies the agent's arguments a timeline entry keeps,
+// including inside a run_steps batch's steps.
+func timelineArguments(arguments map[string]any) map[string]any {
+	kept := keptArguments(arguments)
+	if steps, ok := arguments["steps"].([]any); ok {
+		if kept == nil {
+			kept = map[string]any{}
+		}
+		kept["steps"] = timelineSteps(steps)
+	}
+	return kept
+}
+
+func keptArguments(arguments map[string]any) map[string]any {
+	var kept map[string]any
+	for key, value := range arguments {
+		if timelineArgumentKeys[key] {
+			if kept == nil {
+				kept = map[string]any{}
+			}
+			kept[key] = value
+		}
+	}
+	return kept
+}
+
+// timelineSteps copies run_steps steps, `{tool, args}` or `{<tool>: args}`,
+// keeping each step's tool name and the arguments a timeline keeps.
+func timelineSteps(steps []any) []any {
+	copied := make([]any, 0, len(steps))
+	for _, raw := range steps {
 		step, ok := raw.(map[string]any)
 		if !ok {
-			copied[index] = raw
 			continue
 		}
-		step = maps.Clone(step)
-		if tool, _ := step["tool"].(string); tool != "" {
-			if args, ok := step["args"].(map[string]any); ok {
-				step["args"] = withoutKey(args, typedArguments[tool])
+		kept := keptArguments(step)
+		if kept == nil {
+			kept = map[string]any{}
+		}
+		for key, value := range step {
+			switch typed := value.(type) {
+			case string:
+				if key == "tool" {
+					kept[key] = typed
+				}
+			case map[string]any:
+				args := keptArguments(typed)
+				if args == nil {
+					args = map[string]any{}
+				}
+				kept[key] = args
 			}
 		}
-		for tool, key := range typedArguments {
-			if args, ok := step[tool].(map[string]any); ok {
-				step[tool] = withoutKey(args, key)
-			}
-		}
-		copied[index] = step
+		copied = append(copied, kept)
 	}
 	return copied
-}
-
-func withoutKey(args map[string]any, key string) map[string]any {
-	if key == "" {
-		return args
-	}
-	args = maps.Clone(args)
-	delete(args, key)
-	return args
 }
 
 func timelineError(err error) string {
