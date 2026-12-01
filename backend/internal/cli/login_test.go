@@ -525,9 +525,84 @@ func TestHostFlagMustNameAMachine(t *testing.T) {
 }
 
 func TestHostFlagKeepsFollowUpHintsOnThatMachine(t *testing.T) {
-	got := (&commandContext{host: "h_b"}).onHost("run `ao task start s-1` then `ao send --session s-1`")
-	if want := "run `ao task start s-1 --host h_b` then `ao send --session s-1 --host h_b`"; got != want {
+	got := (&commandContext{host: "build", hostID: "h_b"}).onHost("run `ao task start s-1` then `ao send --session s-1`; pick one from `ao agent ls`")
+	if want := "run `ao task start s-1 --host h_b` then `ao send --session s-1 --host h_b`; pick one from `ao agent ls` on that machine"; got != want {
 		t.Fatalf("hint = %q, want %q", got, want)
+	}
+}
+
+func TestHostFlagChecksTheMachineBeforeEveryCall(t *testing.T) {
+	var answeredBy atomic.Value
+	answeredBy.Store("h_b")
+	var leaked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/identity" {
+			_, _ = io.WriteString(w, `{"hostId":"`+answeredBy.Load().(string)+`","apiVersion":1}`)
+			return
+		}
+		if answeredBy.Load() != "h_b" {
+			leaked.Add(1)
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := &commandContext{deps: Deps{}.withDefaults()}
+	host := accountHost{HostID: "h_b", Label: "box", URL: srv.URL, Token: "tok"}
+	resp, err := c.callHost(context.Background(), host, http.MethodGet, "/api/v1/projects", nil, nil, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	answeredBy.Store("h_other")
+	if _, err := c.callHost(context.Background(), host, http.MethodGet, "/api/v1/projects", nil, nil, time.Second); err == nil || leaked.Load() != 0 {
+		t.Fatalf("err = %v, calls after the address moved = %d; want an error and none", err, leaked.Load())
+	}
+}
+
+func TestHostFlagMatchesOnlyThePinnedMachineAfterward(t *testing.T) {
+	var calls []hostCall
+	b := remoteDaemon(t, "tok-b", &calls)
+	named := accountHost{HostID: "h_b", Label: "h_a", URL: b.URL, Token: "tok-b"}
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"h_a","url":"` + b.URL + `","token":"tok-b"}]`}
+	f.start(t)
+	f.signIn(t, named)
+	if host, err := (&commandContext{host: "build", hostID: "h_a"}).resolveHost(context.Background(), false); err == nil {
+		t.Fatalf("resolved %s by its label, want only the pinned h_a", host.HostID)
+	}
+}
+
+func TestConcurrentCommandsDoNotSpendTheSameRefreshToken(t *testing.T) {
+	f := &linkFixture{}
+	f.start(t)
+	f.signIn(t)
+	errs := make(chan error, 4)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			_, err := (&commandContext{}).refreshAccountHosts(context.Background())
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if login, err := readCLILogin(); err != nil || login.RefreshToken != f.refresh {
+		t.Fatalf("saved sign-in = %+v, %v; want the last rotated token %s", login, err, f.refresh)
+	}
+}
+
+func TestHostFlagTaskStartJSONReportsAFailedSignIn(t *testing.T) {
+	f := &linkFixture{}
+	f.start(t)
+	clearCallerEnv(t)
+	out, err := f.exec(t, "task", "start", "brief", "--project", "demo", "--host", "build", "--json")
+	var res taskResult
+	if err == nil || json.Unmarshal([]byte(out), &res) != nil || res.Status != taskStatusFailed || !strings.Contains(res.Reason, "not signed in") {
+		t.Fatalf("out = %q, err = %v; want a failed task JSON naming the missing sign-in", out, err)
 	}
 }
 

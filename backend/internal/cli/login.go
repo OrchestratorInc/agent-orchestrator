@@ -338,9 +338,13 @@ func writeCLILogin(login *cliLogin) error {
 }
 
 // accountSession trades the saved refresh token for a fresh session and saves
-// the rotated one. A concurrent command may have rotated it first, so a
-// refused token is retried once with what the file holds now.
+// the rotated one.
 func (c *commandContext) accountSession(ctx context.Context) (*cliLogin, workOSDeviceSession, error) {
+	unlock, err := lockCLILogin(ctx)
+	if err != nil {
+		return nil, workOSDeviceSession{}, err
+	}
+	defer unlock()
 	login, err := readCLILogin()
 	if err != nil {
 		return nil, workOSDeviceSession{}, err
@@ -349,22 +353,11 @@ func (c *commandContext) accountSession(ctx context.Context) (*cliLogin, workOSD
 		return nil, workOSDeviceSession{}, errNotSignedIn
 	}
 	session, err := refreshWorkOSSession(ctx, login)
-	if errors.Is(err, errSignInExpired) {
-		if latest, _ := readCLILogin(); latest != nil && latest.RefreshToken != login.RefreshToken {
-			login = latest
-			session, err = refreshWorkOSSession(ctx, login)
-		}
-	}
 	if err != nil {
 		return nil, workOSDeviceSession{}, err
 	}
-	used := login.RefreshToken
-	login, err = updateCLILogin(ctx, login, func(latest *cliLogin) {
-		if latest.RefreshToken == used {
-			latest.RefreshToken = session.RefreshToken
-		}
-	})
-	return login, session, err
+	login.RefreshToken = session.RefreshToken
+	return login, session, writeCLILogin(login)
 }
 
 func lockCLILogin(ctx context.Context) (func(), error) {

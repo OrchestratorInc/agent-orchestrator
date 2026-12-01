@@ -235,6 +235,11 @@ func (d Deps) withDefaults() Deps {
 	return d
 }
 
+var hostCommands = map[string]bool{
+	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
+	"pr": true, "review": true, "automation": true, "cue": true, "search": true,
+}
+
 // NewRootCommand builds a testable root command.
 func NewRootCommand(deps Deps) *cobra.Command {
 	deps = deps.withDefaults()
@@ -256,11 +261,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`")}
 			}
 			if ctx.host != "" {
-				host, err := ctx.resolveHost(cmd.Context(), false)
-				if err != nil {
-					return err
-				}
-				ctx.host = host.HostID
 				return os.Unsetenv("AO_SESSION_ID")
 			}
 			return nil
@@ -324,8 +324,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newVersionCommand())
 
 	for _, cmd := range root.Commands() {
-		switch cmd.Name() {
-		case "task", "session", "project", "send", "orchestrator", "pr", "review", "automation", "cue", "search":
+		if hostCommands[cmd.Name()] {
 			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
 		}
 	}
@@ -336,9 +335,10 @@ func NewRootCommand(deps Deps) *cobra.Command {
 type commandContext struct {
 	deps Deps
 	// host is --host: the account machine this command's daemon calls go to.
-	host          string
-	verifiedHosts sync.Map
-	fromSession   string
+	host        string
+	hostMu      sync.Mutex
+	hostID      string
+	fromSession string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)

@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -292,7 +293,7 @@ var errNotDelivered = errors.New("nothing was sent")
 // for it. A refused token, another machine at the address, or an address that
 // stopped answering is retried once if the account now lists it differently.
 func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
-	host, err := c.resolveHost(ctx, false)
+	host, err := c.pinHost(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +304,7 @@ func (c *commandContext) sendToHost(ctx context.Context, method, path string, pa
 	if err != nil && method != http.MethodGet && !errors.Is(err, errNotDelivered) {
 		return nil, err
 	}
-	fresh, refreshErr := c.resolveHost(ctx, true)
+	fresh, refreshErr := c.pinHost(ctx, true)
 	if refreshErr != nil || (fresh.URL == host.URL && (err != nil || fresh.Token == host.Token)) {
 		return resp, err
 	}
@@ -339,10 +340,6 @@ func (c *commandContext) callHost(ctx context.Context, host accountHost, method,
 }
 
 func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, base string) error {
-	key := base + "\x00" + host.HostID
-	if _, ok := c.verifiedHosts.Load(key); ok {
-		return nil
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/identity", http.NoBody)
 	if err != nil {
 		return err
@@ -365,19 +362,35 @@ func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Cli
 	if identity.APIVersion != 1 {
 		return fmt.Errorf("%s runs an Orchestrator version this ao cannot talk to; update both to the same release", host.Label)
 	}
-	c.verifiedHosts.Store(key, struct{}{})
 	return nil
 }
 
 var aoCommandHint = regexp.MustCompile("`ao [^`]+`")
 
 func (c *commandContext) onHost(hint string) string {
-	if c.host == "" {
+	c.hostMu.Lock()
+	id := cmp.Or(c.hostID, c.host)
+	c.hostMu.Unlock()
+	if id == "" {
 		return hint
 	}
 	return aoCommandHint.ReplaceAllStringFunc(hint, func(cmd string) string {
-		return strings.TrimSuffix(cmd, "`") + " --host " + c.host + "`"
+		cmd = strings.TrimSuffix(cmd, "`")
+		if name, _, _ := strings.Cut(strings.TrimPrefix(cmd, "`ao "), " "); !hostCommands[name] {
+			return cmd + "` on that machine"
+		}
+		return cmd + " --host " + id + "`"
 	})
+}
+
+func (c *commandContext) pinHost(ctx context.Context, refresh bool) (accountHost, error) {
+	c.hostMu.Lock()
+	defer c.hostMu.Unlock()
+	host, err := c.resolveHost(ctx, refresh)
+	if err == nil {
+		c.hostID = host.HostID
+	}
+	return host, err
 }
 
 // resolveHost finds --host among the account's machines by ID or name, reading
@@ -395,11 +408,11 @@ func (c *commandContext) resolveHost(ctx context.Context, refresh bool) (account
 	}
 	var named []accountHost
 	for _, host := range login.Hosts {
-		if host.HostID == c.host {
+		if host.HostID == cmp.Or(c.hostID, c.host) {
 			named = []accountHost{host}
 			break
 		}
-		if strings.EqualFold(host.Label, c.host) {
+		if c.hostID == "" && strings.EqualFold(host.Label, c.host) {
 			named = append(named, host)
 		}
 	}
