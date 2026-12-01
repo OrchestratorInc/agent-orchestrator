@@ -58,9 +58,17 @@ describe("refreshLocalConversationTail", () => {
 		expect(data.pages[0]).toMatchObject({ oldestSequence: 1, hasMoreBefore: true });
 	});
 
+	it("merges a settled turn above the floor without falling back to a full page", async () => {
+		getMock.mockResolvedValueOnce(wire({ controller: "ready", afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "done")] }));
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		const data = cached()!;
+		expect(data.pages[0].controller.state).toBe("ready");
+		expect(data.pages[0].turns.map((entry) => `${entry.id}:${entry.state}`)).toEqual(["t1:completed", "t2:completed"]);
+	});
+
 	it("writes nothing when the tail cannot be merged, so the caller refetches", async () => {
 		const before = cached();
-		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
+		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
 		expect(cached()).toBe(before);
 	});

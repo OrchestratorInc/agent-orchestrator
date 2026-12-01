@@ -12,6 +12,8 @@ describe("mobile event names", () => {
 			onboardingCompleted: "mobile.app.onboarding_completed",
 			notificationOpened: "mobile.app.notification_opened",
 			featureUsed: "mobile.app.feature_used",
+			accountSignedOut: "mobile.app.account_signed_out",
+			signInResult: "mobile.app.sign_in_result",
 			surfaceViewed: "mobile.surfaces.viewed",
 			usageSummary: "mobile.ui.usage_summary",
 			errorShown: "mobile.ui.error_shown",

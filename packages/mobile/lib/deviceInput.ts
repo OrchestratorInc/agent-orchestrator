@@ -1,6 +1,10 @@
 import { encodeButton as encodeButtonFrame, encodeTouch as encodeTouchFrame, type DeviceButton, type DevicePlatform, type TouchPhase } from "../../shared/devices/device-input";
 import { AoError } from "../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, type ServerConfig } from "./config";
+import { request } from "./request";
+
+/** One frame of the device screen; a stalled one gives way to the next. */
+const DEVICE_FRAME_TIMEOUT_MS = 10_000;
 
 // Input frames for the device hub's stream sockets: the same encoder as the
 // desktop Device tab (packages/shared), handed to React Native's WebSocket as
@@ -35,10 +39,11 @@ export function deviceScreenshotRequest(cfg: ServerConfig, sessionId: string) {
  * with custom headers never issued a request on Android.
  */
 export async function fetchDeviceFrame(cfg: ServerConfig, sessionId: string, signal?: AbortSignal): Promise<string> {
-	const request = deviceScreenshotRequest(cfg, sessionId);
-	const res = await fetch(request.url, { headers: request.headers, signal });
-	if (!res.ok) throw new AoError("DEVICE_FRAME_FETCH_FAILED", `device frame ${res.status}`);
-	const blob = await res.blob();
+	const frame = deviceScreenshotRequest(cfg, sessionId);
+	const blob = await request(frame.url, { headers: frame.headers, signal, timeoutMs: DEVICE_FRAME_TIMEOUT_MS }, async (res) => {
+		if (!res.ok) throw new AoError("DEVICE_FRAME_FETCH_FAILED", `device frame ${res.status}`);
+		return res.blob();
+	});
 	return await new Promise<string>((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onloadend = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new AoError("DEVICE_FRAME_UNREADABLE", "device frame unreadable")));

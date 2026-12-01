@@ -89,6 +89,7 @@ type Store interface {
 	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
 	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
+	CleanupOwnedControllerWorkForQuit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
@@ -339,6 +340,7 @@ type Controller struct {
 	preserveProviderOnStop bool
 	transportInterrupted   bool
 	explicitClose          bool
+	quitStop               bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -3604,6 +3606,12 @@ func (c *Controller) projectUnit(
 	return true
 }
 
+func (c *Controller) markQuitStop() {
+	c.mu.Lock()
+	c.quitStop = true
+	c.mu.Unlock()
+}
+
 func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Time) error {
 	if c.reviewID != "" {
 		_, err := c.store.CleanupOwnedReviewControllerWork(ctx, c.reviewID, c.conversation.ID, c.generation, now)
@@ -3611,10 +3619,16 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 	}
 	c.mu.Lock()
 	keepQueued := c.keepQueuedThroughHandoff
+	quitStop := c.quitStop
 	c.mu.Unlock()
 	if keepQueued {
-		// An idle handoff admitted nothing running; what is queued moves on with the chat.
+		// An idle provider switch admitted nothing running; what is queued behind a failed
+		// turn's hold moves on with the chat, even if the desktop quits meanwhile.
 		return nil
+	}
+	if quitStop {
+		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+		return err
 	}
 	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 	return err
@@ -3992,7 +4006,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Kind:           domain.ActivityKindPlan,
 				Status:         planActivityStatus(*event.Plan),
 				Summary:        event.Summary,
-				Detail:         planDetail(*event.Plan, now),
+				Detail:         withSubagentLink(planDetail(*event.Plan, now), event.Detail),
 				ProviderItemID: itemID,
 			}, now); err != nil {
 			return err
@@ -4201,7 +4215,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Kind:    domain.ActivityKindError,
 				Status:  domain.ActivityStatusFailed,
 				Summary: message,
-				Detail:  detail,
+				Detail:  withSubagentLink(detail, event.Detail),
 			}, now)
 
 	default:
@@ -4720,6 +4734,32 @@ func planActivityStatus(plan domain.ConversationPlan) domain.ActivityStatus {
 		}
 	}
 	return domain.ActivityStatusCompleted
+}
+
+// withSubagentLink keeps the launch a subagent's plan or fatal error belongs to. A
+// driver that files a child's work under its launch names it on the event, and the
+// row then reads as one of that child's steps rather than as the parent's.
+func withSubagentLink(detail, from []byte) []byte {
+	var link struct {
+		Parent    string `json:"parentProviderItemId"`
+		ChildTurn bool   `json:"childTurn"`
+	}
+	if len(from) == 0 || json.Unmarshal(from, &link) != nil || link.Parent == "" {
+		return detail
+	}
+	fields := map[string]any{}
+	if json.Unmarshal(detail, &fields) != nil {
+		return detail
+	}
+	fields["parentProviderItemId"] = link.Parent
+	if link.ChildTurn {
+		fields["childTurn"] = true
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return detail
+	}
+	return encoded
 }
 
 // planDetail is the plan's typed payload. The steps go in as structure rather than
