@@ -136,7 +136,7 @@ import {
 } from "../hooks/useWorkspaceQuery";
 import { withOptimisticSessionTitle } from "../hooks/optimistic-session-titles";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
-import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, isCloudPausedStage, isWorkspaceStartupError, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
+import { cloudChatStartingInPlace, cloudLifecycleStage, cloudStartupProblem, cloudWorkerAnswering, isCloudPausedStage, isWorkspaceStartupError, nextCloudSessionOpen, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { FREESTYLE_PROVIDER, SHARE_FEATURE } from "../lib/cloud-offering";
 import { useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
@@ -592,9 +592,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const accountSwitchingLabel = interfaceUi.accountMoveTarget
 		? t("settings.agentAccounts.switching", { email: accountLabel(interfaceUi.accountMoveTarget) })
 		: undefined;
-	// Reading a cloud session counts as using it, so it is not idle-paused
-	// under someone who is watching the agent work.
-	useCloudSessionPresence(session?.cloud?.orgId, session?.cloud ? session.id : undefined, Boolean(session?.cloud));
 	const { draftBoundaries: chatDraftBoundaries, confirmUnsafeDraftLeave } = interfaceUi;
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const setRemoteHosts = useUiStore((state) => state.setRemoteHosts);
@@ -798,6 +795,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const browserPopOutPhase = browserPopOutState.sessionId === sessionId ? browserPopOutState.phase : "docked";
 	const browserPopOutMounted = browserPopOutPhase !== "docked";
 	const browserPoppedOut = browserPopOutPhase === "open";
+	// Reading a cloud session while using it (input in this view within the
+	// idle threshold, or in its Browser tab while that is shown) counts as
+	// using it, so it is not idle-paused under someone who is watching the
+	// agent work; a view left open with nobody at it is not. It follows the
+	// routed session, so the session dropping out of the list and coming back
+	// (a reconnect) is not an open.
+	const presenceInput = useCloudSessionPresence(
+		session?.cloud?.orgId,
+		sessionId,
+		Boolean(session?.cloud),
+		browserPoppedOut || (isInspectorOpen && inspectorView === "browser"),
+	);
 	const mainViewVisible = useMainViewVisible();
 	const [browserPopoutTopbarHost, setBrowserPopoutTopbarHost] = useState<HTMLDivElement | null>(null);
 	useLayoutEffect(() => {
@@ -941,6 +950,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return () => window.clearTimeout(timer);
 	}, [showCompletedLoader]);
 	const cloudResumeRef = useRef("");
+	// This view's open of the routed session, which its Chat wakes once.
+	const sessionOpenRef = useRef({ sessionId: "", open: 0 });
+	if (sessionOpenRef.current.sessionId !== sessionId) sessionOpenRef.current = { sessionId, open: nextCloudSessionOpen() };
 	const requestCloudResume = useCallback(async (prepareWorkspace: boolean) => {
 		if (!session?.cloud) return;
 		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id);
@@ -962,6 +974,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// the session is viewed: its scripts can have side effects, so only the
 		// failure card's Retry runs it again.
 		const problem = cloudStartupProblem(session);
+		// A session that is running and answering, with no startup problem, has
+		// nothing to wake or prepare: opening it counts as using it through
+		// presence (useCloudSessionPresence). A resume would count as input
+		// again, and this view mounting again with nobody asking (its session
+		// coming back after a dropped stream) would keep the session awake.
+		if (!problem && cloudWorkerAnswering(session)) return;
 		const setupFailed = problem?.phase === "failed" && problem.code === "project_setup_failed";
 		// Only a connected worker can prepare its workspace again. A session
 		// still waking has none (the request is refused), and the worker it
@@ -1812,7 +1830,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const browserView = useBrowserView({
 		sessionId: uiSessionId,
 		origin: hostId ? { hostId, sessionId, proxyBase: remoteBase ?? "" } : undefined,
-		cloudAgentBrowser: session?.cloud && cloudCpReady ? { baseUrl: cloudCpBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
+		cloudAgentBrowser: session?.cloud && cloudCpReady
+			? { baseUrl: cloudCpBaseUrl, orgId: session.cloud.orgId, sessionId: session.id, paused: isCloudPausedStage(cloudStage) }
+			: undefined,
 		active: browserSlotVisible,
 		poppedOut: browserPoppedOut,
 		terminated: browserTerminated,
@@ -2965,7 +2985,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}
 
 	const view = (
-		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="session-detail">
+		<div {...presenceInput} className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="session-detail">
 			{/* Opening a cloud session reads the mentions it raised for this person, while its conversation is in front (no file or other tab over it). */}
 			{session?.cloud && !hostId ? (
 				<CloudSessionNotificationReader
@@ -3040,6 +3060,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							{showChatSurface && session?.cloud ? (
 								<>
 								<CloudSessionChatSurface
+									sessionOpen={sessionOpenRef.current.open}
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}

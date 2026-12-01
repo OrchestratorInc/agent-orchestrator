@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { CloudWorkspaceExplorer } from "../../src/renderer/components/cloud-workspace/CloudWorkspaceExplorer";
 import { TooltipProvider } from "../../src/renderer/components/ui/tooltip";
+import { useCloudSessionPresence } from "../../src/renderer/hooks/useCloudSessionPresence";
 import { appI18n } from "../../src/renderer/i18n";
 import { aoBridge } from "../../src/renderer/lib/bridge";
 import type { CloudCpWorkspaceReviewFileSummary, CloudCpWorkspaceReviewResponse } from "../../src/renderer/lib/cloud-cp";
@@ -41,6 +42,7 @@ aoBridge.cloudCp.request = async ({ path, body }) => {
 	const url = new URL(path, location.origin);
 	const sibling = url.searchParams.get("repository") === "tools";
 	let response: unknown;
+	if (url.pathname.endsWith("/presence")) return { status: 204, headers: { "Content-Type": "application/json" }, body: "" };
 	if (url.pathname.endsWith("/review")) response = summary(sibling);
 	else if (url.pathname.endsWith("/diffs")) {
 		const request = JSON.parse(body ?? "{}");
@@ -60,13 +62,18 @@ queryClient.setQueryData(["settings"], { cloudEnabled: true, cloudControlPlaneUr
 
 function Harness() {
 	const [maximized, setMaximized] = useState(false);
+	// Stands in for the session view's root, which records the person's input
+	// in the session (useCloudSessionPresence): the session's views read its
+	// workspace on a timer only while the person is using it. The fixture's
+	// controls (the agent's work) are outside it.
+	const presenceInput = useCloudSessionPresence(session.cloud?.orgId, session.id, true);
 	return <main className="flex h-dvh flex-col bg-background text-foreground">
 		<nav className="flex shrink-0 gap-4 border-b border-border p-3 text-sm">
 			<span>Fixture-backed renderer; no live Cloud or native app</span>
 			<button onClick={() => { changed = true; }}>Agent adds unstaged file</button>
 			<button onClick={() => { siblingPresent = false; }}>Remove sibling checkout</button>
 		</nav>
-		<div className="min-h-0 flex-1" style={{ width: maximized ? "100%" : 650 }}>
+		<div {...presenceInput} className="min-h-0 flex-1" style={{ width: maximized ? "100%" : 650 }}>
 			<CloudWorkspaceExplorer isMaximized={maximized} key={maximized ? "maximized" : "docked"} onToggleMaximized={setMaximized} session={session} />
 		</div>
 	</main>;

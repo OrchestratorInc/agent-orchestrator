@@ -93,7 +93,10 @@ type ErrorListener = (message: string) => void;
 // checked in yet (normal during a cold start). It reconnects like "closed" but
 // must NOT count against the connect-failure circuit breaker, because nothing
 // actually failed to connect. The local daemon mux never emits it.
-export type MuxConnectionState = "open" | "closed" | "waiting";
+// "paused" is cloud-only too: the session is paused and the ticket did not ask
+// to wake it (409 SESSION_PAUSED). The pane does not reconnect on its own; it
+// reconnects, waking the session, when it is shown or the person types in it.
+export type MuxConnectionState = "open" | "closed" | "waiting" | "paused";
 type ConnectionListener = (state: MuxConnectionState) => void;
 
 export type TerminalMux = {

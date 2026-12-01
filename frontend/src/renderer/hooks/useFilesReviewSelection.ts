@@ -72,6 +72,8 @@ export type FilesReviewDataSource = {
 	invalidateViews: (queryClient: QueryClient) => void;
 	/** False where nothing lists the checked-out branch's commits here (a Cloud review lists them itself). */
 	checkedOutHistory?: boolean;
+	/** False while a viewed branch or PR must not be read again on a timer (nobody is using the Cloud session). */
+	polling?: boolean;
 };
 
 export function daemonFilesReviewDataSource(sessionId: string, hostId?: string): FilesReviewDataSource {
@@ -172,7 +174,7 @@ export function useFilesReviewSelection({
 	const branchesQuery = useQuery({
 		...source.branches(t("files.branches.error")),
 		enabled: Boolean(manifest) && !legacy && !scratch,
-		refetchInterval: viewingOtherBranch ? OTHER_BRANCH_REFRESH_MS : false,
+		refetchInterval: viewingOtherBranch && source.polling !== false ? OTHER_BRANCH_REFRESH_MS : false,
 		// "always": the list counts as fresh for 15s, which would skip a focus read.
 		refetchOnWindowFocus: viewingOtherBranch ? "always" : false,
 	});

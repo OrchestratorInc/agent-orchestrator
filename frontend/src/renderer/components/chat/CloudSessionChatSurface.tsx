@@ -27,7 +27,7 @@ import { sessionArtifactPath } from "../../lib/session-links";
 import { appI18n } from "../../i18n";
 import { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
 import type { CloudCpAgentProvider, CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
-import { cloudChatStartingInPlace, cloudStartupProblem, isWorkspaceStartupError, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
+import { claimCloudSessionOpenWake, cloudChatStartingInPlace, cloudStartupProblem, isWorkspaceStartupError, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { PLAN_REFUSAL_CODES } from "../../lib/cloud-cp/client";
 import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
@@ -1755,8 +1755,11 @@ export function CloudSessionChatSurface({
 	onOpenReviewerChat,
 	reviewerChatSelected,
 	onOpenLinkInBrowser,
+	sessionOpen,
 }: {
 	session: WorkspaceSession;
+	/** The open of the session view showing this chat (nextCloudSessionOpen): Chat wakes the session once per open. */
+	sessionOpen?: number;
 	/** Opens a web link in this session's Browser tab on this computer. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** The session's reviewer, when it runs as a chat: a tab beside the chat, as in a local session. */
@@ -2076,11 +2079,15 @@ export function CloudSessionChatSurface({
 	);
 	// Opening Chat wakes an idle-paused session once, the way opening its
 	// terminal does. It is not repeated while Chat stays open, so an open tab
-	// does not keep an idle session from pausing.
+	// does not keep an idle session from pausing. Nor is it repeated when Chat
+	// mounts again in the same open of the session (the session dropping out
+	// of the list on a network drop and coming back, or the control plane
+	// client reconnecting): that is no person opening it.
 	const [wakeError, setWakeError] = useState<CloudCpError>();
 	useEffect(() => {
 		setWakeError(undefined);
-		if (!cloud || !ready || liveRef.current.connected || liveRef.current.terminated) return;
+		if (!cloud || !ready || liveRef.current.terminated) return;
+		if (!claimCloudSessionOpenWake("chat", session.id, sessionOpen) || liveRef.current.connected) return;
 		let active = true;
 		// Shared with the session view's own resume, so opening sends one request.
 		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
@@ -2089,7 +2096,7 @@ export function CloudSessionChatSurface({
 			if (active && error instanceof CloudCpError && error.code === "SESSION_TERMINATED") setWakeError(error);
 		});
 		return () => { active = false; };
-	}, [client, cloud?.orgId, ready, session.id]);
+	}, [client, cloud?.orgId, ready, session.id, sessionOpen]);
 	useEffect(() => {
 		const native = modelsQuery.data;
 		if (!modelsQuery.isFetchedAfterMount || !native) return;

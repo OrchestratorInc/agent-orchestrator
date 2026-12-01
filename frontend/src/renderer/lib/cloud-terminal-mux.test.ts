@@ -392,6 +392,35 @@ describe("createCloudTerminalMux ticket refusals", () => {
 		expect(states).toEqual(["waiting"]);
 		mux.dispose();
 	});
+
+	it("reports a paused session it did not ask to wake as paused, not as a worker to poll for", async () => {
+		FakeWebSocket.instances = [];
+		const { mux, errors, states } = refusingMux({ code: "SESSION_PAUSED", message: "The session is paused." });
+		await settle();
+		expect(errors).toEqual([]);
+		expect(states).toEqual(["paused"]);
+		expect(FakeWebSocket.instances).toHaveLength(0);
+		mux.dispose();
+	});
+
+	it("asks its ticket to wake the session only when the connection says the person asked", async () => {
+		const wakes: boolean[] = [];
+		for (const wake of [undefined, true]) {
+			const mux = createCloudTerminalMux({
+				wsBaseUrl: "wss://cp.example.com/api/cloud/v1",
+				kind: "agent",
+				wake,
+				mintTicket: async (_kind, asked) => {
+					wakes.push(asked);
+					throw { code: "WORKER_UNAVAILABLE" };
+				},
+				WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+			});
+			await settle();
+			mux.dispose();
+		}
+		expect(wakes).toEqual([false, true]);
+	});
 });
 
 describe("createCloudTerminalMux initial input", () => {

@@ -438,6 +438,7 @@ if (typeof window !== "undefined") {
 			onNavState: () => () => undefined,
 			onFindState: () => () => undefined,
 			onPageFocus: () => () => undefined,
+			onInputActivity: () => () => undefined,
 			onTabsState: () => () => undefined,
 			onAgentActivity: () => () => undefined,
 			onRuntimeState: () => () => undefined,

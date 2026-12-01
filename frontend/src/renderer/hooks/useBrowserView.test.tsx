@@ -185,6 +185,7 @@ function setupBridge() {
 		}),
 		onFindState: vi.fn(() => () => undefined),
 		onPageFocus: vi.fn(() => () => undefined),
+		onInputActivity: vi.fn(() => () => undefined),
 		onTabsState: vi.fn((listener: TabsListener) => {
 			tabsListeners.add(listener);
 			return () => tabsListeners.delete(listener);
@@ -1893,6 +1894,31 @@ describe("useBrowserView", () => {
 				expect(lookup).toHaveBeenCalledTimes(2);
 				expect(browser.openTab).toHaveBeenCalledWith({ viewId: "42:ses-1", url: agentUrl });
 				expect(remoteLookup).not.toHaveBeenCalled();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("does not ask for a paused cloud session's agent browser, and asks as soon as it runs again", async () => {
+			vi.useFakeTimers();
+			try {
+				const browser = setupBridge();
+				const lookup = vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValueOnce("").mockResolvedValue(agentUrl);
+				const cloud = (paused: boolean) => ({ baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1", paused });
+				const { rerender } = renderHook(({ paused }) => useBrowserView({ sessionId: "ses-1", cloudAgentBrowser: cloud(paused), active: true, poppedOut: false }), {
+					initialProps: { paused: false },
+				});
+				await act(() => vi.advanceTimersByTimeAsync(0));
+				expect(lookup).toHaveBeenCalledTimes(1);
+				// Paused: the session's agent browser sleeps with its sandbox; nothing is asked.
+				rerender({ paused: true });
+				await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+				expect(lookup).toHaveBeenCalledTimes(1);
+				// Running again: asked at once.
+				rerender({ paused: false });
+				await act(() => vi.advanceTimersByTimeAsync(0));
+				expect(lookup).toHaveBeenCalledTimes(2);
+				expect(browser.openTab).toHaveBeenCalledWith({ viewId: "42:ses-1", url: agentUrl });
 			} finally {
 				vi.useRealTimers();
 			}

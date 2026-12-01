@@ -2232,6 +2232,12 @@ export interface CloudCpTerminalTicketRequest {
 	kind: CloudCpTerminalKind;
 	/** Optional exact terminal surface, used for a dedicated reviewer terminal. */
 	terminalId?: string;
+	/**
+	 * The person asked for the terminal (opened it, typed or clicked into it):
+	 * only then does the ticket wake a paused session and count as using it.
+	 * Without it a paused billed session answers 409 SESSION_PAUSED.
+	 */
+	wake?: boolean;
 }
 
 export interface CloudCpTerminalTicketResponse {

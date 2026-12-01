@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import {
+	claimCloudSessionOpenWake,
+	nextCloudSessionOpen,
 	cloudChatStartingInPlace,
 	cloudLifecycleStage,
 	cloudSessionStartRequestInFlight,
@@ -304,5 +306,24 @@ describe("cloudWorkerAnswering", () => {
 		const local = session("running", "running", true);
 		delete local.cloud;
 		expect(cloudWorkerAnswering(local)).toBe(false);
+	});
+});
+
+describe("claimCloudSessionOpenWake", () => {
+	it("lets a part wake its session once per open of the session view, however often it mounts again", () => {
+		const open = nextCloudSessionOpen();
+		expect(claimCloudSessionOpenWake("chat", "s-open", open)).toBe(true);
+		// Chat mounted again in the same open (the session dropped out of the
+		// list on a network drop and came back): no second resume.
+		expect(claimCloudSessionOpenWake("chat", "s-open", open)).toBe(false);
+		expect(claimCloudSessionOpenWake("chat", "s-open", open)).toBe(false);
+		// Another session, or the person opening this one again, does.
+		expect(claimCloudSessionOpenWake("chat", "s-other", open)).toBe(true);
+		const reopened = nextCloudSessionOpen();
+		expect(reopened).not.toBe(open);
+		expect(claimCloudSessionOpenWake("chat", "s-open", reopened)).toBe(true);
+		// Without an open number every mount asks, as before.
+		expect(claimCloudSessionOpenWake("chat", "s-open", undefined)).toBe(true);
+		expect(claimCloudSessionOpenWake("chat", "s-open", undefined)).toBe(true);
 	});
 });

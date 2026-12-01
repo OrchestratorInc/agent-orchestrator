@@ -996,3 +996,17 @@ describe("move export", () => {
 		expect(error).toMatchObject({ status: 504, code: "MOVE_EXPORT_TIMED_OUT", details: { moveId: "exp-1", branchMayBePushed: true } });
 	});
 });
+
+describe("cloud control-plane session presence", () => {
+	it("says how long ago the person's last input was, and sends no body without it", async () => {
+		const fetchImpl = vi.fn().mockImplementation(async () => new Response(null, { status: 204 }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.touchSessionPresence("org", "session", { inputIdleMs: 4200.4 });
+		await client.touchSessionPresence("org", "session");
+		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
+		expect(calls[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/presence");
+		expect(calls[0][1].method).toBe("POST");
+		expect(JSON.parse(calls[0][1].body as string)).toEqual({ inputIdleMs: 4200 });
+		expect(calls[1][1].body).toBeUndefined();
+	});
+});

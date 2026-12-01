@@ -202,6 +202,38 @@ export function resumeCloudSession(client: Pick<CloudCpClient, "resumeSession">,
 	return shareStartRequest("resume", orgId, sessionId, () => client.resumeSession(orgId, sessionId));
 }
 
+let sessionOpenSeq = 0;
+
+/**
+ * Numbers an open of a session view: the view coming to show a session (its
+ * route). A view keeps its number while it shows that session, however often
+ * the session drops out of the list and comes back, or the control plane
+ * client reconnects.
+ */
+export function nextCloudSessionOpen(): number {
+	sessionOpenSeq += 1;
+	return sessionOpenSeq;
+}
+
+const openWakes = new Map<string, number>();
+
+/**
+ * Whether a part of a session view that wakes the session once when it is
+ * opened (its Chat) asks now: once per open (nextCloudSessionOpen), however
+ * often that part mounts again in it. A part remounted because the session
+ * dropped out of the list and came back (a network drop) is no person opening
+ * it, and a resume counts as the person's input, so asking again would keep
+ * restarting the session's idle clock on every reconnect. Without an open
+ * number, every mount asks, as before.
+ */
+export function claimCloudSessionOpenWake(part: string, sessionId: string, open: number | undefined): boolean {
+	if (open === undefined) return true;
+	const key = `${part}:${sessionId}`;
+	if (openWakes.get(key) === open) return false;
+	openWakes.set(key, open);
+	return true;
+}
+
 /**
  * Asks the session's worker to prepare its workspace again (which retries a
  * failed checkout or Setup), sharing a request already in flight for it.

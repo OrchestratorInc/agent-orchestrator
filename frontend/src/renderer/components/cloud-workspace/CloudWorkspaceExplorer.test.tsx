@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudWorkspaceReviewQueryKey } from "../../hooks/useCloudWorkspaceReview";
 import type { CloudCpWorkspaceReviewFileSummary, CloudCpWorkspaceReviewResponse } from "../../lib/cloud-cp";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { resetCloudSessionUseForTests } from "../../lib/cloud-session-use";
 import { noteCloudWorkerStarting, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../../lib/cloud-worker-starting";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -360,6 +361,47 @@ describe("CloudWorkspaceExplorer", () => {
 		expect(screen.getByRole("button", { name: "Expand src/staged.ts" })).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Return to panel" }));
 		expect(await screen.findByRole("button", { name: /^Staged/ })).toHaveAttribute("aria-pressed", "true");
+	});
+
+	it("reads the review when shown, remounted or switched to while nobody is using the session, and does not poll it", async () => {
+		// A window that is not focused, with no input in the session: what the
+		// person sees on coming back must already be loaded.
+		resetCloudSessionUseForTests();
+		const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			getWorkspaceReview.mockResolvedValue(mixedReview());
+			getWorkspaceReviewDiffs.mockResolvedValue({ workspaceVersion: "v1", groups: [] });
+			// The app's query defaults (lib/query-client): a read stays fresh for 10 s.
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000, refetchOnWindowFocus: false } } });
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			const reads = (sessionId: string) => getWorkspaceReview.mock.calls.filter((call) => call[1] === sessionId).length;
+			const idle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(60_000); }); };
+			const view = renderExplorer(session, queryClient);
+			expect(await screen.findByRole("button", { name: /^Changes/ })).toBeInTheDocument();
+			expect(reads(session.id)).toBe(1);
+			await idle();
+			expect(reads(session.id)).toBe(1);
+
+			await user.click(screen.getByRole("button", { name: "Maximize" }));
+			expect(await screen.findByTestId("portal-review")).toBeInTheDocument();
+			await waitFor(() => expect(reads(session.id)).toBe(2));
+			await idle();
+			expect(reads(session.id)).toBe(2);
+
+			view.rerender(
+				<QueryClientProvider client={queryClient}>
+					<TooltipProvider><RemountingExplorer activeSession={{ ...session, id: "session-2" }} /></TooltipProvider>
+				</QueryClientProvider>,
+			);
+			await waitFor(() => expect(reads("session-2")).toBe(1));
+			await idle();
+			expect(reads("session-2")).toBe(1);
+			expect(reads(session.id)).toBe(2);
+		} finally {
+			vi.useRealTimers();
+			hasFocus.mockRestore();
+		}
 	});
 
 	it("falls back from a saved sibling that is listed but no longer checked out", async () => {
