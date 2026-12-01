@@ -1286,7 +1286,8 @@ Properties on `mobile.connection_waits.finished`:
 - `action` is `send`, `steer`, or `other`.
 - `outcome` is how the wait itself ended: `connected` (a route was found),
   `unreachable` (no route, or the machine was unpaired meanwhile),
-  `backgrounded`, or `failed` (any other error from the wait, such as a machine
+  `backgrounded` (the app went to the background while it waited, whatever
+  the error; switching telemetry on or off does not count), or `failed` (any other error from the wait, such as a machine
   that needs an update). `connected` is not a delivery: the action can still be
   dropped afterwards, for example when another machine was selected while it
   waited, or fail on its way out; those are not part of this event.

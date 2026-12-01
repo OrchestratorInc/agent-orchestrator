@@ -9,7 +9,7 @@
 
 import { MachineUnreachableError } from "../machineConnection";
 import { MOBILE_EVENTS, type MobileEventName } from "./events";
-import { requestStartedIn } from "./uiUsageRegistry";
+import { backgroundsSoFar } from "./uiUsageRegistry";
 
 export type ConnectionWaitAction = "send" | "steer" | "other";
 type Sink = (event: MobileEventName, properties: Record<string, unknown>) => void;
@@ -23,12 +23,13 @@ export function setConnectionWaitSink(next: Sink | null): void {
 /**
  * Runs `wait` (an action's wait for the connection) and reports how it ended.
  * The store fails a waiting action with MachineUnreachableError both when the
- * check finds no route and when the app leaves the foreground; the background
- * epoch tells the two apart.
+ * check finds no route and when the app leaves the foreground; whether the app
+ * went to the background meanwhile tells the two apart (a telemetry opt-in or
+ * opt-out does not).
  */
 export async function timeConnectionWait<T>(action: ConnectionWaitAction, wait: () => Promise<T>, now: () => number = Date.now): Promise<T> {
 	const startedAt = now();
-	const startedIn = requestStartedIn();
+	const backgroundsBefore = backgroundsSoFar();
 	const report = (outcome: "connected" | "unreachable" | "backgrounded" | "failed") => {
 		sink?.(MOBILE_EVENTS.connectionWaitFinished, { action, outcome, waited_ms: Math.max(0, Math.round(now() - startedAt)) });
 	};
@@ -37,7 +38,7 @@ export async function timeConnectionWait<T>(action: ConnectionWaitAction, wait: 
 		report("connected");
 		return result;
 	} catch (cause) {
-		report(requestStartedIn() !== startedIn ? "backgrounded" : cause instanceof MachineUnreachableError ? "unreachable" : "failed");
+		report(backgroundsSoFar() !== backgroundsBefore ? "backgrounded" : cause instanceof MachineUnreachableError ? "unreachable" : "failed");
 		throw cause;
 	}
 }

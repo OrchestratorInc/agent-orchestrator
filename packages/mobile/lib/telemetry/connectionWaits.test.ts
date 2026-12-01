@@ -3,7 +3,8 @@ import { MachineUnreachableError } from "../machineConnection";
 import { setConnectionWaitSink, timeConnectionWait } from "./connectionWaits";
 import { MOBILE_EVENTS } from "./events";
 import { sanitizeMobileProperties } from "./sanitize";
-import { noteBackgrounded } from "./uiUsageRegistry";
+import { noteBackgrounded, setUiUsageTracker } from "./uiUsageRegistry";
+import type { UiUsageTracker } from "./uiUsage";
 
 function clock() {
 	let now = 5_000;
@@ -41,6 +42,22 @@ describe("connection wait telemetry", () => {
 
 		await expect(timeConnectionWait("send", () => Promise.reject(new Error("another machine")), now)).rejects.toThrow("another machine");
 		expect(sink).toHaveBeenLastCalledWith(MOBILE_EVENTS.connectionWaitFinished, expect.objectContaining({ outcome: "failed" }));
+	});
+
+	// Telemetry switched on or off while an action waits starts a new window
+	// for request timings, but the app never left: the wait's own error counts.
+	it("reports a failed wait as failed when telemetry was switched while it waited", async () => {
+		const sink = vi.fn();
+		setConnectionWaitSink(sink);
+		let switched: (() => void) | undefined;
+		setUiUsageTracker({ onEnabledChange: (listener: () => void) => { switched = listener; return () => {}; } } as unknown as UiUsageTracker);
+		const { now } = clock();
+		await expect(timeConnectionWait("send", () => {
+			switched!();
+			return Promise.reject(new Error("needs an update"));
+		}, now)).rejects.toThrow("needs an update");
+		expect(sink).toHaveBeenLastCalledWith(MOBILE_EVENTS.connectionWaitFinished, expect.objectContaining({ outcome: "failed" }));
+		setUiUsageTracker(null);
 	});
 
 	it("does nothing extra before telemetry starts", async () => {
