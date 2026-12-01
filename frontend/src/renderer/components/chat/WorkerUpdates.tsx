@@ -20,7 +20,8 @@ import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix } from "./ChatTimelineItems";
+import { formatMessageTimestamp, formatTime, QueuedNote, ResponseSpinner, stripSteerSenderPrefix } from "./ChatTimelineItems";
+import { humanVisibleText, readWorkerReportEnvelope, WORKER_REPORT_HEADER } from "../../../../../packages/shared/chat/worker-report-envelope";
 import { AgentAvatar } from "../AgentAvatar";
 import { Pressable } from "../ui/pressable";
 
@@ -35,7 +36,6 @@ export interface WorkerUpdate {
 	createdAt: string;
 }
 
-const REPORTS_HEADER = "Reports since your previous turn:";
 // One entry per `[state] [name](ao://sessions/<project>/<session>)`, as report.PreparedBatch.Render writes it,
 // or `[state] ao://sessions/<project>/<session>` with no name, as older daemons wrote it.
 // ponytail: parses the prompt text the daemon renders, so a worker's note can mimic an entry; structured report rows on the message would end the guess.
@@ -67,7 +67,7 @@ function decode(value: string): string {
 }
 
 function parseReports(text: string, createdAt: string, keyPrefix: string): WorkerUpdate[] {
-	if (!text.startsWith(REPORTS_HEADER)) return [];
+	if (!text.startsWith(WORKER_REPORT_HEADER)) return [];
 	const entries = [...text.matchAll(REPORT_ENTRY)];
 	return entries.map((entry, index) => {
 		const sessionId = decode(entry[4] ?? entry[6]!);
@@ -171,15 +171,8 @@ export const piggybackedUpdates = cachedBy((item): WorkerUpdate[] => {
 		? item.role === "user" && item.origin === "human" ? item.text : undefined
 		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? item.detail?.text ?? item.summary : undefined;
 	if (text === undefined) return [];
-	const visible = humanVisibleText(text);
-	if (visible === text) return [];
-	const envelope = text
-		.slice(visible.length)
-		.trim()
-		.replace(/^<ao-worker-reports>/, "")
-		.replace(/<\/ao-worker-reports>$/, "")
-		.trim();
-	return parseReports(envelope, item.createdAt, `${item.id}:reports`);
+	const { reports } = readWorkerReportEnvelope(text);
+	return reports === undefined ? [] : parseReports(reports, item.createdAt, `${item.id}:reports`);
 });
 
 /** Reports AO batched into another message's provider input, by the message or steer they travelled with. */

@@ -872,6 +872,11 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 }
 
 func (m *sideManager) failOpen(side domain.SideConversation, err error) {
+	m.recordOpenFailure(side, err)
+	m.announce(side.ID)
+}
+
+func (m *sideManager) recordOpenFailure(side domain.SideConversation, err error) {
 	m.service.log.Warn("side chat opening failed", "side", side.ID, "error", err)
 	if side.ProviderForkID == "" && errors.Is(err, ports.ErrChatRecoveryInconclusive) && !errors.Is(err, ErrSidePolicyRecreate) {
 		err = fmt.Errorf("%w: %w", ErrSidePolicyRecreate, err)
@@ -882,7 +887,6 @@ func (m *sideManager) failOpen(side domain.SideConversation, err error) {
 			_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation, "failed", "", err.Error(), m.service.now())
 		}
 	}
-	m.announce(side.ID)
 }
 
 func (m *sideManager) ensureRestore(side domain.SideConversation) error {
@@ -947,18 +951,29 @@ func (s *Service) RetrySideConnection(ctx context.Context, session domain.Sessio
 }
 
 func (m *sideManager) restore(ctx context.Context, side domain.SideConversation) {
+	connected := false
+	restoreErr := errors.New("side provider could not resume; retry the connection")
+	var activationFailed bool
 	defer func() {
 		m.mu.Lock()
 		if cancel := m.restoring[side.ID]; cancel != nil {
 			cancel()
 		}
 		delete(m.restoring, side.ID)
+		// Publish failure with the restore slot already clear, so a retry
+		// cannot observe failed and silently join the finished attempt.
+		failed := !connected && m.ctx.Err() == nil
+		if failed {
+			if activationFailed {
+				_ = m.store.SetSideFailed(context.Background(), side.ID, side.Generation,
+					"Side provider could not resume; close and reopen the side chat.", m.service.now())
+			} else {
+				m.recordOpenFailure(side, restoreErr)
+			}
+		}
 		m.mu.Unlock()
-	}()
-	connected := false
-	defer func() {
-		if !connected && m.ctx.Err() == nil {
-			m.failOpen(side, errors.New("side provider could not resume; retry the connection"))
+		if failed {
+			m.announce(side.ID)
 		}
 	}()
 	var source *Controller
@@ -996,8 +1011,7 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 	}
 	if err := m.reconcileRestoredTurns(ctx, side, conv); err != nil {
 		_ = conv.Close()
-		m.failOpen(side, err)
-		connected = true
+		restoreErr = err
 		return
 	}
 	if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
@@ -1012,9 +1026,7 @@ func (m *sideManager) restore(ctx context.Context, side domain.SideConversation)
 		if err := activator.ActivateLiveReconnect(ctx, activeProviderID); err != nil {
 			_ = conv.Close()
 			m.service.log.Warn("side provider replay activation failed", "side", side.ID, "error", err)
-			_ = m.store.SetSideFailed(context.Background(), side.ID, side.Generation,
-				"Side provider could not resume; close and reopen the side chat.", m.service.now())
-			m.announce(side.ID)
+			activationFailed = true
 			return
 		}
 	}

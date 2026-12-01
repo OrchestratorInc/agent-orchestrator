@@ -9,6 +9,7 @@
  */
 // ponytail: parses the daemon's prompt text, as the desktop does; structured rows on the message would end the guess on both clients.
 
+import { readWorkerReportEnvelope, WORKER_REPORT_HEADER } from "../../../shared/chat/worker-report-envelope";
 import type { ConversationItem } from "./types";
 import { readCloudFeedbackText, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../shared/chat/pull-request-automation";
 
@@ -29,15 +30,12 @@ export type WorkerUpdate = {
 	createdAt: string;
 };
 
-const REPORTS_HEADER = "Reports since your previous turn:";
 // One entry per `[state] [name](ao://sessions/<project>/<session>)`, as report.PreparedBatch.Render writes it,
 // or `[state] ao://sessions/<project>/<session>` with no name, as older daemons wrote it.
 const REPORT_ENTRY = /\n\n\[([a-z_]+)\] (?:\[((?:\\.|[^\]\\])*)\]\(ao:\/\/sessions\/([^/)\s]+)\/([^)\s]+)\)|ao:\/\/sessions\/([^/\s]+)\/(\S+))(?: \(repeated \d+ times\))?/g;
 const ARTIFACT_LINE = /^artifact: (\S+)$/;
 // The `[from <session> "<name>"]` prefix `ao send` puts on a worker's message.
 const SENDER_PREFIX = /^\[from (?:worker\s+)?([\w.-]+)(?:\s+"([^"]*)")?\]/;
-const WORKER_REPORT_OPEN = "<ao-worker-reports>";
-const WORKER_REPORT_CLOSE = "</ao-worker-reports>";
 
 function decode(value: string): string {
 	try {
@@ -48,7 +46,7 @@ function decode(value: string): string {
 }
 
 export function parseReports(text: string, createdAt: string, keyPrefix: string): WorkerUpdate[] {
-	if (!text.startsWith(REPORTS_HEADER)) return [];
+	if (!text.startsWith(WORKER_REPORT_HEADER)) return [];
 	const entries = [...text.matchAll(REPORT_ENTRY)];
 	return entries.map((entry, index) => {
 		const sessionId = decode(entry[4] ?? entry[6]!);
@@ -64,12 +62,7 @@ export function parseReports(text: string, createdAt: string, keyPrefix: string)
 	});
 }
 
-/** What the user typed, without the worker reports the daemon folded in because the orchestrator was busy. */
-export function humanVisibleText(text: string): string {
-	if (!text.endsWith(WORKER_REPORT_CLOSE)) return text;
-	const reportStart = text.lastIndexOf(`\n\n${WORKER_REPORT_OPEN}\n`);
-	return reportStart < 0 ? text : text.slice(0, reportStart);
-}
+export { humanVisibleText } from "../../../shared/chat/worker-report-envelope";
 
 export function stripSenderPrefix(text: string, senderSessionId: string): string {
 	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -119,10 +112,8 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 /** Reports the daemon folded into a human message because the orchestrator was busy. */
 export const piggybackedUpdates = cachedBy((item): WorkerUpdate[] => {
 	if (item.kind !== "message" || item.role !== "user" || item.origin !== "human") return [];
-	const visible = humanVisibleText(item.text);
-	if (visible === item.text) return [];
-	const envelope = item.text.slice(visible.length).trim().replace(/^<ao-worker-reports>/, "").replace(/<\/ao-worker-reports>$/, "").trim();
-	return parseReports(envelope, item.createdAt, `${item.id}:reports`);
+	const { reports } = readWorkerReportEnvelope(item.text);
+	return reports === undefined ? [] : parseReports(reports, item.createdAt, `${item.id}:reports`);
 });
 
 /** Each worker's newest update key; an older "needs you" has been overtaken. */

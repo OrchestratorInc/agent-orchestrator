@@ -631,8 +631,16 @@ func (b PreparedBatch) maxAttempts() int64 {
 }
 
 const (
-	chatReportOpen  = "<ao-worker-reports>"
-	chatReportClose = "</ao-worker-reports>"
+	chatReportOpen   = "<ao-worker-reports>"
+	chatReportClose  = "</ao-worker-reports>"
+	chatReportHeader = "Reports since your previous turn:"
+)
+
+// Only the daemon's outer envelope may contain the reserved markers, even when
+// a report payload or attribution includes them as ordinary text.
+var chatReportContentEscaper = strings.NewReplacer(
+	chatReportOpen, "&lt;ao-worker-reports&gt;",
+	chatReportClose, "&lt;/ao-worker-reports&gt;",
 )
 
 // AppendToUserMessage places reports after the user's text in one semantic turn.
@@ -642,7 +650,19 @@ func (b PreparedBatch) AppendToUserMessage(message string) string {
 	if len(b.Reports) == 0 {
 		return message
 	}
-	return message + "\n\n" + chatReportOpen + "\n" + b.Render() + "\n" + chatReportClose
+	return message + "\n\n" + chatReportOpen + "\n" + chatReportContentEscaper.Replace(b.Render()) + "\n" + chatReportClose
+}
+
+// SplitUserMessage returns the original byte slices so queued edits can reattach
+// a recorded envelope, including any trailing whitespace from older clients.
+func SplitUserMessage(text string) (string, string) {
+	const open = "\n\n" + chatReportOpen + "\n" + chatReportHeader + "\n"
+	if strings.HasSuffix(strings.TrimSpace(text), "\n"+chatReportClose) {
+		if i := strings.LastIndex(text, open); i >= 0 {
+			return text[:i], text[i:]
+		}
+	}
+	return text, ""
 }
 
 // IdempotencyKey returns the stable durable delivery identity.
@@ -662,7 +682,7 @@ func (b PreparedBatch) IdempotencyKey() string {
 // Render formats compact attributed report context for an orchestrator.
 func (b PreparedBatch) Render() string {
 	var out strings.Builder
-	out.WriteString("Reports since your previous turn:")
+	out.WriteString(chatReportHeader)
 	for _, report := range coalesceReports(b.Reports) {
 		state := string(report.State)
 		if state == "" {

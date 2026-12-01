@@ -25,7 +25,7 @@ import { ChatImageDialog } from "./ChatImage";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
-import { withoutAnnotationPlaceholder } from "./ChatTimelineItems";
+import { humanVisibleText, withoutAnnotationPlaceholder } from "./ChatTimelineItems";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from "../../../shared/browser-annotations";
 import { formatFileChatReference } from "../../../shared/file-annotations";
 
@@ -141,6 +141,7 @@ function sortableRowStyle({
 
 function QueuedMessageRowContent({
 	message,
+	visibleText,
 	showPersistentSteer,
 	enterSteers = false,
 	showHoverSteer = false,
@@ -162,6 +163,7 @@ function QueuedMessageRowContent({
 	attachmentSource,
 }: {
 	message: ConversationMessage;
+	visibleText: string;
 	attachmentSource?: QueuedAttachmentSource;
 	showPersistentSteer?: boolean;
 	/** Cmd/Ctrl+Enter in the empty composer steers this row; the button shows the key. */
@@ -170,7 +172,7 @@ function QueuedMessageRowContent({
 	canSteer?: boolean;
 	suppressHoverSteer?: boolean;
 	onPromoteQueuedTurn?: (turnId: string) => Promise<unknown>;
-	onBeginQueuedEdit?: (turnId: string, text: string) => void;
+	onBeginQueuedEdit?: (turnId: string) => void;
 	canEditMessage?: (message: ConversationMessage) => boolean;
 	onCancelQueuedTurn?: (turnId: string) => Promise<unknown>;
 	canCancelMessage?: (message: ConversationMessage) => boolean;
@@ -206,7 +208,7 @@ function QueuedMessageRowContent({
 	// images themselves and the names of any other files instead.
 	const { body, attachments } = annotations
 		? { body: message.text, attachments: [] as string[] }
-		: stagedAttachmentParts(withoutAnnotationPlaceholder(message.text, references.length));
+		: stagedAttachmentParts(withoutAnnotationPlaceholder(visibleText, references.length));
 	const images = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
 	const originalNames = readAttachmentNames();
 	const imageLabel = (index: number) => t("chat.image.numbered", { index });
@@ -342,7 +344,7 @@ function QueuedMessageRowContent({
 						size="icon-sm"
 						disabled={busy}
 						className={steadyClass}
-						onClick={() => onBeginQueuedEdit(turnId, message.text)}
+						onClick={() => onBeginQueuedEdit(turnId)}
 						aria-label="Edit queued message"
 						title="Edit"
 					>
@@ -385,6 +387,7 @@ function QueuedMessageRowContent({
 function SortableQueuedMessageRow({
 	turnId,
 	message,
+	visibleText,
 	hiddenFromView,
 	showPersistentSteer,
 	enterSteers,
@@ -409,6 +412,7 @@ function SortableQueuedMessageRow({
 }: {
 	turnId: string;
 	message: ConversationMessage;
+	visibleText: string;
 	attachmentSource?: QueuedAttachmentSource;
 	hiddenFromView?: boolean;
 	showPersistentSteer?: boolean;
@@ -416,7 +420,7 @@ function SortableQueuedMessageRow({
 	canSteer?: boolean;
 	suppressHoverSteer?: boolean;
 	onPromoteQueuedTurn?: (turnId: string) => Promise<unknown>;
-	onBeginQueuedEdit?: (turnId: string, text: string) => void;
+	onBeginQueuedEdit?: (turnId: string) => void;
 	canEditMessage?: (message: ConversationMessage) => boolean;
 	onCancelQueuedTurn?: (turnId: string) => Promise<unknown>;
 	canCancelMessage?: (message: ConversationMessage) => boolean;
@@ -465,6 +469,7 @@ function SortableQueuedMessageRow({
 			}}
 		>
 			<QueuedMessageRowContent
+				visibleText={visibleText}
 				attachmentSource={attachmentSource}
 				busy={busy}
 				steady={steady}
@@ -502,6 +507,7 @@ function SortableQueuedMessageRow({
 
 export const QueuedMessageDock = memo(function QueuedMessageDock({
 	messages,
+	hideWorkerReports = false,
 	disabled,
 	sending,
 	editingTurnId,
@@ -521,6 +527,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	attachmentSource,
 }: {
 	messages: QueuedMessage[];
+	hideWorkerReports?: boolean;
 	/** Where rows read attached images from; without it, images show by name. */
 	attachmentSource?: QueuedAttachmentSource;
 	disabled?: boolean;
@@ -531,7 +538,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	canSteerNext?: boolean;
 	steerNextRequest?: number;
 	onPromoteQueuedTurn?: (turnId: string) => Promise<unknown>;
-	onBeginQueuedEdit?: (turnId: string, text: string) => void;
+	onBeginQueuedEdit?: (turnId: string) => void;
 	/** Which human messages Edit is offered on; every one when absent. */
 	canEditMessage?: (message: ConversationMessage) => boolean;
 	onCancelQueuedTurn?: (turnId: string) => Promise<unknown>;
@@ -840,6 +847,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											key={message.clientMessageId ?? turnId}
 											turnId={turnId}
 											message={message}
+											visibleText={hideWorkerReports && message.origin === "human" ? humanVisibleText(message.text) : message.text}
 											// Folded, the dock keeps the next message to send in view.
 											hiddenFromView={!isOpen && index !== 0}
 											// Every row's Steer, and the next row's key hint, stay put while a

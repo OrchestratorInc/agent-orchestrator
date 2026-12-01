@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -196,7 +198,23 @@ func (c *Controller) EditQueuedTurn(ctx context.Context, turnID string, edit Que
 	if images > 8 || imageBytes > 25*1024*1024 {
 		return ErrQueuedContentInvalid
 	}
-	if strings.TrimSpace(edit.Text) == "" && len(content) == 0 {
+	text := edit.Text
+	_, reports := reportsvc.SplitUserMessage(message.Text)
+	if reports != "" {
+		// Older clients may send back the batch with a different amount of
+		// trailing whitespace, or append a staged file footer after it.
+		legacyText := strings.TrimRightFunc(text, unicode.IsSpace)
+		trimmedReports := strings.TrimRightFunc(reports, unicode.IsSpace)
+		if strings.HasSuffix(legacyText, trimmedReports) {
+			text = strings.TrimSuffix(legacyText, trimmedReports)
+		} else if index := strings.LastIndex(legacyText, reports); index >= 0 {
+			footer := legacyText[index+len(reports):]
+			if strings.HasPrefix(footer, "\n\n") && stagedAttachmentFooterIndex(footer) == 0 {
+				text = legacyText[:index] + footer
+			}
+		}
+	}
+	if strings.TrimSpace(text) == "" && len(content) == 0 {
 		return ErrQueuedTurnTextRequired
 	}
 	encoded := ""
@@ -208,7 +226,7 @@ func (c *Controller) EditQueuedTurn(ctx context.Context, turnID string, edit Que
 		encoded = string(data)
 	}
 	return c.store.UpdateQueuedTurnMessage(ctx, c.conversation.ID, turnID,
-		edit.Text, encoded, message.Revision, c.now(), delivery)
+		text+reports, encoded, message.Revision, c.now(), delivery)
 }
 
 func queuedEditDelivery(turnID string, edit QueuedMessageEdit) (domain.ConversationQueuedEditDelivery, error) {

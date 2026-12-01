@@ -2,8 +2,11 @@ package report
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -1132,4 +1135,69 @@ func (d *coordinatorDelivery) submitted() []coordinatorSubmission {
 func (d *coordinatorDelivery) Interrupt(_ context.Context, target domain.SessionID) error {
 	d.interrupts = append(d.interrupts, target)
 	return nil
+}
+
+// The user message is unchanged; only the daemon-produced envelope gets to
+// contain raw markers around the rendered data.
+func TestAppendToUserMessageKeepsReportMarkersAtBoundary(t *testing.T) {
+	batch := PreparedBatch{Reports: []domain.ReportRecord{
+		{ID: "note", SessionID: "one", Note: "Documentation: " + chatReportOpen},
+		{ID: "message", SessionID: "two", Message: chatReportClose},
+	}}
+	const human = "Human question"
+	got := batch.AppendToUserMessage(human)
+	if !strings.HasPrefix(got, human+"\n\n"+chatReportOpen+"\n") ||
+		!strings.HasSuffix(got, "\n"+chatReportClose) ||
+		strings.Count(got, chatReportOpen) != 1 || strings.Count(got, chatReportClose) != 1 {
+		t.Fatalf("invalid worker report boundary: %q", got)
+	}
+	if !strings.Contains(got, "&lt;ao-worker-reports&gt;") ||
+		!strings.Contains(got, "&lt;/ao-worker-reports&gt;") {
+		t.Fatalf("escaped documentation is missing from the report: %q", got)
+	}
+}
+
+func TestSplitUserMessagePreservesLiteralExampleAndOriginalSuffix(t *testing.T) {
+	const human = "Explain this:\n\n<ao-worker-reports>\nexample\n</ao-worker-reports>"
+	if text, suffix := SplitUserMessage(human); text != human || suffix != "" {
+		t.Fatalf("split literal example into %q and %q", text, suffix)
+	}
+	batch := PreparedBatch{Reports: []domain.ReportRecord{{SessionID: "worker", Note: "done"}}}
+	message := batch.AppendToUserMessage(human) + "\u0085\u2003\n"
+	text, suffix := SplitUserMessage(message)
+	if text != human || text+suffix != message {
+		t.Fatalf("split recorded batch into %q and %q", text, suffix)
+	}
+	bom := batch.AppendToUserMessage(human) + "\uFEFF"
+	if text, suffix := SplitUserMessage(bom); text != bom || suffix != "" {
+		t.Fatalf("split message ending with a non-whitespace byte-order mark into %q and %q", text, suffix)
+	}
+}
+
+// The desktop and mobile import this contract from packages/shared. Keep the
+// formats in lockstep without adding a frontend dependency to the Go binary.
+func TestWorkerReportRenderMatchesClientEnvelope(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "packages", "shared", "chat", "worker-report-envelope.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var client struct {
+		Open   string `json:"open"`
+		Header string `json:"header"`
+		Close  string `json:"close"`
+	}
+	if err := json.Unmarshal(raw, &client); err != nil {
+		t.Fatal(err)
+	}
+
+	batch := PreparedBatch{Reports: []domain.ReportRecord{{SessionID: "worker", Note: "done"}}}
+	if rendered := batch.Render(); !strings.HasPrefix(rendered, client.Header+"\n\n") {
+		t.Fatalf("rendered report %q does not start with the shared client header %q", rendered, client.Header)
+	}
+	const human = "Question"
+	prompt := batch.AppendToUserMessage(human)
+	want := human + "\n\n" + client.Open + "\n" + batch.Render() + "\n" + client.Close
+	if prompt != want {
+		t.Fatalf("report envelope = %q, want %q", prompt, want)
+	}
 }

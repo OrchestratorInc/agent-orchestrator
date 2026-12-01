@@ -1552,7 +1552,7 @@ export function useIndependentSideChats(
 					}
 					throw requestError;
 				}
-				if (accepted?.turn) updateEcho({ turnId: accepted.turn.id });
+				if (accepted?.turn) updateEcho({ turnId: accepted.turn.id, queued: echo.queued && accepted.turn.state === "queued" });
 				setSnapshotRefreshKey(key => key + 1);
 				await aoBridge.sideChats.capture().catch(() => undefined);
 				if (!available()) return;
@@ -1789,7 +1789,7 @@ export function useIndependentSideChats(
 				message: { kind: "message", id: `queued-${turn.id}`, turnId: turn.id, clientMessageId: turn.clientMessageId, sequence: index + 1, revision: 1, role: "user", origin: "human", text: turn.text, content: sideTurnContent(turn), streaming: false, createdAt: turn.createdAt },
 			})),
 			...activeEchos.filter(echo => echo.queued && !echo.opening && !known.has(echo.clientMessageId)).map((echo): QueuedMessage => ({
-				turnId: echo.turnId ?? `local:${echo.clientMessageId}`, pending: true,
+				turnId: echo.turnId ?? `local:${echo.clientMessageId}`, pending: !echo.turnId,
 				message: { kind: "message", id: `local:${echo.clientMessageId}`, turnId: echo.turnId ?? `local:${echo.clientMessageId}`, clientMessageId: echo.clientMessageId, sequence: (snapshot.turns?.length ?? 0) + 1, revision: 0, role: "user", origin: "human", text: echo.text, content: localEchoContent(echo), streaming: false, delivery: "queued", createdAt: echo.createdAt },
 			})),
 		];
@@ -2278,9 +2278,11 @@ export function useIndependentSideChats(
 										<QueuedMessageDock
 											messages={queuedMessages}
 											onCancelQueuedTurn={(turnId) => cancelQueuedTurn(activeId, turnId)}
-											onBeginQueuedEdit={(turnId, text) => {
+											onBeginQueuedEdit={(turnId) => {
 												if (!operationCurrent(activeId)()) return;
-												setQueuedEditors(current => ({ ...current, [activeId]: { turnId, text } }));
+												const row = queuedMessages.find(message => message.turnId === turnId && !message.pending);
+												if (!row) return;
+												setQueuedEditors(current => ({ ...current, [activeId]: { turnId, text: row.message.text } }));
 											}}
 										/>
 										{editingTurnId ? (
