@@ -97,7 +97,15 @@ describe("BotsSidebarSection", () => {
 		expect(window.localStorage.getItem("ao.sidebar.bots-open")).toBe("false");
 	});
 
-	it("deletes a bot from its row menu", async () => {
+	it("deletes a bot from its row's ⋮ menu, as a project row does", async () => {
+		state.bots = [bot({})];
+		renderSection();
+		await userEvent.click(screen.getByRole("button", { name: "Bot actions for Bot 1" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Delete bot" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent("Delete Bot 1?");
+	});
+
+	it("deletes a bot from its row's right-click menu", async () => {
 		state.bots = [bot({})];
 		renderSection();
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open Bot 1" }));

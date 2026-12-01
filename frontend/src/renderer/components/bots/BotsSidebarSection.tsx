@@ -1,5 +1,5 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { Plus, Trash2 } from "@/components/app-icons";
+import { MoreVertical, Plus, Trash2 } from "@/components/app-icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStartBotCreation } from "../../hooks/useBotCreation";
@@ -9,8 +9,9 @@ import { formatBotRowTime } from "../../lib/bots";
 import { cn } from "../../lib/utils";
 import { NavRowHighlight } from "../NavRowHighlight";
 import { Button } from "../ui/button";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
-import { actionMenuDestructiveItemClass } from "../ui/menu-styles";
+import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "../menu-model";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "../ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
@@ -112,9 +113,21 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 	const { t, i18n } = useTranslation();
 	const navigate = useNavigate();
 	const [deleting, setDeleting] = useState(false);
+	const [menuOpen, setMenuOpen] = useState(false);
 	const last = useBotLastMessage(bot.homeSessionId).data;
 	const time = last ? formatBotRowTime(last.at, new Date(), i18n.language) : "";
 	const preview = last ? (last.fromUser ? t("bots.sidebar.fromYou", { text: last.text }) : last.text) : "";
+	// The ⋮ button and right-click show these same rows, as a project row's do.
+	const menuEntries: MenuEntry[] = [
+		{
+			kind: "item",
+			id: "delete",
+			icon: <Trash2 aria-hidden="true" />,
+			label: t("bots.delete.action"),
+			destructive: true,
+			onSelect: () => setDeleting(true),
+		},
+	];
 
 	return (
 		<li>
@@ -122,7 +135,7 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 				<ContextMenuTrigger asChild>
 					<div
 						className={cn(
-							"group/nav-row relative flex w-full items-center rounded-lg text-muted-foreground hover:text-foreground",
+							"group/bot-row group/nav-row relative flex w-full items-center rounded-lg text-muted-foreground hover:text-foreground",
 							active && "text-foreground",
 						)}
 						data-bot-row=""
@@ -132,7 +145,7 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 							aria-current={active ? "page" : undefined}
 							aria-label={t("bots.sidebar.open", { name: bot.name })}
 							data-telemetry-id="sidebar.bot_row"
-							className="relative z-[1] flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-2 pr-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+							className="relative z-[1] flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-2 pr-2.5 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring group-hover/bot-row:pr-9 group-focus-within/bot-row:pr-9"
 							onClick={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })}
 							type="button"
 						>
@@ -141,7 +154,14 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 								<span className="flex min-w-0 items-baseline gap-2">
 									<span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
 									{time ? (
-										<span className="shrink-0 font-sans text-micro tabular-nums text-passive">{time}</span>
+										<span
+											className={cn(
+												"shrink-0 font-sans text-micro tabular-nums text-passive group-hover/bot-row:opacity-0 group-focus-within/bot-row:opacity-0",
+												menuOpen && "opacity-0",
+											)}
+										>
+											{time}
+										</span>
 									) : null}
 								</span>
 								{preview ? (
@@ -149,13 +169,39 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 								) : null}
 							</span>
 						</Pressable>
+						{/* The row's actions, outside its navigation surface: shown on hover or
+						    focus (and while open) without moving the label. */}
+						<div
+							className={cn(
+								"absolute inset-y-0 right-1 z-[1] flex items-center opacity-0 group-hover/bot-row:opacity-100 group-focus-within/bot-row:opacity-100",
+								menuOpen && "opacity-100",
+							)}
+							data-bot-actions=""
+						>
+							<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+								<DropdownMenuTrigger asChild>
+									<Button
+										size="icon-xs"
+										variant="quiet"
+										data-telemetry-id="sidebar.bot_menu"
+										aria-label={t("bots.sidebar.actions", { name: bot.name })}
+										className="sidebar-icon-action [&_svg]:size-icon-md"
+										type="button"
+									>
+										<MoreVertical aria-hidden="true" />
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent side="right" align="start" className="min-w-44">
+									<MenuKitContext.Provider value={dropdownMenuKit}>
+										<MenuEntries entries={menuEntries} />
+									</MenuKitContext.Provider>
+								</DropdownMenuContent>
+							</DropdownMenu>
+						</div>
 					</div>
 				</ContextMenuTrigger>
 				<ContextMenuContent className="w-48">
-					<ContextMenuItem className={actionMenuDestructiveItemClass} onSelect={() => setDeleting(true)}>
-						<Trash2 aria-hidden="true" />
-						{t("bots.delete.action")}
-					</ContextMenuItem>
+					<MenuEntries entries={menuEntries} />
 				</ContextMenuContent>
 			</ContextMenu>
 			<DeleteBotDialog bot={bot} open={deleting} onOpenChange={setDeleting} />

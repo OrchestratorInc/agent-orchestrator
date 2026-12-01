@@ -5796,6 +5796,7 @@
 	"bots.sidebar.title": "Боты",
 	"bots.sidebar.open": "Открыть {{name}}",
 	"bots.sidebar.fromYou": "Вы: {{text}}",
+	"bots.sidebar.actions": "Действия бота {{name}}",
 	"bots.board.filter": "Фильтр по боту",
 	"bots.board.chip": "{{name}} ({{count}})",
 	"bots.board.startedBy": "Запущен ботом {{name}}",
