@@ -790,11 +790,15 @@ vi.mock("./DeviceRevealWatcher", () => ({
 		return null;
 	},
 }));
-vi.mock("./SessionInspector", () => ({
+vi.mock("./SessionInspector", async () => {
+	const { createContext, useContext } = await import("react");
+	const InspectorPanelVisibleContext = createContext(true);
+	return {
+	InspectorPanelVisibleContext,
 	SessionInspector: ({
 		artifactRequest,
 		filesView,
-		isInspectorVisible = true,
+		isInspectorVisible: isInspectorVisibleProp,
 		onArtifactRequestConsumed,
 		onOpenArtifact,
 		onOpenFiles,
@@ -818,6 +822,8 @@ vi.mock("./SessionInspector", () => ({
 		onWorkerMessageSent?: () => void;
 		view?: string;
 	}) => {
+		const panelVisible = useContext(InspectorPanelVisibleContext);
+		const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
 		inspectorVisibilityRenders.push(isInspectorVisible);
 		return (
 			<div>
@@ -864,7 +870,8 @@ vi.mock("./SessionInspector", () => ({
 			</div>
 		);
 	},
-}));
+	};
+});
 vi.mock("../lib/shell-context", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/shell-context")>(),
 	useShell: () => ({ daemonStatus: { state: "ready" } }),
@@ -5482,6 +5489,20 @@ describe("SessionView", () => {
 		},
 	);
 
+	it("opens the inspector on the left sidebar's drawer slide under Interface v2", () => {
+		const { developerMode, newDesktopUi } = useUiStore.getState();
+		useUiStore.setState({ developerMode: true, newDesktopUi: true });
+		try {
+			render(<SessionView sessionId="sess-1" />);
+			expect(screen.getByTestId("panel-group")).toHaveStyle({
+				"--session-inspector-motion-duration": "var(--duration-panel)",
+				"--session-inspector-motion-easing": "var(--ease-drawer)",
+			});
+		} finally {
+			useUiStore.setState({ developerMode, newDesktopUi });
+		}
+	});
+
 	it("opens the inspector with the shared sidebar spring tokens", () => {
 		render(<SessionView sessionId="sess-1" />);
 
@@ -5576,6 +5597,19 @@ describe("SessionView", () => {
 		const openingRenders = inspectorVisibilityRenders.slice(renderCountBeforeOpening);
 		expect(openingRenders.length).toBeGreaterThan(0);
 		expect(openingRenders).not.toContain(false);
+	});
+
+	it("starts closing the inspector without re-rendering the session view or its content", () => {
+		render(<SessionView sessionId="sess-1" />);
+		const rendersBeforeToggle = inspectorVisibilityRenders.length;
+
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+
+		// The rail's host and the top bar button follow the store; the inspector
+		// (not memoized in this mock) only re-renders once the slide settles.
+		expect(inspectorVisibilityRenders).toHaveLength(rendersBeforeToggle);
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByRole("button", { name: "Open inspector panel" })).toHaveAttribute("aria-pressed", "false");
 	});
 
 	it("does not rerender the memoized chat surface when the inspector toggles", () => {

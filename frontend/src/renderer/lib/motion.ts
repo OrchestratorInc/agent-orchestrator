@@ -41,3 +41,33 @@ export const EASE_DRAWER = [0.32, 0.72, 0, 1] as const;
 export function cssEase(curve: readonly [number, number, number, number]): string {
 	return `cubic-bezier(${curve.join(", ")})`;
 }
+
+/**
+ * Both sidebars' open/close under Interface v2: a critically damped spring
+ * (no overshoot) that settles in about MOTION_MS.panel. Unlike a duration and
+ * a curve, a spring keeps its velocity when a toggle reverses it mid-flight,
+ * so it slows, turns and lands instead of snapping back or speeding up (a
+ * reversed CSS transition replays in a fraction of its duration).
+ */
+export const SHELL_SPRING = { stiffness: 430, damping: 41.5, mass: 1 } as const;
+
+export type SpringState = { x: number; v: number };
+
+/** Advances `state` toward `target` by `dt` seconds. Returns true once it has landed (and snaps it there). */
+export function stepSpring(state: SpringState, target: number, dt: number, spring: { stiffness: number; damping: number; mass: number } = SHELL_SPRING): boolean {
+	// Semi-implicit Euler in small steps stays stable across long frames.
+	let remaining = Math.min(dt, 0.1);
+	while (remaining > 0) {
+		const h = Math.min(remaining, 1 / 240);
+		const force = -spring.stiffness * (state.x - target) - spring.damping * state.v;
+		state.v += (force / spring.mass) * h;
+		state.x += state.v * h;
+		remaining -= h;
+	}
+	if (Math.abs(state.x - target) < 0.5 && Math.abs(state.v) < 20) {
+		state.x = target;
+		state.v = 0;
+		return true;
+	}
+	return false;
+}

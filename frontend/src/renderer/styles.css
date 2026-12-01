@@ -2979,32 +2979,11 @@ body.is-resizing-x [data-slot="inspector-container"] {
 
 /* Inspector rail geometry is plain CSS so a session switch paints the
  * destination's open state and width in its first frame. Only an open/close
- * inside the current session (data-motion="animated") slides. */
+ * inside the current session (data-motion="animated") animates: one spring in
+ * SessionInspectorRail sets the gap's width and sweeps the panel's clip along
+ * its edge each frame. The panel itself never moves. */
 [data-slot="inspector-container"][data-state="collapsed"] {
-	transform: translateX(100%);
-}
-
-[data-slot="inspector-gap"][data-motion="animated"],
-[data-slot="inspector-container"][data-motion="animated"] {
-	transition:
-		width var(--session-inspector-motion-duration, 300ms)
-			var(--session-inspector-motion-easing, ease-out),
-		transform var(--session-inspector-motion-duration, 300ms)
-			var(--session-inspector-motion-easing, ease-out);
-}
-
-/* Opening a settled (display: none) rail has no before-change style. */
-@starting-style {
-	[data-slot="inspector-container"][data-motion="animated"][data-state="expanded"] {
-		transform: translateX(100%);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	[data-slot="inspector-gap"][data-motion="animated"],
-	[data-slot="inspector-container"][data-motion="animated"] {
-		transition: none;
-	}
+	clip-path: inset(0 0 0 100%);
 }
 
 /* Browser is an automatic co-work canvas, while Summary/Reviews/Files retain
@@ -3016,13 +2995,17 @@ body.is-resizing-x [data-slot="inspector-container"] {
 		width var(--session-inspector-motion-duration, 300ms)
 			var(--session-inspector-motion-easing, ease-out),
 		max-width var(--session-inspector-motion-duration, 300ms)
-			var(--session-inspector-motion-easing, ease-out),
-		transform var(--session-inspector-motion-duration, 300ms)
 			var(--session-inspector-motion-easing, ease-out);
 }
 
 body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="inspector-gap"],
 body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="inspector-container"] {
+	transition: none;
+}
+
+/* The open/close spring sets the gap's width every frame; a transition would
+ * trail it, even one a view switch armed at the same moment. */
+.session-split [data-slot="inspector-gap"][data-motion="animated"] {
 	transition: none;
 }
 
@@ -7672,10 +7655,10 @@ html[data-new-desktop-ui] {
 }
 
 /* Open, 2px past the right edge stay painted: the resize line is centered on
- * the panel's border, which starts where the sidebar ends. */
+ * the panel's border, which starts where the sidebar ends. A toggle's clip is
+ * set each frame from the gap's spring (ui/sidebar.tsx), so no transition. */
 html[data-new-desktop-ui] .sidebar-rail-clip {
 	clip-path: inset(0 -2px 0 0);
-	transition: clip-path var(--ease-shell-panel);
 }
 
 html[data-new-desktop-ui] [data-collapsible="rail"] .sidebar-rail-clip {
@@ -8586,7 +8569,8 @@ html[data-new-desktop-ui] :is([data-field="field"], [data-field="compact"], [dat
 }
 
 /* Registered so it computes to a length: the inspector's resize line reads it
- * (SessionInspectorRail) to sit in the middle of the gap. 0 = no split. */
+ * (SessionInspectorRail) to sit in the middle of the gap. 0 = no split (the
+ * previous UI). */
 @property --split-panel-gap {
 	syntax: "<length>";
 	inherits: true;
@@ -8598,8 +8582,12 @@ html[data-new-desktop-ui] :is([data-field="field"], [data-field="compact"], [dat
  * a narrow gap instead of a line. The shared surface stops drawing its
  * fill and edge; the session column draws its own from the panel's top, and
  * the rail draws one that starts an inset in from its left edge, which its
- * content clears. */
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"]) {
+ * content clears. The split holds until a close's sweep lands
+ * (data-settled), so nothing inside the rail shifts while it is swept away. */
+/* Set whether or not the rail is open: these inherit into the whole session,
+ * so switching them with the rail re-styled every element in the chat (about
+ * 30 ms a toggle). Only the rules below that draw the split switch. */
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface {
 	/* Half the window inset: close enough to read as one workspace. */
 	--split-panel-gap: calc(var(--size-center-panel-inset-mac) / 2);
 	/* Each panel paints what the shared surface's ::before would have. */
@@ -8608,24 +8596,24 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-s
 
 /* Translucent dark: that fill is the darker centre plate, not the clear
  * primary surface, so both panels stay a step darker than the frame. */
-html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]):not([data-browser-native-live]) .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"]) {
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]):not([data-browser-native-live]) .center-panel-shell--floating-topbar > .center-panel-surface {
 	--split-panel-fill: var(--ao-center-plate);
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"])::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-settled="false"])::before {
 	background-color: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-state="expanded"])::after {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-settled="false"])::after {
 	border-color: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]) > [data-panel]:first-child {
 	isolation: isolate;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child::before,
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"]::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]) > [data-panel]:first-child::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::before {
 	content: "";
 	position: absolute;
 	inset: var(--floating-panel-top) 0 0;
@@ -8637,16 +8625,16 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 }
 
 /* The session's edge is its own box now, not the divider on its last pixel. */
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child::after {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]) > [data-panel]:first-child::after {
 	content: none;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"] {
 	padding-left: var(--split-panel-gap);
 	background: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"]::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::before {
 	left: var(--split-panel-gap);
 }
 
