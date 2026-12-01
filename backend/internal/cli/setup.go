@@ -135,6 +135,9 @@ type setupResult struct {
 	// project keeps.
 	readiness []agentReadinessSnapshot
 	checked   map[string]bool
+	// refreshed is set once setup asked the daemon to check every agent's
+	// installation again, so one run does that at most once.
+	refreshed bool
 	// agentSaveable is set when the chosen agents may be saved on the
 	// project: they passed, or only wait on a person (sign in, install).
 	// The project then keeps the person's choice for the next run, rather
@@ -761,8 +764,23 @@ func (c *commandContext) setupCheckAgent(ctx context.Context, id string, res *se
 		// readiness the agent step already loaded instead; the agent's own
 		// status command below still checks the sign-in.
 		probe = setupProbeFromReadiness(res.readiness, id)
-	} else if err := c.postJSON(ctx, "agents/"+url.PathEscape(id)+"/probe", struct{}{}, &probe); err != nil {
-		return setupAgentCheck{}, fmt.Errorf("could not check agent %s: %w", id, err)
+	} else {
+		probePath := "agents/" + url.PathEscape(id) + "/probe"
+		if err := c.postJSON(ctx, probePath, struct{}{}, &probe); err != nil {
+			return setupAgentCheck{}, fmt.Errorf("could not check agent %s: %w", id, err)
+		}
+		// A probe re-reads the sign-in but keeps a cached "not installed", so
+		// an agent CLI installed after the daemon looked (the usual "install
+		// it, then run `ao setup` again") would stay missing until the daemon
+		// restarts. A refresh checks every agent's installation again; one
+		// run asks for it at most once.
+		if probe.Supported && !probe.Installed && !res.refreshed {
+			res.refreshed = true
+			var again setupProbe
+			if c.postJSON(ctx, "agents/refresh", struct{}{}, nil) == nil && c.postJSON(ctx, probePath, struct{}{}, &again) == nil {
+				probe = again
+			}
+		}
 	}
 	check := setupAgentCheck{status: setupOK, auth: probe.Agent.AuthStatus}
 	// The daemon's probe cannot always prove a sign-in either way (it says

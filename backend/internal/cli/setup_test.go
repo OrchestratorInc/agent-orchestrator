@@ -1483,6 +1483,73 @@ func TestSetupNeverSavesAnUninstalledAgent(t *testing.T) {
 	}
 }
 
+// The daemon keeps a cached "not installed" through a probe. An agent CLI
+// installed after that ("install it, then run `ao setup` again") is found
+// once setup asks the daemon to check installations again.
+func TestSetupFindsAnAgentInstalledAfterTheDaemonLooked(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	var mu sync.Mutex
+	refreshed := false
+	d.setFunc("POST /api/v1/agents/gemini/probe", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if refreshed {
+			return 200, `{"agent":{"id":"gemini","authStatus":"authorized"},"supported":true,"installed":true}`
+		}
+		return 200, `{"agent":{"id":"gemini","authStatus":"unknown"},"supported":true,"installed":false}`
+	})
+	d.setFunc("POST /api/v1/agents/refresh", func() (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		refreshed = true
+		return 200, `{"supported":[],"installed":[],"authorized":[]}`
+	})
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--agent", "gemini", "--json")
+	res := decodeSetup(t, out)
+	for _, s := range res.Steps {
+		if s.Step == setupStepAgent && s.Status != setupOK {
+			t.Fatalf("agent step = %s (%s), want ok after the refresh (exit %d: %v)", s.Status, s.Detail, ExitCode(err), err)
+		}
+	}
+	if !d.saw("POST /api/v1/agents/refresh") {
+		t.Fatal("setup never asked the daemon to check installations again")
+	}
+}
+
+// An agent that stays missing costs one refresh per run, however often setup
+// checks it.
+func TestSetupRefreshesAtMostOncePerRun(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	d.set("POST /api/v1/agents/refresh", 200, `{"supported":[],"installed":[],"authorized":[]}`)
+	_, _, _ = executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--agent", "gemini", "--json")
+	d.mu.Lock()
+	refreshes := 0
+	for _, r := range d.requests {
+		if r == "POST /api/v1/agents/refresh" {
+			refreshes++
+		}
+	}
+	d.mu.Unlock()
+	if refreshes != 1 {
+		t.Fatalf("setup refreshed %d times, want once", refreshes)
+	}
+}
+
+// An installed agent never costs a refresh of every agent.
+func TestSetupDoesNotRefreshForAnInstalledAgent(t *testing.T) {
+	d := newSetupDaemon(t)
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	_, _, _ = executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--agent", "codex", "--json")
+	if d.saw("POST /api/v1/agents/refresh") {
+		t.Fatal("setup refreshed every agent although codex is installed")
+	}
+}
+
 func TestSetupGitHubSSHAliasCountsAsGitHub(t *testing.T) {
 	d := newSetupDaemon(t)
 	repo := gitRepo(t, false)
