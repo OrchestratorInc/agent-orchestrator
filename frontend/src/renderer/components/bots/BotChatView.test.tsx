@@ -75,7 +75,6 @@ describe("BotChatView", () => {
 		navigate.mockReset();
 		surface.mockReset();
 		update.mockReset();
-		window.localStorage.clear();
 		state.enabled = true;
 		state.settings = {};
 		state.bot = bot;
@@ -126,12 +125,9 @@ describe("BotChatView", () => {
 		expect(update).not.toHaveBeenCalled();
 	});
 
-	it("hides and shows the overview card from the header, and remembers it", async () => {
-		const { unmount } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		await userEvent.click(screen.getByRole("button", { name: "Hide overview" }));
-		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
-		unmount();
+	it("hides and shows the overview card from the header", async () => {
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		await userEvent.click(screen.getByRole("button", { name: "Hide overview" }));
 		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Show overview" }));
 		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();

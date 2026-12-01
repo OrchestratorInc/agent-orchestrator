@@ -20,23 +20,8 @@ import { BotOverviewCard, type BotPanelSection, botOverviewHasContent } from "./
 import { BotPanel } from "./BotPanel";
 import { BotRepoTray } from "./BotRepoTray";
 
-const OVERVIEW_HIDDEN_KEY = "ao.bots.overview-hidden";
-// The bot panel shares a session panel's rail, width and all.
-const SIZING = inspectorSizing("summary");
-
-function readOverviewHidden(): boolean {
-	try {
-		return window.localStorage?.getItem(OVERVIEW_HIDDEN_KEY) === "true";
-	} catch {
-		return false;
-	}
-}
-
-function saveOverviewHidden(hidden: boolean) {
-	try {
-		window.localStorage?.setItem(OVERVIEW_HIDDEN_KEY, String(hidden));
-	} catch {}
-}
+// The bot panel uses a session panel's rail, but keeps a width of its own.
+const SIZING = { ...inspectorSizing("summary"), storageKey: "ao.bots.panelWidthPx" };
 
 /**
  * Hides the sidebar while `active` (a bot's first page) and brings it back
@@ -119,7 +104,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	// The bot's page: its chat is known to have no messages, and none was sent from here.
 	const firstPage = lastMessage.isSuccess && !lastMessage.data && sentHere !== botId;
 	useSidebarHiddenWhile(Boolean(bot) && firstPage);
-	const [overviewHidden, setOverviewHidden] = useState(readOverviewHidden);
+	const [overviewHidden, setOverviewHidden] = useState(false);
 	const [focus, setFocus] = useState<BotPanelSection>();
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
@@ -141,10 +126,6 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	// With nothing to sum up yet, there is no card and no button for it.
 	const hasOverview = botOverviewHasContent(bot, sessions.length);
 	const showOverview = hasOverview && !firstPage && !panelOpen && !overviewHidden;
-	const toggleOverview = () => {
-		setOverviewHidden(!overviewHidden);
-		saveOverviewHidden(!overviewHidden);
-	};
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
 			<PageTopbar
@@ -158,7 +139,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 								aria-label={overviewHidden ? t("bots.overview.show") : t("bots.overview.hide")}
 								title={overviewHidden ? t("bots.overview.show") : t("bots.overview.hide")}
 								aria-pressed={!overviewHidden}
-								onClick={toggleOverview}
+								onClick={() => setOverviewHidden(!overviewHidden)}
 							>
 								<ListTodo aria-hidden="true" />
 							</Button>
@@ -228,7 +209,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 					splitRef={splitRef}
 				>
 					<aside aria-label={t("bots.panel")} className="flex h-full min-h-0 flex-col">
-						<BotPanel bot={bot} focus={focus} onClose={() => onPanelOpenChange(false)} />
+						<BotPanel bot={bot} focus={focus} />
 					</aside>
 				</SessionInspectorRail>
 			</div>

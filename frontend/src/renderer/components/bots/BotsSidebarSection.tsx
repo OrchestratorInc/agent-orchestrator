@@ -149,7 +149,7 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 							onClick={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })}
 							type="button"
 						>
-							<BotMascot color={bot.color} size="sm" />
+							<BotMascot color={bot.color} baton={false} size="sm" />
 							<span className="flex min-w-0 flex-1 flex-col">
 								<span className="flex min-w-0 items-baseline gap-2">
 									<span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
