@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,18 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
+// savingLauncher records the conversation settings a Chat restore saves: the
+// chat service resumes from those, so they are what moves a chat to the pick.
+type savingLauncher struct {
+	*recordingLauncher
+	saved []RestoreSettings
+}
+
+func (l *savingLauncher) SaveConversationModel(_ context.Context, _ domain.SessionID, model, effort string) error {
+	l.saved = append(l.saved, RestoreSettings{Model: model, Effort: effort})
+	return nil
+}
+
 type restoreSettingsFixture struct {
 	manager *Manager
 	store   interface {
@@ -20,6 +33,7 @@ type restoreSettingsFixture struct {
 	agent    *recordingAgent
 	runtime  *fakeRuntime
 	launcher *recordingLauncher
+	saver    *savingLauncher
 	rec      domain.SessionRecord
 }
 
@@ -45,11 +59,12 @@ func newTerminatedSession(t *testing.T, mode domain.SessionMode) restoreSettings
 		t.Fatal(err)
 	}
 	agent, runtime, launcher := &recordingAgent{}, &fakeRuntime{}, &recordingLauncher{}
+	saver := &savingLauncher{recordingLauncher: launcher}
 	messenger := &fakeMessenger{}
 	manager := New(Deps{
 		Runtime: runtime, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{path: t.TempDir()},
 		Store: store, Messenger: messenger, Lifecycle: lifecycle.New(store, messenger),
-		Chat: launcher, DataDir: dataDir,
+		Chat: saver, DataDir: dataDir,
 		LookPath: func(string) (string, error) { return "/bin/true", nil },
 	})
 	manager.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
@@ -76,7 +91,7 @@ func newTerminatedSession(t *testing.T, mode domain.SessionMode) restoreSettings
 	*agent = recordingAgent{}
 	launcher.started = nil
 	runtime.created = 0
-	return restoreSettingsFixture{manager: manager, store: store, agent: agent, runtime: runtime, launcher: launcher, rec: rec}
+	return restoreSettingsFixture{manager: manager, store: store, agent: agent, runtime: runtime, launcher: launcher, saver: saver, rec: rec}
 }
 
 func (f restoreSettingsFixture) launched(t *testing.T, mode domain.SessionMode) (model, effort string, ok bool) {
@@ -121,6 +136,13 @@ func TestRestoreWithSettingsRelaunchesOnNewModel(t *testing.T) {
 				} else if f.agent.restoreCalls != 1 || f.agent.lastRestore.Session.Metadata[ports.MetadataKeyAgentSessionID] != "native-conversation" {
 					t.Fatalf("native restore lost the conversation: %+v", f.agent.lastRestore)
 				}
+				wantSaved := []RestoreSettings{{Model: tc.wantModel, Effort: tc.wantEffr}}
+				if mode == domain.SessionModeTUI {
+					wantSaved = nil
+				}
+				if !slices.Equal(f.saver.saved, wantSaved) {
+					t.Fatalf("conversation settings saved = %+v, want %+v", f.saver.saved, wantSaved)
+				}
 				stored, _, err := f.store.GetSession(ctx, f.rec.ID)
 				if err != nil || stored.IsTerminated || stored.Metadata.Model != tc.wantModel || stored.Metadata.Effort != tc.wantEffr {
 					t.Fatalf("stored: err=%v terminated=%t model=%q effort=%q", err, stored.IsTerminated, stored.Metadata.Model, stored.Metadata.Effort)
@@ -148,6 +170,9 @@ func TestRestoreWithSettingsRefusesBeforeAnyChange(t *testing.T) {
 			}
 			if _, _, ok := f.launched(t, domain.SessionModeChat); ok {
 				t.Fatal("a refused pick launched the agent")
+			}
+			if len(f.saver.saved) != 0 {
+				t.Fatalf("a refused pick saved conversation settings %+v", f.saver.saved)
 			}
 			stored, _, _ := f.store.GetSession(ctx, f.rec.ID)
 			if !stored.IsTerminated || stored.Metadata.Model != "fable" || stored.Metadata.Effort != "high" {
@@ -222,5 +247,23 @@ func TestRestoreWithSettingsRefusedByLaterGuardKeepsSavedModel(t *testing.T) {
 	stored, _, _ := f.store.GetSession(ctx, rec.ID)
 	if stored.Metadata.Model != "fable" || stored.Metadata.Effort != "high" {
 		t.Fatalf("a refused restore saved model=%q effort=%q", stored.Metadata.Model, stored.Metadata.Effort)
+	}
+}
+
+// A saved model that has left the catalog does not block an effort-only pick:
+// a plain restore would still launch it, so this one does too.
+func TestRestoreWithSettingsEffortOnlyKeepsARetiredSavedModel(t *testing.T) {
+	f := newTerminatedSession(t, domain.SessionModeChat)
+	ctx := context.Background()
+	rec, _, _ := f.store.GetSession(ctx, f.rec.ID)
+	rec.Metadata.Model = "future"
+	if err := f.manager.store.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.RestoreWithSettings(ctx, rec.ID, RestoreSettings{Effort: "low"}); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if model, effort, ok := f.launched(t, domain.SessionModeChat); !ok || model != "future" || effort != "low" {
+		t.Fatalf("launched=%t model=%q effort=%q, want future at low", ok, model, effort)
 	}
 }

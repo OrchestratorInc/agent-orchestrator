@@ -3200,7 +3200,7 @@ func validateSpawnModel(harness domain.AgentHarness, model string) error {
 // offers it, and otherwise falls back to the model's default.
 func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.SessionRecord, picks RestoreSettings) (string, string, error) {
 	model := cmp.Or(picks.Model, rec.Metadata.Model)
-	if err := validateSpawnModel(rec.Harness, model); err != nil {
+	if err := validateSpawnModel(rec.Harness, model); err != nil && picks.Model != "" {
 		return "", "", fmt.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
@@ -3228,6 +3228,11 @@ func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.Session
 	resolved, err := resolve(cmp.Or(picks.Effort, rec.Metadata.Effort))
 	if err != nil && picks.Effort == "" && rec.Metadata.Effort != "" && errors.Is(err, ports.ErrUnsupportedEffort) {
 		resolved, err = resolve("")
+	}
+	if err != nil && picks.Model == "" && errors.Is(err, ErrUnsupportedModel) {
+		// The saved model has left the catalog. A plain restore still launches
+		// it, so an effort-only pick does too and leaves the agent to judge both.
+		return rec.Metadata.Model, picks.Effort, nil
 	}
 	if err != nil {
 		return "", "", err
@@ -3809,6 +3814,12 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (Res
 	return m.RestoreWithSettings(ctx, id, RestoreSettings{})
 }
 
+// chatModelSaver saves a Chat session's model and effort as its
+// conversation's own settings, which a resumed chat runs on.
+type chatModelSaver interface {
+	SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error
+}
+
 // RestoreSettings are the model and effort a restore relaunches on in place
 // of the saved ones. Empty fields keep the saved choice.
 type RestoreSettings struct {
@@ -3859,12 +3870,17 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 			// guard below has passed, so a refused restore leaves the session as it was.
 			rec.Metadata.Model, rec.Metadata.Effort = model, effort
 			savePicks = func() error {
-				// ponytail: the pick is kept even if the relaunch then fails; the
-				// user asked for it, and the next restore retries on it.
+				// The pick is kept even if the relaunch then fails; the user
+				// asked for it, and the next restore retries on it.
 				current, err := m.getRecord(ctx, id)
 				if err == nil {
 					current.Metadata.Model, current.Metadata.Effort = model, effort
 					err = m.store.UpdateSession(ctx, current)
+				}
+				// A resumed chat runs on its conversation's saved model, not the
+				// session's, so the pick is saved there too.
+				if saver, ok := m.chat.(chatModelSaver); err == nil && ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+					err = saver.SaveConversationModel(ctx, id, model, effort)
 				}
 				if err != nil {
 					return fmt.Errorf("restore %s: save model: %w", id, err)
