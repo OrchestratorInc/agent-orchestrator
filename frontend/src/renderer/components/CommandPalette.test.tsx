@@ -881,6 +881,26 @@ describe("CommandPalette drill-in + Enter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
+	it("keeps row 1 in place when higher-scoring file results arrive after typing", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		mockSearch([{ path: "src/components/Sidebar.tsx", status: "clean", size: 42, binary: false, fileFingerprint: "v1" }]);
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+
+		fireEvent.change(input, { target: { value: "sidebar" } });
+		let firstBeforeFiles: string | null = null;
+		await waitFor(() => {
+			firstBeforeFiles = document.querySelector("[cmdk-item]")?.getAttribute("data-value") ?? null;
+			expect(firstBeforeFiles).toBeTruthy();
+			expect(firstBeforeFiles).not.toContain("file:");
+		});
+
+		await screen.findByText(rowTitle("Sidebar.tsx"), {}, { timeout: 2_000 });
+		const firstAfterFiles = document.querySelector("[cmdk-item]")?.getAttribute("data-value") ?? null;
+		expect(firstAfterFiles).toBe(firstBeforeFiles);
+	});
+
 	it("jumps to an archived (terminated) session via search + Enter", async () => {
 		ctx.params = {};
 		renderPalette();

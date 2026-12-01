@@ -1144,23 +1144,6 @@ function groupTopScore(group: DisplayGroup, query: string): number {
 	return best;
 }
 
-/**
- * Moves the auto-selected item's group (and that item within it) to the top of
- * the list so the highlighted search result is always first.
- */
-export function promoteMatchToTop(groups: readonly DisplayGroup[], itemId: string | undefined): DisplayGroup[] {
-	if (!itemId) return [...groups];
-	const groupIndex = groups.findIndex((group) => group.items.some((item) => item.id === itemId));
-	if (groupIndex === -1) return [...groups];
-	const group = groups[groupIndex]!;
-	const itemIndex = group.items.findIndex((item) => item.id === itemId);
-	if (groupIndex === 0 && itemIndex === 0) return [...groups];
-	const promotedGroup = itemIndex === 0
-		? group
-		: { ...group, items: [group.items[itemIndex]!, ...group.items.slice(0, itemIndex), ...group.items.slice(itemIndex + 1)] };
-	return [promotedGroup, ...groups.slice(0, groupIndex), ...groups.slice(groupIndex + 1)];
-}
-
 const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "prs"];
 
 function searchGroupRank(id: string): number {

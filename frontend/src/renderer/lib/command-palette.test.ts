@@ -14,7 +14,6 @@ import {
 	matchScore,
 	groupCommands,
 	displayGroups,
-	promoteMatchToTop,
 	titleHighlights,
 	findSession,
 	visibleForQuery,
@@ -627,24 +626,6 @@ describe("result caps", () => {
 		expect(ids.indexOf("attention")).toBeLessThan(ids.indexOf("sessions"));
 		expect(ids.indexOf("sessions")).toBeLessThan(ids.indexOf("prs"));
 		expect(ids.indexOf("prs")).toBeLessThan(ids.indexOf("global"));
-	});
-
-	it("promotes the selected item and its group to the top without disturbing other groups", () => {
-		const groups = [
-			{ id: "global", label: "General", items: [{ id: "g1", group: "global" as const, title: "One" }] },
-			{
-				id: "files",
-				label: "Files",
-				items: [
-					{ id: "f1", group: "files" as const, title: "a.ts" },
-					{ id: "f2", group: "files" as const, title: "b.ts" },
-				],
-			},
-		];
-		const promoted = promoteMatchToTop(groups, "f2");
-		expect(promoted.map((g) => g.id)).toEqual(["files", "global"]);
-		expect(promoted[0]?.items.map((item) => item.id)).toEqual(["f2", "f1"]);
-		expect(promoteMatchToTop(groups, undefined).map((g) => g.id)).toEqual(["global", "files"]);
 	});
 
 	it("puts enabled matches ahead of disabled ones when ranking search groups", () => {
