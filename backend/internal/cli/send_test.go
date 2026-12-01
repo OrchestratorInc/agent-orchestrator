@@ -628,14 +628,12 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		env  map[string]string
-		asMe bool
 		want sendAPIRequest
 	}{
-		{"unknown caller", nil, false, sendAPIRequest{Message: "[via ao send] continue", UserAuthored: true}},
-		{"agent session", map[string]string{"AO_SESSION_ID": "project-1"}, false, sendAPIRequest{Message: "[from project-1] continue", SenderSessionID: "project-1"}},
-		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, false, sendAPIRequest{Message: "[via ao send] continue", UserAuthored: true}},
-		{"outside agent", map[string]string{"CLAUDECODE": "1"}, false, sendAPIRequest{Message: "[via claude-code] continue", UserAuthored: true}},
-		{"as me", map[string]string{"AO_SESSION_ID": "project-1"}, true, sendAPIRequest{Message: "continue", UserAuthored: true}},
+		{"unknown caller", nil, sendAPIRequest{Message: "[via ao send] continue", UserAuthored: true}},
+		{"agent session", map[string]string{"AO_SESSION_ID": "project-1"}, sendAPIRequest{Message: "[from project-1] continue", SenderSessionID: "project-1"}},
+		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, sendAPIRequest{Message: "[via ao send] continue", UserAuthored: true}},
+		{"outside agent", map[string]string{"CLAUDECODE": "1"}, sendAPIRequest{Message: "[via claude-code] continue", UserAuthored: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "")
@@ -647,9 +645,6 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 			srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
 			writeRunFileFor(t, cfg, srv)
 			args := []string{"send", "--session", "demo-1", "--message", "continue"}
-			if tc.asMe {
-				args = append(args, "--as-me")
-			}
 			_, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
 			if err != nil {
 				t.Fatalf("err=%v stderr=%s", err, stderr)

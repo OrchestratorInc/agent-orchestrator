@@ -21,7 +21,6 @@ type sendOptions struct {
 	steer           bool
 	clientMessageID string
 	recoverOnly     bool
-	asMe            bool
 }
 
 // sendAPIRequest mirrors the daemon's SendSessionMessageRequest body for
@@ -70,7 +69,6 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
 	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
-	cmd.Flags().BoolVar(&opts.asMe, "as-me", false, "Send as the user: no sender note, counted as a message the user typed")
 	return cmd
 }
 
@@ -92,10 +90,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		return usageError{errors.New("usage: --session is required")}
 	}
 	message := opts.message
-	var prefix, sender string
-	if !opts.asMe {
-		prefix, sender = c.sender(ctx)
-	}
+	prefix, sender := c.sender(ctx)
 	if sender == "" && strings.HasPrefix(strings.TrimSpace(opts.message), "/") {
 		prefix = ""
 	}
