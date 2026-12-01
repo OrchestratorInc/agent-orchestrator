@@ -881,7 +881,7 @@ describe("CommandPalette drill-in + Enter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
-	it("keeps row 1 in place when higher-scoring file results arrive after typing", async () => {
+	it("keeps row 1 selected and in place when higher-scoring file results arrive after typing", async () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/components/Sidebar.tsx", status: "clean", size: 42, binary: false, fileFingerprint: "v1" }]);
 		renderPalette();
@@ -892,13 +892,17 @@ describe("CommandPalette drill-in + Enter", () => {
 		let firstBeforeFiles: string | null = null;
 		await waitFor(() => {
 			firstBeforeFiles = document.querySelector("[cmdk-item]")?.getAttribute("data-value") ?? null;
+			const selectedBefore = document.querySelector('[cmdk-item][data-selected="true"]')?.getAttribute("data-value") ?? null;
 			expect(firstBeforeFiles).toBeTruthy();
 			expect(firstBeforeFiles).not.toContain("file:");
+			expect(selectedBefore).toBe(firstBeforeFiles);
 		});
 
 		await screen.findByText(rowTitle("Sidebar.tsx"), {}, { timeout: 2_000 });
 		const firstAfterFiles = document.querySelector("[cmdk-item]")?.getAttribute("data-value") ?? null;
+		const selectedAfterFiles = document.querySelector('[cmdk-item][data-selected="true"]')?.getAttribute("data-value") ?? null;
 		expect(firstAfterFiles).toBe(firstBeforeFiles);
+		expect(selectedAfterFiles).toBe(firstBeforeFiles);
 	});
 
 	it("jumps to an archived (terminated) session via search + Enter", async () => {

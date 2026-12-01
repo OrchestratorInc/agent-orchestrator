@@ -23,7 +23,6 @@ import {
 	buildSessionSearchCommands,
 	withoutChatHitsCoveredBySessionSearch,
 	buildWorkspaceFileCommands,
-	bestMatch,
 	goToCommands,
 	findSubmenuEntries,
 	menuEntryCommands,
@@ -744,8 +743,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const value =
 		(visibleItems.some((item) => item.id === selectedValue && !item.disabled)
 			? selectedValue
-			: ((view.mode === "root" && query.trim() ? bestMatch(visibleItems.filter(autoSelectable), query) : undefined)
-				?? visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
+			: (visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
 
 	// Arrowing through Color theme previews each theme; leaving the list without
 	// picking one puts the saved theme back.
