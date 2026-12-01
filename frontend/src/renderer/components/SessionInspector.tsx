@@ -105,7 +105,7 @@ import { BrowserPanelView, type BrowserAnnotationQueueModel } from "./BrowserPan
 import type { BrowserViewModel } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
-import { normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { defaultShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
@@ -312,11 +312,17 @@ export const SessionInspector = memo(function SessionInspector({
 			updateLauncherOpen(false);
 		}
 	}, [isInspectorVisible, updateLauncherOpen]);
+	// An explicit reveal closes the launcher: a newly requested view, each new
+	// artifact link (its key covers the already-selected panel), or a shortcut.
+	// Data refreshes such as artifact list updates leave it open.
+	const revealKey = `${viewProp ?? ""}:${artifactRequest?.key ?? ""}:${launcherDismissSignal ?? 0}`;
+	const lastRevealKeyRef = useRef(revealKey);
 	useEffect(() => {
-		if (!launcherDismissSignal) return;
+		if (lastRevealKeyRef.current === revealKey) return;
+		lastRevealKeyRef.current = revealKey;
 		setNewTabOpen(false);
 		updateLauncherOpen(false);
-	}, [launcherDismissSignal, updateLauncherOpen]);
+	}, [revealKey, updateLauncherOpen]);
 	const inspectorQueryClient = useQueryClient();
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
@@ -427,13 +433,7 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 	}, [closeInspectorTab, onViewChange, openTabIds, uiSessionId, view]);
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
-		setInternalOpenTabs((prev) => {
-			const next = [...orderedVisible];
-			for (const id of prev) {
-				if (!next.includes(id)) next.push(id);
-			}
-			return normalizeInspectorOpenTabs(next);
-		});
+		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
 	}, [reorderInspectorTabs, uiSessionId]);
 	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {

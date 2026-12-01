@@ -642,6 +642,21 @@ export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeVi
 	return result;
 }
 
+/**
+ * Applies a reorder of the visible tabs to the slots they already occupy, so a
+ * tab hidden from the strip (e.g. Reviews with no reviewable PR) keeps its place.
+ */
+export function mergeVisibleInspectorTabOrder(openTabs: InspectorView[], orderedVisible: InspectorView[]): InspectorView[] {
+	const prevTabs = normalizeInspectorOpenTabs(openTabs);
+	const visible = orderedVisible.filter((tab, index) => prevTabs.includes(tab) && orderedVisible.indexOf(tab) === index);
+	const queue = [...visible];
+	const merged = prevTabs.map((tab) => (visible.includes(tab) ? (queue.shift() ?? tab) : tab));
+	for (const tab of orderedVisible) {
+		if (!merged.includes(tab)) merged.push(tab);
+	}
+	return normalizeInspectorOpenTabs(merged);
+}
+
 export function inspectorOpenTabs(sessions: Record<string, InspectorSessionState>, sessionId: string): InspectorView[] {
 	const current = sessions[sessionId];
 	return normalizeInspectorOpenTabs(current?.openTabs, current?.view);
@@ -1098,14 +1113,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const prevTabs = normalizeInspectorOpenTabs(current.openTabs, current.view);
-			const nextOrder: InspectorView[] = [];
-			for (const tab of orderedTabs) {
-				if (!nextOrder.includes(tab)) nextOrder.push(tab);
-			}
-			for (const tab of prevTabs) {
-				if (!nextOrder.includes(tab)) nextOrder.push(tab);
-			}
-			const nextTabs = normalizeInspectorOpenTabs(nextOrder);
+			const nextTabs = mergeVisibleInspectorTabOrder(prevTabs, orderedTabs);
 			if (nextTabs.length === prevTabs.length && nextTabs.every((tab, index) => tab === prevTabs[index])) {
 				return state;
 			}

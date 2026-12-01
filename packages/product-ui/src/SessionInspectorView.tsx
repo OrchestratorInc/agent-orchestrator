@@ -273,13 +273,23 @@ export function SessionInspectorShellView({
 		setNewTabOpen(true);
 		setLauncherOpen(true);
 	};
+	const shellRef = useRef<HTMLElement>(null);
 	const closeNewTab = () => {
+		// Closing removes the focused New tab control; hand focus to the tab that
+		// becomes selected, unless focus already sits outside the inspector.
+		const shell = shellRef.current;
+		const active = typeof document === "undefined" ? null : document.activeElement;
+		const focusInside = Boolean(shell && active && shell.contains(active));
 		setNewTabOpen(false);
 		setLauncherOpen(false);
+		if (focusInside) {
+			requestAnimationFrame(() => {
+				shell?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+			});
+		}
 	};
 	const closeNewTabRef = useRef(closeNewTab);
 	closeNewTabRef.current = closeNewTab;
-	const shellRef = useRef<HTMLElement>(null);
 
 	useEffect(() => {
 		if (!isVisible || !launcherOpen) return;
@@ -664,11 +674,13 @@ export function SessionInspectorShellView({
 				{launcherOpen ? (
 					<div
 						aria-label={launcherAriaLabel}
-						className="flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 py-8 select-none"
+						className="flex h-full min-h-0 flex-1 flex-col items-center px-6 py-8 select-none"
 						data-testid="inspector-tab-launcher"
 						role="region"
 					>
-						<div className="flex w-full max-w-[232px] flex-col gap-0.5">
+						{/* my-auto centers the list when it fits and starts it at the top when it
+						    overflows, so the first entries stay reachable by scrolling. */}
+						<div className="my-auto flex w-full max-w-[232px] flex-col gap-0.5">
 							{launcherTabs.map((item) => (
 								<button
 									className="group/launcher flex w-full cursor-pointer items-center justify-between gap-4 rounded-md px-2.5 py-2 text-left text-sm text-foreground/90 outline-none hover:bg-interactive-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"

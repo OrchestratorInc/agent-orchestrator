@@ -303,6 +303,34 @@ describe("SessionInspectorShellView", () => {
     expect(onCloseTab).toHaveBeenCalledWith("files");
   });
 
+  it("moves focus to the selected tab when the focused New tab control closes", async () => {
+    const modularTabs = [
+      { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
+      { id: "files" as const, icon: <svg />, label: "Files", closable: true },
+    ];
+    const launcherTabs = [{ id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false }];
+    render(
+      <SessionInspectorShellView
+        activeView="summary"
+        ariaLabel="Session inspector"
+        browserPoppedOut={false}
+        closeTabLabel={(label) => `Close ${label}`}
+        launcherAriaLabel="Open a panel"
+        launcherTabs={launcherTabs}
+        newTabLabel="New tab"
+        onViewChange={vi.fn()}
+        summaryView={<div role="tabpanel">summary slot</div>}
+        tabs={modularTabs}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("inspector-add-tab"));
+    const closeButton = screen.getByTestId("inspector-close-tab-new");
+    closeButton.focus();
+    fireEvent.click(closeButton);
+    await vi.waitFor(() => expect(screen.getByRole("tab", { name: "Summary" })).toHaveFocus());
+  });
+
   it("marks reorderable modular tabs no-drag and scopes Escape closing to visible non-modal states", () => {
     const onLauncherOpenChange = vi.fn();
     const onReorderTabs = vi.fn();

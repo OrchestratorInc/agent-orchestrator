@@ -801,4 +801,15 @@ describe("modular inspector tab reordering", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "files", "browser"]);
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
 	});
+
+	it("keeps a hidden tab in its slot when the visible tabs are reordered", () => {
+		const store = useUiStore.getState();
+		store.openInspectorTab("sess-1", "files");
+		store.openInspectorTab("sess-1", "reviews");
+		store.openInspectorTab("sess-1", "browser");
+
+		// Reviews is hidden from the strip; Browser is dragged before Files.
+		store.reorderInspectorTabs("sess-1", ["summary", "browser", "files"]);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "browser", "reviews", "files"]);
+	});
 });
