@@ -23,11 +23,17 @@ async function disableRemoteAccess() {
 
 /** Puts remote access back the way it was before a turn-on that did not link this computer. */
 async function restoreRemoteAccess(before: MobileStatus) {
-	if (!before.enabled) return disableRemoteAccess();
+	if (!before.enabled) {
+		await disableRemoteAccess();
+		if (before.useTailscale) await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled: true } });
+		return;
+	}
 	// Remote access that was already on stays on. A LAN-only bridge loses the
 	// tunnel again but keeps its password, so a paired phone stays paired.
 	if (!before.noPublicTunnel) return;
-	const restored = await apiClient.POST("/api/v1/mobile/enable-lan-only");
+	const restored = before.useTailscale
+		? await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled: true } })
+		: await apiClient.POST("/api/v1/mobile/enable-lan-only");
 	if (restored.error) throw apiErrorException(restored.error);
 }
 

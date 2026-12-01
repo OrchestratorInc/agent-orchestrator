@@ -169,6 +169,7 @@ import {
 	StickyNote as LucideStickyNote,
 	Strikethrough as LucideStrikethrough,
 	WifiOff as LucideWifiOff,
+	Network as LucideNetwork,
 	Workflow as LucideWorkflow,
 	WrapText as LucideWrapText,
 	Ungroup as LucideUngroup,
@@ -429,6 +430,7 @@ export const PinOff = fromEditorial(editorialIcons.PinOff, "pin-off");
 export const Play = fromEditorial(editorialIcons.Play, "play");
 export const Plug = fromLucide(LucidePlug, "plug");
 export const WifiOff = fromLucide(LucideWifiOff, "wifi-off");
+export const Network = fromLucide(LucideNetwork, "network");
 export const Plus = fromEditorial(editorialIcons.Plus, "plus");
 export const Presentation = fromMyna(MynaPresentation, "presentation");
 export const QrCode = fromLucide(LucideQrCode, "qr-code");

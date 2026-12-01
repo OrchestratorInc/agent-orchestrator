@@ -3,6 +3,8 @@ package mobilebridge
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"strings"
 	"testing"
 )
@@ -30,10 +32,10 @@ func TestServeApplyIssuesExpectedArgv(t *testing.T) {
 	if err := s.Apply(context.Background(), 54014); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if len(r.calls) != 1 {
-		t.Fatalf("calls = %d, want 1", len(r.calls))
+	if len(r.calls) != 2 {
+		t.Fatalf("calls = %d, want the holder check and the serve", len(r.calls))
 	}
-	got := strings.Join(r.calls[0], " ")
+	got := strings.Join(r.calls[1], " ")
 	want := "serve --bg --https=443 http://127.0.0.1:54014"
 	if got != want {
 		t.Errorf("argv = %q, want %q", got, want)
@@ -43,11 +45,11 @@ func TestServeApplyIssuesExpectedArgv(t *testing.T) {
 func TestServeClearIssuesOff(t *testing.T) {
 	r := &recordingRunner{}
 	s := &Serve{Run: r.run}
-	if err := s.Clear(context.Background()); err != nil {
+	if err := s.Clear(context.Background(), 54014); err != nil {
 		t.Fatalf("Clear: %v", err)
 	}
 	want := "serve --https=443 off"
-	if got := strings.Join(r.calls[0], " "); got != want {
+	if got := strings.Join(r.calls[len(r.calls)-1], " "); got != want {
 		t.Errorf("argv = %q, want %q", got, want)
 	}
 }
@@ -106,5 +108,78 @@ func TestServeApplyPropagatesError(t *testing.T) {
 	s := &Serve{Run: r.run}
 	if err := s.Apply(context.Background(), 3011); err == nil {
 		t.Error("Apply returned nil, want the CLI error")
+	}
+}
+
+func rootHeldBy(proxy string) TailscaleRunner {
+	status := fmt.Sprintf(`{"TCP":{"443":{"HTTPS":true}},"Web":{"host.ts.net:443":{"Handlers":{"/":{"Proxy":%q}}}}}`, proxy)
+	return func(ctx context.Context, args ...string) ([]byte, error) {
+		if strings.Join(args, " ") == "serve status --json" {
+			return []byte(status), nil
+		}
+		return nil, nil
+	}
+}
+
+func liveLoopbackPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func TestServeApplyNeverReplacesAnotherLiveRoute(t *testing.T) {
+	other := fmt.Sprintf("http://127.0.0.1:%d", liveLoopbackPort(t))
+	var served bool
+	run := rootHeldBy(other)
+	s := &Serve{Run: func(ctx context.Context, args ...string) ([]byte, error) {
+		served = served || args[0] == "serve" && args[1] == "--bg"
+		return run(ctx, args...)
+	}}
+	var taken *ServePortTakenError
+	if err := s.Apply(context.Background(), 3011); !errors.As(err, &taken) || taken.Holder != other {
+		t.Fatalf("Apply = %v, want the route held by %s", err, other)
+	}
+	if served {
+		t.Fatal("Apply replaced another app's live route")
+	}
+	if err := s.Clear(context.Background(), 3011); err != nil {
+		t.Fatalf("Clear: %v", err)
+	}
+}
+
+func TestServeApplyTakesOverItsOwnOrADeadRoute(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	for name, holder := range map[string]string{
+		"own":  "http://127.0.0.1:3011",
+		"dead": fmt.Sprintf("http://127.0.0.1:%d", dead),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := &Serve{Run: rootHeldBy(holder)}
+			if err := s.Apply(context.Background(), 3011); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+		})
+	}
+}
+
+func TestServeClearLeavesAnotherLiveRoute(t *testing.T) {
+	other := fmt.Sprintf("http://127.0.0.1:%d", liveLoopbackPort(t))
+	var cleared bool
+	run := rootHeldBy(other)
+	s := &Serve{Run: func(ctx context.Context, args ...string) ([]byte, error) {
+		cleared = cleared || strings.Join(args, " ") == "serve --https=443 off"
+		return run(ctx, args...)
+	}}
+	if err := s.Clear(context.Background(), 3011); err != nil || cleared {
+		t.Fatalf("Clear = %v, cleared = %v; want another app's live route left alone", err, cleared)
 	}
 }

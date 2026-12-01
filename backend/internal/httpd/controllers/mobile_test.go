@@ -14,7 +14,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
-type fakeBridge struct{ enabled bool }
+type fakeBridge struct {
+	enabled      bool
+	tailscaleErr error
+}
 
 func (f *fakeBridge) Status() MobileStatusResponse {
 	return MobileStatusResponse{Enabled: f.enabled, Host: "192.168.1.42", Port: 3011}
@@ -48,6 +51,14 @@ func (f *fakeBridge) SetKeepAwakeLid(bool, bool) (MobileStatusResponse, error) {
 func (f *fakeBridge) SetSecurePairing(on bool) (MobileStatusResponse, error) {
 	r := f.Status()
 	r.SecurePairing.Enabled = on
+	return r, nil
+}
+func (f *fakeBridge) SetUseTailscale(on bool) (MobileStatusResponse, error) {
+	if f.tailscaleErr != nil {
+		return MobileStatusResponse{}, f.tailscaleErr
+	}
+	r := f.Status()
+	r.UseTailscale = on
 	return r, nil
 }
 func (f *fakeBridge) SetBrowserRemoteAccess(on bool) (MobileStatusResponse, error) {
@@ -410,7 +421,7 @@ func TestSecurePairingReasons(t *testing.T) {
 		target func() int
 		want   string
 	}{
-		{"no cli", mobilebridge.TailscaleInfo{}, func() int { return 0 }, "no_cli"},
+		{"no cli", mobilebridge.TailscaleInfo{}, func() int { return 0 }, "not_installed"},
 		{"no certs", mobilebridge.TailscaleInfo{Name: "h.tail1.ts.net"}, func() int { return 0 }, "no_certs"},
 		{"port mismatch", tsUp, func() int { return 9999 }, "port_mismatch"},
 	}
