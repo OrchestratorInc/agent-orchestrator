@@ -106,11 +106,12 @@ func (w *Workspace) Ensure(ctx context.Context, folder string, repos []Repo) ([]
 	return placed, nil
 }
 
-// Reconcile force-removes the worktrees in folder that repos no longer
-// describe: a name that was dropped, or a name confirmed to point at another
-// clone. A copy whose identity cannot be read is kept. It is for a home session's read-only copies, which hold no work, so
-// Ensure can then lay out the current repos. Folders that are not worktrees
-// are left alone. A missing folder has nothing to reconcile.
+// Reconcile removes the worktrees in folder that repos no longer describe: a
+// name that was dropped, or a name confirmed to point at another clone. A
+// copy whose identity cannot be read is kept. It never forces: a copy with
+// uncommitted changes is kept and reported. It is for a home session's
+// copies, so Ensure can then lay out the current repos. Folders that are not
+// worktrees are left alone. A missing folder has nothing to reconcile.
 func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) error {
 	if err := w.inside(folder); err != nil {
 		return err
@@ -140,7 +141,7 @@ func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) 
 				continue
 			}
 		}
-		if err := w.removeWorktree(ctx, dir, true); err != nil {
+		if err := w.removeWorktree(ctx, dir, false); err != nil {
 			errs = append(errs, fmt.Errorf("repo %s: %w", entry.Name(), err))
 		}
 	}
@@ -263,34 +264,43 @@ func (w *Workspace) Destroy(ctx context.Context, folder string, force bool) erro
 	return os.RemoveAll(folder)
 }
 
-// DestroyBot force-removes a bot's whole folder: every session folder in it,
-// with their worktrees unregistered from the repos they came from. Deleting a
-// bot removes everything it had by design, so a worker's uncommitted changes
-// are discarded too; committed work stays on its branch in the repo.
-func (w *Workspace) DestroyBot(ctx context.Context, bot string) error {
+// Kept is a session folder DestroyBot left in place, and why.
+type Kept struct {
+	Folder string
+	Err    error
+}
+
+// DestroyBot removes a bot's folder: every session folder in it, with their
+// worktrees unregistered from the repos they came from. Like archiving a
+// session it never forces: a session folder holding uncommitted changes, or
+// one it cannot tear down cleanly, is kept and returned, and so is the bot
+// folder around it. Committed work stays on each worker's branch.
+func (w *Workspace) DestroyBot(ctx context.Context, bot string) ([]Kept, error) {
 	dir, err := w.BotDir(bot)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var errs []error
+	var kept []Kept
 	for _, entry := range entries {
-		if entry.IsDir() {
-			if err := w.Destroy(ctx, filepath.Join(dir, entry.Name()), true); err != nil {
-				errs = append(errs, err)
-			}
+		if !entry.IsDir() {
+			continue
+		}
+		folder := filepath.Join(dir, entry.Name())
+		if err := w.Destroy(ctx, folder, false); err != nil {
+			kept = append(kept, Kept{Folder: folder, Err: err})
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		errs = append(errs, err)
+	if len(kept) > 0 {
+		return kept, nil
 	}
-	return errors.Join(errs...)
+	return nil, os.RemoveAll(dir)
 }
 
 // removeWorktree unregisters a worktree from its repo and deletes it. A

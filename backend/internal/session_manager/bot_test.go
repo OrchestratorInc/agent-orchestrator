@@ -478,3 +478,97 @@ func TestBotWorkerRestoreRedoesRepoSetup(t *testing.T) {
 	}
 	check("after restore")
 }
+
+// A setup step that fails on restore is run again by the next restore: the
+// worktree it was owed to is already there by then.
+func TestBotWorkerRestoreRetriesFailedSetup(t *testing.T) {
+	f := newBotFixture(t)
+	if err := os.WriteFile(filepath.Join(f.web, ".gitignore"), []byte(".setup-ran\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runManagerGit(t, f.web, "add", ".gitignore")
+	runManagerGit(t, f.web, "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-m", "ignore")
+	gate := filepath.Join(t.TempDir(), "allow-setup")
+	repos := f.st.repos["bot-1"]
+	repos[0].Setup.PostCreate = []string{"test -f " + gate + " && touch .setup-ran"}
+	f.st.repos["bot-1"] = repos
+
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	dir := filepath.Join(f.folder(worker.ID), "web")
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err == nil {
+		t.Fatal("restore with a failing setup step succeeded")
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("worktree not there after the failed restore: %v", err)
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("second restore: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".setup-ran")); err != nil {
+		t.Fatalf("setup not retried on the second restore: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(worker.ID), ".setup-pending-web")); !os.IsNotExist(err) {
+		t.Fatalf("setup marker left after setup succeeded: %v", err)
+	}
+}
+
+// Deleting a bot treats its workers as archiving does: a worker with
+// uncommitted changes keeps its folder, and session cleanup removes it later,
+// once it is clean, even with the bot gone.
+func TestBotDeleteKeepsADirtyWorkerForLaterCleanup(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	folder := f.folder(worker.ID)
+	wip := filepath.Join(folder, "web", "wip.txt")
+	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{home.ID, worker.ID} {
+		if _, err := f.m.Kill(ctx, id); err != nil {
+			t.Fatalf("kill %s: %v", id, err)
+		}
+	}
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders: %v", err)
+	}
+	if _, err := os.Stat(wip); err != nil {
+		t.Fatalf("uncommitted work lost on bot delete: %v", err)
+	}
+	if _, err := os.Stat(f.folder(home.ID)); !os.IsNotExist(err) {
+		t.Fatalf("home folder kept: %v", err)
+	}
+
+	// The bot row is gone and the session's link cleared, as the store does.
+	delete(f.st.bots, "bot-1")
+	rec := f.st.sessions[worker.ID]
+	rec.BotID = ""
+	f.st.sessions[worker.ID] = rec
+	if !f.m.isBotSession(rec) {
+		t.Fatal("a deleted bot's worker is no longer handled as a bot session")
+	}
+	if err := os.Remove(wip); err != nil {
+		t.Fatal(err)
+	}
+	if _, refusal := f.m.cleanupBotOne(ctx, rec); refusal.refused() {
+		t.Fatalf("cleanup of the clean worker refused: %+v", refusal)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("worker folder still there after cleanup: %v", err)
+	}
+}

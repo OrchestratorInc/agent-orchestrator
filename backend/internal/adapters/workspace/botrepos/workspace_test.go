@@ -179,25 +179,38 @@ func TestDestroyBotRemovesEverySessionAndUnregistersWorktrees(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Dirty work in a bot being deleted goes with it.
-	if err := os.WriteFile(filepath.Join(worker, "web", "wip.txt"), []byte("wip"), 0o644); err != nil {
+	// Like archiving a session, deleting a bot never forces: a worker with
+	// uncommitted changes keeps its folder, and the rest goes.
+	wip := filepath.Join(worker, "web", "wip.txt")
+	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.DestroyBot(ctx, "bot-1"); err != nil {
-		t.Fatalf("DestroyBot: %v", err)
+	kept, err := w.DestroyBot(ctx, "bot-1")
+	if err != nil || len(kept) != 1 || kept[0].Folder != worker || !errors.Is(kept[0].Err, ErrDirty) {
+		t.Fatalf("DestroyBot with a dirty worker: kept=%+v err=%v", kept, err)
+	}
+	if _, err := os.Stat(wip); err != nil {
+		t.Fatalf("uncommitted work lost: %v", err)
+	}
+	list := git(t, web, "worktree", "list")
+	if strings.Contains(list, home) || !strings.Contains(list, worker) || !strings.Contains(list, other) {
+		t.Fatalf("worktrees after a delete that kept the dirty worker:\n%s", list)
+	}
+
+	if err := os.Remove(wip); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := w.DestroyBot(ctx, "bot-1"); err != nil || len(kept) != 0 {
+		t.Fatalf("DestroyBot once clean: kept=%+v err=%v", kept, err)
 	}
 	if _, err := os.Stat(filepath.Dir(home)); !os.IsNotExist(err) {
 		t.Fatalf("bot folder still there: %v", err)
 	}
-	list := git(t, web, "worktree", "list")
-	if strings.Contains(list, home) || strings.Contains(list, worker) {
-		t.Fatalf("deleted bot's worktrees still registered:\n%s", list)
+	if list := git(t, web, "worktree", "list"); strings.Contains(list, worker) || !strings.Contains(list, other) {
+		t.Fatalf("worktrees after the clean delete:\n%s", list)
 	}
-	if !strings.Contains(list, other) {
-		t.Fatalf("another bot's worktree was removed:\n%s", list)
-	}
-	if err := w.DestroyBot(ctx, "bot-1"); err != nil {
-		t.Fatalf("DestroyBot of a missing bot: %v", err)
+	if kept, err := w.DestroyBot(ctx, "bot-1"); err != nil || len(kept) != 0 {
+		t.Fatalf("DestroyBot of a missing bot: kept=%+v err=%v", kept, err)
 	}
 }
 
@@ -351,5 +364,29 @@ func TestReconcileKeepsACopyWhoseSourceIsAway(t *testing.T) {
 	}
 	if placed, err := w.Ensure(ctx, folder, repos); err != nil || placed[0].Created {
 		t.Fatalf("ensure once the source is back: %+v %v", placed, err)
+	}
+}
+
+// Reconcile never forces: a stale copy with uncommitted changes is kept and
+// reported.
+func TestReconcileKeepsADirtyStaleCopy(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, err := w.SessionDir("bot-1", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "web", "notes.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Reconcile(ctx, folder, nil); !errors.Is(err, ErrDirty) {
+		t.Fatalf("reconcile of a dirty dropped copy: err = %v, want ErrDirty", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "web", "notes.txt")); err != nil {
+		t.Fatalf("dirty copy removed: %v", err)
 	}
 }
