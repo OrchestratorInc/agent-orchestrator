@@ -551,7 +551,10 @@ function UpdateActions({
 					aria-atomic="true"
 					aria-busy={checking || downloading}
 					tabIndex={-1}
-					className="flex min-w-0 flex-1 flex-col outline-none"
+					// Two lines tall (20px title + 2px gap + 16px detail) even when a
+					// state has no detail line, so the row keeps its height when an
+					// update arrives; a wrapped error can still grow it.
+					className="flex min-h-[calc(1.25rem+0.125rem+1rem)] min-w-0 flex-1 flex-col justify-center outline-none"
 				>
 					<p
 						className={cn(
