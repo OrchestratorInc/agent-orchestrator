@@ -739,6 +739,10 @@ type BrowserEntry = {
   freezeTimer?: ReturnType<typeof setTimeout>;
   /** True while this tab is frozen via CDP Page.setWebLifecycleState("frozen"). */
   lifecycleFrozen?: boolean;
+  /** Number of in-flight CDP Page.setWebLifecycleState commands on this tab. */
+  lifecycleCommandsInFlight?: number;
+  /** True when the current debugger attachment was opened by setTabLifecycleFrozen. */
+  debuggerAttachedByLifecycle?: boolean;
   /** True once ensureDebugger has claimed this tab's debugger attachment. */
   debuggerClaimed?: boolean;
   favicon?: string;
@@ -1238,11 +1242,13 @@ export function createBrowserViewHost(
       try {
         debug.attach?.("1.3");
         entry.debuggerClaimed = false;
+        entry.debuggerAttachedByLifecycle = true;
       } catch {
         return;
       }
     }
     entry.lifecycleFrozen = frozen;
+    entry.lifecycleCommandsInFlight = (entry.lifecycleCommandsInFlight ?? 0) + 1;
     void Promise.resolve(
       debug.sendCommand?.("Page.setWebLifecycleState", { state: frozen ? "frozen" : "active" }),
     )
@@ -1250,7 +1256,15 @@ export function createBrowserViewHost(
         entry.lifecycleFrozen = !frozen;
       })
       .finally(() => {
-        if (attachedHere && !entry.debuggerClaimed && !contents.isDestroyed?.() && debug.isAttached?.()) {
+        entry.lifecycleCommandsInFlight = Math.max(0, (entry.lifecycleCommandsInFlight ?? 1) - 1);
+        if (
+          entry.debuggerAttachedByLifecycle &&
+          entry.lifecycleCommandsInFlight === 0 &&
+          !entry.debuggerClaimed &&
+          !contents.isDestroyed?.() &&
+          debug.isAttached?.()
+        ) {
+          entry.debuggerAttachedByLifecycle = false;
           try {
             debug.detach?.();
           } catch {

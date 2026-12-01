@@ -6943,7 +6943,8 @@ html[data-window-translucent="true"] .app-shell-root .ao-startup-screen {
 @property --browser-hole-w { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --browser-hole-h { syntax: "<length>"; inherits: false; initial-value: 0px; }
 
-html[data-window-translucent="true"][data-browser-hole="true"][data-browser-native-live] .app-shell-root::before {
+html[data-window-translucent="true"][data-browser-hole="true"][data-browser-native-live] .app-shell-root::before,
+html[data-window-translucent="true"][data-browser-hole="true"][data-browser-popout-open] .app-shell-root::before {
 	--browser-hole-x: inherit;
 	--browser-hole-y: inherit;
 	--browser-hole-w: inherit;
