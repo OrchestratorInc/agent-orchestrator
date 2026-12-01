@@ -3304,6 +3304,8 @@
 	"settings.newDesktopUiHint": "更深的中间面板、扁平的标签页和下拉菜单、带边框的输入框，以及即时的悬停和菜单。",
 	"settings.prView": "PR 视图",
 	"settings.prViewHint": "在单独的标签页中打开拉取请求，查看其描述、评论、检查和堆栈。",
+	"settings.modularSidebar": "模块化侧边栏",
+	"settings.modularSidebarHint": "在右侧边栏中使用紧凑的快速详情面板、左侧聊天滚动条和可关闭的模块化标签页。",
 	"settings.chromeAgents.label": "在我的 Chrome 中使用智能体",
 	"settings.chromeAgents.hint": "让智能体以你的登录身份在你自己的 Chrome 中浏览。请在浏览器设置中进行设置。",
 	"settings.chromeAgents.goTo": "前往",
@@ -6112,5 +6114,14 @@
 	"automations.hook.turnOnRemote": "设置",
 	"automations.hook.addressAfterCreate": "创建后显示。",
 	"automations.hook.copyAddress": "复制地址",
-	"automations.hook.copied": "已复制"
+	"automations.hook.copied": "已复制",
+	"quickDetails.open": "打开会话详情",
+	"quickDetails.close": "关闭会话详情",
+	"quickDetails.aria": "会话快速详情",
+	"quickDetails.changes": "更改",
+	"quickDetails.noChanges": "无更改",
+	"quickDetails.filesChanged_one": "{{count}} 个文件",
+	"quickDetails.filesChanged_other": "{{count}} 个文件",
+	"quickDetails.viewAll": "查看全部",
+	"quickDetails.actions": "会话操作"
 }

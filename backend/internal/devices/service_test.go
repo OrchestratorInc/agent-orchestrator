@@ -1301,6 +1301,71 @@ func TestEndedSessionsAreReapedInTheBackground(t *testing.T) {
 	t.Fatal("an ended session's device was never freed")
 }
 
+// A reap pass writes under the data dir, which the daemon (and t.TempDir) may
+// remove once Shutdown returns, so Shutdown must wait for a pass in flight.
+func TestShutdownWaitsForTheBackgroundReaper(t *testing.T) {
+	previous := reapEvery
+	reapEvery = 10 * time.Millisecond
+	t.Cleanup(func() { reapEvery = previous })
+	ctx := context.Background()
+	var blocking atomic.Bool
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	svc := newAvailable(Config{DataDir: t.TempDir(), Provider: iosFleet(), MemoryBudget: 3 * iosDeviceMemory, Now: func() time.Time { return time.Unix(1, 0) },
+		Sessions: func(context.Context, domain.SessionID) (SessionInfo, error) {
+			if blocking.Load() {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			return SessionInfo{}, nil
+		}})
+	var shutDown atomic.Bool
+	t.Cleanup(func() {
+		unblock()
+		if !shutDown.Load() {
+			_ = svc.Shutdown()
+		}
+	})
+	if _, err := svc.Setup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	blocking.Store(true)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the background reaper never checked the leased session")
+	}
+
+	shutDown.Store(true)
+	started, returned := make(chan struct{}), make(chan struct{})
+	go func() {
+		close(started)
+		_ = svc.Shutdown()
+		close(returned)
+	}()
+	// The window below must not elapse before Shutdown has even been called.
+	<-started
+	select {
+	case <-returned:
+		t.Fatal("Shutdown returned while a reap pass was still running")
+	case <-time.After(100 * time.Millisecond):
+	}
+	unblock()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown did not return after the reap pass finished")
+	}
+}
+
 // A device another open is still booting is busy: its listed state is stale,
 // and opening it again would reset it.
 func TestADeviceBeingBootedIsBusy(t *testing.T) {
