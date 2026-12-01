@@ -643,6 +643,8 @@ describe("readinessSignals", () => {
 
 	it("counts approvals, in the colour of where the review stands", () => {
 		expect(readinessSignals(review({ decision: "approved", reviews: [approved("lin")] }))).toEqual([{ key: "approvals", count: 1, tone: "success", label: "Approved by lin" }]);
+		// Approved with no reviews loaded: no count is made up.
+		expect(readinessSignals(review({ decision: "approved" }))).toEqual([]);
 		expect(readinessSignals(review({ decision: "review_required", reviews: [approved("lin")] }))[0]).toMatchObject({ count: 1, tone: "review" });
 		expect(readinessSignals(review({ decision: "review_required" }))[0]).toMatchObject({ count: 0, tone: "review" });
 		expect(readinessSignals(review({ decision: "review_required" }))[0]).not.toHaveProperty("of");
