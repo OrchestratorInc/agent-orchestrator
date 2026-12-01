@@ -314,15 +314,22 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [isInspectorVisible, updateLauncherOpen]);
 	// An explicit reveal closes the launcher: a newly requested view, each new
 	// artifact link (its key covers the already-selected panel), or a shortcut.
-	// Data refreshes such as artifact list updates leave it open.
-	const revealKey = `${viewProp ?? ""}:${artifactRequest?.key ?? ""}:${launcherDismissSignal ?? 0}`;
-	const lastRevealKeyRef = useRef(revealKey);
+	// Data refreshes leave it open, including the availability fallback below,
+	// which marks the view it switches to in fallbackViewRef.
+	const fallbackViewRef = useRef<InspectorView | null>(null);
+	const revealSignalKey = `${artifactRequest?.key ?? ""}:${launcherDismissSignal ?? 0}`;
+	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
 	useEffect(() => {
-		if (lastRevealKeyRef.current === revealKey) return;
-		lastRevealKeyRef.current = revealKey;
+		const last = lastRevealRef.current;
+		if (last.view === viewProp && last.signal === revealSignalKey) return;
+		lastRevealRef.current = { view: viewProp, signal: revealSignalKey };
+		const fallbackView = fallbackViewRef.current;
+		fallbackViewRef.current = null;
+		const explicitView = last.view !== viewProp && viewProp !== fallbackView;
+		if (!explicitView && last.signal === revealSignalKey) return;
 		setNewTabOpen(false);
 		updateLauncherOpen(false);
-	}, [revealKey, updateLauncherOpen]);
+	}, [revealSignalKey, updateLauncherOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
@@ -409,6 +416,7 @@ export const SessionInspector = memo(function SessionInspector({
 	useEffect(() => {
 		// Until the session loads, its tabs are unknown: keep the requested view.
 		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents) return;
+		fallbackViewRef.current = view;
 		setInternalView(view);
 		onViewChange?.(view);
 	}, [awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);

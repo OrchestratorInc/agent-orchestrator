@@ -7616,4 +7616,32 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
     expect(onLauncherOpenChange).toHaveBeenLastCalledWith(false);
   });
+
+  it("keeps the New tab launcher open when an unavailable view falls back to Summary", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const onViewChange = vi.fn();
+    const inspector = (view: "sideChat" | "summary", withSideChat: boolean) => (
+      <SessionInspector
+        onViewChange={onViewChange}
+        session={session([], { outputType: "pr" })}
+        sideChatView={withSideChat ? <div>side chat</div> : undefined}
+        view={view}
+      />
+    );
+    const { queryClient, rerender } = renderWithQuery(inspector("sideChat", true));
+    const wrap = (node: ReactNode) => (
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{node}</TooltipProvider>
+      </QueryClientProvider>
+    );
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+
+    // Side chat stops being available: the inspector falls back to Summary on its own.
+    rerender(wrap(inspector("sideChat", false)));
+    expect(onViewChange).toHaveBeenLastCalledWith("summary");
+    rerender(wrap(inspector("summary", false)));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+  });
 });
