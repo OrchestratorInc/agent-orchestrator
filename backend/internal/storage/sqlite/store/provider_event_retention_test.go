@@ -154,6 +154,7 @@ func TestPruneProviderEventsKeepsOnlyWhatReplayNeeds(t *testing.T) {
 	f.prune(minute(60))
 
 	assertPayloads(t, f.payloads("chat"), map[string]string{
+		"message acp-host:host-1:1":         "{}",
 		"activity.started acp-history:item": "{}",
 		"turn.completed ":                   retainedPayload,
 		"message acp-host:host-1:2":         "{}",
@@ -165,38 +166,11 @@ func TestPruneProviderEventsKeepsOnlyWhatReplayNeeds(t *testing.T) {
 	if f.archive("chat", "acp-history:item", "activity.started", 200) {
 		t.Fatal("native history replay of an emptied row projected again")
 	}
-	if f.archive("chat", "acp-host:host-1:2", "message", 200) {
-		t.Fatal("host journal replay of the latest turn projected again")
+	for _, eventID := range []string{"acp-host:host-1:1", "acp-host:host-1:2"} {
+		if f.archive("chat", eventID, "message", 200) {
+			t.Fatalf("host journal replay of %s projected again", eventID)
+		}
 	}
-}
-
-func TestPruneProviderEventsKeepsHostRowsUntilALaterPromptCompletes(t *testing.T) {
-	f := newRetentionFixture(t)
-	f.conversation("chat")
-
-	f.startTurn("chat", "turn-1", 0)
-	f.archive("chat", "acp-host:host-1:1", "message", 1)
-	f.archive("chat", "acp-host:host-1:2", "reasoning", 2)
-	f.finishTurn("chat", "turn-1", 2)
-	f.startTurn("chat", "steer", 3)
-	f.finishTurn("chat", "steer", 4)
-	if _, err := f.raw.Exec(`UPDATE conversation_turns SET batched_input = 1 WHERE id = 'steer'`); err != nil {
-		t.Fatal(err)
-	}
-	f.startTurn("chat", "refused", 5)
-	if err := f.s.SettleTurn(f.ctx, "chat", "provider-refused", domain.TurnStateFailed, "previous ACP prompt is active or not acknowledged", minute(6)); err != nil {
-		t.Fatal(err)
-	}
-	f.archive("chat", "", "message", 120)
-	f.archive("chat", "", "message", 121)
-
-	f.prune(minute(60))
-
-	assertPayloads(t, f.payloads("chat"), map[string]string{
-		"message acp-host:host-1:1":   "{}",
-		"reasoning acp-host:host-1:2": "{}",
-		"message ":                    retainedPayload,
-	})
 }
 
 func TestPruneProviderEventsSettlesAShortLastWindow(t *testing.T) {

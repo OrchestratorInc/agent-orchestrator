@@ -713,12 +713,7 @@ WHERE conversation_provider_events.id > ?1
   AND conversation_provider_events.method <> 'turn.completed'
   AND conversation_provider_events.conversation_id NOT IN (
     SELECT conversation_id FROM conversation_turns WHERE state IN ('queued', 'running'))
-  AND (conversation_provider_events.provider_event_id = ''
-    OR (conversation_provider_events.provider_event_id GLOB 'acp-host:*' AND EXISTS (
-      SELECT 1 FROM conversation_turns t
-      WHERE t.conversation_id = conversation_provider_events.conversation_id
-        AND t.requested_at > conversation_provider_events.received_at
-        AND t.state = 'completed' AND t.batched_input = 0)))
+  AND conversation_provider_events.provider_event_id = ''
   AND conversation_provider_events.received_at < ?3
 `
 
