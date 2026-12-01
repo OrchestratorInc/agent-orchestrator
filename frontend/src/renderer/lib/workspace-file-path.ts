@@ -62,7 +62,7 @@ function isValidPathPrefix(normalized: string, prefix: string): boolean {
 	// absolute paths while still allowing absolute paths whose parent
 	// directories contain spaces.
 	if (isAbsoluteFileReference(normalized)) {
-		return !/\s(?:\/|\.(?:\/|$))/.test(prefix);
+		return !/\s(?:\/|\.(?:\/|$)|~\/|[A-Za-z]:\/)/.test(prefix);
 	}
 	return !/\s/.test(prefix);
 }
@@ -70,13 +70,13 @@ function isValidPathPrefix(normalized: string, prefix: string): boolean {
 function matchesPathSuffix(normalized: string, candidate: string): boolean {
 	if (candidate.endsWith(`/${normalized}`)) return true;
 	if (!normalized.endsWith(`/${candidate}`)) return false;
-	const prefix = normalized.slice(0, normalized.length - candidate.length - 1);
+	const prefix = normalized.slice(0, normalized.length - candidate.length);
 	return isValidPathPrefix(normalized, prefix);
 }
 
 function allowsBasenameFallback(normalized: string): boolean {
 	const slash = normalized.lastIndexOf("/");
-	return slash < 0 || isValidPathPrefix(normalized, normalized.slice(0, slash));
+	return slash < 0 || isValidPathPrefix(normalized, normalized.slice(0, slash + 1));
 }
 
 /** Resolve a file reference only when it identifies a known workspace file. */

@@ -70,6 +70,8 @@ describe("workspace file lookup for a catalog", () => {
 			"vitest run ./src/a.ts",
 			"cat /repo/src/a.ts",
 			"/Users/me/repo/src/a.ts /Users/me/repo/src/b.ts",
+			"/repo/src/b.ts /src/a.ts",
+			"C:\\repo\\src\\b.ts C:\\repo\\src\\a.ts",
 			"/usr/bin/vitest ./src/a.ts",
 		];
 		for (const reference of nonMatches) {
@@ -78,6 +80,8 @@ describe("workspace file lookup for a catalog", () => {
 		}
 		expect(find("/Users/My Name/repo/src/a.ts")).toBe("src/a.ts");
 		expect(findWorkspaceFilePath("/Users/My Name/repo/src/a.ts", paths)).toBe("src/a.ts");
+		expect(find("C:/Users/My Name/repo/src/a.ts")).toBe("src/a.ts");
+		expect(findWorkspaceFilePath("C:/Users/My Name/repo/src/a.ts", paths)).toBe("src/a.ts");
 		expect(find("dist/a file.ts")).toBe("src/a file.ts");
 		expect(findWorkspaceFilePath("dist/a file.ts", paths)).toBe("src/a file.ts");
 	});
