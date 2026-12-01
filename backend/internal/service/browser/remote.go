@@ -652,6 +652,16 @@ func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target app
 	if named && described.Name == "" {
 		described.Role, described.Name = target.Role, target.Name
 	}
+	// An unnamed control picked by a CSS selector is judged by its icon, as
+	// a snapshot ref is by its hint. One with neither still asks.
+	if described.Name == "" {
+		if icon := iconWords(described.Icon); icon != "" {
+			described.Name = icon
+			if described.Role == "" {
+				described.Role = "button"
+			}
+		}
+	}
 	return typedEnter(gate, described.Target), described.Role != "" || described.Name != "" || described.IsSubmit, false, described.DocumentOrigin
 }
 
@@ -681,23 +691,34 @@ func snapshotIconName(text, ref string) string {
 			return ""
 		}
 		hint, _, _ := strings.Cut(after, `"`)
-		var words []string
+		var values []string
 		for _, part := range strings.Split(hint, ";") {
 			kind, value, ok := strings.Cut(strings.TrimSpace(part), ":")
-			if !ok || (kind != "icon" && kind != "img" && kind != "id") {
-				continue
-			}
-			for _, word := range strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(" _.-/", r) }) {
-				switch strings.ToLower(word) {
-				case "icon", "ico", "fa", "fas", "far", "bi", "mdi", "material", "symbol", "symbols", "btn", "svg", "png", "jpg", "img":
-					continue
-				}
-				words = append(words, word)
+			if ok && (kind == "icon" || kind == "img" || kind == "id") {
+				values = append(values, value)
 			}
 		}
-		return strings.Join(words, " ")
+		return iconWords(values)
 	}
 	return ""
+}
+
+// iconWords turns icon identifiers (icon-zoom-out, fa-trash_can, a sprite
+// fragment, an image file name) into the words the gate classifies ("zoom
+// out", "trash can"), without the icon-set prefixes that say nothing about
+// what the control does.
+func iconWords(values []string) string {
+	var words []string
+	for _, value := range values {
+		for _, word := range strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(" _.-/#", r) }) {
+			switch strings.ToLower(word) {
+			case "icon", "icons", "ico", "fa", "fas", "far", "bi", "mdi", "material", "symbol", "symbols", "btn", "svg", "png", "jpg", "img", "glyphicon":
+				continue
+			}
+			words = append(words, word)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // typedEnter classifies a typed line break as the Enter press it becomes.
@@ -712,6 +733,9 @@ type remoteFacts struct {
 	approval.Target
 	Partial        bool    `json:"partial"`
 	DocumentOrigin float64 `json:"documentOrigin"`
+	// Icon is what an unnamed control shows: sprite fragments, image file
+	// names, icon classes.
+	Icon []string `json:"icon"`
 }
 
 // remoteDescribe runs remoteDescribeScript for request.
@@ -849,6 +873,15 @@ const role = roleOf(el);
 const name = nameOf(el);
 const form = el.form || el.closest("form");
 const out = { documentOrigin: performance.timeOrigin, role, name, tag, inputType: type || undefined, isSubmit: false, formHasPayment: false, formHasPassword: false };
+// An unnamed control is known by the icon it shows: an SVG sprite fragment
+// (#icon-zoom-out), an image's alt or file name, or an icon class.
+if (!name) {
+  const icon = [];
+  for (const u of el.querySelectorAll("use")) { const h = u.getAttribute("href") || u.getAttribute("xlink:href") || ""; const i = h.lastIndexOf("#"); if (i >= 0) icon.push(h.slice(i + 1)); }
+  for (const img of el.querySelectorAll("img")) { const src = (img.getAttribute("src") || "").split(/[?#]/)[0]; icon.push(img.alt || src.slice(src.lastIndexOf("/") + 1).replace(/\.[a-z0-9]+$/i, "")); }
+  for (const c of [el, ...el.querySelectorAll("[class]")]) for (const k of (c.getAttribute("class") || "").split(/\s+/)) if (/^(icon|fa|bi|mdi|glyphicon)[-_]/i.test(k)) icon.push(k);
+  out.icon = icon.filter(Boolean).slice(0, 6).map((v) => clean(v).slice(0, 60));
+}
 if (form) {
   const pay = (f) => /cc-(number|csc|exp)/.test(f.getAttribute("autocomplete") || "") || /card.?num|cc.?num|\bcvc\b|\bcvv\b|security.?code/i.test((f.name || "") + " " + (f.id || "") + " " + (f.placeholder || ""));
   // Controls are collected by their own form owner, so fields outside the

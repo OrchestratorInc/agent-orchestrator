@@ -841,6 +841,61 @@ func TestRemoteUnnamedControlIsJudgedByItsIcon(t *testing.T) {
 	})
 }
 
+func TestRemoteUnnamedControlPickedBySelectorIsJudgedByItsIcon(t *testing.T) {
+	facts := func(icon string) string {
+		return `{"success":true,"data":{"result":{"role":"","name":"","tag":"div","isSubmit":false` + icon + `}}}`
+	}
+	// The BookMyShow seat map's zoom-out control: a div around an SVG sprite.
+	selector := `div:has(> svg > use[href*="zoom-out"])`
+
+	t.Run("a harmless icon runs", func(t *testing.T) {
+		remote := &fakeRemote{focused: facts(`,"icon":["icon-zoom-out"]`)}
+		svc, gate, token := remoteService(t, remote)
+		for _, args := range [][]string{{"click", selector}, {"find", "first", selector, "click"}} {
+			if _, err := svc.ExecuteRemote(context.Background(), "s1", token, args, nil); err != nil || len(gate.Pending()) != 0 {
+				t.Fatalf("%v: err=%v pending=%d", args, err, len(gate.Pending()))
+			}
+		}
+	})
+	t.Run("a delete icon asks", func(t *testing.T) {
+		remote := &fakeRemote{focused: facts(`,"icon":["icon-delete"]`)}
+		svc, gate, token := remoteService(t, remote)
+		asked := answer(t, gate, approval.DecisionDeny)
+		if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"click", ".remove"}, nil); apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
+			t.Fatalf("err = %v", err)
+		}
+		if p := <-asked; p.Category != approval.CategoryDelete {
+			t.Fatalf("prompt = %+v", p)
+		}
+	})
+	t.Run("no name and no icon asks", func(t *testing.T) {
+		remote := &fakeRemote{focused: facts("")}
+		svc, gate, token := remoteService(t, remote)
+		asked := answer(t, gate, approval.DecisionDeny)
+		if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"click", selector}, nil); apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
+			t.Fatalf("err = %v", err)
+		}
+		<-asked
+	})
+}
+
+func TestIconWords(t *testing.T) {
+	for _, tc := range []struct {
+		values []string
+		want   string
+	}{
+		{[]string{"icon-zoom-out"}, "zoom out"},
+		{[]string{"fa-trash_can"}, "trash can"},
+		{[]string{"bi-x-lg", "close"}, "x lg close"},
+		{[]string{"icon", "svg"}, ""},
+		{nil, ""},
+	} {
+		if got := iconWords(tc.values); got != tc.want {
+			t.Errorf("iconWords(%q) = %q, want %q", tc.values, got, tc.want)
+		}
+	}
+}
+
 func TestSnapshotIconName(t *testing.T) {
 	text := "- button \"Pay\" [ref=e1]\n- generic [ref=e2] hint=\"icon:fa-trash_can\" clickable"
 	if got := snapshotIconName(text, "e2"); got != "trash can" {
