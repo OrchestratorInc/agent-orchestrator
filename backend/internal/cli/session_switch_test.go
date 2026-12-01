@@ -440,3 +440,14 @@ func TestSessionRestoreWithModelRefusesLiveSession(t *testing.T) {
 		t.Fatalf("restores = %v", calls.restores)
 	}
 }
+
+func TestSessionSwitchToOwnAgentWithoutPicksDoesNotRestore(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.terminated = true
+	writeRunFileFor(t, cfg, srv)
+	_, _, _ = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "switch", "demo-1", "claude-code")
+	if len(calls.restores) != 0 || len(calls.switches) != 1 {
+		t.Fatalf("switches = %v restores = %v, want the daemon's switch only", calls.switches, calls.restores)
+	}
+}

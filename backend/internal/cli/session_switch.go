@@ -152,7 +152,7 @@ Run ao agent ls for the agents you can switch to.`,
 				}
 				// A terminated session has no agent to switch in place: a new model
 				// or effort for its own agent restores it on them instead.
-				if res.Session.IsTerminated && agent == res.Session.Harness && opts.permission == "" {
+				if res.Session.IsTerminated && agent == res.Session.Harness && opts.permission == "" && (opts.model != "" || opts.effort != "") {
 					return ctx.restoreOnPicks(cmd.Context(), cmd.OutOrStdout(), id, agent, opts)
 				}
 				return ctx.switchSession(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), id, agent, opts)

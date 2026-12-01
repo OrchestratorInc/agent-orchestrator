@@ -3853,6 +3853,7 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrSessionMoved)
 	}
 	picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
+	savePicks := func() error { return nil }
 	if picks != (RestoreSettings{}) {
 		// Checked before anything is written, so a refused pick changes nothing.
 		if !rec.IsTerminated {
@@ -3863,11 +3864,21 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 		}
 		if model != rec.Metadata.Model || effort != rec.Metadata.Effort {
-			// ponytail: the pick is kept even if the relaunch then fails; the
-			// user asked for it, and the next restore retries on it.
+			// The relaunch reads the pick from rec; it is saved only once every
+			// guard below has passed, so a refused restore leaves the session as it was.
 			rec.Metadata.Model, rec.Metadata.Effort = model, effort
-			if err := m.store.UpdateSession(ctx, rec); err != nil {
-				return RestoreResult{}, fmt.Errorf("restore %s: save model: %w", id, err)
+			savePicks = func() error {
+				// ponytail: the pick is kept even if the relaunch then fails; the
+				// user asked for it, and the next restore retries on it.
+				current, err := m.getRecord(ctx, id)
+				if err == nil {
+					current.Metadata.Model, current.Metadata.Effort = model, effort
+					err = m.store.UpdateSession(ctx, current)
+				}
+				if err != nil {
+					return fmt.Errorf("restore %s: save model: %w", id, err)
+				}
+				return nil
 			}
 		}
 	}
@@ -3917,6 +3928,9 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 			}
 		}
 		meta.RuntimeHandleID, meta.RuntimeLaunchID = "", ""
+		if err := savePicks(); err != nil {
+			return RestoreResult{}, err
+		}
 		if err := m.lcm.MarkSpawned(ctx, id, meta); err != nil {
 			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 		}
@@ -3947,6 +3961,9 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	ws, err := m.restoreSessionWorkspace(ctx, project, rec)
 	if err != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: workspace: %w", id, err)
+	}
+	if err := savePicks(); err != nil {
+		return RestoreResult{}, err
 	}
 	return m.relaunchRestoredSession(ctx, rec, project, ws)
 }

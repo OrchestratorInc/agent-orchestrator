@@ -206,3 +206,21 @@ func TestRestoreWithSettingsEffortOnlyKeepsDefaultModel(t *testing.T) {
 		})
 	}
 }
+
+// A valid pick is saved only once the restore's own guards pass.
+func TestRestoreWithSettingsRefusedByLaterGuardKeepsSavedModel(t *testing.T) {
+	f := newTerminatedSession(t, domain.SessionModeTUI)
+	ctx := context.Background()
+	rec, _, _ := f.store.GetSession(ctx, f.rec.ID)
+	rec.Metadata.WorkspacePath = ""
+	if err := f.manager.store.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.RestoreWithSettings(ctx, rec.ID, RestoreSettings{Model: "opus"}); !errors.Is(err, ErrIncompleteHandle) {
+		t.Fatalf("err = %v, want ErrIncompleteHandle", err)
+	}
+	stored, _, _ := f.store.GetSession(ctx, rec.ID)
+	if stored.Metadata.Model != "fable" || stored.Metadata.Effort != "high" {
+		t.Fatalf("a refused restore saved model=%q effort=%q", stored.Metadata.Model, stored.Metadata.Effort)
+	}
+}
