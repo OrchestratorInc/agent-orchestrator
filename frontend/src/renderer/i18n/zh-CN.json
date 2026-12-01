@@ -5498,6 +5498,7 @@
 	"bots.sidebar.title": "机器人",
 	"bots.sidebar.open": "打开 {{name}}",
 	"bots.sidebar.fromYou": "你：{{text}}",
+	"bots.sidebar.actions": "{{name}} 的机器人操作",
 	"bots.board.filter": "按机器人筛选",
 	"bots.board.chip": "{{name}}（{{count}}）",
 	"bots.board.startedBy": "由 {{name}} 启动",
