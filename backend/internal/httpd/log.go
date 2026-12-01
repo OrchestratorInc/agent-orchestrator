@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -36,6 +37,13 @@ func requestLogger(log *slog.Logger, sink ports.EventSink) func(http.Handler) ht
 
 type captureHTTPErrorFunc func(context.Context, error, map[string]string, string, telemetrymeta.SafeRoute, telemetrymeta.FailureSite)
 
+func logPath(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/hooks/") {
+		return "/hooks/{hookKey}"
+	}
+	return r.URL.Path
+}
+
 func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTTPError captureHTTPErrorFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +54,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 				attrs := []any{
 					"id", middleware.GetReqID(r.Context()),
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", logPath(r),
 					"status", ww.Status(),
 					"bytes", ww.BytesWritten(),
 					"duration", time.Since(start),
@@ -90,7 +98,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					if groupCode == "" {
 						groupCode = strconv.Itoa(ww.Status())
 					}
-					sentryFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, groupCode)
+					sentryFingerprint := telemetrymeta.FingerprintWithID(capErr, "httpd", "http_request", r.Method, path, groupCode)
 					posthogFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, strconv.Itoa(ww.Status()), errorKind, errorCode)
 					if sink != nil {
 						payload := map[string]any{
@@ -218,5 +226,5 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 		"error_type": errorType,
 		"error_code": errorCode,
 		"area":       sentryobs.Area(captured.Err, errorCode),
-	}, telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, errorCode), route, captured.FailureSite)
+	}, telemetrymeta.FingerprintWithID(captured.Err, "httpd", "http_request", r.Method, path, errorCode), route, captured.FailureSite)
 }

@@ -40,7 +40,7 @@ export function ComputerUsePanel({ entries, sessionId }: { entries: ComputerUseT
 				{latest?.screenshot ? (
 					<Pressable
 						aria-label={t("computerUse.openScreenshot", { step: latest.label })}
-						className="block w-full cursor-zoom-in overflow-hidden rounded-md border border-border bg-settings-row transition-opacity duration-150 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+						className="block w-full cursor-zoom-in overflow-hidden rounded-md border border-border bg-settings-row focus-visible:ring-2 focus-visible:ring-ring"
 						onClick={() => setOpened({ url: latest.screenshot!, label: latest.label })}
 					>
 						<img

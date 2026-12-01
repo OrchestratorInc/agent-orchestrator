@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { reconcileRows } from "./rowSharing";
 import { ApiError, getNotifications, getSessions, type DashboardSession, type DashboardStats, type OrchestratorLink, type ProjectInfo } from "./api";
 import { sameArchiveSummary, type ArchiveSummary } from "./archive/archiveSummary";
-import { isConfigured, type ServerConfig } from "./config";
+import type { SavedBoard } from "./boardSnapshot";
+import { hostMachineIdentity, isConfigured, type ServerConfig } from "./config";
 import { connectToHost } from "./connectRuntime";
 import { shouldKeepPolling, userFacingError } from "./connectionError";
 import type { Endpoint } from "./endpoints";
@@ -10,6 +11,7 @@ import { findHost, type Host } from "./hosts";
 import { EMPTY_LINK_TRACKER, failedPollOutcome, recordPoll, SLOW_POLL_MS, type LinkTracker, type PollOutcome } from "./linkHealth";
 import { machineAppearance, type MachineAppearance } from "./machineAppearance";
 import { pollIntervalFor } from "./pollInterval";
+import { RE_RACE_COOLDOWN_MS, recoveryDelayMs } from "./reRace";
 import { sameServerConfig } from "./sameConfig";
 import { shouldRaceForUpgrade, UPGRADE_RACE_CHECK_MS } from "./upgradeRace";
 
@@ -77,6 +79,55 @@ type Runner = { config: ServerConfig | null; refresh: () => Promise<void>; stop:
 type Publish = (patch: Partial<HostSnapshot>) => void;
 type RunnerSeed = { config: ServerConfig; connected: true };
 
+/**
+ * Where every other machine's last board is kept on the phone: the same store,
+ * key and saver as the selected machine's (see boardSnapshot), so leaving the
+ * app writes them all and forgetting a machine deletes its board.
+ */
+export type OtherHostBoards = {
+	load(machine: string): Promise<SavedBoard | null>;
+	save(board: Omit<SavedBoard, "v">): void;
+};
+
+/** The board to save for a machine whose poll just answered. */
+function boardToSave(snapshot: HostSnapshot): Omit<SavedBoard, "v"> {
+	return {
+		machine: hostMachineIdentity(snapshot.hostId),
+		savedAt: snapshot.lastSyncAt,
+		sessions: snapshot.sessions,
+		orchestrators: snapshot.orchestrators,
+		projects: snapshot.projectsKnown ? snapshot.projects : null,
+		archive: snapshot.archive ?? null,
+		stats: snapshot.stats,
+		notificationsUnread: snapshot.notificationsUnread,
+	};
+}
+
+/**
+ * A machine's saved board laid under the snapshot of one that has not answered
+ * since launch, so a machine that is off still shows its last rows, its dot
+ * aged by when they were saved. Once a poll has answered, a saved board never
+ * replaces its rows: it only stands in for a project list that poll could not
+ * send (a list it did send, even an empty one, is what the machine has). Null
+ * when there is nothing to take from it.
+ */
+export function withSavedBoard(snapshot: HostSnapshot, saved: SavedBoard): HostSnapshot | null {
+	if (snapshot.lastSyncAt > 0) {
+		if (snapshot.projectsKnown || saved.projects === null) return null;
+		return { ...snapshot, projects: saved.projects, projectsKnown: true };
+	}
+	return {
+		...snapshot,
+		sessions: saved.sessions,
+		orchestrators: saved.orchestrators,
+		archive: saved.archive,
+		stats: saved.stats,
+		notificationsUnread: saved.notificationsUnread,
+		...(snapshot.projectsKnown ? {} : { projects: saved.projects ?? [], projectsKnown: saved.projects !== null }),
+		lastSyncAt: saved.savedAt,
+	};
+}
+
 export function verifiedHostSnapshot(hostId: string, snapshot: HostSnapshot | undefined): VerifiedHostSnapshot | null {
 	if (snapshot?.hostId !== hostId || snapshot.connection !== "open" || snapshot.config?.hostId !== hostId) return null;
 	return snapshot as VerifiedHostSnapshot;
@@ -94,6 +145,10 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 	let projectsKnown = previous?.projectsKnown ?? false;
 	let busy: Promise<void> | null = null;
 	let tracker = previous?.linkTracker ?? EMPTY_LINK_TRACKER;
+	// When this machine stopped answering, or 0 while it answers. Tries are paced
+	// by how long it has been out (see recoveryDelayMs), so one that comes back
+	// after a short outage is found within seconds.
+	let outageSince = 0;
 	const runner: Runner = {
 		config: seed?.config ?? null,
 		refresh: () => {
@@ -112,6 +167,10 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 		if (timer) clearTimeout(timer);
 		if (!stopped) timer = setTimeout(() => void runner.refresh(), ms);
 	};
+	const retryAfterOutage = () => {
+		if (!outageSince) outageSince = Date.now();
+		schedule(recoveryDelayMs(Date.now() - outageSince));
+	};
 	const connect = async () => {
 		if (stopped) return;
 		// A saved address is not verified after a network change. A mounted chat
@@ -129,10 +188,17 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 				// An incompatible host answered; nothing answering at all is a failed race.
 				record(incompatible ? "answered-error" : "no-answer");
 				update({ config: null, connection: "closed", loading: false, error: incompatible ? "Orchestrator versions are incompatible. Update Orchestrator on this phone and the machine." : "Host is unreachable", errorStatus: incompatible ? 426 : null });
-				schedule(15_000);
+				// An incompatible machine answered: it is not out, and trying sooner
+				// cannot change its version. If it stops answering later (restarting
+				// to update), that is a new outage.
+				if (incompatible) {
+					outageSince = 0;
+					schedule(RE_RACE_COOLDOWN_MS);
+				} else retryAfterOutage();
 				return;
 			}
 			runner.config = result.config;
+			reconnectAfterRepair(result);
 			update({ config: result.config, connection: "connecting", endpoints: host.endpoints });
 			await poll();
 		} catch (cause) {
@@ -140,8 +206,23 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 			runner.config = null;
 			update({ config: null, connection: "closed", loading: false, error: userFacingError(cause), errorStatus: null });
 			record("no-answer");
-			schedule(15_000);
+			retryAfterOutage();
 		}
+	};
+	// A late fallback to the kept password left `result.config` with the token
+	// the machine refused: its first poll gets 401 and the runner stops. Connect
+	// again, with the stored password, unless another connection replaced it.
+	// `inUse` is the config the runner holds for this result: the result's own,
+	// or the one it kept because the result named the same connection.
+	const reconnectAfterRepair = (result: { config: ServerConfig; credentialRepair?: Promise<boolean> }, inUse: ServerConfig = result.config) => {
+		void result.credentialRepair?.then(async (repaired) => {
+			const ours = () => !stopped && (runner.config === inUse || runner.config === null);
+			if (!repaired || !ours()) return;
+			if (busy) await busy.catch(() => {});
+			if (!ours()) return;
+			runner.config = null;
+			void runner.refresh();
+		});
 	};
 	const checkUpgrade = async () => {
 		const current = runner.config;
@@ -158,9 +239,20 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 			})) return;
 			lastRaceAt = Date.now();
 			const result = await connectToHost(host.id);
-			if (stopped || !connected || runner.config !== current || !result.ok || result.hostId !== host.id) return;
-			if (sameServerConfig(current, result.config)) return;
+			if (stopped || !result.ok || result.hostId !== host.id) return;
+			if (!connected || runner.config !== current) {
+				// A poll refused the token meanwhile and dropped the connection: a
+				// late repair from this race is what brings it back.
+				if (runner.config === null) reconnectAfterRepair(result, current);
+				return;
+			}
+			if (sameServerConfig(current, result.config)) {
+				// Same connection, same refused token: a late repair still applies to it.
+				reconnectAfterRepair(result, current);
+				return;
+			}
 			runner.config = result.config;
+			reconnectAfterRepair(result);
 			connected = false;
 			update({ config: result.config, connection: "connecting", loading: true, endpoints: known });
 			// An old-endpoint poll may still own `busy`; wait for it to finish
@@ -182,6 +274,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 			const answer = await getSessions(c, "all");
 			if (stopped || runner.config !== c) return;
 			record(Date.now() - startedAt > SLOW_POLL_MS ? "slow" : "ok");
+			outageSince = 0;
 			if (answer.projects !== null) {
 				lastProjects = answer.projects;
 				projectsKnown = true;
@@ -192,8 +285,9 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 				loading: false,
 				error: null,
 				errorStatus: null,
-				projects: lastProjects,
-				projectsKnown,
+				// With no list known from this machine yet, a failed /projects leaves
+				// the snapshot's (a saved board's) list rather than blanking it.
+				...(projectsKnown ? { projects: lastProjects, projectsKnown } : {}),
 				sessions: answer.sessions,
 				archive: answer.archive ?? null,
 				orchestrators: answer.orchestrators,
@@ -224,6 +318,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 			if (status === undefined || status === 421) {
 				runner.config = null;
 				update({ config: null }); // An old address is no longer verified for actions.
+				if (status === undefined && !outageSince) outageSince = Date.now();
 				schedule(2_000); // Race LAN/tunnel again after a network change.
 			} else schedule(pollIntervalFor(c));
 		}
@@ -242,15 +337,17 @@ export function startVerifiedOtherHost(host: Host, snapshot: HostSnapshot, publi
 }
 
 /** The selected host keeps its existing store/poll. These runners own every other paired host. */
-export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appActive: boolean) {
+export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appActive: boolean, boards: OtherHostBoards) {
 	const [snapshots, setSnapshots] = useState<Record<string, HostSnapshot>>({});
 	const snapshotsRef = useRef<Record<string, HostSnapshot>>({});
 	const runners = useRef(new Map<string, { generation: number; runner: Runner; host: Host }>());
 	const generations = useRef(new Map<string, number>());
 	const hostsRef = useRef(hosts);
 	const appActiveRef = useRef(appActive);
+	const boardsRef = useRef(boards);
 	hostsRef.current = hosts;
 	appActiveRef.current = appActive;
+	boardsRef.current = boards;
 
 	const commitSnapshots = useCallback((update: (current: Record<string, HostSnapshot>) => Record<string, HostSnapshot>) => {
 		const next = update(snapshotsRef.current);
@@ -281,6 +378,10 @@ export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appA
 				if (Object.keys(patch).every((key) => next[key as keyof HostSnapshot] === previous[key as keyof HostSnapshot])) return current;
 				return { ...current, [host.id]: next };
 			});
+			// A poll that answered (or its unread count after it): kept for the next
+			// launch, when this machine may not answer at all.
+			const saved = snapshotsRef.current[host.id];
+			if (("lastSyncAt" in patch || "notificationsUnread" in patch) && saved?.lastSyncAt) boardsRef.current.save(boardToSave(saved));
 		};
 		const runner = build(publish);
 		if (!runner) return false;
@@ -290,7 +391,27 @@ export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appA
 		return true;
 	}, [commitSnapshots, stopRunner]);
 
+	// Each machine's saved board is read once, for the first runner started
+	// before it has answered.
+	const restoreSavedBoard = useCallback((host: Host) => {
+		void boardsRef.current.load(hostMachineIdentity(host.id)).catch(() => null).then((saved) => {
+			if (!saved) return;
+			const outcome: { restored: HostSnapshot | null; live: boolean } = { restored: null, live: false };
+			commitSnapshots((current) => {
+				// Gone (forgotten, or the selected machine now), or nothing to take.
+				const snapshot = current[host.id];
+				outcome.restored = snapshot && runners.current.has(host.id) ? withSavedBoard(snapshot, saved) : null;
+				outcome.live = Boolean(snapshot?.lastSyncAt);
+				return outcome.restored ? { ...current, [host.id]: outcome.restored } : current;
+			});
+			// A poll answered first and saved its board without the project list it
+			// could not send: saved again, with the list, for the next launch.
+			if (outcome.restored && outcome.live) boardsRef.current.save(boardToSave(outcome.restored));
+		});
+	}, [commitSnapshots]);
+
 	const startColdRunner = useCallback((host: Host): boolean => {
+		const neverSynced = !snapshotsRef.current[host.id]?.lastSyncAt;
 		commitSnapshots((current) => ({
 			...current,
 			[host.id]: {
@@ -303,8 +424,10 @@ export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appA
 				loading: true,
 			},
 		}));
-		return installRunner(host, (publish) => startOtherHost(host, snapshotsRef.current[host.id], publish));
-	}, [commitSnapshots, installRunner]);
+		const started = installRunner(host, (publish) => startOtherHost(host, snapshotsRef.current[host.id], publish));
+		if (started && neverSynced) restoreSavedBoard(host);
+		return started;
+	}, [commitSnapshots, installRunner, restoreSavedBoard]);
 
 	const startSeededRunner = useCallback((host: Host, snapshot: VerifiedHostSnapshot): boolean => (
 		installRunner(host, (publish) => startVerifiedOtherHost(host, snapshot, publish))

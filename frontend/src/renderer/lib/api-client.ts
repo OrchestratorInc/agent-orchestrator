@@ -7,6 +7,7 @@ import { IS_DEV } from "./is-dev";
 import { captureRendererEvent } from "./telemetry";
 import { captureApiErrorToSentry } from "./sentry";
 import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { errorIdOf, type ErrorId } from "../../../../packages/shared/telemetry/error-id";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -106,6 +107,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/readiness",
 	"/api/v1/agents/readiness/ensure",
 	"/api/v1/agents/{agent}/auth",
+	"/api/v1/agents/{agent}/endpoint",
 	"/api/v1/agents/{agent}/auth/operations",
 	"/api/v1/agents/{agent}/auth/operations/{operationId}",
 	"/api/v1/agents/{agent}/auth/operations/{operationId}/code",
@@ -143,6 +145,12 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/import",
 	"/api/v1/imports/prepare-git",
 	"/api/v1/imports/validate",
+	"/api/v1/approvals",
+	"/api/v1/approvals/stream",
+	"/api/v1/approvals/{id}/decision",
+	"/api/v1/approvals/audit",
+	"/api/v1/approvals/policy",
+	"/api/v1/approvals/sites",
 	"/api/v1/notifications",
 	"/api/v1/notifications/{id}",
 	"/api/v1/notifications/read-all",
@@ -490,6 +498,14 @@ export function apiErrorCode(error: unknown): string | undefined {
 		if (typeof body.code === "string" && body.code !== "") return body.code;
 	}
 	return undefined;
+}
+
+/**
+ * The error ID from the daemon's error envelope, or from an error thrown with
+ * that envelope as its cause: the ten digits naming the place and cause.
+ */
+export function apiErrorId(error: unknown): ErrorId | undefined {
+	return errorIdOf(error);
 }
 
 /** Structured recovery metadata from the daemon's stable error envelope. */

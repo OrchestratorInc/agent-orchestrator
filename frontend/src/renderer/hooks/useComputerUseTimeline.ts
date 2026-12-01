@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient, getApiBaseUrl } from "../lib/api-client";
 import { isLocal } from "../lib/hosts";
-import type { WorkspaceSession } from "../types/workspace";
+import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 
 export type ComputerUseTimelineEntry = components["schemas"]["ComputerUseTimelineEntry"];
 
@@ -16,6 +16,16 @@ export const computerUseTimelineQueryKey = (sessionId: string) => ["computer-use
  */
 export function localComputerUseSessionId(session: WorkspaceSession | undefined, hostId: string | undefined): string | undefined {
 	return session && !session.cloud && (!hostId || isLocal(hostId)) ? session.id : undefined;
+}
+
+/**
+ * Whether a session's timeline is polled: while it runs and its computer-use
+ * calls can happen, because agents may use this computer or another one is
+ * chosen. Only the session on screen mounts a SessionView and its inspector,
+ * and both pass this, so they poll on the same terms.
+ */
+export function pollsComputerUseTimeline(session: WorkspaceSession | undefined, callsCanRun: boolean): boolean {
+	return callsCanRun && session !== undefined && sessionIsActive(session);
 }
 
 /**

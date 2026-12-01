@@ -123,6 +123,7 @@ type Store interface {
 	CompleteEditDelivery(ctx context.Context, conversationID, clientMessageID, sourceBranchID, activeBranchID string, turn domain.ConversationTurn, now time.Time) error
 	RejectEditDelivery(ctx context.Context, conversationID, clientMessageID string, kind domain.ConversationEditRejectionKind, message string, now time.Time) error
 	CancelQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) error
+	DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error)
 	CancelAllQueuedTurns(ctx context.Context, conversationID string, now time.Time) (int, error)
 	CancelQueuedTurnByID(ctx context.Context, conversationID, turnID string, now time.Time) error
 	QueuedTurnMessage(ctx context.Context, conversationID, turnID string) (domain.ConversationMessage, error)
@@ -223,7 +224,11 @@ type Controller struct {
 	// workspacePath is the worktree whose files are snapshotted before each turn
 	// and restored by a rollback.
 	workspacePath string
-	started       time.Time
+	// dataDir holds the session's shared skills; a review's controller has none.
+	dataDir string
+	// skillSharing reports the skill sharing setting; nil is off.
+	skillSharing func(context.Context) bool
+	started      time.Time
 
 	conv                   ports.ChatConversation
 	backgroundMu           sync.Mutex
@@ -314,9 +319,10 @@ type Controller struct {
 	// queue that interrupt cancels. Zero means nothing is being cancelled.
 	cancelQueuedAt time.Time
 	// handoff closes source-controller intake while ownership is being changed.
-	// Interface drain keeps dispatching accepted rows; interface interrupt and an
-	// idle branch mutation stop dispatch entirely. The target controller is not
-	// started until this controller reports quiescent and is closed.
+	// Interface drain keeps dispatching accepted rows, except a held queue during
+	// an account move; interface interrupt and an idle branch mutation stop
+	// dispatch entirely. The target controller is not started until this
+	// controller reports quiescent and is closed.
 	handoff controllerHandoff
 	// handoffInterrupted is the provider turn an interrupt-policy handoff
 	// stopped, so the move can say on that exact turn why it ended.
@@ -1071,6 +1077,20 @@ type nativeHistoryTurn struct {
 	activities     map[string]int
 	// steers counts the user-message fingerprints of inputs steered into this turn.
 	steers map[string]int
+	// assistantText holds the turn's assistant messages, in order.
+	assistantText []string
+}
+
+// nativeHistoryReplyText is a turn's whole reply without whitespace, so it
+// compares the same however the reply was divided into messages.
+func nativeHistoryReplyText(parts []string) string {
+	var text strings.Builder
+	for _, part := range parts {
+		for _, field := range strings.Fields(part) {
+			text.WriteString(field)
+		}
+	}
+	return text.String()
 }
 
 func nativeHistoryMessageFingerprint(role domain.MessageRole, text string) string {
@@ -1210,6 +1230,9 @@ func indexNativeHistoryTurnsForHarness(
 			continue
 		}
 		candidate.messages[nativeHistoryFingerprintForHarness(harness, message.Role, nativeHistoryMessageText(message))]++
+		if message.Role == domain.MessageRoleAssistant {
+			candidate.assistantText = append(candidate.assistantText, message.Text)
+		}
 		rememberProviderItem(message.ProviderItemID, candidate)
 		if message.Role == domain.MessageRoleUser && candidate.text == "" {
 			candidate.text = nativeHistoryMessageText(message)
@@ -1480,6 +1503,21 @@ func reconcileNativeHistoryForHarness(
 		}
 		return match
 	}
+	// A steer taken mid-reply ends AO's live message where it arrived. The
+	// provider's own history keeps that reply whole, or divides it elsewhere, so
+	// no replayed message equals a recorded one. When the turn's whole replayed
+	// reply is the reply AO recorded in parts, all of it is already projected.
+	replayedReply := make(map[*nativeHistoryTurn][]string)
+	for _, event := range events {
+		if candidate := mapped[event.ProviderTurnID]; candidate != nil && event.Kind == ports.ChatEventMessageCompleted {
+			replayedReply[candidate] = append(replayedReply[candidate], event.Text)
+		}
+	}
+	sameReply := make(map[*nativeHistoryTurn]bool)
+	for candidate, parts := range replayedReply {
+		sameReply[candidate] = len(candidate.steers) > 0 && len(candidate.assistantText) > 1 &&
+			nativeHistoryReplyText(parts) == nativeHistoryReplyText(candidate.assistantText)
+	}
 	// A native provider may omit persisted item ids even though its live stream
 	// supplied them. Codex does this today: a live assistant message can be
 	// `msg_...`, while thread/read later calls the same item `item-2`. Stable turn
@@ -1509,6 +1547,9 @@ func reconcileNativeHistoryForHarness(
 		}
 		if fingerprint, ok := nativeHistoryEventFingerprintForHarness(harness, event); ok && candidate.messages[fingerprint] > 0 {
 			candidate.messages[fingerprint]--
+			matched = true
+		}
+		if event.Kind == ports.ChatEventMessageCompleted && sameReply[candidate] {
 			matched = true
 		}
 		if event.Kind == ports.ChatEventActivityCompleted {
@@ -1686,6 +1727,11 @@ func (c *Controller) sendLocked(
 			queuedAhead = true
 		} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
 			return domain.ConversationTurn{}, err
+		}
+		if !queuedAhead && !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
+			if queuedAhead, err = c.queueHeld(ctx); err != nil {
+				return domain.ConversationTurn{}, err
+			}
 		}
 	}
 	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead)
@@ -2086,7 +2132,7 @@ func (c *Controller) dispatch(
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
 	msg.Settings = c.turnSettings()
-	msg = excerptDeliveryMessage(msg)
+	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
 		if len(followers) > 0 {
@@ -2143,8 +2189,13 @@ func (c *Controller) dispatch(
 		// provider id, so looking one up by the empty string would hit whichever
 		// undispatched turn the database returned first.
 		completedAt := c.now()
-		if settleErr := c.store.SettleTurnByID(
-			ctx, turnID, domain.TurnStateFailed, err.Error(), completedAt); settleErr != nil {
+		var settleErr error
+		if holds, ok := c.store.(queueHoldStore); ok {
+			settleErr = holds.SettleRefusedBatchLead(ctx, turnID, followers, err.Error(), completedAt)
+		} else {
+			settleErr = c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, err.Error(), completedAt)
+		}
+		if settleErr != nil {
 			c.log.Error("failed to settle turn after send error", "error", settleErr)
 		}
 		return domain.ConversationTurn{
@@ -2405,6 +2456,9 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	if !allowDispatch {
 		return nil
 	}
+	if held, err := c.queueHeld(ctx); err != nil || held {
+		return err
+	}
 
 	take := limit
 	for {
@@ -2564,7 +2618,23 @@ func (c *Controller) BeginHandoff(
 				c.AbortHandoff()
 				return fmt.Errorf("check queued turns before handoff: %w", err)
 			case policy == domain.SessionInterfaceTransitionDrain:
-				if err := c.drainLocked(ctx, true); err != nil {
+				held, err := c.queueHeld(ctx)
+				if err == nil && held {
+					var transition domain.SessionInterfaceTransition
+					var active bool
+					transition, active, err = activeTransition(ctx, c.store, c.sessionID)
+					if err == nil && transition.AccountMove() {
+						c.sendMu.Unlock()
+						return nil
+					}
+					if err == nil && active {
+						err = releaseHeldQueue(ctx, c.store, c.conversation.ID)
+					}
+				}
+				if err == nil {
+					err = c.drainLocked(ctx, true)
+				}
+				if err != nil {
 					c.sendMu.Unlock()
 					c.AbortHandoff()
 					return fmt.Errorf("drain queued turns during handoff: %w", err)
@@ -2987,8 +3057,15 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			return fmt.Errorf("check running turns: %w", err)
 		}
 		if len(providerTurnIDs) == 0 {
+			var dropped int64
+			if expectedTurnID != "" {
+				dropped, err = c.store.DropQueuedTurns(ctx, c.conversation.ID, cutoff, c.now())
+			}
 			c.sendMu.Unlock()
-			return ErrNoActiveTurn
+			if err == nil && dropped == 0 {
+				err = ErrNoActiveTurn
+			}
+			return err
 		}
 		// The list uses the snapshot's visibility and ordering rules, so its first
 		// row is the same running turn whose Working bar the user pressed Stop on.
@@ -3659,15 +3736,34 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.ProviderTurnID == "" || event.Text == "" {
 			return nil
 		}
-		return c.store.AppendImportedUserMessage(ctx, c.conversation.ID, event.ProviderTurnID,
+		// A transcript records no sender. A prompt that is, whole, AO Cloud's
+		// pull request feedback (a session moved here from AO Cloud) is AO's,
+		// and reads as the event it reports, not as the person's message.
+		origin := domain.MessageOriginHuman
+		if domain.IsCloudPullRequestFeedback(event.Text) {
+			origin = domain.MessageOriginAutomation
+		}
+		err := c.store.AppendImportedUserMessage(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationMessage{
 				ID:              c.newID(),
 				Role:            domain.MessageRoleUser,
-				Origin:          domain.MessageOriginHuman,
+				Origin:          origin,
 				Text:            event.Text,
 				ProviderItemID:  event.ProviderItemID,
 				ClientMessageID: event.ClientMessageID,
 			}, now)
+		if errors.Is(err, domain.ErrNoConversationTurn) {
+			// The turn's start was already archived under this replay identity by
+			// an earlier import that matched it to another AO turn. ACP agents
+			// without message ids (agy) number replay turns by position, and a
+			// later replay can match the same position differently. The earlier
+			// import already showed this prompt, so skip it: failing here would
+			// fail every resume of the session.
+			c.log.Warn("skipped imported user message: its provider turn was never recorded",
+				"session", c.sessionID, "providerTurn", event.ProviderTurnID, "event", event.ProviderEventID)
+			return nil
+		}
+		return err
 
 	case ports.ChatEventTurnCompleted:
 		message := ""
@@ -3684,6 +3780,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if err := c.store.SettleTurnWithFailureCode(
 			ctx, c.conversation.ID, event.ProviderTurnID, state, message, failureCode, event.UsageLimitResetsAt, now); err != nil {
 			return err
+		}
+		if holds, ok := c.store.(queueHoldStore); ok && (state == domain.TurnStateCompleted || errors.Is(event.Err, ports.ErrChatPromptStalled)) &&
+			(event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()) {
+			if err := holds.ReleaseConversationQueueAfterTurn(ctx, c.conversation.ID, event.ProviderTurnID); err != nil {
+				return err
+			}
 		}
 		if event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID() {
 			// Best effort: a turn that ends without its artifact list still ended.
@@ -3918,20 +4020,26 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		// row: after a restart the reclaim figures are gone from memory, and a
 		// conversation that silently lost half its history with nothing to mark where
 		// reads as if the agent simply forgot.
+		status := compactionStatus(event)
 		if err := c.store.UpsertActivity(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationActivity{
 				ID:     c.newID(),
 				Kind:   domain.ActivityKindSystem,
-				Status: domain.ActivityStatusCompleted,
+				Status: status,
 				// Falls back to a plain label rather than an empty row: a driver that
 				// reports a compaction without a summary still happened.
-				Summary: firstNonEmpty(event.Summary, "Compacted the conversation history"),
+				Summary: compactionSummary(event, status),
 				Detail:  compactionDetail(event),
 				// The provider's own item id, so a compaction replayed across a
-				// reconnect updates the existing row instead of adding a second.
+				// reconnect, or settling after it was reported running, updates the
+				// existing row instead of adding a second.
 				ProviderItemID: event.ProviderItemID,
 			}, now); err != nil {
 			return err
+		}
+		if status != domain.ActivityStatusCompleted {
+			// Running or failed: the history is still what it was.
+			return nil
 		}
 		return c.store.MarkCompacted(ctx, c.conversation.ID, now)
 
@@ -4105,6 +4213,10 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		c.reportInteractionResolved(ctx, "chat.input.resolved", now)
 	case ports.ChatEventCompacted:
 		if event.ProviderConversationID != "" && event.ProviderConversationID != c.conv.ProviderConversationID() {
+			return
+		}
+		if compactionStatus(event) == domain.ActivityStatusRunning {
+			// Under way, not settled: sends stay queued behind it.
 			return
 		}
 		c.mu.Lock()
@@ -4650,12 +4762,44 @@ func normalizeOrigin(origin domain.MessageOrigin) domain.MessageOrigin {
 // because the choice of kind is this projection's, not the provider's — and a
 // compaction rendered as a generic notice would lose the one thing that matters
 // about it: that the history above it is no longer what the agent sees.
+// compactionStatus is where a reported compaction stands. Drivers that only see
+// the finished compaction leave the status empty, which has always meant done.
+func compactionStatus(event ports.ChatEvent) domain.ActivityStatus {
+	switch event.ActivityStatus {
+	case domain.ActivityStatusRunning, domain.ActivityStatusFailed:
+		return event.ActivityStatus
+	default:
+		return domain.ActivityStatusCompleted
+	}
+}
+
+// compactionSummary is the row's one-line label. A failed compaction's Summary
+// is the provider's reason, which reads only after the label it explains.
+func compactionSummary(event ports.ChatEvent, status domain.ActivityStatus) string {
+	switch status {
+	case domain.ActivityStatusRunning:
+		return firstNonEmpty(event.Summary, "Compacting the conversation history")
+	case domain.ActivityStatusFailed:
+		if reason := strings.TrimSpace(event.Summary); reason != "" {
+			return "Could not compact the conversation history: " + reason
+		}
+		return "Could not compact the conversation history"
+	default:
+		return firstNonEmpty(event.Summary, "Compacted the conversation history")
+	}
+}
+
 func compactionDetail(event ports.ChatEvent) []byte {
 	merged := map[string]any{}
 	if len(event.Detail) > 0 {
 		_ = json.Unmarshal(event.Detail, &merged)
 	}
 	merged["event"] = "compaction"
+	if reason := strings.TrimSpace(event.Summary); compactionStatus(event) == domain.ActivityStatusFailed && reason != "" {
+		// The provider's reason, apart from the summary, so a client can show it
+		// under its own label.
+		merged["error"] = reason
+	}
 	encoded, err := json.Marshal(merged)
 	if err != nil {
 		return event.Detail
