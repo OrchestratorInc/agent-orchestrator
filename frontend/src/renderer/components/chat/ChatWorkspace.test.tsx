@@ -5454,6 +5454,29 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
+	it.each([
+		["a wheel down", (log: HTMLElement) => fireEvent.wheel(log, { deltaY: 300 })],
+		["a key down", (log: HTMLElement) => fireEvent.keyDown(log, { key: "PageDown" })],
+	])("lets %s in the transcript right after a tick click win over the click's re-aim", async (_name, input) => {
+		stubVirtualTimelineGeometry();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(100)} />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByTestId("chat-conversation-minimap");
+		stubGeometry(scrollbar, { scrollHeight: 900, clientHeight: 900, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[40]!.style.top) });
+		fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+		// Before the next frame, the reader scrolls on down from the click's landing.
+		input(log);
+		log.scrollTop += 700;
+		fireEvent.scroll(log);
+		const scrolled = log.scrollTop;
+		await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+		expect(log.scrollTop).toBe(scrolled);
+	});
+
 	it("re-aims a windowed tick click at the clicked prompt even after older history loads above it", async () => {
 		stubVirtualTimelineGeometry();
 		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });

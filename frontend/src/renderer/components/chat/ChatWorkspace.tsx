@@ -3560,6 +3560,9 @@ const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
  */
 const MINIMAP_TEXT_CLEARANCE_PX = 16;
 
+/** Keys that scroll the transcript, in either direction. */
+const TRANSCRIPT_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
 /** Pointer travel on the minimap before a press becomes a drag rather than a tick click. */
 const MINIMAP_DRAG_SLOP_PX = 3;
 
@@ -5970,6 +5973,8 @@ export function Timeline({
 		// concurrent stream commit cannot pull the reader back, and let the scroll
 		// itself decide: a wheel consumed by a nested scroller (a code block) never
 		// moves the log, so it must not unpin it.
+		// Either direction is newer navigation than a tick click's pending re-aim.
+		if (event.deltaY !== 0) cancelMarkerReaim();
 		if (event.deltaY < 0) {
 			noteReaderIntent();
 			holdScrollFollow(READER_INTENT_HOLD_MS);
@@ -5986,6 +5991,7 @@ export function Timeline({
 			releaseFollow();
 			return;
 		}
+		if (TRANSCRIPT_SCROLL_KEYS.has(event.key)) cancelMarkerReaim();
 		if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home" || (event.key === " " && event.shiftKey)) {
 			noteReaderIntent();
 			holdScrollFollow(READER_INTENT_HOLD_MS);
