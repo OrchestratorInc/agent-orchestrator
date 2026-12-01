@@ -617,6 +617,9 @@ type Manager struct {
 	computerUseMu     sync.Mutex
 	computerUse       func(context.Context) bool
 	computerUseRemote func(context.Context) (hostID, label string)
+	// computerUseSessionTarget is where a session that ran before starts
+	// computer use again; see SetComputerUseSessionTarget.
+	computerUseSessionTarget func(ctx context.Context, sessionID string) (hostID, label string, ok bool)
 	// computerUseBind reports a starting session's computer-use target.
 	computerUseBind func(sessionID, target string)
 	// computerUseSpawns holds the target each starting session saw, so its

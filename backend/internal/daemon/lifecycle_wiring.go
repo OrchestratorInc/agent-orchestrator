@@ -288,6 +288,7 @@ type sessionLifecycle interface {
 	SetComputerUseEnabled(enabled func(context.Context) bool)
 	SetComputerUseRemote(target func(context.Context) (hostID, label string))
 	SetComputerUseBinding(bind func(sessionID, target string))
+	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))
 	SetDevicesOffered(offered func() bool)
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	RetryVersionMoves(ctx context.Context) error

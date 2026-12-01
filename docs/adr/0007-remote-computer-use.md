@@ -32,14 +32,22 @@ On the computer that is used:
   (`PUT /api/v1/computer-use/remote/allow`, loopback-only), is off by default
   and needs Cua Driver installed to turn on.
 - `GET /api/v1/remote-computer-use/status` reports whether it is offered now.
-- `GET …/agent-tools` and `POST …/call` refuse with `COMPUTER_USE_REMOTE_OFF`
-  until the setting is on, and calls also need "Let agents use this computer"
-  on. They run through the same `Call` path as local calls: the same tool
+- `GET …/agent-tools` and `POST …/call` accept only a paired device's token.
+  The pairing password, the account token and loopback callers are refused
+  with `COMPUTER_USE_REMOTE_DEVICE_REQUIRED`. They also refuse with
+  `COMPUTER_USE_REMOTE_OFF` until the setting is on, and calls also need "Let
+  agents use this computer" on. The calling device's ID, not the request body,
+  keys its activity and screenshot folder, and its registered name is shown.
+  At most two calls from other computers run at once; more are refused with
+  `COMPUTER_USE_REMOTE_BUSY`. They run through the same `Call` path as local calls: the same tool
   allowlist, argument checks, foreground refusal and screenshot folder rules.
 - Screenshots come back base64-encoded in the response, since the caller cannot
   read this computer's files. Each is capped at 10 MB.
-- Calls from other computers keep their own screenshot folder and Cua Driver
-  session (`remote-<caller>-<session>`), so they never mix with local sessions.
+- Calls from other computers keep their own Cua Driver session
+  (`remote-<caller>-<session>`) and screenshot folder, under
+  `computer-use/_remote/`, a name no session ID can take, so they never mix
+  with local sessions. Those folders are removed 7 days after their newest
+  file. Screenshots go back by file name, never by this computer's paths.
 
 On the computer the agent runs on:
 
@@ -65,19 +73,24 @@ On the computer the agent runs on:
   prompt names the other computer. Each session's tool server is bound to the
   target it started with (`AO_COMPUTER_USE_TARGET`); after the user picks
   another, its calls are refused with `COMPUTER_USE_TARGET_CHANGED` rather than
-  acting on a computer its instructions do not name.
+  acting on a computer its instructions do not name. Each session's binding is
+  saved with the settings, so a chat restored after a restart starts again on
+  the computer its history names, and is refused the same way.
 - Calls from other computers cannot name a Cua Driver session; they always run
   in their own. One answer, screenshots included, stays within 64 MB: a
   screenshot that does not fit is left out and the result says so.
 
 ## Consequences
 
-Any device that can authenticate to a machine as a remote host can drive that
-machine's desktop once the user turns the new setting on. That includes
-devices using the pairing password, per-device tokens, and the account token
-shared by devices signed in to the same Orchestrator account. The setting's
-description says so. `ao remote-host require-device-credentials on` and
-`ao remote-host devices revoke` limit and revoke that set as before.
+Only paired devices can drive a machine's desktop once the user turns the new
+setting on. The pairing password and the account token, which travel in plain
+HTTP on a local network and grant the whole remote-host API, cannot: a machine
+that took over the target's address could otherwise collect one and use the
+desktop with it. A paired phone has a device token too, so it could call these
+routes; the desktop app never offers it, and `ao remote-host devices revoke`
+removes any device as before. A computer that reaches the other only with the
+pairing password or through the account must pair with a pairing code first;
+the refusal says so.
 
 Tunnel traffic, screenshots included, is readable by Cloudflare, as all tunnel
 traffic already is.

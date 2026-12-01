@@ -80,12 +80,16 @@ const (
 	// outlives its last screenshot; remoteSweepInterval spaces the sweeps.
 	remoteScopeMaxAge   = 7 * 24 * time.Hour
 	remoteSweepInterval = time.Hour
+	// maxRemoteCalls bounds the calls from other computers that run at once:
+	// each holds up to maxRemoteResponseBytes of screenshots while it answers.
+	maxRemoteCalls = 2
 )
 
 var (
 	remoteHostIDPattern      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 	unsafeScopeChars         = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	errRemoteSettingsCorrupt = errors.New("computeruse: remote settings file is damaged")
+	errRemoteSettingsCorrupt = apierr.Conflict("COMPUTER_USE_REMOTE_SETTINGS_DAMAGED", "This computer's settings for computer use on other computers are damaged. Choose \"This computer\" under \"Run computer use on\" in Settings > Computer use agents to reset them, then choose the other computer again if you want it.", nil)
+	errRemoteBusy            = apierr.TooManyRequests("COMPUTER_USE_REMOTE_BUSY", fmt.Sprintf("This computer is already running %d computer-use calls from other computers. Try again when one finishes.", maxRemoteCalls))
 	errRemoteHostMismatch    = errors.New("computeruse: another host answered at the remote host's address")
 	errRemoteOff             = apierr.Forbidden("COMPUTER_USE_REMOTE_OFF", "This computer does not let agents on other computers use it. Turn on \"Let agents on your other computers use this computer\" in Settings > Computer use agents on it.")
 )
@@ -140,13 +144,13 @@ type RemoteCallRequest struct {
 	Tool       string         `json:"tool"`
 	Arguments  map[string]any `json:"arguments,omitempty"`
 	SessionID  string         `json:"sessionId,omitempty" description:"The calling computer's AO session; with caller it names this computer's screenshot folder and Cua Driver session for the calls."`
-	Caller     string         `json:"caller,omitempty" description:"A random ID the calling computer keeps, so sessions with the same ID on two computers stay apart."`
-	CallerName string         `json:"callerName,omitempty" description:"The calling computer's name, shown here while its agents use this computer."`
+	Caller     string         `json:"caller,omitempty" description:"Ignored: the paired device whose token authenticated the call is its caller, so sessions with the same ID on two computers stay apart."`
+	CallerName string         `json:"callerName,omitempty" description:"The calling computer's name, shown here while its agents use this computer when its paired device has no registered name."`
 }
 
 // RemoteImage is a screenshot sent back to the calling computer.
 type RemoteImage struct {
-	Path     string `json:"path" description:"Where this computer saved it; the result's fields name this path."`
+	Path     string `json:"path" description:"The screenshot's file name; the result's fields name it where they name the screenshot."`
 	MimeType string `json:"mimeType"`
 	Data     string `json:"data" description:"The image, base64-encoded."`
 }
@@ -177,6 +181,18 @@ type remoteState struct {
 	// session's own panel: "local" or a host ID. Only entries naming the
 	// current target are kept.
 	Adopted map[string]string `json:"adopted,omitempty"`
+	// Bound is where each session's computer use was set up to run, kept
+	// across daemon restarts so a restored chat keeps the computer its
+	// history names.
+	Bound map[string]boundTarget `json:"bound,omitempty"`
+}
+
+// boundTarget is where one session's computer use was set up to run:
+// LocalTarget or a remote host ID, with that computer's name then.
+type boundTarget struct {
+	Target string    `json:"target"`
+	Label  string    `json:"label,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // remoteStore reads and writes remoteState. The Service's mutex guards it.
@@ -497,30 +513,90 @@ const maxBoundSessions = 1024
 
 // BindSession records where sessionID's computer use was set up to run:
 // LocalTarget or a remote host ID. Session starts and calls report it; either
-// being empty records nothing.
+// being empty records nothing. It is saved, so a chat restored after a restart
+// keeps its computer; the file is written only when the target changes.
+// Best effort.
 func (s *Service) BindSession(sessionID, target string) {
 	sessionID, target = strings.TrimSpace(sessionID), strings.TrimSpace(target)
-	if sessionID == "" || target == "" {
+	if sessionID == "" || target == "" || !scopePattern.MatchString(sessionID) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.bindings == nil {
-		s.bindings = map[string]string{}
+	state, err := s.remote.load()
+	if err != nil {
+		return
 	}
-	if _, ok := s.bindings[sessionID]; !ok && len(s.bindings) >= maxBoundSessions {
-		for session := range s.bindings {
-			delete(s.bindings, session)
-			break
+	previous, known := state.Bound[sessionID]
+	if known && previous.Target == target {
+		return
+	}
+	bound := boundTarget{Target: target, At: time.Now().UTC()}
+	switch {
+	case target == LocalTarget:
+	case state.Target != nil && state.Target.HostID == target:
+		bound.Label = state.Target.Label
+	}
+	next := state
+	next.Bound = make(map[string]boundTarget, len(state.Bound)+1)
+	for session, old := range state.Bound {
+		next.Bound[session] = old
+	}
+	if !known && len(next.Bound) >= maxBoundSessions {
+		oldest := ""
+		for session, old := range next.Bound {
+			if oldest == "" || old.At.Before(next.Bound[oldest].At) {
+				oldest = session
+			}
 		}
+		delete(next.Bound, oldest)
 	}
-	s.bindings[sessionID] = target
+	next.Bound[sessionID] = bound
+	_ = s.remote.save(next)
+}
+
+// SessionBinding is where sessionID's computer use runs when it starts again,
+// by host ID and name, or "" for both on this computer: the computer the user
+// moved it to from its own panel while that is still the current one, else the
+// one it was set up on. ok is false for a session never bound, which starts on
+// the current target like a new one.
+func (s *Service) SessionBinding(_ context.Context, sessionID string) (hostID, label string, ok bool) {
+	state, err := s.remoteState()
+	if err != nil {
+		return "", "", false
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	current := LocalTarget
+	if state.Target != nil {
+		current = state.Target.HostID
+	}
+	if state.Adopted[sessionID] == current {
+		if state.Target == nil {
+			return "", "", true
+		}
+		return state.Target.HostID, state.Target.Label, true
+	}
+	bound, known := state.Bound[sessionID]
+	if !known {
+		return "", "", false
+	}
+	if bound.Target == LocalTarget {
+		return "", "", true
+	}
+	label = bound.Label
+	if label == "" && state.Target != nil && state.Target.HostID == bound.Target {
+		label = state.Target.Label
+	}
+	if label == "" {
+		label = bound.Target
+	}
+	return bound.Target, label, true
 }
 
 // SessionTarget is where sessionID's computer-use calls run: LocalTarget or a
 // remote host ID. A session the user moved from its own panel runs on the
-// current target; another runs where it was set up. "" means this daemon has
-// not seen the session start or call since it started.
+// current target; another runs where it was set up. "" means the session's
+// start or calls were never seen.
 func (s *Service) SessionTarget(_ context.Context, sessionID string) (string, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if !scopePattern.MatchString(sessionID) {
@@ -537,9 +613,7 @@ func (s *Service) SessionTarget(_ context.Context, sessionID string) (string, er
 	if state.Adopted[sessionID] == current {
 		return current, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.bindings[sessionID], nil
+	return state.Bound[sessionID].Target, nil
 }
 
 // CurrentTarget names the other computer this computer's agents run computer
@@ -604,6 +678,11 @@ func (s *Service) ServeRemoteCall(ctx context.Context, request RemoteCallRequest
 	if err := s.requireRemoteAllowed(); err != nil {
 		return RemoteCallResult{}, err
 	}
+	release, err := s.takeRemoteSlot()
+	if err != nil {
+		return RemoteCallResult{}, err
+	}
+	defer release()
 	s.sweepRemoteScopes(time.Now())
 	// Another computer's call runs in its own driver session, never one it
 	// names: a session argument could otherwise reach this computer's sessions.
@@ -617,7 +696,7 @@ func (s *Service) ServeRemoteCall(ctx context.Context, request RemoteCallRequest
 		Tool:      request.Tool,
 		Arguments: arguments,
 		SessionID: remoteScope(request.Caller, request.SessionID),
-	}, func() { s.noteRemoteCall(request.Caller, request.CallerName, time.Now()) })
+	}, true, func() { s.noteRemoteCall(request.Caller, request.CallerName, time.Now()) })
 	if errors.Is(context.Cause(ctx), errRemoteOff) {
 		return RemoteCallResult{}, errRemoteOff
 	}
@@ -631,35 +710,54 @@ func (s *Service) ServeRemoteCall(ctx context.Context, request RemoteCallRequest
 	return answer, nil
 }
 
+// takeRemoteSlot admits one call from another computer while fewer than
+// maxRemoteCalls run, and refuses it otherwise; release frees the slot.
+func (s *Service) takeRemoteSlot() (release func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.remoteRunning >= maxRemoteCalls {
+		return nil, errRemoteBusy
+	}
+	s.remoteRunning++
+	return func() {
+		s.mu.Lock()
+		s.remoteRunning--
+		s.mu.Unlock()
+	}, nil
+}
+
 // remoteResult inlines a call's screenshots, newest last, within
 // maxRemoteResponseBytes. The action already ran, so its result always goes
 // back: a screenshot that does not fit, or cannot be read, is left out and its
-// path in the result says why.
+// path in the result says why. Screenshots go by file name: where this
+// computer keeps its files is none of the calling computer's business.
 func remoteResult(result CallResult) RemoteCallResult {
 	encodedResult, _ := json.Marshal(result.Result)
 	budget := maxRemoteResponseBytes - remoteResponseOverhead - len(encodedResult)
 	images := make([]RemoteImage, 0, len(result.Images))
-	omitted := map[string]string{}
+	renamed := map[string]string{}
 	for _, image := range result.Images {
+		name := filepath.Base(image.Path)
 		info, err := os.Stat(image.Path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxRemoteImageBytes {
-			omitted[image.Path] = "screenshot not sent: it could not be read or is over 10 MB"
+			renamed[image.Path] = "screenshot not sent: it could not be read or is over 10 MB"
 			continue
 		}
-		size := base64.StdEncoding.EncodedLen(int(info.Size())) + len(image.Path) + len(image.MimeType) + 64
+		size := base64.StdEncoding.EncodedLen(int(info.Size())) + len(name) + len(image.MimeType) + 64
 		if size > budget {
-			omitted[image.Path] = "screenshot not sent: the response would be over the size limit"
+			renamed[image.Path] = "screenshot not sent: the response would be over the size limit"
 			continue
 		}
 		data, err := os.ReadFile(image.Path)
 		if err != nil {
-			omitted[image.Path] = "screenshot not sent: it could not be read"
+			renamed[image.Path] = "screenshot not sent: it could not be read"
 			continue
 		}
 		budget -= size
-		images = append(images, RemoteImage{Path: image.Path, MimeType: image.MimeType, Data: base64.StdEncoding.EncodeToString(data)})
+		renamed[image.Path] = name
+		images = append(images, RemoteImage{Path: name, MimeType: image.MimeType, Data: base64.StdEncoding.EncodeToString(data)})
 	}
-	return RemoteCallResult{Tool: result.Tool, Result: replacePaths(result.Result, omitted), Images: images}
+	return RemoteCallResult{Tool: result.Tool, Result: replacePaths(result.Result, renamed), Images: images}
 }
 
 // remoteScope names the screenshot folder and driver session for another
@@ -887,6 +985,8 @@ func remoteFailure(target RemoteTarget, status int, data []byte) error {
 		// A real computer-use answer, not a missing route.
 	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
 		return apierr.Conflict("COMPUTER_USE_REMOTE_UNSUPPORTED", fmt.Sprintf("%s does not offer computer use to other computers. Update Orchestrator there.", target.Label), nil)
+	case envelope.Code == "COMPUTER_USE_REMOTE_DEVICE_REQUIRED":
+		return apierr.Forbidden(envelope.Code, fmt.Sprintf("%s accepts computer use only from computers paired with it as a device, and this computer reaches it with its pairing password or through your account. Run ao remote-host pair on %s for a one-time pairing code, connect to it again under Remote hosts with that code, then choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label, target.Label))
 	case status == http.StatusMisdirectedRequest || envelope.Code == "HOST_ID_MISMATCH":
 		return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address. Choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label), nil)
 	}

@@ -964,6 +964,8 @@ func Run(buildVersion string) (retErr error) {
 	})
 	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
 	sessMgr.SetComputerUseBinding(computerUse.BindSession)
+	// A restored chat keeps the computer its history names.
+	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})

@@ -92,19 +92,29 @@ func TestComputerUseRemoteTargetTakesTheCredentialWithoutEchoingIt(t *testing.T)
 	}
 }
 
+// asDevice authenticates request as the paired device id, as the LAN
+// listener does for a device token.
+func asDevice(request *http.Request, id string) *http.Request {
+	return request.WithContext(requestscope.WithCredential(request.Context(), requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: id}))
+}
+
 func TestRemoteComputerUseCallPassesTheServiceAnswerThrough(t *testing.T) {
 	svc := &remoteComputerUseService{}
 	c := &ComputerUseController{Svc: svc}
 
 	w := httptest.NewRecorder()
-	c.remoteCall(w, httptest.NewRequest(http.MethodPost, "/api/v1/remote-computer-use/call", strings.NewReader(`{"tool":"list_windows","sessionId":"ao-1","caller":"abc"}`)))
-	if w.Code != http.StatusOK || svc.call == nil || svc.call.Tool != "list_windows" || svc.call.Caller != "abc" {
+	c.remoteCall(w, asDevice(httptest.NewRequest(http.MethodPost, "/api/v1/remote-computer-use/call", strings.NewReader(`{"tool":"list_windows","sessionId":"ao-1","caller":"abc"}`)), "dev-1"))
+	if w.Code != http.StatusOK || svc.call == nil || svc.call.Tool != "list_windows" || svc.call.SessionID != "ao-1" {
 		t.Fatalf("status=%d call=%+v", w.Code, svc.call)
+	}
+	// The paired device is the caller, whatever the body says.
+	if svc.call.Caller != "dev-1" {
+		t.Fatalf("caller = %q, want the device", svc.call.Caller)
 	}
 
 	svc.callErr = apierr.Forbidden("COMPUTER_USE_REMOTE_OFF", "off")
 	w = httptest.NewRecorder()
-	c.remoteCall(w, httptest.NewRequest(http.MethodPost, "/api/v1/remote-computer-use/call", strings.NewReader(`{"tool":"list_windows"}`)))
+	c.remoteCall(w, asDevice(httptest.NewRequest(http.MethodPost, "/api/v1/remote-computer-use/call", strings.NewReader(`{"tool":"list_windows"}`)), "dev-1"))
 	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "COMPUTER_USE_REMOTE_OFF") {
 		t.Fatalf("refused call: status=%d body=%s", w.Code, w.Body)
 	}
@@ -123,7 +133,7 @@ func TestRemoteComputerUseCallPassesTheServiceAnswerThrough(t *testing.T) {
 }
 
 // The name shown on the used computer comes from the paired device that
-// authenticated the call, not from its body; other credentials keep the body's.
+// authenticated the call, not from its body.
 func TestRemoteComputerUseCallerNameComesFromThePairedDevice(t *testing.T) {
 	svc := &remoteComputerUseService{}
 	c := &ComputerUseController{Svc: svc, DeviceName: func(id string) (string, bool) {
@@ -131,20 +141,40 @@ func TestRemoteComputerUseCallerNameComesFromThePairedDevice(t *testing.T) {
 	}}
 	body := `{"tool":"list_windows","caller":"abc","callerName":"Anything I like"}`
 
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/remote-computer-use/call", strings.NewReader(body))
-	request = request.WithContext(requestscope.WithCredential(request.Context(), requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: "dev-1"}))
 	w := httptest.NewRecorder()
-	c.remoteCall(w, request)
-	if w.Code != http.StatusOK || svc.call == nil || svc.call.CallerName != "Studio Mac" {
+	c.remoteCall(w, asDevice(httptest.NewRequest(http.MethodPost, "/api/v1/remote-computer-use/call", strings.NewReader(body)), "dev-1"))
+	if w.Code != http.StatusOK || svc.call == nil || svc.call.CallerName != "Studio Mac" || svc.call.Caller != "dev-1" {
 		t.Fatalf("device call: status=%d call=%+v", w.Code, svc.call)
 	}
+}
 
-	request = httptest.NewRequest(http.MethodPost, "/api/v1/remote-computer-use/call", strings.NewReader(body))
-	request = request.WithContext(requestscope.WithCredential(request.Context(), requestscope.Credential{Kind: requestscope.CredentialPassword}))
-	w = httptest.NewRecorder()
-	c.remoteCall(w, request)
-	if w.Code != http.StatusOK || svc.call.CallerName != "Anything I like" {
-		t.Fatalf("password call: status=%d call=%+v", w.Code, svc.call)
+// Only a paired device's token may drive this computer: the pairing password
+// and the account token grant the whole remote-host API in plain HTTP on a
+// local network, and a loopback caller is not another computer.
+func TestRemoteComputerUseNeedsAPairedDevice(t *testing.T) {
+	for name, credential := range map[string]*requestscope.Credential{
+		"password": {Kind: requestscope.CredentialPassword},
+		"account":  {Kind: requestscope.CredentialAccount},
+		"loopback": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := &remoteComputerUseService{}
+			c := &ComputerUseController{Svc: svc}
+			for route, handler := range map[string]http.HandlerFunc{"call": c.remoteCall, "agent-tools": c.remoteAgentTools} {
+				request := httptest.NewRequest(http.MethodPost, "/api/v1/remote-computer-use/"+route, strings.NewReader(`{"tool":"list_windows"}`))
+				if credential != nil {
+					request = request.WithContext(requestscope.WithCredential(request.Context(), *credential))
+				}
+				w := httptest.NewRecorder()
+				handler(w, request)
+				if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "COMPUTER_USE_REMOTE_DEVICE_REQUIRED") {
+					t.Fatalf("%s: status=%d body=%s", route, w.Code, w.Body)
+				}
+			}
+			if svc.call != nil {
+				t.Fatalf("call reached the service: %+v", svc.call)
+			}
+		})
 	}
 }
 

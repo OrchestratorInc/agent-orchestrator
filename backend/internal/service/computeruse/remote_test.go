@@ -299,10 +299,11 @@ func TestRemoteFailuresSayWhatToDo(t *testing.T) {
 		body   string
 		code   string
 	}{
-		"credential refused": {http.StatusUnauthorized, `{"code":"UNAUTHORIZED","message":"bad"}`, "COMPUTER_USE_REMOTE_UNAUTHORIZED"},
-		"older release":      {http.StatusNotFound, `{"code":"NOT_FOUND","message":"no route"}`, "COMPUTER_USE_REMOTE_UNSUPPORTED"},
-		"another machine":    {http.StatusMisdirectedRequest, `{"code":"HOST_ID_MISMATCH","message":"other"}`, "COMPUTER_USE_REMOTE_HOST_CHANGED"},
-		"driver failure":     {http.StatusConflict, `{"code":"COMPUTER_USE_DAEMON_STOPPED","message":"start it"}`, "COMPUTER_USE_DAEMON_STOPPED"},
+		"credential refused":  {http.StatusUnauthorized, `{"code":"UNAUTHORIZED","message":"bad"}`, "COMPUTER_USE_REMOTE_UNAUTHORIZED"},
+		"older release":       {http.StatusNotFound, `{"code":"NOT_FOUND","message":"no route"}`, "COMPUTER_USE_REMOTE_UNSUPPORTED"},
+		"another machine":     {http.StatusMisdirectedRequest, `{"code":"HOST_ID_MISMATCH","message":"other"}`, "COMPUTER_USE_REMOTE_HOST_CHANGED"},
+		"driver failure":      {http.StatusConflict, `{"code":"COMPUTER_USE_DAEMON_STOPPED","message":"start it"}`, "COMPUTER_USE_DAEMON_STOPPED"},
+		"not a paired device": {http.StatusForbidden, `{"code":"COMPUTER_USE_REMOTE_DEVICE_REQUIRED","message":"pair"}`, "COMPUTER_USE_REMOTE_DEVICE_REQUIRED"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(asHost("host-mac", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -608,8 +609,11 @@ func TestDamagedRemoteSettingsCanBeReset(t *testing.T) {
 	}
 	s := New(&fakeDriver{daemonUp: true}, dataDir)
 	s.SetEnabled(func(context.Context) bool { return true })
-	if _, err := s.Call(ctx, CallRequest{Tool: "list_windows"}); err == nil {
-		t.Fatal("Call() with damaged settings ran somewhere instead of reporting the damage")
+	_, err := s.Call(ctx, CallRequest{Tool: "list_windows"})
+	// The damage is reported with what to do, not as an internal error.
+	wantCode(t, err, "COMPUTER_USE_REMOTE_SETTINGS_DAMAGED")
+	if !strings.Contains(err.Error(), "Run computer use on") {
+		t.Fatalf("error %q does not say how to reset the settings", err)
 	}
 	if _, err := s.SetAllowRemote(ctx, true); err == nil {
 		t.Fatal("SetAllowRemote(true) overwrote damaged settings")
@@ -763,14 +767,90 @@ func TestStoppingSharingCancelsRunningRemoteCalls(t *testing.T) {
 	}
 }
 
+// At most maxRemoteCalls calls from other computers run at once, each holding
+// its screenshots in memory while it answers; one more is refused as busy.
+func TestRemoteCallsAreBoundedInNumber(t *testing.T) {
+	ctx := context.Background()
+	release := make(chan struct{})
+	started := make(chan struct{}, maxRemoteCalls)
+	driver := &fakeDriver{daemonUp: true, onCallCtx: func(ctx context.Context, _ []string) ([]byte, []byte, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return []byte(`{"windows":[]}`), nil, nil
+	}}
+	remote := newTestService(t, driver, "darwin")
+	if _, err := remote.SetAllowRemote(ctx, true); err != nil {
+		t.Fatalf("SetAllowRemote() error = %v", err)
+	}
+	results := make(chan error, maxRemoteCalls)
+	for range maxRemoteCalls {
+		go func() {
+			_, err := remote.ServeRemoteCall(ctx, RemoteCallRequest{Tool: "list_windows", Caller: "abc"})
+			results <- err
+		}()
+	}
+	for range maxRemoteCalls {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a remote call never reached the driver")
+		}
+	}
+	_, err := remote.ServeRemoteCall(ctx, RemoteCallRequest{Tool: "list_windows", Caller: "abc"})
+	wantCode(t, err, "COMPUTER_USE_REMOTE_BUSY")
+	close(release)
+	for range maxRemoteCalls {
+		if err := <-results; err != nil {
+			t.Fatalf("admitted call error = %v", err)
+		}
+	}
+	if _, err := remote.ServeRemoteCall(ctx, RemoteCallRequest{Tool: "list_windows", Caller: "abc"}); err != nil {
+		t.Fatalf("call after the others finished error = %v", err)
+	}
+}
+
+// Screenshots go back by file name: the calling computer never learns where
+// this computer keeps its files.
+func TestRemoteResultNamesScreenshotsWithoutLocalPaths(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "20260101T000000.000Z-00.png")
+	if err := os.WriteFile(path, pngHeader, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "gone.png")
+	answer := remoteResult(CallResult{
+		Tool:   "get_window_state",
+		Result: map[string]any{"screenshot_file_path": path, "other": missing},
+		Images: []Image{{Path: path, MimeType: "image/png"}, {Path: missing, MimeType: "image/png"}},
+	})
+	if len(answer.Images) != 1 || answer.Images[0].Path != filepath.Base(path) {
+		t.Fatalf("images = %+v", answer.Images)
+	}
+	encoded, _ := json.Marshal(answer)
+	if strings.Contains(string(encoded), dir) {
+		t.Fatalf("answer names a path on this computer: %s", encoded)
+	}
+	result, _ := answer.Result.(map[string]any)
+	if result["screenshot_file_path"] != filepath.Base(path) || !strings.HasPrefix(result["other"].(string), "screenshot not sent") {
+		t.Fatalf("result = %v", result)
+	}
+}
+
 // Another computer's screenshot folder is removed once its newest file is
-// older than remoteScopeMaxAge; this computer's own session folders stay.
+// older than remoteScopeMaxAge; this computer's own session folders stay, even
+// one whose session ID starts like a remote scope.
 func TestOldRemoteScreenshotFoldersExpire(t *testing.T) {
 	remote := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
 	now := time.Now()
 	old := now.Add(-remoteScopeMaxAge - time.Hour)
 	folder := func(name string, at time.Time) string {
 		dir := filepath.Join(remote.images.root, name)
+		if strings.HasPrefix(name, "remote-abc-") {
+			dir = filepath.Join(remote.images.root, remoteScopesFolder, name)
+		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -788,12 +868,14 @@ func TestOldRemoteScreenshotFoldersExpire(t *testing.T) {
 	stale := folder("remote-abc-ao-1-0011", old)
 	fresh := folder("remote-abc-ao-2-0022", now)
 	own := folder("ao-3", old)
+	// A project with prefix "remote" names its sessions remote-1, remote-2...
+	ownRemoteNamed := folder("remote-1", old)
 
 	remote.sweepRemoteScopes(now)
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatalf("stale remote folder still there: %v", err)
 	}
-	for _, dir := range []string{fresh, own} {
+	for _, dir := range []string{fresh, own, ownRemoteNamed} {
 		if _, err := os.Stat(dir); err != nil {
 			t.Fatalf("%s was removed: %v", dir, err)
 		}
@@ -841,4 +923,60 @@ func TestSessionTargetIsWhereTheChatRuns(t *testing.T) {
 	}
 	_, err := s.SessionTarget(ctx, "../x")
 	wantCode(t, err, "COMPUTER_USE_INVALID_SESSION")
+}
+
+// A chat restored after a restart starts again on the computer it was set up
+// on, by name, not on whatever "Run computer use on" names now, unless the
+// user moved it from its own panel to the current one.
+func TestSessionBindingOutlivesARestart(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	s := New(&fakeDriver{daemonUp: true}, dataDir)
+	if _, _, ok := s.SessionBinding(ctx, "ao-1"); ok {
+		t.Fatal("an unseen session has a binding")
+	}
+	setTarget(t, s, "http://192.0.2.1:1")
+	s.BindSession("ao-1", "host-mac")
+	s.BindSession("ao-2", LocalTarget)
+	if _, err := s.ClearRemoteTarget(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := New(&fakeDriver{daemonUp: true}, dataDir)
+	if hostID, label, ok := restarted.SessionBinding(ctx, "ao-1"); !ok || hostID != "host-mac" || label != "Studio Mac" {
+		t.Fatalf("ao-1 binding = %q %q %v, want host-mac Studio Mac", hostID, label, ok)
+	}
+	if hostID, _, ok := restarted.SessionBinding(ctx, "ao-2"); !ok || hostID != "" {
+		t.Fatalf("ao-2 binding = %q %v, want this computer", hostID, ok)
+	}
+	if got, _ := restarted.SessionTarget(ctx, "ao-1"); got != "host-mac" {
+		t.Fatalf("SessionTarget after restart = %q", got)
+	}
+	// Moved from its panel to the current computer (this one), it starts here.
+	if _, err := restarted.ClearRemoteTarget(ctx, "ao-1"); err != nil {
+		t.Fatal(err)
+	}
+	if hostID, _, ok := restarted.SessionBinding(ctx, "ao-1"); !ok || hostID != "" {
+		t.Fatalf("moved ao-1 binding = %q %v, want this computer", hostID, ok)
+	}
+}
+
+// Only a change of a session's target writes the settings file, not every call.
+func TestBindingTheSameTargetAgainWritesNothing(t *testing.T) {
+	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
+	s.BindSession("ao-1", LocalTarget)
+	path := filepath.Join(filepath.Dir(s.images.root), remoteFileName)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := before.ModTime().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	s.BindSession("ao-1", LocalTarget)
+	after, _ := os.Stat(path)
+	if !after.ModTime().Equal(old) {
+		t.Fatal("binding the same target again rewrote the settings file")
+	}
 }

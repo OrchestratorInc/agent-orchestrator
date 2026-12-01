@@ -1344,7 +1344,7 @@ func remoteComputerUseOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/remote-computer-use/agent-tools", id: "listRemoteComputerUseAgentTools", tag: "computer-use",
-			summary: "List the computer-use tools agents on other computers get here",
+			summary: "List the computer-use tools agents on other computers paired as devices get here",
 			resps: []respUnit{
 				{http.StatusOK, controllers.ComputerUseAgentToolsResponse{}},
 				{http.StatusForbidden, envelope.APIError{}},
@@ -1355,13 +1355,14 @@ func remoteComputerUseOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/remote-computer-use/call", id: "callRemoteComputerUseTool", tag: "computer-use",
-			summary: "Run one Cua Driver tool for an agent on another computer; screenshots come back inline",
+			summary: "Run one Cua Driver tool for an agent on another computer paired as a device; screenshots come back inline",
 			reqBody: controllers.RemoteComputerUseCallRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.RemoteComputerUseCallResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusTooManyRequests, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 				{http.StatusServiceUnavailable, envelope.APIError{}},

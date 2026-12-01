@@ -313,3 +313,45 @@ func TestFailedStartDoesNotPinTheNextStartsTarget(t *testing.T) {
 		t.Fatal("a prompt without computer use kept the failed start's snapshot")
 	}
 }
+
+// A chat that ran before starts computer use again on the computer its
+// history names, even after "Run computer use on" moved, so its calls are
+// refused like a running chat's instead of quietly landing elsewhere. A chat
+// never bound starts on the setting.
+func TestRestoredChatKeepsItsComputer(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	m := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{},
+		Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(),
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	m.SetComputerUseEnabled(func(context.Context) bool { return true })
+	m.SetComputerUseRemote(func(context.Context) (string, string) { return "host-pc", "Build PC" })
+	m.SetComputerUseSessionTarget(func(_ context.Context, sessionID string) (string, string, bool) {
+		switch sessionID {
+		case "mer-1":
+			return "host-mac", "Studio Mac", true
+		case "mer-2":
+			return "", "", true
+		}
+		return "", "", false
+	})
+
+	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-1", "", true)
+	if err != nil || !strings.Contains(sp, `"Studio Mac"`) || strings.Contains(sp, "Build PC") {
+		t.Fatalf("restored prompt = %v, %q", err, sp)
+	}
+	servers := m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-1"})
+	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "host-mac" {
+		t.Fatalf("restored tool server target = %q, want host-mac", got)
+	}
+	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-2"})
+	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "local" {
+		t.Fatalf("chat bound to this computer starts on %q, want local", got)
+	}
+	servers = m.aoMCPServers(ctx, domain.HarnessClaudeCode, map[string]string{EnvSessionID: "mer-3"})
+	if got := servers[0].Env[config.EnvComputerUseTarget]; got != "host-pc" {
+		t.Fatalf("new chat starts on %q, want the setting's host-pc", got)
+	}
+}

@@ -192,10 +192,9 @@ type Service struct {
 	remoteCalls   map[uint64]context.CancelCauseFunc
 	remoteCallSeq uint64
 	remoteSweptAt time.Time
-	// bindings is where each session's computer use was set up to run, by
-	// session ID: from its start, or from its latest call's target; guarded
-	// by mu.
-	bindings map[string]string
+	// remoteRunning counts the calls from other computers running now, which
+	// maxRemoteCalls bounds; guarded by mu.
+	remoteRunning int
 }
 
 // SetEnabled supplies the "Let agents use this computer" setting, which Call
@@ -412,14 +411,15 @@ func checkTarget(expected string, target *RemoteTarget, adopted string) (string,
 
 // callHere runs one driver tool on this computer.
 func (s *Service) callHere(ctx context.Context, request CallRequest) (CallResult, error) {
-	result, _, err := s.callHereAdmitted(ctx, request, nil)
+	result, _, err := s.callHereAdmitted(ctx, request, false, nil)
 	return result, err
 }
 
 // callHereAdmitted is callHere with admitted run once the call has passed
 // every check, just before the driver runs it. Its middle result is a
-// run_steps step's failure that the returned report already describes.
-func (s *Service) callHereAdmitted(ctx context.Context, request CallRequest, admitted func()) (CallResult, error, error) {
+// run_steps step's failure that the returned report already describes. A
+// remote call keeps its screenshots apart from this computer's sessions.
+func (s *Service) callHereAdmitted(ctx context.Context, request CallRequest, remote bool, admitted func()) (CallResult, error, error) {
 	tool := strings.TrimSpace(request.Tool)
 	if !toolNamePattern.MatchString(tool) {
 		return CallResult{}, nil, invalidTool(tool)
@@ -437,7 +437,11 @@ func (s *Service) callHereAdmitted(ctx context.Context, request CallRequest, adm
 	for key, value := range request.Arguments {
 		arguments[key] = value
 	}
-	scope, err := s.images.scope(request.SessionID)
+	scopeOf := s.images.scope
+	if remote {
+		scopeOf = s.images.remoteScope
+	}
+	scope, err := scopeOf(request.SessionID)
 	if err != nil {
 		return CallResult{}, nil, err
 	}

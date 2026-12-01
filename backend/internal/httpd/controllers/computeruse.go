@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -196,6 +197,9 @@ func (c *ComputerUseController) remoteAgentTools(w http.ResponseWriter, r *http.
 		apispec.NotImplemented(w, r, "GET", "/api/v1/remote-computer-use/agent-tools")
 		return
 	}
+	if !remoteDeviceCaller(w, r) {
+		return
+	}
 	tools, err := c.Svc.RemoteAgentTools(r.Context())
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -215,7 +219,15 @@ func (c *ComputerUseController) remoteCall(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_COMPUTER_USE_CALL", "invalid computer-use call", nil)
 		return
 	}
-	if credential := requestscope.CredentialFrom(r.Context()); credential.Kind == requestscope.CredentialDevice && c.DeviceName != nil {
+	if !remoteDeviceCaller(w, r) {
+		return
+	}
+	// The calling computer is the paired device that authenticated: its ID
+	// keys its activity and screenshots, and its registered name is shown, so
+	// a caller cannot pass for another or crowd the activity list.
+	credential := requestscope.CredentialFrom(r.Context())
+	request.Caller = credential.DeviceID
+	if c.DeviceName != nil {
 		if name, ok := c.DeviceName(credential.DeviceID); ok && name != "" {
 			request.CallerName = name
 		}
@@ -226,6 +238,24 @@ func (c *ComputerUseController) remoteCall(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, result)
+}
+
+// errRemoteDeviceRequired refuses a computer-use call that a pairing
+// password, the account token, or no credential authenticated.
+var errRemoteDeviceRequired = apierr.Forbidden("COMPUTER_USE_REMOTE_DEVICE_REQUIRED",
+	"Only a computer paired with this one as a device can use it for computer use. Connections with the pairing password or through the account cannot.")
+
+// remoteDeviceCaller lets a call to /remote-computer-use through only when a
+// paired device's token authenticated it: the pairing password and the
+// account token travel in plain HTTP on a local network and grant the whole
+// remote-host API, so they must not also drive this computer's desktop.
+func remoteDeviceCaller(w http.ResponseWriter, r *http.Request) bool {
+	credential := requestscope.CredentialFrom(r.Context())
+	if credential.Kind == requestscope.CredentialDevice && credential.DeviceID != "" {
+		return true
+	}
+	envelope.WriteError(w, r, errRemoteDeviceRequired)
+	return false
 }
 
 func (c *ComputerUseController) timeline(w http.ResponseWriter, r *http.Request) {

@@ -85,21 +85,30 @@ func (s imageStore) prune(dir string) {
 	}
 }
 
-// remoteScopePrefix starts the folders that hold other computers' screenshots.
-const remoteScopePrefix = "remote-"
+// remoteScopesFolder holds other computers' screenshot folders, apart from
+// this computer's sessions: it starts with "_", which no session ID may, so
+// expiring them can never reach a session's folder.
+const remoteScopesFolder = "_remote"
+
+// remoteScope returns the folder for another computer's calls, named by
+// remoteScope(), creating it.
+func (s imageStore) remoteScope(name string) (string, error) {
+	return imageStore{root: filepath.Join(s.root, remoteScopesFolder)}.scope(name)
+}
 
 // expireRemoteScopes removes other computers' screenshot folders whose newest
 // file is older than cutoff. Best effort.
 func (s imageStore) expireRemoteScopes(cutoff time.Time) {
-	entries, err := os.ReadDir(s.root)
+	root := filepath.Join(s.root, remoteScopesFolder)
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), remoteScopePrefix) {
+		if !entry.IsDir() {
 			continue
 		}
-		dir := filepath.Join(s.root, entry.Name())
+		dir := filepath.Join(root, entry.Name())
 		if newestFile(dir).Before(cutoff) {
 			_ = os.RemoveAll(dir)
 		}

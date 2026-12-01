@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/devices"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -369,6 +370,8 @@ func TestComputerUseCallUsesExtendedTimeout(t *testing.T) {
 	for _, path := range []string{"/api/v1/computer-use/call", "/api/v1/remote-computer-use/call"} {
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(`{"tool":"run_steps","arguments":{"steps":[]}}`))
 		req.Header.Set("Content-Type", "application/json")
+		// Only a paired device may call the remote route, as the LAN listener marks it.
+		req = req.WithContext(requestscope.WithCredential(req.Context(), requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: "dev-1"}))
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, req)
 		select {

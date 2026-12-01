@@ -7005,7 +7005,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List the computer-use tools agents on other computers get here
+      summary: List the computer-use tools agents on other computers paired as devices
+        get here
       tags:
       - computer-use
   /api/v1/remote-computer-use/call:
@@ -7042,6 +7043,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
         "500":
           content:
             application/json:
@@ -7060,8 +7067,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Run one Cua Driver tool for an agent on another computer; screenshots
-        come back inline
+      summary: Run one Cua Driver tool for an agent on another computer paired as
+        a device; screenshots come back inline
       tags:
       - computer-use
   /api/v1/remote-computer-use/status:
@@ -25171,12 +25178,12 @@ components:
           additionalProperties: {}
           type: object
         caller:
-          description: A random ID the calling computer keeps, so sessions with the
-            same ID on two computers stay apart.
+          description: 'Ignored: the paired device whose token authenticated the call
+            is its caller, so sessions with the same ID on two computers stay apart.'
           type: string
         callerName:
           description: The calling computer's name, shown here while its agents use
-            this computer.
+            this computer when its paired device has no registered name.
           type: string
         sessionId:
           description: The calling computer's AO session; with caller it names this
@@ -25213,8 +25220,8 @@ components:
         mimeType:
           type: string
         path:
-          description: Where this computer saved it; the result's fields name this
-            path.
+          description: The screenshot's file name; the result's fields name it where
+            they name the screenshot.
           type: string
       required:
       - path

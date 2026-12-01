@@ -47,6 +47,16 @@ func (m *Manager) SetComputerUseRemote(target func(context.Context) (hostID, lab
 	m.computerUseRemote = target
 }
 
+// SetComputerUseSessionTarget supplies where a session that ran before starts
+// computer use again (restore, resume, edit, rollback): the computer its
+// history names, by host ID and name, "" for both on this computer. ok false
+// means it was never bound and starts on the current setting like a new one.
+func (m *Manager) SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool)) {
+	m.computerUseMu.Lock()
+	defer m.computerUseMu.Unlock()
+	m.computerUseSessionTarget = target
+}
+
 // SetComputerUseBinding supplies where a starting session's tool server sends
 // its computer-use calls, so the daemon can show each chat where it runs.
 func (m *Manager) SetComputerUseBinding(bind func(sessionID, target string)) {
@@ -62,6 +72,22 @@ func (m *Manager) bindComputerUse(sessionID domain.SessionID, target string) {
 	if bind != nil {
 		bind(string(sessionID), target)
 	}
+}
+
+// startTarget is where sessionID's computer use runs as it starts: the
+// computer it is bound to when it ran before, so a restored chat keeps the one
+// its history names and is refused like a running chat if the setting moved,
+// else "Run computer use on" now.
+func (m *Manager) startTarget(ctx context.Context, sessionID domain.SessionID) (hostID, label string) {
+	m.computerUseMu.Lock()
+	bound := m.computerUseSessionTarget
+	m.computerUseMu.Unlock()
+	if bound != nil && sessionID != "" {
+		if hostID, label, ok := bound(ctx, string(sessionID)); ok {
+			return strings.TrimSpace(hostID), strings.TrimSpace(label)
+		}
+	}
+	return m.computerUseTarget(ctx)
 }
 
 func (m *Manager) computerUseTarget(ctx context.Context) (hostID, label string) {
@@ -87,7 +113,8 @@ type computerUseSnapshot struct {
 	at            time.Time
 }
 
-// computerUseTargetFor reads "Run computer use on" once for a start attempt,
+// computerUseTargetFor reads where computer use runs once for a start attempt
+// (startTarget: the session's own computer, or "Run computer use on"),
 // while its prompt is built, and keeps that answer for its tool server, so the
 // prompt and the tool server name the same computer even if the user changes
 // the setting while the session starts. Each attempt reads the setting again:
@@ -97,7 +124,7 @@ func (m *Manager) computerUseTargetFor(ctx context.Context, sessionID domain.Ses
 	if sessionID == "" {
 		return m.computerUseTarget(ctx)
 	}
-	hostID, label = m.computerUseTarget(ctx)
+	hostID, label = m.startTarget(ctx, sessionID)
 	now := time.Now()
 	m.computerUseMu.Lock()
 	defer m.computerUseMu.Unlock()
@@ -132,7 +159,7 @@ func (m *Manager) takeComputerUseTarget(ctx context.Context, sessionID domain.Se
 	if ok {
 		return snapshot.hostID, snapshot.label
 	}
-	return m.computerUseTarget(ctx)
+	return m.startTarget(ctx, sessionID)
 }
 
 func (m *Manager) computerUseRemoteLabel(ctx context.Context, sessionID domain.SessionID) string {

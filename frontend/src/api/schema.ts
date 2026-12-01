@@ -2720,7 +2720,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the computer-use tools agents on other computers get here */
+        /** List the computer-use tools agents on other computers paired as devices get here */
         get: operations["listRemoteComputerUseAgentTools"];
         put?: never;
         post?: never;
@@ -2739,7 +2739,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run one Cua Driver tool for an agent on another computer; screenshots come back inline */
+        /** Run one Cua Driver tool for an agent on another computer paired as a device; screenshots come back inline */
         post: operations["callRemoteComputerUseTool"];
         delete?: never;
         options?: never;
@@ -8835,9 +8835,9 @@ export interface components {
             arguments?: {
                 [key: string]: unknown;
             };
-            /** @description A random ID the calling computer keeps, so sessions with the same ID on two computers stay apart. */
+            /** @description Ignored: the paired device whose token authenticated the call is its caller, so sessions with the same ID on two computers stay apart. */
             caller?: string;
-            /** @description The calling computer's name, shown here while its agents use this computer. */
+            /** @description The calling computer's name, shown here while its agents use this computer when its paired device has no registered name. */
             callerName?: string;
             /** @description The calling computer's AO session; with caller it names this computer's screenshot folder and Cua Driver session for the calls. */
             sessionId?: string;
@@ -8854,7 +8854,7 @@ export interface components {
             /** @description The image, base64-encoded. */
             data: string;
             mimeType: string;
-            /** @description Where this computer saved it; the result's fields name this path. */
+            /** @description The screenshot's file name; the result's fields name it where they name the screenshot. */
             path: string;
         };
         RemoteComputerUseOffer: {
@@ -19965,6 +19965,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
