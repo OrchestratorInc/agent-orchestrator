@@ -261,6 +261,19 @@ func TestCreateStartsHomeSessionAndNamesRepos(t *testing.T) {
 	}
 }
 
+func TestCreateDefaultsColorToBlue(t *testing.T) {
+	svc, store, _ := newTestService(t)
+	for _, color := range []string{"", "  "} {
+		bot, err := svc.Create(context.Background(), CreateInput{Name: "b" + color, Color: color})
+		if err != nil {
+			t.Fatalf("Create with color %q: %v", color, err)
+		}
+		if bot.Color != domain.DefaultBotColor || store.bots[bot.ID].Color != "blue" {
+			t.Fatalf("color %q stored as %q, want blue", color, store.bots[bot.ID].Color)
+		}
+	}
+}
+
 func TestCreateRejectsBadInputWithoutStoring(t *testing.T) {
 	svc, store, sessions := newTestService(t)
 	cases := []CreateInput{

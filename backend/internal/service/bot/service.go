@@ -173,7 +173,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error
 		ID:        domain.BotID(s.newID()),
 		OwnerID:   domain.LocalBotOwnerID,
 		Name:      strings.TrimSpace(in.Name),
-		Color:     strings.TrimSpace(in.Color),
+		Color:     botColorOrDefault(in.Color),
 		Objective: strings.TrimSpace(in.Objective),
 		Settings:  in.Settings.Normalize(),
 		Runtime:   domain.BotRuntimeLocal,
@@ -499,4 +499,12 @@ func uniqueRepoName(base string, taken map[string]bool) string {
 			return candidate
 		}
 	}
+}
+
+// botColorOrDefault is the chosen color, or the default blue when none is.
+func botColorOrDefault(color string) string {
+	if color = strings.TrimSpace(color); color != "" {
+		return color
+	}
+	return domain.DefaultBotColor
 }

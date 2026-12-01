@@ -8145,8 +8145,8 @@ export interface components {
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
         };
         CreateBotRequest: {
-            /** @description Palette token, such as violet. */
-            color: string;
+            /** @description Palette token, such as violet. Defaults to blue. */
+            color?: string;
             name: string;
             objective?: string;
             repos?: components["schemas"]["BotRepoRequest"][];

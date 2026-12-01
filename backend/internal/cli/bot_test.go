@@ -94,8 +94,11 @@ func TestBotCreateAgentServesHomeAndWorkers(t *testing.T) {
 		_, _ = io.WriteString(w, `{"bot":{"id":"bot-1","name":"Ship","color":"violet","repos":[]}}`)
 		return true
 	})
-	if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "bot", "create", "Ship", "--color", "violet", "--agent", "codex"); err != nil {
+	if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "bot", "create", "Ship", "--agent", "codex"); err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
+	}
+	if body.Color != "" {
+		t.Fatalf("color = %q, want none sent so the daemon picks the default", body.Color)
 	}
 	if body.Settings == nil || body.Settings.Orchestrator.Agent != "codex" || body.Settings.Worker.Agent != "codex" {
 		t.Fatalf("settings = %+v, want codex for both roles", body.Settings)
@@ -110,7 +113,6 @@ func TestBotCreateUsageErrors(t *testing.T) {
 		want string
 	}{
 		{"no name", []string{"bot", "create", "--color", "violet", "--agent", "codex"}, "accepts 1 arg"},
-		{"no color", []string{"bot", "create", "Ship", "--agent", "codex"}, "--color is required"},
 		{"no agent", []string{"bot", "create", "Ship", "--color", "violet"}, "--agent or --worker-agent is required"},
 		{"unknown agent", []string{"bot", "create", "Ship", "--color", "violet", "--agent", "nope"}, "unknown agent"},
 		{"blank repo", []string{"bot", "create", "Ship", "--color", "violet", "--agent", "codex", "--repo", " "}, "--repo needs a path"},
