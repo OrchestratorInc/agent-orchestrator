@@ -105,7 +105,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
 		return c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, UserAuthored: opts.asMe}, nil)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, UserAuthored: sender == ""}, nil)
 		})
 	}
 	return c.steerMessage(ctx, path, message, sender, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly)

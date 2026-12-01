@@ -631,10 +631,10 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 		asMe bool
 		want sendAPIRequest
 	}{
-		{"unknown caller", nil, false, sendAPIRequest{Message: "[via ao send] continue"}},
+		{"unknown caller", nil, false, sendAPIRequest{Message: "[via ao send] continue", UserAuthored: true}},
 		{"agent session", map[string]string{"AO_SESSION_ID": "project-1"}, false, sendAPIRequest{Message: "[from project-1] continue", SenderSessionID: "project-1"}},
-		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, false, sendAPIRequest{Message: "[via ao send] continue"}},
-		{"outside agent", map[string]string{"CLAUDECODE": "1"}, false, sendAPIRequest{Message: "[via Claude Code] continue"}},
+		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, false, sendAPIRequest{Message: "[via ao send] continue", UserAuthored: true}},
+		{"outside agent", map[string]string{"CLAUDECODE": "1"}, false, sendAPIRequest{Message: "[via Claude Code] continue", UserAuthored: true}},
 		{"as me", map[string]string{"AO_SESSION_ID": "project-1"}, true, sendAPIRequest{Message: "continue", UserAuthored: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

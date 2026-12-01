@@ -476,9 +476,9 @@ func TestHostFlagSendNamesWhoSentIt(t *testing.T) {
 	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok"}, accountHost{HostID: "h_vm", Label: "laptop"})
 	clearCallerEnv(t)
 	for _, tc := range []struct{ env, value, want string }{
-		{"AO_SESSION_ID", "agent-1", `{"message":"[via agent-1 on laptop] hi"}`},
-		{"CLAUDECODE", "1", `{"message":"[via Claude Code on laptop] hi"}`},
-		{"", "", `{"message":"[via ao send on laptop] hi"}`},
+		{"AO_SESSION_ID", "agent-1", `{"userAuthored":true,"message":"[via agent-1 on laptop] hi"}`},
+		{"CLAUDECODE", "1", `{"userAuthored":true,"message":"[via Claude Code on laptop] hi"}`},
+		{"", "", `{"userAuthored":true,"message":"[via ao send on laptop] hi"}`},
 	} {
 		t.Setenv("AO_SESSION_ID", "")
 		t.Setenv("CLAUDECODE", "")
