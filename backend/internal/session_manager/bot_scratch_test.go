@@ -230,7 +230,7 @@ func TestBotWithoutReposWorksAndTakesARepoLater(t *testing.T) {
 
 func TestBotRepoContextWithoutReposPointsToScratch(t *testing.T) {
 	msg := BotContextUpdate(domain.Bot{Name: "b"}, nil)
-	if !strings.Contains(msg, "None yet") || !strings.Contains(msg, "scratch folder") || !strings.Contains(msg, "add it to this bot") {
+	if !strings.Contains(msg, "None yet") || !strings.Contains(msg, "scratch folder") || !strings.Contains(msg, "create a repository and choose its location") {
 		t.Fatalf("repo-less context = %q", msg)
 	}
 }
@@ -244,5 +244,46 @@ func writeScratchHookFiles(t *testing.T, folder string) {
 	}
 	if err := os.WriteFile(filepath.Join(folder, "hooks.json"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Scratch work that needs code or a repository goes to the user: the scratch
+// worker never makes a repository and asks through its bot, and the bot asks
+// the user to create one and choose its location, or to use one of its repos.
+func TestBotPromptsSendRepositoryNeedsToTheUser(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	withRepos := f.chat.started[len(f.chat.started)-1].SystemPrompt
+	for _, want := range []string{"or a scratch worker reports it needs one", "use one of your repos or to create a repository and choose its location", "Never create one yourself."} {
+		if !strings.Contains(withRepos, want) {
+			t.Errorf("home prompt with repos missing %q:\n%s", want, withRepos)
+		}
+	}
+
+	f.spawnWorker(t, home)
+	scratch := f.chat.started[len(f.chat.started)-1].SystemPrompt
+	for _, want := range []string{"Never run `git init` or create a repository, here or on GitHub.", "--needs-input", "this needs a repository"} {
+		if !strings.Contains(scratch, want) {
+			t.Errorf("scratch prompt missing %q:\n%s", want, scratch)
+		}
+	}
+	f.spawnWorker(t, home, "web")
+	if repoWorker := f.chat.started[len(f.chat.started)-1].SystemPrompt; strings.Contains(repoWorker, "this needs a repository") {
+		t.Errorf("a repo worker got the scratch repository rule:\n%s", repoWorker)
+	}
+
+	empty := newBotFixture(t)
+	empty.st.repos["bot-1"] = nil
+	empty.spawnHome(t)
+	noRepos := empty.chat.started[len(empty.chat.started)-1].SystemPrompt
+	for _, want := range []string{"\"Do you want to create a repository? Choose its location.\"", "Never create one yourself.", "ask the user to create a repository and choose its location"} {
+		if !strings.Contains(noRepos, want) {
+			t.Errorf("repo-less home prompt missing %q:\n%s", want, noRepos)
+		}
+	}
+	for _, unwanted := range []string{"a prototype", "use one of your repos"} {
+		if strings.Contains(noRepos, unwanted) {
+			t.Errorf("repo-less home prompt has %q:\n%s", unwanted, noRepos)
+		}
 	}
 }

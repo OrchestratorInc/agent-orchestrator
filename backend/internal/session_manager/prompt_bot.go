@@ -93,7 +93,7 @@ func botObjectiveContext(c botPromptContext) string {
 // clones: sessions work only in the worktrees in their folder.
 func botReposContext(c botPromptContext) string {
 	if len(c.Repos) == 0 {
-		return "## Repos\nNone yet. Until the user adds one, workers get only a scratch folder. To change code in a repo, ask the user to add it to this bot."
+		return "## Repos\nNone yet. Until the user adds one, workers get only a scratch folder. Work that needs code or a repository needs a repo first: ask the user to create a repository and choose its location."
 	}
 	var b strings.Builder
 	b.WriteString("## Repos\n")
@@ -135,7 +135,8 @@ func botHomeTemplate(c botPromptContext) string {
 		b.WriteString("- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n")
 		b.WriteString("- Start a worker per task: `ao spawn --repo <name> --name \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
 	}
-	b.WriteString("- For a task that needs no repo (research, writing, a script, a prototype), leave out `--repo`: `ao spawn --name \"<short title>\" --prompt \"<task>\"`. The worker gets a scratch folder of its own, with no git, branches or PRs.\n")
+	b.WriteString("- For a task that needs no repo (research, writing, analysis), leave out `--repo`: `ao spawn --name \"<short title>\" --prompt \"<task>\"`. The worker gets a scratch folder of its own, with no git, branches or PRs.\n")
+	b.WriteString(botNeedsRepoLine(c))
 	b.WriteString("- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n")
 	b.WriteString("- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.\n")
 	b.WriteString("- Check sessions with `ao session ls --mine` and `ao session get <id>`. Steer one with `ao send --session <id> --message \"...\"`.\n")
@@ -152,6 +153,19 @@ func botHomeTemplate(c botPromptContext) string {
 // the role, so it stays right after a role change reaches a running session.
 func botGreetingRule(c botPromptContext) string {
 	return fmt.Sprintf("When someone says hi or asks who you are, answer in two or three lines: say you are %s, then your role from Your Role (with no role set, what you do: you take tasks on your repos and start a session for each) and your focus if one is set, then say they can ask you anything about your repos or give you a task.", c.Bot.Name)
+}
+
+// botNeedsRepoLine tells the home session what to do when work needs code or
+// a repository it does not have: ask the user to create one and choose its
+// location, or to use one of its repos. The UI offers the picker; the bot
+// never creates a repository itself.
+func botNeedsRepoLine(c botPromptContext) string {
+	choice := "ask the user: \"Do you want to create a repository? Choose its location.\""
+	if len(c.Repos) > 0 {
+		choice = "ask the user whether to use one of your repos or to create a repository and choose its location"
+	}
+	return "- When work needs code or a repository you do not have, or a scratch worker reports it needs one, " + choice +
+		". Never create one yourself. Once it is one of your repos, start a worker with `--repo`.\n"
 }
 
 // botWorkerTemplate is the template for sessions a bot starts: the task
@@ -175,6 +189,7 @@ func botWorkerTemplate(c botPromptContext) string {
 	b.WriteString(".\n\n")
 	if c.Scratch {
 		b.WriteString("This folder is your scratch folder: a plain folder, not a git repo. There are no branches, commits or PRs. Work here, and put deliverables the user will open where Session Artifacts says.\n\n")
+		b.WriteString("- Never run `git init` or create a repository, here or on GitHub. If the task needs code or a repository, stop and report `ao report --needs-input --note \"this needs a repository: <why>\"`, then wait for the bot.\n")
 		b.WriteString("- Do the task in your prompt. Keep the work scoped to it and check what you made.\n")
 		b.WriteString("- Follow the bot's rules below.\n")
 		b.WriteString("- Report to the bot only with `ao report`: `--done` when finished (what you made and where), `--needs-input` when you need a decision, `--stuck` when blocked, `--checkpoint` after a milestone. Keep the note to a few lines. Do not message the bot any other way.\n")
