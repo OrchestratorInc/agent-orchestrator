@@ -646,8 +646,8 @@ describe("readinessSignals", () => {
 
 	it("counts approvals, in the colour of where the review stands", () => {
 		expect(readinessSignals(review({ decision: "approved", reviews: [approved("lin")] }))).toEqual([{ key: "approvals", count: 1, tone: "success", label: "Approved by lin" }]);
-		expect(readinessSignals(review({ decision: "review_required", reviews: [approved("lin")] }))[0]).toMatchObject({ count: 1, tone: "warning" });
-		expect(readinessSignals(review({ decision: "review_required" }))[0]).toMatchObject({ count: 0, tone: "warning" });
+		expect(readinessSignals(review({ decision: "review_required", reviews: [approved("lin")] }))[0]).toMatchObject({ count: 1, tone: "review" });
+		expect(readinessSignals(review({ decision: "review_required" }))[0]).toMatchObject({ count: 0, tone: "review" });
 		expect(readinessSignals(review({ decision: "review_required" }))[0]).not.toHaveProperty("of");
 		expect(readinessSignals(review({ decision: "changes_requested", reviews: [{ reviewerId: "sam", verdict: "changes_requested", submittedAt: "2026-10-20T10:00:00Z", autoInjectReview: false }] }))[0]).toMatchObject({ count: 0, tone: "error", label: "Changes requested by sam" });
 	});

@@ -259,7 +259,7 @@ export function readinessSignals(pr: SessionPRSummary): PRCardSignal[] {
 	} else if (decision === "review_required") {
 		// "1/2" against the people asked, as the Review row counts it; a bare count when nobody is listed.
 		const asked = askedReviewerCount(pr, approvedBy);
-		signals.push({ key: "approvals", count: approvedBy.length, ...(asked > 0 ? { of: asked } : {}), tone: "warning", label: [appI18n.t("pr.card.reviewRequired"), approvedLine].filter(Boolean).join(" · ") });
+		signals.push({ key: "approvals", count: approvedBy.length, ...(asked > 0 ? { of: asked } : {}), tone: "review", label: [appI18n.t("pr.card.reviewRequired"), approvedLine].filter(Boolean).join(" · ") });
 	} else if (decision === "approved" || approvedBy.length > 0) {
 		signals.push({ key: "approvals", count: Math.max(1, approvedBy.length), tone: "success", label: approvedLine ?? appI18n.t("pr.review.approved") });
 	}

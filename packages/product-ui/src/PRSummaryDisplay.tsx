@@ -650,6 +650,8 @@ function ReadinessFacts({
 	const lead = explained ? leadingFact(facts) : undefined;
 	const others = facts.filter((status) => status !== lead);
 	const leadMore = lead ? details?.[lead.key] : readiness.detail;
+	// When the line is the Review row it already says the approvals; the count would repeat it.
+	const leadSignals = lead?.key === "review" ? signals?.filter((signal) => signal.key !== "approvals") : signals;
 	const more = leadMore || others.length > 0 ? (
 		<div className="grid min-w-0 grid-cols-1 gap-y-1.5">
 			{leadMore ? <div className={cn("min-w-0 text-xs leading-4 text-muted-foreground", rowChildClass)}>{leadMore}</div> : null}
@@ -667,7 +669,7 @@ function ReadinessFacts({
 				<StatusRow
 					details={more}
 					externalLink={externalLink}
-					signals={signals}
+					signals={leadSignals}
 					status={lead ?? { key: "merge", label: readiness.label, links: [], tone: readiness.tone }}
 				/>
 			</div>
