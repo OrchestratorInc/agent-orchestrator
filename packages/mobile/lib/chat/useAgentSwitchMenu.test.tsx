@@ -144,3 +144,20 @@ it("keeps an agent's models listed when the other agents change", async () => {
 	expect(menu?.models["claude-code"]?.models.map((model) => model.label)).toEqual(["claude-code model"]);
 	expect(menu?.models.cursor?.models.map((model) => model.label)).toEqual(["cursor model"]);
 });
+
+// A catalog read that failed (or found nothing) is not something to show for
+// five minutes: the next return reads it again.
+it("reads an agent's models again on return when the last read failed", async () => {
+	let cfg: ServerConfig | null = config;
+	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve(id === "codex"
+		? { models: [], refreshState: "error" }
+		: { models: [{ id: `${id}-1`, label: `${id} model` }] }));
+	function Switching() { menu = useAgentSwitchMenu({ cfg, current: "claude-code", enabled: true }); return null; }
+	await act(async () => { renderer = create(<Switching />); });
+	cfg = null;
+	await act(async () => { renderer!.update(<Switching />); });
+	cfg = { ...config };
+	fixture.getAgentModels.mockClear();
+	await act(async () => { renderer!.update(<Switching />); });
+	expect(fixture.getAgentModels.mock.calls.map((call) => call[1])).toEqual(["codex"]);
+});
