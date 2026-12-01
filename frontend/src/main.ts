@@ -211,6 +211,7 @@ import { ShareLinkRecords } from "./main/cloud-share-links";
 import { registerSessionShareUrlsIpc, SessionShareUrls } from "./main/session-share-urls";
 import { createCloudAgentProxy } from "./main/cloud-agent-proxy";
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
+import { CLOUD_ANALYTICS_PATH, CLOUD_ANALYTICS_SYNC_FILE, CloudAnalyticsOptOutSync } from "./main/cloud-analytics-opt-out";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
@@ -427,6 +428,9 @@ const telemetryIdentity = new TelemetryIdentityController(
 		for (const shellContents of trustedShellWebContents.values()) if (!shellContents.isDestroyed()) shellContents.send(ANALYTICS_OPT_OUT_CHANGED_CHANNEL, optedOut);
 	},
 );
+// Sends the opt-out to AO Cloud for the signed-in account (cloud-analytics-opt-out.ts).
+// Created once the Cloud proxy exists, below.
+let cloudAnalyticsOptOut: CloudAnalyticsOptOutSync | null = null;
 const trustedShellWebContents = new Map<number, WebContents>();
 // Launch start per shell page for ao.launches.timed, handed out once so a reload
 // does not report a launch. The first shell window is a cold launch; later
@@ -3953,6 +3957,7 @@ ipcMain.handle("telemetry:setAnalyticsOptOut", async (event, optedOut: unknown) 
 		void flushDaemonUsage();
 		resourceSampler.clear();
 	}
+	void cloudAnalyticsOptOut?.toggled();
 	return result;
 });
 ipcMain.handle("telemetry:setCloudUser", (event, userId: unknown) => {
@@ -4731,6 +4736,10 @@ function notifyRenderersOfCloudSession(
 		void remoteRegistry.disconnectAll();
 		void cloudAgentProxy.close();
 	}
+	// The analytics opt-out reaches AO Cloud for a WorkOS account only, like
+	// the PostHog identity.
+	if (account?.authProvider === "workos") void cloudAnalyticsOptOut?.signedIn(account.user.id, signIn !== undefined);
+	else cloudAnalyticsOptOut?.signedOut();
 	const contents = getShellWebContents();
 	if (!contents || contents.isDestroyed()) return;
 	contents.send("cloud:sessionChanged", account);
@@ -4755,6 +4764,26 @@ installCloudLocalAuthIPC(cloudDataDir, notifyRenderersOfCloudSession);
 // Cloud control-plane proxy IPC — cloudCp:request/openStream/closeStream.
 // CP calls go through main so the WorkOS bearer token never reaches a renderer.
 const cloudCpProxy = installCloudCpProxy(cloudDataDir, cloudControlPlaneUrl);
+
+cloudAnalyticsOptOut = new CloudAnalyticsOptOutSync({
+	stateFile: path.join(desktopDataDir, CLOUD_ANALYTICS_SYNC_FILE),
+	isOptedOut: () => telemetryIdentity.isOptedOut(),
+	send: async (optedOut) => {
+		const baseUrl = await cloudControlPlaneUrl();
+		if (!baseUrl) throw new Error("No Orchestrator Cloud control plane is configured.");
+		const response = await cloudCpProxy.request({
+			baseUrl, path: CLOUD_ANALYTICS_PATH, method: "PUT",
+			headers: { "Content-Type": "application/json" }, body: JSON.stringify({ optedOut }),
+		});
+		return response.status;
+	},
+});
+// A launch while signed in counts as a sign-in for the opt-out: it replays a
+// send an earlier run could not finish.
+void app.whenReady().then(async () => {
+	const stored = await readAuthStore(cloudDataDir()).catch(() => null);
+	if (stored?.session?.authProvider === "workos") await cloudAnalyticsOptOut?.signedIn(stored.session.user.id, true);
+}).catch(() => undefined);
 
 // A local folder added to a cloud workspace is uploaded from here, into the
 // empty repository the control plane made for it, so the token stays in main.

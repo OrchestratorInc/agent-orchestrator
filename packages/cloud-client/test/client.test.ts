@@ -618,6 +618,21 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: null }) });
   });
 
+  it("reads and records the analytics opt-out", async () => {
+    const fetchMock = vi
+      .fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse({ optedOut: false }))
+      .mockResolvedValueOnce(jsonResponse({ optedOut: true }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.getAnalyticsPreference()).resolves.toEqual({ optedOut: false });
+    await expect(client.putAnalyticsPreference({ optedOut: true })).resolves.toEqual({ optedOut: true });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/analytics");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "GET" });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/analytics");
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ optedOut: true }) });
+  });
+
   it("surfaces a refused data retention change as a typed error", async () => {
     const fetchMock = vi
       .fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({}))

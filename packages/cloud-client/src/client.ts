@@ -1,5 +1,6 @@
 import type {
   AgentProfile,
+  AnalyticsPreference,
   ClientEvent,
   ClientEventPage,
   ChatMessageInput,
@@ -170,6 +171,18 @@ export class CloudClient {
    */
   putDataRetention(input: PutDataRetentionInput, options: RequestOptions = {}): Promise<DataRetentionChange> {
     return this.request("/api/cloud/v1/me/data-retention", {
+      method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  /** Whether the signed-in user opted out of AO Cloud's server-side product analytics. */
+  getAnalyticsPreference(options: RequestOptions = {}): Promise<AnalyticsPreference> {
+    return this.request("/api/cloud/v1/me/analytics", options);
+  }
+
+  /** Record the signed-in user's product analytics opt-out; the last write wins. */
+  putAnalyticsPreference(input: AnalyticsPreference, options: RequestOptions = {}): Promise<AnalyticsPreference> {
+    return this.request("/api/cloud/v1/me/analytics", {
       method: "PUT", body: input, signal: options.signal,
     });
   }

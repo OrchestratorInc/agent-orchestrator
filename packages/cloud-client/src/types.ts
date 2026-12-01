@@ -246,6 +246,7 @@ export type CloudHarnessInstallInput = Schemas["CloudHarnessInstallInput"];
 export type DataRetention = Schemas["DataRetention"];
 export type DataRetentionChange = Schemas["DataRetentionChange"];
 export type PutDataRetentionInput = Schemas["PutDataRetentionInput"];
+export type AnalyticsPreference = Schemas["AnalyticsPreference"];
 export type WorkerWorkspaceListPayload =
   Schemas["WorkerWorkspaceListPayload"];
 export type WorkerWorkspaceReadPayload =

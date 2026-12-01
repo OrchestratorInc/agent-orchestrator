@@ -38,6 +38,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether the caller opted out of product analytics. The setting is the signed-in user's own, across every organization. While optedOut is true, AO Cloud sends none of the caller's server-side product events (session lifecycle facts, durations, outcomes, plan and usage summaries) to its analytics service. It never covers prompts, messages, repository or branch names, or error text, which AO Cloud does not send there at all. A user who never chose reads false. */
+        get: operations["getAnalyticsPreference"];
+        /** @description Record the caller's analytics opt-out. The desktop app sends its "Share usage analytics" switch here when the user signs in and whenever the switch changes, so one switch covers the desktop's own analytics and AO Cloud's server-side product events for the account. The last write wins; sending the stored value again changes nothing. */
+        put: operations["putAnalyticsPreference"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/providers": {
         parameters: {
             query?: never;
@@ -4100,6 +4118,11 @@ export interface components {
         PutOrgSandboxProviderInput: {
             /** @description A provider from the organization's offering, or empty to clear the choice. */
             defaultProvider: string;
+        };
+        /** @description The caller's product analytics choice. */
+        AnalyticsPreference: {
+            /** @description True when the caller turned product analytics off: AO Cloud then sends none of their server-side product events. */
+            optedOut: boolean;
         };
         /** @description How long the caller's Cloud sessions and their conversation content are kept. */
         DataRetention: {
@@ -8357,6 +8380,97 @@ export interface operations {
             };
             /** @description unauthorized. The caller is not signed in. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAnalyticsPreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's analytics preference. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsPreference"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description forbidden. The caller is not signed in with a personal AO Cloud account. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putAnalyticsPreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalyticsPreference"];
+            };
+        };
+        responses: {
+            /** @description The caller's analytics preference as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsPreference"];
+                };
+            };
+            /** @description invalid_request. optedOut is missing or not a boolean. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description unauthorized. The caller is not signed in. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description forbidden. The caller is not signed in with a personal AO Cloud account. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
