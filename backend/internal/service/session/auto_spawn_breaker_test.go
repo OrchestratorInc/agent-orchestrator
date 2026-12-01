@@ -268,6 +268,35 @@ func TestAutoSpawnAutomationsAreIsolated(t *testing.T) {
 	}
 }
 
+// The pause tells people to start the configuration manually to retry sooner,
+// so a manual success must end an automation's pause, and only for its own
+// launch configuration.
+func TestAutoSpawnManualSuccessEndsAutomationPause(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	runID := domain.AutomationRunID("run-1")
+	scheduled := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AutomationRunID: &runID, AutomationID: "automation-1"}
+	other := scheduled
+	other.AgentConfig.Model = "other-model"
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrRuntimeCreate)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), scheduled)
+		_, _, _, _ = svc.Spawn(t.Context(), other)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), scheduled); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("scheduled start = %v, want paused", err)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), manualStart); err != nil {
+		t.Fatalf("manual start = %v", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), scheduled); err != nil {
+		t.Fatalf("scheduled start after a manual success = %v, want it to run", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), other); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("other configuration = %v, want it still paused", err)
+	}
+}
+
 // Raw causes (git output, paths) never reach the pause; curated messages do.
 func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
 	for _, tc := range []struct {

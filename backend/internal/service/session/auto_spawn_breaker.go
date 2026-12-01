@@ -49,6 +49,13 @@ type autoSpawnKey struct {
 	kind          domain.SessionKind
 }
 
+// sameLaunch reports whether two keys name one launch configuration,
+// whichever automation (or tracker intake) started it.
+func (k autoSpawnKey) sameLaunch(other autoSpawnKey) bool {
+	k.automation, other.automation = "", ""
+	return k == other
+}
+
 type autoSpawnStreak struct {
 	code     string
 	message  string
@@ -102,7 +109,8 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 	streak := b.current(key, settings)
 	if streak == nil {
 		if !automatic {
-			return nil, nil
+			// Keep the key so a manual success can end this configuration's pauses.
+			return &autoSpawnAttempt{key: key}, nil
 		}
 		streak = &autoSpawnStreak{settings: settings}
 		b.streaks[key] = streak
@@ -129,6 +137,19 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 		return false
 	}
 	attempt.settled = true
+	if !attempt.automatic {
+		// A manual success proves the launch configuration works, so it ends the
+		// pauses of tracker intake and every automation that shares it. Manual
+		// failures never count.
+		if code == "" {
+			for key := range b.streaks {
+				if key.sameLaunch(attempt.key) {
+					delete(b.streaks, key)
+				}
+			}
+		}
+		return false
+	}
 	streak := b.streaks[attempt.key]
 	if streak != attempt.state {
 		return false
@@ -137,9 +158,6 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 		// Retire the identity so already-running old attempts cannot recreate
 		// the streak after a successful start or transient recovery.
 		delete(b.streaks, attempt.key)
-		return false
-	}
-	if !attempt.automatic {
 		return false
 	}
 	if streak.code != code {
