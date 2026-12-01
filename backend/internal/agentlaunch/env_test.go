@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 func TestProjectEnvMergeAndRedaction(t *testing.T) {
@@ -181,6 +183,102 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 		if got, ok := launchBinary(tc.argv); !ok || got != tc.want {
 			t.Fatalf("launchBinary(%q) = %q, %v; want %q", tc.argv, got, ok, tc.want)
 		}
+	}
+}
+
+type causedError struct{ text string }
+
+func (e causedError) Error() string        { return e.text }
+func (e causedError) FailureCause() string { return "agent_error" }
+
+func redactionTestID(t *testing.T) errid.ID {
+	t.Helper()
+	id, ok := errid.Parse("1305000712")
+	if !ok {
+		t.Fatal("made-up test ID did not parse")
+	}
+	return id
+}
+
+func TestRedactErrorKeepsTheIDAndTheFailureCause(t *testing.T) {
+	project := map[string]string{"PROJECT_TOKEN": "long-secret"}
+	id := redactionTestID(t)
+	sentinel := errors.New("agent requires authentication")
+	original := fmt.Errorf("start: %w", errid.Wrap(id, errors.Join(causedError{text: "token long-secret rejected"}, sentinel)))
+
+	redacted := RedactError(original, project)
+	if got, ok := errid.Of(redacted); !ok || got != id {
+		t.Fatalf("Of(redacted) = %q, %v; want %q", got, ok, id)
+	}
+	var adapter interface{ FailureCause() string }
+	if !errors.As(redacted, &adapter) || adapter.FailureCause() != "agent_error" {
+		t.Fatalf("redacted error lost the failure cause: %v", adapter)
+	}
+	if !errors.Is(redacted, sentinel) {
+		t.Fatal("redacted error lost its sentinel")
+	}
+	// The ID and cause survive an outer wrap too, as the spawn path adds one.
+	wrapped := fmt.Errorf("spawn s1: %w", redacted)
+	if got, _ := errid.Of(wrapped); got != id {
+		t.Fatalf("Of(wrapped) = %q, want %q", got, id)
+	}
+
+	// Nothing reaches the original or the secret.
+	var reached interface{ Unwrap() error }
+	if errors.As(redacted, &reached) {
+		t.Fatal("redacted error can be unwrapped")
+	}
+	var joined interface{ Unwrap() []error }
+	if errors.As(redacted, &joined) {
+		t.Fatal("redacted error can be unwrapped to a list")
+	}
+	var originalCause causedError
+	if errors.As(redacted, &originalCause) {
+		t.Fatalf("errors.As reached the original cause: %v", originalCause)
+	}
+	if text := fmt.Sprintf("%v %+v %#v", redacted, wrapped, adapter.FailureCause()); strings.Contains(text, "long-secret") {
+		t.Fatalf("the secret is in the message: %s", text)
+	}
+	if redacted.Error() != "start: token [REDACTED] rejected\nagent requires authentication" {
+		t.Fatalf("redacted text = %q", redacted.Error())
+	}
+}
+
+func TestRedactErrorAddsNoFailureCauseOrID(t *testing.T) {
+	project := map[string]string{"PROJECT_TOKEN": "long-secret"}
+	var adapter interface{ FailureCause() string }
+
+	// No ID, no cause: neither appears.
+	plain := RedactError(errors.New("failed with long-secret"), project)
+	if _, ok := errid.Of(plain); ok {
+		t.Fatal("an ID appeared on an error that had none")
+	}
+	if errors.As(plain, &adapter) {
+		t.Fatal("a FailureCause appeared on an error that had none")
+	}
+
+	// An ID alone brings no FailureCause with it.
+	withID := RedactError(errid.New(redactionTestID(t), "failed with long-secret"), project)
+	if errors.As(withID, &adapter) {
+		t.Fatal("a FailureCause appeared on an error that had only an ID")
+	}
+	if got, _ := errid.Of(withID); got != redactionTestID(t) {
+		t.Fatalf("Of(withID) = %q", got)
+	}
+
+	// A cause alone brings no ID with it.
+	withCause := RedactError(causedError{text: "failed with long-secret"}, project)
+	if _, ok := errid.Of(withCause); ok {
+		t.Fatal("an ID appeared on an error that had only a failure cause")
+	}
+	if !errors.As(withCause, &adapter) || adapter.FailureCause() != "agent_error" {
+		t.Fatal("the failure cause was lost")
+	}
+
+	// An error with nothing to redact is returned as it is.
+	untouched := errid.New(redactionTestID(t), "nothing secret")
+	if got := RedactError(untouched, project); got != untouched { //nolint:errorlint // identity: the same error must come back
+		t.Fatalf("an error with no secret was replaced: %v", got)
 	}
 }
 

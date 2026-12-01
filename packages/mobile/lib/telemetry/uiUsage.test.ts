@@ -478,8 +478,9 @@ describe("performance", () => {
 		t.tracker.requestTimed(140, "lan", true);
 		t.tracker.requestTimed(null, "tailscale", false);
 		t.tracker.stalled(260);
+		t.tracker.longTask(180);
 		const props = perfAfter(t);
-		expect(props).toMatchObject({ measurement_schema_version: 1, flush_reason: "background", request_count: 1, request_unanswered_count: 1, request_lan_count: 1, stall_count: 1 });
+		expect(props).toMatchObject({ measurement_schema_version: 2, flush_reason: "background", request_count: 1, request_unanswered_count: 1, request_lan_count: 1, stall_count: 1, js_long_task_count: 1, js_long_task_ge100_count: 1 });
 		expect(props?.window_seconds).toBeGreaterThan(0);
 	});
 
@@ -502,8 +503,20 @@ describe("performance", () => {
 		t.tracker.setEnabled(false);
 		t.tracker.requestTimed(140, "lan", true);
 		t.tracker.stalled(900);
+		t.tracker.longTask(900);
 		t.tracker.resumed();
 		expect(perfAfter(t)).toBeUndefined();
+	});
+
+	// Tasks that finish while the app is in the background are not use of it.
+	it("counts JS long tasks only while in front", () => {
+		const t = setup();
+		t.tracker.setRoute("board");
+		t.tracker.setForeground(false);
+		t.tracker.longTask(400);
+		t.tracker.setForeground(true);
+		t.tracker.longTask(70);
+		expect(perfAfter(t)).toMatchObject({ js_long_task_count: 1, js_long_task_max_ms: 70 });
 	});
 
 	// A window saved by a build before this one has no perf part.

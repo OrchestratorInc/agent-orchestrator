@@ -1,6 +1,6 @@
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ChevronDown, File, Filter, List, Loader2, Package, Pin, Plus, SelectMultiple, Trash2 } from "@/components/app-icons";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { ScrollArea } from "radix-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -920,7 +920,7 @@ function CreateArtifactMenu({
 						disabled={localBlocked && project.kind !== CLOUD_PROJECT_KIND}
 						onSelect={() => void create(project.id, project.kind === CLOUD_PROJECT_KIND ? project.cloudOrgId : undefined)}
 					>
-						<ArtifactProjectIcon avatarUrl={projectAvatars.get(project.id)} workspace={project} />
+						<ArtifactProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(project))} workspace={project} />
 						<span className="truncate">{project.name}</span>
 					</DropdownMenuItem>
 				))}

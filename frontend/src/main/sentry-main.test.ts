@@ -444,6 +444,23 @@ describe("Electron main Sentry configuration", () => {
 		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("ao.cause");
 	});
 
+	it("tags a failed onboarding install with its method from the closed list only", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "onboarding", code: "agent_install:install_failed", target: "opencode", cause: "network", install_method: "winget" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).toMatchObject({ "ao.cause": "network", "ao.install_method": "winget" });
+		const event = beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		expect(event.tags).toMatchObject({ action: "agent_install", reason: "install_failed", cause: "network", install_method: "winget" });
+		// A tag to filter by: the issue stays grouped by action and reason.
+		expect(event.fingerprint).toEqual(["electron", "onboarding", "agent_install", "install_failed", "renderer"]);
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "onboarding", code: "agent_install:install_failed", target: "codex", install_method: "C:\\Users\\alice\\install.ps1" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).toMatchObject({ "ao.install_method": "other" });
+		expect(JSON.stringify(sdk.captureEvent.mock.calls.at(-1)?.[0])).not.toContain("alice");
+		// Other renderer events don't carry it.
+		transport.capture({ consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "http_5xx", code: "CHAT_DELIVERY_FAILED", install_method: "npm" } });
+		expect(sdk.captureEvent.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("ao.install_method");
+	});
+
 	it("drops onboarding codes outside the closed action and reason lists", async () => {
 		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
 		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
