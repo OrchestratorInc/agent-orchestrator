@@ -53,7 +53,7 @@ describe("style invalidation", () => {
 	it("uses no root-level :has() or :is(...:has()) selectors in styles.css", () => {
 		const cssPath = path.resolve(process.cwd(), "src/renderer/styles.css");
 		const css = readFileSync(cssPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-		const rootHas = [...css.matchAll(/(?:^|[},;\s])(?:html|body)[^,{\s>+~]*:has\(/gm)].map((m) => m[0].trim());
+		const rootHas = [...css.matchAll(/(?:^|[},;\s])(?:html|body)(?:\[[^\]]*\]|[^,{\s>+~[])*:has\(/gm)].map((m) => m[0].trim());
 		const isWithHas = [...css.matchAll(/:is\([^)]*:has\(/gm)].map((m) => m[0].trim());
 		expect(rootHas).toEqual([]);
 		expect(isWithHas).toEqual([]);
