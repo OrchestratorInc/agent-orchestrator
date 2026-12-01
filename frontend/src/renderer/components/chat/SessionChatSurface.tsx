@@ -704,6 +704,40 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// fade): they played when it was on screen.
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	useQuietReveal(surfaceRef);
+	const composerNotice = useMemo(
+		() => (
+			<>
+				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
+				{interfaceSwitch?.errorNotice ?? (switchError ? (
+					<ComposerErrorNotice
+						title={t("agentSwitch.couldNotSwitch")}
+						message={apiErrorMessage(switchError)}
+						onDismiss={clearSwitchError}
+					/>
+				) : accountSwitch.error ? (
+					<ComposerErrorNotice
+						title={t("settings.agentAccounts.switchFailed")}
+						message={accountSwitch.error}
+						onDismiss={accountSwitch.clearError}
+					/>
+				) : undefined)}
+			</>
+		),
+		[
+			session,
+			hostId,
+			openBackgroundTask,
+			newWorkDisabled,
+			savedCopy,
+			interfaceSwitch?.errorNotice,
+			switchError,
+			clearSwitchError,
+			accountSwitch.error,
+			accountSwitch.clearError,
+			t,
+		],
+	);
 
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
@@ -910,19 +944,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitch}
-				composerNotice={<><SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} /><SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />{interfaceSwitch?.errorNotice ?? (switchError ? (
-					<ComposerErrorNotice
-						title={t("agentSwitch.couldNotSwitch")}
-						message={apiErrorMessage(switchError)}
-						onDismiss={clearSwitchError}
-					/>
-				) : accountSwitch.error ? (
-					<ComposerErrorNotice
-						title={t("settings.agentAccounts.switchFailed")}
-						message={accountSwitch.error}
-						onDismiss={accountSwitch.clearError}
-					/>
-				) : undefined)}</>}
+				composerNotice={composerNotice}
 				onDecide={commands.resolve}
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}

@@ -497,6 +497,101 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 	return floor;
 }
 
+function shallowEqualRecord(
+	a: Record<string, unknown> | undefined,
+	b: Record<string, unknown> | undefined,
+): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	const aKeys = Object.keys(a);
+	const bKeys = Object.keys(b);
+	if (aKeys.length !== bKeys.length) return false;
+	for (const key of aKeys) {
+		if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) return false;
+	}
+	return true;
+}
+
+function sameDecisions(a: DecisionOption[] | undefined, b: DecisionOption[] | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i]!.id !== b[i]!.id || a[i]!.label !== b[i]!.label || a[i]!.kind !== b[i]!.kind) return false;
+	}
+	return true;
+}
+
+function sameConversationItem(a: ConversationItem, b: ConversationItem): boolean {
+	if (a === b) return true;
+	if (
+		a.kind !== b.kind ||
+		a.id !== b.id ||
+		a.sequence !== b.sequence ||
+		a.revision !== b.revision ||
+		a.turnId !== b.turnId ||
+		a.createdAt !== b.createdAt
+	) {
+		return false;
+	}
+	if (a.kind === "message" && b.kind === "message") {
+		const aContent = a.content ?? [];
+		const bContent = b.content ?? [];
+		if (
+			a.role !== b.role ||
+			a.origin !== b.origin ||
+			a.text !== b.text ||
+			a.streaming !== b.streaming ||
+			a.editAvailable !== b.editAvailable ||
+			a.continuation !== b.continuation ||
+			a.authoredByUser !== b.authoredByUser ||
+			a.senderSessionId !== b.senderSessionId ||
+			a.senderProjectId !== b.senderProjectId ||
+			a.senderDisplayName !== b.senderDisplayName ||
+			a.clientMessageId !== b.clientMessageId ||
+			aContent.length !== bContent.length
+		) {
+			return false;
+		}
+		if (aContent.length === 0) return true;
+		for (let i = 0; i < aContent.length; i++) {
+			if (!shallowEqualRecord(aContent[i] as unknown as Record<string, unknown>, bContent[i] as unknown as Record<string, unknown>)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (a.kind === "activity" && b.kind === "activity") {
+		if (
+			a.activityKind !== b.activityKind ||
+			a.status !== b.status ||
+			a.summary !== b.summary ||
+			a.requestId !== b.requestId ||
+			a.providerItemId !== b.providerItemId ||
+			!sameDecisions(a.decisions, b.decisions) ||
+			!shallowEqualRecord(a.detail as Record<string, unknown> | undefined, b.detail as Record<string, unknown> | undefined)
+		) {
+			return false;
+		}
+		if (a.inputResponse === b.inputResponse) return true;
+		if (!a.inputResponse || !b.inputResponse) return false;
+		return (
+			a.inputResponse.action === b.inputResponse.action &&
+			shallowEqualRecord(a.inputResponse.content, b.inputResponse.content)
+		);
+	}
+	return false;
+}
+
+function sameConversationTurn(
+	a: ConversationSnapshot["turns"][number],
+	b: ConversationSnapshot["turns"][number],
+): boolean {
+	return shallowEqualRecord(
+		a as unknown as Record<string, unknown>,
+		b as unknown as Record<string, unknown>,
+	);
+}
+
 /**
  * A tail holds every row that can still change, so it replaces the rows above its
  * floor — including turns above the floor that started or settled. A rollback, a
@@ -509,19 +604,77 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 	if (tail.conversationId !== prior.conversationId || tail.activeBranchId !== prior.activeBranchId || tail.hasMoreBefore) return undefined;
 	if (tail.compactedAt !== prior.compactedAt || tail.nativeForkAvailableAfterSequence !== prior.nativeForkAvailableAfterSequence) return undefined;
 	if (tail.latestSequence < prior.latestSequence) return undefined;
-	const kept = prior.items.filter((item) => item.sequence <= floor);
-	const keptTurnIds = new Set(kept.map((item) => item.turnId));
+	const kept: ConversationItem[] = [];
+	const priorAboveFloor = new Map<string, ConversationItem>();
+	const priorIds = new Set<string>();
+	const keptTurnIds = new Set<string | undefined>();
+	let keptSorted = true;
+	let lastKeptSeq = -Infinity;
+	for (const item of prior.items) {
+		priorIds.add(item.id);
+		if (item.sequence <= floor) {
+			kept.push(item);
+			keptTurnIds.add(item.turnId);
+			if (item.sequence < lastKeptSeq) keptSorted = false;
+			lastKeptSeq = item.sequence;
+		} else {
+			priorAboveFloor.set(`${item.kind}:${item.id}`, item);
+		}
+	}
 	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
-	const turnsCompatible = tail.turns.every((turn) => {
+	const reusedTailTurns = tail.turns.map((turn) => {
+		const before = priorTurns.get(turn.id);
+		return before && sameConversationTurn(before, turn) ? before : turn;
+	});
+	const turnsCompatible = reusedTailTurns.every((turn) => {
 		const before = priorTurns.get(turn.id);
 		if (Boolean(before?.rolledBack) !== Boolean(turn.rolledBack)) return false;
 		if (keptTurnIds.has(turn.id) && before?.state !== turn.state) return false;
 		return true;
 	});
 	if (!turnsCompatible) return undefined;
-	const priorIds = new Set(prior.items.map((item) => item.id));
-	if (tail.items.some((item) => item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id))) return undefined;
-	return mergeConversationPages([tail, { ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) }]);
+	let tailSortedAfterFloor = keptSorted;
+	let lastTailSeq = lastKeptSeq;
+	const reusedTailItems: ConversationItem[] = [];
+	for (const item of tail.items) {
+		if (item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id)) return undefined;
+		const prev = priorAboveFloor.get(`${item.kind}:${item.id}`);
+		const resolved = prev && sameConversationItem(prev, item) ? prev : item;
+		if (resolved.sequence <= lastTailSeq) tailSortedAfterFloor = false;
+		lastTailSeq = resolved.sequence;
+		reusedTailItems.push(resolved);
+	}
+	// Fast path: kept items (<= floor) and tail items (> floor) are disjoint and already
+	// sorted by sequence, avoiding a full Map rebuild and O(N log N) re-sort on every tick.
+	if (tailSortedAfterFloor && !prior.batchedDeliveries?.length && !tail.batchedDeliveries?.length) {
+		const tailTurnIds = new Set(reusedTailTurns.map((t) => t.id));
+		const mergedTurns: ConversationSnapshot["turns"] = [];
+		for (const turn of prior.turns) {
+			if (keptTurnIds.has(turn.id) && !tailTurnIds.has(turn.id)) mergedTurns.push(turn);
+		}
+		for (const turn of reusedTailTurns) mergedTurns.push(turn);
+		// Ensure turns remain ordered by requestedAt (only sort if out of order).
+		let turnsSorted = true;
+		for (let i = 1; i < mergedTurns.length; i++) {
+			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+				turnsSorted = false;
+				break;
+			}
+		}
+		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		return {
+			...tail,
+			oldestSequence: prior.oldestSequence,
+			hasMoreBefore: prior.hasMoreBefore,
+			items: [...kept, ...reusedTailItems],
+			turns: mergedTurns,
+			batchedDeliveries: undefined,
+		};
+	}
+	return mergeConversationPages([
+		{ ...tail, items: reusedTailItems, turns: reusedTailTurns },
+		{ ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) },
+	]);
 }
 
 /** Refresh only the live page; refetching an infinite query downloads all older history. */
@@ -2754,33 +2907,79 @@ function applyQueuedTurnOrderToPages(
 	};
 }
 
+const mergedPairCache = new WeakMap<ConversationSnapshot, WeakMap<ConversationSnapshot, ConversationSnapshot>>();
+
+function mergeTwoConversationPages(live: ConversationSnapshot, older: ConversationSnapshot): ConversationSnapshot {
+	let byLive = mergedPairCache.get(older);
+	const cached = byLive?.get(live);
+	if (cached) return cached;
+
+	let result: ConversationSnapshot;
+	// Fast path: older page ends strictly before live page starts and neither carries batched deliveries.
+	const olderLast = older.items.length > 0 ? older.items[older.items.length - 1]!.sequence : -Infinity;
+	const liveFirst = live.items.length > 0 ? live.items[0]!.sequence : Infinity;
+	if (olderLast < liveFirst && !older.batchedDeliveries?.length && !live.batchedDeliveries?.length) {
+		const liveTurnIds = new Set(live.turns.map((t) => t.id));
+		const mergedTurns: ConversationSnapshot["turns"] = [];
+		for (const turn of older.turns) {
+			if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
+		}
+		for (const turn of live.turns) mergedTurns.push(turn);
+		let turnsSorted = true;
+		for (let i = 1; i < mergedTurns.length; i++) {
+			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+				turnsSorted = false;
+				break;
+			}
+		}
+		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		result = {
+			...live,
+			oldestSequence: older.oldestSequence,
+			hasMoreBefore: older.hasMoreBefore,
+			items: [...older.items, ...live.items],
+			turns: mergedTurns,
+			batchedDeliveries: undefined,
+		};
+	} else {
+		const items = new Map<string, ConversationItem>();
+		const turns = new Map<string, ConversationSnapshot["turns"][number]>();
+		const deliveries = new Map<string, NonNullable<ConversationSnapshot["batchedDeliveries"]>[number]>();
+		for (const page of [older, live]) {
+			for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
+			for (const turn of page.turns) turns.set(turn.id, turn);
+			for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
+		}
+		result = {
+			...live,
+			oldestSequence: older.oldestSequence,
+			hasMoreBefore: older.hasMoreBefore,
+			items: [...items.values()].sort((a, b) => a.sequence - b.sequence),
+			turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
+			batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
+		};
+	}
+
+	if (!byLive) {
+		byLive = new WeakMap();
+		mergedPairCache.set(older, byLive);
+	}
+	byLive.set(live, result);
+	return result;
+}
+
 /** Merge the newest live page with any older pages loaded on demand. */
 export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
 	const live = pages[0];
 	if (!live) return undefined;
 	if (pages.length === 1) return live;
-
-	const items = new Map<string, ConversationItem>();
-	const turns = new Map<string, ConversationSnapshot["turns"][number]>();
-	// Each page carries only its own batches' deliveries.
-	const deliveries = new Map<string, NonNullable<ConversationSnapshot["batchedDeliveries"]>[number]>();
-	// Walk oldest to newest so the live page wins when a row changed after an older
-	// page was fetched (for example, a streamed message settling).
-	for (const page of [...pages].reverse()) {
-		for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
-		for (const turn of page.turns) turns.set(turn.id, turn);
-		for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
+	// Fold oldest-to-newest using WeakMap pair caching so older pages (pages[1..N])
+	// are merged once and reused across every streaming update to pages[0].
+	let acc = pages[pages.length - 1]!;
+	for (let i = pages.length - 2; i >= 0; i--) {
+		acc = mergeTwoConversationPages(pages[i]!, acc);
 	}
-
-	const oldest = pages[pages.length - 1] ?? live;
-	return {
-		...live,
-		oldestSequence: oldest.oldestSequence,
-		hasMoreBefore: oldest.hasMoreBefore,
-		items: [...items.values()].sort((a, b) => a.sequence - b.sequence),
-		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
-		batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
-	};
+	return acc;
 }
 
 function toMessage(wire: WireMessage): ConversationMessage {
