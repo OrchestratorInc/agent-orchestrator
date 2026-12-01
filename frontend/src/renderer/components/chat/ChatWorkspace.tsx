@@ -1980,11 +1980,22 @@ function ChatWorkspaceContent({
 		() => (queuedSteerErrors && Object.keys(queuedSteerErrors).length > 0 ? { ...queuedSteerErrors, ...steerErrors } : steerErrors),
 		[queuedSteerErrors, steerErrors],
 	);
+	// The composer sits outside the timeline's image source, so its dock is told
+	// where staged files are read from, the same way the timeline resolves them.
+	const queuedLocalBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
+	const queuedAttachmentSource = useMemo(
+		() => ({
+			sessionId: snapshot.sessionId,
+			apiBaseUrl: activeRemoteHostId ? assetBaseUrl ?? null : assetBaseUrl ?? queuedLocalBaseUrl,
+		}),
+		[activeRemoteHostId, assetBaseUrl, queuedLocalBaseUrl, snapshot.sessionId],
+	);
 	const composerQueuedDock = useMemo(
 		() =>
 			visibleQueuedMessages.length > 0 ? (
 				<QueuedMessageDock
 					messages={visibleQueuedMessages}
+					attachmentSource={queuedAttachmentSource}
 					editingTurnId={queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
 					canSteer={canSteerQueuedMessage}
@@ -2022,6 +2033,7 @@ function ChatWorkspaceContent({
 			promoteQueuedTurnPendingTurnId,
 			queueEdit?.clientMessageId,
 			queueEdit?.turnId,
+			queuedAttachmentSource,
 			queuedSteerFailures,
 			steeringTurnIds,
 			visibleQueuedMessages,
@@ -6645,6 +6657,8 @@ const TurnGroup = memo(function TurnGroup({
 			{group.outcome && group.outcome.state !== "completed" && !group.accountSwitched && !loginNoteMessageId ? (
 				<TurnOutcome
 					state={group.outcome.state}
+					sessionEnded={group.outcome.sessionEnded}
+					stoppedBy={group.outcome.stoppedBy}
 					error={group.outcome.error}
 					failureCode={group.outcome.failureCode}
 					onConfigure={harness === "deepseek-harness" && group.outcome.failureCode === "provider_key_missing"
@@ -7108,6 +7122,10 @@ type TimelineGroup = {
 		 * `not_run`: it ended before the agent started on it (ConversationTurn.notRun).
 		 */
 		state: "completed" | "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
+		/** An interrupted Cloud turn its session's end cut off (ConversationTurn.sessionEnded). */
+		sessionEnded?: ConversationTurn["sessionEnded"];
+		/** An interrupted Cloud turn a person stopped, when known (ConversationTurn.stoppedBy). */
+		stoppedBy?: ConversationTurn["stoppedBy"];
 		durationMs?: number;
 		error?: string;
 		usageLimit?: ConversationUsageLimit;
@@ -7702,6 +7720,8 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.accountSwitched = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
 			state: turn.notRun ? "not_run" : turn.state,
+			sessionEnded: turn.state === "interrupted" ? turn.sessionEnded : undefined,
+			stoppedBy: turn.state === "interrupted" ? turn.stoppedBy : undefined,
 			usageLimit: turn.usageLimit,
 			// A turn that never started did no work to time: one refused, or a
 			// queued one a Stop or a switch ended before it was sent.

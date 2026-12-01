@@ -73,6 +73,29 @@ const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
+function notificationTimestamp(value: string): bigint | undefined {
+	const millis = Date.parse(value);
+	// BigInt(NaN) throws; an unparsable remote timestamp must not break the runtime.
+	if (Number.isNaN(millis)) return undefined;
+	// The daemon cursor retains nanoseconds; Date.parse alone truncates them.
+	const fraction = (value.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
+	return BigInt(millis) * 1_000_000n + BigInt(fraction.slice(3, 9));
+}
+
+type NotificationPageBoundary = { createdAt: bigint; id: string };
+
+function oldestNotificationBoundary(notifications: NotificationDTO[]): NotificationPageBoundary | undefined {
+	let oldest: NotificationPageBoundary | undefined;
+	for (const item of notifications) {
+		const createdAt = notificationTimestamp(item.createdAt);
+		if (createdAt === undefined) return undefined;
+		if (!oldest || createdAt < oldest.createdAt || (createdAt === oldest.createdAt && item.id < oldest.id)) {
+			oldest = { createdAt, id: item.id };
+		}
+	}
+	return oldest;
+}
+
 function useNotificationTargetNavigation() {
 	const navigateToSession = useNavigateToSession();
 	const openSession = useCallback(
@@ -211,6 +234,7 @@ export function NotificationRuntime() {
 	const routeRef = useRef(params);
 	routeRef.current = params;
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
+	const remoteUnreadPageBoundary = useRef(new Map<HostId, { createdAt: bigint; id: string }>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());
 	const seenCloudIds = useRef<{ scope: string; ids: Set<string> } | undefined>(undefined);
 	const shownCloudNotifications = useRef(new Map<string, CloudCpNotification>());
@@ -243,12 +267,24 @@ export function NotificationRuntime() {
 			if (!host.data) continue;
 			const currentIds = new Set(host.data.notifications.map((item) => item.id));
 			const previousIds = seenRemoteIds.current.get(host.hostId);
+			const previousBoundary = remoteUnreadPageBoundary.current.get(host.hostId);
+			const boundary = host.data.nextCursor ? oldestNotificationBoundary(host.data.notifications) : undefined;
+			if (boundary) {
+				remoteUnreadPageBoundary.current.set(host.hostId, boundary);
+			} else {
+				remoteUnreadPageBoundary.current.delete(host.hostId);
+			}
 			if (!previousIds) {
 				seenRemoteIds.current.set(host.hostId, currentIds);
 				continue; // Reconnecting to a host must not replay its existing inbox.
 			}
 			for (const notification of host.data.notifications) {
 				if (previousIds.has(notification.id)) continue;
+				// Only a paginated result can hide older history behind a read.
+				// New rows inside the previous page can arrive out of timestamp order.
+				const createdAt = notificationTimestamp(notification.createdAt);
+				if (previousBoundary !== undefined && createdAt !== undefined && (createdAt < previousBoundary.createdAt ||
+					(createdAt === previousBoundary.createdAt && notification.id <= previousBoundary.id))) continue;
 				const id = `${REMOTE_NOTIFICATION_PREFIX}${notificationKey(host.hostId, notification.id)}`;
 				shownRemoteNotifications.current.set(id, notification);
 				if (shownRemoteNotifications.current.size > 256) {
@@ -437,18 +473,17 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 	).join("|");
 	const visibleUnreadIds = useMemo(() => {
 		const ids = new Set<string>();
-		for (const item of getCachedNotifications(unreadQuery.data)) {
-			if (item.status === "unread") ids.add(item.id);
-		}
+		// Only displayed history rows count as seen. Refreshing the badge's
+		// unread query can load older rows that the panel has not shown yet.
 		for (const item of notifications) {
 			if (item.status === "unread") ids.add(item.id);
 		}
 		return [...ids];
-	}, [notifications, unreadQuery.data]);
+	}, [notifications]);
 	const visibleUnreadKey = visibleUnreadIds.join("|");
 
-	// Opening the panel acknowledges what has actually been loaded. Later unread
-	// rows are acknowledged as they appear, keeping the unread pagination cursor.
+	// Opening the panel acknowledges displayed history rows. Later unread rows
+	// are acknowledged when history pagination brings them into the panel.
 	useEffect(() => {
 		if (!open) {
 			setHighlightedIds(new Set());
@@ -456,7 +491,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 			acknowledgedIdsRef.current = new Set();
 			return;
 		}
-		if (unreadQuery.isLoading) return;
+		if (allQuery.isLoading) return;
 
 		const visibleIds = visibleUnreadKey === "" ? [] : visibleUnreadKey.split("|");
 		const newly = visibleIds.filter((id) => !acknowledgedIdsRef.current.has(id));
@@ -483,7 +518,7 @@ export function NotificationCenter({ style }: NotificationCenterProps) {
 				for (const id of newly) acknowledgedIdsRef.current.delete(id);
 				setMarkReadError(error instanceof Error ? error.message : t("notify.couldNotMarkAllRead"));
 			});
-	}, [ackRetryNonce, markAllMutate, open, t, unreadQuery.isLoading, visibleUnreadKey]);
+	}, [ackRetryNonce, allQuery.isLoading, markAllMutate, open, t, visibleUnreadKey]);
 	useEffect(() => {
 		if (!open) {
 			acknowledgedRemoteIdsRef.current.clear();

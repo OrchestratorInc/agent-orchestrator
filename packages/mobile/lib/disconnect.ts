@@ -22,7 +22,7 @@ export async function forgetPairedHost(host: HostMetadata, options?: { ignoreAcc
 
 	forgetRememberedTurnOptions();
 	const cleanup = await Promise.allSettled([
-		removeHost(host.id).then(() => markMachineUnpaired(host.id)),
+		removeHost(host.id, host.unidentifiedKey).then(() => markMachineUnpaired(host.id)),
 		clearEventCursorsForHost(host),
 		// Its chats saved on the phone go with it.
 		forgetSavedConversations(host),
@@ -65,7 +65,7 @@ export async function forgetServer(target?: HostMetadata): Promise<void> {
 	// cleared; otherwise "forget" can leave a partially paired phone behind.
 	forgetRememberedTurnOptions();
 	const cleanup = await Promise.allSettled([
-		host ? removeHost(host.id).then(() => markMachineUnpaired(host.id)) : Promise.resolve(),
+		host ? removeHost(host.id, host.unidentifiedKey).then(() => markMachineUnpaired(host.id)) : Promise.resolve(),
 		host ? clearEventCursorsForHost(host) : Promise.resolve(),
 		// Its chats saved on the phone go with it; every machine's when it is unknown.
 		forgetSavedConversations(host),
