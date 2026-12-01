@@ -147,6 +147,8 @@ export type WorkspaceSession = {
 	terminalGeneration?: string;
 	workspaceId: string;
 	workspaceName: string;
+	/** The bot that started this session, if one did (never set on a bot's own home session). Bot surfaces read it only while Bots Experience is on. */
+	botId?: string;
 	title: string;
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;

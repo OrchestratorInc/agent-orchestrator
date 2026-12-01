@@ -7,11 +7,12 @@ import { settingsQueryKey, useSettings } from "./useSettings";
  * surface checks this and renders nothing while it is off. It fails closed: a
  * daemon that predates the setting, or settings still loading, read as off.
  * The daemon gates nothing on it, so bots keep working (and keep their data)
- * through the API and CLI either way.
+ * through the API and CLI either way. With `enabled` false it reads nothing
+ * and is off (a surface that is not this machine's, such as a remote board).
  */
-export function useBotsExperience(): boolean {
-	const { settings } = useSettings();
-	return settings?.botsExperience === true;
+export function useBotsExperience(enabled = true): boolean {
+	const { settings } = useSettings(undefined, enabled);
+	return enabled && settings?.botsExperience === true;
 }
 
 /** Switches the Bots Experience. The daemon owns it, so every window agrees. */
