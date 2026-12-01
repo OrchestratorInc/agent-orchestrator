@@ -5328,6 +5328,41 @@ func (s *Store) ProviderEventsSince(
 	return rows, nil
 }
 
+// PruneProviderEvents settles the next window of archive rows after afterID
+// when the whole window was received before before. It deletes rows no replay
+// can bring back, empties the payloads of the rest, and returns the id to
+// continue from; it returns afterID when no full old window is left.
+func (s *Store) PruneProviderEvents(ctx context.Context, afterID int64, before time.Time, window int64) (int64, int64, error) {
+	end, err := s.qr.SelectProviderEventWindowEnd(ctx, gen.SelectProviderEventWindowEndParams{
+		AfterID: afterID, WindowOffset: window - 1,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return afterID, 0, nil
+	}
+	if err != nil {
+		return afterID, 0, fmt.Errorf("read provider event window: %w", err)
+	}
+	if !end.ReceivedAt.Before(before) {
+		return afterID, 0, nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var deleted int64
+	err = s.inTx(ctx, "prune provider events", func(q *gen.Queries) error {
+		var err error
+		deleted, err = q.DeleteSettledProviderEvents(ctx, gen.DeleteSettledProviderEventsParams{AfterID: afterID, ThroughID: end.ID})
+		if err != nil {
+			return err
+		}
+		_, err = q.ClearSettledProviderEventPayloads(ctx, gen.ClearSettledProviderEventPayloadsParams{AfterID: afterID, ThroughID: end.ID})
+		return err
+	})
+	if err != nil {
+		return afterID, 0, err
+	}
+	return end.ID, deleted, nil
+}
+
 type steerRetryInput struct {
 	Text                       string              `json:"text"`
 	Content                    []ports.ChatContent `json:"content"`
