@@ -146,6 +146,7 @@ type conversation struct {
 	sessionLost       bool
 	modeFor           func(ports.PermissionMode) string
 	optionsFor        func(ports.ChatTurnSettings) []SessionOption
+	prepareTurn       PrepareTurnFunc
 	splitModelVariant func(string) (string, SessionOption, bool)
 	// requireAdvertised refuses a config option the session did not advertise
 	// instead of sending it. See Config.RequireAdvertisedOptions.
@@ -641,6 +642,9 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.ChatTurnRef{}, err
+	}
+	if c.prepareTurn != nil {
+		msg.Text, msg.Settings = c.prepareTurn(msg.Text, msg.Settings)
 	}
 	prompt, err := c.promptContent(msg)
 	if err != nil {

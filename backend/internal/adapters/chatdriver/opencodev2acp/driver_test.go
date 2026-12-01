@@ -350,10 +350,15 @@ func (*unresolvedPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, err
 }
 
 func TestModelAndEffortOptionsKeepProviderOrder(t *testing.T) {
-	if got := sessionOptions(ports.ChatTurnSettings{}); got != nil {
-		t.Fatalf("empty options = %#v", got)
+	want := []acpdriver.SessionOption{{ID: "mode", Value: "build"}}
+	if got := sessionOptions(ports.ChatTurnSettings{}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("empty options = %#v, want %#v", got, want)
 	}
-	want := []acpdriver.SessionOption{{ID: "model", Value: "provider/model"}, {ID: "effort", Value: "max"}}
+	want = []acpdriver.SessionOption{
+		{ID: "mode", Value: "build"},
+		{ID: "model", Value: "provider/model"},
+		{ID: "effort", Value: "max"},
+	}
 	if got := sessionOptions(ports.ChatTurnSettings{Model: "provider/model", Effort: "max"}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("options = %#v, want %#v", got, want)
 	}
@@ -364,6 +369,45 @@ func TestModelAndEffortOptionsKeepProviderOrder(t *testing.T) {
 		if err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: model}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
 			t.Fatalf("model %q error = %v", model, err)
 		}
+	}
+}
+
+func TestPlanOptionMapsToSessionMode(t *testing.T) {
+	for _, test := range []struct {
+		plan bool
+		want string
+	}{{false, "build"}, {true, "plan"}} {
+		got := sessionOptions(ports.ChatTurnSettings{Plan: test.plan})
+		want := []acpdriver.SessionOption{{ID: "mode", Value: test.want}}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("plan=%v options = %#v, want %#v", test.plan, got, want)
+		}
+	}
+}
+
+func TestPrepareTurnTranslatesPlanAndBuildCommands(t *testing.T) {
+	for _, test := range []struct {
+		in   string
+		out  string
+		plan bool
+	}{
+		{"/plan Check the raw sources", "Check the raw sources", true},
+		{"  /PLAN\tCheck the raw sources", "Check the raw sources", true},
+		{"/build Do it", "Do it", false},
+		{"ordinary text", "ordinary text", false},
+		{"/planning Check it", "/planning Check it", false},
+		{"/plan", "/plan", false},
+	} {
+		out, settings := prepareTurn(test.in, ports.ChatTurnSettings{})
+		if out != test.out || settings.Plan != test.plan {
+			t.Fatalf("prepareTurn(%q) = (%q, plan=%v), want (%q, plan=%v)",
+				test.in, out, settings.Plan, test.out, test.plan)
+		}
+	}
+	// Settings the caller already chose survive the rewrite.
+	_, settings := prepareTurn("/plan go", ports.ChatTurnSettings{Model: "provider/model"})
+	if settings.Model != "provider/model" || !settings.Plan {
+		t.Fatalf("rewritten settings lost the model: %#v", settings)
 	}
 }
 
