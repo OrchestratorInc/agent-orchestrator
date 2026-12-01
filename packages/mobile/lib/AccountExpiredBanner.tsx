@@ -35,7 +35,7 @@ export function AccountExpiredBanner() {
 		return (
 			<AccountNotice
 				icon={BROWSER_SYMBOL}
-				label="Finish signing in in the browser"
+				label="Finish signing in"
 				secondary={{ label: "Cancel", onPress: () => { void cancelSignIn(); } }}
 				action={{ label: "Continue", onPress: () => start(true) }}
 			/>

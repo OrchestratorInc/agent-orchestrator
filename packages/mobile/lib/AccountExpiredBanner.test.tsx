@@ -84,7 +84,7 @@ it.each([["ios"], ["android"]])("presses the way %s does", (os) => {
 it("follows a sign-in left in the browser: continue it, or cancel", () => {
 	fixtures.state = { kind: "signing-in", account: PERSON, waitingForBrowser: true };
 	const root = render();
-	expect(texts(root)).toEqual(["Finish signing in in the browser", "Cancel", "Continue"]);
+	expect(texts(root)).toEqual(["Finish signing in", "Cancel", "Continue"]);
 	act(() => button(root, "Continue").props.onPress());
 	expect(fixtures.signIn).toHaveBeenCalledWith({ resume: true });
 	act(() => button(root, "Cancel").props.onPress());
