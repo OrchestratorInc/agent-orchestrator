@@ -265,6 +265,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const scrollerRef = useRef<HTMLDivElement>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const [stuck, setStuck] = useState(false);
 	const requestKey = request?.key;
 	const requestSection = request?.section;
 	useEffect(() => {
@@ -284,6 +285,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		const clip = () => {
 			const under = strip.getBoundingClientRect().bottom - body.getBoundingClientRect().top;
 			body.style.clipPath = under > 0 ? `inset(${under}px 0 0 0)` : "";
+			// Stuck: the tabs sit at the pane's top, so the header above them is out of view.
+			setStuck(scroller.scrollTop > 0 && strip.getBoundingClientRect().top - scroller.getBoundingClientRect().top < 1);
 		};
 		clip();
 		scroller.addEventListener("scroll", clip, { passive: true });
@@ -313,6 +316,9 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		);
 	}
 	const comments = prCommentCount(pr);
+	const action = (pr.state === "open" || pr.state === "draft") && !session.cloud
+		? <PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} hostId={hostId} pr={pr} sessionId={session.id} />
+		: null;
 
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
@@ -327,14 +333,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 								<span className="hidden @md:inline">{t("pr.comments.openOnProvider")}</span>
 							</ProductExternalLink>
 						</div>
-						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
-							<h2 className="m-0 min-w-0 flex-1 text-heading font-medium leading-tight text-foreground [overflow-wrap:anywhere]">{pr.title}</h2>
-							{(pr.state === "open" || pr.state === "draft") && !session.cloud ? (
-								<div className="max-w-full shrink-0">
-									<PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} hostId={hostId} pr={pr} sessionId={session.id} />
-								</div>
-							) : null}
-						</div>
+						<h2 className="m-0 min-w-0 text-heading font-medium leading-tight text-foreground [overflow-wrap:anywhere]">{pr.title}</h2>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-control text-muted-foreground">
 							<PRAuthor pr={pr} />
 							{pr.createdAt ? <span className="shrink-0" title={pr.createdAt}>{formatTimeCompact(pr.createdAt, { longUnits: true })}</span> : null}
@@ -348,8 +347,10 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 					</header>
 					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} />
-					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
-						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
+					{/* The merge button rides with the tabs, so it stays in reach down a long
+					    description; once the header has scrolled away, the title joins them. */}
+					<div className="sticky top-0 z-10 flex min-w-0 flex-wrap items-stretch gap-x-4 border-b border-border bg-background" data-stuck={stuck ? "true" : undefined} ref={stripRef}>
+						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto shrink-0 justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
 								<FileText aria-hidden="true" className="size-icon-sm" />
 								{t("pr.tab.summary")}
@@ -360,6 +361,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 								{comments > 0 ? <span className="rounded-full bg-muted px-1.5 text-micro font-medium tabular-nums text-muted-foreground">{comments}</span> : null}
 							</TabsTrigger>
 						</TabsList>
+						<span aria-hidden="true" className={cn("hidden min-w-0 flex-1 self-center truncate text-control text-muted-foreground transition-opacity duration-150 motion-reduce:transition-none @2xl:block", stuck ? "opacity-100" : "opacity-0")} data-testid="pr-tab-strip-title">{pr.title}</span>
+						{action ? <div className="ml-auto max-w-full shrink-0 self-center py-1">{action}</div> : null}
 					</div>
 					<div className="min-w-0 py-5" ref={bodyRef}>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">

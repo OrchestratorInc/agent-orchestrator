@@ -1388,7 +1388,15 @@ describe("SessionInspector PR section", () => {
 
   describe("merging from the PR tab", () => {
     const ready = { ci: { autoInjectCI: true, state: "passing" as const, failingChecks: [], checks: [] }, mergeability: { state: "mergeable" as const, reasons: [], prUrl: "", conflictFiles: [] }, headSha: "head-7" };
-    it("merges from the tab's header, so the sidebar can stay closed", async () => {
+    it("keeps the merge button with the tabs, out of the title's way, so it stays in reach down the page", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ...ready }));
+      const pane = within(await screen.findByTestId("pr-tab-pane"));
+      const button = await pane.findByTestId("pr-action-button");
+      expect(pane.getByRole("tablist").parentElement).toContainElement(button);
+      expect(pane.getByRole("heading", { level: 2 }).parentElement).not.toContainElement(button);
+    });
+
+    it("merges from the tab, so the sidebar can stay closed", async () => {
       servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ...ready }));
       const pane = within(await screen.findByTestId("pr-tab-pane"));
       await userEvent.click(await pane.findByRole("button", { name: /^Squash and merge: PR #7/ }));
