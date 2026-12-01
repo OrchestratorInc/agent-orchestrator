@@ -390,3 +390,38 @@ func TestReconcileKeepsADirtyStaleCopy(t *testing.T) {
 		t.Fatalf("dirty copy removed: %v", err)
 	}
 }
+
+// Refresh never forces: an edited home copy keeps its edit and its commit,
+// and is reported as dirty; a clean one moves.
+func TestRefreshKeepsLocalEdits(t *testing.T) {
+	ctx := context.Background()
+	web, api := newRepo(t, "web"), newRepo(t, "api")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, err := w.SessionDir("bot-1", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos := []Repo{{Name: "web", Path: web, Ref: "main"}, {Name: "api", Path: api, Ref: "main"}}
+	if _, err := w.Ensure(ctx, folder, repos); err != nil {
+		t.Fatal(err)
+	}
+	edited := filepath.Join(folder, "web", "README.md")
+	if err := os.WriteFile(edited, []byte("local edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := git(t, filepath.Join(folder, "web"), "rev-parse", "HEAD")
+	commit(t, web, "v2\n")
+	commit(t, api, "v2\n")
+	if err := w.Refresh(ctx, folder, repos); !errors.Is(err, ErrDirty) {
+		t.Fatalf("refresh with an edited copy: err = %v, want ErrDirty", err)
+	}
+	if got, _ := os.ReadFile(edited); string(got) != "local edit\n" {
+		t.Fatalf("local edit lost: %q", got)
+	}
+	if got := git(t, filepath.Join(folder, "web"), "rev-parse", "HEAD"); got != before {
+		t.Fatalf("edited copy moved from %s to %s", before, got)
+	}
+	if got, want := git(t, filepath.Join(folder, "api"), "rev-parse", "HEAD"), git(t, api, "rev-parse", "main"); got != want {
+		t.Fatalf("clean copy at %s, want %s", got, want)
+	}
+}

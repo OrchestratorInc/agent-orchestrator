@@ -194,8 +194,9 @@ func (w *Workspace) ensureRepo(ctx context.Context, folder string, repo Repo) (s
 }
 
 // Refresh moves read-only copies to their repo's Ref, so a home session reads
-// current code. Worktrees on a branch of their own are left alone. It uses
-// local refs only and never contacts a remote.
+// current code. Worktrees on a branch of their own are left alone. It never
+// forces: a copy with uncommitted changes stays where it is and is reported
+// with ErrDirty. It uses local refs only and never contacts a remote.
 func (w *Workspace) Refresh(ctx context.Context, folder string, repos []Repo) error {
 	if err := w.inside(folder); err != nil {
 		return err
@@ -206,7 +207,16 @@ func (w *Workspace) Refresh(ctx context.Context, folder string, repos []Repo) er
 			continue
 		}
 		dir := filepath.Join(folder, repo.Name)
-		if _, err := w.run(ctx, dir, "checkout", "--detach", "--force", repo.Ref); err != nil {
+		status, err := w.run(ctx, dir, "status", "--porcelain")
+		if err != nil {
+			errs = append(errs, fmt.Errorf("repo %s: %w", repo.Name, err))
+			continue
+		}
+		if strings.TrimSpace(status) != "" {
+			errs = append(errs, fmt.Errorf("repo %s: %w", repo.Name, ErrDirty))
+			continue
+		}
+		if _, err := w.run(ctx, dir, "checkout", "--detach", repo.Ref); err != nil {
 			errs = append(errs, fmt.Errorf("repo %s: %w", repo.Name, err))
 		}
 	}
