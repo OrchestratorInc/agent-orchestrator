@@ -3299,6 +3299,8 @@
 	"settings.newDesktopUiHint": "Un panneau central plus sombre, des onglets et menus déroulants plats, un compositeur bordé, et des survols et menus instantanés.",
 	"settings.prView": "Vue PR",
 	"settings.prViewHint": "Ouvrir une pull request dans son propre onglet, avec sa description, ses commentaires, ses vérifications et sa pile.",
+	"settings.modularSidebar": "Barre latérale modulaire",
+	"settings.modularSidebarHint": "Utilise le panneau compact Détails rapides, le curseur de discussion à gauche et des onglets modulaires fermables dans la barre latérale droite.",
 	"settings.chromeAgents.label": "Utiliser les agents dans mon Chrome",
 	"settings.chromeAgents.hint": "Laissez les agents naviguer dans votre propre Chrome, connectés avec vos comptes. Configurez-le dans les réglages du navigateur.",
 	"settings.chromeAgents.goTo": "Ouvrir",
@@ -6319,5 +6321,15 @@
 	"automations.hook.turnOnRemote": "Configurer",
 	"automations.hook.addressAfterCreate": "Affichée après la création.",
 	"automations.hook.copyAddress": "Copier l'adresse",
-	"automations.hook.copied": "Copié"
+	"automations.hook.copied": "Copié",
+	"quickDetails.open": "Ouvrir les détails de la session",
+	"quickDetails.close": "Fermer les détails de la session",
+	"quickDetails.aria": "Détails rapides de la session",
+	"quickDetails.changes": "Modifications",
+	"quickDetails.noChanges": "Aucune modification",
+	"quickDetails.filesChanged_one": "{{count}} fichier",
+	"quickDetails.filesChanged_many": "{{count}} fichiers",
+	"quickDetails.filesChanged_other": "{{count}} fichiers",
+	"quickDetails.viewAll": "Tout afficher",
+	"quickDetails.actions": "Actions de la session"
 }

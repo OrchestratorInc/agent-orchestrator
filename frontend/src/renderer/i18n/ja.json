@@ -3234,6 +3234,8 @@
 	"settings.newDesktopUiHint": "中央パネルを暗く、タブとドロップダウンをフラットに、入力欄に枠線を付け、ホバーとメニューを即時に表示します。",
 	"settings.prView": "PR ビュー",
 	"settings.prViewHint": "プルリクエストを専用のタブで開き、説明、コメント、チェック、スタックを表示します。",
+	"settings.modularSidebar": "モジュラーサイドバー",
+	"settings.modularSidebarHint": "右サイドバーでコンパクトなクイック詳細パネル、左端のチャットスクラバー、閉じられるモジュラータブを使用します。",
 	"settings.chromeAgents.label": "自分の Chrome でエージェントを使う",
 	"settings.chromeAgents.hint": "サインイン状態のまま、エージェントがあなたの Chrome でブラウズできます。ブラウザ設定で設定してください。",
 	"settings.chromeAgents.goTo": "移動",
@@ -6130,5 +6132,14 @@
 	"automations.hook.turnOnRemote": "設定",
 	"automations.hook.addressAfterCreate": "作成後に表示されます。",
 	"automations.hook.copyAddress": "アドレスをコピー",
-	"automations.hook.copied": "コピーしました"
+	"automations.hook.copied": "コピーしました",
+	"quickDetails.open": "セッションの詳細を開く",
+	"quickDetails.close": "セッションの詳細を閉じる",
+	"quickDetails.aria": "セッションのクイック詳細",
+	"quickDetails.changes": "変更",
+	"quickDetails.noChanges": "変更なし",
+	"quickDetails.filesChanged_one": "{{count}}件のファイル",
+	"quickDetails.filesChanged_other": "{{count}}件のファイル",
+	"quickDetails.viewAll": "すべて表示",
+	"quickDetails.actions": "セッション操作"
 }

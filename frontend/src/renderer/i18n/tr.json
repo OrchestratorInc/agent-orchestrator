@@ -2121,6 +2121,8 @@
 	"settings.newDesktopUiHint": "Daha koyu orta panel, düz sekmeler ve açılır menüler, kenarlıklı yazma alanı, anında vurgulama ve menüler.",
 	"settings.prView": "PR görünümü",
 	"settings.prViewHint": "Bir çekme isteğini açıklaması, yorumları, denetimleri ve PR zinciriyle kendi sekmesinde açar.",
+	"settings.modularSidebar": "Modüler kenar çubuğu",
+	"settings.modularSidebarHint": "Sağ kenar çubuğunda kompakt Hızlı ayrıntılar panelini, sol kenar sohbet kaydırıcısını ve kapatılabilir modüler sekmeleri kullanır.",
 	"settings.chromeAgents.label": "Chrome tarayıcımda aracıları kullan",
 	"settings.chromeAgents.hint": "Aracıların kendi Chrome tarayıcınızda, sizin oturumunuzla gezinmesine izin verin. Tarayıcı ayarlarından kurun.",
 	"settings.chromeAgents.goTo": "Git",
@@ -6110,5 +6112,14 @@
 	"automations.hook.turnOnRemote": "Ayarla",
 	"automations.hook.addressAfterCreate": "Oluşturduktan sonra gösterilir.",
 	"automations.hook.copyAddress": "Adresi kopyala",
-	"automations.hook.copied": "Kopyalandı"
+	"automations.hook.copied": "Kopyalandı",
+	"quickDetails.open": "Oturum ayrıntılarını aç",
+	"quickDetails.close": "Oturum ayrıntılarını kapat",
+	"quickDetails.aria": "Oturum hızlı ayrıntıları",
+	"quickDetails.changes": "Değişiklikler",
+	"quickDetails.noChanges": "Değişiklik yok",
+	"quickDetails.filesChanged_one": "{{count}} dosya",
+	"quickDetails.filesChanged_other": "{{count}} dosya",
+	"quickDetails.viewAll": "Tümünü gör",
+	"quickDetails.actions": "Oturum eylemleri"
 }
