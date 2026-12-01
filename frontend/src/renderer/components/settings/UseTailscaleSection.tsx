@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, Network } from "@/components/app-icons";
+import { Loader2, Network, type AppIcon } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
@@ -19,6 +19,17 @@ const OPERATOR_COMMAND = "sudo tailscale set --operator=$USER";
 type TailscaleFailure = { reason: string; detail: string };
 
 export function UseTailscaleSection() {
+	const { t } = useTranslation();
+	const status = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus }).data;
+	if (!status) return null;
+	return (
+		<SettingsSection title={t("settings.advanced")} grouped>
+			<UseTailscaleRow icon={Network} />
+		</SettingsSection>
+	);
+}
+
+export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const status = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus }).data;
@@ -65,41 +76,43 @@ export function UseTailscaleSection() {
 	} else if (status.useTailscale && status.securePairing?.active) {
 		note = t(
 			"mobile.useTailscale.ready",
-			"Ready. Your phone connects through the address above. Install Tailscale on your phone and sign in to the same tailnet.",
+			"Ready at {{link}}. Sign in to the same tailnet on your phone or other computer, then scan the code or add this address as a remote host.",
+			{ link: `https://${status.securePairing.host}` },
 		);
 	} else if (status.useTailscale) {
 		note = (
 			<span className="text-warning">
-				{t("mobile.useTailscale.stopped", "Tailscale stopped on this computer. Your phone can't connect until it's running again.")}
+				{t("mobile.useTailscale.stopped", "Tailscale stopped on this computer. Your devices can't connect until it's running again.")}
 			</span>
 		);
 	}
 
 	return (
-		<SettingsSection title={t("settings.advanced")} grouped>
-			<SettingsRow
-				icon={Network}
-				label={t("mobile.useTailscale.label", "Use Tailscale")}
-				data-testid="mobile-use-tailscale"
-				description={
-					<>
-						{t("mobile.useTailscale.help", "Connect your phone over Tailscale instead of through Orchestrator. Nothing is opened to the internet.")}
-						{note && (
-							<span className="mt-1 block" role="status">
-								{note}
-							</span>
-						)}
-					</>
-				}
-			>
-				<Switch
-					aria-label={t("mobile.useTailscale.label", "Use Tailscale")}
-					checked={on}
-					disabled={change.isPending}
-					onCheckedChange={(next) => change.mutate(next)}
-				/>
-			</SettingsRow>
-		</SettingsSection>
+		<SettingsRow
+			icon={icon}
+			label={t("mobile.useTailscale.label", "Use Tailscale")}
+			data-testid="mobile-use-tailscale"
+			description={
+				<>
+					{t(
+						"mobile.useTailscale.help",
+						"Connect your phone and other computers over Tailscale instead of through Orchestrator. Nothing is opened to the internet.",
+					)}
+					{note && (
+						<span className="mt-1 block" role="status">
+							{note}
+						</span>
+					)}
+				</>
+			}
+		>
+			<Switch
+				aria-label={t("mobile.useTailscale.label", "Use Tailscale")}
+				checked={on}
+				disabled={change.isPending}
+				onCheckedChange={(next) => change.mutate(next)}
+			/>
+		</SettingsRow>
 	);
 }
 

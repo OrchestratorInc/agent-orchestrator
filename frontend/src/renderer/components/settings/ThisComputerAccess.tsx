@@ -12,6 +12,7 @@ import { fetchMobileStatus, mobileStatusQueryKey, mobileStatusRefetchInterval, t
 import { InstallCloudflared } from "./InstallCloudflared";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { UseTailscaleRow } from "./UseTailscaleSection";
 
 type MobileStatus = Awaited<ReturnType<typeof fetchMobileStatus>>;
 
@@ -151,6 +152,9 @@ export function ThisComputerAccess() {
 				description={
 					<>
 						<span className="block" role="status">{description}</span>
+						{current?.useTailscale ? (
+							<span className="mt-1 block">{t("remote.shareThisComputerOffForTailscale", "Off while Use Tailscale is on.")}</span>
+						) : null}
 						{needsConnector ? (
 							<>
 								<span className="mt-1 block">{t("remote.shareThisComputerNeedsCloudflared")}</span>
@@ -168,6 +172,7 @@ export function ThisComputerAccess() {
 					onCheckedChange={change}
 				/>
 			</SettingsRow>
+			<UseTailscaleRow />
 		</SettingsSection>
 	);
 }
