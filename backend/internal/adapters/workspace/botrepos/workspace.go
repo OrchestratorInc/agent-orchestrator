@@ -107,8 +107,8 @@ func (w *Workspace) Ensure(ctx context.Context, folder string, repos []Repo) ([]
 }
 
 // Reconcile force-removes the worktrees in folder that repos no longer
-// describe: a name that was dropped, or a name that now points at another
-// clone. It is for a home session's read-only copies, which hold no work, so
+// describe: a name that was dropped, or a name confirmed to point at another
+// clone. A copy whose identity cannot be read is kept. It is for a home session's read-only copies, which hold no work, so
 // Ensure can then lay out the current repos. Folders that are not worktrees
 // are left alone. A missing folder has nothing to reconcile.
 func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) error {
@@ -132,8 +132,13 @@ func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) 
 		if !entry.IsDir() || !isWorktreeDir(dir) {
 			continue
 		}
-		if path, ok := source[entry.Name()]; ok && w.isWorktreeOf(ctx, dir, path) {
-			continue
+		if path, ok := source[entry.Name()]; ok {
+			same, err := w.sameRepo(ctx, dir, path)
+			if err != nil || same {
+				// A copy whose identity cannot be read now is kept: it may
+				// be fine once its source is back.
+				continue
+			}
 		}
 		if err := w.removeWorktree(ctx, dir, true); err != nil {
 			errs = append(errs, fmt.Errorf("repo %s: %w", entry.Name(), err))
@@ -151,7 +156,11 @@ func (w *Workspace) ensureRepo(ctx context.Context, folder string, repo Repo) (s
 	}
 	dir := filepath.Join(folder, repo.Name)
 	if _, err := os.Stat(dir); err == nil {
-		if !w.isWorktreeOf(ctx, dir, repo.Path) {
+		same, err := w.sameRepo(ctx, dir, repo.Path)
+		if err != nil {
+			return "", false, err
+		}
+		if !same {
 			return "", false, fmt.Errorf("%s is in the way: it is not a worktree of %s", dir, repo.Path)
 		}
 		return dir, false, nil
@@ -344,15 +353,26 @@ func (w *Workspace) commonDir(ctx context.Context, dir string) (string, error) {
 // the two are compared by their shared git directory. A folder git cannot
 // read is not one.
 func (w *Workspace) isWorktreeOf(ctx context.Context, dir, repo string) bool {
+	same, err := w.sameRepo(ctx, dir, repo)
+	return err == nil && same
+}
+
+// sameRepo is isWorktreeOf that tells a confirmed mismatch from an identity it
+// could not read: when either side's git directory cannot be resolved (a
+// source checkout that is away, a cancelled probe) it returns the error.
+func (w *Workspace) sameRepo(ctx context.Context, dir, repo string) (bool, error) {
 	if !isWorktreeDir(dir) {
-		return false
+		return false, nil
 	}
 	owner, err := w.commonDir(ctx, dir)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("read %s: %w", dir, err)
 	}
 	source, err := w.commonDir(ctx, repo)
-	return err == nil && samePath(owner, source)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", repo, err)
+	}
+	return samePath(owner, source), nil
 }
 
 // HasBranch reports whether repo has a local branch named branch. A worker's
