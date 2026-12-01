@@ -225,20 +225,25 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord)
 			m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
 		}
 	}
-	placed, ensureErr := m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos())
 	if src.Kind != domain.KindBot {
-		// Each worktree made here owes its setup until that setup succeeds,
-		// across failed attempts: the marker outlives this call.
-		for _, repo := range placed {
-			if repo.Created {
-				if err := markBotSetupPending(src.Folder, repo.Name); err != nil {
-					return SessionSource{}, fmt.Errorf("repo %s: %w", repo.Name, err)
-				}
+		// A worker worktree about to be made owes its setup until that setup
+		// succeeds. The marker is written first, so neither a failed attempt
+		// nor a daemon exit between the two can leave a worktree without it.
+		if err := os.MkdirAll(src.Folder, 0o750); err != nil {
+			return SessionSource{}, fmt.Errorf("create session folder: %w", err)
+		}
+		for _, repo := range src.Repos {
+			if _, err := os.Lstat(filepath.Join(src.Folder, repo.Name)); !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err := markBotSetupPending(src.Folder, repo.Name); err != nil {
+				return SessionSource{}, fmt.Errorf("repo %s: %w", repo.Name, err)
 			}
 		}
 	}
-	if ensureErr != nil {
-		return SessionSource{}, ensureErr
+	placed, err := m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos())
+	if err != nil {
+		return SessionSource{}, err
 	}
 	if src.Kind != domain.KindBot {
 		for _, repo := range placed {
@@ -525,6 +530,20 @@ func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error 
 	kept, err := m.botWorkspace().DestroyBot(ctx, string(bot))
 	for _, k := range kept {
 		m.logger.Warn("bot delete: session folder kept", "bot", bot, "folder", k.Folder, "error", k.Err)
+		// Record why on the session that owns the folder (the folder is named
+		// after it), so `ao session cleanup` retries it. A home session's kill
+		// recorded nothing to clean, since its folder waited for this delete.
+		rec, ok, getErr := m.store.GetSession(ctx, domain.SessionID(filepath.Base(k.Folder)))
+		if getErr != nil || !ok {
+			continue
+		}
+		refusal := refusedTeardownFailed
+		if errors.Is(k.Err, botrepos.ErrDirty) {
+			refusal = refusedDirty
+		}
+		if recErr := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); recErr != nil {
+			m.logger.Warn("record kept bot session folder", "sessionID", rec.ID, "error", recErr)
+		}
 	}
 	return err
 }

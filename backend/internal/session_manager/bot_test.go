@@ -572,3 +572,67 @@ func TestBotDeleteKeepsADirtyWorkerForLaterCleanup(t *testing.T) {
 		t.Fatalf("worker folder still there after cleanup: %v", err)
 	}
 }
+
+// A home copy with uncommitted changes kept by a bot delete is recorded as
+// preserved, so session cleanup retries it instead of skipping the home
+// session as settled.
+func TestBotDeleteRecordsAKeptHomeFolderForCleanup(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	if _, err := f.m.Kill(ctx, home.ID); err != nil {
+		t.Fatalf("kill home: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(f.folder(home.ID), "web", "notes.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(home.ID), "web", "notes.txt")); err != nil {
+		t.Fatalf("home copy edit lost: %v", err)
+	}
+	if facts, ok := cleanupFacts(t, f.st.fakeStore, home.ID); !ok || facts.WorkspaceDisposition != domain.DispositionPreservedDirty {
+		t.Fatalf("kept home folder recorded as %+v (found %v), want preserved dirty", facts, ok)
+	}
+}
+
+// Every worker worktree a failed restore made still owes its setup, so the
+// next restore runs it.
+func TestBotWorkerRestoreFailingPartwayStillOwesSetup(t *testing.T) {
+	f := newBotFixture(t)
+	if err := os.WriteFile(filepath.Join(f.web, ".gitignore"), []byte(".setup-ran\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runManagerGit(t, f.web, "add", ".gitignore")
+	runManagerGit(t, f.web, "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-m", "ignore")
+	repos := f.st.repos["bot-1"]
+	repos[0].Setup.PostCreate = []string{"touch .setup-ran"}
+	f.st.repos["bot-1"] = repos
+
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web", "api")
+	folder := f.folder(worker.ID)
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	// A folder in api's way makes the restore fail after web's worktree is made.
+	if err := os.MkdirAll(filepath.Join(folder, "api"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err == nil {
+		t.Fatal("restore with a folder in the way succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(folder, ".setup-pending-web")); err != nil {
+		t.Fatalf("web's worktree made by the failed restore is not marked: %v", err)
+	}
+	if err := os.Remove(filepath.Join(folder, "api")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("second restore: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "web", ".setup-ran")); err != nil {
+		t.Fatalf("web's setup not run by the second restore: %v", err)
+	}
+}
