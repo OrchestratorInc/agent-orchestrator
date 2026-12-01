@@ -312,8 +312,8 @@ function clearAttempts(): Promise<void> {
  * exchanging its callback) finds it is no longer the owner and changes nothing.
  */
 let signInOwner = 0;
-/** Callbacks whose code is being exchanged: the same one again meanwhile is a duplicate. */
-const completing = new Set<string>();
+/** Callbacks whose code is being exchanged, with their owner: the same one again meanwhile is a duplicate. */
+const completing = new Map<string, number>();
 
 /** The sign-in under way in this runtime: everyone who asked to sign in hears how it ends. */
 let waiter: { promise: Promise<Account | null>; resolve(account: Account | null): void; reject(error: unknown): void } | null = null;
@@ -409,6 +409,9 @@ async function reopenAttempt(): Promise<Attempt | undefined> {
  */
 export async function signInToAccount({ resume = false }: { resume?: boolean } = {}): Promise<Account | null> {
 	const ending = currentWaiter();
+	// A callback's code is being exchanged: this sign-in is finishing, so a
+	// press meanwhile hears how it ends rather than starting another.
+	if ([...completing.values()].includes(signInOwner)) return ending.promise;
 	const owner = signInOwner;
 	const owns = () => owner === signInOwner;
 	refreshing = null;
@@ -484,8 +487,11 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		if (!coldStart && (state.kind === "signing-in" || waiter)) await failSignIn(new AoError("ACCOUNT_SIGN_IN_UNVERIFIED", "This sign-in couldn't be verified. Try again."));
 		return null;
 	}
-	if (state.kind !== "signing-in") setState({ kind: "signing-in", ...(shownPerson(state) ? { account: shownPerson(state)! } : {}) });
-	completing.add(attemptState);
+	// Back from the browser with the sign-in: no longer waiting for it.
+	stopWaitingForBrowser?.();
+	stopWaitingForBrowser = null;
+	setState({ kind: "signing-in", ...(shownPerson(state) ? { account: shownPerson(state)! } : {}) });
+	completing.set(attemptState, owner);
 	try {
 		if (callback.searchParams.has("error")) throw new AoError("ACCOUNT_SIGN_IN_INCOMPLETE", "Orchestrator sign-in was not completed. Try again.");
 		const code = callback.searchParams.get("code");

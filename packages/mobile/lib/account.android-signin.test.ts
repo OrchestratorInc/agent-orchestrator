@@ -389,3 +389,28 @@ it("leaves a newer sign-in alone when an older one's exchange fails after a sign
 	await flush();
 	expect(second).toMatchObject({ state: "resolved", value: PERSON });
 });
+
+// The callback came while the app said "waiting for the browser": it is
+// finishing now, and Continue pressed meanwhile joins it rather than starting
+// another sign-in that would throw this one's session away.
+it("stops waiting for the browser once a callback matches, and lets Continue join the exchange", async () => {
+	const { account, redirectSystemPath } = await load();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	for (const listener of appState.listeners) listener("active");
+	await new Promise((resolve) => setTimeout(resolve, 1_600));
+	expect(account.getAccountState()).toEqual({ kind: "signing-in", waitingForBrowser: true });
+	const answer = heldExchange();
+	redirectSystemPath({ path: callback(opened().at(-1)!.searchParams.get("state")!), initial: false });
+	await flush();
+	expect(account.getAccountState()).toEqual({ kind: "signing-in" });
+	const continued = track(account.signInToAccount({ resume: true }));
+	await flush();
+	expect(opened()).toHaveLength(1);
+	answer.resolve();
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: PERSON });
+	expect(continued).toMatchObject({ state: "resolved", value: PERSON });
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+	expect(exchanges).toHaveLength(1);
+});
