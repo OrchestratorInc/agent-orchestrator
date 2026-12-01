@@ -332,6 +332,9 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					className={cn(
 						"gap-1 rounded-r-none px-2 text-xs",
 						"min-w-0 flex-1",
+						// The menu half stays live while this half is blocked, so the pair keeps one
+						// solid surface: only this half's words fade, never its face or edge.
+						"disabled:opacity-100",
 						// The raised button draws its face, edge, hover and press from
 						// --button-color, so the merge green sets that, not just the fill.
 						primary.tone === "go" ? "[--button-color:var(--color-success)] text-on-foreground" : "",
@@ -344,8 +347,10 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 					type="button"
 					variant={primary.tone === "go" ? "primary" : "secondary"}
 				>
-					{primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen")) ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <primary.icon aria-hidden="true" className="size-icon-sm" />}
-					<span className="truncate">{primary.label}</span>
+					<span className="inline-flex min-w-0 items-center gap-1 group-disabled/button:opacity-50">
+						{primary.spinning || (!gitPrimary && busy && (merging || dequeue.isPending || change.variables === "ready" || change.variables === "reopen")) ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <primary.icon aria-hidden="true" className="size-icon-sm" />}
+						<span className="truncate">{primary.label}</span>
+					</span>
 				</Button>
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
@@ -354,7 +359,7 @@ export function PRActionButton({ canMerge, git, hostId, pr, sessionId }: {
 							className={cn(
 								"rounded-l-none border-l px-1",
 								"w-control-md px-0",
-								primary.tone === "go" ? "[--button-color:var(--color-success)] border-l-on-foreground/25 text-on-foreground" : "border-border",
+								primary.tone === "go" ? "[--button-color:var(--color-success)] border-l-on-foreground/25 text-on-foreground" : "border-l-border",
 							)}
 							disabled={busy || Boolean(git?.pending)}
 							size="sm"
