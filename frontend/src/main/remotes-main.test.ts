@@ -978,6 +978,72 @@ describe("registerRemotesIpc", () => {
 			expect(JSON.parse(String(sent[0].init.body))).toMatchObject({ hostId: "h_workbox", credential: token });
 		});
 
+		it("leaves the daemon's copy alone when an edit to the chosen host is not saved because the host is offline", async () => {
+			const calls: Array<{ url: string; init: RequestInit }> = [];
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, {
+				file: await tempFile(),
+				requireAccount: signedIn,
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				identity: async () => "h_workbox",
+				probe: async () => "offline",
+				localDaemonBase: () => "http://127.0.0.1:3001",
+				daemonFetch: daemonWithTarget(calls, "h_workbox"),
+			});
+			await expect(ipc.invoke("remotes:update", "http://192.0.2.1:1", { password: "new-secret" })).resolves.toBe("offline");
+			// The saved host still holds the old credential, as the daemon does.
+			expect(writes(calls)).toEqual([]);
+		});
+
+		it("brings the daemon's copy up to date when the daemon comes back", async () => {
+			const calls: Array<{ url: string; init: RequestInit }> = [];
+			let daemonUp = false;
+			const ipc = fakeIpc();
+			const remotes = registerRemotes(ipc.ipcMain, {
+				file: await tempFile(),
+				requireAccount: signedIn,
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				identity: async () => "h_workbox",
+				probe: async () => "online",
+				localDaemonBase: () => (daemonUp ? "http://127.0.0.1:3001" : null),
+				daemonFetch: daemonWithTarget(calls, "h_workbox"),
+			});
+			// Edited while the daemon was down: nothing reached it.
+			await ipc.invoke("remotes:update", "http://192.0.2.1:1", { password: "new-secret" });
+			expect(calls).toEqual([]);
+			daemonUp = true;
+			await remotes.syncComputerUseTarget();
+			const sent = writes(calls);
+			expect(sent).toHaveLength(1);
+			expect(JSON.parse(String(sent[0].init.body))).toMatchObject({ hostId: "h_workbox", credential: "new-secret" });
+		});
+
+		it("clears the daemon's target when the daemon comes back after its host was removed or the account signed out", async () => {
+			for (const change of ["removed", "signed out"] as const) {
+				const calls: Array<{ url: string; init: RequestInit }> = [];
+				let daemonUp = false;
+				let signedInNow = true;
+				const ipc = fakeIpc();
+				const remotes = registerRemotes(ipc.ipcMain, {
+					file: await tempFile(),
+					requireAccount: async () => { if (!signedInNow) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts."); },
+					registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+					localDaemonBase: () => (daemonUp ? "http://127.0.0.1:3001" : null),
+					daemonFetch: daemonWithTarget(calls, "h_workbox"),
+				});
+				if (change === "removed") {
+					await ipc.invoke("remotes:remove", "http://192.0.2.1:1");
+				} else {
+					signedInNow = false;
+					await remotes.reconcileComputerUseTarget();
+				}
+				expect(calls).toEqual([]);
+				daemonUp = true;
+				await remotes.syncComputerUseTarget();
+				expect(writes(calls).map((call) => call.init.method)).toEqual(["DELETE"]);
+			}
+		});
+
 		it("clears the daemon's target once no one signed in has that host", async () => {
 			const calls: Array<{ url: string; init: RequestInit }> = [];
 			let account = TEST_ACCOUNT;

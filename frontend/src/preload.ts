@@ -931,6 +931,10 @@ const api = {
 		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean }) =>
 			ipcRenderer.invoke("notifications:show", notification) as Promise<void>,
 		setBadge: (count: number) => ipcRenderer.invoke("notifications:setBadge", count) as Promise<void>,
+		// While on, the window's timers keep their pace when it is hidden, so an
+		// alert that matters most then is not throttled to once a minute.
+		keepAlertingInBackground: (enabled: boolean) =>
+			ipcRenderer.invoke("notifications:keepAlertingInBackground", enabled) as Promise<void>,
 		devBounce: () => ipcRenderer.invoke("notifications:devBounce") as Promise<void>,
 		onClick: (listener: (id: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, id: string) => listener(id);

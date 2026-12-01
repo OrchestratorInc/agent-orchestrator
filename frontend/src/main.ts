@@ -277,13 +277,7 @@ import { isAllowedAppExternalURL, openAllowedAppExternalURL } from "./main/exter
 import { coercePrivacyGuideRequest, CUA_DRIVER_APP_PATH, isPrivacyGuideTarget, PRIVACY_GUIDE_HEIGHT, PrivacyGuide, type PrivacyGuideApp, type PrivacyPane } from "./main/privacy-guide";
 import { appBundlePath, readAppPrivacy, requestAppPrivacy, type AppPrivacyGrants } from "./main/app-privacy";
 import { watchSettingsWindow } from "./main/settings-window-watch";
-import {
-	dockBounceType,
-	shouldReplaceBounce,
-	shouldSignalAttention,
-	shouldToast,
-	toastSilent,
-} from "./main/notification-signals";
+import { dockBounceType, shouldReplaceBounce, shouldSignalAttention, shouldToast, showsWhileLooking, toastSilent } from "./main/notification-signals";
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate, coerceAppMenuAvailability, type AppMenuCommands } from "./main/menu";
 import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
@@ -909,8 +903,14 @@ app.once("will-quit", () => {
 	sideStateTimer = undefined;
 });
 
+// Runs each time the daemon becomes ready on a new process or port; set once
+// the remote hosts' IPC exists.
+let onDaemonReady: (() => void) | undefined;
+
 function setDaemonStatus(nextStatus: DaemonStatus): void {
 	reportDaemonFailure(daemonStatus, nextStatus);
+	const becameReady = nextStatus.state === "ready"
+		&& (daemonStatus.state !== "ready" || nextStatus.port !== daemonStatus.port || nextStatus.pid !== daemonStatus.pid);
 	if (nextStatus.state !== "ready" || daemonStatus.state !== "ready" || nextStatus.port !== daemonStatus.port || nextStatus.pid !== daemonStatus.pid) daemonAttachmentGeneration++;
 	if (nextStatus.state !== "ready") disposeBrowserRuntimeLink();
 	if (nextStatus.state !== "ready") {
@@ -923,6 +923,7 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (nextStatus.state === "ready") void telemetryIdentity.flush();
 	else telemetryIdentity.invalidate();
 	getShellWebContents()?.send("daemon:status", daemonStatus);
+	if (becameReady) onDaemonReady?.();
 	if (nextStatus.state === "ready" && browserViewHost) {
 		establishBrowserRuntimeLink();
 		establishBrowserStreamLink();
@@ -3856,6 +3857,10 @@ const remotesIpc = registerRemotesIpc(ipcMain, {
 		: null),
 	localDaemonBase: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
 });
+// The daemon's copy of the "Run computer use on" credential follows the saved
+// host, including changes made while the daemon was down.
+onDaemonReady = () => void remotesIpc.syncComputerUseTarget();
+if (daemonStatus.state === "ready") onDaemonReady();
 
 ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: string; defaultPath?: string }) => {
 	const title = typeof input === "string"
@@ -4254,7 +4259,7 @@ ipcMain.handle(
 			soundNotificationsEnabled &&
 			(process.platform === "linux" || !looking);
 		if (playsSound) playNotificationSound();
-		if (looking) return;
+		if (looking && !showsWhileLooking(notification.type)) return;
 		// OS toast: a native banner the user can click to jump straight back to the
 		// session. Fires for every backend notification type (see shouldToast), so a
 		// new type in notification.go never silently loses its toast.
@@ -4353,6 +4358,15 @@ if (!app.isPackaged) {
 		}
 	});
 }
+
+// Background throttling slows a hidden window's timers to about once a minute.
+// While other computers may use this one, the renderer polls who is using it
+// and must alert at once, so it turns throttling off for its own window only,
+// and back on when sharing is off.
+ipcMain.handle("notifications:keepAlertingInBackground", (event, enabled: boolean) => {
+	if (event.sender.isDestroyed()) return;
+	event.sender.setBackgroundThrottling(enabled !== true);
+});
 
 ipcMain.handle("notifications:setBadge", (_event, count: number) => {
 	if (!mainWindow) return { error: "no mainWindow" };

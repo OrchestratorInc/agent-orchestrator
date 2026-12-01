@@ -68,6 +68,13 @@ export type RemotesIpcDeps = {
 export type RemotesIpc = {
 	/** Clears the daemon's computer-use target when it is not one of the signed-in account's hosts; call when the account changes. */
 	reconcileComputerUseTarget: () => Promise<void>;
+	/**
+	 * Brings the daemon's copy of the chosen computer up to date with the saved
+	 * host: its current credential, or no target when the host is gone. Call
+	 * whenever the daemon becomes ready, since changes made while it was down
+	 * never reached it.
+	 */
+	syncComputerUseTarget: () => Promise<void>;
 };
 
 export class LocalIdentityUnavailableError extends ExpectedIpcError {
@@ -200,10 +207,17 @@ export function registerRemotesIpc(
 		const body = await response.json().catch(() => ({})) as { target?: { hostId?: string } };
 		return body.target?.hostId;
 	};
+	// Set when a change for the daemon's copy came while the daemon was down,
+	// so the sync when it is back applies it even if the account is unknown.
+	let missedWhileDown = false;
 	/** Sends entry's credential to the daemon, or clears its target without one, when its target is hostId. Best effort. */
 	const refreshComputerUseTarget = async (hostId: string | undefined, entry?: RemoteEntry) => {
+		if (!hostId) return;
 		const base = localDaemonBase();
-		if (!hostId || !base) return;
+		if (!base) {
+			missedWhileDown = true;
+			return;
+		}
 		try {
 			if (await daemonComputerUseTarget(base) !== hostId) return;
 			if (entry?.password && (await putComputerUseTarget(base, entry)).ok) return;
@@ -215,7 +229,10 @@ export function registerRemotesIpc(
 	/** Clears the daemon's target when it names a host the signed-in account does not have, or no one is signed in. */
 	const reconcileComputerUseTarget = async () => {
 		const base = localDaemonBase();
-		if (!base) return;
+		if (!base) {
+			missedWhileDown = true;
+			return;
+		}
 		try {
 			const hostId = await daemonComputerUseTarget(base);
 			if (!hostId) return;
@@ -223,6 +240,29 @@ export function registerRemotesIpc(
 			if (!entries.some((entry) => entry.hostId === hostId)) await clearComputerUseTarget(base);
 		} catch (error) {
 			console.warn("[remotes] could not check the computer-use target", error);
+		}
+	};
+	const syncComputerUseTarget = async () => {
+		const base = localDaemonBase();
+		if (!base) return;
+		const missed = missedWhileDown;
+		missedWhileDown = false;
+		try {
+			const hostId = await daemonComputerUseTarget(base);
+			if (!hostId) return;
+			let entries: RemoteEntry[];
+			try {
+				entries = await owned();
+			} catch {
+				// No account yet: a sign-out while the daemon was down still clears it.
+				if (missed) await clearComputerUseTarget(base);
+				return;
+			}
+			const entry = entries.find((item) => item.hostId === hostId);
+			if (entry?.password && (await putComputerUseTarget(base, entry)).ok) return;
+			await clearComputerUseTarget(base);
+		} catch (error) {
+			console.warn("[remotes] could not sync the computer-use target", error);
 		}
 	};
 
@@ -294,6 +334,8 @@ export function registerRemotesIpc(
 			editable.fallbackPassword = paired.entry.fallbackPassword;
 			const health = await updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
 			remember(account, typed, paired, health);
+			// Only an edit the host answered is saved, so only then can the
+			// daemon's copy be out of date.
 			if (health === "online") await refreshComputerUseTarget(current.hostId, await savedHost(current.hostId));
 			return health;
 		}
@@ -520,5 +562,8 @@ export function registerRemotesIpc(
 		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
 		return registry.externalUrl(hostId, url);
 	});
-	return { reconcileComputerUseTarget: () => ordered(reconcileComputerUseTarget) };
+	return {
+		reconcileComputerUseTarget: () => ordered(reconcileComputerUseTarget),
+		syncComputerUseTarget: () => ordered(syncComputerUseTarget),
+	};
 }

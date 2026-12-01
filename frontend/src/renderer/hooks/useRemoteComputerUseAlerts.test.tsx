@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({ get: vi.fn() }));
-const bridgeMocks = vi.hoisted(() => ({ show: vi.fn(), onClick: vi.fn() }));
+const bridgeMocks = vi.hoisted(() => ({ show: vi.fn(), onClick: vi.fn(), keepAlertingInBackground: vi.fn() }));
 const uiMocks = vi.hoisted(() => ({ openGlobalSettings: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
@@ -30,6 +30,7 @@ beforeEach(() => {
 	apiMocks.get.mockReset().mockImplementation(async () => ({ data: remote, error: undefined }));
 	bridgeMocks.show.mockReset().mockResolvedValue(undefined);
 	bridgeMocks.onClick.mockReset().mockReturnValue(() => undefined);
+	bridgeMocks.keepAlertingInBackground.mockReset().mockResolvedValue(undefined);
 	uiMocks.openGlobalSettings.mockReset();
 });
 
@@ -57,11 +58,49 @@ describe("useRemoteComputerUseAlerts", () => {
 		expect(bridgeMocks.show).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Another computer's agent is using this computer" }));
 	});
 
+	it("tries a run's notification again when showing it failed", async () => {
+		remote = { allowRemote: true, activity: [{ caller: "abc", name: "Build box", started: "2026-11-21T09:00:00Z", lastAt: "2026-11-21T09:00:30Z" }] };
+		bridgeMocks.show.mockRejectedValueOnce(new Error("no window"));
+		const { client } = renderAlerts();
+		await waitFor(() => expect(bridgeMocks.show).toHaveBeenCalledTimes(1));
+
+		// The run goes on, so the next poll reads it again.
+		remote = { allowRemote: true, activity: [{ caller: "abc", name: "Build box", started: "2026-11-21T09:00:00Z", lastAt: "2026-11-21T09:00:35Z" }] };
+		await client.refetchQueries();
+		await waitFor(() => expect(bridgeMocks.show).toHaveBeenCalledTimes(2));
+		remote = { allowRemote: true, activity: [{ caller: "abc", name: "Build box", started: "2026-11-21T09:00:00Z", lastAt: "2026-11-21T09:00:40Z" }] };
+		await client.refetchQueries();
+		expect(bridgeMocks.show).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not show a run twice while its notification is still being shown", async () => {
+		remote = { allowRemote: true, activity: [{ caller: "abc", name: "Build box", started: "2026-11-21T09:00:00Z", lastAt: "2026-11-21T09:00:30Z" }] };
+		let finish: () => void = () => undefined;
+		bridgeMocks.show.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+		const { client } = renderAlerts();
+		await waitFor(() => expect(bridgeMocks.show).toHaveBeenCalledTimes(1));
+		remote = { allowRemote: true, activity: [{ caller: "abc", name: "Build box", started: "2026-11-21T09:00:00Z", lastAt: "2026-11-21T09:00:40Z" }] };
+		await client.refetchQueries();
+		expect(bridgeMocks.show).toHaveBeenCalledTimes(1);
+		finish();
+	});
+
 	it("stays quiet while other computers may not use this one", async () => {
 		remote = { allowRemote: false, activity: [{ caller: "abc", name: "Build box", started: "2026-11-21T09:00:00Z", lastAt: "2026-11-21T09:00:30Z" }] };
 		renderAlerts();
 		await waitFor(() => expect(apiMocks.get).toHaveBeenCalled());
 		expect(bridgeMocks.show).not.toHaveBeenCalled();
+	});
+
+	it("keeps alerting at pace with the window hidden only while sharing is on", async () => {
+		remote = { allowRemote: true, activity: [] };
+		const { client, unmount } = renderAlerts();
+		await waitFor(() => expect(bridgeMocks.keepAlertingInBackground).toHaveBeenCalledWith(true));
+		remote = { allowRemote: false, activity: [] };
+		await client.refetchQueries();
+		await waitFor(() => expect(bridgeMocks.keepAlertingInBackground).toHaveBeenLastCalledWith(false));
+		unmount();
+		expect(bridgeMocks.keepAlertingInBackground).toHaveBeenCalledTimes(2);
 	});
 
 	it("opens Computer use settings from its notification and ignores others", () => {
