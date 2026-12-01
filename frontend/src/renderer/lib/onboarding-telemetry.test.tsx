@@ -581,17 +581,17 @@ describe("onboarding Sentry reports", () => {
 		startOnboardingAction("gh_install", { target: "gh", step: "tools" });
 		finishOnboardingAction("gh_install", "failed", { target: "gh", reason: "install_failed" });
 		finishOnboardingAction("gh_install", "failed", { target: "gh", reason: "install_failed" });
-		expect(sentry.failure.mock.calls).toEqual([["gh_install", "install_failed", "gh"]]);
+		expect(sentry.failure.mock.calls).toEqual([["gh_install", "install_failed", "gh", undefined, undefined]]);
 		// A retry that breaks again is its own report.
 		startOnboardingAction("gh_install", { target: "gh", step: "tools" });
 		finishOnboardingAction("gh_install", "failed", { target: "gh", reason: "lost_contact" });
-		expect(sentry.failure.mock.calls.at(-1)).toEqual(["gh_install", "lost_contact", "gh"]);
+		expect(sentry.failure.mock.calls.at(-1)).toEqual(["gh_install", "lost_contact", "gh", undefined, undefined]);
 	});
 
 	it("passes a failed install's cause to Sentry", () => {
 		startOnboardingAction("agent_install", { target: "opencode", step: "tools" });
 		finishOnboardingAction("agent_install", "failed", { target: "opencode", reason: "install_failed", failureCause: "network" });
-		expect(sentry.failure.mock.calls).toEqual([["agent_install", "install_failed", "opencode", "network"]]);
+		expect(sentry.failure.mock.calls).toEqual([["agent_install", "install_failed", "opencode", "network", undefined]]);
 	});
 
 	it("passes a failed install's method to Sentry", () => {
@@ -617,7 +617,7 @@ describe("onboarding Sentry reports", () => {
 		startOnboardingAction("agent_sign_in", { target: "codex", step: "tools" });
 		finishOnboardingAction("agent_sign_in", "failed", { target: "codex", reason: "not_signed_in" });
 		// The helper owns the reported-reasons list; the attempt is used up either way.
-		expect(sentry.failure.mock.calls).toEqual([["agent_sign_in", "not_signed_in", "codex"]]);
+		expect(sentry.failure.mock.calls).toEqual([["agent_sign_in", "not_signed_in", "codex", undefined, undefined]]);
 		finishOnboardingAction("agent_sign_in", "failed", { target: "codex", reason: "start_failed" });
 		expect(sentry.failure).toHaveBeenCalledOnce();
 	});
@@ -634,7 +634,7 @@ describe("onboarding Sentry reports", () => {
 		startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth" });
 		expect(finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt: stale })).toBe(false);
 		finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "start_failed" });
-		expect(sentry.failure.mock.calls).toEqual([["gh_sign_in", "start_failed", "gh"]]);
+		expect(sentry.failure.mock.calls).toEqual([["gh_sign_in", "start_failed", "gh", undefined, undefined]]);
 	});
 
 	it("leaves a newer attempt alone when a stale check answers, with analytics off too", () => {
@@ -647,14 +647,14 @@ describe("onboarding Sentry reports", () => {
 		expect(finishOnboardingAction("gh_install", "failed", { target: "gh", reason: "interrupted", attempt: stale })).toBe(false);
 		expect(sentry.failure).not.toHaveBeenCalled();
 		finishOnboardingAction("gh_install", "failed", { target: "gh", reason: "install_failed", attempt: onboardingActionAttempt("gh_install", "gh") });
-		expect(sentry.failure.mock.calls).toEqual([["gh_install", "install_failed", "gh"]]);
+		expect(sentry.failure.mock.calls).toEqual([["gh_install", "install_failed", "gh", undefined, undefined]]);
 	});
 
 	it("still reports while analytics is opted out: Share error events governs Sentry", () => {
 		setAnalyticsOptedOut(true);
 		startOnboardingAction("dependency_install", { target: "tmux", step: "dependencies" });
 		finishOnboardingAction("dependency_install", "failed", { target: "tmux", reason: "start_failed" });
-		expect(sentry.failure.mock.calls).toEqual([["dependency_install", "start_failed", "tmux"]]);
+		expect(sentry.failure.mock.calls).toEqual([["dependency_install", "start_failed", "tmux", undefined, undefined]]);
 		expect(capture).not.toHaveBeenCalled();
 	});
 

@@ -458,9 +458,7 @@ export function finishOnboardingAction(
 	// Once per attempt, and only for one started during onboarding: the same
 	// panels outside onboarding (the clone dialog's GitHub sign-in) send nothing.
 	if (errorWatch.delete(key) && outcome === "failed" && options.reason) {
-		if (options.installMethod) captureOnboardingFailureToSentry(action, options.reason, options.target, options.failureCause, options.installMethod);
-		else if (options.failureCause) captureOnboardingFailureToSentry(action, options.reason, options.target, options.failureCause);
-		else captureOnboardingFailureToSentry(action, options.reason, options.target);
+		captureOnboardingFailureToSentry(action, options.reason, options.target, options.failureCause, options.installMethod);
 	}
 	if (!tracking() || !attempt) return false;
 	pending.delete(key);
