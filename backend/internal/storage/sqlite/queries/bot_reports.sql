@@ -6,8 +6,13 @@ INSERT INTO bot_reports (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListDueBotReports :many
+-- Every undelivered report of each bot with at least one due, so a report
+-- the bot must act on carries the checkpoints still waiting to be batched.
 SELECT * FROM bot_reports
-WHERE delivered_at IS NULL AND available_at <= ?
+WHERE delivered_at IS NULL AND bot_id IN (
+  SELECT due.bot_id FROM bot_reports AS due
+  WHERE due.delivered_at IS NULL AND due.available_at <= ?
+)
 ORDER BY bot_id, created_at, id;
 
 -- name: MarkBotReportDelivered :execrows

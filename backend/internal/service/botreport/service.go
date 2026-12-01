@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
@@ -61,8 +62,9 @@ type Service struct {
 	mu       sync.Mutex
 }
 
-// ErrNotABotWorker reports a report from a session no bot started.
-var ErrNotABotWorker = errors.New("only a bot's worker sessions report to a bot")
+// ErrNotABotWorker reports a report from a session no bot started. It is a
+// request error, so the API answers it with a 400.
+var ErrNotABotWorker = apierr.Invalid("REPORT_BOT_WORKER_REQUIRED", "Only a bot's worker sessions report to a bot", nil)
 
 // New builds a Service.
 func New(d Deps) *Service {

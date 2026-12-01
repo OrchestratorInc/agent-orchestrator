@@ -196,13 +196,21 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 			return false, fmt.Errorf("fork: %w", ErrBotSessionUnsupported)
 		}
 	}
-	if cfg.BotID == "" && cfg.ParentSessionID != "" {
+	if cfg.ParentSessionID != "" {
 		parent, ok, err := m.store.GetSession(ctx, cfg.ParentSessionID)
 		if err != nil {
 			return false, fmt.Errorf("load parent session %s: %w", cfg.ParentSessionID, err)
 		}
-		if ok && parent.ProjectID == "" && parent.BotID != "" {
-			cfg.BotID = parent.BotID
+		parentBot := domain.BotID("")
+		if ok && parent.ProjectID == "" {
+			parentBot = parent.BotID
+		}
+		switch {
+		case cfg.BotID == "":
+			cfg.BotID = parentBot
+		case cfg.BotID != parentBot:
+			// The bot comes from the parent, never from the caller alone.
+			return false, fmt.Errorf("%w: session %s is not bot %s's", ErrBotSpawnInvalid, cfg.ParentSessionID, cfg.BotID)
 		}
 	}
 	if cfg.BotID == "" && cfg.Kind != domain.KindBot {

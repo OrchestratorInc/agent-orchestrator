@@ -102,6 +102,9 @@ func (w *Workspace) Ensure(ctx context.Context, folder string, repos []Repo) ([]
 			return placed, fmt.Errorf("repo %s: %w", repo.Name, err)
 		}
 		placed = append(placed, Placed{Repo: repo, Dir: dir, Created: created})
+		if err := updateOwned(folder, func(o *owned) { o.Repos[repo.Name] = true }); err != nil {
+			return placed, err
+		}
 	}
 	return placed, nil
 }
@@ -143,6 +146,10 @@ func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) 
 		}
 		if err := w.removeWorktree(ctx, dir, false); err != nil {
 			errs = append(errs, fmt.Errorf("repo %s: %w", entry.Name(), err))
+			continue
+		}
+		if err := updateOwned(folder, func(o *owned) { delete(o.Repos, entry.Name()) }); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
@@ -242,8 +249,17 @@ func (w *Workspace) RemoveRepo(ctx context.Context, folder string, repo Repo, fo
 }
 
 // Destroy removes a session folder: each worktree in it, then the folder.
-// Without force a worktree with uncommitted changes stops it with ErrDirty,
-// leaving the folder in place.
+//
+// Without force it removes only what Orchestrator put there: the worktrees
+// Ensure placed, the files recorded by Track, and the setup markers. The
+// session's agent works in the folder, so anything else in it (a file, a repo
+// it cloned or made, a placed worktree that is no longer one) is the agent's
+// work: Destroy keeps the folder and returns ErrDirty, as it does for a
+// worktree with uncommitted changes. It checks everything before removing
+// anything, so a kept folder is left whole.
+//
+// With force (only a failed spawn's rollback) it removes the folder whatever
+// is in it.
 func (w *Workspace) Destroy(ctx context.Context, folder string, force bool) error {
 	if err := w.inside(folder); err != nil {
 		return err
@@ -255,23 +271,67 @@ func (w *Workspace) Destroy(ctx context.Context, folder string, force bool) erro
 	if err != nil {
 		return err
 	}
-	var errs []error
-	for _, entry := range entries {
-		dir := filepath.Join(folder, entry.Name())
-		if !entry.IsDir() || !isWorktreeDir(dir) {
-			continue
-		}
-		if err := w.removeWorktree(ctx, dir, force); err != nil {
-			if !force && errors.Is(err, ErrDirty) {
-				return err
+	if force {
+		var errs []error
+		for _, entry := range entries {
+			dir := filepath.Join(folder, entry.Name())
+			if entry.IsDir() && isWorktreeDir(dir) {
+				if err := w.removeWorktree(ctx, dir, true); err != nil {
+					errs = append(errs, err)
+				}
 			}
-			errs = append(errs, err)
 		}
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
+		return os.RemoveAll(folder)
 	}
-	if err := errors.Join(errs...); err != nil {
+	worktrees, err := w.ownedWorktrees(ctx, folder, entries)
+	if err != nil {
 		return err
 	}
+	for _, dir := range worktrees {
+		if err := w.removeWorktree(ctx, dir, false); err != nil {
+			return err
+		}
+	}
 	return os.RemoveAll(folder)
+}
+
+// ownedWorktrees checks that every entry of folder is Orchestrator's and that
+// every worktree in it is clean, and returns the worktrees. Anything else
+// returns ErrDirty.
+func (w *Workspace) ownedWorktrees(ctx context.Context, folder string, entries []os.DirEntry) ([]string, error) {
+	owned, err := readOwned(folder)
+	if err != nil {
+		return nil, err
+	}
+	var worktrees []string
+	for _, entry := range entries {
+		name := entry.Name()
+		dir := filepath.Join(folder, name)
+		switch {
+		case name == ownedFile || strings.HasPrefix(name, SetupMarkerPrefix):
+		case owned.Repos[name]:
+			if !entry.IsDir() || !isWorktreeDir(dir) {
+				return nil, fmt.Errorf("%s is no longer the worktree Orchestrator placed: %w", dir, ErrDirty)
+			}
+			worktrees = append(worktrees, dir)
+		case owned.Files[name]:
+		default:
+			return nil, fmt.Errorf("%s was not put there by Orchestrator: %w", dir, ErrDirty)
+		}
+	}
+	for _, dir := range worktrees {
+		status, err := w.run(ctx, dir, "status", "--porcelain")
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", dir, err)
+		}
+		if strings.TrimSpace(status) != "" {
+			return nil, fmt.Errorf("%s: %w", dir, ErrDirty)
+		}
+	}
+	return worktrees, nil
 }
 
 // Kept is a session folder DestroyBot left in place, and why.

@@ -34,9 +34,16 @@ func (f *fakeStore) InsertBotReport(_ context.Context, r domain.BotReport) error
 }
 
 func (f *fakeStore) ListDueBotReports(_ context.Context, now time.Time) ([]domain.BotReport, error) {
-	var out []domain.BotReport
+	// Like the store: every undelivered report of a bot with one due.
+	dueBots := map[domain.BotID]bool{}
 	for _, r := range f.reports {
 		if r.DeliveredAt.IsZero() && !r.AvailableAt.After(now) {
+			dueBots[r.BotID] = true
+		}
+	}
+	var out []domain.BotReport
+	for _, r := range f.reports {
+		if r.DeliveredAt.IsZero() && dueBots[r.BotID] {
 			out = append(out, *r)
 		}
 	}
@@ -115,21 +122,41 @@ func TestReportsReachTheHomeSessionInOneMessage(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("home got %d messages, want 1", len(msgs))
 	}
-	for _, want := range []string{"Reports since your previous turn", "Fix login (w-1) [done]: Fixed the crash", "pr_created: https://example.com/pr/7", "w-2 [needs_input]: Which DB?"} {
+	// The waiting checkpoint goes out with the reports the bot must act on.
+	for _, want := range []string{"Reports since your previous turn", "Fix login (w-1) [done]: Fixed the crash", "pr_created: https://example.com/pr/7", "w-2 [needs_input]: Which DB?", "Tests pass"} {
 		if !strings.Contains(msgs[0], want) {
 			t.Errorf("message missing %q:\n%s", want, msgs[0])
 		}
-	}
-	if strings.Contains(msgs[0], "Tests pass") {
-		t.Errorf("a checkpoint went out before its batch window:\n%s", msgs[0])
 	}
 
 	*now = now.Add(domain.ReportBatchFallback)
 	if err := svc.RunDue(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(sender.sent["home"]) != 2 || !strings.Contains(sender.sent["home"][1], "Tests pass") || strings.Contains(sender.sent["home"][1], "Fixed the crash") {
-		t.Fatalf("second delivery = %q", sender.sent["home"])
+	if len(sender.sent["home"]) != 1 {
+		t.Fatalf("a report was delivered twice: %q", sender.sent["home"])
+	}
+}
+
+// A checkpoint alone waits for its batch window.
+func TestACheckpointAloneWaitsForItsWindow(t *testing.T) {
+	svc, store, sender, now := newTest()
+	ctx := context.Background()
+	if _, err := svc.Create(ctx, store.sessions["w-1"], Input{State: domain.ReportCheckpoint, Note: "Tests pass"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.sent["home"]) != 0 {
+		t.Fatalf("a checkpoint went out before its batch window: %q", sender.sent["home"])
+	}
+	*now = now.Add(domain.ReportBatchFallback)
+	if err := svc.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.sent["home"]) != 1 || !strings.Contains(sender.sent["home"][0], "Tests pass") {
+		t.Fatalf("checkpoint after its window = %q", sender.sent["home"])
 	}
 }
 

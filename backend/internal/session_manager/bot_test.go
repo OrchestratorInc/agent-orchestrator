@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -220,6 +221,7 @@ func TestBotSpawnRefusals(t *testing.T) {
 		{"terminal", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"web"}, RequestedMode: domain.SessionModeTUI}, ErrBotChatOnly},
 		{"fork", ports.SpawnConfig{Kind: domain.KindWorker, Fork: &ports.SpawnFork{SourceSessionID: home.ID}}, ErrBotSessionUnsupported},
 		{"unknown bot", ports.SpawnConfig{Kind: domain.KindBot, BotID: "nope"}, domain.ErrBotNotFound},
+		{"another bot's parent", ports.SpawnConfig{Kind: domain.KindWorker, BotID: "bot-2", ParentSessionID: home.ID, BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
 	}
 	before := len(f.st.sessions)
 	for _, tc := range cases {
@@ -634,5 +636,54 @@ func TestBotWorkerRestoreFailingPartwayStillOwesSetup(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(folder, "web", ".setup-ran")); err != nil {
 		t.Fatalf("web's setup not run by the second restore: %v", err)
+	}
+}
+
+// The worker's agent works in its session folder, so a file or a repo it made
+// at the folder's top level keeps the folder on kill and on bot delete, like
+// uncommitted changes do.
+func TestBotTeardownKeepsTheAgentsWorkAtTheFolderRoot(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	folder := f.folder(worker.ID)
+	notes := filepath.Join(folder, "notes.md")
+	if err := os.WriteFile(notes, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(folder, "scratch")
+	if err := os.MkdirAll(scratch, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", scratch, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+
+	if _, err := f.m.Kill(ctx, worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	for _, path := range []string{notes, filepath.Join(scratch, ".git"), filepath.Join(folder, "web")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("kill removed %s: %v", path, err)
+		}
+	}
+	if facts, ok := cleanupFacts(t, f.st.fakeStore, worker.ID); !ok || facts.WorkspaceDisposition != domain.DispositionPreservedDirty {
+		t.Fatalf("worker cleanup facts = %+v (found %v), want preserved dirty", facts, ok)
+	}
+
+	if _, err := f.m.Kill(ctx, home.ID); err != nil {
+		t.Fatalf("kill home: %v", err)
+	}
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders: %v", err)
+	}
+	for _, path := range []string{notes, filepath.Join(scratch, ".git")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("bot delete removed %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(f.folder(home.ID)); !os.IsNotExist(err) {
+		t.Fatalf("home folder kept: %v", err)
 	}
 }

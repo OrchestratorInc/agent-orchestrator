@@ -269,7 +269,7 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord)
 // botSetupMarker is the file that says a worker worktree still needs its
 // repo's setup. It sits in the session folder, beside the worktree.
 func botSetupMarker(folder, repo string) string {
-	return filepath.Join(folder, ".setup-pending-"+repo)
+	return filepath.Join(folder, botrepos.SetupMarkerPrefix+repo)
 }
 
 func markBotSetupPending(folder, repo string) error {
@@ -318,7 +318,12 @@ func (m *Manager) resumeBot(ctx context.Context, operation string, rec domain.Se
 	if agent, ok := m.agents.Agent(rec.Harness); ok {
 		m.augmentAgentRuntimeEnv(agent, env)
 		if !opts.reconnectOnly {
-			m.syncSkills(ctx, agent, rec.ID, src.Folder, env)
+			if err := m.botWorkspace().Track(src.Folder, func() error {
+				m.syncSkills(ctx, agent, rec.ID, src.Folder, env)
+				return nil
+			}); err != nil {
+				m.logger.Warn("bot resume: record prepared files", "sessionID", rec.ID, "error", err)
+			}
 		}
 	}
 

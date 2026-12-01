@@ -35,7 +35,8 @@ func TestBotReportsDeliverInOrderAndGoWithTheirBot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(due) != 1 || due[0].ID != "r-1" || len(due[0].Outputs) != 1 || due[0].Outputs[0].Reference != "https://example.com/pr/1" {
+	// The due report carries the bot's checkpoint that is still waiting.
+	if len(due) != 2 || due[0].ID != "r-1" || due[1].ID != "r-2" || len(due[0].Outputs) != 1 || due[0].Outputs[0].Reference != "https://example.com/pr/1" {
 		t.Fatalf("due = %+v", due)
 	}
 
@@ -45,6 +46,9 @@ func TestBotReportsDeliverInOrderAndGoWithTheirBot(t *testing.T) {
 	}
 	if err := s.MarkBotReportDelivered(ctx, "r-2", now); err != nil {
 		t.Fatal(err)
+	}
+	if due, err = s.ListDueBotReports(ctx, now); err != nil || len(due) != 0 {
+		t.Fatalf("due with nothing due yet = %+v, %v", due, err)
 	}
 	due, err = s.ListDueBotReports(ctx, later)
 	if err != nil {
