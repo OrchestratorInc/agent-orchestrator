@@ -2179,7 +2179,8 @@ func (s *Service) TerminateAll(ctx context.Context) error {
 	}
 	s.mu.RLock()
 	owners := make([]domain.ConversationOwner, 0, len(s.ownerControllers))
-	for owner := range s.ownerControllers {
+	for owner, controller := range s.ownerControllers {
+		controller.markQuitStop()
 		owners = append(owners, owner)
 	}
 	s.mu.RUnlock()

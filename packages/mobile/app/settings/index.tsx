@@ -6,7 +6,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as Updates from "expo-updates";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Alert, Linking, Platform, StyleSheet, View } from "react-native";
-import { getAccountState, signInToAccount, useAccountState, type Account } from "../../lib/account";
+import { cancelSignIn, getAccountState, signInToAccount, useAccountState, type Account } from "../../lib/account";
 import { AccountAvatar, accountName } from "../../lib/AccountAvatar";
 import { syncAccountHosts } from "../../lib/accountHosts";
 import { CloudPushRemovalError, useCloud } from "../../lib/cloud/CloudProvider";
@@ -97,9 +97,19 @@ export default function SettingsScreen() {
 	// Signed in (a token refresh under way changes nothing here), and the person
 	// shown: also the one whose session expired, or who is signing in again.
 	const account = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account : null;
-	const person: Account | undefined = account ?? (accountState.kind === "expired" || accountState.kind === "signing-in" ? accountState.account : undefined);
-	const signingIn = accountState.kind === "signing-in";
+	const person: Account | undefined = account ?? ("account" in accountState ? accountState.account : undefined);
+	// Signing in, and on Android maybe back in the app while the browser still has it.
+	const signingIn = accountState.kind === "signing-in" && !accountState.waitingForBrowser;
+	const waitingForBrowser = accountState.kind === "signing-in" && !!accountState.waitingForBrowser;
+	const failed = accountState.kind === "sign-in-failed";
 	const expired = accountState.kind === "expired" || (signingIn && !!person);
+	// What the person's own row says and does while the account needs them:
+	// one row, never a second one repeating it.
+	const attention = !person ? null
+		: waitingForBrowser ? { status: { label: "Waiting for the browser", tone: "default" as const }, action: "Continue", onPress: () => signIn({ resume: true }) }
+		: failed ? { status: { label: "Sign-in didn't finish", tone: "bad" as const }, action: "Try again", onPress: () => signIn() }
+		: expired ? { status: { label: "Session expired", tone: "bad" as const }, action: "Sign in", onPress: () => signIn() }
+		: null;
 
 	useFocusEffect(useCallback(() => {
 		let current = true;
@@ -122,9 +132,9 @@ export default function SettingsScreen() {
 	// The person's action is the sign-in alone. Bringing the account's machines
 	// over and reconnecting run behind it: an unreachable machine takes many
 	// seconds to give up on, and the store's periodic account sync tries again.
-	function signIn() {
+	function signIn(options?: { resume?: boolean }) {
 		const run = ++signInRun.current;
-		void signInToAccount().then((value) => {
+		void signInToAccount(options).then((value) => {
 			if (!value) return;
 			// Sign-out stays open meanwhile: a sync ending after it, or after
 			// another sign-in began, is dropped.
@@ -218,17 +228,30 @@ export default function SettingsScreen() {
 							name={accountName(person)}
 							email={person.name ? person.email : undefined}
 							avatar={<AccountAvatar account={person} size={ACCOUNT_AVATAR_SIZE} />}
-							status={expired ? { label: "Session expired", tone: "bad" } : undefined}
-							action={expired ? "Sign in" : undefined}
-							onPress={expired ? signIn : undefined}
+							status={attention?.status}
+							action={attention?.action}
+							onPress={attention?.onPress}
 							loading={signingOut || (expired && signingIn)}
 							testID="settings-account"
 						/>
-					) : (
-						<SettingsButtonRow icon="account" label="Sign in to Orchestrator" loading={accountState.kind === "loading" || signingIn} onPress={signIn} testID="settings-sign-in" />
-					)}
+					) : !waitingForBrowser && !failed ? (
+						<SettingsButtonRow icon="account" label="Sign in to Orchestrator" loading={accountState.kind === "loading" || signingIn} onPress={() => signIn()} testID="settings-sign-in" />
+					) : null}
+					{/* A first sign-in (no person to show yet) still open in the browser, or
+					    one that didn't finish: the rows that continue or retry it. */}
+					{!person && waitingForBrowser ? (
+						<SettingsButtonRow icon="openExternal" label="Continue signing in" onPress={() => signIn({ resume: true })} testID="settings-continue-sign-in" />
+					) : null}
+					{!person && failed ? (
+						<SettingsButtonRow icon="account" label="Sign-in didn't finish" value="Try again" tone="bad" onPress={() => signIn()} testID="settings-sign-in-retry" />
+					) : null}
+					{/* Back in the app with the sign-in still open in the browser (an email
+					    code to read): it finishes when the browser returns, or is cancelled. */}
+					{waitingForBrowser ? (
+						<SettingsButtonRow icon="cancel" label="Cancel sign-in" onPress={() => { void cancelSignIn(); }} testID="settings-cancel-sign-in" />
+					) : null}
 					{person ? (
-						<SettingsButtonRow icon="signOut" label="Sign out" destructive disabled={signingIn || signingOut} onPress={() => confirmSignOut(() => signOut())} testID="settings-sign-out" />
+						<SettingsButtonRow icon="signOut" label="Sign out" destructive disabled={signingIn || waitingForBrowser || signingOut} onPress={() => confirmSignOut(() => signOut())} testID="settings-sign-out" />
 					) : null}
 				</SettingsSection>
 
