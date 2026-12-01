@@ -364,3 +364,51 @@ func TestAReadCutShortFilesTheRestNextTime(t *testing.T) {
 		}
 	}
 }
+
+func TestAForegroundResumeStartsAfterABackgroundRunSeenLive(t *testing.T) {
+	j := newJournal(t)
+	background := strings.Replace(wireSpawned, `"runInBackground":false`, `"runInBackground":true`, 1)
+	call := func(id string) string { return strings.Replace(childCall, `"call_4"`, `"`+id+`"`, 1) }
+	// The child's first run in this turn is a background one, read as it runs.
+	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), background)
+	j.write("agent-0", childPrompt, call("c1"))
+	reader := j.reader()
+	if got := reader.Read(context.Background()); len(got) != 0 {
+		t.Fatalf("background run = %q; want none of it filed", summarize(t, got))
+	}
+	// It ends, then resumes in the foreground under call_3.
+	resume := strings.Replace(strings.ReplaceAll(wireLaunch, "%s", "0"), `"call_2"`, `"call_3"`, 1)
+	j.write("main", wireDone, resume, strings.Replace(wireSpawned, `"parentToolCallId":"call_2"`, `"parentToolCallId":"call_3"`, 1))
+	j.write("agent-0", childPrompt, call("c2"))
+	got := summarize(t, reader.Read(context.Background()))
+	if want := []string{"call subagent-tool:agent-0:c2 under 0:call_3"}; !slices.Equal(got, want) {
+		t.Fatalf("foreground resume = %q; want only its own step, %q", got, want)
+	}
+}
+
+func TestARunLongerThanOneReadEndsWhollyUnderItsLaunch(t *testing.T) {
+	defer func(batch int64) { wireBatch = batch }(wireBatch)
+	// Every line here is shorter than a batch; each run is several batches long.
+	wireBatch = 300
+	j := newJournal(t)
+	resumeLaunch := strings.ReplaceAll(strings.Replace(wireLaunch, `"call_2"`, `"call_3"`, 1), "%s", "0")
+	resumed := strings.Replace(wireSpawned, `"parentToolCallId":"call_2"`, `"parentToolCallId":"call_3"`, 1)
+	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned, wireDone, resumeLaunch, resumed)
+	secondRun := strings.Replace(childCall, `"call_4"`, `"call_6"`, 1)
+	j.write("agent-0", childPrompt, childCall, childResult, childText, childEnd, childPrompt, secondRun)
+	reader := j.reader()
+	var got []string
+	for range 20 {
+		got = append(got, summarize(t, reader.Read(context.Background()))...)
+	}
+	want := []string{
+		"call subagent-tool:agent-0:call_4 under 0:call_2",
+		"update subagent-tool:agent-0:call_4 under 0:call_2",
+		"message subagent-message:agent-0:s2 under 0:call_2",
+		"call subagent-handback:agent-0:1 under 0:call_2",
+		"call subagent-tool:agent-0:call_6 under 0:call_3",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("updates = %q; want %q", got, want)
+	}
+}

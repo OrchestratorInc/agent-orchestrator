@@ -48,6 +48,9 @@ const (
 	maxWireLine = 8 << 20
 )
 
+// wireBatch bounds one read of a journal; a variable so tests can shorten it.
+var wireBatch int64 = 4 * maxWireLine
+
 // envAugmenter is the Kimi plugin's hook that points Kimi at AO's own home.
 type envAugmenter interface {
 	AugmentRuntimeEnv(map[string]string, string)
@@ -130,6 +133,9 @@ type wireChild struct {
 	reports int
 	// open is set once the current run's prompt is read, until its end is.
 	open bool
+	// ended is set once a run's end is read, until the child is spawned again:
+	// its lines wait meanwhile, for the launch that spawn names.
+	ended bool
 	// held is the child's lines read but not yet filed: the next run's, from
 	// its prompt on, which wait for the current run's end, or those a read's
 	// ctx ended before.
@@ -193,22 +199,32 @@ func (r *wireReader) Read(ctx context.Context) []acpsdk.SessionUpdate {
 
 // readRun hands file the child's new lines up to its current run's end, and
 // holds the rest: a prompt read while the run is open starts the next run,
-// whose lines wait for this run's end and the next launch. It stops early when
-// ctx ends.
+// whose lines wait for this run's end and the next launch. It reads batch
+// after batch until the journal has nothing new, and stops early when ctx
+// ends.
 func (c *wireChild) readRun(ctx context.Context, file func(line []byte)) {
+	if c.ended {
+		return
+	}
 	lines := c.held
 	c.held = nil
-	if c.file != nil && ctx.Err() == nil {
-		lines = append(lines, c.file.lines()...)
-	}
-	for i, line := range lines {
-		prompt := isPrompt(line)
-		if ctx.Err() != nil || (prompt && c.open) {
-			c.held = lines[i:]
+	for {
+		for i, line := range lines {
+			prompt := isPrompt(line)
+			if ctx.Err() != nil || (prompt && c.open) {
+				c.held = lines[i:]
+				return
+			}
+			c.open = c.open || prompt
+			file(line)
+		}
+		if c.file == nil || ctx.Err() != nil {
 			return
 		}
-		c.open = c.open || prompt
-		file(line)
+		read := c.file.offset
+		if lines = c.file.lines(); c.file.offset == read {
+			return
+		}
 	}
 }
 
@@ -299,9 +315,12 @@ func (r *wireReader) mainLine(ctx context.Context, line []byte) ([]acpsdk.Sessio
 		if record.RunInBackground {
 			// A background child outlives the turn that launched it; its work is
 			// not followed. One already followed gives up its launch, so this
-			// run's work and end are not filed under its earlier one.
+			// run's work and end are not filed under its earlier one; one not yet
+			// followed counts the run, so a foreground resume starts after it.
 			if child := r.children[record.SubagentID]; child != nil {
-				child.launch = ""
+				child.launch, child.ended = "", false
+			} else {
+				r.priorRuns[record.SubagentID]++
 			}
 			return nil, true
 		}
@@ -317,7 +336,7 @@ func (r *wireReader) mainLine(ctx context.Context, line []byte) ([]acpsdk.Sessio
 		}
 		if child := r.children[record.SubagentID]; child != nil {
 			// Resumed: its next run reports under its new launch.
-			child.launch = launch
+			child.launch, child.ended = launch, false
 			return nil, true
 		}
 		child := &wireChild{launch: launch, runs: r.priorRuns[record.SubagentID]}
@@ -340,7 +359,7 @@ func (r *wireReader) mainLine(ctx context.Context, line []byte) ([]acpsdk.Sessio
 				updates = append(updates, childLine(record.SubagentID, child.launch, line)...)
 			}
 		})
-		child.open = false
+		child.open, child.ended = false, true
 		if child.launch == "" {
 			return nil, true
 		}
@@ -460,7 +479,7 @@ func (f *wireFile) lines() [][]byte {
 	if _, err := file.Seek(f.offset, io.SeekStart); err != nil {
 		return nil
 	}
-	data, err := io.ReadAll(io.LimitReader(file, 4*maxWireLine))
+	data, err := io.ReadAll(io.LimitReader(file, wireBatch))
 	if err != nil || len(data) == 0 {
 		return nil
 	}
