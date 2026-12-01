@@ -1396,6 +1396,40 @@ describe("SessionInspector PR section", () => {
       expect(pane.getByRole("heading", { level: 2 }).parentElement).not.toContainElement(button);
     });
 
+    it("shows the title in the tab strip only once the tabs have stuck at the top", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ...ready }));
+      const title = await within(await screen.findByTestId("pr-tab-pane")).findByTestId("pr-tab-strip-title");
+      const strip = title.parentElement as HTMLElement;
+      const scroller = screen.getByTestId("pr-tab-pane").firstElementChild as HTMLElement;
+      // jsdom has no layout: place the strip and scroll the pane by hand.
+      let stripTop = 0;
+      let scrollTop = 0;
+      Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => scrollTop });
+      vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600));
+      vi.spyOn(strip, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, stripTop, 800, 40));
+      const scrollTo = (top: number, stripAt: number) => {
+        scrollTop = top;
+        stripTop = stripAt;
+        fireEvent.scroll(scroller);
+      };
+
+      expect(strip).not.toHaveAttribute("data-stuck");
+      expect(title).toHaveClass("opacity-0");
+      // Partway down: the header still shows above the tabs.
+      scrollTo(60, 80);
+      expect(strip).not.toHaveAttribute("data-stuck");
+      expect(title).toHaveClass("opacity-0");
+      // Stuck at the top: the title joins the tabs.
+      scrollTo(400, 0);
+      expect(strip).toHaveAttribute("data-stuck", "true");
+      expect(title).toHaveClass("opacity-100");
+      expect(title).toHaveTextContent("PR 7");
+      // Back at the top it goes again.
+      scrollTo(0, 140);
+      expect(strip).not.toHaveAttribute("data-stuck");
+      expect(title).toHaveClass("opacity-0");
+    });
+
     it("merges from the tab, so the sidebar can stay closed", async () => {
       servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ...ready }));
       const pane = within(await screen.findByTestId("pr-tab-pane"));
