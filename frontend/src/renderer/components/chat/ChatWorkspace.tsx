@@ -227,7 +227,8 @@ import { nearQuotaWindow, QuotaSign, QuotaStatus } from "./QuotaReadout";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
-import { SessionStartup, StartupErrorDetail } from "./SessionStartup";
+import { ErrorIdNote } from "../ErrorIdNote";
+import { SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
@@ -274,6 +275,7 @@ import {
 	type ConversationMessage,
 	type ConversationTurn,
 	type ConversationUsageLimit,
+	type DiffFile,
 	type TurnArtifactChange,
 	type TurnDiff,
 	type TurnSettings,
@@ -1168,6 +1170,7 @@ function ChatWorkspaceContent({
 		: undefined;
 	const provisionError = session?.provisionError;
 	const provisionErrorDetail = session?.provisionErrorDetail;
+	const provisionErrorId = session?.provisionErrorId;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
 	const startup = useMemo(
 		() =>
@@ -1177,6 +1180,7 @@ function ChatWorkspaceContent({
 						steps: provisionSteps ?? [],
 						error: provisionError,
 						errorDetail: provisionErrorDetail,
+						errorId: provisionErrorId,
 						agentName: agentLabel(snapshot.harness),
 						branch: sessionBranch,
 						namingBranch,
@@ -1194,6 +1198,7 @@ function ChatWorkspaceContent({
 			openingTurnId,
 			provisionError,
 			provisionErrorDetail,
+			provisionErrorId,
 			provisionSteps,
 			resumeError,
 			resumingAgent,
@@ -2513,7 +2518,7 @@ function ChatWorkspaceContent({
 							sessionLinkSourceKind={session?.cloud ? "cloud" : undefined}
 							workspacePaths={filePaths}
 						>
-							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} cloud={session?.cloud}>
+							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
 							<ChatHostId.Provider value={activeRemoteHostId}>
 							<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
 
@@ -2939,7 +2944,7 @@ function RollbackConfirmation({
 	);
 }
 
-function OrchestratorStartupStatus({ error, errorDetail, onRetry, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
+function OrchestratorStartupStatus({ error, errorDetail, errorId, onRetry, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
 	const { t } = useTranslation();
 	return (
 		<div data-testid="orchestrator-startup-status" className="px-2 text-xs text-muted-foreground">
@@ -2955,6 +2960,7 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, retrying, retr
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} className="mt-1" /> : null}
 				</details>
 			) : null}
+			<ErrorIdNote errorId={errorId} className="mt-1" />
 			{retryError ? <p role="alert" className="mt-1 text-destructive">{retryError}</p> : null}
 		</div>
 	);
@@ -6302,8 +6308,12 @@ export function Timeline({
 					{/* Normally drawn inside the opening turn's group; this covers a start
 					    whose brief is not in the timeline. */}
 					{rowStartup && (openingSetup || showStartup) && !startupGroupKey ? (
-						<LiveResponseStatus startupLabel={rowStartup.label ?? t(rowStartup.failed ? "chat.startup.failed" : "chat.startup.running")} failed={rowStartup.failed}>
-							{rowStartup.steps.length > 0 || rowStartup.failed ? <SessionStartup {...rowStartup} /> : null}
+						<LiveResponseStatus
+							startupLabel={startupStatusLabel(rowStartup, t)}
+							failed={rowStartup.failed}
+							startupPeek={!rowStartup.failed && rowStartup.steps.length > 0 ? <SessionStartup {...rowStartup} /> : undefined}
+						>
+							{rowStartup.failed ? <SessionStartup {...rowStartup} /> : null}
 						</LiveResponseStatus>
 					) : turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
 						<LiveResponseStatus startedAt={turn.startedAt ?? turn.requestedAt} startupLabel={turn.agentPending ? pendingTurnLabel : undefined} task="Thinking" />
@@ -6984,7 +6994,7 @@ const TurnGroup = memo(function TurnGroup({
 			<LiveResponseStatus
 				entranceKey={`live:${group.key}`}
 				startedAt={group.liveStartedAt}
-				startupLabel={startup ? startup.label ?? t(startup.failed ? "chat.startup.failed" : "chat.startup.running") : group.liveStartupLabel}
+				startupLabel={startup ? startupStatusLabel(startup, t) : group.liveStartupLabel}
 				failed={startup?.failed}
 				// Between steps the agent is still working out what to do next, so the row
 				// says "Thinking" beside the loader rather than only a timer. A turn waiting
@@ -6994,8 +7004,9 @@ const TurnGroup = memo(function TurnGroup({
 				step={liveStep}
 				compaction={liveCompaction}
 				reconnect={group.liveProviderFailure ? reconnectCopy(group.liveProviderFailure) : undefined}
+				startupPeek={startup && !startup.failed && startup.steps.length > 0 ? <SessionStartup {...startup} /> : undefined}
 			>
-				{startup && (startup.steps.length > 0 || startup.failed) ? <SessionStartup {...startup} /> : null}
+				{startup?.failed ? <SessionStartup {...startup} /> : null}
 			</LiveResponseStatus>
 		) : null;
 	const outcome = group.outcome;
@@ -8474,20 +8485,93 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
 	const beside = turnsBeside(groups, byTurn);
-	const parts = groups.flatMap((group) => {
-		const segments = splitTurn(group, beside.get(group) ?? []);
-		if (!conversation) return segments;
-		return segments
-			.map((segment) => withSubagentSteps(segment, conversation))
-			// A part made only of steps that moved under a launch elsewhere has nothing
-			// left to draw. A live one keeps its Working row, and one whose turn did not
-			// simply complete keeps how it ended: a failure must not vanish with its steps.
-			.filter((segment) =>
-				segment.live
-				|| (segment.outcome !== undefined && segment.outcome.state !== "completed")
-				|| segment.items.some((item) => !conversation.stepIds.has(item.id)));
+	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? []));
+	if (!conversation) return inDrawOrder(split, groups, byTurn);
+	const segments = split.map((segment) => withSubagentSteps(segment, conversation));
+	const childChanges = childTurnChanges(segments, conversation);
+	const parts = segments.flatMap((segment): TimelineGroup[] => {
+		const own = segment.items.some((item) => !conversation.stepIds.has(item.id));
+		// A subagent's own turn: its progress and outcome are the child's, and its row
+		// under the launch already shows them. A row the driver could not file under the
+		// launch, such as an approval the child asked for, still shows, on its own.
+		if (segment.items.some(isChildTurnStep)) {
+			if (!own) return [];
+			return [{
+				...segment,
+				live: false,
+				blocked: false,
+				liveProviderFailure: undefined,
+				outcome: undefined,
+				diff: undefined,
+				artifacts: undefined,
+				plan: undefined,
+				rollbackable: false,
+			}];
+		}
+		const changes = segment.items.flatMap((item) => childChanges.get(item.id) ?? []);
+		const merged = changes.length > 0 ? withChildChanges(segment, changes) : segment;
+		// A part made only of steps that moved under a launch elsewhere has nothing
+		// left to draw. A live one keeps its Working row, and one whose turn did not
+		// simply complete keeps how it ended: a failure must not vanish with its steps.
+		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
 	return inDrawOrder(parts, groups, byTurn);
+}
+
+function isChildTurnStep(item: ConversationItem): boolean {
+	return item.kind === "activity" && item.detail?.childTurn === true;
+}
+
+type TurnChanges = Pick<TimelineGroup, "diff" | "artifacts">;
+
+/**
+ * What each subagent's own turns changed, by the launch they belong to.
+ *
+ * Codex tracks a turn's diff per thread, so a child's edits land on the child's turn
+ * and not in the parent's. That turn is left out of the timeline, so its changes are
+ * counted on the turn that holds the launch instead, the way Claude's child edits
+ * already count in the parent's.
+ */
+function childTurnChanges(segments: readonly TimelineGroup[], conversation: ConversationSubagents): Map<string, TurnChanges[]> {
+	const launchOfStep = new Map<string, string>();
+	for (const [launchId, steps] of conversation.steps) for (const step of steps) launchOfStep.set(step.id, launchId);
+	const out = new Map<string, TurnChanges[]>();
+	for (const segment of segments) {
+		if (!segment.diff?.files.length && !segment.artifacts?.length) continue;
+		const step = segment.items.find((item) => isChildTurnStep(item) && launchOfStep.has(item.id));
+		const launchId = step && launchOfStep.get(step.id);
+		if (!launchId) continue;
+		const changes = out.get(launchId);
+		const entry = { diff: segment.diff, artifacts: segment.artifacts };
+		if (changes) changes.push(entry);
+		else out.set(launchId, [entry]);
+	}
+	return out;
+}
+
+/** A segment's own changes with its subagents' added: a file both touched counts both. */
+function withChildChanges(segment: TimelineGroup, changes: readonly TurnChanges[]): TimelineGroup {
+	const files = new Map<string, DiffFile>();
+	let truncated = segment.diff?.truncated === true;
+	for (const diff of [segment.diff, ...changes.map((change) => change.diff)]) {
+		if (!diff) continue;
+		truncated ||= diff.truncated === true;
+		for (const file of diff.files) {
+			const seen = files.get(file.path);
+			files.set(file.path, seen
+				? { ...seen, additions: seen.additions + file.additions, deletions: seen.deletions + file.deletions }
+				: file);
+		}
+	}
+	const artifacts = new Map<string, TurnArtifactChange>();
+	for (const list of [segment.artifacts, ...changes.map((change) => change.artifacts)]) {
+		for (const artifact of list ?? []) if (!artifacts.has(artifact.path)) artifacts.set(artifact.path, artifact);
+	}
+	return {
+		...segment,
+		diff: files.size > 0 ? { files: [...files.values()], ...(truncated ? { truncated } : {}) } : segment.diff,
+		artifacts: artifacts.size > 0 ? [...artifacts.values()] : segment.artifacts,
+	};
 }
 
 /**
@@ -8507,6 +8591,9 @@ function turnsBeside(groups: readonly TimelineGroup[], byTurn: ReadonlyMap<strin
 		.sort((a, b) => a.startedAt - b.startedAt);
 	let outer: (typeof runs)[number] | undefined;
 	for (const run of runs) {
+		// A subagent's own turn (Codex) shows on its subagent, not in the timeline, so
+		// it neither cuts the parent it ran beside nor starts a run of its own.
+		if (run.group.items.some(isChildTurnStep)) continue;
 		const prompted = run.group.items.some((item) => item.kind === "message" && item.role === "user");
 		if (outer && !prompted && run.startedAt > outer.startedAt && run.startedAt < outer.endedAt) {
 			beside.set(outer.group, [...(beside.get(outer.group) ?? []), run.group]);

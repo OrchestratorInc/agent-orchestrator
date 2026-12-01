@@ -11,6 +11,7 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE } from "../../lib/cloud-offering";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
+import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
 import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
@@ -27,7 +28,7 @@ import { sessionArtifactPath } from "../../lib/session-links";
 import { appI18n } from "../../i18n";
 import { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
 import type { CloudCpAgentProvider, CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
-import { cloudChatStartingInPlace, cloudStartupProblem, isWorkspaceStartupError, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
+import { cloudChatStartingInPlace, cloudSessionFacts, cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { PLAN_REFUSAL_CODES } from "../../lib/cloud-cp/client";
 import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
@@ -43,6 +44,7 @@ import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
 import { requestWorkspaceRetry } from "../CloudSessionStartupError";
+import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
 import { agentLabel } from "../../lib/agent-options";
 import { formatEffortLabel } from "../settings/EffortPicker";
@@ -873,10 +875,8 @@ export function cloudSetupStartupSteps(session: WorkspaceSession, events: readon
 /** The workspace startup failure a Cloud Chat session shows as a failed local start: a failed checkout, Setup or agent start. */
 function workspaceStartupFailure(session: WorkspaceSession): Extract<CloudStartupProblem, { phase: "failed" }> | undefined {
 	const problem = cloudStartupProblem(session);
-	return problem?.phase === "failed" && isWorkspaceStartupError(problem.code) ? problem : undefined;
+	return isWorkspaceFailure(problem) ? problem : undefined;
 }
-
-const startupStepOrder = ["worktree", "setup", "agent"] as const;
 
 /**
  * The startup checklist of a Cloud Chat session, the one a local Chat start
@@ -895,13 +895,13 @@ export function cloudStartupChecklist(
 		const steps = cloudSetupStartupSteps(session, events);
 		return steps ? { provisionState: "provisioning", provisionSteps: steps } : undefined;
 	}
-	const failedStep = failure.code === "project_setup_failed" ? "setup" : failure.code === "agent_start_failed" ? "agent" : "worktree";
-	const failedIndex = startupStepOrder.indexOf(failedStep);
+	const failedStep = cloudFailedStartupStep(failure.code ?? "");
+	const failedIndex = CLOUD_STARTUP_STEPS.indexOf(failedStep);
 	const setup = latestSetupRun(session, events);
 	const setupStartedAt = retrying && failedStep === "setup" && setup?.status === "running" ? setup.startedAt : undefined;
 	return {
 		provisionState: retrying ? "provisioning" : "failed",
-		provisionSteps: startupStepOrder.map((id, index): SessionProvisionStep => ({
+		provisionSteps: CLOUD_STARTUP_STEPS.map((id, index): SessionProvisionStep => ({
 			id,
 			status: index < failedIndex ? "done" : index === failedIndex ? "running" : "pending",
 			...(id === "setup" && setupStartedAt ? { startedAt: setupStartedAt } : {}),
@@ -1607,10 +1607,17 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	// the project's Setup runs, or after the checkout, Setup or the agent's start
 	// failed, it is not: nothing works on it until the workspace is ready, and
 	// the startup checklist (cloudStartupChecklist) shows that instead.
-	if (!orderedTurns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
+	// Only while a worker is coming for it: a session whose start failed, that
+	// is paused, or whose state is unknown has none, so its messages stay
+	// queued (the shared model's delivery). The promoted message is not the
+	// worker's until chat.turn_started: it cannot be stopped or steered.
+	const facts = cloudSessionFacts(session);
+	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
+	if (workerComing && !orderedTurns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
 		const next = orderedTurns.find((turn) => turn.state === "queued");
 		if (next) {
 			next.state = "running";
+			next.unclaimed = true;
 			// Its working time starts once a Setup it waited on ended, not when
 			// it was sent: Setup time is not agent time.
 			const setupEnd = [...scriptRuns.values()].filter((run) => run.phase === "setup" && run.status !== "running").at(-1)?.lastEventAt;
@@ -2494,6 +2501,10 @@ export function CloudSessionChatSurface({
 		return startup ? { ...session, ...startup } : session;
 	}, [eventsQuery.data, rerunning, session, workspaceFailure]);
 	const activeTurn = snapshot.turns.find((turn) => turn.state === "running");
+	// The running turn a worker took: the only one Stop or a steer acts on. A
+	// message shown as running that no worker has taken yet (unclaimed) is still
+	// queued on the control plane, and cancelling it would withdraw it.
+	const workerTurn = activeTurn && !activeTurn.unclaimed ? activeTurn : undefined;
 	// A palette chat hit opens here scrolled to its message. A reply hit names
 	// the reply by its first event, which is the reply's own sequence.
 	const snapshotRef = useRef(snapshot);
@@ -2530,8 +2541,8 @@ export function CloudSessionChatSurface({
 	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state]);
 	const interrupt = useMutation({
 		mutationFn: async () => {
-			if (!cloud || !activeTurn) return;
-			await client.cancelTurn(cloud.orgId, session.id, activeTurn.id);
+			if (!cloud || !workerTurn) return;
+			await client.cancelTurn(cloud.orgId, session.id, workerTurn.id);
 		},
 		onSettled: () => void invalidate(),
 	});
@@ -2555,12 +2566,12 @@ export function CloudSessionChatSurface({
 	});
 	const steer = useMutation({
 		mutationFn: async ({ text, clientMessageId, mentions }: { text: string; clientMessageId?: string; mentions?: ComposerMention[] }) => {
-			if (!cloud || !activeTurn) return { status: "not-accepted" as const, reason: "There is no active turn." };
+			if (!cloud || !workerTurn) return { status: "not-accepted" as const, reason: "There is no active turn." };
 			const key = clientMessageId ?? crypto.randomUUID();
 			const composerEpoch = leaseRef.current.epoch;
 			let accepted;
 			try {
-				accepted = await client.steerTurn(cloud.orgId, session.id, activeTurn.id, {
+				accepted = await client.steerTurn(cloud.orgId, session.id, workerTurn.id, {
 					text,
 					...(composerEpoch !== undefined ? { composerEpoch } : {}),
 					...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
@@ -3043,18 +3054,23 @@ export function CloudSessionChatSurface({
 							: modelsError
 			}
 			headerActions={headerActions}
-			composerNotice={switchError ? (
-				<ComposerErrorNotice
-					title={appI18n.t("agentSwitch.couldNotSwitch")}
-					message={apiErrorMessage(switchError)}
-					onDismiss={() => setSwitchError(undefined)}
-				/>
-			) : planRefusal?.key === refusalKey || live ? (
+			composerNotice={
 				<>
-					{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
-					{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
+					{switchError ? (
+						<ComposerErrorNotice
+							title={appI18n.t("agentSwitch.couldNotSwitch")}
+							message={apiErrorMessage(switchError)}
+							onDismiss={() => setSwitchError(undefined)}
+						/>
+					) : planRefusal?.key === refusalKey || live ? (
+						<>
+							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
+							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+						</>
+					) : null}
 				</>
-			) : undefined}
+			}
 			// Only the sharer's organization can restore it, and a message to an archived
 			// session would wait unanswered, so a guest cannot send one whatever their role.
 			composerLockedPlaceholder={session.isTerminated === true && cloud?.shared
@@ -3071,13 +3087,13 @@ export function CloudSessionChatSurface({
 			onOpenArtifact={onOpenArtifact}
 			onOpenFileAnnotation={onOpenFileAnnotation}
 			fileAnnotationResolver={fileAnnotationResolver}
-			onInterrupt={activeTurn ? () => interrupt.mutate() : undefined}
-			onSteer={activeTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
+			onInterrupt={workerTurn ? () => interrupt.mutate() : undefined}
+			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				if (attachments?.length || splitCloudAttachmentReferences(text).attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
 				return steer.mutateAsync({ text, clientMessageId, mentions });
 			} : undefined}
 			steerPending={steer.isPending}
-			onPromoteQueuedTurn={queuedSteerOffered && activeTurn && snapshot.capabilities?.includes("steer") ? (turnId) => steerQueued.mutateAsync(turnId) : undefined}
+			onPromoteQueuedTurn={queuedSteerOffered && workerTurn && snapshot.capabilities?.includes("steer") ? (turnId) => steerQueued.mutateAsync(turnId) : undefined}
 			promoteQueuedTurnPendingTurnId={steerQueued.isPending ? steerQueued.variables : undefined}
 			queuedSteerErrors={queuedSteerErrors}
 			steeringQueuedTurnIds={steeringQueuedTurnIds}
