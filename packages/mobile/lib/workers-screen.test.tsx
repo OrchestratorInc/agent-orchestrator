@@ -53,6 +53,8 @@ vi.mock("react-native", () => ({
 	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+// The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
+vi.mock("./AccountExpiredBanner", () => ({ AccountExpiredBanner: "AccountExpiredBanner" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: fixtures.select } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Rect: "Rect" }));
@@ -265,6 +267,8 @@ describe("Workers header", () => {
 		fixtures.hostStates = [];
 		act(() => { renderer = create(<FleetScreen />); });
 		expect(renderer.root.findByType("UnpairedState" as never)).toBeTruthy();
+		// An account that only used Cloud is unpaired once its session expires: the banner still says so.
+		expect(renderer.root.findAllByType("AccountExpiredBanner" as never)).toHaveLength(1);
 		expect(headerButtons().map((button) => button.props.accessibilityLabel)).toEqual(["Settings"]);
 		expect(toolbar("left")).toBeUndefined();
 		expect(renderer.root.findAllByType("StackSearchBar" as never)).toHaveLength(0);
