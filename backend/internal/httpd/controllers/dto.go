@@ -4860,7 +4860,7 @@ type SideLabelRequest struct {
 
 // AgentAccountIDParam documents an agent account route identifier.
 type AgentAccountIDParam struct {
-	AccountID string `path:"accountId" description:"Agent account identifier; device-claude and device-codex are this computer's own logins."`
+	AccountID string `path:"accountId" description:"Agent account identifier; device-claude, device-codex and device-antigravity are this computer's own logins."`
 }
 
 // AgentAccountLoginIDParam documents a sign-in operation route identifier.

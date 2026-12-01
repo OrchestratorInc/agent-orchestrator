@@ -12463,7 +12463,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-antigravity are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12513,7 +12513,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-antigravity are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12576,7 +12576,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-antigravity are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12648,7 +12648,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-antigravity are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12689,7 +12689,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-antigravity are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12761,7 +12761,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-antigravity are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
