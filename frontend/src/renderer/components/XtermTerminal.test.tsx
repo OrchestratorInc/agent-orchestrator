@@ -3806,7 +3806,7 @@ describe("useTerminalSession keeps the keys typed while its session wakes", () =
 		pane.type("!");
 		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(3), { timeout: 3_000 });
 		act(() => pane.opened[2]());
-		expect(pane.sent(2)).toEqual(["e", "c", "h", "o", " ", "h", "i", "4", "\r", "!"]);
+		expect(pane.sent(2)).toEqual(["echo hi4\r!"]);
 		expect(pane.sent(1)).toEqual([]);
 		// Once: a later reconnect sends none of them again.
 		act(() => pane.changes[2]("closed"));
@@ -3827,7 +3827,7 @@ describe("useTerminalSession keeps the keys typed while its session wakes", () =
 		pane.remount();
 		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(3));
 		act(() => pane.opened[2]());
-		expect(pane.sent(2)).toEqual(["z", "z", "9"]);
+		expect(pane.sent(2)).toEqual(["zz9"]);
 		expect(pane.sent(1)).toEqual([]);
 	});
 
@@ -3841,7 +3841,7 @@ describe("useTerminalSession keeps the keys typed while its session wakes", () =
 		act(() => other.opened[0]());
 		expect(other.sent(0)).toEqual([]);
 		act(() => first.opened[1]());
-		expect(first.sent(1)).toEqual(["a", "b"]);
+		expect(first.sent(1)).toEqual(["ab"]);
 	});
 
 	it("drops them with a notice when the wake fails, or when no terminal takes them in time", async () => {
@@ -3869,4 +3869,82 @@ describe("useTerminalSession keeps the keys typed while its session wakes", () =
 			vi.restoreAllMocks();
 		}
 	});
+});
+
+describe("useTerminalSession keeps one ordered queue of the keys typed while its session wakes", () => {
+	beforeEach(() => resetWakeKeysForTests());
+
+	// A cloud pane of either kind (the session's agent pane, or a workspace
+	// shell of it, as TerminalPane passes them), paused, with its mux
+	// connections recorded.
+	function pausedPane(kind: "agent" | "shell") {
+		const session = {
+			id: "cloud-7", provider: "opencode", terminalHandleId: "cloud-7",
+			cloud: { orgId: "org-1", desiredState: "paused", observedState: "stopped" },
+		} as unknown as WorkspaceSession;
+		const handle = kind === "agent" ? "cloud-7" : "cloud-shell-7";
+		const changes: Array<(state: "open" | "closed" | "waiting" | "paused") => void> = [];
+		const opened: Array<() => void> = [];
+		const sendInputs: Array<ReturnType<typeof vi.fn<TerminalMux["sendInput"]>>> = [];
+		const wakes: boolean[] = [];
+		const createMux = vi.fn(({ wake }: { wake: boolean }): TerminalMux => {
+			const index = wakes.length;
+			wakes.push(wake);
+			sendInputs[index] = vi.fn<TerminalMux["sendInput"]>();
+			return {
+				open: vi.fn(), close: vi.fn(), resize: vi.fn(), dispose: vi.fn(), sendInput: sendInputs[index],
+				onData: () => () => {},
+				onOpened: (_id, listener) => { opened[index] = listener; return () => {}; },
+				onExit: () => () => {}, onError: () => () => {},
+				onConnectionChange: (listener) => { changes[index] = listener; return () => {}; },
+			};
+		});
+		const hook: { terminal?: AttachableTerminal } = {};
+		function Pane() {
+			const terminal = useTerminalSession(kind === "agent" ? session : undefined, {
+				daemonReady: true, isVisible: true, createMux,
+				...(kind === "shell" ? { shellTerminalHandleId: handle, cloudLifecycle: session.cloud } : {}),
+			});
+			return <XtermTerminal theme="dark" onReady={(attachable) => { hook.terminal = attachable; return terminal.attach(attachable); }} />;
+		}
+		render(<QueryClientProvider client={new QueryClient()}><Pane /></QueryClientProvider>);
+		// Keys typed in one go reach the pane before it reacts to the first one.
+		const burst = (text: string) => act(() => {
+			for (const character of text) hook.terminal!.sendUserInput(character, "keyboard");
+		});
+		const sentBytes = () => sendInputs.flatMap((send) => send.mock.calls.map((call) => call[1])).join("");
+		return { createMux, changes, opened, wakes, burst, sentBytes, handle, sendInputs };
+	}
+
+	// A shell got "echo ", then "echo hi7\r", then "hi6\r", and a wrong command
+	// ran. The first key started the wake, the rest of the first burst was typed
+	// before the pane reacted, the second burst while the waking worker's
+	// ticket was refused and asked again; then the pane sent the held keys one
+	// input each, back to back. The control plane hands each input to the
+	// worker either in memory or through its durable queue, so inputs sent back
+	// to back can take different paths and arrive out of order. The held keys
+	// go as one input, in the order typed.
+	for (const kind of ["shell", "agent"] as const) {
+		it(`delivers the keys of every burst in the order typed (${kind} pane)`, async () => {
+			const pane = pausedPane(kind);
+			await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(1));
+			act(() => pane.opened[0]?.());
+			act(() => pane.changes[0]("paused"));
+			pane.burst("echo hi6\r");
+			await waitFor(() => expect(pane.wakes).toContain(true));
+			const waking = pane.wakes.lastIndexOf(true);
+			act(() => pane.changes[waking]("waiting"));
+			pane.burst("echo hi7\r");
+			await waitFor(() => expect(pane.createMux.mock.calls.length).toBeGreaterThan(waking + 1), { timeout: 3_000 });
+			act(() => pane.changes[waking + 1]("waiting"));
+			await waitFor(() => expect(pane.createMux.mock.calls.length).toBeGreaterThan(waking + 2), { timeout: 4_000 });
+			const attached = pane.createMux.mock.calls.length - 1;
+			act(() => pane.opened[attached]());
+			expect(pane.sentBytes()).toBe("echo hi6\recho hi7\r");
+			expect(pane.sendInputs[attached].mock.calls).toEqual([[pane.handle, "echo hi6\recho hi7\r"]]);
+			// Typing after it goes as before, behind it.
+			pane.burst("x");
+			expect(pane.sendInputs[attached].mock.calls.map((call) => call[1])).toEqual(["echo hi6\recho hi7\r", "x"]);
+		});
+	}
 });

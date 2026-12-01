@@ -924,13 +924,16 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			// into an earlier mount of it): once, in order, straight to the
 			// terminal. Not through the line-buffered local echo, which would
 			// keep a line without Enter on this side, where the next remount
-			// (the woken worker's new epoch) would lose it.
+			// (the woken worker's new epoch) would lose it. As one input: the
+			// control plane hands each input to the worker either in memory or
+			// through its durable queue, and inputs sent back to back can take
+			// different paths and arrive out of order (a just-woken worker's
+			// stream is often not up for the first of them).
 			const held = takeWakeKeys(wakeKeysTerminal(sessionRef.current?.id, handle));
 			clearWakeKeysTimer();
 			if (held.expired) terminal.writeln(WAKE_KEYS_DROPPED_NOTICE);
-			for (const typed of held.keys) {
-				baseMux.sendInput(handle, typed);
-			}
+			const typed = held.keys.join("");
+			if (typed) baseMux.sendInput(handle, typed);
 		};
 		const input = terminal.onUserInput((data, source) => {
 			if (!isCurrentAttachment(generation, handle, mux)) {
