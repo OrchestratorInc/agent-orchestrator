@@ -58,3 +58,8 @@ export function formatBotRowTime(iso: string, now: Date, locale: string): string
 export function isBotSession(session: { botId?: string; botHome?: boolean }): boolean {
 	return Boolean(session.botId) || session.botHome === true;
 }
+
+/** The sessions a list outside the Bots section shows: a bot's sessions appear only under their bot. */
+export function withoutBotSessions<T extends { botId?: string; botHome?: boolean }>(sessions: readonly T[]): T[] {
+	return sessions.filter((session) => !isBotSession(session));
+}
