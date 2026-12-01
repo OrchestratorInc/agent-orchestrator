@@ -123,10 +123,14 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 		defer func(path string) { _ = os.Remove(path) }(logPath)
 	}
 
-	stdout, stderr, runErr := runAgyPrintUsage(runCtx, bin, logPath)
-	if runErr != nil && runCtx.Err() == nil && logPath != "" && isAgyUnknownLogFileFlag(string(stderr)) {
+	useVModule := logPath != ""
+	stdout, stderr, runErr := runAgyPrintUsage(runCtx, bin, logPath, useVModule)
+	if runErr != nil && runCtx.Err() == nil && useVModule && isAgyUnknownFlag(string(stderr), "vmodule") {
+		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, logPath, false)
+	}
+	if runErr != nil && runCtx.Err() == nil && logPath != "" && isAgyUnknownFlag(string(stderr), "log-file") {
 		logPath = ""
-		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, "")
+		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, "", false)
 	}
 	if runErr != nil && runCtx.Err() != nil {
 		return ports.AgentAccountProbe{IdentityErr: runCtx.Err()}
@@ -166,19 +170,25 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	if resp.Command == nil || (!strings.EqualFold(resp.Command.Name, "usage") && !strings.EqualFold(resp.Command.Name, "quota")) {
 		return ports.AgentAccountProbe{IdentityErr: errors.New("agy did not return structured usage limits")}
 	}
-	email := readAgyAuthEmail(logPath)
+	email, plan := readAgyAuthMetadata(logPath)
 	limits := resp.Command.Data.limits(agyNow().UTC())
 	return ports.AgentAccountProbe{
-		Identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: email},
+		Identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: email, Plan: plan},
 		Limits:   &limits,
 	}
 }
 
-func runAgyPrintUsage(ctx context.Context, bin, logPath string) ([]byte, []byte, error) {
-	args := []string{"--print", "/usage", "--output-format", "json"}
+const agyPlanVModule = "http_helpers=2"
+
+func runAgyPrintUsage(ctx context.Context, bin, logPath string, useVModule bool) ([]byte, []byte, error) {
+	args := make([]string, 0, 7)
 	if logPath != "" {
-		args = append([]string{"--log-file", logPath}, args...)
+		args = append(args, "--log-file", logPath)
+		if useVModule {
+			args = append(args, "--vmodule="+agyPlanVModule)
+		}
 	}
+	args = append(args, "--print", "/usage", "--output-format", "json")
 	cmd := aoprocess.CommandContext(ctx, bin, args...)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = os.TempDir()
@@ -190,33 +200,39 @@ func runAgyPrintUsage(ctx context.Context, bin, logPath string) ([]byte, []byte,
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 
-func isAgyUnknownLogFileFlag(stderr string) bool {
-	lower := strings.ToLower(stderr)
-	if !strings.Contains(lower, "log-file") {
-		return false
+func isAgyUnknownFlag(stderr, flagName string) bool {
+	flagLower := strings.ToLower(flagName)
+	for _, line := range strings.Split(strings.ToLower(stderr), "\n") {
+		if !strings.Contains(line, flagLower) {
+			continue
+		}
+		if strings.Contains(line, "not defined") ||
+			strings.Contains(line, "unknown flag") ||
+			strings.Contains(line, "no such flag") ||
+			strings.Contains(line, "unrecognized") ||
+			strings.Contains(line, "unexpected") {
+			return true
+		}
 	}
-	return strings.Contains(lower, "not defined") ||
-		strings.Contains(lower, "unknown flag") ||
-		strings.Contains(lower, "unrecognized") ||
-		strings.Contains(lower, "unexpected")
+	return false
 }
 
-const maxAgyLogBytes = 1 << 20
+const maxAgyLogBytes = 2 << 20
 
-func readAgyAuthEmail(logPath string) string {
+func readAgyAuthMetadata(logPath string) (string, string) {
 	if logPath == "" {
-		return ""
+		return "", ""
 	}
 	f, err := os.Open(logPath) //nolint:gosec // logPath is a private temp file created by ReadAccount.
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxAgyLogBytes))
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return parseAgyAuthEmail(data)
+	return parseAgyAuthEmail(data), parseAgyAuthPlan(data)
 }
 
 func parseAgyAuthEmail(logData []byte) string {
@@ -236,6 +252,110 @@ func parseAgyAuthEmail(logData []byte) string {
 		}
 	}
 	return email
+}
+
+type agyLoadCodeAssistTier struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type agyLoadCodeAssistResponse struct {
+	CurrentTier *agyLoadCodeAssistTier `json:"currentTier"`
+	PaidTier    *agyLoadCodeAssistTier `json:"paidTier"`
+}
+
+func parseAgyAuthPlan(logData []byte) string {
+	const marker = "Response from "
+	var plan string
+	rem := string(logData)
+	for {
+		idx := strings.Index(rem, marker)
+		if idx < 0 {
+			break
+		}
+		rem = rem[idx+len(marker):]
+		nl := strings.IndexByte(rem, '\n')
+		if nl < 0 {
+			break
+		}
+		header := rem[:nl]
+		rem = rem[nl+1:]
+		if !strings.Contains(strings.ToLower(header), "loadcodeassist") {
+			continue
+		}
+		body := strings.TrimLeft(rem, " \t\r\n")
+		if !strings.HasPrefix(body, "{") {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(body))
+		var resp agyLoadCodeAssistResponse
+		if err := dec.Decode(&resp); err != nil {
+			continue
+		}
+		if offset := dec.InputOffset(); offset >= 0 && int(offset) <= len(body) {
+			rem = body[offset:]
+		}
+		if candidate := agyPlanFromLoadCodeAssist(resp); candidate != "" {
+			plan = candidate
+		}
+	}
+	return plan
+}
+
+func agyPlanFromLoadCodeAssist(resp agyLoadCodeAssistResponse) string {
+	if resp.PaidTier != nil {
+		if name := cleanAgyPlanName(resp.PaidTier.Name); name != "" {
+			return name
+		}
+		if mapped := agyPlanFromTierID(resp.PaidTier.ID); mapped != "" {
+			return mapped
+		}
+	}
+	if resp.CurrentTier != nil {
+		if name := cleanAgyPlanName(resp.CurrentTier.Name); name != "" {
+			return name
+		}
+		if mapped := agyPlanFromTierID(resp.CurrentTier.ID); mapped != "" {
+			return mapped
+		}
+	}
+	return ""
+}
+
+func cleanAgyPlanName(raw string) string {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return ""
+	}
+	if len(name) > len(" plan") && strings.EqualFold(name[len(name)-len(" plan"):], " plan") {
+		name = strings.TrimSpace(name[:len(name)-len(" plan")])
+	}
+	if name == "" || strings.EqualFold(name, "antigravity") {
+		return ""
+	}
+	return name
+}
+
+func agyPlanFromTierID(id string) string {
+	lower := strings.ToLower(strings.TrimSpace(id))
+	switch {
+	case lower == "":
+		return ""
+	case lower == "free-tier":
+		return "free"
+	case lower == "standard-tier":
+		return "Standard"
+	case strings.Contains(lower, "enterprise"):
+		return "enterprise"
+	case strings.Contains(lower, "ultra"):
+		return "Google AI Ultra"
+	case strings.Contains(lower, "pro"):
+		return "Google AI Pro"
+	case strings.Contains(lower, "plus"):
+		return "Google AI Plus"
+	default:
+		return ""
+	}
 }
 
 func cleanAgyEmail(raw string) string {

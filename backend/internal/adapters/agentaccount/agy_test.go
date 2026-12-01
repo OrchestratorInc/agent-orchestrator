@@ -150,11 +150,24 @@ func TestAgyReadAccountCLIExecution(t *testing.T) {
 		return bin
 	}
 
-	t.Run("signed in returns windows and email from log file", func(t *testing.T) {
+	t.Run("signed in returns windows, email, and plan from log file", func(t *testing.T) {
 		bin := writeStub(t, `
-if [ "$1" = "--version" ]; then echo "1.5.20"; exit 0; fi
-if [ "$1" = "--log-file" ] && [ -n "$2" ]; then
-  printf '%s\n' 'I1201 01:22:10.590175 1 server_oauth.go:221] applyAuthResult: email=dev@example.com, authMethod=consumer, quotaProject=' > "$2"
+if [ "$1" = "--version" ]; then echo "1.5.21"; exit 0; fi
+if [ "$1" = "--log-file" ] && [ -n "$2" ] && [ "$3" = "--vmodule=http_helpers=2" ]; then
+  cat > "$2" <<'EOF'
+I1201 01:22:10.590175 1 server_oauth.go:221] applyAuthResult: email=dev@example.com, authMethod=consumer, quotaProject=
+I1201 01:22:11.000000 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:
+{
+  "currentTier": {
+    "id": "free-tier",
+    "name": "Antigravity"
+  },
+  "paidTier": {
+    "id": "g1-ultra-lite-tier",
+    "name": "Google AI Ultra"
+  }
+}
+EOF
 fi
 printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-01T00:00:00Z"}]}]}}}'
 `)
@@ -166,8 +179,50 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
 		if probe.Identity.Email != "dev@example.com" {
 			t.Fatalf("Email = %q, want dev@example.com", probe.Identity.Email)
 		}
+		if probe.Identity.Plan != "Google AI Ultra" {
+			t.Fatalf("Plan = %q, want Google AI Ultra", probe.Identity.Plan)
+		}
 		if probe.Limits == nil || len(probe.Limits.Windows) != 1 || probe.Limits.Windows[0].UsedPercent != 25 {
 			t.Fatalf("limits = %+v", probe.Limits)
+		}
+	})
+
+	t.Run("retries without --vmodule while keeping --log-file when agy rejects --vmodule", func(t *testing.T) {
+		seenLogPath := filepath.Join(t.TempDir(), "seen-log-path")
+		bin := writeStub(t, `
+if [ "$1" = "--version" ]; then echo "1.5.21"; exit 0; fi
+if [ "$1" = "--log-file" ] && [ -n "$2" ]; then
+  printf '%s' "$2" > "`+seenLogPath+`"
+fi
+for arg in "$@"; do
+  case "$arg" in
+    --vmodule=*)
+      echo "flags provided but not defined: -vmodule" >&2
+      echo "Usage of agy:" >&2
+      echo "  --log-file  Override CLI log file path" >&2
+      exit 2
+      ;;
+  esac
+done
+if [ "$1" = "--log-file" ] && [ -n "$2" ]; then
+  printf '%s\n' 'I1201 01:22:10.590175 1 server_oauth.go:221] applyAuthResult: email=dev@example.com, authMethod=consumer, quotaProject=' > "$2"
+fi
+printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.7,"reset_time":"2026-12-01T00:00:00Z"}]}]}}}'
+`)
+		a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := a.ReadAccount(context.Background(), "")
+		if probe.IdentityErr != nil || !probe.Identity.SignedIn || probe.Identity.Email != "dev@example.com" || probe.Identity.Plan != "" {
+			t.Fatalf("vmodule fallback probe = %+v, want signed-in with email and empty plan", probe)
+		}
+		if probe.Limits == nil || len(probe.Limits.Windows) != 1 || math.Abs(probe.Limits.Windows[0].UsedPercent-30) > 1e-6 {
+			t.Fatalf("limits = %+v", probe.Limits)
+		}
+		rawPath, err := os.ReadFile(seenLogPath)
+		if err != nil || strings.TrimSpace(string(rawPath)) == "" {
+			t.Fatalf("failed to record --log-file path: %q err=%v", string(rawPath), err)
+		}
+		if _, err := os.Stat(strings.TrimSpace(string(rawPath))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("temp log file %q was not removed after vmodule fallback (err=%v)", string(rawPath), err)
 		}
 	})
 
@@ -320,6 +375,62 @@ func TestParseAgyAuthEmail(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := parseAgyAuthEmail([]byte(tc.log)); got != tc.want {
 				t.Fatalf("parseAgyAuthEmail = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseAgyAuthPlan(t *testing.T) {
+	tests := []struct {
+		name string
+		log  string
+		want string
+	}{
+		{
+			name: "paid tier overrides free current tier",
+			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
+				"{\n  \"currentTier\": {\"id\": \"free-tier\", \"name\": \"Antigravity\"},\n  \"paidTier\": {\"id\": \"g1-ultra-lite-tier\", \"name\": \"Google AI Ultra\"}\n}\n",
+			want: "Google AI Ultra",
+		},
+		{
+			name: "free tier without paid tier maps to free",
+			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
+				"{\"currentTier\": {\"id\": \"free-tier\", \"name\": \"Antigravity\"}}\n",
+			want: "free",
+		},
+		{
+			name: "standard tier with generic name maps to Standard",
+			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
+				"{\"currentTier\": {\"id\": \"standard-tier\", \"name\": \"Antigravity\"}}\n",
+			want: "Standard",
+		},
+		{
+			name: "enterprise tier preserves specific display name",
+			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
+				"{\"currentTier\": {\"id\": \"enterprise-tier\", \"name\": \"Gemini Code Assist Enterprise\"}}\n",
+			want: "Gemini Code Assist Enterprise",
+		},
+		{
+			name: "paid tier id fallback and trailing plan suffix stripped",
+			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
+				"{\"paidTier\": {\"id\": \"g1-pro-tier\", \"name\": \"\"}}\n" +
+				"I1201 13:37:47 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
+				"{\"paidTier\": {\"id\": \"g1-pro-tier\", \"name\": \"Google AI Pro plan\"}}\n",
+			want: "Google AI Pro",
+		},
+		{
+			name: "ignores other endpoints and malformed bodies",
+			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:fetchUserInfo:\n" +
+				"{\"paidTier\": {\"name\": \"Wrong Endpoint\"}}\n" +
+				"I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
+				"<html>proxy error</html>\n",
+			want: "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseAgyAuthPlan([]byte(tc.log)); got != tc.want {
+				t.Fatalf("parseAgyAuthPlan = %q, want %q", got, tc.want)
 			}
 		})
 	}

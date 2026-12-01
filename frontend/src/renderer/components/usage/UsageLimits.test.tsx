@@ -13,6 +13,7 @@ describe("UsageLimits", () => {
 				provider: "agy",
 				device: true,
 				email: "agy-user@example.com",
+				plan: "Google AI Ultra",
 				kind: "subscription",
 				default: false,
 				signedIn: true,
@@ -30,7 +31,7 @@ describe("UsageLimits", () => {
 		render(<TooltipProvider><UsageLimits accounts={accounts} now={now} /></TooltipProvider>);
 		expect(screen.getByRole("heading", { name: "AGY" })).toBeInTheDocument();
 		expect(screen.getByText("agy-user@example.com")).toBeInTheDocument();
-		expect(screen.getByText("This computer's login")).toBeInTheDocument();
+		expect(screen.getByText("This computer's login · Google AI Ultra plan")).toBeInTheDocument();
 		expect(screen.getByText("Gemini · Session (5h)")).toBeInTheDocument();
 		expect(screen.getByText("Gemini · Weekly")).toBeInTheDocument();
 		expect(screen.getByText("Claude and GPT · Session (5h)")).toBeInTheDocument();
