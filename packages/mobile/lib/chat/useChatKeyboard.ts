@@ -1,8 +1,7 @@
 import { useHeaderHeight } from "expo-router/build/react-navigation/elements";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Keyboard, Platform } from "react-native";
-import { KeyboardEvents, useKeyboardHandler } from "react-native-keyboard-controller";
-import { runOnJS } from "react-native-reanimated";
+import { KeyboardEvents } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
 	CHAT_KEYBOARD_HIDDEN,
@@ -23,7 +22,7 @@ const platform = Platform.OS === "ios" ? "ios" : "android";
  * Longest a touch holds React Native's keyboard reports back (see `touch`), in
  * case its release is never heard.
  */
-const TOUCH_HOLD_MAX_MS = 10_000;
+export const TOUCH_HOLD_MAX_MS = 10_000;
 
 function initialState(insetsBottom: number): ChatKeyboardState {
 	// A screen can mount with the keyboard already up (focus kept across a push).
@@ -74,6 +73,41 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 	const heldReport = useRef<{ signal: Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }>; opensAtReport: number } | undefined>(undefined);
 	const releaseTouch = useRef<() => void>(() => {});
 
+	// A drag that can take hold of the keyboard (the chat's KeyboardGestureArea)
+	// takes over its insets as soon as it moves down, and React Native reads that
+	// as the keyboard closing although it is still up, often staying there. Its
+	// report waits for the finger: let go, the keyboard either came back (React
+	// Native says so) or closed (keyboard-controller says so), and only then is
+	// the report checked again.
+	//
+	// `onTouchCancel` is left out on purpose: a native scroll (the list) cancels
+	// the touch React sees while the finger is still down and still dragging
+	// the keyboard. keyboard-controller's next settled report
+	// (`keyboardDidShow`/`keyboardDidHide`, sent as the drag's release ends the
+	// keyboard's movement) lets go instead, and `TOUCH_HOLD_MAX_MS` in case
+	// neither comes.
+	const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(holdTimer.current), []);
+	const touch = useMemo(() => {
+		const release = () => {
+			clearTimeout(holdTimer.current);
+			if (!touching.current) return;
+			touching.current = false;
+			releaseTouch.current();
+		};
+		return {
+			release,
+			handlers: {
+				onTouchStart: () => {
+					touching.current = true;
+					clearTimeout(holdTimer.current);
+					holdTimer.current = setTimeout(release, TOUCH_HOLD_MAX_MS);
+				},
+				onTouchEnd: release,
+			},
+		};
+	}, []);
+
 	useEffect(() => {
 		// React Native's reports wait out the keyboard's own animation; see
 		// reduceChatKeyboard. Only the latest one is kept, and it is dropped if React
@@ -118,6 +152,13 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 				setClosing(false);
 				setControllerOpen(false);
 				dispatch({ kind: "controller-hidden" });
+				touch.release();
+			}),
+			// Settled open: it makes a close held under a finger stale, even before
+			// React Native catches up, and ends the hold.
+			KeyboardEvents.addListener("keyboardDidShow", () => {
+				opens += 1;
+				touch.release();
 			}),
 			Keyboard.addListener("keyboardDidShow", (event) => {
 				opens += 1;
@@ -134,43 +175,7 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 			releaseTouch.current = () => {};
 			subscriptions.forEach((subscription) => subscription.remove());
 		};
-	}, [floating]);
-
-	// A drag that can take hold of the keyboard (the chat's KeyboardGestureArea)
-	// takes over its insets as soon as it moves down, and React Native reads that
-	// as the keyboard closing although it is still up, often staying there. Its
-	// report waits for the finger: let go, the keyboard either came back (React
-	// Native says so) or closed (keyboard-controller says so), and only then is
-	// the report checked again. A native scroll cancels the touch React sees, so
-	// keyboard-controller's next movement end, which the drag's release brings,
-	// lets go too.
-	const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	useEffect(() => () => clearTimeout(holdTimer.current), []);
-	const touch = useMemo(() => {
-		const release = () => {
-			clearTimeout(holdTimer.current);
-			if (!touching.current) return;
-			touching.current = false;
-			releaseTouch.current();
-		};
-		return {
-			release,
-			handlers: {
-				onTouchStart: () => {
-					touching.current = true;
-					clearTimeout(holdTimer.current);
-					holdTimer.current = setTimeout(release, TOUCH_HOLD_MAX_MS);
-				},
-				onTouchEnd: release,
-			},
-		};
-	}, []);
-	useKeyboardHandler({
-		onEnd: () => {
-			"worklet";
-			runOnJS(touch.release)();
-		},
-	}, [touch]);
+	}, [floating, touch]);
 
 	return {
 		keyboardVisible: state.visible,

@@ -6,7 +6,6 @@ const fixture = vi.hoisted(() => ({
 	controller: new Map<string, Listener>(),
 	platform: new Map<string, Listener>(),
 	visible: false,
-	handler: undefined as undefined | { onEnd?: () => void },
 }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "android" },
@@ -18,13 +17,11 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-keyboard-controller", () => ({
 	KeyboardEvents: { addListener: (name: string, listener: Listener) => { fixture.controller.set(name, listener); return { remove: () => fixture.controller.delete(name) }; } },
-	useKeyboardHandler: (handler: { onEnd?: () => void }) => { fixture.handler = handler; },
 }));
-vi.mock("react-native-reanimated", () => ({ runOnJS: (fn: () => void) => fn }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 24 }) }));
 vi.mock("expo-router/build/react-navigation/elements", () => ({ useHeaderHeight: () => 64 }));
 import { PLATFORM_KEYBOARD_SETTLE_MS } from "../session/keyboardInset";
-import { useChatKeyboard } from "./useChatKeyboard";
+import { TOUCH_HOLD_MAX_MS, useChatKeyboard } from "./useChatKeyboard";
 
 let renderer: ReactTestRenderer | undefined;
 let latest: ReturnType<typeof useChatKeyboard> | undefined;
@@ -38,7 +35,7 @@ async function settle() { await act(async () => { await vi.advanceTimersByTimeAs
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	vi.useFakeTimers();
-	fixture.controller.clear(); fixture.platform.clear(); fixture.visible = false; fixture.handler = undefined;
+	fixture.controller.clear(); fixture.platform.clear(); fixture.visible = false;
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -280,7 +277,7 @@ describe("a finger on the screen", () => {
 		expect(latest?.composerLift).toBeUndefined();
 	});
 
-	it("lets go when the keyboard stops moving, after a scroll took the touch", async () => {
+	it("lets go on keyboard-controller's settled report, after a scroll took the touch", async () => {
 		await mount();
 		await fire("controller", "keyboardWillShow", { height: 336 });
 		// The list's native scroll cancels the touch React sees; no touch end comes.
@@ -289,9 +286,31 @@ describe("a finger on the screen", () => {
 		await fire("platform", "keyboardDidHide");
 		await settle();
 		expect(latest?.keyboardVisible).toBe(true);
-		// The drag's release ends the keyboard's movement.
-		await act(async () => { fixture.handler?.onEnd?.(); });
+		// Let go above the keyboard: it springs back, and keyboard-controller says
+		// so before React Native has caught up.
+		await fire("controller", "keyboardDidShow");
+		await settle();
+		expect(latest?.keyboardVisible).toBe(true);
+		expect(latest?.composerLift).toBeUndefined();
+		// A later report is checked at once again: the hold has ended.
+		await fire("platform", "keyboardDidHide");
 		await settle();
 		expect(latest?.keyboardVisible).toBe(false);
+	});
+
+	it("applies a held report once the hold's cap runs out", async () => {
+		await mount();
+		await fire("controller", "keyboardWillShow", { height: 336 });
+		// A touch whose release is never heard.
+		await touch("onTouchStart");
+		fixture.visible = false;
+		await fire("platform", "keyboardDidHide");
+		await settle();
+		expect(latest?.keyboardVisible).toBe(true);
+		await act(async () => { await vi.advanceTimersByTimeAsync(TOUCH_HOLD_MAX_MS - PLATFORM_KEYBOARD_SETTLE_MS); });
+		expect(latest?.keyboardVisible).toBe(true);
+		await settle();
+		expect(latest?.keyboardVisible).toBe(false);
+		expect(latest?.composerLift).toBe(0);
 	});
 });
