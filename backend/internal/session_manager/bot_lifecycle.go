@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -71,6 +72,19 @@ func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (
 		defer release()
 	}
 	src, srcErr := m.sessionSource(ctx, rec)
+	savedSteps := false
+	if errors.Is(srcErr, domain.ErrBotNotFound) {
+		// A folder kept when its bot was deleted carries the cleanup steps
+		// saved for it then.
+		saved, ok, err := loadPendingBotCleanup(folder)
+		if err != nil {
+			m.logger.Warn("bot cleanup: cannot read the saved cleanup steps; keeping the folder", "sessionID", rec.ID, "error", err)
+			return ports.WorkspaceReclaimRemoved, refusedTeardownFailed
+		}
+		if ok {
+			src, srcErr, savedSteps = saved, nil, true
+		}
+	}
 	if srcErr != nil && !errors.Is(srcErr, domain.ErrBotNotFound) {
 		// Without the bot's repos their cleanup steps cannot run; keep the
 		// folder so a later cleanup runs them. Only a deleted bot's folder is
@@ -93,8 +107,83 @@ func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (
 		m.logger.Warn("bot cleanup: folder teardown failed", "sessionID", rec.ID, "folder", folder, "error", err)
 		return ports.WorkspaceReclaimRemoved, refusedTeardownFailed
 	}
-	m.botCleanupAgentWorkspace(teardown, rec, src, srcErr == nil)
+	m.botCleanupAgentWorkspace(teardown, rec, src, srcErr == nil && !savedSteps)
+	if err := removePendingBotCleanup(folder); err != nil {
+		m.logger.Warn("bot cleanup: remove saved cleanup steps", "sessionID", rec.ID, "error", err)
+	}
+	if savedSteps {
+		// The deleted bot's folder goes once the last kept folder in it does.
+		_ = os.Remove(filepath.Dir(folder))
+	}
 	return ports.WorkspaceReclaimRemoved, cleanupRefusal{}
+}
+
+// pendingBotCleanup is what a kept worker folder's cleanup needs once its bot
+// is deleted: each repo's cleanup steps and the repos' environment.
+type pendingBotCleanup struct {
+	Env   map[string]string       `json:"env,omitempty"`
+	Repos []pendingBotCleanupRepo `json:"repos"`
+}
+
+type pendingBotCleanupRepo struct {
+	Name      string   `json:"name"`
+	Path      string   `json:"path"`
+	PreRemove []string `json:"preRemove"`
+}
+
+// pendingBotCleanupPath sits beside the session folder, in the bot's folder,
+// so it is not in the agent's working folder and goes with the bot folder.
+func pendingBotCleanupPath(folder string) string {
+	return filepath.Join(filepath.Dir(folder), ".cleanup-"+filepath.Base(folder)+".json")
+}
+
+// savePendingBotCleanup keeps a kept worker folder's cleanup steps for after
+// its bot is deleted. Nothing is written when no repo has steps.
+func savePendingBotCleanup(src SessionSource) error {
+	saved := pendingBotCleanup{Env: src.Env}
+	for _, repo := range src.Repos {
+		if len(repo.Setup.PreRemove) > 0 {
+			saved.Repos = append(saved.Repos, pendingBotCleanupRepo{Name: repo.Name, Path: repo.Path, PreRemove: repo.Setup.PreRemove})
+		}
+	}
+	if len(saved.Repos) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(saved)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(pendingBotCleanupPath(src.Folder), data, 0o600)
+}
+
+func loadPendingBotCleanup(folder string) (SessionSource, bool, error) {
+	data, err := os.ReadFile(pendingBotCleanupPath(folder))
+	if errors.Is(err, os.ErrNotExist) {
+		return SessionSource{}, false, nil
+	}
+	if err != nil {
+		return SessionSource{}, false, err
+	}
+	var saved pendingBotCleanup
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return SessionSource{}, false, err
+	}
+	src := SessionSource{Kind: domain.KindWorker, Folder: folder, Env: saved.Env}
+	for _, repo := range saved.Repos {
+		src.Repos = append(src.Repos, SourceRepo{
+			Repo:  botrepos.Repo{Name: repo.Name, Path: repo.Path},
+			Setup: domain.BotRepoSetup{PreRemove: repo.PreRemove},
+		})
+	}
+	return src, true, nil
+}
+
+func removePendingBotCleanup(folder string) error {
+	err := os.Remove(pendingBotCleanupPath(folder))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // runBotPreRemove runs each repo's cleanup steps in its worktree, like a
@@ -571,6 +660,13 @@ func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error 
 		if ok && rec.Kind != domain.KindBot && rec.Metadata.WorkspacePath != "" {
 			if _, refusal := m.cleanupBotOne(ctx, rec); refusal.refused() {
 				kept++
+				// The bot row goes next; keep the folder's cleanup steps so a
+				// later cleanup still runs them.
+				if src, srcErr := m.sessionSource(ctx, rec); srcErr == nil {
+					if err := savePendingBotCleanup(src); err != nil {
+						m.logger.Warn("bot delete: save cleanup steps of a kept folder", "sessionID", rec.ID, "error", err)
+					}
+				}
 				m.logger.Warn("bot delete: worker folder kept", "bot", bot, "sessionID", rec.ID, "reason", refusal.reason)
 				if recErr := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); recErr != nil {
 					m.logger.Warn("record kept bot session folder", "sessionID", rec.ID, "error", recErr)

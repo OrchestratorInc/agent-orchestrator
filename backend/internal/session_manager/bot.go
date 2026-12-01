@@ -195,6 +195,9 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 		if cfg.BotID != "" || cfg.Kind == domain.KindBot {
 			return false, fmt.Errorf("%w: a bot session has no project", ErrBotSpawnInvalid)
 		}
+		if len(cfg.BotRepoNames) > 0 {
+			return false, ErrBotRepoOutsideBot
+		}
 		return false, nil
 	}
 	if cfg.ParentSessionID != "" {
