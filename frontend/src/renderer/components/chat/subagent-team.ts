@@ -25,6 +25,12 @@ const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
 const HANDBACK_TOOL = "SubagentHandback";
 
 /**
+ * One run of a background child, from its start to its end. It is how the child
+ * reads as working with no step running; it is not a step itself.
+ */
+const RUN_TOOL = "SubagentRun";
+
+/**
  * What Claude returns from a launch when the report is not in the result. Both are
  * notes to the model ("never quote this"), so they are never shown as a report.
  */
@@ -146,22 +152,24 @@ export function readSubagent(
 	const input = launchInput(launch);
 	// The steps carry the whole chain under this launch, so an inner child's hand-back
 	// is among them. Only one addressed to this launch is its report, and a child that
-	// took another turn (a Codex follow-up) reports once per turn, so the latest one
-	// stands. The rest are steps the reader can open like any other.
-	const handback = allSteps
-		.filter((step) => isHandback(step) && launch.providerItemId !== undefined && step.detail?.parentProviderItemId === launch.providerItemId)
-		.at(-1);
-	const steps = allSteps.filter((step) => step !== handback);
+	// ran again (an OpenCode child a shell woke, a Codex follow-up) reports once per
+	// run, so the latest one stands. The rest are steps the reader can open like any other.
+	const addressed = (step: ConversationActivity) =>
+		launch.providerItemId !== undefined && step.detail?.parentProviderItemId === launch.providerItemId;
+	const handback = allSteps.filter((step) => isHandback(step) && addressed(step)).at(-1);
+	const runs = allSteps.filter((step) => isRun(step) && addressed(step));
+	const steps = allSteps.filter((step) => step !== handback && !isRun(step));
+	// A run the child started after its latest report makes that report out of date.
+	const lastRun = runs.at(-1);
+	const runAfterReport = lastRun !== undefined && (handback === undefined || allSteps.indexOf(lastRun) > allSteps.indexOf(handback));
 	// A step the child itself took after its latest report means it is on another
 	// turn, which will end in a report of its own. A nested child's steps say nothing
 	// about this one: it can keep working after its parent reported.
-	const sinceReport = handback === undefined
-		? []
-		: allSteps.slice(allSteps.indexOf(handback) + 1).filter((step) => step.detail?.parentProviderItemId === launch.providerItemId);
+	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
 	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
-	// A background launch settles as soon as the child starts. Codex's driver says so
-	// in the detail; Claude says it in the result note.
+	// A background launch settles as soon as the child starts. The OpenCode and Codex
+	// drivers say so in the detail; Claude says it in the result note.
 	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
@@ -178,6 +186,9 @@ export function readSubagent(
 		return { ...base, state: "failed", error: firstParagraph(result), endedAt: lastStepAt };
 	}
 	if (launch.status === "cancelled") return { ...base, state: "stopped", endedAt: lastStepAt };
+	if (!stopped && runs.some((run) => run.status === "running")) return { ...base, state: "working" };
+	// The latest run ended with no report, such as when its controller went away.
+	if (runAfterReport) return { ...base, state: "unknown", endedAt: lastStepAt };
 	// That turn is working only while it runs. One that ended with no report, such as
 	// when the app-server exited during it, leaves the earlier report out of date.
 	if (resumed) {
@@ -272,6 +283,10 @@ export function stepSections(steps: readonly ConversationActivity[]): StepSectio
 
 function isHandback(step: ConversationActivity): boolean {
 	return step.detail?.providerToolName === HANDBACK_TOOL;
+}
+
+function isRun(step: ConversationActivity): boolean {
+	return step.detail?.providerToolName === RUN_TOOL;
 }
 
 function launchInput(activity: ConversationActivity): Record<string, unknown> {

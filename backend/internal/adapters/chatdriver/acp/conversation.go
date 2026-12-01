@@ -136,6 +136,7 @@ type conversation struct {
 	accepted          map[string]persistentInteractionCommand
 	messages          map[string]string
 	thoughts          map[string]string
+	thoughtParents    map[string]string // launch of each child's reasoning, kept when it settles
 	nestedMessages    map[string]nestedMessageState
 	tools             map[string]*toolState
 	turnDiffs         *turnDiffAccumulator
@@ -406,6 +407,7 @@ func newConversation(
 		capabilities:     make(ports.ChatCapabilities),
 		messages:         make(map[string]string),
 		thoughts:         make(map[string]string),
+		thoughtParents:   make(map[string]string),
 		nestedMessages:   make(map[string]nestedMessageState),
 		tools:            make(map[string]*toolState),
 		events:           make(chan ports.ChatEvent, eventBuffer),
@@ -2373,6 +2375,7 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	c.mu.Lock()
 	messages := maps.Clone(c.messages)
 	thoughts := maps.Clone(c.thoughts)
+	thoughtParents := maps.Clone(c.thoughtParents)
 	nestedMessages := maps.Clone(c.nestedMessages)
 	liveTools := c.tools
 	tools := make(map[string]toolState, len(liveTools))
@@ -2393,9 +2396,14 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	thoughtIDs := sortedKeys(thoughts)
 	for _, id := range thoughtIDs {
 		text := thoughts[id]
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+		event := ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
 			ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
-			ActivityStatus: activityStatus, Summary: "Reasoning", Text: text})
+			ActivityStatus: activityStatus, Summary: "Reasoning", Text: text}
+		if parent := thoughtParents[id]; parent != "" {
+			// The completion's detail replaces the start's, so it keeps the link.
+			event.Detail, _ = json.Marshal(map[string]any{"parentProviderItemId": parent})
+		}
+		c.emit(event)
 	}
 	nestedIDs := sortedKeys(nestedMessages)
 	for _, id := range nestedIDs {

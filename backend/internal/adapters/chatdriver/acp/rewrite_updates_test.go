@@ -161,6 +161,23 @@ func TestChildReasoningFilesUnderItsLaunchApartFromTheParents(t *testing.T) {
 	if parent.ProviderItemID != conv.providerItemID("thought-turn-1") || len(parent.Detail) != 0 {
 		t.Fatalf("parent reasoning = %+v; want the turn's fallback id and no parent", parent)
 	}
+
+	// The turn's settle completes both; the child's keeps its launch.
+	conv.settleOpenItems("turn-1", nil)
+	settled := map[string]map[string]any{}
+	for _, e := range drainEvents(conv) {
+		if e.ActivityKind == domain.ActivityKindReasoning && e.Kind == ports.ChatEventActivityCompleted {
+			var detail map[string]any
+			_ = json.Unmarshal(e.Detail, &detail)
+			settled[e.ProviderItemID] = detail
+		}
+	}
+	if got := settled[child.ProviderItemID]; got["parentProviderItemId"] != conv.providerItemID("launch") {
+		t.Fatalf("settled child reasoning detail = %v; want it still under its launch", got)
+	}
+	if got, ok := settled[parent.ProviderItemID]; !ok || got != nil {
+		t.Fatalf("settled parent reasoning detail = %v (seen %v); want none", got, ok)
+	}
 }
 
 func TestChildMessagesWithoutIDsStayApart(t *testing.T) {

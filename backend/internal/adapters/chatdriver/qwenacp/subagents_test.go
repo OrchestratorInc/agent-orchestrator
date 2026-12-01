@@ -99,3 +99,64 @@ func TestFailedBackgroundEndReportsFailure(t *testing.T) {
 		t.Fatalf("got %+v; want a failed report", out)
 	}
 }
+
+func completed(id string) acpsdk.SessionUpdate {
+	return acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted),
+		acpsdk.WithUpdateRawOutput("Background agent launched successfully"))
+}
+
+func backgroundEnd(status string) acpsdk.SessionUpdate {
+	update := acpsdk.UpdateAgentMessageText(`Background agent "general-purpose: List the files" ` + status + ".")
+	update.AgentMessageChunk.Meta = map[string]any{"source": "background_task_completed",
+		"backgroundTask": map[string]any{"taskId": "general-purpose-call_4", "status": status, "kind": "agent", "toolUseId": "call_4"}}
+	return update
+}
+
+// Qwen sends nothing of a background child between its launch and its end, so
+// the child's run is what reads it as working once the parent's turn ends.
+func TestBackgroundChildRunsFromItsLaunchToItsEnd(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	if out := rewrite(launchUpdate(nil)); len(out) != 1 {
+		t.Fatalf("a launch in flight opens no run, got %d updates", len(out))
+	}
+	out := rewrite(completed("call_4"))
+	if len(out) != 2 || out[1].ToolCall == nil {
+		t.Fatalf("got %+v; want the launch and its child's run", out)
+	}
+	run := out[1].ToolCall
+	if claude := claudeOf(run.Meta); claude["toolName"] != "SubagentRun" || claude["parentToolUseId"] != "call_4" ||
+		run.Status != acpsdk.ToolCallStatusInProgress || run.Title != "List the files" {
+		t.Fatalf("run = %+v", run)
+	}
+	if again := rewrite(completed("call_4")); len(again) != 1 {
+		t.Fatalf("a launch opens one run, got %d updates", len(again))
+	}
+
+	end := rewrite(backgroundEnd("failed"))
+	if len(end) != 3 || end[1].ToolCall == nil || end[2].ToolCall == nil {
+		t.Fatalf("got %+v; want the notice, the run's end, and the report", end)
+	}
+	if ended := end[1].ToolCall; ended.ToolCallId != run.ToolCallId || ended.Status != acpsdk.ToolCallStatusFailed {
+		t.Fatalf("run end = %+v; want the same run, failed", ended)
+	}
+	if claudeOf(end[2].ToolCall.Meta)["toolName"] != "SubagentHandback" {
+		t.Fatalf("report = %+v", end[2].ToolCall)
+	}
+}
+
+func TestForegroundOrFailedLaunchOpensNoRun(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	rewrite(launchUpdate(false))
+	if out := rewrite(completed("call_4")); len(out) != 1 {
+		t.Fatalf("a foreground child reports through its launch, got %d updates", len(out))
+	}
+	rewrite = newSubagentRewriter()
+	rewrite(launchUpdate(true))
+	failed := acpsdk.UpdateToolCall("call_4", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusFailed))
+	if out := rewrite(failed); len(out) != 1 {
+		t.Fatalf("a launch that failed started no child, got %d updates", len(out))
+	}
+	if out := rewrite(completed("call_4")); len(out) != 1 {
+		t.Fatalf("a failed launch opens no run later, got %d updates", len(out))
+	}
+}
