@@ -1994,6 +1994,16 @@ func TestCleanupOwnedControllerWorkForQuitIsGenerationFenced(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("AppendUserMessage(queued): created=%v err=%v", created, err)
 	}
+	created, err = s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-reserved-msg", Text: "reserved steer on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-reserved-client",
+	}, "quit-reserved-turn", histClock.Add(2*time.Second))
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(reserved): created=%v err=%v", created, err)
+	}
+	if _, err := s.ReserveQueuedTurnForPromotion(ctx, conversation, "quit-reserved-turn", histClock.Add(3*time.Second)); err != nil {
+		t.Fatalf("ReserveQueuedTurnForPromotion: %v", err)
+	}
 
 	owned, err := s.CleanupOwnedControllerWorkForQuit(
 		ctx, session, conversation, "stale-generation", histClock.Add(time.Minute))
@@ -2020,6 +2030,9 @@ func TestCleanupOwnedControllerWorkForQuitIsGenerationFenced(t *testing.T) {
 	}
 	if got := turns["quit-queued-turn"]; got.State != domain.TurnStateCancelled || got.ErrorMessage != "" {
 		t.Errorf("queued turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateCancelled)
+	}
+	if got := turns["quit-reserved-turn"]; got.State != domain.TurnStateInterrupted || got.ErrorMessage != "" {
+		t.Errorf("reserved turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateInterrupted)
 	}
 }
 

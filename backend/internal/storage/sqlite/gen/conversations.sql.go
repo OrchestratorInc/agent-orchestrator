@@ -1525,7 +1525,7 @@ func (q *Queries) InterruptRolledBackQueuedTurns(ctx context.Context, arg Interr
 
 const interruptStoppedControllerTurns = `-- name: InterruptStoppedControllerTurns :exec
 UPDATE conversation_turns
-SET state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE 'interrupted' END,
+SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
     error_message = '',
     completed_at = ?1
 WHERE handled_by_session_id = ?2
@@ -1545,8 +1545,9 @@ type InterruptStoppedControllerTurnsParams struct {
 	HandledBySessionID domain.SessionID
 }
 
-// Explicit desktop quit interrupts in-flight turns rather than failing them,
-// and cancels non-drain-held queued turns cleanly.
+// Explicit desktop quit interrupts in-flight turns (including reserved queued
+// turns whose provider delivery may already be in flight, so their prompt stays
+// visible) and cancels unpromoted non-drain-held queued turns cleanly.
 func (q *Queries) InterruptStoppedControllerTurns(ctx context.Context, arg InterruptStoppedControllerTurnsParams) error {
 	_, err := q.db.ExecContext(ctx, interruptStoppedControllerTurns, arg.CompletedAt, arg.HandledBySessionID)
 	return err

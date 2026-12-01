@@ -850,11 +850,12 @@ WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
         AND move.policy = 'drain'
         AND move.phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required'))));
 
--- Explicit desktop quit interrupts in-flight turns rather than failing them,
--- and cancels non-drain-held queued turns cleanly.
+-- Explicit desktop quit interrupts in-flight turns (including reserved queued
+-- turns whose provider delivery may already be in flight, so their prompt stays
+-- visible) and cancels unpromoted non-drain-held queued turns cleanly.
 -- name: InterruptStoppedControllerTurns :exec
 UPDATE conversation_turns
-SET state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE 'interrupted' END,
+SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
     error_message = '',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
