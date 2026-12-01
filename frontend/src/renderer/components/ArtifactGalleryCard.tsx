@@ -27,8 +27,11 @@ export type ArtifactCardSelection = {
 	onToggle: () => void;
 };
 
-export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, selection }: {
+export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, selection, className, openedAt }: {
 	row: ArtifactRow;
+	className?: string;
+	/** When someone else's link was last opened here, shown instead of its last change (Recently opened). */
+	openedAt?: string;
 	context: string;
 	onPreview: () => void;
 	actions: ReactNode;
@@ -38,7 +41,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 	const toggle = selection && !selection.disabledReason ? selection.onToggle : undefined;
 	const descriptionId = useId();
 	return (
-		<li className={cn("group relative min-w-0 rounded-md bg-card ring-1 ring-foreground/10", selection?.selected && "ring-2 ring-primary")}>
+		<li className={cn("group relative min-w-0 rounded-md bg-card ring-1 ring-foreground/10", selection?.selected && "ring-2 ring-primary", className)}>
 			<span className="pointer-events-none absolute inset-x-0 top-0 z-[1] block aspect-[16/9] overflow-hidden rounded-t-md border-b border-border">
 				{row.shared
 					// Someone else's link has no copy here to draw a preview from.
@@ -59,7 +62,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					<span className="flex min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 						{context ? <><span className="truncate">{context}</span><span aria-hidden="true">·</span></> : null}
 						<ArtifactShareMark row={row} className="relative z-[2]" iconClassName="size-3" />
-						<time dateTime={row.updatedAt} className="shrink-0 tabular-nums">{formatTimeCompact(row.updatedAt)}</time>
+						<time dateTime={openedAt ?? row.updatedAt} className="shrink-0 tabular-nums">{formatTimeCompact(openedAt ?? row.updatedAt)}</time>
 					</span>
 				</span>
 			</Pressable>
