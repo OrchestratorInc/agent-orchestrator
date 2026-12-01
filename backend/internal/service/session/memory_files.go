@@ -221,8 +221,45 @@ func (s *Service) UpdateMemoryFile(ctx context.Context, id domain.SessionID, inp
 	if string(latest) != current.Content {
 		return WorkspaceFileDetail{}, apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
 	}
-	if err := os.WriteFile(fileName, []byte(input.Content), info.Mode().Perm()); err != nil {
-		return WorkspaceFileDetail{}, fmt.Errorf("write memory file: %w", err)
+	if err := atomicReplaceMemoryFile(fileName, info.Mode().Perm(), current.Content, []byte(input.Content)); err != nil {
+		return WorkspaceFileDetail{}, err
 	}
 	return s.GetMemoryFile(ctx, id, input.Path)
+}
+
+func atomicReplaceMemoryFile(fileName string, mode os.FileMode, expected string, content []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(fileName), ".ao-memory-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create memory temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod memory temp file: %w", err)
+	}
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write memory temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close memory temp file: %w", err)
+	}
+	latest, err := os.ReadFile(fileName)
+	if err != nil {
+		return apierr.NotFound("MEMORY_FILE_NOT_FOUND", "Memory file not found")
+	}
+	if string(latest) != expected {
+		return apierr.Conflict("WORKSPACE_FILE_STALE", "File changed while it was being edited", nil)
+	}
+	if err := os.Rename(tmpName, fileName); err != nil {
+		return fmt.Errorf("replace memory file: %w", err)
+	}
+	cleanup = false
+	return nil
 }
