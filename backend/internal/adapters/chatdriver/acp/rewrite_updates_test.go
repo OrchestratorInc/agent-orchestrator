@@ -180,3 +180,43 @@ func TestChildReasoningFilesUnderItsLaunch(t *testing.T) {
 		t.Fatalf("settled parent reasoning detail = %v (seen %v); want none", got, ok)
 	}
 }
+
+func TestChildReasoningWithoutIDsStaysApart(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	// Each chunk carries no message id: the parent's, then two children's.
+	parents := map[string]string{}
+	for _, parent := range []string{"", "launch-a", "launch-b", "launch-a"} {
+		update := acpsdk.UpdateAgentThoughtText("Thinking.")
+		if parent != "" {
+			update.AgentThoughtChunk.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": parent}}
+		}
+		if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+		for len(conv.events) > 0 {
+			if e := <-conv.events; e.Kind == ports.ChatEventActivityStarted {
+				var detail map[string]any
+				_ = json.Unmarshal(e.Detail, &detail)
+				launch, _ := detail["parentProviderItemId"].(string)
+				if _, seen := parents[e.ProviderItemID]; seen {
+					t.Fatalf("reasoning %s started twice", e.ProviderItemID)
+				}
+				parents[e.ProviderItemID] = launch
+			}
+		}
+	}
+	if len(parents) != 3 {
+		t.Fatalf("reasoning rows = %v; want the parent's and one per child", parents)
+	}
+	want := map[string]bool{"": true, conv.providerItemID("launch-a"): true, conv.providerItemID("launch-b"): true}
+	for id, launch := range parents {
+		if !want[launch] {
+			t.Fatalf("reasoning %s filed under %q", id, launch)
+		}
+		delete(want, launch)
+		// A child's later chunk grows its own row.
+		if launch == conv.providerItemID("launch-a") && conv.thoughts[id] != "Thinking.Thinking." {
+			t.Fatalf("launch-a reasoning = %q; want both of its chunks", conv.thoughts[id])
+		}
+	}
+}
