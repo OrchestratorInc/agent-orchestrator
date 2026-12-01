@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference } from "../../shared/chat-file-reference";
 import { WorkspaceRequestError } from "./useSessionWorkspaceFiles";
 import { CloudCpError, withWorkspaceRepository, type CloudCpClient } from "../lib/cloud-cp";
-import { resetCloudWorkerStartingForTests } from "../lib/cloud-worker-starting";
+import { cloudWorkerStartingWait, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../lib/cloud-worker-starting";
 import {
 	cloudFileReferenceQueryKey,
 	cloudFilesReviewDataSource,
@@ -261,11 +261,52 @@ describe("Cloud workspace review summary polling", () => {
 		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("conflict", { status: 409 }))).toBe(false);
 	});
 
+	// cloudWorkerRequest reads the first timeouts in a row as a starting worker,
+	// and a workspace read asks a starting worker again once its wait ends. The
+	// summary still leaves a timeout to its next backed-off poll, while the
+	// control plane's explicit WORKER_STARTING is asked again within the poll.
+	it("leaves a timeout read as a starting worker to the next poll, and asks an explicit starting answer again", async () => {
+		vi.useFakeTimers();
+		const queryClient = new QueryClient();
+		const watch = (sessionId: string, failure: () => CloudCpError) => {
+			const getWorkspaceReview = vi.fn(async () => { throw failure(); });
+			const options = cloudWorkspaceReviewSummaryQueryOptions({
+				client: { getWorkspaceReview } as unknown as CloudCpClient,
+				baseUrl: "https://cloud.example", orgId: "org-1", sessionId, visible: true,
+			});
+			const unsubscribe = new QueryObserver(queryClient, options as never).subscribe(() => undefined);
+			return { getWorkspaceReview, unsubscribe, query: () => queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }) };
+		};
+		const timedOut = watch("session-timeout", () => new CloudCpError("The worker did not answer in time.", { status: 504 }));
+		const starting = watch("session-starting", () =>
+			new CloudCpError("The session's workspace is still starting.", { status: 503, code: WORKER_STARTING_CODE, retryAfterMs: 1_000 }));
+		try {
+			await vi.advanceTimersByTimeAsync(1_500);
+			// The timeout is read as a starting worker (the session's reads
+			// wait), yet its poll failed at once rather than asking again.
+			expect(cloudWorkerStartingWait("org-1", "session-timeout")).toBe(true);
+			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(1);
+			expect(timedOut.query()?.state.status).toBe("error");
+			// The starting answer was asked again after its Retry-After, still loading.
+			expect(starting.getWorkspaceReview).toHaveBeenCalledTimes(2);
+			expect(starting.query()?.state.status).toBe("pending");
+
+			// The timed-out summary is asked again by its backed-off poll (10 s), not before.
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(2);
+		} finally {
+			timedOut.unsubscribe();
+			starting.unsubscribe();
+			queryClient.clear();
+		}
+	});
+
 	// One session sent about a thousand failing summary requests in 14 hours:
 	// every 5 s poll waited out the control plane's 504 and was retried
-	// twice. A summary that keeps timing out now asks a bounded number of
-	// times (the worker-starting waits first, then the backed-off polls) and
-	// then stops until the person retries; an answer resumes the poll.
+	// twice. A summary that keeps timing out now asks once per backed-off
+	// poll, then stops until the person retries; an answer resumes the poll.
 	it("stops polling a summary that keeps timing out until it is asked again", async () => {
 		vi.useFakeTimers();
 		const queryClient = new QueryClient();
@@ -283,7 +324,7 @@ describe("Cloud workspace review summary polling", () => {
 
 		await vi.advanceTimersByTimeAsync(14 * 60 * 60_000);
 		const sent = getWorkspaceReview.mock.calls.length;
-		expect(sent).toBeLessThanOrEqual(3 + REVIEW_SUMMARY_MAX_FAILED_POLLS);
+		expect(sent).toBe(REVIEW_SUMMARY_MAX_FAILED_POLLS);
 		expect(reviewSummaryPollingStopped(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }))).toBe(true);
 
 		// Stopped: nothing more is sent on its own.

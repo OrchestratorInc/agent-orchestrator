@@ -16,7 +16,7 @@ import type {
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError, joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, workspaceRepositoryOf } from "../lib/cloud-cp";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference, type FileAnnotationResolution } from "../../shared/chat-file-reference";
-import { cloudWorkerReadRetry, cloudWorkerRequest, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
+import { cloudWorkerReadRetry, cloudWorkerRequest, isCloudWorkerTimeout, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { workspaceSelectionKey } from "../lib/files-review-selection";
 import { useCloudSessionEventListener } from "./useCloudSessionEvents";
 import type { FilesReviewDataSource } from "./useFilesReviewSelection";
@@ -109,8 +109,24 @@ export function reviewSummaryPollingStopped(query: ReviewSummaryQuery | undefine
  * the next one.
  */
 export function cloudWorkspaceReviewSummaryRetry(failureCount: number, error: Error): boolean {
-	if (error instanceof CloudCpError && (error.status === 504 || error.code === "WORKER_TIMEOUT" || error.code === "TRANSPORT_TIMEOUT")) return false;
+	if (isCloudWorkerTimeout(error)) return false;
 	return cloudWorkspaceReviewRetry(failureCount, error);
+}
+
+/**
+ * The summary's retry options: a workspace read's (cloudWorkerReadRetry), but
+ * a timeout is not asked again within the poll even while cloudWorkerRequest
+ * reads it as a starting worker (the first three in a row), which the shared
+ * options would retry before cloudWorkspaceReviewSummaryRetry is asked. The
+ * control plane's explicit starting answer (WORKER_STARTING) is still waited
+ * out and asked again.
+ */
+function cloudWorkspaceReviewSummaryReadRetry(orgId: string, sessionId: string) {
+	const read = cloudWorkerReadRetry(orgId, sessionId, cloudWorkspaceReviewSummaryRetry);
+	return {
+		...read,
+		retry: (failureCount: number, error: Error) => !isCloudWorkerTimeout(error) && read.retry(failureCount, error),
+	};
 }
 
 /** A view's part of a cache key, with its fence and picked SHAs; empty without a view. */
@@ -171,8 +187,8 @@ export function cloudWorkspaceReviewSummaryQueryOptions(args: {
 		// A worker still preparing its workspace is asked again after its
 		// Retry-After (or a growing wait) while the panel keeps loading, not
 		// every poll, for as long as the session's starting budget lasts
-		// (cloud-worker-starting).
-		...cloudWorkerReadRetry(orgId, sessionId, cloudWorkspaceReviewSummaryRetry),
+		// (cloud-worker-starting). A timeout waits for the next poll.
+		...cloudWorkspaceReviewSummaryReadRetry(orgId, sessionId),
 	};
 }
 
