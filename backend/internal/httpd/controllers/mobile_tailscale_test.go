@@ -173,7 +173,7 @@ func TestUseTailscaleSavedWhileOffSkipsTheTunnelOnEnable(t *testing.T) {
 	}
 }
 
-func TestUseTailscaleSavedChoiceThatFailsFallsBackToTheTunnel(t *testing.T) {
+func TestUseTailscaleSavedChoiceThatFailsKeepsTheTunnelOff(t *testing.T) {
 	lab := newTailscaleLab(t)
 	if _, err := lab.bridge.SetUseTailscale(true); err != nil {
 		t.Fatal(err)
@@ -186,8 +186,21 @@ func TestUseTailscaleSavedChoiceThatFailsFallsBackToTheTunnel(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	st := lab.state(t)
-	if st.UseTailscale || st.NoPublicTunnel || lab.tunnel.startedOn != 3011 {
-		t.Fatalf("state=%+v tunnel=%d; want the tunnel back", st, lab.tunnel.startedOn)
+	if !st.UseTailscale || !st.NoPublicTunnel || lab.tunnel.startedOn != 0 {
+		t.Fatalf("state=%+v tunnel=%d; want the choice kept and no tunnel", st, lab.tunnel.startedOn)
+	}
+}
+
+func TestUseTailscaleOffWhileOffLeavesALANOnlyComputerAlone(t *testing.T) {
+	lab := newTailscaleLab(t)
+	if _, err := lab.bridge.EnableLANOnly(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lab.bridge.SetUseTailscale(false); err != nil {
+		t.Fatal(err)
+	}
+	if st := lab.state(t); !st.NoPublicTunnel || lab.tunnel.startedOn != 0 {
+		t.Fatalf("state=%+v tunnel=%d; want LAN-only kept", st, lab.tunnel.startedOn)
 	}
 }
 

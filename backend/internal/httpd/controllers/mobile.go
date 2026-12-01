@@ -1485,7 +1485,8 @@ func serveFailure(err error) *TailscaleFailure {
 // Tailscale HTTPS, and Orchestrator's tunnel stops once the link answers. With
 // the bridge off, only what needs no listener is checked before the choice is
 // saved; the rest runs when the bridge starts. Off: through the tunnel again.
-// A saved choice that fails its checks falls back to the tunnel.
+// A saved choice that fails its checks stays saved, so the tunnel never starts
+// on its own.
 func (b *BridgeService) SetUseTailscale(on bool) (MobileStatusResponse, error) {
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
@@ -1494,13 +1495,12 @@ func (b *BridgeService) SetUseTailscale(on bool) (MobileStatusResponse, error) {
 		return MobileStatusResponse{}, err
 	}
 	if !on {
+		if !st.UseTailscale {
+			return b.Status(), nil
+		}
 		return b.useTunnelLocked(st)
 	}
 	if err := b.useTailscaleLocked(st); err != nil {
-		if st.UseTailscale {
-			_, fallbackErr := b.useTunnelLocked(st)
-			return MobileStatusResponse{}, errors.Join(err, fallbackErr)
-		}
 		return MobileStatusResponse{}, err
 	}
 	return b.Status(), nil
@@ -1561,23 +1561,28 @@ func (b *BridgeService) probeTailscale(link string) error {
 	if b.ProbeTailscale != nil {
 		return b.ProbeTailscale(link)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
 	client := &http.Client{Timeout: 5 * time.Second}
-	deadline := time.Now().Add(20 * time.Second)
 	for {
-		err := probeIdentity(client, link, b.HostID)
-		if err == nil || time.Now().After(deadline) {
+		err := probeIdentity(ctx, client, link, b.HostID)
+		if err == nil || ctx.Err() != nil {
 			return err
 		}
 		time.Sleep(time.Second)
 	}
 }
 
-func probeIdentity(client *http.Client, link, hostID string) error {
-	resp, err := client.Get(link + "/api/v1/identity")
+func probeIdentity(ctx context.Context, client *http.Client, link, hostID string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link+"/api/v1/identity", nil)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
 	if hostID == "" {
 		return nil
 	}
