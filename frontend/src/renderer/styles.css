@@ -3044,12 +3044,14 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	box-shadow: none !important;
 }
 
-/* Isolate sidebar hover/marquee style, layout, and paint work from the center panel and sibling rows. */
+/* Isolate sidebar hover/marquee style and layout work from the center panel
+   and sibling rows. Omit paint containment on rows so TREE_ROW_HIT_CLASS can
+   extend its pointer hit area into the tree gutter without clipping. */
 [data-sidebar="content"] {
 	contain: layout style;
 }
 [data-session-row] {
-	contain: layout style paint;
+	contain: layout style;
 }
 
 /* Keyboard focus for the row highlight: focus-visible only (not focus-within),
@@ -3100,8 +3102,13 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		color: var(--color-foreground);
 	}
 
-	.group\/session-row:hover [data-session-action-buttons],
+	.group\/session-row:hover [data-session-action-buttons] {
+		opacity: 1;
+		pointer-events: auto;
+	}
+
 	.group\/scratchpad:hover [data-scratchpad-archive-action] {
+		scale: 1;
 		opacity: 1;
 		pointer-events: auto;
 	}

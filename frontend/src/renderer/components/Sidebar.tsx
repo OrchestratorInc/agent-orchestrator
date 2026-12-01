@@ -2886,6 +2886,7 @@ const SessionRow = memo(function SessionRow({
 	const { boxRef: titleRef, textRef: titleTrackRef } = useTitleMarquee();
 	const suppressTouchOpenRef = useRef(false);
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
 	const canPrefetchChat = session.mode === "chat" && !session.cloud && !active && !listIsDragging && !reorder?.isDragging;
 	const canPrefetch = canPrefetchChat && !session.hostId;
@@ -2895,7 +2896,10 @@ const SessionRow = memo(function SessionRow({
 	// The row's menus (right-click and ⋮) open on their final rows: their data is
 	// read once the pointer rests on the row, or at once on a press or focus.
 	const menuPrefetchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	useEffect(() => () => clearTimeout(menuPrefetchTimerRef.current), []);
+	useEffect(() => () => {
+		clearTimeout(menuPrefetchTimerRef.current);
+		clearTimeout(marqueeTimerRef.current);
+	}, []);
 	const prefetchMenu = () => {
 		clearTimeout(menuPrefetchTimerRef.current);
 		prefetchEditorHandoffState(queryClient, session);
@@ -3012,13 +3016,15 @@ const SessionRow = memo(function SessionRow({
 					onPointerEnter={(event) => {
 						const rowEl = event.currentTarget;
 						clearTimeout(menuPrefetchTimerRef.current);
-						menuPrefetchTimerRef.current = setTimeout(() => {
+						menuPrefetchTimerRef.current = setTimeout(prefetchMenu, CHAT_PREFETCH_REST_MS);
+						clearTimeout(marqueeTimerRef.current);
+						marqueeTimerRef.current = setTimeout(() => {
 							rowEl.dataset.marqueeReady = "";
-							prefetchMenu();
 						}, CHAT_PREFETCH_REST_MS);
 					}}
 					onPointerLeave={(event) => {
 						clearTimeout(menuPrefetchTimerRef.current);
+						clearTimeout(marqueeTimerRef.current);
 						delete event.currentTarget.dataset.marqueeReady;
 					}}
 				>

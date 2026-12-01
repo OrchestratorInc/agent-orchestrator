@@ -739,6 +739,8 @@ type BrowserEntry = {
   freezeTimer?: ReturnType<typeof setTimeout>;
   /** True while this tab is frozen via CDP Page.setWebLifecycleState("frozen"). */
   lifecycleFrozen?: boolean;
+  /** True once ensureDebugger has claimed this tab's debugger attachment. */
+  debuggerClaimed?: boolean;
   favicon?: string;
   // URL of the favicon currently applied to `favicon` (fetch succeeded).
   faviconSourceUrl?: string;
@@ -1200,7 +1202,13 @@ export function createBrowserViewHost(
     if (!rawUrl) return false;
     try {
       const host = new URL(rawUrl).hostname.toLowerCase();
-      return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost");
+      return (
+        host === "localhost" ||
+        host === "::1" ||
+        host === "[::1]" ||
+        host.endsWith(".localhost") ||
+        /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+      );
     } catch {
       return false;
     }
@@ -1223,12 +1231,13 @@ export function createBrowserViewHost(
     if (frozen) {
       if (contents.isCurrentlyAudible?.() === true) return;
       if (isLoopbackTabUrl(contents.getURL?.())) return;
-      if (debug.isAttached?.()) return;
+      if (debug.isAttached?.() || entry.debuggerClaimed) return;
     }
     const attachedHere = !debug.isAttached?.();
     if (attachedHere) {
       try {
         debug.attach?.("1.3");
+        entry.debuggerClaimed = false;
       } catch {
         return;
       }
@@ -1238,10 +1247,10 @@ export function createBrowserViewHost(
       debug.sendCommand?.("Page.setWebLifecycleState", { state: frozen ? "frozen" : "active" }),
     )
       .catch(() => {
-        if (frozen) entry.lifecycleFrozen = false;
+        entry.lifecycleFrozen = !frozen;
       })
       .finally(() => {
-        if (attachedHere && !contents.isDestroyed?.() && debug.isAttached?.()) {
+        if (attachedHere && !entry.debuggerClaimed && !contents.isDestroyed?.() && debug.isAttached?.()) {
           try {
             debug.detach?.();
           } catch {
@@ -7208,6 +7217,7 @@ function vaultCdp(entry: BrowserEntry): { sendCommand(method: string, params?: R
 }
 
 async function ensureDebugger(entry: BrowserEntry): Promise<void> {
+  entry.debuggerClaimed = true;
   await entry.ready;
   const debug = entry.view.webContents.debugger;
   if (!debug)
