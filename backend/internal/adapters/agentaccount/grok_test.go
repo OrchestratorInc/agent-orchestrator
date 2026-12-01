@@ -286,6 +286,17 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unsuppo
 		}
 	})
 
+	t.Run("a Grok that floods stderr is still read and its error text stays short", func(t *testing.T) {
+		bin := writeStub(t, `echo "grok: cannot start" >&2
+i=0
+while [ $i -lt 2000 ]; do printf '%0512d\n' 0 >&2; i=$((i+1)); done
+exit 1`)
+		probe := reader(bin).ReadAccount(context.Background(), "")
+		if probe.IdentityErr == nil || !strings.Contains(probe.IdentityErr.Error(), "grok: cannot start") || len(probe.IdentityErr.Error()) > 2*grokStderrBytes {
+			t.Fatalf("flooded probe = %+v, want the first stderr line in a short error", probe)
+		}
+	})
+
 	t.Run("an unreadable billing result is an error", func(t *testing.T) {
 		bin := writeStub(t, handshake+`printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":"not an object"}'`)
 		probe := reader(bin).ReadAccount(context.Background(), "")
@@ -307,4 +318,16 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unsuppo
 			t.Fatalf("probe took %v after its deadline", elapsed)
 		}
 	})
+}
+
+func TestGrokStderrKeepsOnlyItsPrefix(t *testing.T) {
+	w := &grokStderr{limit: 8}
+	for _, chunk := range []string{"abcd", "efghij", "klm"} {
+		if n, err := w.Write([]byte(chunk)); n != len(chunk) || err != nil {
+			t.Fatalf("Write(%q) = %d, %v; a bounded writer must report every byte consumed", chunk, n, err)
+		}
+	}
+	if got := w.String(); got != "abcdefgh" {
+		t.Fatalf("kept %q, want the first 8 bytes", got)
+	}
 }

@@ -30,7 +30,10 @@ const (
 	grokBillingMethod = "_x.ai/billing"
 	// grokMaxOutputBytes bounds what one probe reads from the CLI.
 	grokMaxOutputBytes = 8 << 20
-	grokStderrBytes    = 300
+	// grokStderrKeep bounds the stderr a probe retains; grokStderrBytes bounds
+	// the part of it an error message quotes.
+	grokStderrKeep  = 4 << 10
+	grokStderrBytes = 300
 	// grokJSONRPCMethodNotFound is the answer of a Grok Build too old to have the billing extension.
 	grokJSONRPCMethodNotFound = -32601
 	// grokWaitDelay bounds how long closing the probe waits on the CLI's pipes.
@@ -204,8 +207,8 @@ func queryGrokBilling(ctx context.Context, bin string) (grokBillingResult, *grok
 	if err != nil {
 		return grokBillingResult{}, nil, err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &grokStderr{limit: grokStderrKeep}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return grokBillingResult{}, nil, err
 	}
@@ -299,6 +302,22 @@ func queryGrokBilling(ctx context.Context, bin string) (grokBillingResult, *grok
 	}
 	return billing, nil, nil
 }
+
+// grokStderr keeps the first limit bytes of the CLI's stderr and discards the
+// rest. It still consumes everything, so a chatty CLI never blocks on a full pipe.
+type grokStderr struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (w *grokStderr) Write(p []byte) (int, error) {
+	if room := w.limit - w.buf.Len(); room > 0 {
+		w.buf.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+func (w *grokStderr) String() string { return w.buf.String() }
 
 // grokBillingResult is the part of Grok's billing answer AO shows.
 type grokBillingResult struct {
