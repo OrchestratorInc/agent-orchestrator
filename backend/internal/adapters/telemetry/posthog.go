@@ -382,6 +382,16 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"outcome":              {},
 		"waiting_input_count":  {},
 	},
+	// The start a person waits through: from the spawn being accepted to the
+	// agent's first output (internal/deliverytelemetry/first_output.go).
+	// session_id_hash and project_key come from the event's IDs.
+	"ao.sessions.first_output": {
+		"first_output_ms": {},
+		"kind":            {},
+		"harness":         {},
+		"mode":            {},
+		"created_by":      {},
+	},
 	"ao.sessions.input_wait_started": {
 		"state": {},
 	},
@@ -773,6 +783,13 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 	if ev.ProjectID != nil && s.ident != nil {
 		props["project_id_hash"] = sha256String(s.ident.InstallID() + ":" + string(*ev.ProjectID))
 	}
+	// project_key rides beside project_id_hash, which stays for continuity.
+	// Stamped here from the event's project, never copied from a payload.
+	if ev.ProjectID != nil {
+		if key := projectKey(string(*ev.ProjectID)); key != "" {
+			props["project_key"] = key
+		}
+	}
 	if ev.SessionID != nil {
 		props["session_id_hash"] = sha256String(string(*ev.SessionID))
 	}
@@ -1127,6 +1144,23 @@ func writeFileAtomic(path string, data []byte) error {
 func sha256String(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
+}
+
+// projectKeyLength is project_key's length in hex characters: the whole
+// SHA-256 digest, the same length as session_id_hash.
+const projectKeyLength = 64
+
+// projectKey is the project grouping the daemon, the desktop renderer and AO
+// Cloud compute the same way, so one project's events group under one value
+// whichever process sent them: the unsalted SHA-256 hex digest of the trimmed
+// project ID. A blank ID has none (""). contracts/telemetry/project-key.json
+// pins the result for both implementations.
+func projectKey(projectID string) string {
+	trimmed := strings.TrimSpace(projectID)
+	if trimmed == "" {
+		return ""
+	}
+	return sha256String(trimmed)[:projectKeyLength]
 }
 
 func telemetryLogger(log *slog.Logger) *slog.Logger {

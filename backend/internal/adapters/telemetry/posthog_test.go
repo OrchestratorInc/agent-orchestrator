@@ -815,3 +815,20 @@ func TestAutomationCreationPayloadIsClosedVocabulary(t *testing.T) {
 		t.Fatalf("legacy defaults lost: %#v", got)
 	}
 }
+
+// ao.sessions.first_output carries a duration and the spawn's categories only.
+func TestFirstOutputPayloadIsDurationAndCategoriesOnly(t *testing.T) {
+	got := sanitizeRemotePayload("ao.sessions.first_output", map[string]any{
+		"first_output_ms": int64(4200), "kind": "worker", "harness": "claude-code", "mode": "terminal", "created_by": "user",
+		"prompt": "private", "message": "private", "session_id": "ao-1", "project_id": "my-app",
+	})
+	want := map[string]any{"first_output_ms": int64(4200), "kind": "worker", "harness": "claude-code", "mode": "terminal", "created_by": "user"}
+	if len(got) != len(want) {
+		t.Fatalf("payload = %#v, want %#v", got, want)
+	}
+	for key, value := range want {
+		if got[key] != value {
+			t.Fatalf("%s = %#v, want %#v", key, got[key], value)
+		}
+	}
+}

@@ -648,6 +648,14 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 	if !s.Valid && s.SubagentID == "" && s.AgentSessionID == "" && s.LatestUserPrompt == "" && s.LatestAssistantUpdate == "" && s.TranscriptPath == "" {
 		return nil
 	}
+	// Set once the fences accept a terminal agent's output event; reported to
+	// the delivery recorder (ao.sessions.first_output) after m.mu is released.
+	agentOutput := false
+	defer func() {
+		if agentOutput {
+			m.delivery.AgentOutput(id)
+		}
+	}()
 	var intent *ports.NotificationIntent
 	m.mu.Lock()
 	for {
@@ -773,6 +781,9 @@ retryProjection:
 		if kimiChild.endsFailedTurn {
 			m.closeFailedTerminalTurn(ctx, rec, s, now)
 		}
+	}
+	if mode == domain.SessionModeTUI && s.SubagentID == "" && isAgentOutputEvent(s.Event) {
+		agentOutput = true
 	}
 	resetConversationCheckpoint :=
 		nativeIdentityChanged ||
@@ -1294,6 +1305,32 @@ func isPostToolUseEvent(event string) bool {
 	// post-tool-use-fail is retained for Kimchi hook files installed before the
 	// adapter switched to AO's canonical failure event name.
 	return event == "post-tool-use" || event == "post-tool-use-failure" || event == "post-tool-use-fail"
+}
+
+// isAgentOutputEvent reports the terminal agent's own work, the earliest
+// output its hooks can show: a tool step (Cursor's shell and MCP steps
+// included), a permission dialog, or a finished turn with its reply (a
+// native transcript's reply is reported as stop too). A submitted prompt, a
+// session start or end, a failed turn, a notification and terminal-frame
+// guesses (terminal-*) are not output. A harness that reports only turn ends
+// therefore times its first finished reply.
+func isAgentOutputEvent(event string) bool {
+	if isToolUseEvent(event) {
+		return true
+	}
+	switch event {
+	case "before-shell-execution", "before-mcp-execution", "after-shell-execution", "after-mcp-execution",
+		"permission-request", "stop", "post-agent":
+		return true
+	}
+	return false
+}
+
+// RecordAgentOutput notes that a Chat controller streamed its agent's output
+// (ao.sessions.first_output). Terminal agents report output through their
+// hooks in ApplyActivitySignal instead.
+func (m *Manager) RecordAgentOutput(id domain.SessionID) {
+	m.delivery.AgentOutput(id)
 }
 
 func cursorBeforeExecutionKey(s ports.ActivitySignal) (string, bool) {

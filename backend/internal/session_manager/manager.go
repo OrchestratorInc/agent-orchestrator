@@ -1520,6 +1520,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	promptBytes := len(prompt)
 	systemPromptBytes := len(systemPrompt)
+	NoteSpawnPrompt(ctx, strings.TrimSpace(prompt) != "")
 	systemPromptFile, err := m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
 	if err != nil {
 		m.cleanupArtifactDir(id)

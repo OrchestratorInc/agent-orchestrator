@@ -34,6 +34,7 @@ type SpawnTrace struct {
 	model      string
 	mode       domain.SessionMode
 	async      bool
+	prompted   bool
 }
 
 type spawnTraceKey struct{}
@@ -90,6 +91,19 @@ func NoteSpawnLaunch(ctx context.Context, mode domain.SessionMode, async bool) {
 	trace.async = trace.async || async
 }
 
+// NoteSpawnPrompt records whether the start hands the agent an opening
+// prompt. Only such a start has a first output to time: without one, the
+// agent waits for a person (ao.sessions.first_output).
+func NoteSpawnPrompt(ctx context.Context, prompted bool) {
+	trace := spawnTraceFrom(ctx)
+	if trace == nil {
+		return
+	}
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
+	trace.prompted = prompted
+}
+
 // customSpawnModel buckets all concrete model IDs, whether typed or discovered.
 // Gateway and custom-provider catalogs can list private org-internal names.
 const customSpawnModel = "custom"
@@ -118,6 +132,8 @@ type SpawnTraceFacts struct {
 	Model      string
 	Mode       domain.SessionMode
 	Async      bool
+	// Prompted is whether the start handed the agent an opening prompt.
+	Prompted bool
 }
 
 // Facts snapshots the trace. A nil trace reports nothing.
@@ -131,7 +147,7 @@ func (t *SpawnTrace) Facts() SpawnTraceFacts {
 	for step, ms := range t.steps {
 		steps[step+"_ms"] = ms
 	}
-	return SpawnTraceFacts{StepMs: steps, FailedStep: t.failedStep, Model: t.model, Mode: t.mode, Async: t.async}
+	return SpawnTraceFacts{StepMs: steps, FailedStep: t.failedStep, Model: t.model, Mode: t.mode, Async: t.async, Prompted: t.prompted}
 }
 
 // SpawnTraceFrom returns the trace ctx carries, or nil.

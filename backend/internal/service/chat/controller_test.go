@@ -501,6 +501,20 @@ func (r fakeRegistry) SupportsChat(domain.AgentHarness) bool                { re
 type recordingActivity struct {
 	mu      sync.Mutex
 	signals []ports.ActivitySignal
+	outputs []domain.SessionID
+}
+
+// RecordAgentOutput is the lifecycle manager's first-output half.
+func (r *recordingActivity) RecordAgentOutput(id domain.SessionID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.outputs = append(r.outputs, id)
+}
+
+func (r *recordingActivity) outputSnapshot() []domain.SessionID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]domain.SessionID(nil), r.outputs...)
 }
 
 func (r *recordingActivity) ApplyActivitySignal(
@@ -7658,5 +7672,37 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	}
 	if got, want := started.Env["OPENCODE_CONFIG_CONTENT"], `{"compaction":{"auto":false},"model":"a/b"}`; got != want {
 		t.Fatalf("OpenCode config = %s, want %s", got, want)
+	}
+}
+
+// The first streamed reply is reported once, for the first-output timing; the
+// prompt's turn start is not output, and later deltas cost nothing more.
+func TestFirstAgentOutputIsReportedOnce(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	seed, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "start", ClientMessageID: "first-output-seed", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: seed.ProviderTurnID})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+	if got := h.activity.outputSnapshot(); len(got) != 0 {
+		t.Fatalf("turn start reported as output: %v", got)
+	}
+	h.conv.emit(
+		ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: seed.ProviderTurnID, ProviderItemID: "reply", Delta: "Hel"},
+		ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: seed.ProviderTurnID, ProviderItemID: "reply", Delta: "lo"},
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: seed.ProviderTurnID, ProviderItemID: "reply", Text: "Hello"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: seed.ProviderTurnID, TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+	})
+	if got := h.activity.outputSnapshot(); len(got) != 1 || got[0] != testSession {
+		t.Fatalf("outputs = %v, want one for %s", got, testSession)
 	}
 }

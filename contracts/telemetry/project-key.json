@@ -1,0 +1,10 @@
+{
+  "description": "project_key fixtures. The daemon (backend/internal/adapters/telemetry) and the desktop renderer (frontend/src/renderer/lib/telemetry.ts) must both turn projectId into project_key (expected): the unsalted SHA-256 hex digest of the trimmed project ID, 64 characters like session_id_hash. A blank ID has none (null).",
+  "cases": [
+    { "projectId": "my-app", "expected": "4c9a75cca717efb68c856f26ba8250737f44e6980d33193c94fa0b8e9cd7618c" },
+    { "projectId": "  my-app\n", "expected": "4c9a75cca717efb68c856f26ba8250737f44e6980d33193c94fa0b8e9cd7618c" },
+    { "projectId": "3f2b5c1e-8d4a-4b6e-9c2f-1a7d3e5b9c04", "expected": "9a5850e06e0fa6ebaa4c3a96bd674b951264df4d23aa69bef536a77af0cea23d" },
+    { "projectId": "café", "expected": "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e" },
+    { "projectId": "   ", "expected": null }
+  ]
+}

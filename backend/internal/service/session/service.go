@@ -721,6 +721,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	firstForInstall, firstKnown := s.firstSession.finish(s.milestones, firstSession, true)
 	elapsed := answeredMs
 	facts := s.spawnFactsFromRequest(ctx, createdBy, true)
+	facts.acceptedAt = start
 	s.emitSpawned(rec, elapsed, elapsed, firstForInstall, firstKnown, facts)
 	if firstSession {
 		s.emitFirstSessionSpawned(rec, project, facts.requestID)
@@ -875,7 +876,8 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 	if facts.githubActor != "" {
 		payload["github_actor"] = facts.githubActor
 	}
-	addSpawnLaunchProps(payload, facts.trace.Facts(), rec.Mode)
+	trace := facts.trace.Facts()
+	addSpawnLaunchProps(payload, trace, rec.Mode)
 	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
 		Name:       "ao.sessions.spawned",
 		Source:     "session_service",
@@ -886,6 +888,18 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 		RequestID:  facts.requestID,
 		Payload:    payload,
 	})
+	// Only a start that handed the agent an opening prompt has a first output
+	// to time; without one the agent waits for a person. A retry is not timed.
+	if trace.Prompted && !facts.acceptedAt.IsZero() {
+		mode, _ := payload["mode"].(string)
+		createdBy, _ := payload["created_by"].(string)
+		s.delivery.SpawnAccepted(rec, deliverytelemetry.FirstOutputFacts{
+			Kind:      telemetrymeta.SessionKind(rec.Kind, rec.ProjectID),
+			Harness:   string(rec.Harness),
+			Mode:      mode,
+			CreatedBy: createdBy,
+		}, s.monoNow().Sub(facts.acceptedAt))
+	}
 }
 
 // githubActor returns the operator's GitHub login when the authenticated

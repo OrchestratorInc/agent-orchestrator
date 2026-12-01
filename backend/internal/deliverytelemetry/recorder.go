@@ -1,6 +1,8 @@
 // Package deliverytelemetry emits ao.sessions.ended, which says how a session
-// ended and whether it delivered. Several owners end sessions (session kill,
-// lifecycle teardown, the reaper), so the payload is built here once. PR
+// ended and whether it delivered, and ao.sessions.first_output, how long a
+// start took to the agent's first output (first_output.go). Several owners
+// end sessions (session kill, lifecycle teardown, the reaper), so the
+// payload is built here once. PR
 // outcomes are measured by the usage flusher; this
 // package only names how a merge happened, for that measurement.
 //
@@ -73,6 +75,8 @@ type Recorder struct {
 
 	installMu sync.RWMutex
 	installID func() string
+
+	firstOutput firstOutputTracker
 }
 
 // SetInstallID supplies the install ID the usage grouping IDs are scoped to.
@@ -108,6 +112,7 @@ func (r *Recorder) SessionEnded(ctx context.Context, rec domain.SessionRecord, r
 	if !r.enabled() || rec.ID == "" {
 		return
 	}
+	r.forgetFirstOutput(rec.ID)
 	// Teardown can outlive the request that started it. Give the fact reads a
 	// bounded context that keeps request values without inheriting cancellation.
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
