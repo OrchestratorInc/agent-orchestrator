@@ -44,6 +44,7 @@ const fixtures = vi.hoisted(() => {
 		editMessage: vi.fn(async () => {}),
 	});
 	return {
+		contentShown: vi.fn(),
 		interfaceSwitch: interfaceSwitch(),
 		freshInterfaceSwitch: interfaceSwitch,
 		conversation: conversation(),
@@ -75,7 +76,7 @@ vi.mock("expo-router", async () => {
 });
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), runOnJS: <F,>(fn: F) => fn }));
-vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
+vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn() }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
@@ -141,9 +142,16 @@ vi.mock("./conversationBanners", () => ({
 	threadBanner: () => undefined,
 }));
 vi.mock("./conversationErrors", () => ({ conversationActionError: () => undefined, conversationActionUnsupported: () => false }));
-vi.mock("./types", () => ({ brokenMcpServers: () => [], can: () => false }));
-vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation }));
+// The real busy test: the agent menu's disabled state reads it.
+vi.mock("./types", async (importOriginal) => ({
+	brokenMcpServers: () => [],
+	can: () => false,
+	sendWaitsInQueue: (await importOriginal<typeof import("./types")>()).sendWaitsInQueue,
+}));
+vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation, clientMessageId: () => "send-1" }));
 vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitchMenu }));
+// Whether the chat says its content is on screen, for session-open timing.
+vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
 vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
 vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
 vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
@@ -153,7 +161,7 @@ vi.mock("../session/useStartupSession", () => ({ useStartupSession: (_config: un
 vi.mock("../session/useSessionPreview", () => ({ useSessionPreview: () => false }));
 vi.mock("../useSessionDevice", () => ({ useSessionDevice: () => null }));
 vi.mock("../toolbarIcon", () => ({ toolbarIcon: (name: string) => name }));
-vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => {} }));
+vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => true }));
 vi.mock("../pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
 vi.mock("../usePRSummaries", () => ({ usePRSummaries: () => ({ summaryFor: () => undefined }) }));
 vi.mock("../reviewView", () => ({ reviewRouteForPR: vi.fn(), reviewRouteForSession: vi.fn(), sessionPRReadyForReview: () => undefined }));
@@ -222,6 +230,7 @@ describe("Chat while it switches to Terminal", () => {
 		await mount();
 		expect(find("InterfaceSwitchCard")).toHaveLength(0);
 		expect(find("ChatTimeline")).toHaveLength(1);
+		expect(fixtures.contentShown).toHaveBeenLastCalledWith(true);
 		const [banner] = find("InlineBanner");
 		expect(banner.props).toMatchObject({ title: "Switching to Terminal UI · finishing current work", action: "Cancel" });
 		await act(async () => (banner.props.onPress as () => void)());
@@ -239,6 +248,8 @@ describe("Chat while it switches to Terminal", () => {
 		expect(card().props).toMatchObject({ title: "Switching to Terminal", message: "Stopping the Chat controller before the terminal starts.", cancellable: false });
 		expect(bannerTitles()).toEqual([]);
 		expect(composer().props.disabled).toBe(true);
+		// The card covers the messages: a session opened now has not shown them yet.
+		expect(fixtures.contentShown).toHaveBeenLastCalledWith(false);
 	});
 
 	it("holds the card through the gap before the route swaps to Terminal, then offers Retry", async () => {
@@ -351,5 +362,37 @@ describe("Switching the chat's agent", () => {
 	it("offers none to a terminated orchestrator, which must be restarted first", async () => {
 		await mount({ ...(orchestrator as object), isTerminal: true } as never);
 		expect(lastEnabled()).toBe(false);
+	});
+});
+
+// A send waiting for the machine's connection (the check after a resume) is
+// drawn like any sent message: a "Waiting to send…" label read as broken for
+// what is usually a blink. A wait that fails puts the text back in the
+// composer with its error (useConversation).
+describe("A send waiting for the machine's connection", () => {
+	const waiting = { id: "send-1", draftText: "Ship it", text: "Ship it", kind: "send", state: "waiting", hasAttachments: false };
+	const waitingCopy = () => JSON.stringify(renderer!.toJSON()).includes("Waiting to send");
+
+	it("shows no waiting copy, whatever kind of send it is", async () => {
+		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
+		await mount();
+		expect(bannerTitles()).toEqual([]);
+		expect(waitingCopy()).toBe(false);
+	});
+
+	it("shows no waiting copy for a plain message sent while the agent is idle", async () => {
+		const sendConversation = vi.fn(() => new Promise<string>(() => {}));
+		fixtures.conversation = {
+			...fixtures.conversation,
+			snapshot: { ...fixtures.conversation.snapshot, conversationId: "c-1", controller: { state: "ready" } },
+			send: sendConversation,
+		} as typeof fixtures.conversation;
+		await mount();
+		await act(async () => { void composer().props.onSend("Ship it"); });
+		expect(sendConversation).toHaveBeenCalled();
+		fixtures.conversation = { ...fixtures.conversation, pendingSends: [waiting] };
+		await rerender();
+		expect(bannerTitles()).toEqual([]);
+		expect(waitingCopy()).toBe(false);
 	});
 });

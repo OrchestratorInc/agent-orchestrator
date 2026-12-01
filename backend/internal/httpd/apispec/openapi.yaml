@@ -487,6 +487,89 @@ paths:
         to it skips it
       tags:
       - conversations
+  /api/v1/agents/{agent}/endpoint:
+    delete:
+      operationId: clearAgentEndpoint
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentEndpointResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove the custom API endpoint for one agent
+      tags:
+      - agents
+    put:
+      operationId: setAgentEndpoint
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetAgentEndpointRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentEndpointResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Store a custom API base URL and key for one agent
+      tags:
+      - agents
   /api/v1/agents/{agent}/install:
     get:
       operationId: getAgentInstallStatus
@@ -993,7 +1076,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List Claude Code and Codex accounts with their limits
+      summary: List Claude Code, Codex, and Agy accounts with their limits
       tags:
       - agents
   /api/v1/agents/accounts/{accountId}:
@@ -1035,6 +1118,58 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Sign an account out and remove it
+      tags:
+      - agents
+    patch:
+      operationId: updateAgentAccount
+      parameters:
+      - description: Agent account identifier; device-claude and device-codex are
+          this computer's own logins.
+        in: path
+        name: accountId
+        required: true
+        schema:
+          description: Agent account identifier; device-claude and device-codex are
+            this computer's own logins.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAgentAccountRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentAccountResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Rename an account and set its color
       tags:
       - agents
   /api/v1/agents/accounts/{accountId}/api-key:
@@ -4646,6 +4781,41 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: List repositories accessible with the stored GitHub token
+      tags:
+      - github
+  /api/v1/github/repository:
+    get:
+      operationId: getGitHubRepository
+      parameters:
+      - description: Repository URL or Git SSH remote, such as a Cloud project's repository.
+        in: query
+        name: url
+        required: true
+        schema:
+          description: Repository URL or Git SSH remote, such as a Cloud project's
+            repository.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitHubRepositoryResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Resolve a github.com repository URL to GitHub's current owner/name
+        and the owner's avatar
       tags:
       - github
   /api/v1/github/status:
@@ -8958,6 +9128,57 @@ paths:
       summary: Write images into a running session's worktree and return their paths
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/attachments/leases:
+    post:
+      operationId: updateSessionAttachmentLeases
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSessionAttachmentLeasesRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateSessionAttachmentLeasesResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Release or renew files staged for an unsent chat draft
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/auto-inject-ci:
     patch:
       operationId: setSessionAutoInjectCI
@@ -12471,6 +12692,121 @@ paths:
       summary: Mark a session terminated and tear down runtime/workspace resources
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/memory/file:
+    get:
+      operationId: getSessionMemoryFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Memory-relative file path to read.
+        in: query
+        name: path
+        required: true
+        schema:
+          description: Memory-relative file path to read.
+          type: string
+      - description: Opaque memory root identifier from workspace/resolve.
+        in: query
+        name: rootId
+        schema:
+          description: Opaque memory root identifier from workspace/resolve.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one session or project agent memory file
+      tags:
+      - sessions
+    put:
+      operationId: updateSessionMemoryFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemoryFileRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace one existing text file in a session or project agent memory
+        directory
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/merge-policy:
     patch:
       operationId: setSessionMergePolicy
@@ -15946,7 +16282,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Classify a path as a workspace file, a session artifact, or neither
+      summary: Classify a path as a workspace file, a session artifact, a memory file,
+        or neither
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workspace/search:
@@ -16633,6 +16970,43 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Choose how long archived sessions are kept before they are deleted
+      tags:
+      - settings
+  /api/v1/settings/skill-sharing:
+    patch:
+      operationId: updateSkillSharing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSkillSharingRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn sharing the user's skills with every agent on or off
       tags:
       - settings
   /api/v1/settings/version-refresh:
@@ -17541,6 +17915,11 @@ components:
           type: object
         error:
           type: string
+        errorId:
+          description: The 10-digit ID of the place and cause this failure came from,
+            when the daemon knows it. Shown to people grouped, as 1-418-0001-21.
+          pattern: ^[1-9][0-9]{9}$
+          type: string
         message:
           type: string
         reporting_owner:
@@ -17723,6 +18102,17 @@ components:
       type: object
     AgentAccountResponse:
       properties:
+        color:
+          enum:
+          - red
+          - orange
+          - amber
+          - green
+          - teal
+          - blue
+          - violet
+          - pink
+          type: string
         createdAt:
           format: date-time
           type:
@@ -17772,6 +18162,7 @@ components:
           enum:
           - claude
           - codex
+          - agy
           type: string
         sameLoginAs:
           type: string
@@ -17910,6 +18301,8 @@ components:
           type: string
         available:
           type: boolean
+        customEndpoint:
+          $ref: '#/components/schemas/AgentEndpointStatus'
         displayCommand:
           type: string
         documentationUrl:
@@ -17994,6 +18387,48 @@ components:
           type:
           - "null"
           - boolean
+      type: object
+    AgentEndpointResponse:
+      properties:
+        endpoint:
+          $ref: '#/components/schemas/AgentEndpointStatus'
+      required:
+      - endpoint
+      type: object
+    AgentEndpointStatus:
+      properties:
+        authStyle:
+          enum:
+          - bearer
+          - api-key
+          type: string
+        authStyles:
+          items:
+            type: string
+          type: array
+        baseUrl:
+          type: string
+        configured:
+          type: boolean
+        defaultAuthStyle:
+          enum:
+          - bearer
+          - api-key
+          type: string
+        error:
+          type: string
+        hasApiKey:
+          type: boolean
+        model:
+          type: string
+        supportsModel:
+          type: boolean
+      required:
+      - configured
+      - hasApiKey
+      - authStyles
+      - defaultAuthStyle
+      - supportsModel
       type: object
     AgentInfo:
       properties:
@@ -18855,6 +19290,8 @@ components:
       type: object
     AutomationResponse:
       properties:
+        activeRun:
+          $ref: '#/components/schemas/AutomationRunSummaryResponse'
         createdAt:
           format: date-time
           type: string
@@ -18865,6 +19302,18 @@ components:
         enabled:
           type: boolean
         harness:
+          type: string
+        hookDedupeKey:
+          type: string
+        hookFilters:
+          items:
+            type: string
+          type: array
+        hookKey:
+          type: string
+        hookSecretSet:
+          type: boolean
+        hookSignatureHeader:
           type: string
         id:
           type: string
@@ -18902,6 +19351,11 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          enum:
+          - schedule
+          - call
+          type: string
         updatedAt:
           format: date-time
           type: string
@@ -18932,6 +19386,7 @@ components:
       - nextRunAt
       - createdAt
       - updatedAt
+      - trigger
       type: object
     AutomationRunResponse:
       properties:
@@ -20752,6 +21207,18 @@ components:
       properties:
         apiKey:
           type: string
+        color:
+          enum:
+          - ""
+          - red
+          - orange
+          - amber
+          - green
+          - teal
+          - blue
+          - violet
+          - pink
+          type: string
         name:
           type: string
         provider:
@@ -21592,6 +22059,9 @@ components:
         projectId:
           type: string
         provisionError:
+          type: string
+        provisionErrorId:
+          pattern: ^[1-9][0-9]{9}$
           type: string
         provisionState:
           enum:
@@ -22727,6 +23197,16 @@ components:
           - boolean
         harness:
           type: string
+        hookDedupeKey:
+          type: string
+        hookFilters:
+          items:
+            type: string
+          type: array
+        hookSecret:
+          type: string
+        hookSignatureHeader:
+          type: string
         kind:
           enum:
           - worker
@@ -22751,6 +23231,11 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          enum:
+          - schedule
+          - call
+          type: string
         useCase:
           enum:
           - pr_review
@@ -22769,7 +23254,6 @@ components:
       - displayName
       - prompt
       - kind
-      - timezone
       type: object
     CreateConversationSideChatRequest:
       properties:
@@ -23182,6 +23666,14 @@ components:
           type: string
         sessionId:
           type: string
+        starting:
+          description: AO is booting the device now.
+          type: boolean
+        suspended:
+          description: The device was shut down after going unused, to free memory.
+            The lease still holds it; opening it (or the agent's next command) starts
+            it again.
+          type: boolean
       required:
       - sessionId
       - provider
@@ -23555,6 +24047,16 @@ components:
           - "null"
           - boolean
       type: object
+    GitHubRepositoryResponse:
+      properties:
+        ownerAvatarUrl:
+          description: The owner's id-based avatar on avatars.githubusercontent.com.
+          type: string
+        repo:
+          description: GitHub's current owner/name, which differs from the URL's after
+            a rename or transfer.
+          type: string
+      type: object
     GitHubStatusResponse:
       properties:
         connected:
@@ -23813,6 +24315,25 @@ components:
           type: string
         expectedDestination:
           description: Expected or adapter-resolved executable destination.
+          type: string
+        failureCause:
+          description: 'Set only when status is failed: why, from a closed list read
+            from the error and output.'
+          enum:
+          - timeout
+          - not_found_after_install
+          - verify_failed
+          - node_missing
+          - npm_missing
+          - brew_missing
+          - tool_missing
+          - xcode_tools_missing
+          - disk_full
+          - permission_denied
+          - network
+          - locked
+          - exit_nonzero
+          - other
           type: string
         finishedAt:
           description: Absent until the job finishes.
@@ -25493,7 +26014,17 @@ components:
           type: string
         attribution:
           $ref: '#/components/schemas/AttributionConfig'
+        autoInjectCI:
+          type:
+          - "null"
+          - boolean
+        autoInjectReview:
+          type:
+          - "null"
+          - boolean
         autoReview:
+          type: boolean
+        browserTemporary:
           type: boolean
         canonicalRepoURL:
           type: string
@@ -27863,6 +28394,27 @@ components:
       - sessionId
       - state
       type: object
+    SetAgentEndpointRequest:
+      properties:
+        apiKey:
+          description: API key; omit to keep the stored key.
+          type: string
+        authStyle:
+          description: Credential form; defaults per harness.
+          enum:
+          - bearer
+          - api-key
+          type: string
+        baseUrl:
+          description: Absolute http(s) provider endpoint URL.
+          type: string
+        model:
+          description: Default model. Omit it to keep the saved model or use the first
+            model the endpoint lists.
+          type: string
+      required:
+      - baseUrl
+      type: object
     SetBrowserRemoteAccessRequest:
       properties:
         enabled:
@@ -28126,6 +28678,11 @@ components:
           description: Days an archived session whose worktree is released is kept
             before the daemon deletes it permanently; 0 keeps it.
           type: integer
+        skillSharing:
+          description: Sessions get the user's skills from ~/.agents, ~/.claude and
+            ~/.codex that their agent does not load itself, inside Orchestrator only.
+            A running session follows at its next resume.
+          type: boolean
         trackerIntakeEnabled:
           type: boolean
         versionRefresh:
@@ -28142,6 +28699,7 @@ components:
       - computerUse
       - accountHandoff
       - commitAttribution
+      - skillSharing
       - sessionRetentionDays
       - cloudEnabled
       - cloudControlPlaneUrl
@@ -28798,6 +29356,8 @@ components:
           items:
             $ref: '#/components/schemas/AttachmentInput'
           type: array
+        draft:
+          type: boolean
       required:
       - attachments
       type: object
@@ -29246,6 +29806,10 @@ components:
           type:
           - "null"
           - integer
+        lifetimeWorkSessions:
+          type:
+          - "null"
+          - integer
         optedOut:
           type: boolean
       required:
@@ -29441,6 +30005,27 @@ components:
       required:
       - enabled
       type: object
+    UpdateAgentAccountRequest:
+      properties:
+        color:
+          enum:
+          - ""
+          - red
+          - orange
+          - amber
+          - green
+          - teal
+          - blue
+          - violet
+          - pink
+          type:
+          - "null"
+          - string
+        name:
+          type:
+          - "null"
+          - string
+      type: object
     UpdateArtifactFileRequest:
       properties:
         content:
@@ -29477,6 +30062,24 @@ components:
           - "null"
           - boolean
         harness:
+          type:
+          - "null"
+          - string
+        hookDedupeKey:
+          type:
+          - "null"
+          - string
+        hookFilters:
+          items:
+            type: string
+          type:
+          - "null"
+          - array
+        hookSecret:
+          type:
+          - "null"
+          - string
+        hookSignatureHeader:
           type:
           - "null"
           - string
@@ -29562,6 +30165,22 @@ components:
       required:
       - disabledModels
       type: object
+    UpdateMemoryFileRequest:
+      properties:
+        content:
+          type: string
+        expectedFileFingerprint:
+          type: string
+        path:
+          type: string
+        rootId:
+          description: Opaque memory root identifier from workspace/resolve.
+          type: string
+      required:
+      - path
+      - content
+      - expectedFileFingerprint
+      type: object
     UpdateProjectSettingsInput:
       properties:
         config:
@@ -29573,6 +30192,26 @@ components:
       required:
       - displayName
       - config
+      type: object
+    UpdateSessionAttachmentLeasesRequest:
+      properties:
+        release:
+          items:
+            type: string
+          type: array
+        renew:
+          items:
+            type: string
+          type: array
+      type: object
+    UpdateSessionAttachmentLeasesResponse:
+      properties:
+        missing:
+          items:
+            type: string
+          type: array
+      required:
+      - missing
       type: object
     UpdateSessionInterfaceRequest:
       properties:
@@ -29604,6 +30243,15 @@ components:
           type: string
       required:
       - title
+      type: object
+    UpdateSkillSharingRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateVersionRefreshRequest:
       properties:
@@ -29671,12 +30319,19 @@ components:
           type: string
         email:
           type: string
+        loginId:
+          type: string
+        organizationName:
+          type: string
+        organizationUnknown:
+          type: boolean
         plan:
           type: string
         provider:
           enum:
           - claude
           - codex
+          - agy
           type: string
         windows:
           items:
@@ -30623,9 +31278,13 @@ components:
           enum:
           - workspace
           - artifact
+          - memory
           - outside
           type: string
         path:
+          type: string
+        rootId:
+          description: Opaque memory root identifier when kind is memory.
           type: string
         sessionId:
           type: string

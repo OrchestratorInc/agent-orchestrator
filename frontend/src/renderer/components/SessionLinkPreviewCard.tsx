@@ -1,3 +1,4 @@
+import { limitBoardPullRequests } from "@aoagents/product-ui";
 import { BrowserIcon } from "./icons";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { useMemo, useState } from "react";
@@ -16,12 +17,13 @@ import { cn } from "../lib/utils";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
-import { prCanMerge, prCardPresentation, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
+import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
+import { ErrorIdNote } from "./ErrorIdNote";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -50,6 +52,8 @@ export type SessionLinkPreview = {
 	align?: "start" | "center";
 	/** A line the link's own surface has no room for, clamped to two lines. */
 	detail?: string;
+	/** The error ID of the failure that line explains, shown under it. */
+	errorId?: string;
 };
 
 type CardPlacement = Pick<SessionLinkPreview, "side" | "align">;
@@ -98,7 +102,12 @@ function compactPRStatus(
 ): { label: string; tone: PRDisplayTone } {
 	const primary = prCardPresentation(pr).primary;
 	if (pr.state === "merged" || pr.state === "closed" || pr.state === "draft") return primary;
-	if (prCanMerge(pr)) return { label: t("pr.card.readyToMerge"), tone: "success" };
+	if (prCanMerge(pr)) {
+		// Ready, but only a maintainer can merge it: not this person's "ready to merge".
+		return prMergeRoute(pr) === "maintainer"
+			? { label: t("pr.card.readyForMaintainer"), tone: "neutral" }
+			: { label: t("pr.card.readyToMerge"), tone: "success" };
+	}
 	const blocked = pr.ci.state === "failing"
 		|| pr.mergeability.state === "conflicting"
 		|| pr.mergeability.state === "blocked"
@@ -111,9 +120,10 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session, detail }: { session: WorkspaceSession; detail?: string }) {
+function SessionCardBody({ session, detail, errorId }: { session: WorkspaceSession; detail?: string; errorId?: string }) {
 	const { t } = useTranslation();
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
+	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
 		? t("session.statusUnavailable")
 		: session.needsResume && !session.isTerminated
@@ -137,11 +147,13 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 				<span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(session.updatedAt, t)}</span>
 			</div>
 			{detail ? <p className="line-clamp-2 text-xs leading-[1.45] text-muted-foreground">{detail}</p> : null}
+			{/* The whole card is one click target, so the ID has no copy button here. */}
+			<ErrorIdNote errorId={errorId} copyable={false} />
 			{prs.length > 0 && (
 				<div className="border-t border-border pt-1.5">
 					<p className="sr-only">{t("pr.count", { count: prs.length })}</p>
 					<div className="space-y-1">
-						{prs.map((pr) => {
+						{visiblePRs.map((pr) => {
 							const status = compactPRStatus(pr, t);
 							const tone = prToneClasses[status.tone];
 							return (
@@ -152,6 +164,11 @@ function SessionCardBody({ session, detail }: { session: WorkspaceSession; detai
 								</div>
 							);
 						})}
+						{hiddenPRCount > 0 && (
+							<p className="text-caption text-muted-foreground">
+								{t("pr.checks.more", { count: hiddenPRCount })}
+							</p>
+						)}
 					</div>
 				</div>
 			)}
@@ -167,6 +184,7 @@ export function SessionLinkPreviewCard({
 	side,
 	align,
 	detail,
+	errorId,
 }: {
 	href: string;
 	sourceHostId?: string;
@@ -193,7 +211,7 @@ export function SessionLinkPreviewCard({
 					onOpen();
 				} : undefined}
 			>
-				<SessionCardBody session={session} detail={detail} />
+				<SessionCardBody session={session} detail={detail} errorId={errorId} />
 			</HoverCardContent>
 		);
 	}
@@ -249,7 +267,7 @@ const MARKDOWN_PREVIEW_COMPONENTS: Components = {
 	ul: ({ children }) => <ul className="mt-1 list-disc space-y-0.5 pl-4 first:mt-0">{children}</ul>,
 	ol: ({ children, start }) => <ol start={start} className="mt-1 list-decimal space-y-0.5 pl-4 first:mt-0">{children}</ol>,
 	blockquote: ({ children }) => <blockquote className="mt-1 border-l-2 border-border pl-2 text-muted-foreground first:mt-0">{children}</blockquote>,
-	pre: ({ children }) => <pre className="mt-1 overflow-hidden rounded-sm bg-surface px-1.5 py-1 font-mono text-[11px] first:mt-0">{children}</pre>,
+	pre: ({ children }) => <pre className="mt-1 overflow-hidden rounded-sm bg-surface px-1.5 py-1 font-mono text-caption first:mt-0">{children}</pre>,
 	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code">{children}</code>,
 	a: ({ children }) => <span className="text-markdown-link">{children}</span>,
 	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,

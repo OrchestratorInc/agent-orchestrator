@@ -70,6 +70,7 @@ import {
 	Keyboard,
 	ListChecks,
 	Loader2,
+	MessageSquare,
 	Package,
 	Paintbrush,
 	Pencil,
@@ -142,10 +143,15 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
+import { MentionedText, MentionTintContext } from "./MentionChip";
+import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
+import { CHAT_BUBBLE_SHAPE } from "./chatBubble";
+import type { TimelineMention } from "../../lib/cloud-mentions";
 import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { RenderFrame } from "./RenderFrame";
+import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
@@ -159,6 +165,7 @@ import { activityCommandStep, activityToolStep, fileBasename, pastTenseHoldsOnFa
 import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
+import { formatTimeCompact } from "../../lib/format-time";
 import { Pressable } from "../ui/pressable";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import {
@@ -181,12 +188,17 @@ import {
 	type DiffStatus,
 	type FileChangeFile,
 	type ConversationItem,
+	type SessionEndedBy,
+	type TurnStoppedBy,
 	type TurnArtifactChange,
 	type TurnDiff,
 } from "../../types/conversation";
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
+import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
+import { ArtifactCommentsLine } from "./AutomationMessage";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
 	hour: "2-digit",
@@ -590,7 +602,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 			? t("agentSwitch.switchedFromTo", { from: agentLabel(detail?.sourceHarness ?? ""), to: agentLabel(detail?.targetHarness ?? "") })
 			: t("agentSwitch.switched");
 	return (
-		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-[11px] text-muted-foreground">
+		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div className="flex min-w-0 items-center">
 				<span className={cn("inline-block shrink-0", switching ? "chat-working-shimmer" : undefined)}>
@@ -600,7 +612,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 					// Closed while the switch runs, then its width grows from 0 to its own.
 					<div
 						className={cn(
-							"grid min-w-0 transition-[grid-template-columns] duration-300 ease-out motion-reduce:transition-none",
+							"grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none",
 							revealed ? "grid-cols-[1fr]" : "grid-cols-[0fr]",
 						)}
 					>
@@ -650,6 +662,14 @@ const TURN_OUTCOME_COPY = {
 		tone: "text-muted-foreground",
 		iconTone: "text-muted-foreground/70",
 	},
+	// A Cloud session ended under the turn (deleted, or killed by its orchestrator):
+	// nobody stopped it. The label names who ended it (sessionEndedLabel).
+	session_ended: {
+		label: "Stopped when the session ended",
+		icon: CircleStop,
+		tone: "text-muted-foreground",
+		iconTone: "text-muted-foreground/70",
+	},
 	failed: {
 		label: "The agent ran into a problem",
 		icon: CircleAlert,
@@ -672,6 +692,134 @@ const TURN_OUTCOME_COPY = {
 	},
 } as const;
 
+/** What a turn a person stopped says, by who stopped it. */
+export function turnStoppedLabel(stoppedBy: TurnStoppedBy): string {
+	if (stoppedBy.kind === "you") return "You stopped the agent";
+	return stoppedBy.name ? `${stoppedBy.name} stopped the agent` : "Someone else stopped the agent";
+}
+
+/** What an interrupted turn says when its session's end cut it off, by who ended the session. */
+export function sessionEndedLabel(endedBy: SessionEndedBy): string {
+	switch (endedBy.kind) {
+		case "orchestrator":
+			return "The orchestrator ended this session";
+		case "automation":
+			return "An automation ended this session";
+		case "you":
+			return "You ended this session";
+		case "user":
+			return endedBy.name ? `${endedBy.name} ended this session` : "Someone else ended this session";
+		default:
+			return TURN_OUTCOME_COPY.session_ended.label;
+	}
+}
+
+const ACP_ERROR_PREFIX = /^ACP(?:\s+[^:\n]+)?:\s*/;
+const NODE_RUNTIME_NOISE = /^\(node:\d+\)|^\(Use `node --trace-/;
+
+type FormattedTurnFailure =
+	| { kind: "stopped"; label: string }
+	| { kind: "failed"; summary?: string; technicalDetails?: string };
+
+/** Reads a balanced JSON object starting at index 0 of `text`, or undefined. */
+function leadingJsonObject(text: string): { value: Record<string, unknown>; end: number } | undefined {
+	if (!text.startsWith("{")) return undefined;
+	let depth = 0;
+	let inString = false;
+	for (let index = 0; index < text.length; index++) {
+		const char = text[index];
+		if (inString) {
+			if (char === "\\") index++;
+			else if (char === "\"") inString = false;
+			continue;
+		}
+		if (char === "\"") inString = true;
+		else if (char === "{") depth++;
+		else if (char === "}" && --depth === 0) {
+			try {
+				const value = JSON.parse(text.slice(0, index + 1)) as unknown;
+				return value && typeof value === "object" && !Array.isArray(value)
+					? { value: value as Record<string, unknown>, end: index + 1 }
+					: undefined;
+			} catch {
+				return undefined;
+			}
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Turns a raw stored turn failure string into a user-facing presentation.
+ *
+ * Cancellation and shutdown-stop errors (including historical ACP -32800
+ * Request cancelled dumps and "controller ended before the turn completed")
+ * read as a calm stop rather than an alarming error. Raw ACP JSON-RPC
+ * envelopes surface their readable message and tuck the protocol dump behind
+ * a collapsed "Technical details" disclosure.
+ */
+export function formatTurnFailure(error: string | undefined): FormattedTurnFailure {
+	const raw = error?.trim();
+	if (!raw) return { kind: "failed" };
+
+	if (/^controller ended before the turn completed$/i.test(raw)) {
+		return { kind: "stopped", label: TURN_OUTCOME_COPY.unknown.label };
+	}
+
+	const withoutPrefix = raw.replace(ACP_ERROR_PREFIX, "").trim();
+	if (/^context canceled$/i.test(withoutPrefix) || /^request cancell?ed$/i.test(withoutPrefix)) {
+		return { kind: "stopped", label: "Stopped before finishing" };
+	}
+
+	const envelope = leadingJsonObject(withoutPrefix);
+	if (envelope) {
+		const obj = envelope.value;
+		const code = typeof obj.code === "number" ? obj.code : undefined;
+		const rawMessage = typeof obj.message === "string" ? obj.message.trim() : "";
+		const data = obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)
+			? (obj.data as Record<string, unknown>)
+			: undefined;
+		const dataError = typeof data?.error === "string" ? data.error.trim() : "";
+		const dataDetails = typeof data?.details === "string" ? data.details.trim() : "";
+		const dataMessage = typeof data?.message === "string" ? data.message.trim() : "";
+
+		if (
+			code === -32800
+			|| /^request cancell?ed$/i.test(rawMessage)
+			|| (code === -32603 && data !== undefined && Object.keys(data).length === 1 && /context canceled/i.test(dataError))
+		) {
+			return { kind: "stopped", label: "Stopped before finishing" };
+		}
+
+		let summary = rawMessage;
+		if (summary.startsWith("Internal error:")) {
+			summary = summary.slice("Internal error:".length).trim();
+		} else if (summary === "Internal error" || summary === "Request failed") {
+			summary = "";
+		}
+		if (!summary) {
+			summary = dataDetails || dataMessage || dataError;
+		}
+		if (!summary) {
+			const trailing = withoutPrefix.slice(envelope.end).replace(/^\s*:/, "");
+			summary = trailing
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => line !== "" && !NODE_RUNTIME_NOISE.test(line))
+				.join("\n")
+				.replace(/:\s*$/, "")
+				.trim();
+		}
+		return {
+			kind: "failed",
+			summary: summary || undefined,
+			technicalDetails: raw,
+		};
+	}
+
+	return { kind: "failed", summary: raw };
+}
+
 /**
  * How a turn ended when it did not end with an answer: in the answer's place, and
  * closing on the same action row a finished answer gets.
@@ -683,6 +831,8 @@ const TURN_OUTCOME_COPY = {
  */
 export function TurnOutcome({
 	state,
+	sessionEnded,
+	stoppedBy,
 	error,
 	failureCode,
 	onConfigure,
@@ -695,6 +845,10 @@ export function TurnOutcome({
 	timestamp,
 }: {
 	state: "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
+	/** An interrupted Cloud turn its session's end cut off: who ended the session, in place of "interrupted by you". */
+	sessionEnded?: SessionEndedBy;
+	/** An interrupted Cloud turn a person stopped, when the control plane says who: their Stop, in place of "interrupted by you". */
+	stoppedBy?: TurnStoppedBy;
 	error?: string;
 	failureCode?: ConversationTurn["failureCode"];
 	onConfigure?: () => void;
@@ -754,9 +908,24 @@ export function TurnOutcome({
 			</div>
 		);
 	}
-	const copy = TURN_OUTCOME_COPY[state];
-	const Icon = copy.icon;
+	const endedWithSession = state === "interrupted" && sessionEnded ? sessionEnded : undefined;
 	const needsDeepSeekKey = state === "failed" && failureCode === "provider_key_missing" && onConfigure;
+	const formattedFailure = state === "failed" && !needsDeepSeekKey ? formatTurnFailure(error) : undefined;
+	const stoppedGracefully = formattedFailure?.kind === "stopped";
+	const copy = endedWithSession ? TURN_OUTCOME_COPY.session_ended
+		: stoppedGracefully ? TURN_OUTCOME_COPY.interrupted
+		: TURN_OUTCOME_COPY[state];
+	const stoppedByPerson = state === "interrupted" && !endedWithSession ? stoppedBy : undefined;
+	const label = endedWithSession ? sessionEndedLabel(endedWithSession)
+		: stoppedGracefully ? formattedFailure.label
+		: stoppedByPerson ? turnStoppedLabel(stoppedByPerson)
+		: copy.label;
+	const Icon = copy.icon;
+	const visibleError = formattedFailure?.kind === "failed" ? formattedFailure.summary
+		: stoppedGracefully ? undefined
+		: error;
+	const technicalDetails = formattedFailure?.kind === "failed" ? formattedFailure.technicalDetails : undefined;
+	const hasBody = Boolean(needsDeepSeekKey || visibleError || technicalDetails);
 	return (
 		// A stopped turn is three short lines, so they sit close: 4px under "Worked for",
 		// as an answer's action row does, not the turn's 10px.
@@ -764,7 +933,7 @@ export function TurnOutcome({
 			<div className="flex min-w-0 items-start gap-2">
 				<Icon aria-hidden="true" className={cn("mt-[3px] size-3.5 shrink-0", copy.iconTone)} />
 				<span className={cn("min-w-0 text-sm leading-5", copy.tone)}>
-					{needsDeepSeekKey ? "DeepSeek needs an API key for this model route" : copy.label}
+					{needsDeepSeekKey ? "DeepSeek needs an API key for this model route" : label}
 				</span>
 			</div>
 			{needsDeepSeekKey ? (
@@ -778,22 +947,28 @@ export function TurnOutcome({
 						</details>
 					) : null}
 				</>
-			) : error ? (
-				<div
-					className={cn(
-						"whitespace-pre-wrap wrap-anywhere leading-relaxed text-muted-foreground",
-						// A provider's failure text is code-like (status lines, request ids, URLs):
-						// it sits in a quiet mono block like command output, spanning the turn's
-						// width under the title. A stop or recovery note stays in the turn's own
-						// voice, indented with the title.
-						state === "failed" ? "rounded-md bg-surface px-3 py-2 font-mono text-xs" : "pl-[22px] text-sm",
-					)}
-				>
-					{linkifiedProviderErrorText(error)}
-				</div>
-			) : null}
+			) : (
+				<>
+					{visibleError ? (
+						<div className="whitespace-pre-wrap wrap-anywhere pl-[22px] text-sm leading-relaxed text-muted-foreground">
+							{linkifiedProviderErrorText(visibleError)}
+						</div>
+					) : null}
+					{technicalDetails ? (
+						<details className="group/details pl-[22px] text-xs text-muted-foreground/80">
+							<summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+								<ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform group-open/details:rotate-90" />
+								<span>Technical details</span>
+							</summary>
+							<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+								{linkifiedProviderErrorText(technicalDetails)}
+							</div>
+						</details>
+					) : null}
+				</>
+			)}
 			<TurnActions
-				className={error || needsDeepSeekKey ? undefined : "-mt-1"}
+				className={hasBody ? undefined : "-mt-1"}
 				retry={retry}
 				copyText={copyText}
 				onRollback={onRollback}
@@ -969,7 +1144,7 @@ export function TurnActions({
 				<TurnForkButton />
 				{time ? (
 					<span
-						className="w-auto shrink-0 px-1 text-caption tabular-nums text-muted-foreground/75 opacity-0 transition-opacity duration-150 ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
+						className="w-auto shrink-0 px-1 text-caption tabular-nums text-muted-foreground/75 opacity-0 transition-opacity duration-normal ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
 						aria-label={`Sent ${time}`}
 					>
 						{time}
@@ -1006,13 +1181,16 @@ function inlineImageRenderer(attachments: string[], sessionId: string, apiBaseUr
  * color, and inline image chips. Undefined when neither applies, which keeps
  * UserMarkdown's memo; stable while the message and its attachments are.
  */
-function useUserTextRenderer(sessionId: string, body: string, attachments: string[], apiBaseUrl: string | null) {
+function useUserTextRenderer(sessionId: string, body: string, attachments: string[], apiBaseUrl: string | null, mentions?: readonly TimelineMention[]) {
 	const renderTokens = useComposerTokenRenderer(sessionId, body);
 	const attachmentKey = attachments.join("\n");
 	return useMemo(() => {
 		const renderImages = inlineImageRenderer(attachmentKey ? attachmentKey.split("\n") : [], sessionId, apiBaseUrl);
-		return renderTokens ? (text: string) => renderTokens(text, renderImages) : renderImages;
-	}, [renderTokens, attachmentKey, sessionId, apiBaseUrl]);
+		const render = renderTokens ? (text: string) => renderTokens(text, renderImages) : renderImages;
+		// The people and teams a shared Cloud message named stay chips once sent.
+		if (!mentions?.length) return render;
+		return (text: string) => <MentionedText text={text} mentions={mentions} renderText={render} />;
+	}, [renderTokens, attachmentKey, sessionId, apiBaseUrl, mentions]);
 }
 
 // A list, quote or code block at either end of a message sits flush with the
@@ -1154,7 +1332,8 @@ export function formatMessageTimestamp(iso: string, now = new Date()): string {
 /** The user's bubble. A queued one reads as not-yet-sent rather than as sent-and-ignored. */
 export function humanBubbleClass(queued?: boolean): string {
 	return cn(
-		"cursor-chat-human-message w-fit max-w-[min(78%,560px)] rounded-[10px] px-3 py-2.5 text-sm leading-[1.55]",
+		"cursor-chat-human-message w-fit max-w-[min(78%,560px)]",
+		CHAT_BUBBLE_SHAPE,
 		queued ? "border border-dashed border-border-strong bg-transparent text-muted-foreground" : "bg-raised text-foreground",
 	);
 }
@@ -1204,7 +1383,7 @@ export function steerAnnotations(content: SteerContent = []): ChatAnnotationSumm
 }
 
 export function humanVisibleText(text: string): string {
-	if (!text.endsWith(WORKER_REPORT_CLOSE)) return text;
+	if (!text.trimEnd().endsWith(WORKER_REPORT_CLOSE)) return text;
 	const reportStart = text.lastIndexOf(`\n\n${WORKER_REPORT_OPEN}\n`);
 	if (reportStart < 0) return text;
 	return text.slice(0, reportStart);
@@ -1277,7 +1456,9 @@ export function HumanMessage({
 	const animateIn = useRequestedEntrance(entranceKey ?? message.id, animateInRequested);
 	// A cloud message's files are listed by the message itself; the references
 	// its local echo carries until the server's copy arrives are not prose.
-	const visibleMessageText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	// Artifact comments sent with the message are drawn as their own line, above it.
+	const carried = parseArtifactCommentMessage(humanVisibleText(splitCloudAttachmentReferences(message.text).text));
+	const visibleMessageText = carried ? carried.message : humanVisibleText(splitCloudAttachmentReferences(message.text).text);
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
@@ -1297,10 +1478,14 @@ export function HumanMessage({
 		/>
 	) : null;
 	const hasAttachments = Boolean(annotationSummary) || attachments.length > 0 || Boolean(message.cloudAttachments?.length);
-	// The skills and files it sent as chips, drawn as colored text.
-	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl);
+	// The skills and files it sent as chips, drawn as colored text, and the people it named.
+	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, message.mentions);
 	// Attachments carry themselves, so a message of nothing else draws no empty bubble.
-	const showBubble = Boolean(body) || !hasAttachments;
+	const showBubble = Boolean(body) || (!hasAttachments && !carried);
+	// A message that tags people started an aside: it draws as only a dashed box
+	// with its text and chips (no author line, no fill, no tint), the same for
+	// everyone. Its thread's marker is the comment icon in the right margin.
+	const aside = useAsideMarker(message.asideId) && !editing ? message.asideId : undefined;
 	// The time and actions keep their own line under the bubble, shown on hover, so
 	// they never sit over the reply's "Worked for" line below. A status leads the
 	// row and keeps it in view.
@@ -1311,11 +1496,13 @@ export function HumanMessage({
 		<div
 			className="group/message relative flex flex-col items-end gap-1"
 			data-chat-message-id={!queued && !editing ? message.id : undefined}
+			data-chat-focus-id={message.id}
 			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
 			data-chat-message-revision={!queued && !editing ? message.revision : undefined}
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
-			{message.authorName ? (
+			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={message.createdAt} queued={queued} /> : null}
+			{message.authorName && !aside ? (
 				<span className="max-w-full truncate px-1 text-xs text-muted-foreground" data-chat-message-author>
 					{message.authorName}
 				</span>
@@ -1364,7 +1551,23 @@ export function HumanMessage({
 							<CloudMessageAttachments attachments={message.cloudAttachments} className="contents" />
 						</AttachmentStrip>
 					) : null}
-					{showBubble ? (
+					{message.fromAside ? (
+						<FromCommentThreadCard thread={message.fromAside} className={cn(animateIn && "chat-human-message-enter")} />
+					) : aside ? (
+						<div className={cn("flex max-w-[min(78%,560px)] flex-col items-start gap-1", animateIn && "chat-human-message-enter")} data-chat-aside={aside}>
+							<div className={asideBoxClass(queued)} data-chat-aside-box="" data-queued={queued ? "" : undefined}>
+								<MentionTintContext.Provider value={NO_MENTION_TINT}>
+									<CollapsibleHumanBody stateKey={visibleMessageText}>
+										{body ? (
+											<div data-chat-message-body="" className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
+												<UserMarkdown text={body} renderText={renderText} />
+											</div>
+										) : null}
+									</CollapsibleHumanBody>
+								</MentionTintContext.Provider>
+							</div>
+						</div>
+					) : showBubble ? (
 						<div
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
@@ -1388,7 +1591,7 @@ export function HumanMessage({
 			{editing ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
-					<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-150 ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
+					<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
 						<MessageTimestamp createdAt={message.createdAt} />
 						{onEdit && onEditStart && message.turnId ? (
 							<Button
@@ -1427,6 +1630,78 @@ export function HumanMessage({
 			{queued ? <QueuedNote /> : null}
 			{message.delivery && message.delivery !== "accepted" && message.delivery !== "sending" ? (
 				<DeliveryNote state={message.delivery} />
+			) : null}
+		</div>
+	);
+}
+
+/** How many comments a "From a comment thread" card shows before "Show all". */
+export const FROM_THREAD_COMMENTS_SHOWN = 3;
+
+/**
+ * A message "Also send to agent" sent, in the sender's bubble: what the agent
+ * was asked to do first, then what the thread is about (the quoted passage,
+ * or the message), then the comments, the first few shown and the rest
+ * behind "Show all". The agent got the same as framed text; this is drawn
+ * from the event's fields, never from that text. A message from an older
+ * control plane has no separate request (it was the last comment), so it
+ * starts at the quote.
+ */
+export function FromCommentThreadCard({ thread, className }: { thread: NonNullable<ConversationMessage["fromAside"]>; className?: string }) {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const total = thread.commentCount ?? thread.comments.length + (thread.omittedComments ?? 0);
+	const hidden = Math.max(0, thread.comments.length - FROM_THREAD_COMMENTS_SHOWN);
+	const shown = expanded ? thread.comments : thread.comments.slice(0, FROM_THREAD_COMMENTS_SHOWN);
+	// The control plane keeps the first comment and the newest ones; the gap is after the first.
+	const omittedAt = thread.omittedComments ? 1 : -1;
+	return (
+		<div className={cn(humanBubbleClass(), "flex min-w-0 flex-col gap-1.5", className)} data-chat-message-body="" data-from-comment-thread={thread.asideId}>
+			<div className="flex items-center gap-1.5 text-caption text-muted-foreground">
+				<MessageSquare aria-hidden="true" className="size-3" />
+				<span>{t("comment.fromThread")}</span>
+				<span className="tabular-nums">· {t("comment.count", { count: total })}</span>
+			</div>
+			{thread.framed ? (
+				<p className={cn("whitespace-pre-wrap break-words text-sm leading-body", thread.requestText ? "font-medium" : "text-muted-foreground")} data-from-comment-request="">
+					{thread.requestText ?? t("comment.card.sentThread")}
+				</p>
+			) : null}
+			{thread.quote || thread.anchorExcerpt ? (
+				// Under a request, the quote is context: a few lines of it (the message is in the conversation).
+				<div className={cn("border-l-2 border-(--color-comment-quote-edge) pl-2 text-control text-foreground/85", thread.framed && "line-clamp-3")} data-from-comment-quote="">
+					{/* The answer's markdown reads as it is drawn: **bold** without its asterisks. */}
+					{thread.quote ? `“${thread.quote}”` : markdownPreviewLines(thread.anchorExcerpt ?? "").join(" ")}
+				</div>
+			) : null}
+			{thread.sinceSent ? (
+				<p className="text-caption text-muted-foreground" data-from-comment-since="">
+					{thread.previouslySentAt ? t("comment.card.earlierSentAt", { time: formatTimeCompact(thread.previouslySentAt) }) : t("comment.card.earlierSent")}
+				</p>
+			) : null}
+			{shown.map((comment, index) => (
+				<Fragment key={`${index}:${comment.authorName}`}>
+					{index === omittedAt ? (
+						<p className="text-caption text-muted-foreground" data-from-comment-omitted="">{t("comment.card.omitted", { count: thread.omittedComments ?? 0 })}</p>
+					) : null}
+					<p className={cn("whitespace-pre-wrap break-words leading-body", thread.framed ? "text-control text-foreground/85" : "text-sm")} data-from-comment-entry="">
+						<span className="mr-1.5 font-medium text-foreground">{comment.authorName}</span>
+						{comment.text}
+					</p>
+				</Fragment>
+			))}
+			{hidden > 0 ? (
+				<Button
+					aria-expanded={expanded}
+					className="w-fit"
+					data-from-comment-toggle=""
+					onClick={() => setExpanded((value) => !value)}
+					size="xs"
+					type="button"
+					variant="link"
+				>
+					{expanded ? t("comment.card.showFewer") : t("comment.card.showAll", { count: thread.comments.length })}
+				</Button>
 			) : null}
 		</div>
 	);
@@ -1542,10 +1817,12 @@ export function AssistantMessage({
 		<div
 			className="group/message relative"
 			data-chat-streaming-output={renderingStreaming ? "" : undefined}
+			// Opening a comment thread on the answer from the threads view lands here.
+			data-chat-focus-id={message.id}
 			data-find-message-id={message.origin !== "automation" && message.origin !== "daemon" ? message.id : undefined}
-			data-chat-message-id={!live && !renderingStreaming ? message.id : undefined}
-			data-chat-message-revision={!live && !renderingStreaming ? message.revision : undefined}
-			data-chat-message-role={!live && !renderingStreaming ? message.role : undefined}
+			data-chat-message-id={!renderingStreaming ? message.id : undefined}
+			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
+			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
 			<div data-chat-message-body=""><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
@@ -1645,7 +1922,7 @@ const LIVE_RECONNECT_CHIP =
  * when the turn settles this row fades out where it is and "Worked for" opens at the
  * top of the turn, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, compaction, reconnect, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -1668,6 +1945,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	compaction?: ConversationActivity;
 	/** The provider is retrying; the row says so in place of the task. */
 	reconnect?: { label: string; detail?: string };
+	/** Optional startup steps revealed when the reader clicks the single-line startup row. */
+	startupPeek?: ReactNode;
 	children?: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -1678,9 +1957,12 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// Per step: the row stays one line, even while the step prints, until the reader
 	// opens it. The next step starts closed again.
 	const [stepChoice, setStepChoice] = useState<{ id: string; open: boolean } | null>(null);
+	const [startupPeekOpen, setStartupPeekOpen] = useState(false);
 	const stepChoices = useContext(LiveStepChoices);
 	const expandable = Boolean(step && !startupLabel && !reconnect && !compacting && liveStepHasDetail(step));
 	const stepOpen = expandable && stepChoice?.id === step?.id && stepChoice!.open;
+	const startupPeekable = Boolean(startupLabel && !failed && startupPeek);
+	const showStartupPeek = startupPeekable && startupPeekOpen;
 	// A finished step stays on the row for a moment before it moves up. It says what
 	// it did ("Read a.ts"), and the shimmer that means "under way" stops.
 	const stepSettled = Boolean(step && isLiveStepKind(step) && !stepInProgress(step));
@@ -1722,10 +2004,10 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 				data-testid="live-working-label"
 				className="flex min-w-0 items-center gap-2 text-sm"
 			>
-				{/* Keyed by kind, so a new kind of label fades in once (see .chat-live-label)
-				    while the text inside updates in place. */}
+				{/* Keyed by kind (and by step text during startup), so a new kind or
+				    startup stage fades in cleanly while the live mark stays mounted. */}
 				{label && labelKind ? (
-					<span key={labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
+					<span key={labelKind === "startup" ? `startup:${label}` : labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
 						{reconnect && !startupLabel ? (
 							<span className={LIVE_RECONNECT_CHIP}>
 								<span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
@@ -1781,6 +2063,14 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						className="absolute inset-0"
 						data-testid="live-working-row"
 					/>
+				) : startupPeekable ? (
+					<Pressable
+						onClick={() => setStartupPeekOpen((open) => !open)}
+						aria-expanded={startupPeekOpen}
+						aria-labelledby={labelId}
+						className="absolute inset-0"
+						data-testid="live-startup-row"
+					/>
 				) : null}
 			</div>
 			<AnimatePresence initial={false}>
@@ -1790,7 +2080,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden rounded-lg"
 					>
 						<LiveStepDetail activity={step} />
@@ -1813,10 +2103,21 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						initial={false}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: "easeOut" }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						{children}
+					</motion.div>
+				) : showStartupPeek ? (
+					<motion.div
+						key="startup-peek"
+						initial={{ height: 0, opacity: 0 }}
+						animate={{ height: "auto", opacity: 1 }}
+						exit={{ height: 0, opacity: 0 }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
+						className="overflow-hidden"
+					>
+						{startupPeek}
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -1832,6 +2133,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 function DeliveryNote({ state }: { state: DeliveryState }) {
 	const copy: Record<DeliveryState, string> = {
 		queued: "Queued — will send when the agent is idle",
+		held: "Sending when ready",
 		sending: "Sending…",
 		accepted: "Delivered",
 		uncertain: "Delivery uncertain — not retried automatically",
@@ -1896,8 +2198,11 @@ export function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
-	else if (renderRef) content = <RenderFrame render={renderRef} />;
-	else if (artifactRef) content = <RenderFrame artifact={artifactRef} foldKey={activity.id} />;
+	else if (renderRef || artifactRef) content = (
+		<div className="min-w-0" data-chat-activity-id={activity.id}>
+			{renderRef ? <RenderFrame render={renderRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
+		</div>
+	);
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
 
 	if (!toolActivity) return content;
@@ -1941,7 +2246,7 @@ export function ActivityTransition({
 					? { opacity: 1 }
 					: { opacity: 0.72 }
 			}
-			transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			onAnimationComplete={() => setSettling(false)}
 		>
 			{children}
@@ -1995,7 +2300,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						<div className="flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
@@ -2134,11 +2439,15 @@ function GenericActivityRow({
 						<StepTarget text={path} title={pathTitle} />
 					</span>
 				) : (
+					// A provider that titles a command with the command line itself (agy and
+					// other ACP agents) puts the whole line here, so the label truncates and
+					// the line stays one hover away. A step label shown whole gets no tooltip.
 					<strong
 						className={cn(
+							"min-w-0 truncate",
 							compactSummary
-								? "activity-row-label shrink-0 text-xs font-normal text-muted-foreground group-hover/activity:text-foreground"
-								: "min-w-0 truncate font-medium",
+								? "activity-row-label text-xs font-normal text-muted-foreground group-hover/activity:text-foreground"
+								: "font-medium",
 							!compactSummary &&
 								(activity.status === "failed"
 									? "text-destructive"
@@ -2147,6 +2456,10 @@ function GenericActivityRow({
 										: "text-foreground"),
 						)}
 						title={compactSummary ? undefined : noticeLabel ?? label}
+						onPointerEnter={compactSummary ? (event) => {
+							const node = event.currentTarget;
+							node.title = node.scrollWidth > node.clientWidth ? label : "";
+						} : undefined}
 					>
 						<ActivityTitle text={noticeLabel ?? label} />
 					</strong>
@@ -2189,7 +2502,7 @@ function GenericActivityRow({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden rounded-lg"
 					>
 						{repeats.length > 0 ? (
@@ -2919,7 +3232,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden rounded-lg"
 					>
 						<McpToolBody activity={activity} />
@@ -3018,7 +3331,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						<div className="flex flex-col gap-1 pb-2.5">
@@ -3278,7 +3591,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						<div className="flex min-w-0 flex-col gap-1 pb-1 pl-5">
@@ -3579,7 +3892,7 @@ function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 			</div>
 			{hint ? <p className="pl-6 text-xs text-muted-foreground">{hint}</p> : null}
 			{output && expanded ? (
-				<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 px-2.5 py-2 font-mono text-[12px] leading-5 text-muted-foreground select-text">{output}</pre>
+				<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 px-2.5 py-2 font-mono text-label leading-5 text-muted-foreground select-text">{output}</pre>
 			) : null}
 		</div>
 	);
@@ -3640,7 +3953,10 @@ export function SteerMessage({
 }) {
 	const [expanded, setExpanded] = useState(false);
 	const annotations = steerAnnotations(activity.detail?.content);
-	const text = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
+	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
+	// Artifact comments steered with the text are drawn as their own line, above it.
+	const carried = parseArtifactCommentMessage(rawText);
+	const text = carried ? carried.message : rawText;
 	const senderSessionId = activity.detail?.senderSessionId?.trim();
 	const senderProjectId = activity.detail?.senderProjectId?.trim();
 	const senderLabel = activity.detail?.senderDisplayName?.trim() || senderSessionId;
@@ -3650,10 +3966,13 @@ export function SteerMessage({
 	const senderHref = senderSessionId && senderProjectId
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
-	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : text;
+	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
 	const { body, attachments } = stagedAttachmentParts(visibleText);
 	// Only the person's own steer is marked; a steer from another session is not theirs.
-	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl);
+	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, activity.detail?.mentions);
+	// Guidance that tags people started an aside: a dashed box, as a message.
+	const asideShown = useAsideMarker(activity.detail?.asideId);
+	const aside = asideShown && !senderSessionId ? activity.detail?.asideId : undefined;
 	const longReport = body.length > ORIGIN_REPORT_COLLAPSE_AT;
 	const preview = longReport
 		? `${body.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH).trimEnd()}…`
@@ -3699,7 +4018,8 @@ export function SteerMessage({
 		</>
 	);
 	return (
-		<div className={cn("flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")}>
+		<div className={cn("flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
+			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
 					label={<>[from {senderHref ? <SessionLabelLink href={senderHref}>{senderLabel}</SessionLabelLink> : senderLabel}]</>}
@@ -3729,8 +4049,20 @@ export function SteerMessage({
 							/>
 						</AttachmentStrip>
 					) : null}
-					{body || (!annotationSummary && attachments.length === 0 && remainingContent.length === 0) ? (
-						<div className="break-words text-sm leading-[1.55] w-fit max-w-[min(78%,560px)] rounded-[10px] bg-raised px-3 py-2.5 text-foreground">
+					{aside ? (
+						<div className="flex max-w-[min(78%,560px)] flex-col items-start gap-1" data-chat-aside={aside}>
+							<div className={cn(asideBoxClass(), "break-words")} data-chat-aside-box="">
+								{body ? (
+									<MentionTintContext.Provider value={NO_MENTION_TINT}>
+										<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
+											<UserMarkdown text={body} renderText={renderText} />
+										</div>
+									</MentionTintContext.Provider>
+								) : null}
+							</div>
+						</div>
+					) : body || (!carried && !annotationSummary && attachments.length === 0 && remainingContent.length === 0) ? (
+						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="">
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
 									<UserMarkdown text={body} renderText={renderText} />
@@ -4394,9 +4726,10 @@ export function TurnChangedFiles({
 			) : null}
 
 			{diff.truncated ? (
-				<p className="px-3 pb-2 text-xs leading-relaxed text-warning">
-					This turn changed more files than Orchestrator lists here.
-					{onReview ? " Use Review for the whole change." : " Open the Files tab for the whole change."}
+				<p className="px-3 pb-2 text-xs leading-relaxed text-muted-foreground">
+					{onReview
+						? "Preview shortened. Open Review for the full diff."
+						: "Preview shortened. Open the Files tab for the full diff."}
 				</p>
 			) : null}
 		</div>

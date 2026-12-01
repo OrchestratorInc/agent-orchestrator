@@ -13,6 +13,7 @@
 import { LAUNCH_EVENT } from "./launchTiming";
 import { SURFACES } from "./surfaces";
 import { ERROR_KINDS, ERROR_PRESENTATIONS, SESSION_OPEN_SOURCES, UI_EVENTS } from "./uiUsage";
+import { perfPropertyNames } from "./uiPerformance";
 
 export const MOBILE_EVENTS = {
 	// Once per UTC day, the phone's counterpart of ao.app.active (desktop) and
@@ -24,6 +25,11 @@ export const MOBILE_EVENTS = {
 	paired: "mobile.app.paired",
 	// The stored config reconnected on launch (no user pairing action).
 	connected: "mobile.app.connected",
+	// Each return to the app, timed until the selected machine's route is
+	// verified again (resumeTiming.ts), and each chat action that had to wait
+	// for that (useConversation.ts).
+	resumeTimed: "mobile.resumes.timed",
+	connectionWaitFinished: "mobile.connection_waits.finished",
 
 	// Onboarding has no skip since the native rebuild (#7838): a start with no
 	// completion is the drop-off. mobile.app.onboarding_skipped is retired.
@@ -38,6 +44,12 @@ export const MOBILE_EVENTS = {
 	// events answer the usage question without a second per-navigation stream.
 	featureUsed: "mobile.app.feature_used",
 
+	// The phone stopped being signed in to its Orchestrator account: the person
+	// signed out, or WorkOS ended the session (an expired session, which the app
+	// then asks to sign in again). And how each sign-in ended.
+	accountSignedOut: "mobile.app.account_signed_out",
+	signInResult: "mobile.app.sign_in_result",
+
 	// UI usage and launch timing, the counterparts of the desktop's
 	// ao.surfaces.viewed, ao.ui.usage_summary, ao.ui.error_shown and
 	// ao.launches.timed. Counted in uiUsage.ts and launchTiming.ts.
@@ -45,6 +57,8 @@ export const MOBILE_EVENTS = {
 	usageSummary: UI_EVENTS.summary,
 	errorShown: UI_EVENTS.errorShown,
 	launchTimed: LAUNCH_EVENT,
+	// Responsiveness per usage window, the counterpart of ao.usage.ui_performance.
+	uiPerformance: UI_EVENTS.performance,
 } as const;
 
 export type MobileEventName = (typeof MOBILE_EVENTS)[keyof typeof MOBILE_EVENTS];
@@ -88,6 +102,19 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 	[MOBILE_EVENTS.connected]: {
 		trigger: { oneOf: ["launch", "reconnect"] },
 	},
+	[MOBILE_EVENTS.resumeTimed]: {
+		outcome: { oneOf: ["connected", "unreachable", "backgrounded"] },
+		route: { oneOf: ["previous", "raced"] },
+		endpoint_kind: { oneOf: ["lan", "tailscale", "tunnel", "relay"] },
+		duration_ms: COUNT,
+		away_seconds: COUNT,
+		had_previous_route: { flag: true },
+	},
+	[MOBILE_EVENTS.connectionWaitFinished]: {
+		action: { oneOf: ["send", "steer", "other"] },
+		outcome: { oneOf: ["connected", "unreachable", "backgrounded", "failed"] },
+		waited_ms: COUNT,
+	},
 	[MOBILE_EVENTS.onboardingStarted]: {},
 	[MOBILE_EVENTS.onboardingCompleted]: {},
 	[MOBILE_EVENTS.notificationOpened]: {
@@ -107,6 +134,12 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		// device; no titles or paths ride on this.
 		mode: { oneOf: ["chat", "tui"] },
 	},
+	[MOBILE_EVENTS.accountSignedOut]: {
+		reason: { oneOf: ["user", "expired"] },
+	},
+	[MOBILE_EVENTS.signInResult]: {
+		result: { oneOf: ["succeeded", "cancelled", "failed", "timed_out"] },
+	},
 	[MOBILE_EVENTS.surfaceViewed]: {
 		surface: { oneOf: SURFACES },
 	},
@@ -115,6 +148,12 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		presentation: { oneOf: ERROR_PRESENTATIONS },
 		error_kind: { oneOf: ERROR_KINDS },
 		surface: { oneOf: SURFACES },
+	},
+	[MOBILE_EVENTS.uiPerformance]: {
+		...Object.fromEntries(perfPropertyNames().map((name) => [name, COUNT])),
+		window_seconds: COUNT,
+		active_seconds: COUNT,
+		flush_reason: { oneOf: ["background", "startup"] },
 	},
 	[MOBILE_EVENTS.launchTimed]: {
 		launch_kind: { oneOf: ["first", "cold", "update"] },

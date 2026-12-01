@@ -11,8 +11,13 @@ export function composerDeliveryPresentation(state: { active: boolean; canSteer:
 	};
 }
 
-export function composerPrimaryAction(state: { active: boolean; hasDraft: boolean; hasAttachments: boolean }): "send" | "stop" {
-	return state.active && !state.hasDraft && !state.hasAttachments ? "stop" : "send";
+/**
+ * Stop takes the primary control only when there is a turn to stop and nothing
+ * to send. Work that merely waits (a Cloud message no worker has taken) is not
+ * stoppable: cancelling it would withdraw the message.
+ */
+export function composerPrimaryAction(state: { stoppable: boolean; hasDraft: boolean; hasAttachments: boolean }): "send" | "stop" {
+	return state.stoppable && !state.hasDraft && !state.hasAttachments ? "stop" : "send";
 }
 
 /** Which modifiers were held with Return on a hardware keyboard. */

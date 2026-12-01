@@ -59,6 +59,7 @@ import type {
 	CloudCpDataRetentionChange,
 	CloudCpPutDataRetentionRequest,
 	CloudCpOrgMembersResponse,
+	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
 	CloudCpBillingSummary,
 	CloudCpPutOrgCoderConfigRequest,
@@ -73,6 +74,12 @@ import type {
 	CloudCpCue,
 	CloudCpCueDefinition,
 	CloudCpInvokeCueResult,
+	CloudCpAutomation,
+	CloudCpAutomationList,
+	CloudCpAutomationRun,
+	CloudCpAutomationRunList,
+	CloudCpCreateAutomationRequest,
+	CloudCpUpdateAutomationRequest,
 	CloudCpProviderConnectionResponse,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
@@ -83,6 +90,22 @@ import type {
 	CloudCpGitHubRepositoriesPage,
 	CloudCpPutAgentConnectionRequest,
 	CloudCpSendMessageRequest,
+	CloudCpSteerTurnRequest,
+	CloudCpMentionCandidates,
+	CloudCpMentionCandidatesQuery,
+	CloudCpAside,
+	CloudCpAsideListResponse,
+	CloudCpAsideCreateRequest,
+	CloudCpAsideReply,
+	CloudCpAsideReplyRequest,
+	CloudCpAsideSentMessage,
+	CloudCpMentionToken,
+	CloudCpAsideThread,
+	CloudCpAsideThreadQuery,
+	CloudCpCommentThreadPage,
+	CloudCpCommentThreadQuery,
+	CloudCpMyNotificationStateChange,
+	CloudCpNotificationPreferences,
 	CloudCpSendMessageResponse,
 	CloudCpSteerTurnResponse,
 	CloudCpEditQueuedMessageRequest,
@@ -142,6 +165,14 @@ import type {
 	CloudCpWorkspaceReviewTreeResponse,
 	CloudCpWorkspaceReviewWriteRequest,
 	CloudCpWorkspaceReviewWriteResponse,
+	CloudCpWorkspaceReviewView,
+	CloudCpWorkspaceBranchesResponse,
+	CloudCpWorkspaceHistoryQuery,
+	CloudCpWorkspaceHistoryResponse,
+	CloudCpWorkspaceCommitSelectionRequest,
+	CloudCpWorkspaceCommitSelectionResponse,
+	CloudCpFileReferenceResolveRequest,
+	CloudCpFileReferenceResolution,
 	CloudCpTerminalTicketRequest,
 	CloudCpTerminalTicketResponse,
 	CloudCpUpdateProjectRequest,
@@ -254,6 +285,17 @@ export interface CloudCpClient {
 	deleteProjectCue(orgId: string, cueId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** Runs a cue into a session: an agent cue is sent there; a command cue comes back to run in a new shell. */
 	invokeProjectCue(orgId: string, cueId: string, sessionId: string, options?: CloudCpMutationOptions): Promise<CloudCpInvokeCueResult>;
+	/** The organization's automations, newest first (offered when offering.features lists automations). */
+	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
+	/** Saves an automation that runs as the caller, with their coding-agent credential. */
+	createAutomation(orgId: string, body: CloudCpCreateAutomationRequest, options?: CloudCpRequestOptions): Promise<{ automation: CloudCpAutomation }>;
+	/** Changes an automation; any change but enabled makes the caller the person it runs as. */
+	updateAutomation(orgId: string, automationId: string, body: CloudCpUpdateAutomationRequest, options?: CloudCpRequestOptions): Promise<{ automation: CloudCpAutomation }>;
+	deleteAutomation(orgId: string, automationId: string, options?: CloudCpRequestOptions): Promise<void>;
+	listAutomationRuns(orgId: string, automationId: string, query?: { limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationRunList>;
+	/** Runs an automation now, as the caller. */
+	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
+	setAutomationSubscription(orgId: string, automationId: string, subscribed: boolean, options?: CloudCpRequestOptions): Promise<{ subscribed: boolean }>;
 	updateProject(
 		orgId: string,
 		projectId: string,
@@ -411,8 +453,12 @@ export interface CloudCpClient {
 	getOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgCoderConfigResponse>;
 	/** The org's plan, its limits, and usage against them. */
 	getBilling(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
-	/** A Stripe Checkout URL that subscribes the org to `plan`. Admins only. */
-	createBillingCheckout(orgId: string, plan: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
+	/**
+	 * A Stripe Checkout URL that subscribes the org to `plan`. Admins only. `interval: "year"`
+	 * subscribes at the plan's yearly price; send it only for an offer that carries `yearly`,
+	 * since a control plane without yearly billing refuses the field.
+	 */
+	createBillingCheckout(orgId: string, plan: string, options?: CloudCpRequestOptions & { interval?: CloudCpBillingInterval }): Promise<CloudCpBillingLinkResponse>;
 	/**
 	 * A Stripe Customer Portal URL for changing plan, card, or cancelling. Admins only.
 	 * `flow: "cancel"` opens the portal straight on cancelling the plan (downgrading to Free).
@@ -510,6 +556,14 @@ export interface CloudCpClient {
 	getWorkspaceReviewDiffs(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewDiffsRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewDiffsResponse>;
 	getWorkspaceReviewRevision(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewRevisionQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewRevisionResponse>;
 	updateWorkspaceReviewFile(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewWriteRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewWriteResponse>;
+	/** The branches and PRs a review can show instead of the worktree. 501 `WORKSPACE_VIEW_UNSUPPORTED` from a worker that predates views. */
+	getWorkspaceBranches(orgId: string, sessionId: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceBranchesResponse>;
+	/** A branch's or PR's commits, newest first, with the tip and base later reads fence to. */
+	getWorkspaceHistory(orgId: string, sessionId: string, query: CloudCpWorkspaceHistoryQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceHistoryResponse>;
+	/** The files picked commits of a view change together (none picked: the view's whole range). */
+	getWorkspaceCommitSelection(orgId: string, sessionId: string, body: CloudCpWorkspaceCommitSelectionRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceCommitSelectionResponse>;
+	/** Where a sent chat file reference's lines are now. A sibling repository's reference names it in the body. */
+	resolveFileReference(orgId: string, sessionId: string, body: CloudCpFileReferenceResolveRequest, options?: CloudCpRequestOptions): Promise<CloudCpFileReferenceResolution>;
 	/** Re-provision a deleted session, keeping its conversation and work intact. */
 	restoreSession(
 		orgId: string,
@@ -557,7 +611,7 @@ export interface CloudCpClient {
 		orgId: string,
 		sessionId: string,
 		turnId: string,
-		body: CloudCpSendMessageRequest,
+		body: CloudCpSteerTurnRequest,
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSteerTurnResponse>;
 	/** Replace a queued message's text and files before the agent starts on it; 409 TURN_NOT_QUEUED once it has. */
@@ -665,6 +719,42 @@ export interface CloudCpClient {
 	listNotificationEvents(orgId: string, after?: number, options?: CloudCpRequestOptions): Promise<CloudCpNotificationEventsResponse>;
 	markNotificationsRead(orgId: string, notificationIds?: string[], options?: CloudCpRequestOptions): Promise<{ updated: number }>;
 	subscribeNotificationEvents(orgId: string, options: CloudCpNotificationEventsOptions): Promise<void>;
+	/** The caller's notifications from every organization, a mentioned guest's included. */
+	listMyNotifications(query?: CloudCpNotificationListQuery, options?: CloudCpRequestOptions): Promise<CloudCpNotificationListResponse>;
+	/** Marks some of the caller's notifications read, in any organization: ids, all, or one session's mentions. */
+	changeMyNotificationState(change: CloudCpMyNotificationStateChange, options?: CloudCpRequestOptions): Promise<{ updated: number }>;
+	/** Which notifications alert the caller on the desktop and the phone. */
+	getMyNotificationPreferences(options?: CloudCpRequestOptions): Promise<CloudCpNotificationPreferences>;
+	/** Changes some of them; answers every preference after the change. */
+	setMyNotificationPreferences(change: Partial<CloudCpNotificationPreferences>, options?: CloudCpRequestOptions): Promise<CloudCpNotificationPreferences>;
+	/** The people and teams a session's @ menu offers; names only, and only people who can open the session. */
+	listMentionCandidates(orgId: string, sessionId: string, query?: CloudCpMentionCandidatesQuery, options?: CloudCpRequestOptions): Promise<CloudCpMentionCandidates>;
+	/** The session's asides as the caller sees them: each tagged message's reply count, unread dot and mute. */
+	listSessionAsides(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpAsideListResponse>;
+	/** One aside: the message that started it and a page of its replies, oldest first. */
+	getSessionAside(orgId: string, sessionId: string, asideId: string, query?: CloudCpAsideThreadQuery, options?: CloudCpRequestOptions): Promise<CloudCpAsideThread>;
+	/** Replies in an aside; anyone who can open the session may, a viewer too. The agent reads it only when the thread is sent with it (sendToAgent). */
+	replyToSessionAside(orgId: string, sessionId: string, asideId: string, body: CloudCpAsideReplyRequest, options?: CloudCpRequestOptions): Promise<{ reply?: CloudCpAsideReply; aside?: CloudCpAside; sentMessage?: CloudCpAsideSentMessage }>;
+	/** Starts a comment thread on one message, with its first comment. Nothing reaches the agent until the thread is sent to it. */
+	createSessionAside(orgId: string, sessionId: string, body: CloudCpAsideCreateRequest, options?: CloudCpRequestOptions): Promise<{ aside: CloudCpAside; reply: CloudCpAsideReply }>;
+	/** Resolves a comment thread without telling the agent. */
+	resolveSessionAside(orgId: string, sessionId: string, asideId: string, options?: CloudCpRequestOptions): Promise<CloudCpAside>;
+	/** Reopens a resolved comment thread. */
+	reopenSessionAside(orgId: string, sessionId: string, asideId: string, options?: CloudCpRequestOptions): Promise<CloudCpAside>;
+	/** Edits one of the caller's own comments. */
+	editSessionAsideReply(orgId: string, sessionId: string, asideId: string, replyId: string, body: { text: string; mentions?: CloudCpMentionToken[] }, options?: CloudCpRequestOptions): Promise<{ reply: CloudCpAsideReply }>;
+	/** Deletes one of the caller's own comments (the first one of a comment thread deletes the thread). */
+	deleteSessionAsideReply(orgId: string, sessionId: string, asideId: string, replyId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Marks the aside read for the caller, with its reply notification. */
+	markSessionAsideRead(orgId: string, sessionId: string, asideId: string, options?: CloudCpRequestOptions): Promise<CloudCpAside>;
+	/** Mutes or unmutes the aside's replies for the caller. */
+	muteSessionAside(orgId: string, sessionId: string, asideId: string, muted: boolean, options?: CloudCpRequestOptions): Promise<CloudCpAside>;
+	/** Marks the aside unread for the caller from the newest comment by someone else ("Mark unread"). */
+	markSessionAsideUnread(orgId: string, sessionId: string, asideId: string, options?: CloudCpRequestOptions): Promise<CloudCpAside>;
+	/** The threads view: the caller's comment threads across their organizations, unread first (GET /me/comment-threads). */
+	listMyCommentThreads(query?: CloudCpCommentThreadQuery, options?: CloudCpRequestOptions): Promise<CloudCpCommentThreadPage>;
+	/** How many open threads are unread for the caller, for the Threads badge. */
+	countMyUnreadCommentThreads(options?: CloudCpRequestOptions): Promise<{ count: number }>;
 
 	createTerminalTicket(
 		orgId: string,
@@ -788,6 +878,14 @@ function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {
 	return url;
 }
 
+/** A review view's query parameters; `commitShas` repeats once per SHA. Undefined fields are left out. */
+function viewQuery(view: CloudCpWorkspaceReviewView): QueryParams {
+	return {
+		branch: view.branch, prNumber: view.prNumber, sourceUrl: view.sourceUrl,
+		expectedTipSha: view.expectedTipSha, expectedBaseSha: view.expectedBaseSha, commitShas: view.commitShas,
+	};
+}
+
 /** The `repository` query parameter of a workspace call; undefined for the main repository. */
 function repositoryQuery(options: CloudCpWorkspaceRequestOptions | undefined): QueryParams | undefined {
 	const repository = options?.repository?.trim();
@@ -798,6 +896,10 @@ function repositoryQuery(options: CloudCpWorkspaceRequestOptions | undefined): Q
 function seg(value: string): string {
 	return encodeURIComponent(value);
 }
+
+/** A view of another branch or a pull request still being prepared: asked again after Retry-After. */
+const VIEW_PREPARING_CODE = "WORKSPACE_VIEW_PREPARING";
+const VIEW_PREPARING_RETRIES = 3;
 
 /** Error codes the control plane uses when a plan does not allow the request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
@@ -918,6 +1020,26 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 	async function requestJson<T>(method: string, path: string, init: SendOptions = {}): Promise<T> {
 		const response = await send(method, path, init);
 		return (await response.json()) as T;
+	}
+
+	// A view of another branch or a pull request may first fetch through the
+	// session's git proxy for longer than the load balancer waits; the control
+	// plane then answers WORKSPACE_VIEW_PREPARING (429, a busy answer with
+	// Retry-After, not a server error) and keeps the fetch running, so asking
+	// again shortly finds it done.
+	async function requestView<T>(method: string, path: string, init: SendOptions = {}): Promise<T> {
+		for (let attempt = 0; ; attempt++) {
+			try {
+				return await requestJson<T>(method, path, init);
+			} catch (error) {
+				if (!(error instanceof CloudCpError) || error.code !== VIEW_PREPARING_CODE || attempt >= VIEW_PREPARING_RETRIES || init.signal?.aborted) throw error;
+				await new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, error.retryAfterMs ?? 3_000);
+					init.signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+				});
+				if (init.signal?.aborted) throw error;
+			}
+		}
 	}
 
 	async function requestVoid(method: string, path: string, init: SendOptions = {}): Promise<void> {
@@ -1056,6 +1178,29 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
+		listAutomations: (orgId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/automations`, {
+				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },
+				signal: o?.signal,
+			}),
+		createAutomation: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/automations`, { body, signal: o?.signal }),
+		updateAutomation: (orgId, automationId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/automations/${seg(automationId)}`, { body, signal: o?.signal }),
+		deleteAutomation: (orgId, automationId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}`, { signal: o?.signal }),
+		listAutomationRuns: (orgId, automationId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/runs`, {
+				query: { limit: query?.limit, cursor: query?.cursor },
+				signal: o?.signal,
+			}),
+		runAutomationNow: (orgId, automationId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/runs`, {
+				signal: o?.signal,
+				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
+			}),
+		setAutomationSubscription: (orgId, automationId, subscribed, o) =>
+			requestJson(subscribed ? "PUT" : "DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/subscription`, { signal: o?.signal }),
 		deleteProject: (orgId, projectId, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
 				signal: o?.signal,
@@ -1189,7 +1334,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
 		getBilling: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing`, { signal: o?.signal }),
 		createBillingCheckout: (orgId, plan, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, { body: { plan }, signal: o?.signal }),
+			requestJson("POST", `/orgs/${seg(orgId)}/billing/checkout`, {
+				// Monthly sends the plan alone, as every control plane accepts.
+				body: o?.interval === "year" ? { plan, interval: "year" } : { plan },
+				signal: o?.signal,
+			}),
 		createBillingPortal: (orgId, flow, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/portal`, { body: flow ? { flow } : {}, signal: o?.signal }),
 		resetBillingUsage: (orgId, o) =>
@@ -1268,23 +1417,39 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				query: { query: query.query, cursor: query.cursor, limit: query.limit, mode: query.mode, ...repositoryQuery(o) }, signal: o?.signal,
 			}),
 		getWorkspaceReviewFile: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
-				query: { path: query.path, scope: query.scope, commitSha: query.commitSha, ...repositoryQuery(o) }, signal: o?.signal,
+			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
+				query: { path: query.path, scope: query.scope, commitSha: query.commitSha, ...viewQuery(query), ...repositoryQuery(o) }, signal: o?.signal,
 			}),
 		getWorkspaceReviewDiffs: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/diffs`, {
+			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/diffs`, {
 				body, query: repositoryQuery(o), signal: o?.signal,
 			}),
 		getWorkspaceReviewRevision: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
+			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
 				query: {
 					path: query.path, scope: query.scope, side: query.side, workspaceVersion: query.workspaceVersion,
-					expectedRevision: query.expectedRevision, commitSha: query.commitSha, ...repositoryQuery(o),
+					expectedRevision: query.expectedRevision, commitSha: query.commitSha, ...viewQuery(query), ...repositoryQuery(o),
 				}, signal: o?.signal,
 			}),
 		updateWorkspaceReviewFile: (orgId, sessionId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
 				body, query: repositoryQuery(o), signal: o?.signal,
+			}),
+		getWorkspaceBranches: (orgId, sessionId, o) =>
+			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/branches`, {
+				query: repositoryQuery(o), signal: o?.signal,
+			}),
+		getWorkspaceHistory: (orgId, sessionId, query, o) =>
+			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/history`, {
+				query: { branch: query.branch, prNumber: query.prNumber, sourceUrl: query.sourceUrl, ...repositoryQuery(o) }, signal: o?.signal,
+			}),
+		getWorkspaceCommitSelection: (orgId, sessionId, body, o) =>
+			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/history/selection`, {
+				body, query: repositoryQuery(o), signal: o?.signal,
+			}),
+		resolveFileReference: (orgId, sessionId, body, o) =>
+			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/conversation/file-references/resolve`, {
+				body, signal: o?.signal,
 			}),
 		restoreSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/restore`, {
@@ -1443,6 +1608,47 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			? requestJson("POST", `/orgs/${seg(orgId)}/notifications/read-all`, { signal: o?.signal })
 			: Promise.all(notificationIds.map((id) => requestJson<{ updated: number }>("PATCH", `/orgs/${seg(orgId)}/notifications/${seg(id)}`, { body: { status: "read" }, signal: o?.signal }))).then((rows) => ({ updated: rows.reduce((total, row) => total + row.updated, 0) })),
 		subscribeNotificationEvents,
+		listMyNotifications: (query, o) => requestJson("GET", "/me/notifications", { query: { status: query?.status, limit: query?.limit, cursor: query?.cursor }, signal: o?.signal }),
+		changeMyNotificationState: (change, o) => requestJson("POST", "/me/notifications/state", { body: change, signal: o?.signal }),
+		getMyNotificationPreferences: (o) => requestJson("GET", "/me/notification-preferences", { signal: o?.signal }),
+		setMyNotificationPreferences: (change, o) => requestJson("PUT", "/me/notification-preferences", { body: change, signal: o?.signal }),
+		listMentionCandidates: (orgId, sessionId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/mention-candidates`, { query: { q: query?.q, limit: query?.limit }, signal: o?.signal }),
+		listSessionAsides: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides`, { signal: o?.signal }),
+		getSessionAside: (orgId, sessionId, asideId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}`, { query: { cursor: query?.cursor, limit: query?.limit }, signal: o?.signal }),
+		// A 403 on a comment (prompt_forbidden, not_author) is about it, not a stale organization.
+		replyToSessionAside: (orgId, sessionId, asideId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}/replies`, { body, resourceForbidden: true, signal: o?.signal }),
+		markSessionAsideRead: (orgId, sessionId, asideId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}/read`, { signal: o?.signal }),
+		muteSessionAside: (orgId, sessionId, asideId, muted, o) =>
+			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}/mute`, { body: { muted }, signal: o?.signal }),
+		createSessionAside: (orgId, sessionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides`, { body, signal: o?.signal }),
+		resolveSessionAside: (orgId, sessionId, asideId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}/resolve`, { signal: o?.signal }),
+		reopenSessionAside: (orgId, sessionId, asideId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}/reopen`, { signal: o?.signal }),
+		editSessionAsideReply: (orgId, sessionId, asideId, replyId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}/replies/${seg(replyId)}`, { body, resourceForbidden: true, signal: o?.signal }),
+		deleteSessionAsideReply: (orgId, sessionId, asideId, replyId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}/replies/${seg(replyId)}`, { resourceForbidden: true, signal: o?.signal }),
+		markSessionAsideUnread: (orgId, sessionId, asideId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/asides/${seg(asideId)}/unread`, { signal: o?.signal }),
+		listMyCommentThreads: (query, o) =>
+			requestJson("GET", "/me/comment-threads", {
+				query: {
+					...(query?.status ? { status: query.status } : {}),
+					...(query?.unread ? { unread: "true" } : {}),
+					...(query?.cursor ? { cursor: query.cursor } : {}),
+					// An explicit 0 is sent (and refused), not read as no limit.
+					limit: query?.limit,
+				},
+				signal: o?.signal,
+			}),
+		countMyUnreadCommentThreads: (o) => requestJson("GET", "/me/comment-threads/unread-count", { signal: o?.signal }),
 
 		createTerminalTicket: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/terminal-ticket`, {

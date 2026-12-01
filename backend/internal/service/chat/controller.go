@@ -89,6 +89,7 @@ type Store interface {
 	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
 	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
+	CleanupOwnedControllerWorkForQuit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
@@ -123,6 +124,7 @@ type Store interface {
 	CompleteEditDelivery(ctx context.Context, conversationID, clientMessageID, sourceBranchID, activeBranchID string, turn domain.ConversationTurn, now time.Time) error
 	RejectEditDelivery(ctx context.Context, conversationID, clientMessageID string, kind domain.ConversationEditRejectionKind, message string, now time.Time) error
 	CancelQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) error
+	DropQueuedTurns(ctx context.Context, conversationID string, cutoff, now time.Time) (int64, error)
 	CancelAllQueuedTurns(ctx context.Context, conversationID string, now time.Time) (int, error)
 	CancelQueuedTurnByID(ctx context.Context, conversationID, turnID string, now time.Time) error
 	QueuedTurnMessage(ctx context.Context, conversationID, turnID string) (domain.ConversationMessage, error)
@@ -223,7 +225,11 @@ type Controller struct {
 	// workspacePath is the worktree whose files are snapshotted before each turn
 	// and restored by a rollback.
 	workspacePath string
-	started       time.Time
+	// dataDir holds the session's shared skills; a review's controller has none.
+	dataDir string
+	// skillSharing reports the skill sharing setting; nil is off.
+	skillSharing func(context.Context) bool
+	started      time.Time
 
 	conv                   ports.ChatConversation
 	backgroundMu           sync.Mutex
@@ -314,9 +320,10 @@ type Controller struct {
 	// queue that interrupt cancels. Zero means nothing is being cancelled.
 	cancelQueuedAt time.Time
 	// handoff closes source-controller intake while ownership is being changed.
-	// Interface drain keeps dispatching accepted rows; interface interrupt and an
-	// idle branch mutation stop dispatch entirely. The target controller is not
-	// started until this controller reports quiescent and is closed.
+	// Interface drain keeps dispatching accepted rows, except a held queue during
+	// an account move; interface interrupt and an idle branch mutation stop
+	// dispatch entirely. The target controller is not started until this
+	// controller reports quiescent and is closed.
 	handoff controllerHandoff
 	// handoffInterrupted is the provider turn an interrupt-policy handoff
 	// stopped, so the move can say on that exact turn why it ended.
@@ -328,6 +335,7 @@ type Controller struct {
 	preserveProviderOnStop bool
 	transportInterrupted   bool
 	explicitClose          bool
+	quitStop               bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -1071,6 +1079,20 @@ type nativeHistoryTurn struct {
 	activities     map[string]int
 	// steers counts the user-message fingerprints of inputs steered into this turn.
 	steers map[string]int
+	// assistantText holds the turn's assistant messages, in order.
+	assistantText []string
+}
+
+// nativeHistoryReplyText is a turn's whole reply without whitespace, so it
+// compares the same however the reply was divided into messages.
+func nativeHistoryReplyText(parts []string) string {
+	var text strings.Builder
+	for _, part := range parts {
+		for _, field := range strings.Fields(part) {
+			text.WriteString(field)
+		}
+	}
+	return text.String()
 }
 
 func nativeHistoryMessageFingerprint(role domain.MessageRole, text string) string {
@@ -1210,6 +1232,9 @@ func indexNativeHistoryTurnsForHarness(
 			continue
 		}
 		candidate.messages[nativeHistoryFingerprintForHarness(harness, message.Role, nativeHistoryMessageText(message))]++
+		if message.Role == domain.MessageRoleAssistant {
+			candidate.assistantText = append(candidate.assistantText, message.Text)
+		}
 		rememberProviderItem(message.ProviderItemID, candidate)
 		if message.Role == domain.MessageRoleUser && candidate.text == "" {
 			candidate.text = nativeHistoryMessageText(message)
@@ -1480,6 +1505,21 @@ func reconcileNativeHistoryForHarness(
 		}
 		return match
 	}
+	// A steer taken mid-reply ends AO's live message where it arrived. The
+	// provider's own history keeps that reply whole, or divides it elsewhere, so
+	// no replayed message equals a recorded one. When the turn's whole replayed
+	// reply is the reply AO recorded in parts, all of it is already projected.
+	replayedReply := make(map[*nativeHistoryTurn][]string)
+	for _, event := range events {
+		if candidate := mapped[event.ProviderTurnID]; candidate != nil && event.Kind == ports.ChatEventMessageCompleted {
+			replayedReply[candidate] = append(replayedReply[candidate], event.Text)
+		}
+	}
+	sameReply := make(map[*nativeHistoryTurn]bool)
+	for candidate, parts := range replayedReply {
+		sameReply[candidate] = len(candidate.steers) > 0 && len(candidate.assistantText) > 1 &&
+			nativeHistoryReplyText(parts) == nativeHistoryReplyText(candidate.assistantText)
+	}
 	// A native provider may omit persisted item ids even though its live stream
 	// supplied them. Codex does this today: a live assistant message can be
 	// `msg_...`, while thread/read later calls the same item `item-2`. Stable turn
@@ -1509,6 +1549,9 @@ func reconcileNativeHistoryForHarness(
 		}
 		if fingerprint, ok := nativeHistoryEventFingerprintForHarness(harness, event); ok && candidate.messages[fingerprint] > 0 {
 			candidate.messages[fingerprint]--
+			matched = true
+		}
+		if event.Kind == ports.ChatEventMessageCompleted && sameReply[candidate] {
 			matched = true
 		}
 		if event.Kind == ports.ChatEventActivityCompleted {
@@ -1686,6 +1729,11 @@ func (c *Controller) sendLocked(
 			queuedAhead = true
 		} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
 			return domain.ConversationTurn{}, err
+		}
+		if !queuedAhead && !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
+			if queuedAhead, err = c.queueHeld(ctx); err != nil {
+				return domain.ConversationTurn{}, err
+			}
 		}
 	}
 	shouldQueue := queueWhenBusy && (c.busy() || queuedAhead)
@@ -2086,7 +2134,7 @@ func (c *Controller) dispatch(
 	// setting that only applied when the user pressed send would silently stop
 	// applying exactly when they were not watching.
 	msg.Settings = c.turnSettings()
-	msg = excerptDeliveryMessage(msg)
+	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
 	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
 		if len(followers) > 0 {
@@ -2143,8 +2191,13 @@ func (c *Controller) dispatch(
 		// provider id, so looking one up by the empty string would hit whichever
 		// undispatched turn the database returned first.
 		completedAt := c.now()
-		if settleErr := c.store.SettleTurnByID(
-			ctx, turnID, domain.TurnStateFailed, err.Error(), completedAt); settleErr != nil {
+		var settleErr error
+		if holds, ok := c.store.(queueHoldStore); ok {
+			settleErr = holds.SettleRefusedBatchLead(ctx, turnID, followers, err.Error(), completedAt)
+		} else {
+			settleErr = c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, err.Error(), completedAt)
+		}
+		if settleErr != nil {
 			c.log.Error("failed to settle turn after send error", "error", settleErr)
 		}
 		return domain.ConversationTurn{
@@ -2405,6 +2458,9 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	if !allowDispatch {
 		return nil
 	}
+	if held, err := c.queueHeld(ctx); err != nil || held {
+		return err
+	}
 
 	take := limit
 	for {
@@ -2564,7 +2620,23 @@ func (c *Controller) BeginHandoff(
 				c.AbortHandoff()
 				return fmt.Errorf("check queued turns before handoff: %w", err)
 			case policy == domain.SessionInterfaceTransitionDrain:
-				if err := c.drainLocked(ctx, true); err != nil {
+				held, err := c.queueHeld(ctx)
+				if err == nil && held {
+					var transition domain.SessionInterfaceTransition
+					var active bool
+					transition, active, err = activeTransition(ctx, c.store, c.sessionID)
+					if err == nil && transition.AccountMove() {
+						c.sendMu.Unlock()
+						return nil
+					}
+					if err == nil && active {
+						err = releaseHeldQueue(ctx, c.store, c.conversation.ID)
+					}
+				}
+				if err == nil {
+					err = c.drainLocked(ctx, true)
+				}
+				if err != nil {
 					c.sendMu.Unlock()
 					c.AbortHandoff()
 					return fmt.Errorf("drain queued turns during handoff: %w", err)
@@ -2987,8 +3059,15 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			return fmt.Errorf("check running turns: %w", err)
 		}
 		if len(providerTurnIDs) == 0 {
+			var dropped int64
+			if expectedTurnID != "" {
+				dropped, err = c.store.DropQueuedTurns(ctx, c.conversation.ID, cutoff, c.now())
+			}
 			c.sendMu.Unlock()
-			return ErrNoActiveTurn
+			if err == nil && dropped == 0 {
+				err = ErrNoActiveTurn
+			}
+			return err
 		}
 		// The list uses the snapshot's visibility and ordering rules, so its first
 		// row is the same running turn whose Working bar the user pressed Stop on.
@@ -3484,9 +3563,22 @@ func (c *Controller) projectUnit(
 	return true
 }
 
+func (c *Controller) markQuitStop() {
+	c.mu.Lock()
+	c.quitStop = true
+	c.mu.Unlock()
+}
+
 func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Time) error {
 	if c.reviewID != "" {
 		_, err := c.store.CleanupOwnedReviewControllerWork(ctx, c.reviewID, c.conversation.ID, c.generation, now)
+		return err
+	}
+	c.mu.Lock()
+	quitStop := c.quitStop
+	c.mu.Unlock()
+	if quitStop {
+		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 		return err
 	}
 	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
@@ -3659,11 +3751,18 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if event.ProviderTurnID == "" || event.Text == "" {
 			return nil
 		}
+		// A transcript records no sender. A prompt that is, whole, AO Cloud's
+		// pull request feedback (a session moved here from AO Cloud) is AO's,
+		// and reads as the event it reports, not as the person's message.
+		origin := domain.MessageOriginHuman
+		if domain.IsCloudPullRequestFeedback(event.Text) {
+			origin = domain.MessageOriginAutomation
+		}
 		err := c.store.AppendImportedUserMessage(ctx, c.conversation.ID, event.ProviderTurnID,
 			domain.ConversationMessage{
 				ID:              c.newID(),
 				Role:            domain.MessageRoleUser,
-				Origin:          domain.MessageOriginHuman,
+				Origin:          origin,
 				Text:            event.Text,
 				ProviderItemID:  event.ProviderItemID,
 				ClientMessageID: event.ClientMessageID,
@@ -3696,6 +3795,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		if err := c.store.SettleTurnWithFailureCode(
 			ctx, c.conversation.ID, event.ProviderTurnID, state, message, failureCode, event.UsageLimitResetsAt, now); err != nil {
 			return err
+		}
+		if holds, ok := c.store.(queueHoldStore); ok && (state == domain.TurnStateCompleted || errors.Is(event.Err, ports.ErrChatPromptStalled)) &&
+			(event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()) {
+			if err := holds.ReleaseConversationQueueAfterTurn(ctx, c.conversation.ID, event.ProviderTurnID); err != nil {
+				return err
+			}
 		}
 		if event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID() {
 			// Best effort: a turn that ends without its artifact list still ended.
@@ -3852,7 +3957,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Kind:           domain.ActivityKindPlan,
 				Status:         planActivityStatus(*event.Plan),
 				Summary:        event.Summary,
-				Detail:         planDetail(*event.Plan, now),
+				Detail:         withSubagentLink(planDetail(*event.Plan, now), event.Detail),
 				ProviderItemID: itemID,
 			}, now); err != nil {
 			return err
@@ -4061,7 +4166,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Kind:    domain.ActivityKindError,
 				Status:  domain.ActivityStatusFailed,
 				Summary: message,
-				Detail:  detail,
+				Detail:  withSubagentLink(detail, event.Detail),
 			}, now)
 
 	default:
@@ -4580,6 +4685,32 @@ func planActivityStatus(plan domain.ConversationPlan) domain.ActivityStatus {
 		}
 	}
 	return domain.ActivityStatusCompleted
+}
+
+// withSubagentLink keeps the launch a subagent's plan or fatal error belongs to. A
+// driver that files a child's work under its launch names it on the event, and the
+// row then reads as one of that child's steps rather than as the parent's.
+func withSubagentLink(detail, from []byte) []byte {
+	var link struct {
+		Parent    string `json:"parentProviderItemId"`
+		ChildTurn bool   `json:"childTurn"`
+	}
+	if len(from) == 0 || json.Unmarshal(from, &link) != nil || link.Parent == "" {
+		return detail
+	}
+	fields := map[string]any{}
+	if json.Unmarshal(detail, &fields) != nil {
+		return detail
+	}
+	fields["parentProviderItemId"] = link.Parent
+	if link.ChildTurn {
+		fields["childTurn"] = true
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return detail
+	}
+	return encoded
 }
 
 // planDetail is the plan's typed payload. The steps go in as structure rather than
