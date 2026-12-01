@@ -90,6 +90,10 @@ type ListFilter struct {
 	// and has the page report how many sessions match. Empty keeps every
 	// session.
 	PRState domain.PRState
+	// BotID keeps the sessions of one bot, its home session included.
+	BotID domain.BotID
+	// ParentSessionID keeps the sessions that session started.
+	ParentSessionID domain.SessionID
 }
 
 // commander is the command-side surface Service delegates to: the
@@ -632,7 +636,8 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionStandaloneFeatureCheckCauses, errid.ServiceSessionCauseRequestInvalid,
 				apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil))
 		}
-		if cfg.Harness == "" {
+		// A bot session takes its agent from the bot when none is named.
+		if cfg.Harness == "" && !s.isBotSpawn(ctx, cfg) {
 			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionHarnessRequiredCheckCauses, errid.ServiceSessionCauseRequestInvalid,
 				apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil))
 		}
@@ -671,6 +676,24 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		return domain.Session{}, 0, 0, err
 	}
 	return sess, promptBytes, systemPromptBytes, nil
+}
+
+// isBotSpawn reports a project-less spawn that runs on the bot path: a bot's
+// home session, a worker naming bot repos, or a worker a bot's session starts.
+// The session manager resolves its bot and agent; this only lifts the
+// standalone harness requirement.
+func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
+	if cfg.ProjectID != "" {
+		return false
+	}
+	if cfg.BotID != "" || len(cfg.BotRepoNames) > 0 {
+		return true
+	}
+	if cfg.ParentSessionID == "" || s.store == nil {
+		return false
+	}
+	parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
+	return err == nil && found && parent.ProjectID == "" && parent.BotID != ""
 }
 
 // spawnWithTelemetry is the only path from the service into manager.Spawn, so
@@ -2029,6 +2052,12 @@ func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 	if filter.Fresh && rec.IsTerminated {
 		return false
 	}
+	if filter.BotID != "" && rec.BotID != filter.BotID {
+		return false
+	}
+	if filter.ParentSessionID != "" && rec.ParentSessionID != filter.ParentSessionID {
+		return false
+	}
 	return true
 }
 
@@ -2267,6 +2296,22 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrBotChatOnly):
 		return apierr.Conflict("BOT_CHAT_ONLY",
 			"A bot's sessions run in Chat only; they cannot switch to a terminal", nil)
+	case errors.Is(err, sessionmanager.ErrBotSpawnNeedsRepo):
+		return apierr.Invalid("BOT_REPO_REQUIRED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotRepoNotAllowed):
+		return apierr.Invalid("BOT_REPO_NOT_ALLOWED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotRepoOutsideBot):
+		return apierr.Invalid("BOT_REPO_OUTSIDE_BOT", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
+		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
+		return apierr.Invalid("BOT_AGENT_REQUIRED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotSessionUnsupported):
+		return apierr.Conflict("BOT_SESSION_UNSUPPORTED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotsUnavailable):
+		return apierr.Unavailable("BOTS_UNAVAILABLE", err.Error())
+	case errors.Is(err, domain.ErrBotNotFound):
+		return apierr.NotFound("BOT_NOT_FOUND", "Bot not found")
 	case errors.Is(err, sessionmanager.ErrInterfaceAlreadySelected):
 		return apierr.Conflict("INTERFACE_ALREADY_SELECTED",
 			"The session is already using the requested interface", nil)
