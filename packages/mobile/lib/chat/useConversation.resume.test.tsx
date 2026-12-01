@@ -237,3 +237,22 @@ it("never shows one conversation's changed options in the next one", async () =>
 	});
 	expect(conversation.configOptions).toEqual([]);
 });
+
+// An action waiting for the connection in one conversation that fails after
+// the screen has moved to the next one: its error and busy state are the
+// first conversation's, so the next one must not show them.
+it("never shows one conversation's failed action in the next one", async () => {
+	let reject!: (error: Error) => void;
+	const connection = new Promise<ServerConfig>((_resolve, rejectWith) => { reject = rejectWith; });
+	await act(async () => { renderer = create(<Harness cfg={null} machine="host.a" id="first" waitForConnection={() => connection} />); });
+	let interrupted: Promise<void> | undefined;
+	await act(async () => { interrupted = conversation.interrupt(); interrupted.catch(() => {}); });
+	expect(conversation.pendingActions).toEqual(["interrupt"]);
+
+	await act(async () => renderer!.update(<Harness cfg={null} machine="host.a" id="second" waitForConnection={() => connection} />));
+	expect(conversation.pendingActions).toEqual([]);
+	await act(async () => { reject(new Error("Couldn't reach A.")); await interrupted!.catch(() => {}); });
+	expect(conversation.actionError).toBeUndefined();
+	expect(conversation.actionErrors).toEqual({});
+	expect(conversation.pendingActions).toEqual([]);
+});

@@ -441,6 +441,11 @@ export function useMobileConversation(
 		setPendingSends([]);
 		setCompletedRetry(undefined);
 		setDiscardedSend(undefined);
+		// Another conversation's actions (busy, failed) are not this one's.
+		setPendingActions([]);
+		setActionError(undefined);
+		setActionErrors({});
+		setActionCodes({});
 		if (!pendingKey) return;
 		let active = true;
 		void readPendingSend(pendingKey).then((saved) => {
@@ -537,24 +542,31 @@ export function useMobileConversation(
 		// `banner: false` keeps a failure out of the screen banner when the control
 		// that acted already shows it in place (the inline message editor).
 		async <T,>(kind: ConversationAction, action: () => Promise<T>, resetHistoricalPages = false, banner = true): Promise<T> => {
+			// The conversation the action started in: an action that waited for the
+			// connection can end after the screen moved to another one, whose busy
+			// and error state it must not touch.
+			const key = pendingKeyRef.current;
+			const here = () => pendingKeyRef.current === key;
 			setPendingActions((old) => old.includes(kind) ? old : [...old, kind]);
 			setActionError(undefined);
 			setActionErrors((old) => ({ ...old, [kind]: undefined }));
 			setActionCodes((old) => ({ ...old, [kind]: undefined }));
 			try {
 				const result = await action();
-				if (resetHistoricalPages) setPages(discardHistoricalPages);
+				if (resetHistoricalPages && here()) setPages(discardHistoricalPages);
 				await refresh();
 				return result;
 			} catch (cause) {
 				const message = conversationActionError(cause);
-				if (banner) setActionError(message);
-				setActionErrors((old) => ({ ...old, [kind]: message }));
 				const code = conversationErrorCode(cause);
-				setActionCodes((old) => ({ ...old, [kind]: code }));
+				if (here()) {
+					if (banner) setActionError(message);
+					setActionErrors((old) => ({ ...old, [kind]: message }));
+					setActionCodes((old) => ({ ...old, [kind]: code }));
+				}
 				throw Object.assign(new Error(message), { code });
 			} finally {
-				setPendingActions((old) => old.filter((candidate) => candidate !== kind));
+				if (here()) setPendingActions((old) => old.filter((candidate) => candidate !== kind));
 			}
 		},
 		[refresh],
@@ -609,7 +621,7 @@ export function useMobileConversation(
 				await refresh();
 			} catch (cause) {
 				const message = conversationActionError(cause);
-				if (pending.kind === "steer") setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
+				if (pending.kind === "steer" && pendingKeyRef.current === pendingKey) setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
 				// The record stays for the banner's Retry, which resends it under the
 				// same key: the composer leaves it to that (ChatComposer's `deliveryUncertain`).
