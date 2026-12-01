@@ -10,6 +10,9 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	useUpdateBot: () => ({ mutate: update, isPending: false, error: null, reset: vi.fn() }),
 	useReplaceBotRepos: () => ({ mutateAsync: replace, isPending: false, error: null }),
 }));
+vi.mock("./DeleteBotDialog", () => ({
+	DeleteBotDialog: ({ open, bot }: { open: boolean; bot: { name: string } }) => (open ? <div role="alertdialog">Delete {bot.name}?</div> : null),
+}));
 vi.mock("./BotSessionList", () => ({ BotSessionList: () => <p>sessions</p> }));
 vi.mock("./BotRepoAdder", () => ({
 	BotRepoAdder: ({ onAdd }: { onAdd: (path: string) => void }) => <button type="button" onClick={() => onAdd("/src/new")}>Add repo</button>,
@@ -79,5 +82,18 @@ describe("BotPanel", () => {
 		expect(screen.getByText("Keep CI green")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
 		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("Keep CI green");
+	});
+
+	it("shows the bot's agent read-only", () => {
+		render(<BotPanel bot={{ ...bot, settings: { version: 1, orchestrator: { agent: "codex" }, worker: { agent: "codex" } } }} />);
+		expect(screen.getByRole("region", { name: "Agent" })).toHaveTextContent("Codex");
+		expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+	});
+
+	it("asks before deleting the bot", async () => {
+		render(<BotPanel bot={bot} />);
+		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Delete bot" }));
+		expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete Bot 3?");
 	});
 });

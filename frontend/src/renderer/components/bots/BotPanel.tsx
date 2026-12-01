@@ -1,8 +1,10 @@
-import { X } from "lucide-react";
+import { Bot as BotIcon, Trash2, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
+import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
+import { InfoRow } from "../InspectorInfoRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -10,6 +12,7 @@ import { BotColorPicker } from "./BotColorPicker";
 import { BotMascot } from "./BotMascot";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { BotSessionList } from "./BotSessionList";
+import { DeleteBotDialog } from "./DeleteBotDialog";
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
 	return (
@@ -158,6 +161,8 @@ function ReposSection({ bot }: { bot: Bot }) {
 export function BotPanel({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
+	const [deleting, setDeleting] = useState(false);
+	const agent = bot.settings.orchestrator?.agent || bot.settings.worker?.agent;
 	return (
 		<div className="flex flex-col gap-6 p-4">
 			<div className="flex items-center gap-3">
@@ -173,6 +178,18 @@ export function BotPanel({ bot }: { bot: Bot }) {
 				<BotSessionList botId={bot.id} homeSessionId={bot.homeSessionId} />
 			</Section>
 			<ObjectiveSection bot={bot} />
+			{agent ? (
+				<Section title={t("bots.agent")}>
+					<InfoRow icon={BotIcon} label={agentLabel(agent)} />
+				</Section>
+			) : null}
+			<div>
+				<Button variant="destructive-ghost" size="sm" onClick={() => setDeleting(true)}>
+					<Trash2 aria-hidden="true" />
+					{t("bots.delete.action")}
+				</Button>
+			</div>
+			<DeleteBotDialog bot={bot} open={deleting} onOpenChange={setDeleting} />
 		</div>
 	);
 }
