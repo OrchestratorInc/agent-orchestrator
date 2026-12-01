@@ -8,7 +8,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { apiClient } from "../lib/api-client";
+import { apiClient, apiErrorCode } from "../lib/api-client";
 import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
 
 export type Bot = components["schemas"]["BotResponse"];
@@ -131,9 +131,14 @@ function useBotMutation<TInput>(mutationFn: (input: TInput) => Promise<Bot>) {
 
 /** Creates a bot and its home session. */
 export function useCreateBot() {
+	const queryClient = useQueryClient();
 	return useBotMutation(async (input: CreateBotInput) => {
 		const { data, error } = await apiClient.POST("/api/v1/bots", { body: input });
-		if (error) throw error;
+		if (error) {
+			// The bot exists without a home session: list it so it can be deleted.
+			if (apiErrorCode(error) === "BOT_CREATE_INCOMPLETE") void queryClient.invalidateQueries({ queryKey: botsQueryKey });
+			throw error;
+		}
 		return data.bot;
 	});
 }
