@@ -48,7 +48,8 @@ export type CloudState = {
 	notificationsUnread: number;
 	/** Harnesses that can start in Chat; the rest start in the terminal. */
 	chatHarnesses: readonly string[];
-	signIn(): Promise<Account | null>;
+	/** `resume` reopens a sign-in still open in the browser (Android). */
+	signIn(options?: { resume?: boolean }): Promise<Account | null>;
 	/**
 	 * Stops Orchestrator Cloud pushing to this phone, then signs out. Throws
 	 * CloudPushRemovalError, still signed in, when the push registration
@@ -361,7 +362,14 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (value.kind === "expired") adopt(null, value.account);
 			else adopt(value.kind === "signed-in" || value.kind === "refreshing" ? value.account : null);
 		}).catch(() => { if (mounted) adopt(null); });
-		const off = onAccountChange((value, change) => { if (mounted) adopt(value, change?.expired ? adopted.current ?? undefined : undefined); });
+		const off = onAccountChange((value, change) => {
+			if (!mounted) return;
+			adopt(value, change?.expired ? adopted.current ?? undefined : undefined);
+			// However the sign-in finished (a callback may even have started the
+			// app), the account's machines come in: Settings, onboarding and the
+			// store's periodic sync share this one sync.
+			if (value) void syncAccountHosts(value).catch(() => {});
+		});
 		return () => { mounted = false; off(); };
 	}, [adopt]);
 
@@ -409,12 +417,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		};
 	}, []);
 
-	const signIn = useCallback(async () => {
-		const value = await signInToAccount();
-		// Same account sync Settings runs: machines linked to this account appear too.
-		if (value) void syncAccountHosts(value).catch(() => {});
-		return value;
-	}, []);
+	const signIn = useCallback((options?: { resume?: boolean }) => signInToAccount(options), []);
 
 	// Push devices belong to the account, not an organization, so this runs
 	// whether or not one was resolved.

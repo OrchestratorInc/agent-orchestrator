@@ -16,7 +16,8 @@ const fixtures = vi.hoisted(() => ({
 	accountState: undefined as undefined | { kind: string; account?: { email: string; name?: string; avatarUrl?: string } },
 	derivedState: { from: undefined as unknown, state: undefined as unknown },
 	accountListeners: new Set<() => void>(),
-	signIn: vi.fn(async (): Promise<unknown> => null),
+	signIn: vi.fn(async (_options?: unknown): Promise<unknown> => null),
+	cancelSignIn: vi.fn(async () => {}),
 	syncAccountHosts: vi.fn(async (): Promise<unknown> => undefined),
 	signOut: vi.fn(async (_options?: unknown) => {}),
 	CloudPushRemovalError: undefined as unknown as new (options?: { expired?: boolean }) => Error,
@@ -92,6 +93,7 @@ vi.mock("./account", async () => {
 		loadAccount: async () => fixtures.account,
 		signInToAccount: (...args: unknown[]) => fixtures.signIn(...(args as [])),
 		signOutOfAccount: fixtures.signOut,
+		cancelSignIn: () => fixtures.cancelSignIn(),
 		getAccountState: snapshot,
 		useAccountState: () => React.useSyncExternalStore(subscribe, snapshot),
 	};
@@ -158,6 +160,7 @@ beforeEach(() => {
 	fixtures.accountState = undefined;
 	fixtures.accountListeners.clear();
 	fixtures.signIn.mockReset().mockImplementation(async () => null);
+	fixtures.cancelSignIn.mockClear();
 	fixtures.syncAccountHosts.mockReset().mockImplementation(async () => undefined);
 	fixtures.config = null;
 	fixtures.pushStatus = { supported: true, granted: false, canAskAgain: true, registered: false };
@@ -511,6 +514,44 @@ describe("Settings", () => {
 		expect(root.findByType("SettingsAccountRow" as never).props).toMatchObject({ status: undefined, action: undefined, onPress: undefined });
 	});
 
+	// Android: back in the app with the sign-in still open in the browser (an
+	// email code to read). Not failed and not spinning: continue it or cancel.
+	it("offers to continue a first sign-in left in the browser, or cancel it", async () => {
+		fixtures.accountState = { kind: "signing-in", waitingForBrowser: true } as never;
+		const root = await renderSettings();
+		expect(rowsOf(section(root, "Account")).map((node) => node.props.label)).toEqual(["Continue signing in", "Cancel sign-in"]);
+		await act(async () => { row(root, "Continue signing in").props.onPress(); });
+		expect(fixtures.signIn).toHaveBeenCalledWith({ resume: true });
+		await act(async () => { row(root, "Cancel sign-in").props.onPress(); });
+		expect(fixtures.cancelSignIn).toHaveBeenCalledOnce();
+	});
+
+	// With a person to show, their own row follows the sign-in: one row, not two.
+	it("follows a person's sign-in left in the browser on their own row", async () => {
+		const person = { email: "me@example.com", name: "Prasad Ware" };
+		fixtures.accountState = { kind: "signing-in", account: person, waitingForBrowser: true } as never;
+		const root = await renderSettings();
+		const account = section(root, "Account");
+		const rows = account.findAll((node) => ["SettingsAccountRow", "SettingsButtonRow"].includes(node.type as unknown as string));
+		expect(rows.map((node) => node.props.label ?? node.props.name)).toEqual(["Prasad Ware", "Cancel sign-in", "Sign out"]);
+		const accountRow = account.findByType("SettingsAccountRow" as never);
+		expect(accountRow.props).toMatchObject({ status: { label: "Waiting for the browser" }, action: "Continue" });
+		await act(async () => { accountRow.props.onPress(); });
+		expect(fixtures.signIn).toHaveBeenCalledWith({ resume: true });
+	});
+
+	it("says a sign-in didn't finish on the person's row, with the way to try again", async () => {
+		const person = { email: "me@example.com", name: "Prasad Ware" };
+		fixtures.accountState = { kind: "sign-in-failed", account: person, message: "This sign-in couldn't be verified. Try again." } as never;
+		const root = await renderSettings();
+		const account = section(root, "Account");
+		const rows = account.findAll((node) => ["SettingsAccountRow", "SettingsButtonRow"].includes(node.type as unknown as string));
+		expect(rows.map((node) => node.props.label ?? node.props.name)).toEqual(["Prasad Ware", "Sign out"]);
+		const accountRow = account.findByType("SettingsAccountRow" as never);
+		expect(accountRow.props).toMatchObject({ status: { label: "Sign-in didn't finish", tone: "bad" }, action: "Try again" });
+		await act(async () => { accountRow.props.onPress(); });
+		expect(fixtures.signIn).toHaveBeenCalledWith(undefined);
+	});
 
 	// Settings is the first page of its own stack on iOS, so it adds the back
 	// chevron UIKit wouldn't draw there (lib/StackRootBack). Android's header
