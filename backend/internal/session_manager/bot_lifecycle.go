@@ -184,7 +184,7 @@ func (m *Manager) restoreBot(ctx context.Context, rec domain.SessionRecord) (Res
 	if rec.Metadata.WorkspacePath == "" || strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrIncompleteHandle)
 	}
-	src, err := m.placeBotSession(ctx, rec)
+	src, err := m.placeBotSession(ctx, rec, false)
 	if err != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: workspace: %w", id, err)
 	}
@@ -202,7 +202,7 @@ func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec dom
 	} else if strings.TrimSpace(rec.Metadata.ProviderConversationID) == "" {
 		return RestoreResult{}, fmt.Errorf("%s %s: %w", operation, rec.ID, ErrIncompleteHandle)
 	}
-	src, err := m.placeBotSession(ctx, rec)
+	src, err := m.placeBotSession(ctx, rec, false)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("workspace", fmt.Errorf("%s %s: workspace: %w", operation, rec.ID, err))
 	}
@@ -216,8 +216,10 @@ func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec dom
 // and worktrees are there. A home session first drops copies of repos the bot
 // no longer has under that name, then its copies move to their repo's default
 // branch. A worker worktree made again here gets its repo's setup, as at
-// spawn.
-func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord) (SessionSource, error) {
+// spawn. A copy that cannot be moved (it holds changes, say) only warns when
+// starting the session, so a home session still starts; with strictRefresh it
+// fails, for a caller that must not go on with stale copies.
+func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord, strictRefresh bool) (SessionSource, error) {
 	src, err := m.sessionSource(ctx, rec)
 	if err != nil {
 		return SessionSource{}, err
@@ -267,6 +269,9 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord)
 	}
 	if src.Kind == domain.KindBot {
 		if err := m.botWorkspace().Refresh(ctx, src.Folder, src.WorkRepos()); err != nil {
+			if strictRefresh {
+				return SessionSource{}, fmt.Errorf("refresh repo copies: %w", err)
+			}
 			m.logger.Warn("bot home: refresh repo copies", "sessionID", rec.ID, "error", err)
 		}
 	}
@@ -517,8 +522,9 @@ func (m *Manager) botSessionRuntimeEnv(ctx context.Context, rec domain.SessionRe
 
 // SyncBotHome makes a running home session's folder match its bot's repos: a
 // read-only copy of each repo at its default branch, and none of a repo the
-// bot no longer has. A home session that is not running is left alone; it is
-// placed the same way when it next starts.
+// bot no longer has. A copy that cannot be moved to its default branch is an
+// error, so a caller does not go on with stale copies. A home session that is
+// not running is left alone; it is placed the same way when it next starts.
 func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -527,7 +533,7 @@ func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	if !ok || rec.IsTerminated || rec.Kind != domain.KindBot || !m.isBotSession(rec) {
 		return nil
 	}
-	if _, err := m.placeBotSession(ctx, rec); err != nil {
+	if _, err := m.placeBotSession(ctx, rec, true); err != nil {
 		return fmt.Errorf("sync bot home %s: %w", id, err)
 	}
 	return nil

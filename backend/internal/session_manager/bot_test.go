@@ -777,3 +777,25 @@ func TestBotCleanupKeepsTheFolderWhenTheBotCannotBeRead(t *testing.T) {
 		t.Fatalf("cleanup of a deleted bot's worker refused: %+v", refusal)
 	}
 }
+
+// A home copy that cannot be moved to its default branch fails a sync, so the
+// bot is not invoked against stale code, but does not stop the home session
+// from starting.
+func TestBotHomeSyncFailsWhenACopyCannotRefresh(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	notes := filepath.Join(f.folder(home.ID), "web", "notes.txt")
+	if err := os.WriteFile(notes, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.SyncBotHome(ctx, home.ID); err == nil {
+		t.Fatal("sync succeeded although a copy could not be refreshed")
+	}
+	if _, err := f.m.placeBotSession(ctx, f.st.sessions[home.ID], false); err != nil {
+		t.Fatalf("placing the home to start it failed on a stale copy: %v", err)
+	}
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("local edit lost: %v", err)
+	}
+}

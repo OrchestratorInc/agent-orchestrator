@@ -32,8 +32,9 @@ type InvokeInput struct {
 // Invoke hands a request to the bot's home session. Requests reach it one at
 // a time, in order: they go through the home chat's own message queue, so a
 // request that arrives while the bot is busy waits for its turn. A stopped home
-// session is brought back first, and its repo copies are moved to each repo's
-// default branch before the request is delivered.
+// session is brought back first. Either way its repo copies are moved to each
+// repo's default branch before the request is delivered; if one cannot be,
+// the request is not sent.
 func (s *Service) Invoke(ctx context.Context, id domain.BotID, in InvokeInput) error {
 	message := strings.TrimSpace(in.Message)
 	if message == "" {
@@ -58,7 +59,10 @@ func (s *Service) Invoke(ctx context.Context, id domain.BotID, in InvokeInput) e
 		if err := s.sessions.Restore(ctx, home); err != nil {
 			return fmt.Errorf("start the home session of bot %s: %w", id, err)
 		}
-	} else if err := s.syncHome(ctx, bot); err != nil {
+	}
+	// Restoring places the copies but lets a stale one through so the home
+	// session can start; the sync here does not, for a restored home too.
+	if err := s.syncHome(ctx, bot); err != nil {
 		// Not sent: the bot would work from stale copies, and a retry after
 		// fixing the repo must not queue the request twice.
 		return err

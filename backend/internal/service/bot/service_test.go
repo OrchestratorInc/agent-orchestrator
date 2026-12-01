@@ -439,13 +439,13 @@ func TestInvokeDeliversToTheHomeSessionInOrder(t *testing.T) {
 		t.Fatalf("events = %s; copies must be synced before each request", got)
 	}
 
-	// A stopped home session is brought back first; restore places its copies.
+	// A stopped home session is brought back first, then its copies are synced.
 	store.sessions[0].IsTerminated = true
 	*sessions.events = nil
 	if err := svc.Invoke(ctx, bot.ID, InvokeInput{Message: "again", From: "session w-1", Context: "The build fails on main."}); err != nil {
 		t.Fatalf("Invoke stopped home: %v", err)
 	}
-	if got := strings.Join(*sessions.events, ","); got != "restore home-1,send home-1" {
+	if got := strings.Join(*sessions.events, ","); got != "restore home-1,sync home-1,send home-1" {
 		t.Fatalf("events = %s", got)
 	}
 	last := sessions.sent[bot.HomeSessionID][2]
