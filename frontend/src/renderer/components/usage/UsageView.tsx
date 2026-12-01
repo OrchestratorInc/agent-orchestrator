@@ -4,6 +4,8 @@ import { ScrollArea } from "radix-ui";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
+import { useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
 import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { formatRange } from "../../lib/usage-format";
@@ -24,12 +26,16 @@ import {
 	DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { CloudTokenUsage } from "./CloudTokenUsage";
 import { UsageLimits } from "./UsageLimits";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
 
 type UsageTab = "spend" | "limits";
 const VIEWS: UsageTab[] = ["spend", "limits"];
+/** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
+type UsageScope = "local" | "cloud";
+const SCOPES: UsageScope[] = ["local", "cloud"];
 const ALL_PROJECTS = "all";
 const PERIODS = [
 	{ days: 1, label: "usage.period.day" },
@@ -50,6 +56,7 @@ function useNow(intervalMs: number): Date {
 export function UsageView() {
 	const { t, i18n } = useTranslation();
 	const [tab, setTab] = useState<UsageTab>("spend");
+	const [selectedScope, setScope] = useState<UsageScope>("local");
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
 	const [days, setDays] = useState(7);
@@ -57,6 +64,11 @@ export function UsageView() {
 	const [projectFilter, setProjectFilter] = useState(ALL_PROJECTS);
 	const [refreshingLimits, setRefreshingLimits] = useState(false);
 	const now = useNow(30_000);
+	const cloudAvailable = useCloudTokenUsageAvailable();
+	const scope: UsageScope = cloudAvailable ? selectedScope : "local";
+	const isCloud = scope === "cloud";
+	const cloudUsage = useCloudTokenUsage(days, offset, isCloud, now);
+	const cloudAccounts = useCloudAgentAccounts(isCloud);
 
 	const workspaces = useWorkspaceQuery({ includeCloud: false }).data;
 	const projects = useMemo(
@@ -69,11 +81,16 @@ export function UsageView() {
 	);
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
 	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter);
-	const accounts = useAgentAccounts(tab === "limits");
+	const accounts = useAgentAccounts(!isCloud && tab === "limits");
 	const accountActions = useAgentAccountActions();
-	const isLimits = tab === "limits";
+	const isLimits = !isCloud && tab === "limits";
+	const showPeriod = isCloud || tab === "spend";
 
 	const refresh = async () => {
+		if (isCloud) {
+			await Promise.all([cloudUsage.refetch(), cloudAccounts.refetch()]);
+			return;
+		}
 		if (!isLimits) {
 			await report.refetch();
 			return;
@@ -87,11 +104,12 @@ export function UsageView() {
 			setRefreshingLimits(false);
 		}
 	};
-	const refreshing = isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
-	const loading = <UsageSkeleton view={tab} />;
+	const refreshing = isCloud ? cloudUsage.isFetching : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
+	const loading = <UsageSkeleton view={isLimits ? "limits" : "spend"} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
-	const range = report.data ? formatRange(report.data.since, report.data.until, i18n.language) : null;
+	const rangeSource = isCloud ? cloudUsage.data : report.data;
+	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
 	const selectedProjectName = projectFilter === ALL_PROJECTS ? null : projectNames.get(projectFilter) ?? projectFilter;
 
 	return (
@@ -100,15 +118,26 @@ export function UsageView() {
 			<div className="shrink-0">
 				<div className="mx-auto w-full max-w-6xl px-6 pt-3">
 					<div className="flex min-h-control-md items-center gap-2">
-						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
-							{VIEWS.map((view) => (
-								<Button key={view} type="button" size="sm" variant="ghost" aria-pressed={tab === view} onClick={() => setTab(view)}>
-									{t(`usage.view.${view}`)}
-								</Button>
-							))}
-						</div>
+						{cloudAvailable ? (
+							<div role="group" aria-label={t("usage.scope")} className="flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5">
+								{SCOPES.map((value) => (
+									<Button key={value} type="button" size="sm" variant={scope === value ? "secondary" : "ghost"} aria-pressed={scope === value} onClick={() => setScope(value)}>
+										{t(`usage.scope.${value}`)}
+									</Button>
+								))}
+							</div>
+						) : null}
+						{isCloud ? null : (
+							<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
+								{VIEWS.map((view) => (
+									<Button key={view} type="button" size="sm" variant="ghost" aria-pressed={tab === view} onClick={() => setTab(view)}>
+										{t(`usage.view.${view}`)}
+									</Button>
+								))}
+							</div>
+						)}
 						<div className="ms-auto flex shrink-0 items-center gap-0.5">
-							{tab === "spend" && filterProjects.length > 0 ? (
+							{!isCloud && tab === "spend" && filterProjects.length > 0 ? (
 								<DropdownMenu>
 									<Tooltip>
 										<TooltipTrigger asChild>
@@ -129,7 +158,7 @@ export function UsageView() {
 									</DropdownMenuContent>
 								</DropdownMenu>
 							) : null}
-							{tab === "spend" ? (
+							{showPeriod ? (
 								<div className="flex items-center gap-0.5">
 									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.period.previous")} onClick={() => setOffset((value) => value + 1)}>
 										<ChevronLeft aria-hidden="true" className="size-icon-sm" />
@@ -166,7 +195,7 @@ export function UsageView() {
 							</Tooltip>
 						</div>
 					</div>
-					{tab === "spend" && selectedProjectName ? (
+					{!isCloud && tab === "spend" && selectedProjectName ? (
 						<div className="mt-2 flex flex-wrap items-center gap-1.5">
 							<FilterChip
 								label={t("usage.projectFilter")}
@@ -182,7 +211,20 @@ export function UsageView() {
 				<main className="relative min-h-0 flex-1 overflow-hidden">
 					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none">
 						<div className="mx-auto w-full max-w-6xl px-6 pt-5 pb-6">
-							{isLimits ? (
+							{isCloud ? (
+								cloudUsage.data ? (
+									<>
+										{staleError(cloudUsage.error)}
+										<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
+											<CloudTokenUsage usage={cloudUsage.data.agentAccountTokenUsage} accounts={cloudAccounts.data} />
+										</div>
+									</>
+								) : cloudUsage.error ? (
+									failed(cloudUsage.error)
+								) : (
+									loading
+								)
+							) : isLimits ? (
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}

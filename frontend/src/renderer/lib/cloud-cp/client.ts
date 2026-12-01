@@ -24,6 +24,7 @@ import type {
 	CloudCpAddAgentAccountRequest,
 	CloudCpAgentAccountResponse,
 	CloudCpAgentAccountsResponse,
+	CloudCpAgentAccountTokenUsageResponse,
 	CloudCpSessionAgentAccount,
 	CloudCpSwitchSessionAgentAccountRequest,
 	CloudCpCancelTurnResponse,
@@ -773,6 +774,8 @@ export interface CloudCpClient {
 	): Promise<CloudCpProviderConnectionResponse>;
 	/** The caller's accounts for every coding agent (when /me reports agentAccounts). */
 	listAgentAccounts(options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountsResponse>;
+	/** Model tokens each of the caller's accounts used in a window (when /me reports agentAccounts). Cursor accounts never appear. */
+	getAgentAccountTokenUsage(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountTokenUsageResponse>;
 	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
 	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	renameAgentAccount(accountId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
@@ -1662,6 +1665,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		putUserAgentConnection: (agent, body, o) =>
 			requestJson("PUT", `/me/providers/${seg(agent)}`, { body, signal: o?.signal }),
 		listAgentAccounts: (o) => requestJson("GET", "/me/agent-accounts", { signal: o?.signal }),
+		getAgentAccountTokenUsage: (query, o) =>
+			requestJson("GET", "/me/agent-accounts/token-usage", { query: { since: query.since, until: query.until }, signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
 		renameAgentAccount: (accountId, name, o) =>
 			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: { name }, signal: o?.signal }),

@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
 	report: vi.fn(),
 	reportRefetch: vi.fn(),
 	workspaces: [] as Array<{ id: string; name: string; kind?: string }>,
+	cloudAvailable: false,
+	cloudUsage: vi.fn(),
+	cloudRefetch: vi.fn(),
 }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }) }));
@@ -26,6 +29,24 @@ vi.mock("../../hooks/useAgentAccounts", () => ({
 	useAgentAccountActions: () => ({ refresh: vi.fn() }),
 }));
 vi.mock("./UsageLimits", () => ({ UsageLimits: () => <p>Limits content</p> }));
+vi.mock("../../hooks/useCloudTokenUsage", () => ({
+	useCloudTokenUsageAvailable: () => mocks.cloudAvailable,
+	useCloudTokenUsage: (days: number, offset: number, enabled: boolean) => {
+		mocks.cloudUsage(days, offset, enabled);
+		return {
+			data: enabled ? { since: "2026-11-24T10:00:00Z", until: "2026-12-01T10:00:00Z", agentAccountTokenUsage: [] } : undefined,
+			isFetching: false,
+			error: null,
+			isPlaceholderData: false,
+			refetch: mocks.cloudRefetch,
+		};
+	},
+}));
+vi.mock("../../hooks/useCloudAgentAccounts", () => ({
+	useCloudAgentAccounts: () => ({ data: [], refetch: vi.fn() }),
+	cloudAgentAccountName: (account: { name?: string }) => account.name ?? "",
+}));
+vi.mock("./CloudTokenUsage", () => ({ CloudTokenUsage: () => <p>Cloud usage content</p> }));
 
 function renderView() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -37,6 +58,9 @@ describe("UsageView", () => {
 		mocks.report.mockReset();
 		mocks.reportRefetch.mockReset();
 		mocks.workspaces = [{ id: "demo", name: "Demo" }, { id: "web", name: "Web app" }];
+		mocks.cloudAvailable = false;
+		mocks.cloudUsage.mockReset();
+		mocks.cloudRefetch.mockReset();
 		useUiStore.setState({ developerMode: false });
 	});
 
@@ -85,5 +109,37 @@ describe("UsageView", () => {
 		mocks.workspaces = [];
 		renderView();
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
+	});
+
+	it("offers no Cloud toggle when Cloud usage is unavailable", () => {
+		renderView();
+		expect(screen.queryByRole("group", { name: "Where sessions ran" })).not.toBeInTheDocument();
+		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, false);
+	});
+
+	it("switches to Cloud token usage with the same period, and back", async () => {
+		mocks.cloudAvailable = true;
+		const user = userEvent.setup();
+		renderView();
+		const scope = screen.getByRole("group", { name: "Where sessions ran" });
+		expect(within(scope).getAllByRole("button").map((button) => button.textContent)).toEqual(["Local", "Cloud"]);
+		expect(within(scope).getByRole("button", { name: "Local" })).toHaveAttribute("aria-pressed", "true");
+		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, false);
+
+		await user.click(within(scope).getByRole("button", { name: "Cloud" }));
+		expect(within(scope).getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
+		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, true);
+		// The local views and project filter do not apply to Cloud; the period does.
+		expect(screen.queryByRole("group", { name: "Usage view" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Previous period" }));
+		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 1, true);
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(mocks.cloudRefetch).toHaveBeenCalled();
+
+		await user.click(within(scope).getByRole("button", { name: "Local" }));
+		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
+		expect(screen.getByRole("group", { name: "Usage view" })).toBeInTheDocument();
 	});
 });
