@@ -33,7 +33,7 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 	// ordered parts, not in session_message.data.content.
 	exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)`)
 	exec(`CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, seq INTEGER NOT NULL,
-		type TEXT NOT NULL, data TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)`)
+		type TEXT NOT NULL, data TEXT NOT NULL, time_created INTEGER, time_updated INTEGER)`)
 	exec(`CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
 		type TEXT NOT NULL, data TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, PRIMARY KEY (message_id, ordinal))`)
 	exec(`INSERT INTO session_v2 VALUES ('exact', '/tmp/proj', 1, 1), ('newer', '/tmp/proj', 2, 2)`)
@@ -85,6 +85,25 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 	assert("hiddenreasoningneedle", "")
 	assert("staleinlinepartneedle", "")
 	assert("toolneedle", "v2-exact")
+
+	// An index from the earlier v2 reader can have a cursor past a
+	// zero-sequence message and retained text from an obsolete row.
+	source, found, err := f.store.GetSessionSearchSource(ctx, sessionsearch.NativeSourceKey(domain.HarnessOpenCodeV2, ids["v2-exact"]))
+	if err != nil || !found {
+		t.Fatalf("read prior index state: found=%v err=%v", found, err)
+	}
+	source.Fingerprint = "native-v6+opencode-v2-parts:exact"
+	if err := f.store.UpsertSessionSearchSource(ctx, source); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO session_message VALUES ('zero', 'exact', 0, 'user', '{"text":"zerosequenceneedle"}', NULL, NULL);
+		UPDATE session_message SET data = '{"text":"replacementneedle"}' WHERE id = 'user'`)
+	if _, err := f.svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assert("zerosequenceneedle", "v2-exact")
+	assert("quartzneedletext", "")
+	assert("replacementneedle", "v2-exact")
 	if got := search(t, f.svc, "toolneedle").Results[0].Kind; got != domain.SessionSearchKindCommand {
 		t.Fatalf("tool result kind = %q, want command", got)
 	}
@@ -130,21 +149,23 @@ func TestOpenCodeMixedStoreKeepsTranscriptsWithTheirRecordedSessions(t *testing.
 		CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
 		CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
 		INSERT INTO session_v2 VALUES ('migrated', '/tmp/shared', 1, 1);
-		INSERT INTO session_message VALUES ('v2-msg', 'migrated', 1, 'user', '{"text":"mixedv2promptneedle"}', 1, 1);`)
+		INSERT INTO session_message VALUES ('v2-msg', 'migrated', 1, 'user', '{"text":"mixedv2promptneedle"}', 1, 1),
+			('v2-later', 'migrated', 2, 'user', '{"text":"mixedv2laterneedle"}', 2, 2);`)
 
 	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: home})
 	seedTUIProject(t, f.store, "proj")
 	ids := make(map[string]string)
-	for _, row := range []struct{ key, id, cwd string }{
-		{"actual-v2", "migrated", "/tmp/shared"},
-		{"actual-v1", "legacy-only", "/tmp/shared"},
-		{"missing", "deleted", "/tmp/shared"},
+	for _, row := range []struct{ key, id, cwd, title string }{
+		{"actual-v2", "migrated", "/tmp/shared", ""},
+		{"actual-v1", "legacy-only", "/tmp/shared", "mixedlegacytitle"},
+		{"seq-v1", "legacy-seq", "/tmp/shared", ""},
+		{"missing", "deleted", "/tmp/shared", ""},
 	} {
 		rec, err := f.store.CreateSession(ctx, domain.SessionRecord{
 			ID: domain.SessionID(row.key), ProjectID: "proj", Kind: domain.KindWorker,
 			Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeTUI,
-			Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
-			Metadata:  domain.SessionMetadata{WorkspacePath: row.cwd, AgentSessionID: row.id},
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
+			Metadata: domain.SessionMetadata{WorkspacePath: row.cwd, AgentSessionID: row.id}, DisplayName: row.title,
 			CreatedAt: testNow, UpdatedAt: testNow,
 		})
 		if err != nil {
@@ -160,32 +181,61 @@ func TestOpenCodeMixedStoreKeepsTranscriptsWithTheirRecordedSessions(t *testing.
 	}
 	index()
 	// Seed previously indexed directory matches, as the old reader would.
-	if got := search(t, f.svc, "mixedv2promptneedle"); len(got.Results) != 3 {
+	if got := search(t, f.svc, "mixedv2promptneedle"); len(got.Results) != 4 {
 		t.Fatalf("expected stale matches in the existing index, got %+v", got.Results)
 	}
+	assert := func(query, key string) {
+		t.Helper()
+		got := search(t, f.svc, query).Results
+		if key == "" {
+			if len(got) != 0 {
+				t.Fatalf("%q got %+v; want no results", query, got)
+			}
+		} else if len(got) != 1 || got[0].SessionID != ids[key] {
+			t.Fatalf("%q got %+v; want only %s", query, got, ids[key])
+		}
+	}
+	// Mixed layouts may have no old message/part tables at all.
 	exec(`CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, time_updated INTEGER);
-		CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT, time_created INTEGER);
+		INSERT INTO session VALUES ('legacy-only', '/tmp/shared', 2, 2), ('migrated', '/tmp/shared', 3, 3), ('legacy-seq', '/tmp/shared', 4, 4);
+		INSERT INTO session_message VALUES ('legacy-seq-msg', 'legacy-seq', 0, 'user', '{"text":"mixedlegacyseqneedle"}', NULL, NULL);`)
+	index()
+	assert("mixedv2promptneedle", "actual-v2")
+	assert("mixedlegacyseqneedle", "seq-v1")
+
+	// A legacy session can still use session_message even when an unrelated
+	// legacy session uses message/part in the same database.
+	exec(`CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT, time_created INTEGER);
 		CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT, message_id TEXT, data TEXT);
-		INSERT INTO session VALUES ('legacy-only', '/tmp/shared', 2, 2), ('migrated', '/tmp/shared', 3, 3);
 		INSERT INTO message VALUES
 			('legacy-msg', 'legacy-only', '{"role":"user"}', 1),
 			('legacy-reply', 'legacy-only', '{"role":"assistant","content":[{"type":"text","text":"mixedlegacyinline"}]}', 2),
 			('stale-copy', 'migrated', '{"role":"user","content":[{"type":"text","text":"mixedstalev1"}]}', 3);
 		INSERT INTO part VALUES ('part-a', 'legacy-only', 'legacy-msg', '{"type":"text","text":"mixedlegacypart"}');`)
 	index()
-	for _, want := range []struct{ query, key string }{
-		{"mixedv2promptneedle", "actual-v2"},
-		{"mixedlegacypart", "actual-v1"},
-		{"mixedlegacyinline", "actual-v1"},
-		{"mixedstalev1", ""},
-	} {
-		got := search(t, f.svc, want.query).Results
-		if want.key == "" {
-			if len(got) != 0 {
-				t.Fatalf("%q got %+v; want no results", want.query, got)
-			}
-		} else if len(got) != 1 || got[0].SessionID != ids[want.key] {
-			t.Fatalf("%q got %+v; want only %s", want.query, got, ids[want.key])
-		}
+	assert("mixedv2promptneedle", "actual-v2")
+	assert("mixedlegacyseqneedle", "seq-v1")
+	assert("mixedlegacypart", "actual-v1")
+	assert("mixedlegacyinline", "actual-v1")
+	assert("mixedstalev1", "")
+
+	// The legacy source is read in full, but v2's older row is not part
+	// of the incremental read. Pruning must apply only to the full read.
+	exec(`DELETE FROM part WHERE id = 'part-a'`)
+	if _, err := f.svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
 	}
+	assert("mixedlegacypart", "")
+	assert("mixedlegacyinline", "actual-v1")
+	assert("mixedlegacytitle", "actual-v1")
+	assert("mixedv2promptneedle", "actual-v2")
+
+	exec(`DELETE FROM message WHERE id = 'legacy-reply'; DELETE FROM session_message WHERE id = 'legacy-seq-msg'`)
+	if _, err := f.svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assert("mixedlegacyinline", "")
+	assert("mixedlegacyseqneedle", "")
+	assert("mixedlegacytitle", "actual-v1")
+	assert("mixedv2promptneedle", "actual-v2")
 }

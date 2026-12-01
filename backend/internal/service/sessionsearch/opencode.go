@@ -15,13 +15,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+// openCodeStore is the read-only handle to one OpenCode database.
+//
 // OpenCode keeps its history in its own SQLite database rather than a JSONL
 // transcript, so it is read as a second native source shape: the database is
 // opened strictly read-only and queried by session id.
 //
 // Older v1 builds store messages in message, newer ones in session_message.
 // V2 uses session_v2 and stores ordered assistant parts in session_part.
-// openCodeStore is the read-only handle to one OpenCode database.
 type openCodeStore struct {
 	db    *sql.DB
 	path  string
@@ -130,18 +131,43 @@ LIMIT 1`
 	return id, false, err
 }
 
-// messages reads one session's messages, in order. It returns the searchable
-// units and a cursor: the highest seq (session_message) or row count (message)
-// it saw, which is what the incremental pass compares against, the latest
-// update time it saw, and the rows at or below the cursor it read again
-// because they changed (session_message only).
+// messages reads one session's searchable conversation and its provider cursor.
+// Probe the legacy message tables because either can be present; in a mixed
+// store the resolved session's data may live in either one, but never use rows
+// from a different session or combine duplicate copies.
 func (s *openCodeStore) messages(ctx context.Context, sessionID string, v2 bool, afterSeq, afterUpdated int64) (openCodeRead, error) {
 	if v2 {
 		return s.v2Messages(ctx, sessionID, afterSeq, afterUpdated)
 	}
 	if s.mixed {
-		lines, highest, err := s.legacyMessages(ctx, sessionID, true)
-		return openCodeRead{lines: lines, cursor: highest}, err
+		// Retained message rows are authoritative when present. Read a full
+		// snapshot of either legacy layout to remove disappeared documents
+		// and avoid reusing a cursor if OpenCode moves rows between layouts.
+		hasMessage, err := s.hasTable(ctx, "message")
+		if err != nil {
+			return openCodeRead{}, err
+		}
+		var snapshot openCodeRead
+		if hasMessage {
+			lines, highest, err := s.legacyMessages(ctx, sessionID)
+			snapshot = openCodeRead{lines: lines, cursor: highest, fullSnapshot: true}
+			if highest > 0 || err != nil {
+				return snapshot, err
+			}
+		}
+		hasSessionMessage, err := s.hasTable(ctx, "session_message")
+		if err != nil {
+			return openCodeRead{}, err
+		}
+		if hasSessionMessage {
+			read, err := s.sessionMessages(ctx, sessionID, -1, 0)
+			read.fullSnapshot = true
+			return read, err
+		}
+		if hasMessage {
+			return snapshot, nil
+		}
+		return openCodeRead{}, fmt.Errorf("opencode store has no message table")
 	}
 	if ok, err := s.hasTable(ctx, "session_message"); err != nil {
 		return openCodeRead{}, err
@@ -151,8 +177,8 @@ func (s *openCodeStore) messages(ctx context.Context, sessionID string, v2 bool,
 	if ok, err := s.hasTable(ctx, "message"); err != nil {
 		return openCodeRead{}, err
 	} else if ok {
-		lines, highest, err := s.legacyMessages(ctx, sessionID, false)
-		return openCodeRead{lines: lines, cursor: highest}, err
+		lines, highest, err := s.legacyMessages(ctx, sessionID)
+		return openCodeRead{lines: lines, cursor: highest, fullSnapshot: true}, err
 	}
 	return openCodeRead{}, fmt.Errorf("opencode store has no message table")
 }
@@ -165,6 +191,8 @@ type openCodeRead struct {
 	// revisited are rows at or below the previous cursor read again because
 	// they changed: their earlier documents are replaced, not added to.
 	revisited []int64
+	// fullSnapshot is true only when this read enumerates every indexed row.
+	fullSnapshot bool
 }
 
 func (s *openCodeStore) hasTable(ctx context.Context, name string) (bool, error) {
@@ -235,7 +263,7 @@ WITH changed AS (
         )
     )))
 )
-SELECT m.seq, m.type, m.data, m.time_created, m.time_updated, p.data, p.time_updated
+SELECT m.seq, m.type, m.data, COALESCE(m.time_created, 0), COALESCE(m.time_updated, 0), p.data, p.time_updated
 FROM changed AS m
 LEFT JOIN session_part AS p ON p.session_id = m.session_id AND p.message_id = m.id
 ORDER BY m.seq, p.ordinal`, sessionID, afterSeq, afterUpdated)
@@ -290,19 +318,18 @@ ORDER BY m.seq, p.ordinal`, sessionID, afterSeq, afterUpdated)
 }
 
 // legacyMessages reads the older schema, whose rows carry their own ordering.
-func (s *openCodeStore) legacyMessages(ctx context.Context, sessionID string, mixed bool) ([]nativeLine, int64, error) {
+func (s *openCodeStore) legacyMessages(ctx context.Context, sessionID string) ([]nativeLine, int64, error) {
 	query := `
 SELECT id, data, COALESCE(time_created, 0), ''
 FROM message
 WHERE session_id = ?
 ORDER BY COALESCE(time_created, 0), id`
-	if mixed {
-		hasParts, err := s.hasTable(ctx, "part")
-		if err != nil {
-			return nil, 0, err
-		}
-		if hasParts {
-			query = `
+	hasParts, err := s.hasTable(ctx, "part")
+	if err != nil {
+		return nil, 0, err
+	}
+	if hasParts {
+		query = `
 SELECT m.id, m.data, COALESCE(m.time_created, 0),
     (SELECT json_group_array(data) FROM (
         SELECT p.data FROM part p
@@ -312,7 +339,6 @@ SELECT m.id, m.data, COALESCE(m.time_created, 0),
 FROM message m
 WHERE m.session_id = ?
 ORDER BY COALESCE(m.time_created, 0), m.id`
-		}
 	}
 	rows, err := s.db.QueryContext(ctx, query, sessionID)
 	if err != nil {
@@ -523,12 +549,14 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	fingerprint := nativeFormat + ":" + providerID
 	switch {
 	case v2:
-		fingerprint = nativeFormat + "+opencode-v2-parts:" + providerID
+		// Older cursors could skip seq 0 or fail on null timestamps.
+		fingerprint = nativeFormat + "+opencode-v2-parts2:" + providerID
 	case store.mixed:
 		fingerprint = nativeFormat + "+opencode-v1-mixed:" + providerID
 	}
 	// FileMtime holds the latest row update read (see sessionMessages).
-	cursor, updated := int64(0), int64(0)
+	// Start before the first valid sequence, including seq 0.
+	cursor, updated := int64(-1), int64(0)
 	if hadPrevious && previous.Path == path && previous.Fingerprint == fingerprint {
 		cursor, updated = previous.CursorValue, previous.FileMtime
 	} else if hadPrevious && (found || (store.mixed && previous.Fingerprint != "")) {
@@ -573,9 +601,9 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	if title, ok := s.sessionTitleDoc(sourceKey, target); ok {
 		docs = append(docs, title)
 	}
-	// A transcript is read forward from its cursor, so its documents only grow:
-	// nothing is deleted here, and unchanged ones (the title) are not rewritten.
-	if _, err := s.writeChanged(ctx, sourceKey, docs, false); err != nil {
+	// Only a full snapshot can distinguish a deleted document from an
+	// older one omitted by an incremental read.
+	if _, err := s.writeChanged(ctx, sourceKey, docs, read.fullSnapshot); err != nil {
 		s.recordSourceError(ctx, sourceKey, domain.SessionSearchSourceNative, target, err)
 		return false
 	}
