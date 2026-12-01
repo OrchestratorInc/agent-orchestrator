@@ -427,6 +427,10 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		const opened = Promise.race([
 			new Promise<ClientHttp2Session>((resolve, reject) => {
 				session.once("connect", () => {
+					// Node emits "connect" even for a session that the frames read
+					// with the tunnel's upgrade already ended, and setting that one's
+					// window throws, uncaught. Its "error" or "close" rejects below.
+					if (session.destroyed) return;
 					session.setLocalWindowSize(UPSTREAM_SESSION_WINDOW);
 					keepAlive(session);
 					resolve(session);

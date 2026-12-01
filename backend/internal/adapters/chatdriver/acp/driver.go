@@ -1479,6 +1479,25 @@ func sdkMadeRequestError(err *acpsdk.RequestError) bool {
 	return ok
 }
 
+// isACPRequestCancelled reports a JSON-RPC "Request cancelled" (-32800)
+// answer or an SDK-synthesized internal error carrying "context canceled":
+// the peer or prompt context stopped the request on purpose, so the turn it
+// ends was interrupted, not failed.
+func isACPRequestCancelled(err error) bool {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return false
+	}
+	if requestErr.Code == -32800 {
+		return true
+	}
+	if sdkMadeRequestError(requestErr) {
+		reason, _ := requestErr.Data.(map[string]any)["error"].(string)
+		return strings.Contains(reason, "context canceled")
+	}
+	return false
+}
+
 func normalizeACPError(operation string, err error) error {
 	if isACPAuthRequired(err) {
 		return fmt.Errorf("%w: %s: %w", ports.ErrChatAuthRequired, operation, err)

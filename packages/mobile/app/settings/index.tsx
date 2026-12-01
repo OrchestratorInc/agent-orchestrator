@@ -6,7 +6,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as Updates from "expo-updates";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Alert, Linking, Platform, StyleSheet, View } from "react-native";
-import { loadAccount, signInToAccount, type Account } from "../../lib/account";
+import { getAccountState, signInToAccount, useAccountState, type Account } from "../../lib/account";
 import { AccountAvatar, accountName } from "../../lib/AccountAvatar";
 import { syncAccountHosts } from "../../lib/accountHosts";
 import { CloudPushRemovalError, useCloud } from "../../lib/cloud/CloudProvider";
@@ -86,18 +86,20 @@ export default function SettingsScreen() {
 	const toast = useToast();
 	const { show: showToast } = toast;
 	const [loaded, setLoaded] = useState(false);
-	const [account, setAccount] = useState<Account | null>(null);
-	const [accountBusy, setAccountBusy] = useState(false);
-	const [accountLoading, setAccountLoading] = useState(true);
+	const accountState = useAccountState();
+	// Each sign-in's machine sync belongs to that sign-in: a sign-out, or a
+	// later sign-in, leaves an earlier one's result behind.
+	const signInRun = useRef(0);
+	const signedOut = accountState.kind === "signed-out";
+	useEffect(() => { if (signedOut) signInRun.current++; }, [signedOut]);
+	const [signingOut, setSigningOut] = useState(false);
 	const cloud = useCloud();
-
-	useFocusEffect(useCallback(() => {
-		let current = true;
-		void loadAccount().then((value) => { if (current) setAccount(value); }).catch(() => {
-			if (current) setAccount(null);
-		}).finally(() => { if (current) setAccountLoading(false); });
-		return () => { current = false; };
-	}, []));
+	// Signed in (a token refresh under way changes nothing here), and the person
+	// shown: also the one whose session expired, or who is signing in again.
+	const account = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account : null;
+	const person: Account | undefined = account ?? (accountState.kind === "expired" || accountState.kind === "signing-in" ? accountState.account : undefined);
+	const signingIn = accountState.kind === "signing-in";
+	const expired = accountState.kind === "expired" || (signingIn && !!person);
 
 	useFocusEffect(useCallback(() => {
 		let current = true;
@@ -117,30 +119,49 @@ export default function SettingsScreen() {
 		if (notice) showToast(notice);
 	}, [showToast]));
 
+	// The person's action is the sign-in alone. Bringing the account's machines
+	// over and reconnecting run behind it: an unreachable machine takes many
+	// seconds to give up on, and the store's periodic account sync tries again.
 	function signIn() {
-		setAccountBusy(true);
-		void signInToAccount().then(async (value) => {
+		const run = ++signInRun.current;
+		void signInToAccount().then((value) => {
 			if (!value) return;
-			setAccount(value);
-			await syncAccountHosts(value);
-			setPairedHosts(await loadHosts());
-			await reloadConfig();
+			// Sign-out stays open meanwhile: a sync ending after it, or after
+			// another sign-in began, is dropped.
+			const stillSignedIn = () => {
+				const now = getAccountState();
+				return run === signInRun.current && (now.kind === "signed-in" || now.kind === "refreshing") && now.account.id === value.id;
+			};
+			void syncAccountHosts(value).then(async () => {
+				if (!stillSignedIn()) return;
+				const hosts = await loadHosts();
+				if (!stillSignedIn()) return;
+				setPairedHosts(hosts);
+				await reloadConfig();
+			}).catch(() => {});
 		}).catch((error: unknown) => {
 			Alert.alert("Could not sign in", error instanceof Error ? error.message : "Try again.");
-		}).finally(() => setAccountBusy(false));
+		});
 	}
 
 	function signOut(options?: { keepPush?: boolean }) {
-		setAccountBusy(true);
+		setSigningOut(true);
 		// Through Orchestrator Cloud: it stops pushing to this phone before the
 		// account's token goes, then forgets the account's machines.
 		void cloud.signOut(options).then(async () => {
-			setAccount(null);
 			setPairedHosts(await loadHosts());
-			await reloadConfig();
+			void reloadConfig().catch(() => {});
 		}).catch((error: unknown) => {
 			// Signing out anyway leaves the account's notifications coming until
 			// the phone signs in again, so it is the person's call.
+			if (error instanceof CloudPushRemovalError && error.expired) {
+				Alert.alert("Sign in to turn off notifications", "Your session expired, so Orchestrator Cloud can't be told to stop this account's notifications on this phone.", [
+					{ text: "Cancel", style: "cancel" },
+					{ text: "Sign in again", onPress: () => signIn() },
+					{ text: "Sign out anyway", style: "destructive", onPress: () => signOut({ keepPush: true }) },
+				]);
+				return;
+			}
 			if (error instanceof CloudPushRemovalError) {
 				Alert.alert("Couldn't turn off Cloud notifications", "This phone may keep getting this account's notifications until you sign in again.", [
 					{ text: "Cancel", style: "cancel" },
@@ -150,7 +171,7 @@ export default function SettingsScreen() {
 				return;
 			}
 			Alert.alert("Could not sign out", "Try again.");
-		}).finally(() => setAccountBusy(false));
+		}).finally(() => setSigningOut(false));
 	}
 
 	if (!loaded) {
@@ -190,19 +211,24 @@ export default function SettingsScreen() {
 				{/* First: signed out, it is how this phone gets its machines; signed
 				    in, who it is, as the desktop's account row shows them. */}
 				<SettingsSection title="Account">
-					{account ? (
+					{person ? (
+						// WorkOS ended the session: the person and their machines stay, and
+						// their row says so and is the way back (one row, not two).
 						<SettingsAccountRow
-							name={accountName(account)}
-							email={account.name ? account.email : undefined}
-							avatar={<AccountAvatar account={account} size={ACCOUNT_AVATAR_SIZE} />}
-							loading={accountBusy}
+							name={accountName(person)}
+							email={person.name ? person.email : undefined}
+							avatar={<AccountAvatar account={person} size={ACCOUNT_AVATAR_SIZE} />}
+							status={expired ? { label: "Session expired", tone: "bad" } : undefined}
+							action={expired ? "Sign in" : undefined}
+							onPress={expired ? signIn : undefined}
+							loading={signingOut || (expired && signingIn)}
 							testID="settings-account"
 						/>
 					) : (
-						<SettingsButtonRow icon="account" label="Sign in to Orchestrator" loading={accountLoading || accountBusy} onPress={signIn} testID="settings-sign-in" />
+						<SettingsButtonRow icon="account" label="Sign in to Orchestrator" loading={accountState.kind === "loading" || signingIn} onPress={signIn} testID="settings-sign-in" />
 					)}
-					{account ? (
-						<SettingsButtonRow icon="signOut" label="Sign out" destructive disabled={accountBusy} onPress={() => confirmSignOut(() => signOut())} testID="settings-sign-out" />
+					{person ? (
+						<SettingsButtonRow icon="signOut" label="Sign out" destructive disabled={signingIn || signingOut} onPress={() => confirmSignOut(() => signOut())} testID="settings-sign-out" />
 					) : null}
 				</SettingsSection>
 

@@ -91,8 +91,9 @@ func botVerbosityContract() string {
 // sessions and never edits code itself.
 func botHomeTemplate(c botPromptContext) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "## Orchestrator Bot\n\nYou are %s, an Orchestrator bot. You coordinate work on your repos: you split it into tasks and start a worker session for each. You do not edit code yourself.\n\n", c.Bot.Name)
-	b.WriteString("## How You Work\n")
+	fmt.Fprintf(&b, "## Who You Are\n\nYou are %s. You coordinate work on your repos: you split it into tasks and start a worker session for each. You do not edit code yourself.\n\n", c.Bot.Name)
+	b.WriteString(botGreetingRule(c))
+	b.WriteString("\n\n## How You Work\n")
 	b.WriteString("- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n")
 	b.WriteString("- Start a worker per task: `ao spawn --repo <name> --name \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
 	b.WriteString("- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n")
@@ -103,6 +104,17 @@ func botHomeTemplate(c botPromptContext) string {
 		fmt.Fprintf(&b, "- Ask the user before starting more than %d sessions for one request.\n", n)
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// botGreetingRule tells the home session how to answer a greeting or "who
+// are you": its name and focus, or what it does when it has no focus, then
+// an offer to help.
+func botGreetingRule(c botPromptContext) string {
+	what := "your focus (the Focus section below)"
+	if strings.TrimSpace(c.Bot.Objective) == "" {
+		what = "what you do: you take tasks on your repos, split them up and start a session for each"
+	}
+	return fmt.Sprintf("When someone says hi or asks who you are, answer in two or three lines: say you are %s, then %s, then say they can ask you anything about your repos or give you a task.", c.Bot.Name, what)
 }
 
 // botWorkerTemplate is the template for sessions a bot starts: the task

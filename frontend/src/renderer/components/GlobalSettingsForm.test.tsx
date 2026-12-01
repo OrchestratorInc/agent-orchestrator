@@ -741,9 +741,11 @@ describe("GlobalSettingsForm", () => {
 		getVersion.mockResolvedValue("1.4.0-nightly.202608271030");
 		renderForm();
 		// The channel badge is gone (it repeated the channel picker); an installed
-		// nightly is identified by its full stamp under the base version.
+		// nightly shows its base version, with the full stamp in the label's
+		// tooltip and accessible name.
 		await waitFor(() => expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0"));
-		expect(await screen.findByText("1.4.0-nightly.202608271030")).toBeInTheDocument();
+		expect(screen.getByTestId("app-version")).toHaveAttribute("title", "1.4.0-nightly.202608271030");
+		expect(screen.getByTestId("app-version")).toHaveAttribute("aria-label", "Current version - v1.4.0-nightly.202608271030");
 	});
 
 	it("shows a repeated timeout once and keeps manual retry available", async () => {
@@ -800,8 +802,8 @@ describe("GlobalSettingsForm", () => {
 		const statusLine = screen.getByTestId("update-status-line");
 		expect(statusLine).not.toHaveTextContent("Checking for updates…");
 		expect(statusLine.querySelector("svg")).toBeNull();
-		// The slot keeps one description line while the button owns the feedback.
-		expect(statusLine).toHaveClass("min-h-4");
+		// The row keeps the updater's last answer while the button owns the feedback.
+		expect(statusLine).not.toBeEmptyDOMElement();
 
 		act(() => finishCheck());
 		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
@@ -826,8 +828,10 @@ describe("GlobalSettingsForm", () => {
 
 		act(() => emit({ state: "not-available", checkedAt: Date.now(), requestId }));
 
-		await waitFor(() => expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version."), { timeout: 1_500 });
-		expect(button).toBeEnabled();
+		// The row shows the updater's answer at once; the button is released after
+		// the manual check's minimum visible time.
+		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
+		await waitFor(() => expect(button).toBeEnabled(), { timeout: 1_500 });
 	});
 
 	it("stops manual loading when a completed check is immediately followed by the restored staged update", async () => {
@@ -885,7 +889,9 @@ describe("GlobalSettingsForm", () => {
 		renderForm();
 
 		const formatted = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(checkedAt);
-		expect(await screen.findByTestId("update-checked-at")).toHaveTextContent(formatted);
+		// The row says how long ago; the exact time is the tooltip.
+		const checked = await screen.findByTestId("update-checked-at");
+		expect(checked.querySelector("[title]")).toHaveAttribute("title", formatted);
 		expect(screen.getByTestId("update-status-line")).toHaveTextContent("You're on the latest version.");
 	});
 

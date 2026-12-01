@@ -47,7 +47,9 @@ import {
 	MessagesSquare,
 } from "@/components/app-icons";
 import {
+	createContext,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	memo,
@@ -753,6 +755,15 @@ export {
 // _shell owns the persistent open state. Collapsed sidebars move fully off-canvas.
 // Memoized: the shell re-renders several times per route change, and each
 // sidebar render reaches every project row's presence wrapper and footer.
+type SessionRowMutations = {
+	pinSession: (session: WorkspaceSession) => void;
+	unpinSession: (session: WorkspaceSession) => void;
+	terminateSession: (session: WorkspaceSession & { deleteArtifacts?: boolean }, onKilled?: (session: WorkspaceSession) => void) => void;
+	killingSessionId: string | null;
+};
+
+const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
+
 export const Sidebar = memo(function Sidebar({
 	underTopbar = true,
 	topbarOffset = "toolbar",
@@ -1118,8 +1129,31 @@ export const Sidebar = memo(function Sidebar({
 		handleProjectDragEnd();
 	}, [handleProjectDragEnd, projectIds, setProjectOrder]);
 
+	const { mutate: pinSessionMutate } = usePinSession();
+	const { mutate: unpinSessionMutate } = useUnpinSession();
+	const pendingOnKilledRef = useRef<((session: WorkspaceSession) => void) | undefined>(undefined);
+	const { mutate: terminateSessionMutate, isPending: isTerminating, variables: terminatingSession } = useTerminateSession({
+		onOptimistic: (killed) => {
+			pendingOnKilledRef.current?.(killed);
+		},
+	});
+	const killingSessionId = isTerminating ? (terminatingSession?.id ?? null) : null;
+	const sessionRowMutations = useMemo<SessionRowMutations>(
+		() => ({
+			pinSession: pinSessionMutate,
+			unpinSession: unpinSessionMutate,
+			terminateSession: (target, onKilled) => {
+				pendingOnKilledRef.current = onKilled;
+				terminateSessionMutate(target);
+			},
+			killingSessionId,
+		}),
+		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
+	);
+
 	return (
 		// Pinned sidebars start below shell chrome.
+		<SessionRowMutationsContext.Provider value={sessionRowMutations}>
 		<SidebarRoot
 			collapsible={collapsible}
 			resizeScopeRef={resizeScopeRef}
@@ -1561,6 +1595,7 @@ export const Sidebar = memo(function Sidebar({
 				onPointerDown={onCollapsedResizePointerDown}
 			/>
 		</SidebarRoot>
+		</SessionRowMutationsContext.Provider>
 	);
 });
 
@@ -1680,8 +1715,6 @@ const ProjectItem = memo(function ProjectItem({
 	// user (the question mark replaces the icon), then one whose agent is working, then a
 	// finished turn the user has not opened (both a corner dot on the icon, like
 	// the orchestrator button's).
-	const readAt = useSessionReadStore((state) => state.readAt);
-	const readBaseline = useSessionReadStore((state) => state.baseline);
 	const markRead = useSessionReadStore((state) => state.markRead);
 	const openSessionId = selection.activeSessionId;
 	const viewedSession = visibleSessions.find((session) => session.id === openSessionId);
@@ -1692,17 +1725,24 @@ const ProjectItem = memo(function ProjectItem({
 		const updated = Date.parse(viewedSession.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(viewedSession), updated);
 	}, [markRead, viewedSession]);
-	const projectActivity = useMemo(() => {
-		if (projectNeedsInput) return "input" as const;
-		const indicators = visibleSessions.map((session) => getSessionRowIndicator(session));
-		if (indicators.includes("working")) return "working" as const;
-		const read = { readAt, baseline: readBaseline };
+	const sessionIndicators = useMemo(
+		() => visibleSessions.map((session) => getSessionRowIndicator(session)),
+		[visibleSessions],
+	);
+	const projectWorking = !projectNeedsInput && sessionIndicators.includes("working");
+	const projectHasUnread = useSessionReadStore((state) => {
+		if (projectNeedsInput || projectWorking) return false;
 		return visibleSessions.some(
-			(session, index) => session.id !== openSessionId && indicators[index] === null && isSessionUnread(session, read),
-		)
-			? ("unread" as const)
-			: null;
-	}, [openSessionId, projectNeedsInput, readAt, readBaseline, visibleSessions]);
+			(session, index) => session.id !== openSessionId && sessionIndicators[index] === null && isSessionUnread(session, state),
+		);
+	});
+	const projectActivity = projectNeedsInput
+		? ("input" as const)
+		: projectWorking
+			? ("working" as const)
+			: projectHasUnread
+				? ("unread" as const)
+				: null;
 	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
 	// Pinned sessions lead the project's own list; the rest float attention
 	// until the user drags an order of their own.
@@ -2849,6 +2889,7 @@ const SessionRow = memo(function SessionRow({
 	const { boxRef: titleRef, textRef: titleTrackRef } = useTitleMarquee();
 	const suppressTouchOpenRef = useRef(false);
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
 	const canPrefetchChat = session.mode === "chat" && !session.cloud && !active && !listIsDragging && !reorder?.isDragging;
 	const canPrefetch = canPrefetchChat && !session.hostId;
@@ -2858,7 +2899,10 @@ const SessionRow = memo(function SessionRow({
 	// The row's menus (right-click and ⋮) open on their final rows: their data is
 	// read once the pointer rests on the row, or at once on a press or focus.
 	const menuPrefetchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	useEffect(() => () => clearTimeout(menuPrefetchTimerRef.current), []);
+	useEffect(() => () => {
+		clearTimeout(menuPrefetchTimerRef.current);
+		clearTimeout(marqueeTimerRef.current);
+	}, []);
 	const prefetchMenu = () => {
 		clearTimeout(menuPrefetchTimerRef.current);
 		prefetchEditorHandoffState(queryClient, session);
@@ -2972,11 +3016,20 @@ const SessionRow = memo(function SessionRow({
 					data-preview-open={preview.open ? "" : undefined}
 					onFocusCapture={prefetchMenu}
 					onPointerDownCapture={prefetchMenu}
-					onPointerEnter={() => {
+					onPointerEnter={(event) => {
+						const rowEl = event.currentTarget;
 						clearTimeout(menuPrefetchTimerRef.current);
 						menuPrefetchTimerRef.current = setTimeout(prefetchMenu, CHAT_PREFETCH_REST_MS);
+						clearTimeout(marqueeTimerRef.current);
+						marqueeTimerRef.current = setTimeout(() => {
+							rowEl.dataset.marqueeReady = "";
+						}, CHAT_PREFETCH_REST_MS);
 					}}
-					onPointerLeave={() => clearTimeout(menuPrefetchTimerRef.current)}
+					onPointerLeave={(event) => {
+						clearTimeout(menuPrefetchTimerRef.current);
+						clearTimeout(marqueeTimerRef.current);
+						delete event.currentTarget.dataset.marqueeReady;
+					}}
 				>
 					<NavRowHighlight active={active} disabled={Boolean(reorder?.isDragging)} />
 					<div className={cn("relative z-[1] flex min-w-0 flex-1", reorder?.isDragging && "cursor-grabbing")}>
@@ -2992,7 +3045,11 @@ const SessionRow = memo(function SessionRow({
 								// reference's 8px inset from the pill's edge.
 								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : "pl-1.5",
 								(session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
+								// Hovered, the title box narrows to end before the archive and
+								// pin/unpin buttons, so they never sit on the text. A shared row
+								// shows neither and keeps its padding.
 								!reorder?.isDragging &&
+									!session.cloud?.shared &&
 									"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 								reorder && "cursor-grab active:cursor-grabbing",
 								reorder?.isDragging && "!cursor-grabbing",
@@ -3080,22 +3137,26 @@ const SessionRow = memo(function SessionRow({
 			</ContextMenuTrigger>
 			{/* The board card, still: hovering a row previews the session without opening
 			    it, and the pointer can move onto the card to use its PR links. */}
-			<HoverCardContent
-				align="center"
-				animation={preview.animation}
-				className="w-[17rem] border-0 bg-transparent p-0"
-				collisionPadding={8}
-				side="right"
-				sideOffset={12}
-				{...preview.contentProps}
-			>
-				<SessionPreviewCardAdapter session={session} />
-			</HoverCardContent>
+			{preview.open ? (
+				<HoverCardContent
+					align="center"
+					animation={preview.animation}
+					className="w-[17rem] border-0 bg-transparent p-0"
+					collisionPadding={8}
+					side="right"
+					sideOffset={12}
+					{...preview.contentProps}
+				>
+					<SessionPreviewCardAdapter session={session} />
+				</HoverCardContent>
+			) : null}
 			</HoverCard>
-			<ContextMenuContent className="w-48">
-				{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-				<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
-			</ContextMenuContent>
+			{contextMenuOpen ? (
+				<ContextMenuContent className="w-48">
+					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
+					<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+				</ContextMenuContent>
+			) : null}
 		</ContextMenu>
 	);
 });
@@ -3131,17 +3192,8 @@ const SessionActions = memo(function SessionActions({
 	onKilled?: (session: WorkspaceSession) => void;
 }) {
 	const { t } = useTranslation();
-	const { mutate: pinSession } = usePinSession();
-	const { mutate: unpinSession } = useUnpinSession();
-	// Optimistic: navigate + drop the row as soon as kill starts (onMutate),
-	// not after the daemon round-trip.
-	const onKilledRef = useRef(onKilled);
-	onKilledRef.current = onKilled;
-	const { mutate: terminateSession, isPending: isKilling } = useTerminateSession({
-		onOptimistic: (killed) => {
-			onKilledRef.current?.(killed);
-		},
-	});
+	const mutations = useContext(SessionRowMutationsContext);
+	const isKilling = mutations?.killingSessionId === session.id;
 
 	// The row used to archive on the bare click while the session page asked
 	// first; both surfaces now open the same confirm before anything moves.
@@ -3152,7 +3204,7 @@ const SessionActions = memo(function SessionActions({
 
 	const confirmArchive = ({ deleteArtifacts }: SessionArchiveChoice) => {
 		onArchiveOpenChange(false);
-		terminateSession({ ...session, deleteArtifacts });
+		mutations?.terminateSession({ ...session, deleteArtifacts }, onKilled);
 	};
 
 	const pinned = session.isPinned === true;
@@ -3165,7 +3217,7 @@ const SessionActions = memo(function SessionActions({
 			className={SESSION_ACTION_CLASS}
 			onClick={(event) => {
 				event.stopPropagation();
-				pinned ? unpinSession(session) : pinSession(session);
+				pinned ? mutations?.unpinSession(session) : mutations?.pinSession(session);
 			}}
 			type="button"
 		>
@@ -3182,11 +3234,11 @@ const SessionActions = memo(function SessionActions({
 		>
 			<div
 				className={cn(
-					/* 1.3 — pin/kill appear on hover at once: scale and opacity snap */
+					/* 1.3 — pin/kill appear on hover at once: opacity snaps without allocating a transform layer */
 					ROW_ACTIONS_CLASS,
-					"origin-center scale-[0.8] opacity-0",
+					"opacity-0",
 					!isDragging &&
-						"focus-visible-in-session-row:pointer-events-auto focus-visible-in-session-row:scale-100 focus-visible-in-session-row:opacity-100",
+						"focus-visible-in-session-row:pointer-events-auto focus-visible-in-session-row:opacity-100",
 				)}
 				data-session-action-buttons=""
 			>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { useDocumentFlag } from "../hooks/useElementFlag";
 import type { TFunction } from "i18next";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Loader2 } from "@/components/app-icons";
 import {
@@ -553,6 +554,7 @@ export function SessionMemoryPanel({
 	projectId?: string;
 }) {
 	const { t } = useTranslation();
+	useDocumentFlag("data-diagnostics-overlay-open", open);
 	useFastMemorySampling();
 	const scroller = useRef<HTMLDivElement>(null);
 	// A fixed height, not one that follows the rows: the window is centred, so

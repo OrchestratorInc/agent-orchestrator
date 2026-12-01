@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -197,6 +198,25 @@ func TestBotsAPI_MapsBotErrors(t *testing.T) {
 		if status != tc.status || env.Code != tc.code {
 			t.Fatalf("error %v => %d %s, want %d %s", tc.err, status, body, tc.status, tc.code)
 		}
+	}
+}
+
+func TestBotsAPI_IncompleteCreateNamesTheBot(t *testing.T) {
+	svc := newFakeBotService()
+	svc.err = &botsvc.IncompleteBotError{
+		BotID:   "bot-9",
+		Cause:   apierr.Invalid("BOT_AGENT_REQUIRED", "choose an agent for this bot", nil),
+		Cleanup: fmt.Errorf("kill home session: boom"),
+	}
+	srv := newBotTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots", `{"name":"Ship"}`)
+	var env struct {
+		Code    string         `json:"code"`
+		Details map[string]any `json:"details"`
+	}
+	mustJSON(t, body, &env)
+	if status != http.StatusInternalServerError || env.Code != "BOT_CREATE_INCOMPLETE" || env.Details["botId"] != "bot-9" || !strings.Contains(string(body), "bot bot-9 could not be removed") {
+		t.Fatalf("incomplete create => %d %s, want 500 BOT_CREATE_INCOMPLETE naming bot-9", status, body)
 	}
 }
 

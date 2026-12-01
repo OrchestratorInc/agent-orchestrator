@@ -1728,7 +1728,7 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Archive session")).toHaveProperty("tabIndex", 0);
 	});
 
-	it("fades the message age out in favor of the overlaid hover actions", () => {
+	it("fades the message age out and narrows the title for the hover actions", () => {
 		const lastUserMessageAt = "2026-06-29T23:55:00Z";
 		renderSidebar({
 			workspaces: [{ ...workspace, sessions: [{ ...session, lastUserMessageAt }] }],
@@ -1755,9 +1755,7 @@ describe("Sidebar", () => {
 			"right-1",
 			"gap-0.5",
 			"opacity-0",
-			"scale-[0.8]",
 			"focus-visible-in-session-row:pointer-events-auto",
-			"focus-visible-in-session-row:scale-100",
 			"focus-visible-in-session-row:opacity-100",
 		);
 		// Hover shows them at once, with no transition.
@@ -3684,8 +3682,8 @@ describe("Sidebar", () => {
 		resetSessionPreviewWarmth();
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 		await user.hover(screen.getByLabelText("Open preview task"));
-		// The preview opens on hover, with no wait.
-		const card = screen.getByTestId("board-session-card");
+		// The preview opens after the brief hover-intent delay.
+		const card = await screen.findByTestId("board-session-card");
 		expect(card).toHaveTextContent("preview task");
 		expect(within(card).getByTestId("session-status")).toHaveTextContent("Blocked");
 		// Static: attention styling without the pulse, and no card-level click target.
@@ -3806,7 +3804,7 @@ describe("Sidebar", () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		await user.hover(row);
-		const card = screen.getByTestId("board-session-card");
+		const card = await screen.findByTestId("board-session-card");
 		expect(card.closest('[data-slot="hover-card-content"]')?.className).not.toMatch(/animate-in/);
 	});
 

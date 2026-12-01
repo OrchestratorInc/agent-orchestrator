@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -239,7 +240,15 @@ func writeBotError(w http.ResponseWriter, r *http.Request, err error) {
 
 func botAPIError(err error) error {
 	var typed *apierr.Error
+	var incomplete *botsvc.IncompleteBotError
 	switch {
+	case errors.As(err, &incomplete):
+		// The bot still exists, whatever went wrong first: name it so the
+		// caller can delete it to finish the cleanup.
+		e := apierr.InternalCause("BOT_CREATE_INCOMPLETE", fmt.Sprintf(
+			"The bot's home session could not start and bot %s could not be removed. Delete it to finish.", incomplete.BotID), err)
+		e.Details = map[string]any{"botId": string(incomplete.BotID)}
+		return e
 	case errors.Is(err, domain.ErrBotNotFound):
 		return apierr.NotFound("BOT_NOT_FOUND", "Bot not found")
 	case errors.Is(err, domain.ErrBotNameExists):

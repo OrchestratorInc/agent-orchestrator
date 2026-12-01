@@ -423,6 +423,10 @@ function ShellLayout() {
 	const queryClient = useQueryClient();
 	const { client: cloudClient } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
+	// The shell is on screen (even if only its startup loader), so a pending
+	// macOS update restart is done. Waiting for the workspace to load let a slow
+	// startup run past the update helper's budget and surface its window.
+	useEffect(() => aoBridge.updates.shellShown(), []);
 	useWorkspacePolling();
 	useSettingsPolling();
 	const workspaceQuery = useWorkspaceQuery();
@@ -517,6 +521,7 @@ function ShellLayout() {
 	// Body-level popout portals sit outside #root; they read the platform here.
 	useDocumentFlag("data-shell-windows", isWindows);
 	useDocumentFlag("data-shell-linux", isLinux);
+	useDocumentFlag("data-native-fullscreen", isFullScreen);
 	const windowZoomFactor = useWindowZoomFactor();
 	// Drag is on immediately for a normal windowed launch. After leaving fullscreen,
 	// wait for the pad/height transition so the growing strip cannot steal clicks.

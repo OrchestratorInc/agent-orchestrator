@@ -922,7 +922,7 @@ const finalizeConversationPlanActivity = `-- name: FinalizeConversationPlanActiv
 UPDATE conversation_activities
 SET status = 'completed',
     summary = ?1,
-    detail_json = ?2,
+    detail_json = json_patch(CASE WHEN json_valid(detail_json) THEN detail_json ELSE '{}' END, CAST(?2 AS TEXT)),
     revision = revision + 1,
     updated_at = ?3
 WHERE conversation_activities.conversation_id = ?4
@@ -940,7 +940,9 @@ type FinalizeConversationPlanActivityParams struct {
 
 // Successful completion is the terminal fact for a plan even when the provider
 // omits its customary final plan notification. Keep the timeline copy identical
-// to the turn copy that SettleTurn finalizes from the same event.
+// to the turn copy that SettleTurn finalizes from the same event. The plan fields
+// are patched in, so anything else on the row, such as the launch a subagent's
+// plan belongs to, stays.
 func (q *Queries) FinalizeConversationPlanActivity(ctx context.Context, arg FinalizeConversationPlanActivityParams) error {
 	_, err := q.db.ExecContext(ctx, finalizeConversationPlanActivity,
 		arg.Summary,
@@ -1518,6 +1520,36 @@ type InterruptRolledBackQueuedTurnsParams struct {
 // dispatching it later would send it against a history it was never written for.
 func (q *Queries) InterruptRolledBackQueuedTurns(ctx context.Context, arg InterruptRolledBackQueuedTurnsParams) error {
 	_, err := q.db.ExecContext(ctx, interruptRolledBackQueuedTurns, arg.CompletedAt, arg.ConversationID)
+	return err
+}
+
+const interruptStoppedControllerTurns = `-- name: InterruptStoppedControllerTurns :exec
+UPDATE conversation_turns
+SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
+    error_message = '',
+    completed_at = ?1
+WHERE handled_by_session_id = ?2
+  AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
+      SELECT 1 FROM conversations
+      JOIN session_interface_transitions AS move
+        ON move.session_id = conversation_turns.handled_by_session_id
+      WHERE conversations.id = conversation_turns.conversation_id
+        AND conversations.queue_held_turn_id IS NOT NULL
+        AND move.target_account_id <> ''
+        AND move.policy = 'drain'
+        AND move.phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required'))))
+`
+
+type InterruptStoppedControllerTurnsParams struct {
+	CompletedAt        sql.NullTime
+	HandledBySessionID domain.SessionID
+}
+
+// Explicit desktop quit interrupts in-flight turns (including reserved queued
+// turns whose provider delivery may already be in flight, so their prompt stays
+// visible) and cancels unpromoted non-drain-held queued turns cleanly.
+func (q *Queries) InterruptStoppedControllerTurns(ctx context.Context, arg InterruptStoppedControllerTurnsParams) error {
+	_, err := q.db.ExecContext(ctx, interruptStoppedControllerTurns, arg.CompletedAt, arg.HandledBySessionID)
 	return err
 }
 
