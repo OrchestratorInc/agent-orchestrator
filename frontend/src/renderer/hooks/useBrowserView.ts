@@ -888,7 +888,10 @@ export function useBrowserView({
 			frame = null;
 			if (!activeRef.current) return;
 			measureAndSend();
-			if (running.size > 0 && performance.now() < deadline) frame = window.requestAnimationFrame(step);
+			// Past the backstop, forget motions whose end never came (a rail
+			// unmounted mid-sweep), so they cannot hold back later settles.
+			if (performance.now() >= deadline) running.clear();
+			if (running.size > 0) frame = window.requestAnimationFrame(step);
 		};
 		const onRun = (event: TransitionEvent) => {
 			if (!isInspectorSlide(event) || !activeRef.current) return;
