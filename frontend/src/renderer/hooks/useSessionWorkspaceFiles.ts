@@ -76,6 +76,8 @@ export type FilesSource =
 	| { kind: "workspace" }
  | { kind: "snapshot"; view?: WorkspaceViewParams; commitShas?: readonly string[]; label: string }
 	| { kind: "pull_request"; number: number; url: string; label: string; snapshot?: string }
+	/** Session or project agent memory file (e.g. Claude Code memory/*.md). */
+	| { kind: "memory"; rootId?: string }
 	/**
 	 * `readOnly` hides the edit action, as for a cloud session's artifacts.
 	 * `cloud` fetches rawUrl through the cloud control-plane bridge;
@@ -138,9 +140,23 @@ export type ReviewTarget = {
 	error?: Error;
 };
 
+/**
+ * Answers that describe the workspace rather than a fault: a chat whose
+ * worktree is still being made or was removed, a project folder that moved,
+ * and a snapshot the review refreshes on its own. The UI shows these as
+ * states, so they are not reported as crashes.
+ */
+const EXPECTED_WORKSPACE_ANSWERS: ReadonlyMap<string, number> = new Map([
+	["SESSION_WORKSPACE_NOT_FOUND", 404],
+	["PROJECT_FOLDER_MISSING", 404],
+	["WORKSPACE_SNAPSHOT_STALE", 409],
+]);
+
 /** A failed workspace read that keeps the daemon's error code, for callers that act on it. */
 export class WorkspaceRequestError extends Error {
 	readonly telemetryCode: string = "WORKSPACE_REQUEST_ERROR";
+	/** Read by error reporting, which skips an expected answer. */
+	readonly expected: boolean;
 	constructor(
 		message: string,
 		readonly code?: string,
@@ -148,6 +164,7 @@ export class WorkspaceRequestError extends Error {
 	) {
 		super(message);
 		this.name = "WorkspaceRequestError";
+		this.expected = code !== undefined && status !== undefined && EXPECTED_WORKSPACE_ANSWERS.get(code) === status;
 	}
 }
 
@@ -161,6 +178,17 @@ export function workspaceErrorCode(error: unknown): string | undefined {
 
 export function isMissingWorkspaceError(error: unknown): boolean {
 	return error instanceof WorkspaceRequestError && error.code === "PROJECT_FOLDER_MISSING" && error.status === 404;
+}
+
+/**
+ * The session has no worktree on disk: one still being made, or one that was
+ * removed. Tree and search reads wrap the daemon's answer as the error's
+ * cause instead; the daemon sends this code only with a 404.
+ */
+export function isWorkspaceNotFoundError(error: unknown): boolean {
+	if (error instanceof WorkspaceRequestError) return error.code === "SESSION_WORKSPACE_NOT_FOUND" && error.status === 404;
+	const cause: unknown = error instanceof Error ? error.cause : undefined;
+	return typeof cause === "object" && cause !== null && (cause as { code?: unknown }).code === "SESSION_WORKSPACE_NOT_FOUND";
 }
 
 export function isStaleWorkspaceSnapshotError(error: unknown): boolean {
@@ -511,6 +539,29 @@ export function sessionWorkspaceFileQueryOptions(sessionId: string, path: string
 	};
 }
 
+export function sessionMemoryFileQueryKey(sessionId: string, path: string, hostId?: string, rootId?: string) {
+	return hostId
+		? ["session-memory-file", hostId, sessionId, rootId ?? "", path] as const
+		: ["session-memory-file", sessionId, rootId ?? "", path] as const;
+}
+
+async function fetchSessionMemoryFile(sessionId: string, path: string, errorMessage: string, hostId?: string, rootId?: string): Promise<WorkspaceFileDetail> {
+	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/memory/file", {
+		params: { path: { sessionId }, query: rootId ? { path, rootId } : { path } },
+	});
+	if (error) throw workspaceRequestError(error, response, errorMessage);
+	if (!data) throw new Error(errorMessage);
+	return data as WorkspaceFileDetail;
+}
+
+export function sessionMemoryFileQueryOptions(sessionId: string, path: string, errorMessage = "Unable to load workspace file", hostId?: string, rootId?: string): UseQueryOptions<WorkspaceFileDetail> {
+	return {
+		queryKey: sessionMemoryFileQueryKey(sessionId, path, hostId, rootId),
+		queryFn: () => fetchSessionMemoryFile(sessionId, path, errorMessage, hostId, rootId),
+		staleTime: 5_000,
+	};
+}
+
 export function sessionSourceFileQueryOptions(
 	sessionId: string,
 	source: FilesSource,
@@ -538,6 +589,7 @@ export function sessionSourceFileQueryOptions(
 			staleTime: Infinity,
 		};
 	if (source.kind === "workspace") return sessionWorkspaceFileQueryOptions(sessionId, path, errorMessage, scope, commitSha, hostId);
+	if (source.kind === "memory") return sessionMemoryFileQueryOptions(sessionId, path, errorMessage, hostId, source.rootId);
 	if (source.kind === "artifact") return sessionArtifactFileQueryOptions(sessionId, path, source.rawUrl, errorMessage, source.cloud);
 	return {
 		queryKey: hostId
@@ -756,6 +808,30 @@ export async function updateSessionWorkspaceFile({
 	});
 	if (error) throw apiErrorException(error, "Unable to save workspace file");
 	if (!data) throw new Error("Unable to save workspace file");
+	return data as WorkspaceFileDetail;
+}
+
+export async function updateSessionMemoryFile({
+	content,
+	expectedFileFingerprint,
+	path,
+	rootId,
+	sessionId,
+	hostId,
+}: {
+	content: string;
+	expectedFileFingerprint: string;
+	path: string;
+	rootId?: string;
+	sessionId: string;
+	hostId?: string;
+}): Promise<WorkspaceFileDetail> {
+	const { data, error } = await clientForSessionHost(hostId).PUT("/api/v1/sessions/{sessionId}/memory/file", {
+		params: { path: { sessionId } },
+		body: rootId ? { content, expectedFileFingerprint, path, rootId } : { content, expectedFileFingerprint, path },
+	});
+	if (error) throw apiErrorException(error, "Unable to save memory file");
+	if (!data) throw new Error("Unable to save memory file");
 	return data as WorkspaceFileDetail;
 }
 

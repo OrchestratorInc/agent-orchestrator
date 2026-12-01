@@ -277,8 +277,30 @@ describe("TurnChangedFiles", () => {
 
 	it("says the list was cut rather than presenting it as the whole change", () => {
 		render(<TurnChangedFiles diff={diff({ truncated: true })} onReview={() => {}} />);
-		expect(screen.getByText(/changed more files than Orchestrator lists/i)).toBeInTheDocument();
-		expect(screen.getByText(/Use Review for the whole change/i)).toBeInTheDocument();
+		expect(screen.getByText("Preview shortened. Open Review for the full diff.")).toBeInTheDocument();
+	});
+
+	it("points at the Files tab when there is no Review to open", () => {
+		render(<TurnChangedFiles diff={diff({ truncated: true })} />);
+		expect(screen.getByText("Preview shortened. Open the Files tab for the full diff.")).toBeInTheDocument();
+	});
+
+	it("words the shortened preview as information, not a warning", () => {
+		render(<TurnChangedFiles diff={diff({ truncated: true })} onReview={() => {}} />);
+		const note = screen.getByText(/^Preview shortened\./);
+		expect(note).toHaveClass("text-muted-foreground");
+		expect(note).not.toHaveClass("text-warning");
+	});
+
+	it("says nothing about a shortened preview when the diff is whole", () => {
+		for (const whole of [diff(), diff({ truncated: false })]) {
+			const { unmount } = render(<TurnChangedFiles diff={whole} onReview={() => {}} />);
+			expect(screen.getByText("2 Files Changed")).toBeInTheDocument();
+			expect(screen.queryByText(/Preview shortened/)).not.toBeInTheDocument();
+			unmount();
+		}
+		render(<TurnChangedFiles diff={diff({ truncated: false })} />);
+		expect(screen.queryByText(/Preview shortened/)).not.toBeInTheDocument();
 	});
 
 	it("expands beyond the preview with Show N more", async () => {
@@ -530,7 +552,7 @@ describe("ActivityRun with a streaming command", () => {
 		expect(screen.queryByText("2 failed")).not.toBeInTheDocument();
 	});
 
-	it("keeps real grouped failures destructive when mixed with a command exit", () => {
+	it("counts real grouped failures beside a command exit, in the summary's color", () => {
 		const failedPlan = plan("act-2");
 		failedPlan.status = "failed";
 
@@ -544,7 +566,8 @@ describe("ActivityRun with a streaming command", () => {
 		);
 
 		expect(screen.getByText("1 exited")).toHaveClass("text-muted-foreground/70");
-		expect(screen.getByText("1 failed")).toHaveClass("text-destructive");
+		expect(screen.getByText("1 failed")).toHaveClass("text-muted-foreground");
+		expect(screen.getByText("1 failed")).not.toHaveClass("text-destructive");
 	});
 });
 
