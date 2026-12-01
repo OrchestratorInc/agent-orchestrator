@@ -2564,6 +2564,60 @@ describe("Stop", () => {
 		}
 	});
 
+	it("ignores a late first Stop failure after the retry timer starts a second Stop", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			const first = deferred<{ data: undefined; error: { code: string }; response: { status: number } }>();
+			const second = deferred<{ data: undefined; error: { code: string }; response: { status: number } }>();
+			apiErrorCodeMock.mockImplementation((error: { code?: string } | undefined) => error?.code);
+			postMock
+				.mockReturnValueOnce(first.promise)
+				.mockReturnValueOnce(second.promise)
+				.mockResolvedValueOnce({ data: undefined, error: undefined, response: { status: 204 } });
+			const { result } = renderStop();
+
+			act(() => {
+				result.current.interrupt();
+			});
+			await waitFor(() => expect(result.current.stoppingTurn).toBe(true));
+
+			act(() => {
+				vi.advanceTimersByTime(10_000);
+			});
+			expect(result.current.stoppingTurn).toBe(false);
+
+			act(() => {
+				result.current.interrupt();
+			});
+			await waitFor(() => expect(result.current.stoppingTurn).toBe(true));
+			expect(postMock).toHaveBeenCalledTimes(2);
+
+			// First attempt fails late: it no longer owns the stop guard, so the second stays active.
+			await act(async () => {
+				first.resolve({ data: undefined, error: { code: "INTERNAL" }, response: { status: 500 } });
+				await Promise.resolve();
+			});
+			expect(result.current.stoppingTurn).toBe(true);
+			act(() => {
+				result.current.interrupt();
+			});
+			expect(postMock).toHaveBeenCalledTimes(2);
+
+			// Once the second attempt fails, the guard releases and a third Stop can run.
+			await act(async () => {
+				second.resolve({ data: undefined, error: { code: "INTERNAL" }, response: { status: 500 } });
+				await Promise.resolve();
+			});
+			await waitFor(() => expect(result.current.stoppingTurn).toBe(false));
+			act(() => {
+				result.current.interrupt();
+			});
+			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(3));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("reports a Stop that failed and lets the user press it again", async () => {
 		apiErrorCodeMock.mockReturnValue("INTERNAL");
 		apiErrorMessageMock.mockReturnValue("session/cancel did not reach the agent");

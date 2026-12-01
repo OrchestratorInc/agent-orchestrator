@@ -1650,10 +1650,12 @@ export function useConversationCommands(
 	// it is dropped here instead of reaching the daemon again.
 	const activeStopKey = stateSessionId && activeTurnId ? `${stateSessionId}\u0000${activeTurnId}` : undefined;
 	const stopRequestedRef = useRef<string | undefined>(undefined);
+	const stopAttemptRef = useRef(0);
 	const [stopRequestedKey, setStopRequestedKey] = useState<string>();
 	const stoppingTurn = activeStopKey !== undefined && stopRequestedKey === activeStopKey;
-	const releaseStop = useCallback((key: string) => {
+	const releaseStop = useCallback((key: string, attempt?: number) => {
 		if (stopRequestedRef.current !== key) return;
+		if (attempt !== undefined && stopAttemptRef.current !== attempt) return;
 		stopRequestedRef.current = undefined;
 		setStopRequestedKey(undefined);
 	}, []);
@@ -1661,7 +1663,8 @@ export function useConversationCommands(
 	// disabled for good. After a while the button works again, so the user can retry.
 	useEffect(() => {
 		if (!stopRequestedKey) return;
-		const timer = setTimeout(() => releaseStop(stopRequestedKey), STOP_RETRY_AFTER_MS);
+		const attempt = stopAttemptRef.current;
+		const timer = setTimeout(() => releaseStop(stopRequestedKey, attempt), STOP_RETRY_AFTER_MS);
 		return () => clearTimeout(timer);
 	}, [releaseStop, stopRequestedKey]);
 	const sendTargetsCurrentSession = send.variables?.targetSessionId === sessionId;
@@ -1744,8 +1747,10 @@ export function useConversationCommands(
 		interrupt: () => {
 			if (!sessionId) return;
 			const key = activeStopKey;
+			let attempt: number | undefined;
 			if (key) {
 				if (stopRequestedRef.current === key) return;
+				attempt = ++stopAttemptRef.current;
 				stopRequestedRef.current = key;
 				setStopRequestedKey(key);
 			}
@@ -1756,11 +1761,11 @@ export function useConversationCommands(
 				// Nothing was stopping: the turn had not started, or it already ended.
 				// The refetch shows which, and Stop stays usable if it is still there.
 				(stopped) => {
-					if (key && !stopped) releaseStop(key);
+					if (key && !stopped) releaseStop(key, attempt);
 				},
 				// The Stop did not land, so the turn is still the user's to stop.
 				() => {
-					if (key) releaseStop(key);
+					if (key) releaseStop(key, attempt);
 				},
 			);
 		},
