@@ -682,6 +682,11 @@ export function createNotificationsTransport(
 						const clear = parseNotificationClearEvent(event);
 						if (clear) receiveLiveNotificationEvent({ kind: "cleared", clear });
 					});
+					// API acknowledgements can come from another client. Reload the
+					// authoritative counts and history without replaying OS alerts.
+					source.addEventListener("notification_read_changed", () => {
+						void invalidateNotifications();
+					});
 				} catch {
 					source = undefined;
 				}
