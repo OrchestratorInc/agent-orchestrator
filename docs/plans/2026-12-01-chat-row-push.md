@@ -26,7 +26,7 @@ changes the order of magnitude.
 | Payload | A partial page: the changed rows, the changed turns and the changed envelope fields, with the page's own DTOs. | A new row format: two decoders to keep in step. |
 | Deletions, undo, branch switch, compaction | A `chat_page` frame: the daemon sends the chat's live page in the stream. The client replaces its live range with it and drops older loaded pages. | Tombstones and patch rules for each case: the same rules #8502 deferred, for changes that happen a few times per chat. |
 | Ordering and gaps | One ordered channel. A subscribed chat's frames and pages all arrive on the stream in snapshot order, so the client applies them as they come. The stream's durable cursor (`id:` = `change_log` seq) resumes it. A turn-end digest checks the result. | Page reads over HTTP beside the stream: every order between a page and a frame then needs a merge rule. A per-conversation change counter: one more write per streamed delta, for a guarantee the cursor already gives. |
-| Size | The stream's `outputLimit` (512 B on a remote desktop). Frames split at 256 KiB. Whole rows in v1; a row over the cap goes as a stub the client reads on its own. | Append-only text deltas: they save 7 to 246 B per reply on the fixtures once compressed. |
+| Size | The stream's `outputLimit` (512 B on a remote desktop). Frames split at 256 KiB. Whole rows in v1; a row over the cap goes as a stub the client reads on its own. | Append-only text deltas: on the fixtures they change a compressed remote reply by under 100 B. |
 | Negotiation | Ask with query parameters. A new daemon confirms in-band with a `chat_rows_ready` frame. | A response header: `EventSource` cannot read headers. |
 | Slow clients | Keep today's rule: a stream that falls too far behind is closed and resumes from its cursor. Add a byte cap per stream. | Unbounded buffering, or silently dropping frames. |
 | Auth | Unchanged: the same route behind the same LAN chain. | — |
@@ -76,33 +76,37 @@ Claude fixture). The method is in [Measurement](#measurement).
 | Requests | 46 tails + 2 full reads + 1 send | 39 tails + 2 full reads + 1 send |
 | Change notices | 51 (17,169 B) | 44 (14,859 B) |
 | Upload | 13,786 B | 11,840 B |
-| JSON the renderer parses | 334,021 B | 349,172 B |
+| JSON the client parses (response bodies) | 334,141 B | 349,293 B |
 | Re-read rows the client already held at the same revision | 75.0% | 75.7% |
 
 Every row the client needs is in that traffic about four times over.
 
 ## What pushing rows would save
 
-Estimated from the same recordings. The push percentages are against the
-recording's count of today's reply. The measured percentages are against the
-benchmark run's own count, which also includes the stream's first frame and is
-within 0.7% of the recording's.
+Estimated from the same recordings, with frames in the format of
+[section 2](#2-frames). Rows marked "from the recording" count what the
+recording counts, and compare with its figure for today's reply. A benchmark
+run also counts the event stream's own request, response headers, chunk
+framing and first frame, 0.6 to 0.7 KB in all. So the rows "as a run counts"
+add those, and compare with the run's figures, as the measured row does.
 
 | Remote LAN reply | Codex | Claude |
 | --- | ---: | ---: |
 | Today, recording / benchmark run | 105,094 / 105,775 B | 93,824 / 94,456 B |
-| Options 1 + 2 (gzipped stream + settled tail), measured 30 Nov | 53,964 B (−48.9%) | 48,317 B (−48.8%) |
-| Push, stream not compressed | 53,596 B (−49.0%) | 50,135 B (−46.6%) |
-| **Push, gzipped stream** | **4,790 B (−95.4%)** | **4,469 B (−95.2%)** |
+| Options 1 + 2 (#9450 + #9462), measured 30 Nov | 53,964 B (−48.9%) | 48,317 B (−48.8%) |
+| Push, stream not compressed, from the recording | 53,536 B (−49.1%) | 49,236 B (−47.5%) |
+| **Push, gzipped stream, from the recording** | **4,943 B (−95.3%)** | **4,549 B (−95.2%)** |
+| Push, gzipped stream, as a run counts | 5,519 B (−94.8%) | 5,083 B (−94.6%) |
 | Requests during the reply | 1 (the send) | 1 (the send) |
-| Upload | 478 B (−96%) | 478 B (−96%) |
-| Frames, rows | 47 frames, 47 rows | 40 frames, 40 rows |
-| Frame size, raw | median 1,101 B, max 3,089 B | median 1,061 B, max 3,219 B |
-| JSON the renderer parses | 53,238 B (−84%) | 49,776 B (−86%) |
+| Upload, as a run counts | 755 B (−94.6%) | 755 B (−93.8%) |
+| `chat_rows` frames, rows | 46 frames, 47 rows | 39 frames, 40 rows |
+| Frame size, raw | median 1,153 B, max 3,214 B | median 1,111 B, max 3,271 B |
+| JSON the client parses | 51,645 B (−85%) | 47,576 B (−86%) |
 
-- **Where the frame bytes go (Codex, raw):** rows 41,083 B, turns 3,286 B,
-  envelope fields 597 B, framing 8,272 B. Gzip takes the whole stream from
-  53,238 B to 4,432 B, because each frame repeats most of the one before it.
+- **Where the frame bytes go (Codex, raw):** rows 40,989 B, turns 652 B,
+  envelope fields 442 B, `settledTurn` 188 B, and each frame's header fields
+  and SSE framing 10,772 B. Gzip takes the frames from 53,043 B to 4,499 B,
+  because each frame repeats most of the one before it.
 - **Upload falls too.** The settled tail adds two query parameters to every
   tail, which fails the benchmark's upload check. Pushed rows remove those
   requests altogether.
@@ -110,7 +114,7 @@ within 0.7% of the recording's.
   on real Claude turns, because the ACP adapter keeps text streaming until the
   turn ends. Pushed rows do not depend on when rows settle.
 - **Local chats.** The same frames would cut the JSON a local renderer parses
-  by 86% (469,191 → 66,953 B for Codex). Loopback bytes are cheap, so this is a
+  by 86% (469,311 → 65,360 B for Codex). Loopback bytes are cheap, so this is a
   later phase.
 
 ### Real data
@@ -585,7 +589,8 @@ notices and tail reads, which stay in the code unchanged.
 - **Long rows.** A row is sent whole each time it changes. Gzip's 32 KiB
   window lets each copy refer back to the one before, as long as the row is
   shorter than the window. On the fixtures, sending appended text instead of
-  whole rows saves 7 to 246 B per reply once compressed. On real data with the
+  whole rows changes a compressed reply by −92 to +29 B on remote LAN, and by
+  at most 270 B locally. On real data with the
   desktop's output cut, 0.05% of row writes are to rows larger than the window
   ([Real data](#real-data)). So v1 sends whole rows. Append encoding
   (`{"append": {"text": {"from": n, "value": "…"}}}`, checked against the
@@ -670,7 +675,7 @@ Rows build on option 1: one gzip stream per response, level 6, flushed after
 every frame by chi's encoder, so each frame decodes on arrival. Most of the
 saving comes from the stream sharing one dictionary: frame N repeats most of
 frame N−1 with a little more text. Raw frames for the Codex reply are
-53,238 B; compressed, 4,432 B.
+53,043 B; compressed, 4,499 B.
 
 Mobile's `expo/fetch` decodes gzip on its own. The device checks option 1
 needs (each frame arrives on its own, on iOS and Android, on the LAN and
@@ -682,7 +687,7 @@ through a named tunnel) also gate rows on mobile.
 | --- | --- | --- |
 | HTTP requests | 48 | 0 (plus one stream reopen when a chat opens) |
 | SQL statements | About 13 per read, about 620 in all | About 4 per poll batch with changes, about 190 in all, shared by every client. Opens and structural changes add one page read each, as today, but in the stream. |
-| JSON serialized | 334 KB | 53 KB, serialized once per `outputLimit` |
+| JSON serialized | 334 KB | 52 KB, serialized once per `outputLimit` |
 | Gzip input | 334 KB, in 48 separate streams | 53 KB in one stream |
 | Gzip CPU | Baseline | About 4× less (33 ms → 8 ms per reply on a loaded M1, pooled level-6 writer) |
 | `change_log` | About 170 B of payload per chat change | About 80 B more per chat change |
@@ -951,14 +956,21 @@ counts every byte. It is not on `main`.
   response field and row kind. For each re-read row, it checks whether the
   client already held it at that revision.
 - **The push estimate.** It reads the recordings only:
-  - Seeds the client with the rows it held before the prompt: rows at or
-    below the first refresh's floor.
-  - For each tail or page read, builds the frame the daemon would have sent at
-    that step: rows whose revision changed, turns that changed, envelope
-    fields that changed, the frame header, and SSE framing with the preceding
-    notice's seq as `id`.
-  - Gzips all frames as one stream at level 6, with a sync flush after each.
+  - Seeds the client with the rows and turns it held before the prompt:
+    those at or below the first refresh's floor.
+  - For each tail or page read, builds the `chat_rows` frame of section 2
+    that the daemon would have sent at that step:
+    - rows whose revision changed;
+    - turns that changed;
+    - envelope fields that changed;
+    - a `settledTurn` with its digest when a turn finished;
+    - the preceding notice's seq as `seq` and `id`.
+  - Opens the stream with `chat_rows_ready` and today's cursor frame. Gzips
+    all frames as one stream at level 6, with a sync flush after each.
   - Adds the send's request and response.
+  - For the totals "as a run counts", also adds the event stream's own
+    request (277 B) and response headers (286 B), as the 30 Nov run counted
+    them, and HTTP/1.1 chunk framing for each flush.
   - Prices variants: the stream without gzip, appended text instead of whole
     rows, and one stream reopen. A reopen is priced as the recorded GETs'
     request bytes and response headers, a ready frame, and the first frame
