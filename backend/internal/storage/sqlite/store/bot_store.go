@@ -125,10 +125,26 @@ func (s *Store) UpdateBot(ctx context.Context, bot domain.Bot) (bool, error) {
 	return affected > 0, nil
 }
 
-// SetBotHomeSession records the bot's long-lived home session.
+// SetBotHomeSession records the bot's long-lived home session. The session
+// must be one this bot started.
 func (s *Store) SetBotHomeSession(ctx context.Context, id domain.BotID, sessionID domain.SessionID, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if sessionID != "" {
+		owner, err := s.qw.GetSessionBot(ctx, sessionID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("set bot %s home session %s: %w", id, sessionID, ports.ErrSessionNotFound)
+		}
+		if err != nil {
+			return fmt.Errorf("set bot %s home session %s: %w", id, sessionID, err)
+		}
+		if owner == nil || *owner != id {
+			if _, err := s.qw.GetBot(ctx, id); errors.Is(err, sql.ErrNoRows) {
+				return domain.ErrBotNotFound
+			}
+			return fmt.Errorf("set bot %s home session %s: %w", id, sessionID, domain.ErrBotSessionNotOwned)
+		}
+	}
 	affected, err := s.qw.SetBotHomeSession(ctx, gen.SetBotHomeSessionParams{
 		HomeSessionID: optionalID(sessionID),
 		UpdatedAt:     now,
@@ -227,6 +243,25 @@ func (s *Store) ReplaceBotRepos(ctx context.Context, botID domain.BotID, repos [
 		}
 		if _, err := q.DeleteBotRepo(ctx, gen.DeleteBotRepoParams{ID: row.ID, BotID: botID}); err != nil {
 			return nil, fmt.Errorf("delete repo %s of bot %s: %w", row.Name, botID, err)
+		}
+	}
+	// Kept repos whose path changes move to a placeholder first, so two of
+	// them can swap paths without tripping UNIQUE (bot_id, path) midway.
+	for _, repo := range repos {
+		row, ok := existing[repo.Name]
+		if !ok || row.Path == repo.Path {
+			continue
+		}
+		if _, err := q.UpdateBotRepo(ctx, gen.UpdateBotRepoParams{
+			Name:          row.Name,
+			Path:          "replacing:" + string(row.ID), // never a real path, which is absolute
+			OriginURL:     row.OriginURL,
+			DefaultBranch: row.DefaultBranch,
+			Setup:         row.Setup,
+			ID:            row.ID,
+			BotID:         botID,
+		}); err != nil {
+			return nil, fmt.Errorf("stage repo %s of bot %s: %w", row.Name, botID, err)
 		}
 	}
 	for _, repo := range repos {

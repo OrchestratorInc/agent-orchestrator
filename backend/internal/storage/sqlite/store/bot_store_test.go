@@ -423,3 +423,93 @@ func latestSeq(t *testing.T, s *sqlite.Store) int64 {
 	}
 	return seq
 }
+
+// A bot's home session must be one it started; another bot's session, or a
+// session no bot started, is refused and the link is left as it was.
+func TestBotHomeSessionMustBelongToTheBot(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"b-1", "b-2"} {
+		if err := s.InsertBot(ctx, sampleBot(id, "Bot "+id), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own, err := s.CreateSession(ctx, botSession("b-1", domain.KindBot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateSession(ctx, botSession("b-2", domain.KindBot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := s.CreateSession(ctx, sampleRecord(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetBotHomeSession(ctx, "b-1", own.ID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{other.ID, plain.ID} {
+		if err := s.SetBotHomeSession(ctx, "b-1", id, time.Now().UTC()); !errors.Is(err, domain.ErrBotSessionNotOwned) {
+			t.Fatalf("home session %s: err = %v, want ErrBotSessionNotOwned", id, err)
+		}
+	}
+	got, _, err := s.GetBot(ctx, "b-1")
+	if err != nil || got.HomeSessionID != own.ID {
+		t.Fatalf("home session after refusals = %q, err = %v; want %q", got.HomeSessionID, err, own.ID)
+	}
+}
+
+// A session may only link a repo its own bot owns.
+func TestBotSessionRepoMustBelongToItsBot(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.InsertBot(ctx, sampleBot("b-1", "Bot 1"), []domain.BotRepo{sampleBotRepo("r-1", "api", "/src/api")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertBot(ctx, sampleBot("b-2", "Bot 2"), []domain.BotRepo{sampleBotRepo("r-2", "api", "/src/api")}); err != nil {
+		t.Fatal(err)
+	}
+	mismatched := botSession("b-1", domain.KindWorker)
+	mismatched.BotRepoID = "r-2"
+	if _, err := s.CreateSession(ctx, mismatched); !errors.Is(err, domain.ErrBotRepoNotOwned) {
+		t.Fatalf("session of b-1 in b-2's repo: err = %v, want ErrBotRepoNotOwned", err)
+	}
+	noBot := sampleRecord("")
+	noBot.BotRepoID = "r-1"
+	if _, err := s.CreateSession(ctx, noBot); !errors.Is(err, domain.ErrBotRepoNotOwned) {
+		t.Fatalf("session with no bot in a bot repo: err = %v, want ErrBotRepoNotOwned", err)
+	}
+	matched := botSession("b-1", domain.KindWorker)
+	matched.BotRepoID = "r-1"
+	if _, err := s.CreateSession(ctx, matched); err != nil {
+		t.Fatalf("session in its own bot's repo: %v", err)
+	}
+}
+
+// Two kept repos can swap paths in one replace, keeping their ids.
+func TestBotReplaceReposSwapsPaths(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.InsertBot(ctx, sampleBot("b-1", "Bot 1"), []domain.BotRepo{
+		sampleBotRepo("r-api", "api", "/src/api"),
+		sampleBotRepo("r-web", "web", "/src/web"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ReplaceBotRepos(ctx, "b-1", []domain.BotRepo{
+		sampleBotRepo("x", "api", "/src/web"),
+		sampleBotRepo("y", "web", "/src/api"),
+	})
+	if err != nil {
+		t.Fatalf("swap paths: %v", err)
+	}
+	byName := map[string]domain.BotRepo{}
+	for _, repo := range got {
+		byName[repo.Name] = repo
+	}
+	if byName["api"].ID != "r-api" || byName["api"].Path != "/src/web" ||
+		byName["web"].ID != "r-web" || byName["web"].Path != "/src/api" {
+		t.Fatalf("after swap: %+v", got)
+	}
+}

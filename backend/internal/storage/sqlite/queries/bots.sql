@@ -45,3 +45,9 @@ SELECT * FROM bot_repos WHERE bot_id = ? AND name = ?;
 
 -- name: DeleteBotRepo :execrows
 DELETE FROM bot_repos WHERE id = ? AND bot_id = ?;
+
+-- name: GetBotRepoOwner :one
+SELECT bot_id FROM bot_repos WHERE id = ?;
+
+-- name: GetSessionBot :one
+SELECT bot_id FROM sessions WHERE id = ?;

@@ -103,6 +103,19 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 	}
 
+	if rec.BotRepoID != "" {
+		owner, err := q.GetBotRepoOwner(ctx, rec.BotRepoID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
+		}
+		if err != nil {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
+		}
+		if owner != rec.BotID {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
+		}
+	}
+
 	var num int64
 	var err error
 	prefix := string(rec.ProjectID)

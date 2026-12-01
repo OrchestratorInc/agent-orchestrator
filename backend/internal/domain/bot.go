@@ -53,6 +53,10 @@ var (
 	ErrBotRepoNameExists   = errors.New("bot repo name already exists")
 	ErrBotRepoPathExists   = errors.New("bot repo path already exists")
 	ErrInvalidBotRepo      = errors.New("invalid bot repo")
+	// ErrBotRepoNotOwned reports a session linked to a repo of another bot.
+	ErrBotRepoNotOwned = errors.New("bot repo belongs to another bot")
+	// ErrBotSessionNotOwned reports a home session another bot started.
+	ErrBotSessionNotOwned = errors.New("session belongs to another bot")
 )
 
 // Bot is a standalone, durable identity with settings. It is unrelated to

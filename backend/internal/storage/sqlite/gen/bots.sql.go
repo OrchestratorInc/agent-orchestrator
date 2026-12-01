@@ -88,6 +88,28 @@ func (q *Queries) GetBotRepoByName(ctx context.Context, arg GetBotRepoByNamePara
 	return i, err
 }
 
+const getBotRepoOwner = `-- name: GetBotRepoOwner :one
+SELECT bot_id FROM bot_repos WHERE id = ?
+`
+
+func (q *Queries) GetBotRepoOwner(ctx context.Context, id domain.BotRepoID) (domain.BotID, error) {
+	row := q.db.QueryRowContext(ctx, getBotRepoOwner, id)
+	var bot_id domain.BotID
+	err := row.Scan(&bot_id)
+	return bot_id, err
+}
+
+const getSessionBot = `-- name: GetSessionBot :one
+SELECT bot_id FROM sessions WHERE id = ?
+`
+
+func (q *Queries) GetSessionBot(ctx context.Context, id domain.SessionID) (*domain.BotID, error) {
+	row := q.db.QueryRowContext(ctx, getSessionBot, id)
+	var bot_id *domain.BotID
+	err := row.Scan(&bot_id)
+	return bot_id, err
+}
+
 const insertBot = `-- name: InsertBot :exec
 
 INSERT INTO bots (
