@@ -1974,6 +1974,55 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	assertCleanupState(domain.TurnStateFailed, domain.ActivityStatusFailed)
 }
 
+func TestCleanupOwnedControllerWorkForQuitIsGenerationFenced(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-running-msg", Text: "running on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-running-client",
+	}, "quit-running-turn", histClock)
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(running): created=%v err=%v", created, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "quit-running-turn", "quit-provider-turn", histClock); err != nil {
+		t.Fatalf("BindTurnToProvider: %v", err)
+	}
+	created, err = s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "quit-queued-msg", Text: "queued on quit", Origin: domain.MessageOriginHuman,
+		ClientMessageID: "quit-queued-client",
+	}, "quit-queued-turn", histClock.Add(time.Second))
+	if err != nil || !created {
+		t.Fatalf("AppendUserMessage(queued): created=%v err=%v", created, err)
+	}
+
+	owned, err := s.CleanupOwnedControllerWorkForQuit(
+		ctx, session, conversation, "stale-generation", histClock.Add(time.Minute))
+	if err != nil || owned {
+		t.Fatalf("stale CleanupOwnedControllerWorkForQuit: owned=%v err=%v", owned, err)
+	}
+
+	owned, err = s.CleanupOwnedControllerWorkForQuit(
+		ctx, session, conversation, "gen-1", histClock.Add(2*time.Minute))
+	if err != nil || !owned {
+		t.Fatalf("owned CleanupOwnedControllerWorkForQuit: owned=%v err=%v", owned, err)
+	}
+
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	turns := make(map[string]domain.ConversationTurn, len(snapshot.Turns))
+	for _, turn := range snapshot.Turns {
+		turns[turn.ID] = turn
+	}
+	if got := turns["quit-running-turn"]; got.State != domain.TurnStateInterrupted || got.ErrorMessage != "" {
+		t.Errorf("running turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateInterrupted)
+	}
+	if got := turns["quit-queued-turn"]; got.State != domain.TurnStateCancelled || got.ErrorMessage != "" {
+		t.Errorf("queued turn = (%q, %q), want (%q, \"\")", got.State, got.ErrorMessage, domain.TurnStateCancelled)
+	}
+}
+
 func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()

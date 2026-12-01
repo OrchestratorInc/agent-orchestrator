@@ -1521,6 +1521,35 @@ func (q *Queries) InterruptRolledBackQueuedTurns(ctx context.Context, arg Interr
 	return err
 }
 
+const interruptStoppedControllerTurns = `-- name: InterruptStoppedControllerTurns :exec
+UPDATE conversation_turns
+SET state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE 'interrupted' END,
+    error_message = '',
+    completed_at = ?1
+WHERE handled_by_session_id = ?2
+  AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
+      SELECT 1 FROM conversations
+      JOIN session_interface_transitions AS move
+        ON move.session_id = conversation_turns.handled_by_session_id
+      WHERE conversations.id = conversation_turns.conversation_id
+        AND conversations.queue_held_turn_id IS NOT NULL
+        AND move.target_account_id <> ''
+        AND move.policy = 'drain'
+        AND move.phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required'))))
+`
+
+type InterruptStoppedControllerTurnsParams struct {
+	CompletedAt        sql.NullTime
+	HandledBySessionID domain.SessionID
+}
+
+// Explicit desktop quit interrupts in-flight turns rather than failing them,
+// and cancels non-drain-held queued turns cleanly.
+func (q *Queries) InterruptStoppedControllerTurns(ctx context.Context, arg InterruptStoppedControllerTurnsParams) error {
+	_, err := q.db.ExecContext(ctx, interruptStoppedControllerTurns, arg.CompletedAt, arg.HandledBySessionID)
+	return err
+}
+
 const latestVisibleUserTurnSettled = `-- name: LatestVisibleUserTurnSettled :one
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
