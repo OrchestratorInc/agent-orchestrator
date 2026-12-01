@@ -333,6 +333,13 @@ export function createCloudClient(options: CloudClientOptions) {
 		touchPresence: (orgId: string, sessionId: string) => send("POST", `${session(orgId, sessionId)}/presence`).then(() => undefined),
 		retryStartup: (orgId: string, sessionId: string) =>
 			json<{ session: CloudSession }>("POST", `${session(orgId, sessionId)}/startup-retry`),
+		/**
+		 * Ask the session's connected worker to prepare its workspace again: the
+		 * Retry for a checkout, Setup or agent start that failed after it checked
+		 * in. Refused with WORKER_UNAVAILABLE or WORKER_STARTING until a worker is up.
+		 */
+		requestWorkspaceCheckout: (orgId: string, sessionId: string) =>
+			json<{ requested: boolean }>("POST", `${session(orgId, sessionId)}/workspace/checkout`, { timeoutMs: WORKER_TIMEOUT_MS }),
 
 		// ---- Switching between Chat and Terminal UI
 		getInterfaceTransition: (orgId: string, sessionId: string) =>
