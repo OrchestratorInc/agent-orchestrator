@@ -219,8 +219,8 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 					settledClosed={!panelOpen && settledClosed}
 					splitRef={splitRef}
 				>
-					<aside aria-label={t("bots.panel")} className="flex h-full min-h-0 flex-col">
-						<BotPanel bot={bot} focus={focus} onClose={() => onPanelOpenChange(false)} />
+					<aside aria-label={t("bots.panel")} className="h-full min-h-0 overflow-y-auto">
+						<BotPanel bot={bot} focus={focus} />
 					</aside>
 				</SessionInspectorRail>
 			</div>

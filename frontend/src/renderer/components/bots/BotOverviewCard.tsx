@@ -1,15 +1,8 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, useBotSessions } from "../../hooks/useBots";
-import { toWorkspaceSession } from "../../hooks/useWorkspaceQuery";
-import { getSessionStatusDotView } from "../../lib/session-presentation";
-import { cn } from "../../lib/utils";
-import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 
 export type BotPanelSection = "sessions" | "repos" | "objective";
-
-/** How many session dots the card shows before it stops. */
-const MAX_DOTS = 6;
 
 function Row({ label, count, onClick, children }: { label: string; count?: number; onClick: () => void; children: ReactNode }) {
 	return (
@@ -43,7 +36,6 @@ export function BotOverviewCard({ bot, onOpen }: { bot: Bot; onOpen: (section: B
 	const { data: sessions = [] } = useBotSessions(bot.id, bot.homeSessionId);
 	const objective = bot.objective?.trim() ?? "";
 	if (!botOverviewHasContent(bot, sessions.length)) return null;
-	const dots = sessions.slice(0, MAX_DOTS).map((session) => getSessionStatusDotView(toWorkspaceSession(session, { id: STANDALONE_WORKSPACE_ID, name: "" }), t));
 	return (
 		<section
 			aria-label={t("bots.overview.title")}
@@ -51,9 +43,6 @@ export function BotOverviewCard({ bot, onOpen }: { bot: Bot; onOpen: (section: B
 		>
 			{sessions.length ? (
 				<Row label={t("bots.sessions.title")} count={sessions.length} onClick={() => onOpen("sessions")}>
-					<span aria-hidden="true" className="flex items-center gap-1">
-						{dots.map((dot, index) => <span key={index} className={cn("size-2 shrink-0 rounded-full", dot.className)} />)}
-					</span>
 					<span className="truncate">{t("bots.overview.sessions", { count: sessions.length })}</span>
 				</Row>
 			) : null}

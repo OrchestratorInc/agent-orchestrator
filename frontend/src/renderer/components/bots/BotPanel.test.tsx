@@ -70,13 +70,6 @@ describe("BotPanel", () => {
 		expect(screen.getByText("Listener")).toBeInTheDocument();
 	});
 
-	it("closes from its own button", async () => {
-		const onClose = vi.fn();
-		render(<BotPanel bot={bot} onClose={onClose} />);
-		await userEvent.click(screen.getByRole("button", { name: "Close bot details" }));
-		expect(onClose).toHaveBeenCalled();
-	});
-
 	it("adds and removes repos as a whole list", async () => {
 		render(<BotPanel bot={bot} />);
 		await userEvent.click(screen.getByRole("button", { name: "Add repo" }));

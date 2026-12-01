@@ -1,4 +1,4 @@
-import { Bot as BotIcon, Plus, X } from "@/components/app-icons";
+import { Bot as BotIcon, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
@@ -14,22 +14,16 @@ import type { BotPanelSection } from "./BotOverviewCard";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { BotSessionList } from "./BotSessionList";
 
-/** A section of the panel: a quiet heading with an optional action, then its card. */
 function Section({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
 	return (
-		<section id={id} className="flex scroll-mt-2 flex-col gap-1.5" aria-label={title}>
-			<div className="flex min-h-7 items-center justify-between gap-2 px-0.5">
+		<section id={id} className="flex flex-col gap-2" aria-label={title}>
+			<div className="flex min-h-7 items-center justify-between gap-2">
 				<h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
 				{action}
 			</div>
 			{children}
 		</section>
 	);
-}
-
-/** The card a section's content sits in. */
-function Card({ children, className }: { children: ReactNode; className?: string }) {
-	return <div className={`rounded-lg border border-border bg-card ${className ?? ""}`}>{children}</div>;
 }
 
 function ErrorText({ error }: { error?: string }) {
@@ -90,33 +84,31 @@ function ObjectiveSection({ bot }: { bot: Bot }) {
 			title={t("bots.objective")}
 			action={!editing && objective ? <Button variant="ghost" size="xs" onClick={start}>{t("bots.edit")}</Button> : undefined}
 		>
-			<Card className="px-3 py-2.5">
-				{editing ? (
-					<div className="flex flex-col gap-2">
-						<Textarea
-							aria-label={t("bots.objective")}
-							value={draft}
-							maxLength={4096}
-							autoFocus
-							placeholder={t("bots.objectivePlaceholder")}
-							onChange={(event) => setDraft(event.target.value)}
-							onKeyDown={(event) => {
-								if (event.key === "Escape") setEditing(false);
-								if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save();
-							}}
-						/>
-						<ErrorText error={update.error ? apiErrorMessage(update.error, t("bots.saveFailed")) : undefined} />
-						<div className="flex justify-end gap-2">
-							<Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={update.isPending}>{t("bots.cancel")}</Button>
-							<Button variant="primary" size="sm" onClick={save} disabled={update.isPending}>{t("bots.save")}</Button>
-						</div>
+			{editing ? (
+				<div className="flex flex-col gap-2">
+					<Textarea
+						aria-label={t("bots.objective")}
+						value={draft}
+						maxLength={4096}
+						autoFocus
+						placeholder={t("bots.objectivePlaceholder")}
+						onChange={(event) => setDraft(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Escape") setEditing(false);
+							if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save();
+						}}
+					/>
+					<ErrorText error={update.error ? apiErrorMessage(update.error, t("bots.saveFailed")) : undefined} />
+					<div className="flex justify-end gap-2">
+						<Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={update.isPending}>{t("bots.cancel")}</Button>
+						<Button variant="primary" size="sm" onClick={save} disabled={update.isPending}>{t("bots.save")}</Button>
 					</div>
-				) : objective ? (
-					<p className="whitespace-pre-wrap text-sm text-foreground">{objective}</p>
-				) : (
-					<Button variant="link" size="sm" className="px-0" onClick={start}>{t("bots.addObjective")}</Button>
-				)}
-			</Card>
+				</div>
+			) : objective ? (
+				<p className="whitespace-pre-wrap text-sm text-foreground">{objective}</p>
+			) : (
+				<Button variant="link" size="sm" className="self-start px-0" onClick={start}>{t("bots.addObjective")}</Button>
+			)}
 		</Section>
 	);
 }
@@ -126,35 +118,38 @@ function ReposSection({ bot }: { bot: Bot }) {
 	const replace = useReplaceBotRepos();
 	const setRepos = (repos: ReturnType<typeof botRepoInputs>) => replace.mutateAsync({ botId: bot.id, repos });
 	return (
-		<Section id="bot-panel-repos" title={t("bots.repos.title")}>
-			<Card className="flex flex-col divide-y divide-border">
-				{bot.repos.map((repo) => (
-					<div key={repo.id} className="group/repo flex min-h-9 min-w-0 items-center gap-2 px-3">
-						<span className="min-w-0 flex-1 truncate font-mono text-sm text-foreground" title={repo.path}>{repo.name}</span>
-						<Button
-							variant="destructive-ghost"
-							size="icon-xs"
-							aria-label={t("bots.repos.remove", { name: repo.name })}
-							title={t("bots.repos.remove", { name: repo.name })}
-							disabled={replace.isPending}
-							onClick={() => void setRepos(botRepoInputs(bot.repos.filter((item) => item.id !== repo.id))).catch(() => undefined)}
-						>
-							<X aria-hidden="true" />
-						</Button>
-					</div>
-				))}
+		<Section
+			id="bot-panel-repos"
+			title={t("bots.repos.title")}
+			action={
 				<BotRepoAdder
 					disabled={replace.isPending}
 					existingPaths={bot.repos.map((repo) => repo.path)}
 					onAdd={(path) => setRepos([...botRepoInputs(bot.repos), { path }])}
-					trigger={
-						<button type="button" className="flex min-h-9 w-full items-center gap-2 rounded-b-lg px-3 text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60">
-							<Plus aria-hidden="true" className="size-icon-sm" />
-							{bot.repos.length ? t("bots.repos.add") : t("bots.repos.empty")}
-						</button>
-					}
 				/>
-			</Card>
+			}
+		>
+			{bot.repos.length ? (
+				<ul className="-mx-1.5 flex flex-col">
+					{bot.repos.map((repo) => (
+						<li key={repo.id} className="flex min-h-8 min-w-0 items-center gap-2 px-1.5">
+							<span className="min-w-0 flex-1 truncate font-mono text-sm text-foreground" title={repo.path}>{repo.name}</span>
+							<Button
+								variant="destructive-ghost"
+								size="icon-xs"
+								aria-label={t("bots.repos.remove", { name: repo.name })}
+								title={t("bots.repos.remove", { name: repo.name })}
+								disabled={replace.isPending}
+								onClick={() => void setRepos(botRepoInputs(bot.repos.filter((item) => item.id !== repo.id))).catch(() => undefined)}
+							>
+								<X aria-hidden="true" />
+							</Button>
+						</li>
+					))}
+				</ul>
+			) : (
+				<p className="text-sm text-muted-foreground">{t("bots.repos.empty")}</p>
+			)}
 			<ErrorText error={replace.error ? apiErrorMessage(replace.error, t("bots.saveFailed")) : undefined} />
 		</Section>
 	);
@@ -162,11 +157,11 @@ function ReposSection({ bot }: { bot: Bot }) {
 
 /**
  * A bot's details, in the same right rail as a session's: its look and name
- * at the top (the look opens the character picker), then the sessions it
- * started, its repos, its objective and its agent. Every field saves as it
+ * at the top (the look opens the character and colour picker), then its repos,
+ * the sessions it started, its objective and its agent. Every field saves as it
  * changes. `focus` scrolls to the section the overview card was opened at.
  */
-export function BotPanel({ bot, focus, onClose }: { bot: Bot; focus?: BotPanelSection; onClose?: () => void }) {
+export function BotPanel({ bot, focus }: { bot: Bot; focus?: BotPanelSection }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
 	const agent = bot.settings.orchestrator?.agent || bot.settings.worker?.agent;
@@ -177,42 +172,29 @@ export function BotPanel({ bot, focus, onClose }: { bot: Bot; focus?: BotPanelSe
 		scrollRef.current?.querySelector(`#bot-panel-${focus}`)?.scrollIntoView({ block: "start" });
 	}, [focus]);
 	return (
-		<div className="flex h-full min-h-0 flex-col">
-			{onClose ? (
-				<div className="flex h-12 shrink-0 items-center justify-end px-2">
-					<Button variant="quiet" size="icon-sm" aria-label={t("bots.panelClose")} title={t("bots.panelClose")} onClick={onClose}>
-						<X aria-hidden="true" />
-					</Button>
-				</div>
-			) : null}
-			<div ref={scrollRef} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-5">
-				<div className="flex flex-col items-center gap-1 text-center">
-					<BotLookPopover
-						name={bot.name}
-						look={bot.color}
-						size="lg"
-						mascotClassName="size-16"
-						disabled={update.isPending}
-						onChange={(color) => update.mutate({ botId: bot.id, color })}
-					/>
-					<NameField bot={bot} />
-					<span className="text-xs text-muted-foreground">{t(BOT_CHARACTER_LABEL_KEYS[character].name)}</span>
-				</div>
-				<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
-					<Card className="px-1.5 py-1">
-						<BotSessionList botId={bot.id} homeSessionId={bot.homeSessionId} />
-					</Card>
-				</Section>
-				<ReposSection bot={bot} />
-				<ObjectiveSection bot={bot} />
-				{agent ? (
-					<Section title={t("bots.agent")}>
-						<Card className="px-1.5 py-0.5">
-							<InfoRow icon={BotIcon} label={agentLabel(agent)} />
-						</Card>
-					</Section>
-				) : null}
+		<div ref={scrollRef} className="flex flex-col gap-6 p-4">
+			<div className="flex flex-col items-center gap-1 text-center">
+				<BotLookPopover
+					name={bot.name}
+					look={bot.color}
+					size="lg"
+					mascotClassName="size-16"
+					disabled={update.isPending}
+					onChange={(color) => update.mutate({ botId: bot.id, color })}
+				/>
+				<NameField bot={bot} />
+				<span className="text-xs text-muted-foreground">{t(BOT_CHARACTER_LABEL_KEYS[character].name)}</span>
 			</div>
+			<ReposSection bot={bot} />
+			<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
+				<BotSessionList botId={bot.id} homeSessionId={bot.homeSessionId} />
+			</Section>
+			<ObjectiveSection bot={bot} />
+			{agent ? (
+				<Section title={t("bots.agent")}>
+					<InfoRow icon={BotIcon} label={agentLabel(agent)} />
+				</Section>
+			) : null}
 		</div>
 	);
 }
