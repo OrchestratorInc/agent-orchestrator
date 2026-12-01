@@ -157,7 +157,8 @@ func (c *BotsController) replaceRepos(w http.ResponseWriter, r *http.Request) {
 }
 
 // delete kills every session of the bot, removes its folder, then the bot.
-// Bots are never archived.
+// Like archiving a session, a session folder with uncommitted changes is
+// kept (the daemon logs it). Bots are never archived.
 func (c *BotsController) delete(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "DELETE", "/api/v1/bots/{botId}")

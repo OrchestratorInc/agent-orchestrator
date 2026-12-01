@@ -201,7 +201,7 @@ func TestBotDeleteConfirmsUnlessYes(t *testing.T) {
 
 	requests = nil
 	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, In: strings.NewReader("yes\n")}, "bot", "delete", "bot-1")
-	if err != nil || !strings.Contains(out, "deleted bot bot-1") {
+	if err != nil || !strings.Contains(out, "deleted bot bot-1") || !strings.Contains(out, "uncommitted changes, if any, were kept") {
 		t.Fatalf("confirmed delete: out=%q err=%v", out, err)
 	}
 

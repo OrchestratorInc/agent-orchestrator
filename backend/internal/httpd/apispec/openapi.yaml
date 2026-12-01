@@ -3629,7 +3629,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: 'Delete a bot: stop its sessions, remove its folder, then the bot'
+      summary: 'Delete a bot: stop its sessions, remove its folder (keeping session
+        folders with uncommitted changes), then the bot'
       tags:
       - bots
     get:
