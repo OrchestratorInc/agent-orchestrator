@@ -23,8 +23,10 @@ type TailscaleRunner func(ctx context.Context, args ...string) ([]byte, error)
 func execTailscale(ctx context.Context, args ...string) ([]byte, error) {
 	out, err := aoprocess.CommandContext(ctx, "tailscale", args...).Output()
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && len(strings.TrimSpace(string(exitErr.Stderr))) > 0 {
-		err = errors.New(strings.TrimSpace(string(exitErr.Stderr)))
+	if errors.As(err, &exitErr) {
+		if msg := strings.TrimSpace(string(exitErr.Stderr)); msg != "" {
+			err = errors.New(msg)
+		}
 	}
 	return out, err
 }

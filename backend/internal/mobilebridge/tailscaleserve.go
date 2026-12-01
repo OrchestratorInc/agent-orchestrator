@@ -115,7 +115,7 @@ func (s *Serve) Target(ctx context.Context) int {
 // loopback proxy whose port has no listener left (an unclean exit leaves one).
 func (s *Serve) Holder(ctx context.Context) (string, error) {
 	out, err := s.run(ctx, "serve", "status", "--json")
-	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
+	if err != nil || strings.TrimSpace(string(out)) == "" {
 		return "", err
 	}
 	var parsed struct {
@@ -160,6 +160,6 @@ func deadLoopbackProxy(proxy string) bool {
 	if err != nil {
 		return true
 	}
-	conn.Close()
+	_ = conn.Close()
 	return false
 }

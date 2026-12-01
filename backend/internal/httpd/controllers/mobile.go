@@ -1574,7 +1574,7 @@ func (b *BridgeService) probeTailscale(link string) error {
 }
 
 func probeIdentity(ctx context.Context, client *http.Client, link, hostID string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link+"/api/v1/identity", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link+"/api/v1/identity", http.NoBody)
 	if err != nil {
 		return err
 	}
