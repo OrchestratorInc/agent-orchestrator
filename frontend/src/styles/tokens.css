@@ -188,6 +188,8 @@
 	--font-size-2xs: 10.5px; /* uppercase meta, board footers */
 	--font-size-xs: 10px; /* micro labels, tight pills */
 	--font-size-nano: 8px; /* smallest chrome text — sidebar search label */
+	--font-size-glyph-xs: 7px; /* count badges on 12px icons */
+	--font-size-glyph: 9px; /* initials in 20px avatars and tiles */
 	--font-size-caption: 11px; /* badges, kanban labels */
 	--font-size-sm-md: 11.5px; /* inspector tabs, status pills */
 	--font-size-sm: 12px; /* secondary chrome / Tailwind text-xs */
@@ -197,6 +199,7 @@
 	--font-size-md: 14px; /* body / Tailwind text-sm */
 	--font-size-subtitle: 15px; /* dialog titles, stat values */
 	--font-size-heading-sm: 17px; /* empty-state headings */
+	--font-size-dialog-title: 18px; /* import and first-run dialog titles */
 	--font-size-heading: 21px; /* dashboard subhead */
 	--font-size-heading-lg: 22px; /* preview mock headings */
 
@@ -221,9 +224,14 @@
 	--tracking-wide-lg: 0.09em;
 	--tracking-wide-xl: 0.12em;
 
-	/* Motion */
-	--duration-fast: 120ms;
-	--duration-normal: 150ms;
+	/* Motion: every UI transition takes one of these steps (DESIGN.md §10).
+	   Loops (pulses, shimmers, sweeps) keep their own rhythm timings. */
+	--duration-quick: 80ms; /* exits, overlay fades */
+	--duration-fast: 120ms; /* hover, colour, icon, small opacity */
+	--duration-normal: 150ms; /* small state changes, menus opening */
+	--duration-moderate: 200ms; /* entries: toasts, rows, accordions */
+	--duration-slow: 250ms; /* larger entries and fades, docks */
+	--duration-panel: 280ms; /* sidebar and shell layout settling */
 
 	/* State opacity */
 	--opacity-control-disabled: 0.35;
@@ -515,6 +523,9 @@
 	--color-border-settings: var(--color-border-welcome-panel);
 	--color-border-settings-menu: var(--color-border-overlay);
 	--font-size-settings-title: 28px;
+	--font-size-import-title: 20px;
+	--font-size-reading: 16px; /* markdown document body */
+	--font-size-composer-input: 16px; /* chat composer textarea */
 	--tracking-settings-title: -0.015em;
 	--tracking-settings-section: 0.06em;
 	--tracking-settings-mono: 0.08em;

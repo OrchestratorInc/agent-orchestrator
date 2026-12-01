@@ -391,7 +391,7 @@ beforeEach(() => {
   navigateMock.mockReset();
   patchMock.mockReset();
   postMock.mockReset();
-  useUiStore.setState({ developerMode: false, prView: false, inspectorSessions: {}, settingsModal: null });
+  useUiStore.setState({ developerMode: false, prView: false, modularSidebar: false, inspectorSessions: {}, settingsModal: null });
   putMock.mockReset();
   mockCommonGets();
   patchMock.mockResolvedValue({
@@ -840,13 +840,14 @@ describe("SessionInspector PR section", () => {
     expect(screen.getByText("Pull request")).toBeInTheDocument();
     expect(screen.queryByText(/Pull requests \(/)).not.toBeInTheDocument();
     expect(prSection("Pull request").getByText("PR #7")).toBeInTheDocument();
-    // The repo requires reviews, so the strip has an Approvals cell beside Checks; with no
-    // conflict there is no Conflicts line, as on GitHub's merge box.
-    const strip = prSection("Pull request").getByTestId("pr-readiness-strip");
-    expect([...strip.querySelectorAll("[data-cell]")].map((cell) => cell.getAttribute("data-cell"))).toEqual(["ci", "approvals"]);
-    expect(within(strip).getByText("Approvals")).toBeInTheDocument();
-    expect(strip).toHaveTextContent("Checks passing");
-    expect(within(strip).queryByText("Conflicts")).not.toBeInTheDocument();
+    // Every fact is its own row: no conflicts, no Conflicts row.
+    expect(prSection("Pull request").queryByText("Conflicts")).not.toBeInTheDocument();
+    // The Review row says it; no approvals count repeats it beside the row.
+    expect(prSection("Pull request").getAllByText("Approved")).toHaveLength(1);
+    expect(prSection("Pull request").queryByTestId("pr-readiness-signals")).not.toBeInTheDocument();
+    expect(
+      prSection("Pull request").getByText("Checks passing"),
+    ).toBeInTheDocument();
     // The section header carries the number and title, and its icon carries the state. No GitHub
     // link beside it: the title opens the PR's tab, which has Open on GitHub.
     expect(prSection("Pull request").queryByRole("link", { name: "Open PR #7" })).not.toBeInTheDocument();
@@ -1095,17 +1096,14 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByRole("button", { name: /(Squash|Rebase) and merge/ })).not.toBeInTheDocument();
   });
 
-  it("shows a failed state change under the PR's card, below the title row that holds its button", async () => {
+  it("shows a failed state change under the PR's action button", async () => {
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/state"
       ? { data: undefined, error: { error: { code: "PR_ACTION_REJECTED", message: "GitHub refused the change" } } }
       : { data: { ok: true }, error: undefined });
     servePR(prSummary(7, "draft", { url: "https://example.com/pr/7" }));
 
     await userEvent.click(await screen.findByRole("button", { name: "Ready for review" }));
-    const status = await within(await screen.findByTestId("pr-action-status")).findByRole("status");
-    expect(status).toHaveTextContent(/GitHub refused the change|Could not mark PR #7 ready/);
-    // The line goes under the card, not into the title row beside the button.
-    expect(within(screen.getByTestId("pr-action-button")).queryByRole("status")).not.toBeInTheDocument();
+    expect(await within(screen.getByTestId("pr-action-button")).findByRole("status")).toHaveTextContent(/GitHub refused the change|Could not mark PR #7 ready/);
   });
 
   it("keeps Merge visible but greyed out with the reason", async () => {
@@ -1220,7 +1218,7 @@ describe("SessionInspector PR section", () => {
         : { data: { ok: true }, error: undefined });
       await userEvent.click(await screen.findByRole("button", { name: "More actions for PR #7" }));
       await userEvent.click(screen.getByRole("menuitem", { name: "Remove from queue" }));
-      const statuses = await within(await screen.findByTestId("pr-action-status")).findAllByRole("status");
+      const statuses = await within(screen.getByTestId("pr-action-button")).findAllByRole("status");
       expect(statuses.some((node) => /GitHub refused the change|Could not remove PR #7/.test(node.textContent ?? ""))).toBe(true);
     });
 
@@ -1288,7 +1286,7 @@ describe("SessionInspector PR section", () => {
     expect(within(comments.getByTestId("pr-comments-resolved")).getByRole("button", { name: "Resolved · 1" })).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("opens the PR's tab from its title, with the one action button beside it and no drawer", async () => {
+  it("opens the PR's tab from its full-width title, with the one action button at the card's foot and no drawer", async () => {
     function OpenTabs() {
       const tabs = usePRTabs(sessionUiKey("sess-1"));
       return <output data-testid="pr-tabs">{tabs.active ?? ""}</output>;
@@ -1311,10 +1309,15 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByTestId("pr-comments")).not.toBeInTheDocument();
     expect(screen.queryByTestId("pr-comment-composer")).not.toBeInTheDocument();
 
-    // The PR's action button sits in the title row, where Open tab was, not at the card's foot.
+    // The title row holds the title alone: no Open tab, no GitHub logo, no button.
     const title = card.getByRole("button", { name: /^PR #7/ });
     const row = title.parentElement!;
-    expect(within(row).getByTestId("pr-action-button")).toBeInTheDocument();
+    expect(within(row).queryByTestId("pr-action-button")).not.toBeInTheDocument();
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(row).queryByText("Open tab")).not.toBeInTheDocument();
+    // The PR's action button sits at the card's foot, after the title.
+    const button = card.getByTestId("pr-action-button");
+    expect(title.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card.queryByRole("button", { name: "Open tab" })).not.toBeInTheDocument();
     expect(title).not.toHaveAttribute("aria-haspopup");
 
@@ -1512,19 +1515,6 @@ describe("SessionInspector PR section", () => {
       await screen.findByTestId("pr-tab-side");
       expect(screen.queryByText("Stack")).not.toBeInTheDocument();
       expect(getMock).not.toHaveBeenCalledWith("/api/v1/prs/{id}/stack", expect.anything());
-    });
-
-    it("shortens the stack's merge label in the card's title row, keeping the full one as its name and tooltip", async () => {
-      const summary = prSummary(2, "open", ready as Partial<SessionPRSummary>);
-      const respond = commonGetsResponder();
-      getMock.mockImplementation(async (path: string) => {
-        if (path === "/api/v1/prs/{id}/stack") return { data: stackOf(layer(1, "open"), layer(2, "open")) };
-        return path === "/api/v1/sessions/{sessionId}/pr" ? { data: { prs: [summary], linkedPrs: [] } } : respond(path);
-      });
-      renderWithQuery(<SessionInspector session={session([pr(2, "open", { url: summary.url })])} />, undefined, (client) => seedPRSummaries(client, [summary]));
-      const button = await within(await screen.findByTestId("pr-card")).findByRole("button", { name: "Merge through #2 · 2 PRs" });
-      expect(button).toHaveTextContent("Merge stack · 2");
-      expect(button).toHaveAttribute("title", "Merge through #2 · 2 PRs");
     });
 
     it("keeps the full stack merge label in the PR's tab", async () => {
@@ -2136,10 +2126,11 @@ describe("SessionInspector PR section", () => {
     servePR(prSummary(7, "open"));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Squash and merge: PR #7" })).toBeEnabled());
-    // With no review rule and no comments, the strip is Checks alone.
-    const strip = prSection("Pull request").getByTestId("pr-readiness-strip");
-    expect([...strip.querySelectorAll("[data-cell]")].map((cell) => cell.getAttribute("data-cell"))).toEqual(["ci"]);
-    expect(within(strip).queryByText("Approvals")).not.toBeInTheDocument();
+    // With no review rule and no reviews, review decides nothing, so it stays out; with no
+    // conflicts and no checks listed either, the line has nothing to open.
+    expect(prSection("Pull request").getByText("Checks passing")).toBeInTheDocument();
+    expect(prSection("Pull request").queryByRole("button", { name: /^Checks passing/ })).not.toBeInTheDocument();
+    expect(prSection("Pull request").queryByText("Conflicts")).not.toBeInTheDocument();
     expect(prSection("Pull request").queryByText("No reviews yet")).not.toBeInTheDocument();
     expect(prSection("Pull request").queryByText("No review required")).not.toBeInTheDocument();
     expect(prSection("Pull request").queryByText("Review pending")).not.toBeInTheDocument();
@@ -2440,7 +2431,7 @@ describe("SessionInspector PR section", () => {
     const card = prSection("Pull request")
       .getByText("PR #7")
       .closest("section") as HTMLElement;
-    expect(within(card).getByTestId("pr-readiness-strip")).toHaveTextContent("Checks failing");
+    expect(within(card).getByText("Checks failing")).toBeInTheDocument();
     expect(within(card).queryByText("CI failures not injected")).not.toBeInTheDocument();
   });
 
@@ -4639,6 +4630,48 @@ describe("SessionInspector summary reviews", () => {
     expect(message).toContain("src/a.ts:3");
     expect(message).toContain("Second fix.");
     expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(2);
+  });
+
+  it("marks only the comments that fit in the message as sent", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(1));
+    const message = postCallsFor("/api/v1/sessions/{sessionId}/send")[0]![1].body.message as string;
+    const listed = message.match(/^\d+\. @maya · /gm) ?? [];
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.length).toBeLessThan(60);
+    expect(message).toContain(`…and ${60 - listed.length} more open comments`);
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(listed.length));
+    // The ones left out stay unsent, so Send all is still offered for them.
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Send all open to agent" })).toBeInTheDocument();
+  });
+
+  it("sends a chat session every open comment whole, since its messages have no size limit", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { mode: "chat" })} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/conversation/messages")).toHaveLength(1));
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(0);
+    const text = postCallsFor("/api/v1/sessions/{sessionId}/conversation/messages")[0]![1].body.text as string;
+    expect(text.match(/^\d+\. @maya · /gm)).toHaveLength(60);
+    expect(text).not.toContain("more open comments");
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(60));
   });
 
   it("leaves an approval folded and out of Send all", async () => {
@@ -7215,19 +7248,19 @@ describe("SessionInspector branch summary", () => {
     expect(within(screen.getByTestId("pr-card")).queryByText("1 uncommitted file")).not.toBeInTheDocument();
   });
 
-  it("shows the PR's labels and the people asked to review it on the card", async () => {
+  it("shows the PR's labels on the card, leaving who was asked to review to the Review row", async () => {
     const labelled = prSummary(7, "open", {
       labels: [{ name: "bug", color: "d73a4a" }, { name: "docs" }],
       requestedReviewers: [{ login: "lin" }, { login: "core-team", isTeam: true }],
     });
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [labelled] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [labelled]));
-    const details = within(within(await screen.findByTestId("pr-card")).getByTestId("pr-labels-reviewers"));
-    expect(details.getByRole("list", { name: "Labels" })).toHaveTextContent("bugdocs");
-    expect(details.getByText("Review requested from lin, core-team")).toBeInTheDocument();
+    const card = within(await screen.findByTestId("pr-card"));
+    expect(within(card.getByTestId("pr-labels")).getByRole("list", { name: "Labels" })).toHaveTextContent("bugdocs");
+    expect(card.queryByText(/Review requested from/)).not.toBeInTheDocument();
   });
 
-  it("counts the checks on their row and opens them grouped by where they stand, failing first", async () => {
+  it("says the checks as one figure and opens the failures by name, the rest folded by group", async () => {
     const checked = prSummary(7, "open", {
       ci: {
         autoInjectCI: true,
@@ -7247,36 +7280,25 @@ describe("SessionInspector branch summary", () => {
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [checked] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [checked]));
 
-    // The cell names the worst count, and screen readers hear every count, worst first; a cancelled run counts as failed.
-    const cell = (await screen.findByTestId("pr-readiness-strip")).querySelector("[data-cell='ci']") as HTMLElement;
-    expect(cell).toHaveTextContent("Checks2 failing, 2 failing · 1 running · 1 pending · 2 passed · 1 skipped");
-    // The bar under it shows every state, done on the left, sized by its count.
-    const bar = screen.getByTestId("pr-strip-bar-ci");
-    expect([...bar.children].map((segment) => [segment.getAttribute("data-tone"), (segment as HTMLElement).style.flexGrow])).toEqual([
-      ["success", "2"], ["passive", "1"], ["neutral", "1"], ["working", "1"], ["error", "2"],
-    ]);
-    expect(bar).toHaveAttribute("title", "2 failing · 1 running · 1 pending · 2 passed · 1 skipped");
-    expect(bar).toHaveAttribute("aria-hidden", "true");
+    // A failure is the row's one figure; a cancelled run counts as failed.
+    expect(await screen.findByTestId("pr-checks-tally")).toHaveTextContent("2 failing");
     await userEvent.click(screen.getByRole("button", { name: /^Checks/ }));
     const checks = await screen.findByTestId("pr-checks");
-    const groups = [...checks.querySelectorAll("section")].map((group) => [group.getAttribute("data-state"), [...group.querySelectorAll("li")].map((item) => item.textContent)]);
-    // Like GitHub's list: each check's name, then its status in words.
-    expect(groups).toEqual([
-      ["failed", ["lintFailing", "typecheckCancelled"]],
-      ["running", ["e2eIn progress"]],
-      ["pending", ["deployQueued"]],
-      ["passed", ["buildSuccessful", "test-aSuccessful"]],
-      // Skipped checks fold behind their heading.
-      ["skipped", []],
-    ]);
-    // Each group is a foldable sentence heading, as on GitHub.
-    expect([...checks.querySelectorAll("section > button")].map((heading) => heading.textContent)).toEqual([
-      "2 failing checks", "1 running check", "1 pending check", "2 successful checks", "1 skipped check",
-    ]);
-    // The name is the link; there is no separate arrow.
-    expect(within(checks).getByRole("link", { name: "lint" }).querySelector("svg")).toBeNull();
-    expect(within(checks).getByRole("link", { name: /lint/ })).toHaveAttribute("href", "https://github.com/acme/repo/runs/1");
-    await userEvent.click(within(checks).getByRole("button", { name: /skipped check/ }));
+    // Only the failures are named; the glyph says the state and the word is only read out.
+    const listed = [...checks.querySelectorAll(":scope > ul > li")].map((item) => item.textContent);
+    expect(listed).toEqual(["lint Failing", "typecheck Failing"]);
+    expect(within(checks).getAllByText("Failing").every((element) => element.classList.contains("sr-only"))).toBe(true);
+    // Everything else is one folded line per group: running and queued together, then passed, then skipped.
+    const folds = [...checks.querySelectorAll("section")].map((group) => [group.getAttribute("data-state"), group.querySelector("button")?.textContent, group.querySelectorAll("li").length]);
+    expect(folds).toEqual([["inProgress", "2 in progress", 0], ["passed", "2 passed", 0], ["skipped", "1 skipped", 0]]);
+    await userEvent.click(within(checks).getByRole("button", { name: /2 in progress/ }));
+    expect(within(checks).getByText("e2e")).toBeInTheDocument();
+    expect(within(checks).getByText("deploy")).toBeInTheDocument();
+    // The name is the link, with no arrow after it.
+    const lint = within(checks).getByRole("link", { name: /lint/ });
+    expect(lint).toHaveAttribute("href", "https://github.com/acme/repo/runs/1");
+    expect(lint.querySelector("svg")).toBeNull();
+    await userEvent.click(within(checks).getByRole("button", { name: /1 skipped/ }));
     expect(within(checks).getByText("docs")).toBeInTheDocument();
   });
 
@@ -7299,78 +7321,59 @@ describe("SessionInspector branch summary", () => {
     const checks = within(await screen.findByTestId("pr-checks"));
     expect(checks.getAllByRole("listitem").map((item) => item.textContent).at(-1)).toBe("+2 more");
     expect(checks.getByRole("link", { name: /\+2 more/ })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7/checks");
-    // Four passes are more than three, so they wait behind their heading.
+    // Passes wait behind their line while something fails.
     expect(checks.queryByText("ok-0")).not.toBeInTheDocument();
-    await userEvent.click(checks.getByRole("button", { name: /successful checks/ }));
+    await userEvent.click(checks.getByRole("button", { name: /4 passed/ }));
     expect(checks.getByText("ok-0")).toBeInTheDocument();
+  });
+
+  it("shows the passes at once when nothing needs a look", async () => {
+    const green = prSummary(7, "open", {
+      ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "build", status: "passed" }, { name: "docs", status: "skipped" }] },
+    });
+    mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [green] });
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [green]));
+
+    await userEvent.click(await screen.findByRole("button", { name: /^Checks/ }));
+    const checks = within(await screen.findByTestId("pr-checks"));
+    expect(checks.getByText("build")).toBeInTheDocument();
+    expect(checks.getByRole("button", { name: /1 skipped/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("says a PR can't merge through what blocks it, without a verdict on top", async () => {
     const failing = prSummary(7, "open", {
       ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [{ name: "format", status: "failed" }] },
+      mergeability: { state: "conflicting", reasons: [], prUrl: "https://example.com/pr/7", conflictFiles: [{ path: "src/a.ts" }] },
     });
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [failing] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [failing]));
 
-    const strip = await screen.findByTestId("pr-readiness-strip");
-    const checksCell = within(strip).getByRole("button", { name: /^Checks/ });
-    // The note names what needs a look, in words; no glyph, and no conflicts line when there is no conflict.
-    expect(within(checksCell).getByText("1 failing")).toHaveClass("text-error");
-    expect(within(checksCell).getByText("1 failing").querySelector("svg")).toBeNull();
-    expect(screen.queryByText("Conflicts")).not.toBeInTheDocument();
+    // Every fact is its own row, so the conflict and the failing check both show at once.
+    expect(await screen.findByTestId("pr-checks-tally")).toHaveTextContent("1 failing");
+    const label = (name: string) => screen.getByText(name, { selector: "span[aria-hidden='true']" });
+    expect(label("Conflicts")).toBeInTheDocument();
+    expect(label("Checks")).toBeInTheDocument();
+    expect(screen.queryByTestId("pr-checks")).not.toBeInTheDocument();
     expect(screen.queryByText("Not mergeable yet")).not.toBeInTheDocument();
     expect(screen.queryByText("No reviews yet")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("pr-checks")).not.toBeInTheDocument();
 
-    await userEvent.click(checksCell);
-    expect(checksCell).toHaveAttribute("aria-expanded", "true");
-    const checks = await screen.findByTestId("pr-checks");
-    expect(within(checks).getByText("format")).toBeInTheDocument();
-    // The list opens flush with the strip, like GitHub's checks: no indent under the cell.
-    const panel = screen.getByTestId("pr-strip-panel");
-    expect(panel).toContainElement(checks);
-    expect(panel).not.toHaveClass("pl-4");
-    expect(panel.parentElement).not.toHaveClass("pl-4");
+    await userEvent.click(screen.getByRole("button", { name: /^Checks/ }));
+    expect(within(await screen.findByTestId("pr-checks")).getByText("format")).toBeInTheDocument();
+    // The Conflicts row: a glyph and where it stands, in the colour of what is in the way. No dot.
+    const conflicts = screen.getByTestId("pr-status-fact");
+    expect(conflicts).toHaveTextContent("Found");
+    expect(conflicts).toHaveAttribute("data-state", "failed");
+    expect(conflicts.querySelector("svg")).not.toBeNull();
+    expect(conflicts).toHaveClass("text-error");
+    // The files in conflict open under the row.
+    await userEvent.click(screen.getByRole("button", { name: /^Conflicts/ }));
+    expect(within(screen.getByTestId("pr-conflict-files")).getByText("src/a.ts")).toBeInTheDocument();
+    // Labels are a quiet column; the states carry the colour, at the labels' size.
+    expect(label("Conflicts")).toHaveClass("text-muted-foreground");
+    const tally = screen.getByTestId("pr-checks-tally");
+    expect(tally.querySelector("[data-state='failed']")).toHaveClass("text-error");
+    expect(tally.querySelector("[data-state='failed']")).not.toHaveClass("text-micro");
   });
-
-  it("shows a conflict on its own line above the strip", async () => {
-    const conflicted = prSummary(7, "open", { mergeability: { state: "conflicting", reasons: [], prUrl: "", conflictFiles: [] } });
-    mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [conflicted] });
-    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [conflicted]));
-    const strip = await screen.findByTestId("pr-readiness-strip");
-    expect(within(strip).getByText("Conflicts")).toBeInTheDocument();
-  });
-
-  it("adds a Comments cell when the PR has review threads, and an Approvals cell when reviews are required", async () => {
-    const reviewed = prSummary(7, "open", {
-      review: {
-        decision: "review_required",
-        hasUnresolvedHumanComments: true,
-        unresolvedBy: [{ reviewerId: "grace", count: 2, links: [] }],
-        resolvedBy: [{ reviewerId: "grace", count: 3, links: [] }],
-        reviews: [{ reviewerId: "ada", verdict: "approved", submittedAt: "2026-11-01T00:00:00Z", autoInjectReview: false }],
-      },
-    } as Partial<SessionPRSummary>);
-    mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [reviewed] });
-    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [reviewed]));
-    const strip = await screen.findByTestId("pr-readiness-strip");
-    expect([...strip.querySelectorAll("[data-cell]")].map((cell) => cell.getAttribute("data-cell"))).toEqual(["ci", "comments", "approvals"]);
-    const comments = strip.querySelector("[data-cell='comments']") as HTMLElement;
-    // Three cells: the note stays beside the title, as on GitHub, in a shorter form that fits;
-    // screen readers still hear it in full.
-    const note = comments.querySelector("[data-note]") as HTMLElement;
-    expect(note).toHaveTextContent(/^2$/);
-    expect(note.compareDocumentPosition(screen.getByTestId("pr-strip-bar-comments")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(comments).toHaveTextContent("2 unresolved");
-    expect([...screen.getByTestId("pr-strip-bar-comments").children].map((segment) => [segment.getAttribute("data-tone"), (segment as HTMLElement).style.flexGrow])).toEqual([["success", "3"], ["warning", "2"]]);
-    const approvals = strip.querySelector("[data-cell='approvals']") as HTMLElement;
-    expect(approvals.querySelector("[data-note]")).toHaveTextContent("Required");
-    // One approval in, more still required: a green share and an amber one.
-    expect([...screen.getByTestId("pr-strip-bar-approvals").children].map((segment) => segment.getAttribute("data-tone"))).toEqual(["success", "warning"]);
-    // The bars are static colours.
-    expect(strip.querySelector("[class*='animate-']")).toBeNull();
-  });
-
 
   it("opens the PR's tab from the PR row's title", async () => {
     function OpenTabs() {
@@ -7394,13 +7397,10 @@ describe("SessionInspector branch summary", () => {
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [passing] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />, undefined, (client) => seedPRSummaries(client, [passing]));
 
-    // Nothing needs a look, so the cell says just "Checks"; screen readers still hear the counts.
-    const cell = (await screen.findByTestId("pr-readiness-strip")).querySelector("[data-cell='ci']") as HTMLElement;
-    expect(cell).toHaveTextContent("Checks, 1 passed · 1 skipped");
-    expect([...screen.getByTestId("pr-strip-bar-ci").children].map((segment) => segment.getAttribute("data-tone"))).toEqual(["success", "passive"]);
+    expect(await screen.findByTestId("pr-checks-tally")).toHaveTextContent(/^1 passed$/);
     await userEvent.click(screen.getByRole("button", { name: /^Checks/ }));
-    const checks = within(screen.getByTestId("pr-checks"));
-    expect(checks.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["buildSuccessful"]);
+    const checks = within(await screen.findByTestId("pr-checks"));
+    expect(checks.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["build Passed"]);
   });
 
   // The classic summary, shown while the PR view is off, hides Create PR once
@@ -7557,5 +7557,91 @@ describe("SessionInspector without the PR view", () => {
         body: { prUrl: "https://example.com/pr/7", expectedHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
       }),
     );
+  });
+});
+
+describe("SessionInspector modular sidebar", () => {
+  it.each([
+    ["off", { developerMode: false, modularSidebar: false }, ["Summary", "Files", "Reviews", "Browser"]],
+    ["on without Developer mode", { developerMode: false, modularSidebar: true }, ["Summary", "Files", "Reviews", "Browser"]],
+    ["off in Developer mode", { developerMode: true, modularSidebar: false }, ["Summary", "Files", "Reviews", "Browser", "Device"]],
+  ])("keeps classic static inspector tabs when Modular sidebar is %s", (_label, flags, expectedTabs) => {
+    useUiStore.setState(flags);
+    renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(expectedTabs);
+    expect(screen.queryByTestId("inspector-add-tab")).not.toBeInTheDocument();
+  });
+
+  it("shows pinned Summary with closable modular tabs and + New tab launcher when Modular sidebar is enabled in Developer mode", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    expect(screen.getByTestId("inspector-add-tab")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-new")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-reviews")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-files")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-browser")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-reviews"));
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Reviews"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Reviews" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("closes the New tab launcher when launcherDismissSignal changes", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const onLauncherOpenChange = vi.fn();
+    const inspector = (signal: number) => (
+      <SessionInspector launcherDismissSignal={signal} onLauncherOpenChange={onLauncherOpenChange} session={session([], { outputType: "pr" })} />
+    );
+    const { queryClient, rerender } = renderWithQuery(inspector(0));
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-launcher-item-files")).toBeInTheDocument();
+    onLauncherOpenChange.mockClear();
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{inspector(1)}</TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("inspector-launcher-item-files")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(onLauncherOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("keeps the New tab launcher open when an unavailable view falls back to Summary", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const onViewChange = vi.fn();
+    const inspector = (view: "sideChat" | "summary", withSideChat: boolean) => (
+      <SessionInspector
+        onViewChange={onViewChange}
+        session={session([], { outputType: "pr" })}
+        sideChatView={withSideChat ? <div>side chat</div> : undefined}
+        view={view}
+      />
+    );
+    const { queryClient, rerender } = renderWithQuery(inspector("sideChat", true));
+    const wrap = (node: ReactNode) => (
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{node}</TooltipProvider>
+      </QueryClientProvider>
+    );
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+
+    // Side chat stops being available: the inspector falls back to Summary on its own.
+    rerender(wrap(inspector("sideChat", false)));
+    expect(onViewChange).toHaveBeenLastCalledWith("summary");
+    rerender(wrap(inspector("summary", false)));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
   });
 });

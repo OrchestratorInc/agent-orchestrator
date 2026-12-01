@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // autoSpawnFailureLimit is how many automatic starts in a row may fail with
@@ -199,9 +200,9 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			var paused bool
 			attempt, paused = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg), s.now())
 			if paused {
-				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
+				return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionAutoSpawnPausedCheckCauses, errid.ServiceSessionCauseAutoSpawnPaused, apierr.Conflict("AUTO_SPAWN_PAUSED",
 					"Automatic starts for this launch configuration are paused. A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.",
-					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort})
+					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort}))
 			}
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
 		}

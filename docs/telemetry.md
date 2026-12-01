@@ -118,6 +118,10 @@ reported its version and they are all the same. A failed daemon request is named
 `ao.operation`, such as `POST /api/v1/sessions/:id/send`: only the app's fixed
 route words are kept, every other path segment becomes `:id`, and a workspace
 file path becomes `*`, so no session, project, branch or file name is sent.
+It also carries the HTTP status as `ao.http_status` and the kind of route the
+request went over as `ao.transport` (`lan`, `tailscale`, `tunnel` or `relay`,
+never the address). The same route, status, code and desktop is reported at
+most once every 30 seconds, so a poll that keeps failing sends one event.
 The request ID is not sent. The sender excludes request bodies and account identity. Its `user.id` is the authenticated paired
 desktop installation ID only. It is absent before pairing, during repair, and
 after unpairing or a failed identity refresh. The phone retains its separate
@@ -310,14 +314,20 @@ Orchestrator.inc sends structured events in a few broad categories:
   opening a notification, or using a core action. Phone events also carry the
   running OTA update as `update_id` (a UUID, or `embedded` for the bundle in the
   binary) and `update_channel` (`production`, `preview`, `development`, or
-  `other`), and while a desktop is paired its daemon's version as
+  `other`), the phone's RAM as the size it was sold with in
+  `device_memory_gb` (`2`, `3`, `4`, `6`, `8`, `12`, `16`, or `24` for 24 GB
+  or more; the reported amount rounded up, since phones report a little less),
+  and while a desktop is paired its daemon's version as
   `paired_daemon_version` (the desktop named by `paired_install_id`; with
   several connected, the one whose identity the phone adopted).
   `notification_opened` reports its `target` as `session`, `review`, `prs`, or
   `cloud`. `paired` is sent for every pairing finished from Pair a machine, by
   scan or manual entry: a new machine, a re-pair, or an edited connection. A
   manual pairing is reported even if the person left the page while it
-  connected.
+  connected. `account_signed_out` reports its `reason` as `user` (they signed
+  out) or `expired` (Orchestrator's sign-in service ended the session), and
+  `sign_in_result` reports how each sign-in ended as `succeeded`, `cancelled`,
+  `failed`, or `timed_out`. Neither carries the account's ID or email.
   The phone also reports which of its screens are used and how long its
   launches take (see "Mobile app screens and launches" below)
 - Coarse geographic location (country, and where available region and city),
@@ -527,7 +537,7 @@ New (`historical: false`) PR outcomes add:
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below and, for sessions a request started, `surface` |
-| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
+| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `error_id`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
 
@@ -586,6 +596,10 @@ New (`historical: false`) PR outcomes add:
     `exited` (the agent process exited or disconnected while starting),
     `no_response` (the agent did not answer in time) and `incompatible` (the
     agent's version does not speak the protocol AO expects).
+- `error_id` is the failure's error ID: ten digits naming the place in the
+  code and the cause (see `contracts/errors/ids.json`), never text. It is sent
+  only when the failure carries one, and also on `ao.session.relaunch_failed`.
+  Values that are not ten digits are dropped.
 - `mode` is `chat` or `terminal` (absent when the start failed before a mode
   was chosen), `async` is whether the start went on in the background after
   the request was answered, and `model` is a fixed Claude family alias
@@ -1125,8 +1139,8 @@ after it is turned back on.
 ## Mobile app screens and launches
 
 When mobile telemetry is active, the phone records which of its screens and
-sheets people use, the errors it shows them, how long it takes to start, and
-how quickly it responds,
+sheets people use, the errors it shows them, how long it takes to start and to
+reconnect, and how quickly it responds,
 the mobile counterpart of "UI usage" and "UI responsiveness" above. The
 properties specific to these events are fixed screen names, fixed error kinds,
 counts and durations. Like every phone event they also carry the shared
@@ -1141,6 +1155,8 @@ screenshot. There is no session replay.
 | `mobile.ui.error_shown` | A user-visible error shows: a warning toast, a board failure view, or a screen or sheet that failed to draw. The same error on the same screen within 5 minutes is counted in the summary but not sent again | `presentation`, `error_kind`, `surface` |
 | `mobile.usage.ui_performance` | With `mobile.ui.usage_summary`, at the end of the same window. Not sent when nothing was measured | `measurement_schema_version`, `window_seconds`, `active_seconds`, `flush_reason`, and the measurements below |
 | `mobile.launches.timed` | Once per app start: when a paired machine's live data or Orchestrator Cloud's first list shows, when 60 seconds pass without it, or when the app goes to the background first | `launch_kind`, `outcome`, `landing_surface`, `clock_origin`, `to_js_start_ms`, `to_visible_ms`, `to_usable_ms` |
+| `mobile.resumes.timed` | Once per return to the app with a paired machine selected: when its connection is checked and usable again, when that check ends without a usable route, or when the app goes to the background first | `outcome`, `route`, `endpoint_kind`, `duration_ms`, `away_seconds`, `had_previous_route` |
+| `mobile.connection_waits.finished` | A chat action (a message, a steer, or another conversation action) had to wait for the machine's connection to be checked again, when that wait ends. Not sent for an action that went out at once | `action`, `outcome`, `waited_ms` |
 
 - `surface` is one of the app's screens or sheets: `board`, `projects`,
   `project`, `compose`, `spawn`, `prs`, `notifications`, `session` (the session
@@ -1151,12 +1167,13 @@ screenshot. There is no session replay.
   `shell`, `cloud_terminal`, `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
-  `settings_theme`, `settings_machine`, `settings_cloud`, or `other` for a
-  screen added later.
+  `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
+  to a route the app does not have), or `other` for a screen added later.
 - `presentation` is `toast`, `screen`, or `sheet`. `error_kind` is
   `render_crash`, `unreachable`, `auth`, `incompatible_host`, `rate_limited`,
-  `server_error`, `phone_offline`, `cloud_unavailable`, or `action_failed` (a
-  warning toast after an action).
+  `server_error`, `phone_offline`, `cloud_unavailable`, `action_failed` (a
+  warning toast after an action), or `route_not_found` (a link to a route the
+  app does not have; the path itself is not sent).
 
 `mobile.ui.usage_summary` properties (a counter that stayed at 0 is left out):
 
@@ -1174,8 +1191,9 @@ screenshot. There is no session replay.
 | `surface_<surface>_opens` | Times it came on screen, including returning to it |
 
 Properties on `mobile.usage.ui_performance` (`measurement_schema_version` is
-`1`; a count that stayed at 0, or a percentile with nothing measured, is left
-out):
+`2`, or `1` from a build before the `js_long_task_*` counts and for a window
+such a build started, so their absence from a version 1 event says nothing; a count that stayed at 0, or a percentile with nothing
+measured, is left out):
 
 - Session opens: `session_open_count`, counted in
   `session_open_lt500_count`, `session_open_lt1000_count`,
@@ -1193,7 +1211,17 @@ out):
   front and telemetry is on reports how late it ran. `stall_count` counts runs 100 ms or more late,
   `stall_long_count` those 500 ms or more, `stall_total_ms` their lateness and
   `stall_max_ms` the worst. A run 10 seconds or more late is the app having been
-  suspended and is not counted.
+  suspended and is not counted. The two platforms count different things here:
+  on iOS the timer runs on the JavaScript thread, so only a busy JavaScript
+  thread delays it; on Android React Native drives timers from the UI thread's
+  frame callback, so a long UI frame delays it too. Compare platforms with the
+  long-task counts below, not these.
+- JavaScript long tasks, the JavaScript thread alone on both platforms: each
+  task of 50 ms or more that React Native's `PerformanceObserver` reports while
+  the app is in front and telemetry is on. `js_long_task_count` counts them,
+  `js_long_task_ge100_count` those of 100 ms or more (the stall threshold) and
+  `js_long_task_ge500_count` those of 500 ms or more, `js_long_task_total_ms`
+  is their total duration and `js_long_task_max_ms` the longest.
 - Requests to paired machines, timed to the answer's headers:
   `request_count` (requests that got an answer), `request_lt300_count`,
   `request_lt1000_count`, `request_lt3000_count`, `request_ge3000_count`,
@@ -1238,6 +1266,32 @@ Properties on `mobile.launches.timed`:
   measured from the runtime's start it is always 0), `to_visible_ms` its first
   frame, and `to_usable_ms` the first frame after a paired machine's data or
   Cloud's first list arrives. A time outside 0 to 10 minutes is left out.
+
+Properties on `mobile.resumes.timed`:
+
+- `outcome` is `connected`, `unreachable` (the check ended without a usable
+  route: no address answered as the paired machine, or the machine answered
+  but needs an update), or `backgrounded`.
+- `route` (only when connected) is `previous` when the address in use before
+  leaving the app answered again first, or `raced` when the check of every
+  known address found it. `endpoint_kind` is that address's kind: `lan`,
+  `tailscale`, `tunnel`, or `relay`. Neither the address nor the machine is sent.
+- `duration_ms` is the time from returning to the app to the outcome.
+  `away_seconds` is how long the app was in the background, in whole seconds.
+  `had_previous_route` is whether a checked connection was in use when the app
+  left.
+
+Properties on `mobile.connection_waits.finished`:
+
+- `action` is `send`, `steer`, or `other`.
+- `outcome` is how the wait itself ended: `connected` (a route was found),
+  `unreachable` (no route, or the machine was unpaired meanwhile),
+  `backgrounded` (the app went to the background while it waited, whatever
+  the error; switching telemetry on or off does not count), or `failed` (any other error from the wait, such as a machine
+  that needs an update). `connected` is not a delivery: the action can still be
+  dropped afterwards, for example when another machine was selected while it
+  waited, or fail on its way out; those are not part of this event.
+  `waited_ms` is how long it waited.
 
 Counting happens in memory and is saved in the app's storage when it goes to
 the background, and at most once a minute while screens change. The phone's
@@ -1382,7 +1436,7 @@ and `project_source` on its `step_completed` says which it was.
 | Event | When it is sent | Onboarding-specific properties |
 | --- | --- | --- |
 | `ao.onboarding.action_started` | An install or sign-in starts, by a click or (`auto`) by the page, as the GitHub CLI login does once | `action`, `target`, `step`, `step_index`, `attempt`, `auto` |
-| `ao.onboarding.action_finished` | That attempt ends, once, or onboarding ends while it still runs (`left`) | `action`, `target`, `step`, `step_index`, `attempt`, `outcome`, `reason`, `failure_cause`, `error_code`, `duration_ms` |
+| `ao.onboarding.action_finished` | That attempt ends, once, or onboarding ends while it still runs (`left`) | `action`, `target`, `step`, `step_index`, `attempt`, `outcome`, `reason`, `failure_cause`, `install_method`, `error_code`, `duration_ms` |
 
 `attempt` counts from 1 for each action and target in a launch, so a value
 above 1 is a retry. The existing `ao.projects.clone_failed`,
@@ -1414,8 +1468,9 @@ sampling.
   `shared/onboarding-failures.ts` (`gh`, `tmux`, `claude-code`, `codex` and
   the other registry agents), or `other` for any id not on it. An
   `install_failed` issue also carries `cause`, the same closed-list value as
-  PostHog's `failure_cause` (below). Both are tags to filter by, not part of
-  the grouping. Only these
+  PostHog's `failure_cause` (below), and an install issue that knows its
+  method carries `install_method`, the same value as PostHog's. All three
+  are tags to filter by, not part of the grouping. Only these
   reasons are sent: `start_failed`, `install_failed`, `interrupted`,
   `lost_contact`, `cleanup_failed`, `request_failed` and `other`. A login the
   person did not finish (`not_signed_in`), a platform with no installer
@@ -1489,7 +1544,23 @@ sampling.
 - `reason` on `action_finished` is `start_failed`, `install_failed`,
   `interrupted`, `unsupported`, `lost_contact`, `not_signed_in`,
   `cleanup_failed`, `request_failed`, `documentation` or `other`.
-  `error_code` is the API's error code, never its message.
+  `error_code` is the API's error code, never its message. It comes with
+  `start_failed` for an install (`dependency_install`, `gh_install`,
+  `agent_install`) and for `agent_sign_in`: why the daemon refused to start
+  it.
+- `install_method` on `action_finished` comes when an install's job ends
+  (`dependency_install`, `gh_install`, `agent_install`): `outcome`
+  `succeeded`, or `failed` with `reason` `install_failed`, `interrupted` or
+  `unsupported`. Successes carry it too, so each method's failure rate can be
+  read. It is how the daemon ran the
+  install (`InstallJob.method`): `homebrew`, `npm`, `pnpm`, `yarn`, `bun`,
+  `winget`, `uv`, `pipx`, `official-installer` (the vendor's install script),
+  `download`, `manual`, or `other` for a method this build does not know.
+  System targets (`gh`, `git`, `tmux`) report `homebrew` on macOS and none
+  on Windows, where theirs is always winget. An attempt that ends before its
+  job does carries none: one that never started (`start_failed`,
+  `request_failed`), one the daemon stopped answering for (`lost_contact`),
+  and one still running when onboarding ended (`left`).
 - `failure_cause` on `action_finished` comes only with `reason`
   `install_failed` (`dependency_install`, `gh_install` and `agent_install`).
   The daemon reads it from the failed install job's error and installer
@@ -1855,6 +1926,11 @@ code, or by a bounded cause type when no code exists. Ordinary Go errors carry
 no synthetic throw stack. Recovered panics retain the interrupted AO function.
 Agent relaunches group by operation and failure step, with a fixed step tag
 and no HTTP route tag.
+A daemon error that carries an error ID also has an `error_id` tag (ten digits,
+anything else is dropped) and adds the ID to its existing grouping key (the
+method, route and error code of an HTTP fault; the operation and step of a
+relaunch). Different IDs never share an issue, but one ID can appear in several
+issues when it fails on different routes or operations.
 An event may include a bounded `git`, `db`, `agent`, or `network` area when the
 error provides evidence. Panic events keep function and line information, but
 remove stack paths, request data, project, session, repository and branch

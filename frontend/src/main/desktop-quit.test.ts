@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDesktopQuitController } from "./desktop-quit";
+import { createDesktopQuitController, hideWindowsForQuit, type HideableWindow } from "./desktop-quit";
 
 type QuitOptions = Parameters<typeof createDesktopQuitController>[0];
 
@@ -101,5 +101,32 @@ describe("desktop quit", () => {
 		canBackground = false;
 		expect(controller.handleBeforeQuit(event)).toBe(false);
 		expect(event.preventDefault).not.toHaveBeenCalled();
+	});
+});
+
+describe("hideWindowsForQuit", () => {
+	function makeWindow(overrides: Partial<HideableWindow> = {}): HideableWindow {
+		return {
+			isDestroyed: () => false,
+			isVisible: () => true,
+			hide: vi.fn(),
+			...overrides,
+		};
+	}
+
+	it("hides every visible non-destroyed window", () => {
+		const main = makeWindow();
+		const viewer = makeWindow();
+		hideWindowsForQuit([main, viewer]);
+		expect(main.hide).toHaveBeenCalledOnce();
+		expect(viewer.hide).toHaveBeenCalledOnce();
+	});
+
+	it("skips already-hidden and destroyed windows", () => {
+		const hidden = makeWindow({ isVisible: () => false });
+		const destroyed = makeWindow({ isDestroyed: () => true });
+		hideWindowsForQuit([hidden, destroyed]);
+		expect(hidden.hide).not.toHaveBeenCalled();
+		expect(destroyed.hide).not.toHaveBeenCalled();
 	});
 });

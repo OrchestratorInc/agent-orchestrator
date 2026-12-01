@@ -10,6 +10,8 @@ import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, namedCloudModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
 import { cloudLifecycleStage } from "./lifecycle";
+import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
+import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
@@ -116,16 +118,21 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const [error, setError] = useState<string | null>(null);
 	const [shown, setShown] = useState<ShownCatalog | undefined>(() => knownCatalog(orgId, sessionId, initial));
 	// Named as New task names them ("Opus 5.5", not Claude's bare "Opus"), as the desktop's chat does.
-	const models: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown?.catalog.models ?? []), [session?.harness, shown]);
+	const listedModels: CloudChatModel[] = useMemo(() => namedCloudModels(session?.harness, shown?.catalog.models ?? []), [session?.harness, shown]);
 	const modes: string[] = shown?.catalog.modes ?? [];
 	const [modelsLoading, setModelsLoading] = useState(false);
 	const [settings, setSettings] = useState<CloudTurnSettings>({});
+	// The session's own level shows as its model's default, not the level a woken worker reset to.
+	const models: CloudChatModel[] = useMemo(() => session ? withSessionEffort(listedModels, session, settings) : listedModels, [listedModels, session, settings]);
 	const [sending, setSending] = useState(false);
 	const [stopping, setStopping] = useState(false);
 	const [wake, setWake] = useState<CloudWake>({ phase: "idle" });
 	const [wakeAttempt, setWakeAttempt] = useState(0);
 	const eventsRef = useRef<CloudClientEvent[]>([]);
 	eventsRef.current = events;
+	// The session this view shows now, so a read for the one it left is dropped.
+	const sessionKeyRef = useRef("");
+	sessionKeyRef.current = `${orgId}/${sessionId}`;
 	const historyRef = useRef(history);
 	historyRef.current = history;
 	const loadingEvents = useRef(false);
@@ -139,6 +146,14 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const lastPoll = useRef(0);
 	const [foreground, setForeground] = useState(() => shouldPoll(AppState.currentState));
 	const resumed = useRef(false);
+	const checkedOut = useRef(false);
+	// Ends a checkout still waiting for its worker when this chat goes away or changes session.
+	const checkoutAbort = useRef(new AbortController());
+	useEffect(() => {
+		const controller = new AbortController();
+		checkoutAbort.current = controller;
+		return () => controller.abort();
+	}, [orgId, sessionId]);
 
 	/** Holds the list and what it lacks, and keeps them for a reopen. */
 	const hold = useCallback((key: string | undefined, nextEvents: CloudClientEvent[], nextHistory: CloudChatHistory | undefined) => {
@@ -161,6 +176,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		setError(null);
 		setWake({ phase: "idle" });
 		resumed.current = false;
+		checkedOut.current = false;
 		// Only the identity of the session resets the view.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [orgId, sessionId]);
@@ -174,11 +190,14 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 
 	const loadSession = useCallback(async () => {
 		if (!orgId) return;
+		const requested = `${orgId}/${sessionId}`;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);
+			if (sessionKeyRef.current !== requested) return;
 			setSession(next);
 			setError(null);
 		} catch (cause) {
+			if (sessionKeyRef.current !== requested) return;
 			setError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);
@@ -293,15 +312,32 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		};
 	}, [active, chatKey, client, eventsLoaded, foreground, hold, orgId, sessionId]);
 
+	// Opening a session asks its worker, once per visit, to prepare the
+	// workspace (which retries a recorded checkout failure), as the desktop does
+	// (cloudCheckoutOnOpen). A paused session asks once its wake is accepted.
+	const askCheckout = useCallback((opened: CloudSession) => {
+		if (!orgId || checkedOut.current || opened.id !== sessionId) return;
+		const request = checkoutOnOpen(client, orgId, opened, { signal: checkoutAbort.current.signal });
+		// Nothing to ask yet (no worker, no workspace failure): a later read may have one.
+		if (!request) return;
+		checkedOut.current = true;
+		// The notice already says what is wrong; a refused checkout changes nothing.
+		void request.then(() => loadSession(), () => undefined);
+	}, [client, loadSession, orgId, sessionId]);
+	useEffect(() => {
+		if (!active || !session || session.isTerminated || checkedOut.current || cloudLifecycleStage(session) === "paused") return;
+		askCheckout(session);
+	}, [active, askCheckout, session]);
 	// Opening a paused session wakes it, once per visit (the desktop does the same).
 	useEffect(() => {
 		if (!active || !orgId || !session || resumed.current || session.isTerminated) return;
-		const stage = cloudLifecycleStage(session);
-		if (stage !== "paused") return;
+		const opened = session;
+		if (cloudLifecycleStage(opened) !== "paused") return;
 		resumed.current = true;
 		setWake({ phase: "waking" });
 		void client.resumeSession(orgId, sessionId).then(() => {
 			setWake({ phase: "idle" });
+			askCheckout(opened);
 			return loadSession();
 		}).catch((cause) => {
 			if (cause instanceof CloudError && cause.code === "SESSION_TERMINATED") setWake({ phase: "idle" });
@@ -434,8 +470,8 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 			await client.sendMessage(orgId, sessionId, {
 				text: body,
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
-				...(settings.model ? { model: settings.model } : {}),
-				...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+				// The model and effort the composer shows, so a woken worker does not run its own.
+				...cloudTurnSettings(models, session, settings),
 				// Plan mode is a read-only turn; the session's own mode applies otherwise.
 				...(settings.plan ? { mode: "read-only" as const } : {}),
 				...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
@@ -448,7 +484,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		} finally {
 			setSending(false);
 		}
-	}, [client, loadEvents, orgId, session, sessionId, settings, snapshot]);
+	}, [client, loadEvents, models, orgId, session, sessionId, settings, snapshot]);
 
 	const steer = useCallback(async (text: string) => {
 		const body = text.trim();
@@ -496,11 +532,12 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		await Promise.all([loadSession(), loadEvents()]);
 	}, [loadEvents, loadSession]);
 
+	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
 	const retryStartup = useCallback(async () => {
-		if (!orgId) return;
-		const { session: next } = await client.retryStartup(orgId, sessionId);
-		setSession(next);
-	}, [client, orgId, sessionId]);
+		if (!orgId || !session) return;
+		await recoverCloudStartup(client, orgId, session, { signal: checkoutAbort.current.signal });
+		await loadSession();
+	}, [client, loadSession, orgId, session]);
 
 	return {
 		session,

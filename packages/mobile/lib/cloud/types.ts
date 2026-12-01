@@ -143,6 +143,8 @@ export type CloudSession = {
 	 * one leaves it out (read `model` then).
 	 */
 	currentModel?: string;
+	/** The effort its turns run at now: its owner's Chat pick, else the one it launched with. Absent for the model's default. */
+	currentReasoningEffort?: string;
 	interfaceMode: CloudInterfaceMode;
 	activityState: string;
 	status: string;
