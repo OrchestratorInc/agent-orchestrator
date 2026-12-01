@@ -3042,11 +3042,10 @@ const SessionRow = memo(function SessionRow({
 								// reference's 8px inset from the pill's edge.
 								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : "pl-1.5",
 								(session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
-								// Hovered, the title box narrows to end before the pin + archive
-								// buttons, so they never sit on the text. A pinned row shows only
-								// archive, which fits the timestamp's 36px; a shared one shows none.
+								// Hovered, the title box narrows to end before the archive and
+								// pin/unpin buttons, so they never sit on the text. A shared row
+								// shows neither and keeps its padding.
 								!reorder?.isDragging &&
-									!session.isPinned &&
 									!session.cloud?.shared &&
 									"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 								reorder && "cursor-grab active:cursor-grabbing",
