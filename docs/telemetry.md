@@ -1517,15 +1517,19 @@ sampling.
   `start_failed` for an install (`dependency_install`, `gh_install`,
   `agent_install`) and for `agent_sign_in`: why the daemon refused to start
   it.
-- `install_method` on `action_finished` comes with every end of an install
-  (`dependency_install`, `gh_install`, `agent_install`), successes included,
-  so each method's failure rate can be read. It is how the daemon ran the
+- `install_method` on `action_finished` comes when an install's job ends
+  (`dependency_install`, `gh_install`, `agent_install`): `outcome`
+  `succeeded`, or `failed` with `reason` `install_failed`, `interrupted` or
+  `unsupported`. Successes carry it too, so each method's failure rate can be
+  read. It is how the daemon ran the
   install (`InstallJob.method`): `homebrew`, `npm`, `pnpm`, `yarn`, `bun`,
   `winget`, `uv`, `pipx`, `official-installer` (the vendor's install script),
   `download`, `manual`, or `other` for a method this build does not know.
   System targets (`gh`, `git`, `tmux`) report `homebrew` on macOS and none
-  on Windows, where theirs is always winget. An install that never
-  started (`start_failed`, `request_failed`) has no job, so none either.
+  on Windows, where theirs is always winget. An attempt that ends before its
+  job does carries none: one that never started (`start_failed`,
+  `request_failed`), one the daemon stopped answering for (`lost_contact`),
+  and one still running when onboarding ended (`left`).
 - `failure_cause` on `action_finished` comes only with `reason`
   `install_failed` (`dependency_install`, `gh_install` and `agent_install`).
   The daemon reads it from the failed install job's error and installer
