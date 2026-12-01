@@ -107,7 +107,12 @@ func (f *limitsAccountFactory) Open(_ context.Context, account ports.CodexAccoun
 
 type limitsAccountClient struct {
 	ports.CodexAccountClient
+	account  ports.CodexAccountObservation
 	capacity ports.CodexCapacityObservation
+}
+
+func (c *limitsAccountClient) Read(context.Context, bool) (ports.CodexAccountObservation, error) {
+	return c.account, nil
 }
 
 func (c *limitsAccountClient) ReadCapacity(context.Context) (ports.CodexCapacityObservation, error) {
@@ -192,5 +197,21 @@ func TestClaudeLimitsReportsUnavailableUsageAsError(t *testing.T) {
 	c := &Claude{Binary: func(context.Context) (string, error) { return bin, nil }}
 	if _, err := c.Limits(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "could not fetch") {
 		t.Fatalf("Limits error = %v, want could not fetch", err)
+	}
+}
+
+func TestCodexIdentityReportsTheWorkspaceAsTheOrganization(t *testing.T) {
+	email := "a@example.com"
+	client := &limitsAccountClient{account: ports.CodexAccountObservation{
+		Authentication: domain.AgentAuthenticationAuthorized, Method: domain.CodexAuthMethodChatGPT,
+		Email: &email, WorkspaceID: "ws-1", WorkspaceName: "Acme",
+	}}
+	cli := &Codex{Accounts: &limitsAccountFactory{client: client}}
+	got, err := cli.Identity(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.SignedIn || got.Email != email || got.OrgID != "ws-1" || got.OrgName != "Acme" {
+		t.Fatalf("identity = %+v", got)
 	}
 }

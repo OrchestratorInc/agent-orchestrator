@@ -43,7 +43,19 @@ describe("completeOnboarding", () => {
 
 	it("is used after signing in from onboarding brings in a machine", () => {
 		const onboarding = readFileSync(fileURLToPath(new URL("../app/onboarding.tsx", import.meta.url)), "utf8");
-		expect(onboarding).toContain('title="Sign in"');
+		// "Continue signing in" while a sign-in is still open in the browser (Android).
+		expect(onboarding).toContain('title={waitingForBrowser ? "Continue signing in" : "Sign in"}');
 		expect(onboarding).toMatch(/await syncAccountHosts\(account\);[\s\S]*completeOnboarding\(navigation\);/);
+	});
+
+	// One sign-in at a time, through to the board: a second press while it
+	// loads the account or brings the machines in starts nothing. Back with the
+	// sign-in still in the browser, the press only reopens it; the first
+	// press's continuation finishes the onboarding.
+	it("runs one onboarding sign-in at a time, and keeps Continue for the browser", () => {
+		const onboarding = readFileSync(fileURLToPath(new URL("../app/onboarding.tsx", import.meta.url)), "utf8");
+		expect(onboarding).toMatch(/if \(running\.current\) \{\s*if \(waitingForBrowser\) void signInToAccount\(\{ resume: true \}\)/);
+		expect(onboarding).toMatch(/\.finally\(\(\) => \{ running\.current = false; setRunning\(false\); \}\)/);
+		expect(onboarding).toContain("loading={signingIn || (isRunning && !waitingForBrowser)}");
 	});
 });

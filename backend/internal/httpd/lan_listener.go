@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 type LANManager struct {
 	handler     http.Handler // shared router, already auth-wrapped
 	tunnel      http.Handler // lanTunnelPath, behind the same auth
+	hooks       http.Handler
 	loopback    http.Handler // loopbackTunnelPath, behind the same auth
 	defaultPort int
 	log         *slog.Logger
@@ -57,9 +59,12 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 		lock:        lock,
 	}
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
+	m.hooks = lanControlBlock(handler)
 	m.loopback = auth(http.HandlerFunc(m.serveLoopbackTunnel))
 	return m
 }
+
+var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
 
 // lanControlBlockedPrefixes are the loopback-only daemon-control route
 // prefixes that must never be reachable through the LAN listener: /shutdown,
@@ -373,6 +378,10 @@ func (m *LANManager) dispatch() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == lanTunnelPath {
 			m.tunnel.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.RawPath == "" && lanHookPath.MatchString(r.URL.Path) {
+			m.hooks.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path == loopbackTunnelPath {
