@@ -1120,11 +1120,45 @@ export function displayGroups(
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
 	if (!query.trim()) return [...groupCommands(capBlankGroups(visibleForQuery(local, query)), t), ...searchGroups];
-	// A search lists actions and general commands first, then sessions, then
-	// projects and PRs. The palette highlights the best match wherever it sits.
+	// Rank local groups by their strongest selectable match so the selected row
+	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
-		.sort((a, b) => searchGroupRank(a.id) - searchGroupRank(b.id));
+		.map((group) => ({
+			...group,
+			items: [...group.items]
+				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
+				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index)
+				.map((entry) => entry.item),
+		}))
+		.sort((a, b) => groupTopScore(b, query) - groupTopScore(a, query) || searchGroupRank(a.id) - searchGroupRank(b.id));
 	return [...groups, ...searchGroups];
+}
+
+function groupTopScore(group: DisplayGroup, query: string): number {
+	let best = 0;
+	for (const item of group.items) {
+		if (item.disabled) continue;
+		const score = matchScore(query, item);
+		if (score > best) best = score;
+	}
+	return best;
+}
+
+/**
+ * Moves the auto-selected item's group (and that item within it) to the top of
+ * the list so the highlighted search result is always first.
+ */
+export function promoteMatchToTop(groups: readonly DisplayGroup[], itemId: string | undefined): DisplayGroup[] {
+	if (!itemId) return [...groups];
+	const groupIndex = groups.findIndex((group) => group.items.some((item) => item.id === itemId));
+	if (groupIndex === -1) return [...groups];
+	const group = groups[groupIndex]!;
+	const itemIndex = group.items.findIndex((item) => item.id === itemId);
+	if (groupIndex === 0 && itemIndex === 0) return [...groups];
+	const promotedGroup = itemIndex === 0
+		? group
+		: { ...group, items: [group.items[itemIndex]!, ...group.items.slice(0, itemIndex), ...group.items.slice(itemIndex + 1)] };
+	return [promotedGroup, ...groups.slice(0, groupIndex), ...groups.slice(groupIndex + 1)];
 }
 
 const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "prs"];

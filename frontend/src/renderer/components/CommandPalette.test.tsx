@@ -847,15 +847,31 @@ describe("CommandPalette drill-in + Enter", () => {
 		});
 	});
 
-	it("opens the highest-scoring match, not the first category", async () => {
+	it("places the highest-scoring match at the top of the list and opens it on Enter", async () => {
 		ctx.params = {};
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		const input = await screen.findByPlaceholderText(/search sessions/i);
 
-		// "app" is the exact project title but also a keyword hit on the Needs
-		// attention rows, which render above Projects by default.
+		// "app" is the exact project title and also a weaker hit on sessions/general;
+		// the selected match should be promoted to the very first row.
 		fireEvent.change(input, { target: { value: "app" } });
+		await waitFor(() => {
+			const items = document.querySelectorAll("[cmdk-item]");
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.getAttribute("data-value")).toBe("project:proj-1");
+			expect(items[0]?.getAttribute("data-value")).toBe("project:proj-1");
+		});
+		const orderBeforeArrow = Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"));
+		// Moving selection with ArrowDown must not reorder the list.
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		await waitFor(() => {
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.getAttribute("data-value")).toBe(orderBeforeArrow[1]);
+		});
+		expect(Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"))).toEqual(orderBeforeArrow);
+
+		fireEvent.keyDown(input, { key: "ArrowUp" });
 		await waitFor(() => {
 			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
 			expect(selected?.getAttribute("data-value")).toBe("project:proj-1");

@@ -31,6 +31,7 @@ import {
 	displayGroups,
 	filterCommands,
 	isSearchGroup,
+	promoteMatchToTop,
 	findSession,
 	type CommandItem as CommandItemModel,
 	type NavigateTarget,
@@ -689,7 +690,7 @@ export const CommandPalette = memo(function CommandPalette() {
 		return sessionRowsStale ? items.map((item) => ({ ...item, disabled: true })) : items;
 	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t]);
 
-	const groups = useMemo(() => {
+	const rawGroups = useMemo(() => {
 		if (view.mode === "session-actions") {
 			return [{ id: "actions", label: "", items: filterCommands(sessionActionItems, query) }];
 		}
@@ -732,7 +733,7 @@ export const CommandPalette = memo(function CommandPalette() {
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
 	}, [view.mode, rootItems, rootContextItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, t, i18n.resolvedLanguage]);
 
-	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+	const rawVisibleItems = useMemo(() => rawGroups.flatMap((group) => group.items), [rawGroups]);
 	// Rows a search found for an earlier query stay visible while the next one
 	// answers, but are never picked for Enter on their own.
 	const searchStale = normalizedFileQuery !== query.trim()
@@ -740,12 +741,25 @@ export const CommandPalette = memo(function CommandPalette() {
 		|| contentSearchQuery.isPlaceholderData
 		|| chatSearchQuery.isPlaceholderData
 		|| cloudChatSearchQuery.isPlaceholderData;
-	const autoSelectable = (item: CommandItemModel) => !item.disabled && !(searchStale && isSearchGroup(item.group));
+	const autoSelectable = useCallback(
+		(item: CommandItemModel) => !item.disabled && !(searchStale && isSearchGroup(item.group)),
+		[searchStale],
+	);
+	const defaultSelectedItem = useMemo(
+		() => (view.mode === "root" && query.trim() ? bestMatch(rawVisibleItems.filter(autoSelectable), query) : undefined)
+			?? rawVisibleItems.find(autoSelectable)
+			?? (searchStale ? undefined : rawVisibleItems[0]),
+		[view.mode, query, rawVisibleItems, autoSelectable, searchStale],
+	);
+	const groups = useMemo(
+		() => (view.mode === "root" && query.trim() ? promoteMatchToTop(rawGroups, defaultSelectedItem?.id) : rawGroups),
+		[view.mode, query, rawGroups, defaultSelectedItem?.id],
+	);
+	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	const value =
 		(visibleItems.some((item) => item.id === selectedValue && !item.disabled)
 			? selectedValue
-			: ((view.mode === "root" && query.trim() ? bestMatch(visibleItems.filter(autoSelectable), query) : undefined)
-				?? visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
+			: defaultSelectedItem?.id) ?? "";
 
 	// Arrowing through Color theme previews each theme; leaving the list without
 	// picking one puts the saved theme back.
