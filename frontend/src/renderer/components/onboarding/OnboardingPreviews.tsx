@@ -352,11 +352,11 @@ function TitlebarCluster() {
 			</span>
 			<div className="flex items-center">
 				<div className="overflow-hidden">
-					<span className="inline-flex select-none items-center gap-1.5 translate-y-0.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground">
+					<span className="flex w-max select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground">
 						<span className="inline-flex min-w-0">
 							<span className="inline-flex min-w-0 items-center gap-1.5">
-								<AOMascot className="h-5.5 w-5.5 shrink-0" />
-								<span className="min-w-0 truncate">Orchestrator</span>
+								<AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
+								<span className="min-w-0 truncate -translate-y-px">Orchestrator</span>
 							</span>
 						</span>
 					</span>
