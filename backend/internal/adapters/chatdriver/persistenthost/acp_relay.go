@@ -587,8 +587,9 @@ func (r *acpRelay) pendingSteerCommand() bool {
 // instead of leaving the session's Working indicator hanging until the next
 // controller restart. A turn waiting on the client (a permission prompt or an
 // elicitation) is not silent; the daemon owns that wait. Neither is a turn
-// with a tool call still pending or in progress: a command can run for as long
-// as the agent lets it without the adapter emitting anything.
+// with a tool call still pending or in progress, until the user stops it: a
+// command can run for as long as the agent lets it without the adapter
+// emitting anything.
 //
 // It works in two steps. The first sends the adapter a session/cancel and keeps
 // the prompt active: the adapter still owns the turn, and anything it emits
@@ -615,7 +616,7 @@ func (r *acpRelay) failStalledPrompt(
 		return acpClientFrames{}, nil
 	}
 	cancelling := !r.stallCancelledAt.IsZero()
-	if !cancelling && (len(r.serverRequests) > 0 || len(r.openToolCalls) > 0 ||
+	if !cancelling && (len(r.serverRequests) > 0 || len(r.openToolCalls) > 0 && !r.cancelRequested ||
 		now.Sub(r.lastActivityAt) < promptStallTimeout) {
 		return acpClientFrames{}, nil
 	}

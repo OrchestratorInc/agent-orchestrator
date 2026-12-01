@@ -540,6 +540,18 @@ func TestACPRelayStallWatchdogWaitsOnARunningTool(t *testing.T) {
 	}
 }
 
+func TestACPRelayStallWatchdogStopsWaitingOnAToolAfterStop(t *testing.T) {
+	relay, _ := startStallTestPrompt(t)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call","toolCallId":"watch","status":"in_progress"}}}`+"\n"), 1, true)
+	relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"session-live"}}`+"\n"), 1)
+	if frames := failStalled(t, relay, 1, time.Now().Add(promptStallTimeout/2)); frames.provider != nil {
+		t.Fatalf("watchdog acted before the adapter was silent for the timeout: %+v", frames)
+	}
+	if frames := failStalled(t, relay, 1, time.Now().Add(2*promptStallTimeout)); frames.provider == nil {
+		t.Fatal("an adapter that ignored Stop with a tool open was never recovered")
+	}
+}
+
 // The adapter keeps emitting from the cancelled turn until it answers. That
 // output belongs to the stalled prompt, and the answer ends it with the stall
 // failure, so the next prompt starts on a quiet adapter.
