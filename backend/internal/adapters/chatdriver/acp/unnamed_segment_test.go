@@ -156,7 +156,7 @@ func TestACPExistingToolUpdateAndNestedToolDoNotSplitUnnamedMessage(t *testing.T
 }
 
 func TestACPProviderCycleUnnamedMessagesSplitAcrossToolCalls(t *testing.T) {
-	setProviderCycleWaits(t, 40*time.Millisecond, time.Minute)
+	defer setProviderCycleWaits(40*time.Millisecond, time.Minute)()
 
 	agent := &fakeAgent{}
 	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
