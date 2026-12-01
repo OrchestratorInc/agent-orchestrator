@@ -91,7 +91,7 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		patch = "diff --git a/main.go b/main.go\n";
 		scrollToMock.mockReset();
 		getMock.mockReset().mockImplementation(async (path: string) => path.endsWith("/pr")
-			? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, threads: THREADS }] } }
+			? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads: THREADS }] } }
 			: { data: {} });
 		postMock.mockReset().mockImplementation(async (path: string) => path.endsWith("/workspace/diffs")
 			? { data: { sessionId: "sess-1", workspaceVersion: "v1", groups: [{ repository: "", patch, truncated: false, includedPaths: ["main.go"], deferred: [] }] } }
@@ -159,6 +159,18 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 			expect(onThreadRequestMissed).toHaveBeenCalledOnce();
 			cleanup();
 		}
+	});
+
+	it("keeps a View in diff request while the PR's reviews were never fetched", async () => {
+		// Its threads aren't listed yet, so the one asked for may still come.
+		getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
+			? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "0001-01-01T00:00:00Z", threads: [] }] } }
+			: { data: {} });
+		const onThreadRequestMissed = vi.fn();
+		show({ onThreadRequestMissed, threadRequest: { threadId: "NEW", key: 1 } });
+		await screen.findByTestId("code-view");
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		expect(onThreadRequestMissed).not.toHaveBeenCalled();
 	});
 
 	it("hands every View in diff request back with the PR view off", async () => {

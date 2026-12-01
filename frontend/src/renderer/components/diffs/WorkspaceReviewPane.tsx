@@ -700,8 +700,11 @@ export function WorkspaceReviewPane({
 		const path = pendingThread.thread.path ?? "";
 		const id = `${reviewSelectionKey}:${path}`;
 		if (!items.some((item) => item.id === id)) {
+			const fileIndex = filteredFiles.findIndex((entry) => entry.path === path);
+			// Its page isn't on screen yet: the jump just asked for it.
+			if (fileIndex >= 0 && Math.floor(fileIndex / WORKSPACE_REVIEW_PAGE_SIZE) !== pageIndex) return undefined;
 			// A deferred file the jump just asked for is still on its way.
-			const file = filteredFiles.find((entry) => entry.path === path);
+			const file = filteredFiles[fileIndex];
 			if (file && isDeferredByDefault(file) && !loadedDeferredPaths.has(path)) return undefined;
 			// Its file isn't in this review, or its diff failed: nothing to wait for.
 			if (target.state === "ready" && filesKnown && !pendingDiffPaths.has(path)) {
@@ -725,7 +728,7 @@ export function WorkspaceReviewPane({
 		setPendingThread(null);
 		missRequestedThread();
 		return undefined;
-	}, [expandThread, filesKnown, filteredFiles, missRequestedThread, items, loadedDeferredPaths, pendingDiffPaths, pendingScrollPath, pendingThread, reviewSelectionKey, target.state, threads.onCommit, threadsByPath]);
+	}, [expandThread, filesKnown, filteredFiles, missRequestedThread, items, loadedDeferredPaths, pageIndex, pendingDiffPaths, pendingScrollPath, pendingThread, reviewSelectionKey, target.state, threads.onCommit, threadsByPath]);
 	// A wait that never ends (the commits changed meanwhile) must not jump the
 	// reader somewhere much later.
 	useEffect(() => {

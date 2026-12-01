@@ -33,6 +33,9 @@ export type DiffThreads = {
 	state: DiffThreadState;
 };
 
+/** The PR's reviews have been fetched at least once; Go sends a zero time until then. */
+const reviewObserved = (pr: { reviewObservedAt?: string }) => (Date.parse(pr.reviewObservedAt ?? "") || 0) > 0;
+
 const withKey = <T,>(set: ReadonlySet<T>, value: T): ReadonlySet<T> => (set.has(value) ? set : new Set(set).add(value));
 
 /** The session's PR review threads for the diff on screen; none without a session or the PR view. */
@@ -112,7 +115,8 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 		() => threadsForCommit(prs ?? [], commit).filter((entry) => showResolved || settledHere.has(entry.key) || !entry.thread.resolved),
 		[commit, prs, settledHere, showResolved],
 	);
-	// Off (no PR view, a Cloud session) there is nothing to wait for.
-	const ready = !on || (query.isFetched && target.state !== "pending");
+	// Off (no PR view, a Cloud session) there is nothing to wait for. A PR whose
+	// reviews were never fetched lists no threads yet, so its threads may still come.
+	const ready = !on || (query.isFetched && target.state !== "pending" && (prs ?? []).every(reviewObserved));
 	return { open, onCommit, ready, state };
 }

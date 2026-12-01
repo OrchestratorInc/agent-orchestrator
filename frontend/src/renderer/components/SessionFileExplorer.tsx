@@ -176,6 +176,16 @@ function SessionFileExplorerContent({
 		setSelectedPath(null);
 		setFilter("");
 	}, [uiKey]);
+	// Nothing to review on the checked-out branch (its PR merged, say): no review
+	// draws to show a requested thread, so the caller opens its file at its line.
+	const noReview = Boolean(filesData) && !hasChanges && !onOtherBranch;
+	const missedThreadKey = useRef<number | undefined>(undefined);
+	useEffect(() => {
+		if (!noReview || !threadRequest || threadRequest.key === missedThreadKey.current) return;
+		missedThreadKey.current = threadRequest.key;
+		onThreadRequestHandled?.();
+		onThreadRequestMissed?.(threadRequest.key);
+	}, [noReview, onThreadRequestHandled, onThreadRequestMissed, threadRequest]);
 
 	useEffect(() => subscribeWorkspaceFileChanges(sessionId, queryClient, hostId), [queryClient, sessionId, hostId]);
 	useEffect(() => {

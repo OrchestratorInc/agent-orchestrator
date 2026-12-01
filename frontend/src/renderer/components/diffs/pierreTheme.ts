@@ -93,6 +93,10 @@ export const AO_PIERRE_CALM_CSS = `
 [data-indicators="bars"] [data-gutter-utility-slot][data-gutter-utility-slot] {
 	left: 6px;
 }
+/* No scrollbar under the code, hovered or not; a trackpad still scrolls it. */
+[data-code]::-webkit-scrollbar-thumb {
+	background-color: transparent;
+}
 `;
 
 // Local Files diffs (the review list, the Files preview and centre file tabs):

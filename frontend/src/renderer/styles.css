@@ -5845,6 +5845,12 @@ html[data-shell-linux] body > .files-popout-overlay {
 	padding-left: var(--size-titlebar-cluster-left);
 }
 
+/* The pickers' optical pull-left is for borderless buttons; here it would set
+   their border against the green traffic light. */
+.files-popout-titlebar--mac-windowed > .files-popout-titlebar__start > * {
+	margin-left: 0;
+}
+
 .files-popout-titlebar__end {
 	flex: none;
 	order: 2;
