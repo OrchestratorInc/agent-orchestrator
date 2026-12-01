@@ -813,8 +813,6 @@ describe("mobile Chat API boundaries", () => {
 		expect(cursor).toBe(1);
 	});
 
-	// The daemon gzips the event stream only when asked. Accept-Encoding stays
-	// with the native HTTP stack, which negotiates the encoding and decodes it.
 	it("asks for a compressed event stream and leaves Accept-Encoding to the native stack", async () => {
 		vi.mocked(expoFetch).mockResolvedValue(new Response(
 			replayFrames(1),

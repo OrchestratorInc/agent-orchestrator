@@ -493,13 +493,7 @@ const STREAM_YIELD_EVERY = 256;
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-/**
- * Asks the daemon to gzip the event stream. The native HTTP stack still picks
- * the encoding with its own Accept-Encoding and decodes the body itself. The
- * daemon ends each event's gzip block with a flush, so URLSession and OkHttp
- * hand over every frame as soon as it arrives. Daemons without the opt-in
- * ignore the header and keep sending identity.
- */
+/** Asks the daemon to gzip the event stream. The native HTTP stack decodes it; older daemons ignore it. */
 const EVENT_STREAM_COMPRESSION_HEADER = "X-AO-Event-Stream-Compression";
 
 export async function streamGlobalConversationEvents(
