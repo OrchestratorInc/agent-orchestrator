@@ -38,7 +38,7 @@ function nativeStackFetch() {
 		const pool = host(url);
 		const release = () => { pool.active--; pool.waiting.shift()?.(); };
 		await slot(pool);
-		started.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+		started.push(`${init?.method ?? "GET"} ${new URL(url).pathname}${new URL(url).search}`);
 		try {
 			await new Promise<void>((resolve, reject) => {
 				const timer = setTimeout(resolve, ROUND_TRIP_MS);

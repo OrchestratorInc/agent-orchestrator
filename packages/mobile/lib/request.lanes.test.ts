@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LANE_LIMIT } from "./requestLanes";
+import { LANE_LIMIT, laneKey, requestLanes } from "./requestLanes";
 import { isTimeoutError, request } from "./request";
 
 // request() is the one way the app reaches the network, and it is where the
@@ -110,4 +110,25 @@ it("tells its caller when the request goes out", async () => {
 	answers.get("/r0")!();
 	await vi.advanceTimersByTimeAsync(0);
 	expect(dispatched).toHaveBeenCalledOnce();
+});
+
+it("never sends a request whose caller gave up just as it got its slot", async () => {
+	// The slot is handed over synchronously when another request ends; the
+	// queued request only resumes a microtask later, so a cancel can land in
+	// between, after the lane stopped listening and before the request did.
+	const holds = Array.from({ length: LANE_LIMIT - 1 }, () => requestLanes.hold(laneKey(base)));
+	const controller = new AbortController();
+	let failure: unknown;
+	void read("/granted-then-cancelled", { signal: controller.signal }).catch((error: unknown) => { failure = error; });
+	await vi.advanceTimersByTimeAsync(0);
+	holds[0]();
+	controller.abort();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(failure).toMatchObject({ name: "AbortError" });
+	expect(started).not.toContain("GET /granted-then-cancelled");
+	// Its slot went back: another read gets it.
+	void read("/next");
+	await vi.advanceTimersByTimeAsync(0);
+	expect(started).toContain("GET /next");
+	holds.slice(1).forEach((release) => release());
 });

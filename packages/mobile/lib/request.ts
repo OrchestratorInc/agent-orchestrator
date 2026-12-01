@@ -90,6 +90,12 @@ export async function request<T = Response>(
 		else {
 			const place = priority ?? requestPriority(init.method);
 			release = requestLanes.take(lane, place) ?? await requestLanes.wait(lane, place, signal, abortError);
+			// A cancel between the slot being handed over and this line resuming
+			// reached neither the lane nor the request: never send it.
+			if (signal?.aborted) {
+				release();
+				throw abortError();
+			}
 		}
 	}
 	onDispatch?.();
