@@ -2654,6 +2654,25 @@ describe("ChatWorkspace timeline", () => {
 		window.getSelection()!.removeAllRanges();
 	});
 
+	it("offers Add to chat on a finished answer while its turn still runs, but not on the one still streaming", () => {
+		const snapshot = structuredClone(chatFixture);
+		snapshot.turns[0] = { ...snapshot.turns[0]!, state: "running", completedAt: undefined };
+		render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const log = screen.getByRole("log");
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		const select = (text: string) => {
+			const body = Array.from(log.querySelectorAll("[data-chat-message-body]")).find((node) => node.textContent?.includes(text))!;
+			const range = document.createRange(); range.selectNodeContents(body);
+			const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+			fireEvent.pointerUp(log);
+		};
+		select("Tests are still running");
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		select("Two files are modified against the base commit");
+		expect(screen.getByRole("button", { name: "Add to chat" })).toBeInTheDocument();
+	});
+
 	it("adds text selected in a rendered page, only from the frame the reader is using, and the chip leads back to it", () => {
 		const snapshot = structuredClone(chatFixtureSettled);
 		const at = snapshot.items.findIndex((item) => item.id === "a-4");

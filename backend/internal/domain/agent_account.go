@@ -13,10 +13,19 @@ type AgentAccountProvider string
 const (
 	AgentAccountProviderClaude AgentAccountProvider = "claude"
 	AgentAccountProviderCodex  AgentAccountProvider = "codex"
+	AgentAccountProviderAgy    AgentAccountProvider = "agy"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
+
+// MultiAccount reports whether AO can manage separate isolated config folders
+// (saved accounts, default switching, and session handoff) for this provider.
+// Agy stores its Google sign-in in a single OS keyring entry, so only the
+// computer's own login exists.
+func (p AgentAccountProvider) MultiAccount() bool {
+	return p == AgentAccountProviderClaude || p == AgentAccountProviderCodex
+}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -26,6 +35,8 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderClaude, true
 	case HarnessCodex:
 		return AgentAccountProviderCodex, true
+	case HarnessAgy:
+		return AgentAccountProviderAgy, true
 	}
 	return "", false
 }
