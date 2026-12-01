@@ -3,6 +3,7 @@
 // prView.ts / pushStatus.ts.
 import { agentBlocked, boardZoneOf, isArchived } from "./agentsView";
 import { userFacingError } from "./connectionError";
+import { withErrorId } from "./session/sessionStartup";
 import type { DashboardSession, OrchestratorLink, ProjectInfo } from "./api";
 import { relativeTime } from "./notificationView";
 import { collectPRs, prLifecycle } from "./prView";
@@ -538,5 +539,5 @@ export function orchestratorLaunchRefusal(cause: unknown): { title: string; mess
 	const { status, code } = cause as { status?: unknown; code?: unknown };
 	if (typeof status !== "number" || status < 400 || status >= 500 || status === 401 || status === 403 || status === 429) return undefined;
 	if (code === "AGENT_REQUIRED") return ORCHESTRATOR_AGENT_REQUIRED;
-	return { title: "Couldn't start the orchestrator", message: userFacingError(cause) };
+	return { title: "Couldn't start the orchestrator", message: withErrorId(userFacingError(cause), cause) };
 }

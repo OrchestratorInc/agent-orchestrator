@@ -427,6 +427,7 @@ type BrowserWebContents = Pick<
   ) => void;
   closeDevTools?: () => void;
   close?: () => void;
+  isDestroyed?: () => boolean;
   isFocused?: () => boolean;
   setBackgroundThrottling?: (allowed: boolean) => void;
   isCurrentlyAudible?: () => boolean;
@@ -592,6 +593,9 @@ export type BrowserViewHostOptions = {
   // Test hook: how long a tab's initial about:blank load may take before
   // awaiting callers get a typed failure instead of hanging forever.
   entryReadyTimeoutMs?: number;
+  // True when the session's project opts every session into Temporary. Asked
+  // once before a session's browser is created; a failure counts as false.
+  isProjectBrowserTemporary?: (sessionId: string) => Promise<boolean>;
   // Test hook: how long a never-shown agent tab is put on screen (1px at the
   // window edge) before it is parked offscreen. See keepAgentTabPainted.
   agentTabPrimeMs?: number;
@@ -731,6 +735,16 @@ type BrowserEntry = {
   challenge?: { host: string; at: number; count: number; timer?: ReturnType<typeof setTimeout> };
   /** Chromium may throttle this tab's timers and frames (see syncBackgroundThrottling). */
   backgroundThrottled?: boolean;
+  /** Pending timer to freeze this hidden, idle, non-localhost tab via CDP Page.setWebLifecycleState. */
+  freezeTimer?: ReturnType<typeof setTimeout>;
+  /** True while this tab is frozen via CDP Page.setWebLifecycleState("frozen"). */
+  lifecycleFrozen?: boolean;
+  /** Number of in-flight CDP Page.setWebLifecycleState commands on this tab. */
+  lifecycleCommandsInFlight?: number;
+  /** True when the current debugger attachment was opened by setTabLifecycleFrozen. */
+  debuggerAttachedByLifecycle?: boolean;
+  /** True once ensureDebugger has claimed this tab's debugger attachment. */
+  debuggerClaimed?: boolean;
   favicon?: string;
   // URL of the favicon currently applied to `favicon` (fetch succeeded).
   faviconSourceUrl?: string;
@@ -1137,6 +1151,14 @@ export function createBrowserViewHost(
   const pendingTemporaryPartitionClears = new Set<Promise<void>>();
   // Workers whose human explicitly picked the temporary profile this run.
   const explicitTemporarySessionIds = new Set<string>();
+  // Workers whose project is always Temporary and that made no choice of their own.
+  const projectTemporarySessionIds = new Set<string>();
+  // Bumped when a session's browser is torn down, so a creation that was waiting
+  // on the project lookup does not bring back a browser that just ended.
+  const sessionTeardowns = new Map<string, number>();
+  // Bumped when every live link disconnects; a stream start that was waiting
+  // must not attach its sink to a link that is gone.
+  let liveDisconnects = 0;
 
   // Prefer the worker's choice, then the global default, then Temporary. The
   // store makes the first profile the default; an explicit Temporary choice
@@ -1150,6 +1172,7 @@ export function createBrowserViewHost(
     if (sessionProfileId === null) return null;
     if (sessionProfileId && store.getProfile(sessionProfileId))
       return sessionProfileId;
+    if (projectTemporarySessionIds.has(sessionId)) return null;
     const defaultProfileId = store.getDefaultProfileId();
     if (defaultProfileId && store.getProfile(defaultProfileId))
       return defaultProfileId;
@@ -1178,12 +1201,85 @@ export function createBrowserViewHost(
     if (isBrowserIdle(session))
       session.idleWaiters.splice(0).forEach((wake) => wake());
   };
+  const HIDDEN_TAB_FREEZE_DELAY_MS = 60_000;
+  const isLoopbackTabUrl = (rawUrl: string | undefined): boolean => {
+    if (!rawUrl) return false;
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return (
+        host === "localhost" ||
+        host === "::1" ||
+        host === "[::1]" ||
+        host.endsWith(".localhost") ||
+        /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+      );
+    } catch {
+      return false;
+    }
+  };
+  const clearTabFreezeTimer = (entry: BrowserEntry): void => {
+    if (entry.freezeTimer) {
+      clearTimeout(entry.freezeTimer);
+      entry.freezeTimer = undefined;
+    }
+  };
+  const setTabLifecycleFrozen = (entry: BrowserEntry, frozen: boolean): void => {
+    clearTabFreezeTimer(entry);
+    if (frozen === Boolean(entry.lifecycleFrozen)) return;
+    const contents = entry.view.webContents;
+    const debug = contents?.debugger;
+    if (!debug || contents.isDestroyed?.()) {
+      entry.lifecycleFrozen = false;
+      return;
+    }
+    if (frozen) {
+      if (contents.isCurrentlyAudible?.() === true) return;
+      if (isLoopbackTabUrl(contents.getURL?.())) return;
+      if (debug.isAttached?.() || entry.debuggerClaimed) return;
+    }
+    const attachedHere = !debug.isAttached?.();
+    if (attachedHere) {
+      try {
+        debug.attach?.("1.3");
+        entry.debuggerClaimed = false;
+        entry.debuggerAttachedByLifecycle = true;
+      } catch {
+        return;
+      }
+    }
+    entry.lifecycleFrozen = frozen;
+    entry.lifecycleCommandsInFlight = (entry.lifecycleCommandsInFlight ?? 0) + 1;
+    void Promise.resolve(
+      debug.sendCommand?.("Page.setWebLifecycleState", { state: frozen ? "frozen" : "active" }),
+    )
+      .catch(() => {
+        entry.lifecycleFrozen = !frozen;
+      })
+      .finally(() => {
+        entry.lifecycleCommandsInFlight = Math.max(0, (entry.lifecycleCommandsInFlight ?? 1) - 1);
+        if (
+          entry.debuggerAttachedByLifecycle &&
+          entry.lifecycleCommandsInFlight === 0 &&
+          !entry.debuggerClaimed &&
+          !contents.isDestroyed?.() &&
+          debug.isAttached?.()
+        ) {
+          entry.debuggerAttachedByLifecycle = false;
+          try {
+            debug.detach?.();
+          } catch {
+            // Best-effort cleanup if the view was torn down mid-command.
+          }
+        }
+      });
+  };
   // Tabs start unthrottled so agents can drive pages nobody is looking at. A
   // session whose panel is hidden and that nothing is using keeps every page's
   // timers, animations and polling at full speed for as long as it stays open,
-  // so let Chromium throttle it then (and, after five hidden minutes, apply
-  // its intensive throttling). Agent commands, browser operations, the mobile
-  // stream, network capture, DevTools and audible tabs keep pages unthrottled.
+  // so let Chromium throttle it then (and, after 60 hidden seconds, freeze
+  // non-localhost tabs via CDP Page.setWebLifecycleState to reclaim CPU/RAM).
+  // Agent commands, browser operations, the mobile stream, network capture,
+  // DevTools and audible tabs keep pages unthrottled and active.
   const syncBackgroundThrottling = (session: BrowserSessionEntry): void => {
     const throttle =
       !session.visible &&
@@ -1196,9 +1292,21 @@ export function createBrowserViewHost(
       if (!contents?.setBackgroundThrottling) continue;
       try {
         const allowed = throttle && contents.isCurrentlyAudible?.() !== true;
-        if ((entry.backgroundThrottled ?? false) === allowed) continue;
-        contents.setBackgroundThrottling(allowed);
-        entry.backgroundThrottled = allowed;
+        if ((entry.backgroundThrottled ?? false) !== allowed) {
+          contents.setBackgroundThrottling(allowed);
+          entry.backgroundThrottled = allowed;
+        }
+        if (allowed) {
+          if (!entry.lifecycleFrozen && !entry.freezeTimer) {
+            entry.freezeTimer = setTimeout(() => {
+              entry.freezeTimer = undefined;
+              if (entry.backgroundThrottled) setTabLifecycleFrozen(entry, true);
+            }, HIDDEN_TAB_FREEZE_DELAY_MS);
+            entry.freezeTimer.unref?.();
+          }
+        } else {
+          setTabLifecycleFrozen(entry, false);
+        }
       } catch {
         // The page is being torn down; its throttling no longer matters.
       }
@@ -1784,12 +1892,31 @@ export function createBrowserViewHost(
     return session;
   };
 
+  // Refreshes the project's Temporary policy for a session with no live browser
+  // and no choice of its own; a live browser keeps the profile it opened with.
+  const resolveProjectTemporary = async (sessionId: string): Promise<void> => {
+    const lookup = options.isProjectBrowserTemporary;
+    if (!lookup || viewIdsBySessionId.has(sessionId)) return;
+    if (options.browserProfileStore?.getSessionProfileId(sessionId) !== undefined) return;
+    const temporary = await lookup(sessionId).catch(() => false);
+    if (viewIdsBySessionId.has(sessionId)) return;
+    if (temporary) projectTemporarySessionIds.add(sessionId);
+    else projectTemporarySessionIds.delete(sessionId);
+  };
+
   const ensureSessionReady = async (
     sessionId: string,
     rendererId?: number,
     isUnavailable?: () => boolean,
     createInitialTab = true,
+    signal?: AbortSignal,
   ): Promise<BrowserSessionEntry> => {
+    const teardown = sessionTeardowns.get(sessionId) ?? 0;
+    await resolveProjectTemporary(sessionId);
+    throwIfAborted(signal);
+    if (disposePromise || (sessionTeardowns.get(sessionId) ?? 0) !== teardown) {
+      throw browserError("BROWSER_SESSION_ENDED", "Browser session ended while it was opening");
+    }
     const store = options.browserProfileStore;
     if (store) {
       for (;;) {
@@ -3554,6 +3681,8 @@ export function createBrowserViewHost(
   };
 
   const destroyTabView = (entry: BrowserEntry): void => {
+    clearTabFreezeTimer(entry);
+    entry.lifecycleFrozen = false;
     clearSiteChallenge(entry);
     entry.stopKeepalive?.();
     applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
@@ -4664,7 +4793,11 @@ export function createBrowserViewHost(
 
 	async function startLiveStream(sessionId: string, streamId: number, sink: BrowserLiveSink): Promise<BrowserLiveState> {
 		if (!Number.isSafeInteger(streamId) || streamId <= 0) throw browserError("INVALID_ARGUMENT", "streamId is invalid");
+		const disconnects = liveDisconnects;
 		const session = await ensureSessionReady(sessionId);
+		if (liveDisconnects !== disconnects) {
+			throw browserError("BROWSER_STREAM_DISCONNECTED", "The live link disconnected before the stream started");
+		}
 		if (session.live) await stopLiveCapture(session);
 		session.live = { streamId, sink };
 		syncBackgroundThrottling(session);
@@ -4702,6 +4835,7 @@ export function createBrowserViewHost(
 	}
 
 	function stopAllLiveStreams(): Promise<void> {
+		liveDisconnects += 1;
 		// Detach every sink synchronously before awaiting CDP. A replacement link
 		// can connect immediately, but it must never observe stale ownership from
 		// the link that just disappeared.
@@ -4851,14 +4985,18 @@ export function createBrowserViewHost(
       if (!sessionId.trim())
         throw browserError("INVALID_ARGUMENT", "sessionId is required");
       if (action === "__destroy-session") {
+        sessionTeardowns.set(sessionId, (sessionTeardowns.get(sessionId) ?? 0) + 1);
         const viewId = viewIdsBySessionId.get(sessionId);
         await options.agentBrowserRuntime?.closeSession(sessionId);
         options.credentialFiller?.forget(sessionId);
         if (viewId) destroy(viewId);
         return { destroyed: Boolean(viewId) };
       }
-      if (action === "profile") return agentProfileResult(sessionId);
-      const session = await ensureSessionReady(sessionId);
+      if (action === "profile") {
+        await resolveProjectTemporary(sessionId);
+        return agentProfileResult(sessionId);
+      }
+      const session = await ensureSessionReady(sessionId, undefined, undefined, true, signal);
       if (session.profileSwitching) {
         throw browserError(
           "BROWSER_PROFILE_SWITCHING",
@@ -7093,6 +7231,7 @@ function vaultCdp(entry: BrowserEntry): { sendCommand(method: string, params?: R
 }
 
 async function ensureDebugger(entry: BrowserEntry): Promise<void> {
+  entry.debuggerClaimed = true;
   await entry.ready;
   const debug = entry.view.webContents.debugger;
   if (!debug)

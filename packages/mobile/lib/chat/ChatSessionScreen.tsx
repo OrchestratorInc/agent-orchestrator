@@ -60,7 +60,7 @@ import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
 import { newestSequence, type SendAnchor } from "./timelineScroll";
-import { sessionStartupView, startupVisible } from "../session/sessionStartup";
+import { errorIdLabel, sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
@@ -130,10 +130,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const openPage = useOpenPage();
 	// `config` makes requests and drops on every app switch; `machine` keys what
 	// this screen shows and keeps it across one (see viewMachine.ts).
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, setWorkerPinned, kill } = useApp();
+	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, setWorkerPinned, kill, waitForConnection } = useApp();
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
-	const conversation = useMobileConversation(config, machine, session.id);
+	// Actions taken while the machine's route is checked again (after a return
+	// to the app, or a re-race) wait for it rather than failing.
+	const conversation = useMobileConversation(config, machine, session.id, { waitForConnection });
 	// When the conversation may draw during the push: an uncached one is held
 	// until the slide settles (see `awaitingConversation`), a small cached one
 	// mounts its timeline a frame after the push starts, a large cached one once
@@ -218,7 +220,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const recoverable = !terminated || restorable;
 	const failedStart = "projectName" in session || session.provisionState !== "failed"
 		? undefined
-		: session.provisionError || "The session did not finish starting.";
+		// The error ID, when the daemon sent one, goes on its own line under the reason.
+		: [session.provisionError || "The session did not finish starting.", errorIdLabel(session.provisionErrorId)].filter(Boolean).join("\n");
 	const interfaceTransitionActive = mobileInterfaceTransitionIsActive(interfaceSwitch.transition);
 	// The switch has finished but the route still shows Chat until the board's
 	// next poll; the card stays up through that gap instead of showing the

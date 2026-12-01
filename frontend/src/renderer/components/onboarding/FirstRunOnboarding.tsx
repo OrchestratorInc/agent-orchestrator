@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { MessageKey } from "../../i18n";
 import { useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
+import { useDocumentFlag } from "../../hooks/useElementFlag";
 import {
 	type AgentReadiness,
 	agentReadinessQueryKey,
@@ -46,6 +47,7 @@ import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import type { OnboardingStep } from "../../lib/onboarding-steps";
 import {
+	apiErrorCode,
 	beginOnboardingRun,
 	completeOnboardingRun,
 	ensureOnboardingStepViewed,
@@ -455,6 +457,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		return {};
 	}
 	const toolAgents = useToolAgents();
+	useDocumentFlag("data-first-run-onboarding", !settingsAside);
 	const scene = (
 		<OnboardingScene
 			step={step}
@@ -1235,7 +1238,8 @@ function ToolsStep({ onNext, onSkip, login }: {
 				startedAt: Date.now(),
 			});
 		} catch (error) {
-			finishOnboardingAction("agent_sign_in", "failed", { target: agentId, reason: "start_failed" });
+			// useStartAgentAuth throws the API body wrapped as the Error's cause.
+			finishOnboardingAction("agent_sign_in", "failed", { target: agentId, reason: "start_failed", errorCode: apiErrorCode(error instanceof Error ? error.cause : error) });
 			setAuthError(error instanceof Error ? error.message : String(error));
 		}
 	};

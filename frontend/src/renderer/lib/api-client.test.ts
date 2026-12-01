@@ -3,6 +3,7 @@ import {
 	eventStreamBaseUrl,
 	apiClient,
 	apiErrorDetails,
+	apiErrorId,
 	apiErrorMessage,
 	CLIENT_TIME_ZONE_HEADER,
 	getApiBaseUrl,
@@ -45,6 +46,18 @@ describe("remote daemon reporting fetch", () => {
 		expect(await response.json()).toEqual(body);
 		expect(sentryCaptureMock).not.toHaveBeenCalled();
 		expect(captureMock).not.toHaveBeenCalled();
+	});
+
+	// The hover card's expected outcome for a page or PR its host would not
+	// return. The daemon already keeps these out of its own Sentry (AO-ELECTRON-42).
+	it.each([
+		["/api/v1/link-preview?url=https%3A%2F%2Fexample.test", "LINK_PREVIEW_FETCH_FAILED"],
+		["/api/v1/pr-preview?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1", "PR_PREVIEW_FETCH_FAILED"],
+	])("keeps an unreadable preview (%s, %s) out of Sentry", async (path, code) => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code, message: "could not be read" }), { status: 502 }));
+		const response = await reportingFetch(new Request(`http://127.0.0.1:4123${path}`));
+		expect(response.status).toBe(502);
+		expect(sentryCaptureMock).not.toHaveBeenCalled();
 	});
 
 	it("preserves cancellation without reporting an error", async () => {
@@ -598,4 +611,20 @@ describe("apiErrorDetails", () => {
 			expect(apiErrorDetails(error)).toBeUndefined();
 		},
 	);
+});
+
+describe("apiErrorId", () => {
+	it("reads the error ID from the daemon's error body", () => {
+		expect(apiErrorId({ error: "conflict", code: "WORKSPACE_CREATE_FAILED", message: "x", errorId: "1418000121" })).toBe("1418000121");
+	});
+
+	it("reads it from an error thrown with the body as its cause", () => {
+		expect(apiErrorId(new Error("x", { cause: { code: "WORKSPACE_CREATE_FAILED", errorId: "1418000121" } }))).toBe("1418000121");
+	});
+
+	it("is undefined for a body with no ID, as an older daemon sends", () => {
+		expect(apiErrorId({ error: "conflict", code: "WORKSPACE_CREATE_FAILED", message: "x" })).toBeUndefined();
+		expect(apiErrorId({ errorId: "not-an-id" })).toBeUndefined();
+		expect(apiErrorId(undefined)).toBeUndefined();
+	});
 });
