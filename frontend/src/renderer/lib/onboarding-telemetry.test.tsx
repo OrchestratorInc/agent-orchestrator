@@ -340,6 +340,12 @@ describe("onboarding action telemetry", () => {
 		expect(capture).toHaveBeenCalledWith("ao.onboarding.action_finished", expect.objectContaining({ action: "gh_install", outcome: "failed", reason: "install_failed", failure_cause: "brew_missing" }));
 	});
 
+	it("sends the method an install ran", () => {
+		startOnboardingAction("agent_install", { target: "codex", step: "tools" });
+		finishOnboardingAction("agent_install", "failed", { target: "codex", reason: "install_failed", failureCause: "permission_denied", installMethod: "npm" });
+		expect(capture).toHaveBeenCalledWith("ao.onboarding.action_finished", expect.objectContaining({ action: "agent_install", reason: "install_failed", failure_cause: "permission_denied", install_method: "npm" }));
+	});
+
 	it("does not finish an action that was never started", () => {
 		expect(finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" })).toBe(false);
 		expect(capture).not.toHaveBeenCalled();
@@ -352,6 +358,11 @@ describe("onboarding action telemetry", () => {
 		// A cause this build does not know (a newer daemon's) is counted as other, never passed through.
 		expect(installJobOutcome("failed", "some_new_cause")).toEqual({ outcome: "failed", reason: "install_failed", failureCause: "other" });
 		expect(installJobOutcome("succeeded", "network")).toEqual({ outcome: "succeeded" });
+		// Every end state carries the method the daemon ran; an unknown one is other.
+		expect(installJobOutcome("succeeded", undefined, "npm")).toEqual({ outcome: "succeeded", installMethod: "npm" });
+		expect(installJobOutcome("failed", "network", "winget")).toEqual({ outcome: "failed", reason: "install_failed", failureCause: "network", installMethod: "winget" });
+		expect(installJobOutcome("unsupported", undefined, "some-new-manager")).toEqual({ outcome: "failed", reason: "unsupported", installMethod: "other" });
+		expect(installJobOutcome("running", undefined, "npm")).toBeNull();
 		expect(installJobOutcome("interrupted")).toEqual({ outcome: "failed", reason: "interrupted" });
 		expect(installJobOutcome("unsupported")).toEqual({ outcome: "failed", reason: "unsupported" });
 		expect(installJobOutcome("running")).toBeNull();
@@ -581,6 +592,17 @@ describe("onboarding Sentry reports", () => {
 		startOnboardingAction("agent_install", { target: "opencode", step: "tools" });
 		finishOnboardingAction("agent_install", "failed", { target: "opencode", reason: "install_failed", failureCause: "network" });
 		expect(sentry.failure.mock.calls).toEqual([["agent_install", "install_failed", "opencode", "network"]]);
+	});
+
+	it("passes a failed install's method to Sentry", () => {
+		startOnboardingAction("agent_install", { target: "opencode", step: "tools" });
+		finishOnboardingAction("agent_install", "failed", { target: "opencode", reason: "install_failed", failureCause: "network", installMethod: "winget" });
+		startOnboardingAction("agent_install", { target: "codex", step: "tools" });
+		finishOnboardingAction("agent_install", "failed", { target: "codex", reason: "interrupted", installMethod: "npm" });
+		expect(sentry.failure.mock.calls).toEqual([
+			["agent_install", "install_failed", "opencode", "network", "winget"],
+			["agent_install", "interrupted", "codex", undefined, "npm"],
+		]);
 	});
 
 	it("sends nothing for an attempt that succeeded, was cancelled or timed out", () => {
