@@ -68,3 +68,29 @@ describe("SessionStartup error ID", () => {
 		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
 	});
 });
+
+describe("SessionStartup default branch unresolved recovery", () => {
+	it("shows guidance and a Project settings button when the default branch is unresolved", () => {
+		const onOpenProjectSettings = vi.fn();
+		show({
+			error: 'spawn paceui.com-1: workspace: workspace: default branch is unresolved: could not resolve remote "origin" HEAD',
+			onOpenProjectSettings,
+			onRetry: vi.fn(),
+		});
+		const startup = within(screen.getByTestId("session-startup"));
+		expect(startup.getByText("Choose a base branch in project settings, then start again.")).toBeInTheDocument();
+		const settingsButton = startup.getByRole("button", { name: "Project settings" });
+		settingsButton.click();
+		expect(onOpenProjectSettings).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not show Project settings for unrelated startup failures", () => {
+		show({
+			error: "could not create the worktree",
+			onOpenProjectSettings: vi.fn(),
+			onRetry: vi.fn(),
+		});
+		const startup = within(screen.getByTestId("session-startup"));
+		expect(startup.queryByRole("button", { name: "Project settings" })).not.toBeInTheDocument();
+	});
+});
