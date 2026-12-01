@@ -130,6 +130,65 @@ func TestOMPProviderCacheUsesModelProviderNotAccountCacheKey(t *testing.T) {
 	}
 }
 
+// TestOMPThinkingEffortsFromRealInstall exercises the thinking.efforts path
+// written by real OMP for Anthropic adaptive models. It checks:
+//   - the full level list including max comes out for a thinking.efforts record;
+//   - an explicit xhigh and max are accepted;
+//   - minimal is accepted when present but unknown levels (e.g. "ultra") are dropped;
+//   - when thinking.efforts filters to nothing, no Pi-default fallback occurs;
+//   - non-reasoning models produce nil efforts;
+//   - a legacy thinkingLevelMap record still works as the fallback.
+func TestOMPThinkingEffortsFromRealInstall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec(`CREATE TABLE model_cache (provider_id TEXT, models TEXT);
+INSERT INTO model_cache VALUES ('anthropic:account', '[
+  {"id":"claude-sonnet-4-5","provider":"anthropic","name":"Claude Sonnet","reasoning":true,
+   "thinking":{"mode":"anthropic-adaptive","efforts":["low","medium","high","xhigh","max"]}},
+  {"id":"claude-haiku-3-5","provider":"anthropic","name":"Claude Haiku","reasoning":true,
+   "thinking":{"mode":"anthropic-adaptive","efforts":["xhigh","max"]}},
+  {"id":"claude-plain","provider":"anthropic","name":"Claude Plain","reasoning":false,
+   "thinking":{"mode":"anthropic-adaptive","efforts":["low","medium","high"]}},
+  {"id":"claude-unknown-levels","provider":"anthropic","name":"Claude Unknown","reasoning":true,
+   "thinking":{"mode":"anthropic-adaptive","efforts":["off","auto","ultra"]}},
+  {"id":"claude-legacy","provider":"anthropic","name":"Claude Legacy","reasoning":true,
+   "thinkingLevelMap":{"high":"high","low":null}}
+]');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := ompProviderCatalog(context.Background(), path)
+	byID := make(map[string]ports.AgentModelInfo, len(catalog.Models))
+	for _, m := range catalog.Models {
+		byID[m.ID] = m
+	}
+
+	// Full level list including max.
+	if want := []string{"low", "medium", "high", "xhigh", "max"}; !reflect.DeepEqual(byID["anthropic/claude-sonnet-4-5"].Efforts, want) {
+		t.Errorf("sonnet efforts = %v, want %v", byID["anthropic/claude-sonnet-4-5"].Efforts, want)
+	}
+	// xhigh and max accepted.
+	if want := []string{"xhigh", "max"}; !reflect.DeepEqual(byID["anthropic/claude-haiku-3-5"].Efforts, want) {
+		t.Errorf("haiku efforts = %v, want %v", byID["anthropic/claude-haiku-3-5"].Efforts, want)
+	}
+	// Non-reasoning model: nil even when thinking object is present.
+	if byID["anthropic/claude-plain"].Efforts != nil {
+		t.Errorf("plain efforts = %v, want nil", byID["anthropic/claude-plain"].Efforts)
+	}
+	// thinking.efforts present but all levels unknown: empty slice, no Pi fallback.
+	if got := byID["anthropic/claude-unknown-levels"].Efforts; got == nil || len(got) != 0 {
+		t.Errorf("unknown-levels efforts = %v, want empty non-nil slice (no Pi fallback)", got)
+	}
+	// Legacy thinkingLevelMap still works.
+	if want := []string{"minimal", "medium", "high"}; !reflect.DeepEqual(byID["anthropic/claude-legacy"].Efforts, want) {
+		t.Errorf("legacy efforts = %v, want %v", byID["anthropic/claude-legacy"].Efforts, want)
+	}
+}
+
 func TestProviderCatalogMissingOrInvalidCacheKeepsDiscoveryUsable(t *testing.T) {
 	env := providerTestEnv(t)
 	env["XDG_CACHE_HOME"] = t.TempDir()

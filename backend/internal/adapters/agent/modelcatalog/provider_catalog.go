@@ -239,12 +239,96 @@ func ompProviderCatalog(ctx context.Context, path string) ports.AgentModelCatalo
 		}
 		// Cache keys can include account-specific suffixes: trust model.provider,
 		// never expose the cache key as a provider or infer it from a selector.
-		result.Models = append(result.Models, parseProviderModelRecords(raw, "", true)...)
+		result.Models = append(result.Models, parseOMPModelRecords(raw)...)
 	}
 	if rows.Err() != nil {
 		return ports.AgentModelCatalog{}
 	}
 	return result
+}
+
+// parseOMPModelRecords parses OMP's models.db rows using ompRecordEfforts for
+// thinking levels, keeping it separate from the Pi/OpenCode path so changes to
+// piThinkingLevels do not affect OMP and vice versa.
+func parseOMPModelRecords(raw []byte) []ports.AgentModelInfo {
+	var records []map[string]any
+	if json.Unmarshal(raw, &records) != nil {
+		var keyed map[string]map[string]any
+		if json.Unmarshal(raw, &keyed) != nil {
+			return nil
+		}
+		records = make([]map[string]any, 0, len(keyed))
+		for id, record := range keyed {
+			if record == nil {
+				continue
+			}
+			if firstString(record, "id") == "" {
+				record["id"] = id
+			}
+			records = append(records, record)
+		}
+	}
+	models := make([]ports.AgentModelInfo, 0, len(records))
+	for _, record := range records {
+		id := firstString(record, "id")
+		if id == "" {
+			continue
+		}
+		modelProvider := firstString(record, "provider")
+		if modelProvider == "" {
+			continue
+		}
+		label := firstString(record, "name", "label")
+		if label == "" {
+			label = id
+		}
+		models = append(models, ports.AgentModelInfo{ID: modelProvider + "/" + id, Label: label, Provider: modelProvider,
+			ContextWindow: catalogContextWindow(record), Inputs: catalogInputs(record), Efforts: ompRecordEfforts(record)})
+	}
+	return models
+}
+
+// ompRecordEfforts extracts thinking effort levels from an OMP model record.
+// It prefers the newer thinking.efforts list (Anthropic adaptive models) over
+// the legacy thinkingLevelMap used by Pi-based records. When thinking.efforts
+// is present it is used as-is — even if it filters to nothing — so the caller
+// never falls back to Pi's minimal–high defaults for OMP records.
+func ompRecordEfforts(record map[string]any) []string {
+	if reasoning, _ := record["reasoning"].(bool); !reasoning {
+		return nil
+	}
+	// Prefer the thinking.efforts list written by real OMP installations for
+	// Anthropic adaptive models, e.g.:
+	//   "thinking":{"mode":"anthropic-adaptive","efforts":["low","medium","high","xhigh","max"]}
+	if thinkingObj, ok := record["thinking"].(map[string]any); ok {
+		if rawEfforts, ok := thinkingObj["efforts"].([]any); ok {
+			efforts := make([]string, 0, len(rawEfforts))
+			for _, v := range rawEfforts {
+				if s, ok := v.(string); ok {
+					switch s {
+					case "minimal", "low", "medium", "high", "xhigh", "max":
+						efforts = append(efforts, s)
+					}
+				}
+			}
+			// Return even if empty: thinking.efforts present means OMP chose to
+			// advertise no supported levels, not that we should invent them.
+			return efforts
+		}
+	}
+	// Fall back to the legacy thinkingLevelMap present on Pi-based OMP records.
+	levels, mapped := record["thinkingLevelMap"].(map[string]any)
+	if !mapped {
+		return nil
+	}
+	var efforts []string
+	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
+		value, named := levels[level]
+		if value != nil || (!named && level != "xhigh") {
+			efforts = append(efforts, level)
+		}
+	}
+	return efforts
 }
 
 // Resolve Pi's own installed dependency, never a package from the repository or
