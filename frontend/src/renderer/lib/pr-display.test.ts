@@ -570,31 +570,28 @@ describe("merge readiness rows", () => {
 		expect(prCardPresentation(pr).readinessRows?.[1]?.href).toBeUndefined();
 	});
 
-	it("counts the checks at each state, worst first, for the checks row: all but skipped while they run, only failures once done", () => {
+	it("says the checks row as one figure: the failures, else how many of the checks have passed", () => {
 		const check = (name: string, status: "passed" | "failed" | "skipped" | "cancelled" | "queued" | "in_progress" | "unknown") => ({ name, status });
+		// While they run: passed out of all but skipped, with the running glyph.
 		const running = summary({
 			ci: { autoInjectCI: true, state: "pending", failingChecks: [], checks: [check("test", "passed"), check("lint", "skipped"), check("build", "in_progress"), check("e2e", "queued")] },
 		});
-		expect(prChecksTally(running)).toEqual({
-			title: "Checks",
-			counts: [
-				{ state: "running", count: 1, label: "1 running" },
-				{ state: "pending", count: 1, label: "1 pending" },
-				{ state: "passed", count: 1, label: "1 passed" },
-			],
-		});
+		expect(prChecksTally(running)).toEqual({ title: "Checks", counts: [{ state: "running", count: 1, label: "1/3 passed" }] });
 		const row = prCardPresentation(running, {}).readinessRows?.find((status) => status.key === "ci");
-		expect(row?.checks?.counts.map((count) => count.label)).toEqual(["1 running", "1 pending", "1 passed"]);
-		// A cancelled run counts as failed, and a check GitHub hasn't reported waits with the queued ones.
+		expect(row?.checks?.counts.map((count) => count.label)).toEqual(["1/3 passed"]);
+		// Only queued: the pending glyph.
+		const queued = summary({ ci: { autoInjectCI: true, state: "pending", failingChecks: [], checks: [check("e2e", "queued")] } });
+		expect(prChecksTally(queued)?.counts).toEqual([{ state: "pending", count: 0, label: "0/1 passed" }]);
+		// A failure says only the failures; a cancelled run counts as failed.
 		const failing = summary({
 			ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [check("test", "passed"), check("format", "failed"), check("e2e", "cancelled"), check("docs", "unknown")] },
 		});
-		expect(prChecksTally(failing)?.counts.map((count) => [count.state, count.count])).toEqual([["failed", 2], ["pending", 1], ["passed", 1]]);
-		// Once they finish, only the failures; with none, where the checks stand.
-		const done = summary({ ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [check("test", "passed"), check("format", "failed"), check("lint", "skipped")] } });
-		expect(prChecksTally(done)?.counts.map((count) => count.label)).toEqual(["1 failing"]);
+		expect(prChecksTally(failing)?.counts.map((count) => [count.state, count.label])).toEqual([["failed", "2 failing"]]);
+		// All done and green: the passes, skipped left out.
 		const green = summary({ ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [check("test", "passed"), check("lint", "skipped")] } });
-		expect(prChecksTally(green)?.counts.map((count) => count.label)).toEqual(["1 passed", "1 skipped"]);
+		expect(prChecksTally(green)?.counts.map((count) => count.label)).toEqual(["1 passed"]);
+		const skipped = summary({ ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [check("lint", "skipped")] } });
+		expect(prChecksTally(skipped)?.counts.map((count) => count.label)).toEqual(["1 skipped"]);
 		expect(prChecksTally(summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [] } }))).toBeUndefined();
 	});
 

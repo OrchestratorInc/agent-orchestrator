@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, FileWarning } from "lucide-react";
+import { ChevronDown, ChevronRight, FileWarning } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { CheckStateGlyph, type PRCheckState } from "@aoagents/product-ui";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -70,80 +70,89 @@ export function PRLabels({ pr }: { pr: SessionPRSummary }) {
 }
 
 /**
- * A PR's checks, opened from the card's Checks row. What still needs a look
- * (failing, running, pending) is listed, worst first; running and pending say
- * so in words at the right, where a failure's red glyph already says it.
- * Passed and skipped checks are one line each that opens. Passes
- * show at once when nothing else is listed. A check's name links to its run.
+ * A PR's checks, opened from the card's Checks row. Only a failure is named at
+ * once: it is the one thing to act on. The rest is one line per group that
+ * opens: in progress (running, then queued), passed, skipped. The passes show
+ * at once when they are all there is. A check's name links to its run.
  */
 export function PRChecksGroups({ pr }: { pr: SessionPRSummary }) {
+	const { t } = useTranslation();
 	const checks = pr.ci.checks ?? [];
 	const checksUrl = prChecksUrl(pr);
 	if (checks.length === 0) return null;
-	const needsLook = sortedChecks(checks.filter((check) => attentionStates.includes(prCheckState[check.status])));
-	const settled = settledStates
-		.map((state) => ({ state, checks: sortedChecks(checks.filter((check) => prCheckState[check.status] === state)) }))
+	const inState = (states: PRCheckState[]) => sortedChecks(checks.filter((check) => states.includes(prCheckState[check.status])));
+	const failed = inState(["failed"]);
+	const groups = foldGroups
+		.map((group) => ({ ...group, checks: inState(group.states) }))
 		.filter((group) => group.checks.length > 0);
+	const onlyPasses = failed.length === 0 && groups.every((group) => group.key !== "inProgress");
 	return (
-		<div className="flex min-w-0 flex-col gap-1.5" data-testid="pr-checks">
-			{needsLook.length > 0 ? <PRCheckList checks={needsLook} checksUrl={checksUrl} withState /> : null}
-			{settled.map((group) => (
+		<div className="flex min-w-0 flex-col text-xs leading-5" data-testid="pr-checks">
+			{failed.length > 0 ? <PRCheckList checks={failed} checksUrl={checksUrl} emphasis /> : null}
+			{groups.map((group) => (
 				<PRChecksFold
 					checks={group.checks}
 					checksUrl={checksUrl}
-					defaultOpen={group.state === "passed" && needsLook.length === 0}
-					key={group.state}
-					state={group.state}
+					defaultOpen={group.key === "passed" && onlyPasses}
+					key={group.key}
+					label={t(`pr.checks.count.${group.key}`, { count: group.checks.length })}
+					state={group.key}
 				/>
 			))}
 		</div>
 	);
 }
 
-// Listed at once: what still needs a look. Folded: what is settled.
-const attentionStates: PRCheckState[] = ["failed", "running", "pending"];
-const settledStates = ["passed", "skipped"] as const;
+// Folded behind one line each; running sorts ahead of queued inside its group.
+const foldGroups: { key: "inProgress" | "passed" | "skipped"; states: PRCheckState[] }[] = [
+	{ key: "inProgress", states: ["running", "pending"] },
+	{ key: "passed", states: ["passed"] },
+	{ key: "skipped", states: ["skipped"] },
+];
 
-function PRChecksFold({ checks, checksUrl, defaultOpen, state }: { checks: Check[]; checksUrl?: string; defaultOpen: boolean; state: PRCheckState }) {
-	const { t } = useTranslation();
+// One line of the list: the glyph slot, then the words.
+const rowClass = "flex min-h-5 min-w-0 items-center gap-2";
+
+function PRChecksFold({ checks, checksUrl, defaultOpen, label, state }: { checks: Check[]; checksUrl?: string; defaultOpen: boolean; label: string; state: string }) {
 	const [open, setOpen] = useState(defaultOpen);
 	return (
-		<section aria-label={t(`pr.checks.count.${state}`, { count: checks.length })} className="min-w-0" data-state={state}>
+		<section aria-label={label} className="min-w-0" data-state={state}>
 			<Pressable
 				aria-expanded={open}
-				className="inline-flex min-w-0 items-center gap-1 rounded-sm text-caption text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+				className={cn(rowClass, "w-full rounded-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60")}
 				onClick={() => setOpen((value) => !value)}
 			>
-				<span className="tabular-nums">{t(`pr.checks.count.${state}`, { count: checks.length })}</span>
-				<ChevronDown aria-hidden="true" className={cn("size-icon-2xs shrink-0", open && "rotate-180")} />
+				<span aria-hidden="true" className="flex size-icon-xs shrink-0 items-center justify-center">
+					{open ? <ChevronDown className="size-icon-2xs" /> : <ChevronRight className="size-icon-2xs" />}
+				</span>
+				<span className="tabular-nums">{label}</span>
 			</Pressable>
-			{open ? <PRCheckList checks={checks} checksUrl={checksUrl} className="mt-1" /> : null}
+			{/* The folded checks hang under the fold's words. */}
+			{open ? <PRCheckList checks={checks} checksUrl={checksUrl} className="pl-5" /> : null}
 		</section>
 	);
 }
 
 /** Checks as lines: glyph, then the name, which links to the run. A long list ends in one link to the provider's checks page. */
-function PRCheckList({ checks, checksUrl, className, withState = false }: { checks: Check[]; checksUrl?: string; className?: string; withState?: boolean }) {
+function PRCheckList({ checks, checksUrl, className, emphasis = false }: { checks: Check[]; checksUrl?: string; className?: string; emphasis?: boolean }) {
 	const { t } = useTranslation();
 	const hidden = checks.length - PR_CHECKS_SHOWN;
 	return (
-		<ul className={cn("m-0 flex min-w-0 list-none flex-col gap-1 p-0 text-xs leading-4", className)}>
+		<ul className={cn("m-0 flex min-w-0 list-none flex-col p-0", className)}>
 			{checks.slice(0, PR_CHECKS_SHOWN).map((check) => {
 				const state = prCheckState[check.status];
 				const name = <span className="min-w-0 truncate">{check.name}</span>;
 				return (
-					<li className="flex min-w-0 items-center gap-2 text-muted-foreground" key={check.name}>
+					<li className={cn(rowClass, emphasis ? "text-foreground" : "text-muted-foreground")} key={check.name}>
 						<CheckStateGlyph state={state} />
 						{check.url ? <ProductExternalLink className={linkClass} href={check.url}>{name}</ProductExternalLink> : name}
-						{/* The state in words: shown at the right for a running or pending check, read out for a failure and the rest. */}
-						{withState
-							? <span className={cn("ml-auto shrink-0 pl-2 text-micro text-passive", state === "failed" && "sr-only")}>{t(`pr.checks.group.${state}`)}</span>
-							: <span className="sr-only"> {t(`pr.checks.status.${checkTone[check.status].key}`)}</span>}
+						{/* The glyph shows the state; the word is read out. */}
+						<span className="sr-only"> {t(`pr.checks.group.${state}`)}</span>
 					</li>
 				);
 			})}
 			{hidden > 0 ? (
-				<li className="text-passive">
+				<li className={cn(rowClass, "pl-5 text-passive")}>
 					{checksUrl ? <ProductExternalLink className={linkClass} href={checksUrl}>{t("pr.checks.more", { count: hidden })}</ProductExternalLink> : t("pr.checks.more", { count: hidden })}
 				</li>
 			) : null}
@@ -167,17 +176,17 @@ export function PRConflictFiles({ pr }: { pr: SessionPRSummary }) {
 	if (files.length === 0) return null;
 	const hidden = files.length - PR_CONFLICT_FILES_SHOWN;
 	return (
-		<ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0 text-xs leading-4" data-testid="pr-conflict-files">
+		<ul className="m-0 flex min-w-0 list-none flex-col p-0 text-xs leading-5" data-testid="pr-conflict-files">
 			{files.slice(0, PR_CONFLICT_FILES_SHOWN).map((file) => {
 				const path = <span className="min-w-0 truncate">{file.path}</span>;
 				return (
-					<li className="flex min-w-0 items-center gap-2 text-muted-foreground" key={file.path}>
+					<li className={cn(rowClass, "text-foreground")} key={file.path}>
 						<FileWarning aria-hidden="true" className="size-icon-xs shrink-0 text-error" />
 						{file.url ? <ProductExternalLink className={linkClass} href={file.url}>{path}</ProductExternalLink> : path}
 					</li>
 				);
 			})}
-			{hidden > 0 ? <li className="text-passive">{t("pr.checks.more", { count: hidden })}</li> : null}
+			{hidden > 0 ? <li className={cn(rowClass, "pl-5 text-passive")}>{t("pr.checks.more", { count: hidden })}</li> : null}
 		</ul>
 	);
 }

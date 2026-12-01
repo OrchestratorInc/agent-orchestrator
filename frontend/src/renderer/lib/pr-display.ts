@@ -447,16 +447,22 @@ export const prCheckStates: PRCheckState[] = ["failed", "running", "pending", "p
 export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
 	const checks = pr.ci.checks ?? [];
 	if (checks.length === 0) return undefined;
-	const counts = prCheckStates
-		.map((state) => {
-			const count = checks.filter((check) => prCheckState[check.status] === state).length;
-			return { state, count, label: appI18n.t(`pr.checks.count.${state}`, { count }) };
-		})
-		.filter((entry) => entry.count > 0);
-	const running = counts.some((entry) => entry.state === "running" || entry.state === "pending");
-	const failed = counts.filter((entry) => entry.state === "failed");
-	const shown = running ? counts.filter((entry) => entry.state !== "skipped") : failed.length > 0 ? failed : counts;
-	return { title: appI18n.t("pr.tab.checks"), counts: shown };
+	const count = (state: PRCheckState) => checks.filter((check) => prCheckState[check.status] === state).length;
+	const failed = count("failed");
+	const running = count("running");
+	const waiting = running + count("pending");
+	const passed = count("passed");
+	// One figure, the way a merge box says it: what failed, else how far the run has got.
+	// Skipped checks never count toward it.
+	const figure: PRChecksTally["counts"][number] =
+		failed > 0
+			? { state: "failed", count: failed, label: appI18n.t("pr.checks.count.failed", { count: failed }) }
+			: waiting > 0
+				? { state: running > 0 ? "running" : "pending", count: passed, label: appI18n.t("pr.checks.progress", { passed, total: passed + waiting }) }
+				: passed > 0
+					? { state: "passed", count: passed, label: appI18n.t("pr.checks.count.passed", { count: passed }) }
+					: { state: "skipped", count: checks.length, label: appI18n.t("pr.checks.count.skipped", { count: checks.length }) };
+	return { title: appI18n.t("pr.tab.checks"), counts: [figure] };
 }
 
 /**

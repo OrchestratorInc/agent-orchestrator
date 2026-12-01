@@ -1207,6 +1207,8 @@
 	"pr.checks.count.pending": "대기 중 {{count}}",
 	"pr.checks.count.passed": "통과 {{count}}",
 	"pr.checks.count.skipped": "건너뜀 {{count}}",
+	"pr.checks.count.inProgress": "진행 중 {{count}}",
+	"pr.checks.progress": "통과 {{passed}}/{{total}}",
 	"pr.checks.group.failed": "실패",
 	"pr.checks.group.running": "실행 중",
 	"pr.checks.group.pending": "대기 중",

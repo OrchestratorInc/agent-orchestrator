@@ -1174,6 +1174,8 @@
 	"pr.checks.count.pending": "в очереди: {{count}}",
 	"pr.checks.count.passed": "пройдено: {{count}}",
 	"pr.checks.count.skipped": "пропущено: {{count}}",
+	"pr.checks.count.inProgress": "в процессе: {{count}}",
+	"pr.checks.progress": "пройдено: {{passed}}/{{total}}",
 	"pr.checks.group.failed": "С ошибкой",
 	"pr.checks.group.running": "Выполняются",
 	"pr.checks.group.pending": "В очереди",

@@ -1207,6 +1207,8 @@
 	"pr.checks.count.pending": "{{count}} ausstehend",
 	"pr.checks.count.passed": "{{count}} bestanden",
 	"pr.checks.count.skipped": "{{count}} übersprungen",
+	"pr.checks.count.inProgress": "{{count}} laufen noch",
+	"pr.checks.progress": "{{passed}}/{{total}} bestanden",
 	"pr.checks.group.failed": "Fehlgeschlagen",
 	"pr.checks.group.running": "Läuft",
 	"pr.checks.group.pending": "Ausstehend",

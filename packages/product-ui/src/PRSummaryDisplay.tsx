@@ -569,7 +569,7 @@ function ReadinessSignals({ signals }: { signals: PRCardSignal[] }) {
 			{signals.map((signal) => {
 				const Icon = signalIcon[signal.key];
 				return (
-					<span className={`${rowStateClass} ${cn("inline-flex items-center gap-1 tabular-nums", toneClass[signal.tone])}`} data-signal={signal.key} key={signal.key} title={signal.label}>
+					<span className={cn("inline-flex items-center gap-1 tabular-nums", toneClass[signal.tone])} data-signal={signal.key} key={signal.key} title={signal.label}>
 						<Icon className="size-icon-xs shrink-0" />
 						<span aria-hidden="true">{signal.of === undefined ? signal.count : `${signal.count}/${signal.of}`}</span>
 						<span className="sr-only">{signal.label}</span>
@@ -605,26 +605,15 @@ function ChecksTally({ tally }: { tally: PRChecksTally }) {
 	);
 }
 
-/**
- * The fact worth a whole line: what's in the way, else where the checks stand.
- * A conflict leaves the line to the checks: the merge button already says to
- * resolve it, and the Conflicts row is one click away.
- */
-function leadingFact(facts: PRCardStatus[]): PRCardStatus | undefined {
-	const checks = facts.find((status) => status.key === "ci" && status.checks);
-	if (checks && facts.some((status) => status.key === "merge" && status.tone === "error")) return checks;
-	const tones: PRDisplayTone[] = ["error", "warning", "review"];
-	for (const tone of tones) {
-		const fact = facts.find((status) => status.tone === tone);
-		if (fact) return fact;
-	}
-	return facts.find((status) => status.key === "ci") ?? facts[0];
-}
+/** Worst first: what is in the way leads, then what is waiting, then what is fine. */
+const factToneRank: Record<PRDisplayTone, number> = { error: 0, warning: 1, review: 2, neutral: 3, success: 4, passive: 5 };
 
 /**
- * One dropdown for what decides the merge. Its line is the fact that matters
- * most: a failing check already says the PR can't merge, so the verdict only
- * takes the line when no fact explains it. One click shows everything else.
+ * What decides the merge, as one aligned list: a muted label column (Review,
+ * Checks, Conflicts) and each fact's state beside it, worst first. Only a row
+ * with something under it (the checks, the conflicting files) opens, and what
+ * opens sits under its value. Unresolved comments ride on the Review row; the
+ * approvals count is left off there, since the row already says it.
  */
 function ReadinessFacts({
 	action,
@@ -646,35 +635,137 @@ function ReadinessFacts({
 	signals?: PRCardSignal[];
 }) {
 	// A passive row ("No reviews yet") decides nothing.
-	const facts = rows.filter((status) => status.tone !== "passive");
-	const lead = explained ? leadingFact(facts) : undefined;
-	const others = facts.filter((status) => status !== lead);
-	const leadMore = lead ? details?.[lead.key] : readiness.detail;
-	// When the line is the Review row it already says the approvals; the count would repeat it.
-	const leadSignals = lead?.key === "review" ? signals?.filter((signal) => signal.key !== "approvals") : signals;
-	const more = leadMore || others.length > 0 ? (
-		<div className="grid min-w-0 grid-cols-1 gap-y-1.5">
-			{leadMore ? <div className={cn("min-w-0 text-xs leading-4 text-muted-foreground", rowChildClass)}>{leadMore}</div> : null}
-			{others.map((status) => (
-				<div className="min-w-0" key={status.key}>
-					<StatusRow externalLink={externalLink} status={status} />
-					{details?.[status.key] ? <div className={cn("mt-1 min-w-0", rowChildClass)}>{details[status.key]}</div> : null}
-				</div>
-			))}
-		</div>
-	) : undefined;
+	const facts = rows
+		.filter((status) => status.tone !== "passive")
+		.map((status, index) => ({ status, index }))
+		.sort((a, b) => factToneRank[a.status.tone] - factToneRank[b.status.tone] || a.index - b.index)
+		.map(({ status }) => status);
+	const review = facts.find((status) => status.key === "review");
+	const signalHost = review ?? facts[0];
+	const hostSignals = review ? signals?.filter((signal) => signal.key !== "approvals") : signals;
 	return (
-		<div className={cn("flex min-w-0 items-start justify-between gap-3 border-t border-border pt-2", className)}>
-			<div className="min-w-0 flex-1">
-				<StatusRow
-					details={more}
-					externalLink={externalLink}
-					signals={leadSignals}
-					status={lead ?? { key: "merge", label: readiness.label, links: [], tone: readiness.tone }}
-				/>
-			</div>
-			{action ? <div className="shrink-0">{action}</div> : null}
+		<div className={cn("min-w-0 border-t border-border pt-2", className)} data-testid="pr-readiness">
+			{/* Without a fact that explains it, the verdict itself says where the merge stands. */}
+			{!explained || facts.length === 0 ? (
+				<div className="mb-1 min-w-0 text-xs leading-5">
+					<p className={cn("m-0 font-medium", toneClass[readiness.tone])}>{readiness.label}</p>
+					{readiness.detail ? <p className="m-0 text-muted-foreground">{readiness.detail}</p> : null}
+				</div>
+			) : null}
+			{facts.length > 0 ? (
+				<div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-xs leading-5">
+					{facts.map((status) => (
+						<FactRow
+							details={details?.[status.key]}
+							externalLink={externalLink}
+							key={status.key}
+							signals={status === signalHost ? hostSignals : undefined}
+							status={status}
+						/>
+					))}
+				</div>
+			) : null}
+			{action ? <div className="mt-2 flex justify-end">{action}</div> : null}
 		</div>
+	);
+}
+
+/** One fact: its label, its state, any counts at the right, and what opens under it. */
+function FactRow({
+	details,
+	externalLink: ExternalLink,
+	signals,
+	status,
+}: {
+	details?: ReactNode;
+	externalLink: ExternalLinkComponent;
+	signals?: PRCardSignal[];
+	status: PRCardStatus;
+}) {
+	const [open, setOpen] = useState(false);
+	const regionId = useId();
+	const reduceMotion = useReducedMotion();
+	const tally = status.checks && status.checks.counts.length > 0 ? status.checks : undefined;
+	const title = tally?.title ?? status.fact?.title;
+	const value = tally ? (
+		<ChecksCounts tally={tally} />
+	) : status.fact ? (
+		<span className={cn("inline-flex min-w-0 items-center gap-1.5", attentionClass[status.tone] ?? "text-foreground")} data-state={status.fact.state} data-testid="pr-status-fact">
+			<CheckStateGlyph className={toneClass[status.tone]} state={status.fact.state} />
+			<span className="min-w-0 truncate">{status.fact.value}</span>
+		</span>
+	) : (
+		<span className={cn("min-w-0 truncate", attentionClass[status.tone] ?? "text-foreground")}>
+			<PRCardStatusLink externalLink={ExternalLink} status={status} />
+		</span>
+	);
+	// The label column is for the eye; the line says it too, so the row's button is named "Checks …".
+	const line = (
+		<>
+			{title ? <span className="sr-only">{title} </span> : null}
+			<span className="min-w-0 flex-1">{value}</span>
+			{signals && signals.length > 0 ? <ReadinessSignals signals={signals} /> : null}
+			{details ? <ChevronIcon aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" direction={open ? "up" : "down"} /> : null}
+		</>
+	);
+	return (
+		<>
+			{/* A fact that names itself ("Checks passing") spans both columns. */}
+			{title ? <span aria-hidden="true" className="min-h-6 py-0.5 text-muted-foreground">{title}</span> : null}
+			<div className={cn("min-w-0", !title && "col-span-2")} data-fact={status.key}>
+				{details ? (
+					<button
+						aria-controls={open ? regionId : undefined}
+						aria-expanded={open}
+						className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+						onClick={() => setOpen((value) => !value)}
+						type="button"
+					>
+						{line}
+					</button>
+				) : (
+					<div className="flex min-h-6 min-w-0 items-center gap-2 py-0.5">{line}</div>
+				)}
+				{status.detail ? <p className="m-0 text-muted-foreground">{status.detail}</p> : null}
+				<AnimatePresence initial={false}>
+					{details && open ? (
+						<motion.div
+							animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
+							className="min-w-0"
+							exit={{ height: 0, opacity: 0, overflow: "hidden" }}
+							id={regionId}
+							initial={{ height: 0, opacity: 0, overflow: "hidden" }}
+							transition={reduceMotion ? { duration: 0 } : { duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
+						>
+							<div className="min-w-0 pb-1">{details}</div>
+						</motion.div>
+					) : null}
+				</AnimatePresence>
+			</div>
+		</>
+	);
+}
+
+/** Settled counts stay quiet; what still needs a look reads at full strength, a failure in red. */
+const countTextClass: Record<PRCheckState, string> = {
+	failed: "text-error",
+	running: "text-foreground",
+	pending: "text-foreground",
+	passed: "text-muted-foreground",
+	skipped: "text-muted-foreground",
+};
+
+/** A Checks row's value: each state's count with its glyph, worst first. */
+function ChecksCounts({ tally }: { tally: PRChecksTally }) {
+	return (
+		<span className="flex min-w-0 flex-wrap items-center gap-x-3" data-testid="pr-checks-tally">
+			{tally.counts.map((count) => (
+				<span className={cn("inline-flex items-center gap-1.5 tabular-nums", countTextClass[count.state])} data-state={count.state} key={count.state}>
+					<CheckStateGlyph state={count.state} />
+					{count.label}
+				</span>
+			))}
+		</span>
 	);
 }
 

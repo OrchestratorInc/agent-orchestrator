@@ -1203,6 +1203,8 @@
 	"pr.checks.count.pending": "{{count}} pending",
 	"pr.checks.count.passed": "{{count}} passed",
 	"pr.checks.count.skipped": "{{count}} skipped",
+	"pr.checks.count.inProgress": "{{count}} in progress",
+	"pr.checks.progress": "{{passed}}/{{total}} passed",
 	"pr.checks.group.failed": "Failing",
 	"pr.checks.group.running": "Running",
 	"pr.checks.group.pending": "Pending",

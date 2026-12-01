@@ -1203,6 +1203,8 @@
 	"pr.checks.count.pending": "{{count}} bekliyor",
 	"pr.checks.count.passed": "{{count}} başarılı",
 	"pr.checks.count.skipped": "{{count}} atlandı",
+	"pr.checks.count.inProgress": "{{count}} sürüyor",
+	"pr.checks.progress": "{{passed}}/{{total}} başarılı",
 	"pr.checks.group.failed": "Başarısız",
 	"pr.checks.group.running": "Çalışıyor",
 	"pr.checks.group.pending": "Bekliyor",
