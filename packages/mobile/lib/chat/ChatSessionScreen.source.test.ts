@@ -139,11 +139,14 @@ describe("the composer and the keyboard", () => {
 	// the JS thread busy for most of a second, and the keyboard came up over a
 	// composer still at the bottom: the padded root held it back.
 	it("rides the keyboard outside the conversation's root, by a transform", () => {
-		// The conversation's root is the keyboard drag's gesture area (Android).
-		const root = screenSource.indexOf("style={[styles.screen, chatKeyboard.floatingRootStyle]}");
+		// The conversation's root is a real view inside the keyboard drag's
+		// gesture area: below Android 11 that area renders its children alone, and
+		// its own style (size, the missed-open padding) would be dropped.
+		const area = screenSource.indexOf("<KeyboardGestureArea");
+		const root = screenSource.indexOf("<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>");
 		const rootEnd = screenSource.indexOf("</KeyboardGestureArea>");
 		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
-		expect(root).toBeGreaterThan(-1);
+		expect(root).toBeGreaterThan(area);
 		expect(rootEnd).toBeGreaterThan(root);
 		expect(follower).toBeGreaterThan(rootEnd);
 		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);

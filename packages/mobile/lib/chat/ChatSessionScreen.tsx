@@ -1090,15 +1090,18 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		    `dragDismissesKeyboard`) from the keys' own edge: keyboard-controller's
 		    iOS `offset` (`textInputNativeID`) reported the keyboard back at the
 		    offset's height once a drag let go of it, which threw the composer up
-		    and back down as it closed. */}
+		    and back down as it closed. Below Android 11 keyboard-controller
+		    renders the area's children alone, without its style, so the
+		    conversation's root is the view inside it. */}
 		<KeyboardGestureArea
-			style={[styles.screen, chatKeyboard.floatingRootStyle]}
+			style={styles.screen}
 			interpolator="ios"
 			showOnSwipeUp={false}
 			offset={dragOffset}
 			// Android only: its insets takeover is what misleads React Native (useChatKeyboard).
 			{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}
 		>
+		<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>
 			{headerItems}
 			{CLEAR_HEADER ? null : banners}
 			<View style={styles.conversation}>
@@ -1178,6 +1181,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			) : null}
 			</View>
 			{editingMessage ? <View style={{ height: chatKeyboard.restingInset }} /> : null}
+		</View>
 		</KeyboardGestureArea>
 		{/* The composer floats over the conversation, which scrolls on under its
 		    glass; the timeline leaves its measured height clear at the end. It is
