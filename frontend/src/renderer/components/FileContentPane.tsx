@@ -353,11 +353,19 @@ export function FileContentPane({
 			setDraft("");
 			setDraftFingerprint("");
 		} catch (error) {
+			const errObj = error as { code?: string; status?: number } | null;
+			const isConflict = errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
+			if (isConflict) {
+				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
+				if (refreshed?.data?.fileFingerprint) {
+					setDraftFingerprint(refreshed.data.fileFingerprint);
+				}
+			}
 			setSaveError(error instanceof Error ? error.message : t("files.saveError"));
 		} finally {
 			setSaving(false);
 		}
-	}, [commitSha, draft, draftFingerprint, initialMode, path, query.data, queryClient, saving, scope, sessionId, source, hostId, t]);
+	}, [commitSha, draft, draftFingerprint, initialMode, path, query, queryClient, saving, scope, sessionId, source, hostId, t]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {

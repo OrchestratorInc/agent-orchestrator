@@ -169,3 +169,41 @@ func TestGetAndUpdateMemoryFile(t *testing.T) {
 	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "MEMORY.md", "unknown-root-id")
 	assertAPIErrorCode(t, err, "MEMORY_FILE_NOT_FOUND")
 }
+
+func TestResolveWorkspacePathRejectsSymlinkedMemoryRoot(t *testing.T) {
+	base := t.TempDir()
+	projectRepo := filepath.Join(base, "repo")
+	workspace := filepath.Join(base, "worktrees", "s")
+	claudeConfig := filepath.Join(base, "claude-config")
+	projectDir := filepath.Join(claudeConfig, "projects", claudeProjectKey(projectRepo))
+	otherMemory := filepath.Join(claudeConfig, "projects", claudeProjectKey(filepath.Join(base, "other-repo")), "memory")
+
+	for _, dir := range []string{projectRepo, workspace, projectDir, otherMemory} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(otherMemory, "secret.md"), []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkedMemory := filepath.Join(projectDir, "memory")
+	if err := os.Symlink(otherMemory, symlinkedMemory); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeConfig)
+	st := newFakeStore()
+	st.projects["proj-1"] = domain.ProjectRecord{ID: "proj-1", Path: projectRepo}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", ProjectID: "proj-1", Metadata: domain.SessionMetadata{WorkspacePath: workspace}}
+	svc := &Service{store: st}
+
+	got, err := svc.ResolveWorkspacePath(context.Background(), "ao-1", filepath.Join(otherMemory, "secret.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != WorkspacePathKindOutside {
+		t.Fatalf("symlinked memory root target resolved as %s, want outside", got.Kind)
+	}
+	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "secret.md", "")
+	assertAPIErrorCode(t, err, "MEMORY_FILE_NOT_FOUND")
+}

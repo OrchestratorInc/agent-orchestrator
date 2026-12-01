@@ -132,7 +132,11 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 	seenRoots := make(map[string]struct{}, len(configDirs)*len(projectPaths))
 	for _, cfgDir := range configDirs {
 		for _, p := range projectPaths {
-			dir := filepath.Join(cfgDir, "projects", claudeProjectKey(p), "memory")
+			key := claudeProjectKey(p)
+			if !isValidMemoryRoot(cfgDir, key) {
+				continue
+			}
+			dir := filepath.Join(cfgDir, "projects", key, "memory")
 			id := memoryRootID(dir)
 			if _, ok := seenRoots[id]; ok {
 				continue
@@ -142,6 +146,28 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 		}
 	}
 	return roots
+}
+
+// isValidMemoryRoot rejects candidate roots where projects/, the project key
+// directory, or memory/ itself is a symlink so an arbitrary symlink target is
+// never authorized as a session memory root.
+func isValidMemoryRoot(cfgDir, key string) bool {
+	projectsDir := filepath.Join(cfgDir, "projects")
+	projectDir := filepath.Join(projectsDir, key)
+	memDir := filepath.Join(projectDir, "memory")
+	for _, candidate := range []string{projectsDir, projectDir, memDir} {
+		info, err := os.Lstat(candidate)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return false
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func isMemoryNotFoundErr(err error) bool {
