@@ -5454,6 +5454,74 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
+	it("re-aims a windowed tick click at the clicked prompt even after older history loads above it", async () => {
+		stubVirtualTimelineGeometry();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		const full = chatFixtureLongHistory(100);
+		const olderIds = new Set(full.turns.slice(0, 5).map((turn) => turn.id));
+		const initial = { ...full, hasMoreBefore: true, turns: full.turns.slice(5), items: full.items.filter((item) => !olderIds.has(item.turnId!)) };
+		const view = render(<ChatWorkspace snapshot={initial} hasOlder />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByTestId("chat-conversation-minimap");
+		stubGeometry(scrollbar, { scrollHeight: 900, clientHeight: 900, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[40]!.style.top) });
+		fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+		fireEvent.scroll(log);
+		const clicked = log.querySelectorAll<HTMLElement>("[data-chat-turn]");
+		const clickedKey = Array.from(clicked).find((row) => row.dataset.index === "40")!.dataset.chatTurn;
+		// Older turns load above before the click's re-aim frame runs.
+		view.rerender(<ChatWorkspace snapshot={full} />);
+		fireEvent.scroll(log);
+		await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+		fireEvent.scroll(log);
+		const row = log.querySelector<HTMLElement>(`[data-chat-turn="${clickedKey}"]`);
+		expect(row).not.toBeNull();
+		// Still parked at the 800px viewport's 160px inset (rows sit 20px down the log).
+		expect(row!.getBoundingClientRect().top).toBe(160);
+	});
+
+	it("clears a pending re-latch when a tick click parks a live chat near the end", () => {
+		vi.useFakeTimers();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		const turnTop = (index: number) => index * 700;
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (!this.hasAttribute("data-chat-scroll-anchor")) return original.call(this);
+			const anchors = Array.from(this.parentElement?.querySelectorAll(":scope > [data-chat-scroll-anchor]") ?? []);
+			const log = this.closest<HTMLElement>("[role='log']");
+			const top = turnTop(anchors.indexOf(this)) - (log?.scrollTop ?? 0);
+			return { top, bottom: top + 600, height: 600, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+		});
+		try {
+			const snapshot = structuredClone(chatFixtureLongHistory(4));
+			snapshot.turns.at(-1)!.state = "running";
+			render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			stubGeometry(log, { scrollHeight: 2700, clientHeight: 500, scrollTop: 2200 });
+			stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+			fireEvent.scroll(log);
+			act(() => { vi.advanceTimersByTime(1000); });
+			// The reader nudges up from the end: that arms the re-latch.
+			fireEvent.keyDown(log, { key: "ArrowUp" });
+			log.scrollTop = 2150;
+			fireEvent.scroll(log);
+			// Past the keypress's intent window, with the 1.8s re-latch still pending.
+			act(() => { vi.advanceTimersByTime(500); });
+			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+			fireEvent.pointerDown(markers[3]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[3]!.style.top) });
+			fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+			act(() => { vi.advanceTimersByTime(3000); });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+		} finally {
+			spy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
 	it("fades the welcome heading out in place on the first send instead of popping it off", () => {
 		vi.useFakeTimers();
 		try {

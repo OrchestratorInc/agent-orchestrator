@@ -6028,15 +6028,16 @@ export function Timeline({
 		cancelMarkerReaim();
 		const group = navigableGroups[index];
 		const groupIndex = virtualized && group ? groups.findIndex((candidate) => candidate.key === group.key) : -1;
-		if (groupIndex < 0) {
+		if (groupIndex < 0 || !group) {
 			node.scrollTop = marker.scrollTop;
 			onScroll();
 			return;
 		}
 		// An unmeasured row's start is an estimate: land on it, then re-aim once it
-		// has mounted and measured.
+		// has mounted and measured. By key, not index: older history can load above
+		// it before the re-aim runs.
 		const target = () => {
-			const row = virtualizer.measurementsCache[groupIndex];
+			const row = virtualizer.measurementsCache.find((candidate) => candidate.key === group.key);
 			const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
 			return row ? Math.min(maxScroll, Math.max(0, row.start - promptTopInset(node.clientHeight))) : marker.scrollTop;
 		};
@@ -6088,6 +6089,8 @@ export function Timeline({
 		if (index < 0) return;
 		// No reader intent for the jump itself: it would arm the re-latch, and a live
 		// chat would glide away from a prompt parked near the end. A drag notes it.
+		// One an earlier scroll armed would re-arm from this jump, so clear it too.
+		clearRelatch();
 		setHoveredMarker(index);
 		jumpToMarker(index);
 		drag.current = { pointerId: event.pointerId, startY: event.clientY, scrubbing: false };
