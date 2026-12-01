@@ -100,6 +100,30 @@ describe("Codex (ChatGPT) device sign-in", () => {
 		expect(sleep).not.toHaveBeenCalled();
 	});
 
+	it("reports the request failure, not an expired code, when the network never comes back", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const fetch = vi.fn(async () => { throw new TypeError("fetch failed: java.net.UnknownHostException"); });
+			// Each wait moves the clock 5 minutes, so the 15-minute window ends after a few tries.
+			const sleep = vi.fn(async () => { vi.setSystemTime(Date.now() + 5 * 60_000); });
+			await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep })).rejects.toThrow(/UnknownHostException/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still says the code expired when the last try got an answer", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const responses: (() => Response)[] = [() => { throw new TypeError("fetch failed"); }];
+			const fetch = vi.fn(async () => (responses.shift() ?? (() => json({}, 403)))());
+			const sleep = vi.fn(async () => { vi.setSystemTime(Date.now() + 5 * 60_000); });
+			await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep })).rejects.toThrow(/expired/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("stops on a hard failure", async () => {
 		const fetch = vi.fn(async () => json({}, 500));
 		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep: async () => {} })).rejects.toThrow(/500/);
