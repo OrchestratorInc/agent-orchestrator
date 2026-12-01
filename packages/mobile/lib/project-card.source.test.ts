@@ -6,35 +6,42 @@ const page = readFileSync(new URL("../app/project/[id].tsx", import.meta.url), "
 const projects = readFileSync(new URL("../app/(tabs)/(projects)/projects.tsx", import.meta.url), "utf8");
 
 describe("project row", () => {
-	// Matches a worker row: a divider, not a filled card with initials.
-	it("is a flat row with a divider inset to its text", () => {
-		expect(card).toMatch(/divider:\s*\{\s*marginLeft:\s*space\.lg,\s*height:\s*rowDividerWidth/);
-		expect(card).toMatch(/body:\s*\{\s*paddingLeft:\s*space\.lg/);
+	// Matches a worker row: flat, with no divider, not a filled card with initials.
+	it("is a flat row without a divider, as a worker row is", () => {
+		expect(card).toContain("divider={false}");
+		expect(card).toMatch(/body:\s*\{\s*minHeight:\s*64,\s*paddingLeft:\s*space\.lg/);
 		expect(card).toMatch(/row:\s*\{\s*backgroundColor:\s*t\.bgBase\s*\}/);
 		expect(card).not.toContain("projectInitials");
 	});
 
-	// A round button at the row's end, play to start or resume the orchestrator
-	// and the orchestrator's mark to open a running one: a chevron there read as
-	// "open this row", and the row itself opens the project.
-	it("ends in the orchestrator's round button, with no bar under it", () => {
-		expect(card).toContain("trailing={<OrchestratorPill row={row} busy={busy} onPress={onOrchestrator} />}");
-		expect(card).not.toContain("ProjectCardActions");
-		expect(card).not.toContain(">Expand</Text>");
-		expect(card).toContain("if (live) return <OrchestratorIcon size={GLYPH_SIZE} color={color} />;");
-		expect(card).not.toContain("M9.5 5.5 16 12l-6.5 6.5");
+	// One list, no section headers; projects needing you still sort first.
+	it("lists projects in one list without section headers", () => {
+		expect(projects).not.toContain("ListSectionHeader");
+		expect(projects).toContain("hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data)");
+		expect(projects).toContain("<LatticeActiveContext.Provider value={focused}>");
 	});
 
-	it("keeps counts as quiet text rather than chips", () => {
-		expect(card).toContain("projectCardSummary(row)");
+	// The project's page holds the orchestrator; the row itself only opens the project.
+	it("has no orchestrator button on the row, while the project page keeps its own", () => {
+		const rowSource = card.slice(card.indexOf("export function ProjectCard"), card.indexOf("export function projectWorkerCounts"));
+		expect(rowSource).not.toContain("OrchestratorPill");
+		expect(card).toContain("trailing={<OrchestratorPill row={row} busy={busy} onPress={onPress} />}");
+		expect(card).toContain("if (live) return <OrchestratorIcon size={GLYPH_SIZE} color={color} />;");
+	});
+
+	it("keeps counts as quiet marks rather than chips", () => {
+		expect(card).toContain("projectWorkerCounts(row.workers)");
 		expect(card).not.toContain("<Chip");
 		expect(card).not.toContain('<Feather name="folder"');
 	});
 
-	it("opens the project from the row and the orchestrator from the pill", () => {
+	// The project page is skipped: a row opens its orchestrator's chat, whose
+	// agents pill reaches the project's workers.
+	it("opens the project's orchestrator chat from the row", () => {
 		expect(card).toContain("onPress={() => onOpenProject(row)}");
-		expect(projects).toContain('pathname: "/project/[id]"');
-		expect(projects).toContain("onOrchestrator={openOrchestrator}");
+		expect(projects).toContain("onOpenProject={openOrchestrator}");
+		expect(projects).toContain("busy={busyProjects.has(item.key)}");
+		expect(projects).not.toContain('pathname: "/project/[id]"');
 	});
 });
 
