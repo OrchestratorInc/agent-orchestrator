@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderReadsLimits, oneRowPerLogin, withoutSameLogins } from "./useAgentAccounts";
+import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, oneRowPerLogin, withoutSameLogins } from "./useAgentAccounts";
 
 describe("agentAccountProviderFor", () => {
 	it("names the account provider of each harness with accounts", () => {
@@ -10,11 +10,12 @@ describe("agentAccountProviderFor", () => {
 	});
 });
 
-describe("agentAccountProviderReadsLimits", () => {
-	it("offers moving at a usage limit only where AO reads the limits", () => {
-		expect(agentAccountProviderReadsLimits("claude")).toBe(true);
-		expect(agentAccountProviderReadsLimits("codex")).toBe(true);
-		expect(agentAccountProviderReadsLimits("antigravity")).toBe(false);
+describe("agentAccountProviderHarness", () => {
+	it("is the harness each provider's accounts sign in, the inverse of agentAccountProviderFor", () => {
+		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", antigravity: "agy" });
+		for (const [provider, harness] of Object.entries(agentAccountProviderHarness)) {
+			expect(agentAccountProviderFor(harness)).toBe(provider);
+		}
 	});
 });
 

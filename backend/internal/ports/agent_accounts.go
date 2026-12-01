@@ -110,11 +110,13 @@ type AgentLimitReadingStore interface {
 type AgentAccountLaunchEnv interface {
 	// SessionLaunchEnv returns the variables that run each provider's CLI under
 	// the session's account, binding the provider's default first when the
-	// session has none yet.
-	SessionLaunchEnv(ctx context.Context, sessionID domain.SessionID) (map[string]string, error)
+	// session has none yet. A provider whose accounts serve only its own
+	// harness (Antigravity) is left out unless harness is that one; an empty
+	// harness is no session's agent.
+	SessionLaunchEnv(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness) (map[string]string, error)
 	// SessionLaunchEnvWith is SessionLaunchEnv with accountID in place of the
 	// session's account for its provider. It binds nothing.
-	SessionLaunchEnvWith(ctx context.Context, sessionID domain.SessionID, accountID string) (map[string]string, error)
+	SessionLaunchEnvWith(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, accountID string) (map[string]string, error)
 	// BindSession pins the session to accountID, or to the provider's default
 	// when accountID is empty.
 	BindSession(ctx context.Context, sessionID domain.SessionID, harness domain.AgentHarness, accountID string) error
@@ -127,4 +129,18 @@ type AgentAccountLaunchEnv interface {
 	// ValidateAccount checks that accountID can run harness now: it is of the
 	// harness's provider and signed in as the login it was added with.
 	ValidateAccount(ctx context.Context, harness domain.AgentHarness, accountID string) error
+}
+
+// AgentAccountFolder is an account folder a CLI's own sign-in runs in. The
+// account catalog describes it from the configured provider, so the sign-in
+// needs no provider knowledge of its own.
+type AgentAccountFolder struct {
+	// Env is the folder's launch environment.
+	Env map[string]string
+	// Args name the folder on the CLI's command line, for a CLI that reads it
+	// only there.
+	Args []string
+	// SignedIn reports whether the folder holds a sign-in. The CLI's own auth
+	// check reads the computer's login, not the folder's.
+	SignedIn func(context.Context) bool
 }

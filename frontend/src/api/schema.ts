@@ -6041,6 +6041,7 @@ export interface components {
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
             /** @enum {string} */
             provider: "claude" | "codex" | "antigravity";
+            providerHasLimits: boolean;
             sameLoginAs?: string;
             signedIn: boolean;
         };
@@ -7644,7 +7645,7 @@ export interface components {
         };
         ControllersSignInAgentAccountAgainRequest: {
             /** @enum {string} */
-            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token";
+            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
         };
         ConversationAccountPayload: {
@@ -10398,7 +10399,7 @@ export interface components {
         };
         StartAgentAccountLoginRequest: {
             /** @enum {string} */
-            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token";
+            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             name?: string;
             /** @enum {string} */
             provider: "claude" | "codex" | "antigravity";

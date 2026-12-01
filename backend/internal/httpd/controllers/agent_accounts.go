@@ -95,6 +95,7 @@ func agentAccountResponse(view agentaccounts.AccountView) AgentAccountResponse {
 		ID: view.Account.ID, Provider: view.Account.Provider, Device: view.Account.Device(), Kind: kind, Name: view.Account.Name, KeyHint: view.Account.KeyHint, Color: view.Account.Color,
 		Email: view.Account.Email, Plan: view.Account.Plan, Default: view.Default, SignedIn: view.SignedIn, LoggedIn: view.LoggedIn,
 		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName,
+		ProviderHasLimits: view.ProviderHasLimits,
 	}
 	if out.Problem == "" && view.SignedIn {
 		out.Problem, out.ProblemKind = view.LimitsErr, view.LimitsProblem

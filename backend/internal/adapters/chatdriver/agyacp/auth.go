@@ -66,7 +66,7 @@ func cliSignedIn(agyCLI func(context.Context) (string, error)) func(context.Cont
 		// agy reads its folder from its flag only, so a session's
 		// GEMINI_HOME (an Antigravity account's folder) is checked there.
 		args := []string{"models"}
-		if home := strings.TrimSpace(env["GEMINI_HOME"]); home != "" {
+		if home := strings.TrimSpace(env[agy.GeminiHomeEnv]); home != "" {
 			args = []string{agy.GeminiDirFlag(home), "models"}
 		}
 		cmd := aoprocess.CommandContext(probeCtx, path, args...)

@@ -177,14 +177,16 @@ func TestAntigravityDeviceIdentityAsksAgy(t *testing.T) {
 	}
 }
 
-// TestAntigravityDeviceIdentityReadsAFileSignIn: where agy keeps the computer's
-// own login in a file (Linux without a keyring), that file answers.
-func TestAntigravityDeviceIdentityReadsAFileSignIn(t *testing.T) {
+// TestAntigravityDeviceIdentityIgnoresAFileSignIn: a sign-in file in the
+// computer's own folder is not the computer's login, which agy keeps in the
+// keyring; only agy answers for it.
+func TestAntigravityDeviceIdentityIgnoresAFileSignIn(t *testing.T) {
 	device := t.TempDir()
-	write(t, filepath.Join(device, "antigravity-cli", "antigravity-oauth-token"), `{"token":{"refresh_token":"r"},"id_token_email":"box@example.com"}`)
-	a := &Antigravity{DeviceHome: device, Binary: func(context.Context) (string, error) { return "", errors.New("not run") }}
-	if got, err := a.Identity(context.Background(), ""); err != nil || !got.SignedIn || got.Email != "box@example.com" {
-		t.Fatalf("device identity = %+v, %v", got, err)
+	write(t, filepath.Join(device, "antigravity-cli", "antigravity-oauth-token"), `{"token":{"refresh_token":"r"},"id_token_email":"stray@example.com"}`)
+	asked := errors.New("agy asked")
+	a := &Antigravity{DeviceHome: device, Binary: func(context.Context) (string, error) { return "", asked }}
+	if got, err := a.Identity(context.Background(), ""); !errors.Is(err, asked) || got.SignedIn || got.Email != "" {
+		t.Fatalf("device identity = %+v, %v, want agy asked and the file ignored", got, err)
 	}
 }
 
@@ -218,9 +220,14 @@ func TestAntigravityLaunchAndSignInNameTheFolder(t *testing.T) {
 	if env := a.LaunchEnv("/acct"); !reflect.DeepEqual(env, want) {
 		t.Fatalf("launch env = %v, want %v", env, want)
 	}
-	argv, err := a.HomeLoginArgv(context.Background(), "/acct")
-	if err != nil || !reflect.DeepEqual(argv, []string{"/bin/agy", "--gemini_dir=/acct"}) {
-		t.Fatalf("sign-in argv = %v, %v", argv, err)
+	if args := a.HomeArgs("/acct"); !reflect.DeepEqual(args, []string{"--gemini_dir=/acct"}) {
+		t.Fatalf("folder args = %v", args)
+	}
+	if args := a.HomeArgs(""); args != nil {
+		t.Fatalf("device folder args = %v, want none", args)
+	}
+	if !a.HarnessScoped() {
+		t.Fatal("Antigravity's environment reaches other harnesses")
 	}
 	if _, err := a.Limits(context.Background(), "/acct"); !errors.Is(err, ports.ErrAgentAccountNoLimits) {
 		t.Fatalf("limits = %v, want ErrAgentAccountNoLimits", err)

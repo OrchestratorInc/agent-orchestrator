@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -152,10 +153,6 @@ func (m *Manager) preflightAccountTarget(
 	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, env)
 }
 
-// agyFileTokenEnv makes agy keep its sign-in in a file of its --gemini_dir: an
-// Antigravity account's launch sets it, so agy signs in as the account.
-const agyFileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" //nolint:gosec // a variable name, not a credential
-
 // refuseImportPinnedMove refuses moving an imported agy session to a saved
 // account whose folder is not the import's own: agy resumes an import with the
 // import's folder as its --gemini_dir, whatever the account, so the session
@@ -168,11 +165,11 @@ func (m *Manager) refuseImportPinnedMove(ctx context.Context, rec domain.Session
 		rec.Metadata.ProviderConversationID != importedNativeRef(rec.Metadata.ImportSource).NativeSessionID {
 		return nil
 	}
-	env, err := m.agentAccounts.SessionLaunchEnvWith(ctx, rec.ID, accountID)
+	env, err := m.agentAccounts.SessionLaunchEnvWith(ctx, rec.ID, rec.Harness, accountID)
 	if err != nil {
 		return err
 	}
-	home := strings.TrimSpace(env["GEMINI_HOME"])
+	home := strings.TrimSpace(env[agy.GeminiHomeEnv])
 	if home == "" || sameDirectory(home, importedNativeRef(rec.Metadata.ImportSource).ConfigDir) {
 		return nil
 	}
@@ -221,7 +218,7 @@ func (m *Manager) dropImportedAccountSignIn(ctx context.Context, rec domain.Sess
 			return
 		}
 	}
-	deleteProtectedEnv(env, agyFileTokenEnv, envKeysCaseInsensitive)
+	deleteProtectedEnv(env, agy.FileTokenEnv, envKeysCaseInsensitive)
 }
 
 // markAccountSwitch tells the conversation that a move which stopped the turn

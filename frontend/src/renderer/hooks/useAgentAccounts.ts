@@ -29,12 +29,12 @@ const usageQueryKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId),
 const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session", sessionId];
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
+/** The harness whose CLI each account provider signs in. */
+export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", antigravity: "agy" } as const satisfies Record<AgentAccountProvider, string>;
+
 /** The account a harness signs in with, or null when it has none. */
 export function agentAccountProviderFor(harness: string | undefined): AgentAccountProvider | null {
-	if (harness === "claude-code") return "claude";
-	if (harness === "codex") return "codex";
-	if (harness === "agy") return "antigravity";
-	return null;
+	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider) => agentAccountProviderHarness[provider] === harness) ?? null;
 }
 
 /** New sessions start on a saved account, so readiness is that account's
@@ -58,13 +58,6 @@ export function useAgentAccounts(enabled = true, hostId?: HostId) {
 }
 
 export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
-
-/** Whether AO reads the provider's usage limits, so a session can move to
- * another of its accounts at a limit. AO reads no Antigravity limits: its
- * sessions move only when the user moves them. */
-export function agentAccountProviderReadsLimits(provider: AgentAccountProvider): boolean {
-	return provider !== "antigravity";
-}
 
 type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken" | "settings.agentAccounts.apiKeyDefaultName", options?: { provider: string }) => string;
 

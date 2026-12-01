@@ -1,6 +1,7 @@
 package agentauth
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // TestAgyGuidedMethodsAddAccountsWhereTheyRun: agy's guided sign-in adds an
@@ -41,8 +43,20 @@ func TestAgyAccountLoginRunsInTheAccountFolderAndFinishesOnItsSignIn(t *testing.
 	svc := NewWithAgentResolver(foundExecutable("agy"), prober, pty, "")
 	t.Cleanup(svc.Close)
 
-	env := map[string]string{"GEMINI_HOME": home, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true"}
-	started, err := svc.StartAccountLogin(t.Context(), "agy", "browser", "", env)
+	token := filepath.Join(home, "antigravity-cli", "antigravity-oauth-token")
+	folder := ports.AgentAccountFolder{
+		Env:  map[string]string{"GEMINI_HOME": home, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true"},
+		Args: []string{"--gemini_dir=" + home},
+		SignedIn: func(context.Context) bool {
+			_, err := os.Stat(token)
+			return err == nil
+		},
+	}
+	// Without the folder's own sign-in check, nothing could finish the login.
+	if _, err := svc.StartAccountLogin(t.Context(), "agy", "browser", "", ports.AgentAccountFolder{Env: folder.Env, Args: folder.Args}); err == nil {
+		t.Fatal("an account login with no sign-in check of its folder started")
+	}
+	started, err := svc.StartAccountLogin(t.Context(), "agy", "browser", "", folder)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +75,6 @@ func TestAgyAccountLoginRunsInTheAccountFolderAndFinishesOnItsSignIn(t *testing.
 		t.Fatalf("snapshot = %+v, %v; want running until the account's folder is signed in", current, err)
 	}
 
-	token := filepath.Join(home, "antigravity-cli", "antigravity-oauth-token")
 	if err := os.MkdirAll(filepath.Dir(token), 0o700); err != nil {
 		t.Fatal(err)
 	}

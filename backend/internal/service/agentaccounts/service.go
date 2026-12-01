@@ -61,10 +61,32 @@ func hasLimits(provider ports.AgentAccountProviderCLI) bool {
 	return !ok || l.HasLimits()
 }
 
-// homeLoginArgver is a provider whose CLI reads its folder from its command
-// line, not its environment, so its sign-in names the folder there.
-type homeLoginArgver interface {
-	HomeLoginArgv(ctx context.Context, home string) ([]string, error)
+// homeArger is a provider whose CLI reads its folder from its command line,
+// not its environment, so a sign-in in the folder names it there.
+type homeArger interface {
+	HomeArgs(home string) []string
+}
+
+func homeArgs(provider ports.AgentAccountProviderCLI, home string) []string {
+	if withHome, ok := provider.(homeArger); ok {
+		return withHome.HomeArgs(home)
+	}
+	return nil
+}
+
+// harnessScoped is a provider whose accounts serve only its own harness's
+// launches: another session's agent gets none of its environment, and no
+// account of it is bound or set up for that session.
+type harnessScoped interface{ HarnessScoped() bool }
+
+// servesHarness reports whether p's account environment belongs in a launch
+// of harness.
+func servesHarness(provider ports.AgentAccountProviderCLI, p domain.AgentAccountProvider, harness domain.AgentHarness) bool {
+	if scoped, ok := provider.(harnessScoped); !ok || !scoped.HarnessScoped() {
+		return true
+	}
+	own, ok := domain.AgentHarnessFor(p)
+	return ok && own == harness
 }
 
 // Service is the account catalog, its cached readings, and the per-session
@@ -288,6 +310,9 @@ type AccountView struct {
 	SameLoginAs     string
 	OrgID           string
 	OrgName         string
+	// ProviderHasLimits is whether AO reads usage limits for the provider's
+	// accounts, and so whether a session can move between them at a limit.
+	ProviderHasLimits bool
 }
 
 type seenOrg struct{ id, name string }
@@ -314,6 +339,9 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		lastOrg := s.lastOrg[account.ID]
 		s.mu.Unlock()
 		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		if provider := s.providers[account.Provider]; provider != nil {
+			view.ProviderHasLimits = hasLimits(provider)
+		}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -933,19 +961,13 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 		discard()
 		return LoginStart{}, err
 	}
-	var argv []string
-	var err error
-	if withHome, ok := provider.(homeLoginArgver); ok {
-		argv, err = withHome.HomeLoginArgv(ctx, home)
-	} else {
-		argv, err = provider.LoginArgv(ctx)
-	}
+	argv, err := provider.LoginArgv(ctx)
 	if err != nil {
 		discard()
 		return LoginStart{}, err
 	}
 	terminal, err := terminals.OpenCommandTerminal(ctx, shellterm.OpenCommandTerminalInput{
-		Owner: "agentaccounts:" + string(p), Argv: argv, Env: provider.LaunchEnv(home), WorkingDir: home, Title: title,
+		Owner: "agentaccounts:" + string(p), Argv: append(argv, homeArgs(provider, home)...), Env: provider.LaunchEnv(home), WorkingDir: home, Title: title,
 	})
 	if err != nil {
 		discard()
@@ -1526,14 +1548,14 @@ func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map
 // SessionLaunchEnv is the environment that runs each provider's CLI under the
 // session's account. A session with no account for a provider yet is bound to
 // that provider's default here, so a later default change does not move it.
-func (s *Service) SessionLaunchEnv(ctx context.Context, id domain.SessionID) (map[string]string, error) {
-	return s.launchEnv(ctx, id, domain.AgentAccount{})
+func (s *Service) SessionLaunchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (map[string]string, error) {
+	return s.launchEnv(ctx, id, harness, domain.AgentAccount{})
 }
 
 // SessionLaunchEnvWith is SessionLaunchEnv with accountID in place of the
 // session's account for its provider, for starting an agent on an account the
 // session moves to. The session's binding is not changed.
-func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, accountID string) (map[string]string, error) {
+func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) (map[string]string, error) {
 	account, err := s.find(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -1541,15 +1563,15 @@ func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID,
 	if s.beingRemoved(account.ID) {
 		return nil, ports.ErrAgentAccountUnknown
 	}
-	return s.launchEnv(ctx, id, account)
+	return s.launchEnv(ctx, id, harness, account)
 }
 
-func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override domain.AgentAccount) (map[string]string, error) {
+func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, override domain.AgentAccount) (map[string]string, error) {
 	env := map[string]string{}
 	var errs []error
 	for _, p := range domain.AgentAccountProviders {
 		provider := s.providers[p]
-		if provider == nil {
+		if provider == nil || !servesHarness(provider, p, harness) {
 			continue
 		}
 		account := override

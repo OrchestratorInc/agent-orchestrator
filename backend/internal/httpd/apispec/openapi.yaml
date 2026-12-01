@@ -18048,6 +18048,8 @@ components:
           - codex
           - antigravity
           type: string
+        providerHasLimits:
+          type: boolean
         sameLoginAs:
           type: string
         signedIn:
@@ -18060,6 +18062,7 @@ components:
       - default
       - signedIn
       - loggedIn
+      - providerHasLimits
       type: object
     AgentAccountUsageByModel:
       properties:
@@ -22124,6 +22127,7 @@ components:
           - device_code
           - api_key
           - access_token
+          - cloud_project
           type: string
         secret:
           type: string
@@ -29270,6 +29274,7 @@ components:
           - device_code
           - api_key
           - access_token
+          - cloud_project
           type: string
         name:
           type: string

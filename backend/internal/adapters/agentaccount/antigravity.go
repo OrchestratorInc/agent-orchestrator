@@ -22,17 +22,10 @@ import (
 
 // agy keeps the computer's own sign-in in the OS keyring (the Keychain,
 // Credential Manager, the Secret Service): one login per computer, whatever
-// folder agy runs with. AGY_CLI_FORCE_FILE_TOKEN_STORAGE makes it keep the
-// sign-in in a file of its --gemini_dir instead, the store agy already uses
-// where no keyring exists, so each account folder holds a sign-in of its own.
-const (
-	agyFileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" //nolint:gosec // a variable name, not a credential
-	agyTokenFile    = "antigravity-oauth-token"          //nolint:gosec // a file name, not a credential
-)
-
-// agyHomeEnv is AO's name for agy's folder flag (--gemini_dir=). agy itself reads only the
-// flag; AO's agy launches pass this variable as it.
-const agyHomeEnv = "GEMINI_HOME"
+// folder agy runs with. agy.FileTokenEnv makes it keep the sign-in in this file
+// of its --gemini_dir instead, the store agy already uses where no keyring
+// exists, so each account folder holds a sign-in of its own.
+const agyTokenFile = "antigravity-oauth-token" //nolint:gosec // a file name, not a credential
 
 // agyStorageDirs are where the terminal CLI and the ACP server keep their data.
 // Each is a real folder of the account, because the sign-in file sits inside
@@ -100,7 +93,7 @@ func (*Antigravity) LaunchEnv(home string) map[string]string {
 	if home == "" {
 		return nil
 	}
-	return map[string]string{agyHomeEnv: home, agyFileTokenEnv: "true"}
+	return map[string]string{agy.GeminiHomeEnv: home, agy.FileTokenEnv: "true"}
 }
 
 // LoginArgv is agy itself: it asks for a Google sign-in when it has none.
@@ -112,15 +105,19 @@ func (a *Antigravity) LoginArgv(ctx context.Context) ([]string, error) {
 	return []string{bin}, nil
 }
 
-// HomeLoginArgv is agy run in home. agy reads its folder from its command
-// line only, so the sign-in names it there as well as in LaunchEnv.
-func (a *Antigravity) HomeLoginArgv(ctx context.Context, home string) ([]string, error) {
-	argv, err := a.LoginArgv(ctx)
-	if err != nil || home == "" {
-		return argv, err
+// HomeArgs names home on agy's command line. agy reads its folder from there
+// only, so a sign-in in home passes it as well as LaunchEnv.
+func (*Antigravity) HomeArgs(home string) []string {
+	if home == "" {
+		return nil
 	}
-	return append(argv, agy.GeminiDirFlag(home)), nil
+	return []string{agy.GeminiDirFlag(home)}
 }
+
+// HarnessScoped is true: only agy launches run under an Antigravity account.
+// Other harnesses' sessions get none of its environment, so an `agy` run there
+// keeps the computer's own login, and no account folder is set up for them.
+func (*Antigravity) HarnessScoped() bool { return true }
 
 // Logout removes home's file sign-in. agy signs out only from inside its own
 // screen; the folder is AO's, and without the file agy is signed out there.
@@ -139,20 +136,17 @@ func (*Antigravity) Logout(_ context.Context, home string) error {
 }
 
 // Identity reports who home is signed in to: the email beside its file
-// sign-in. The computer's own login is in the keyring, where AO does not read;
-// `agy models` shows whether it works, without an email.
+// sign-in. The computer's own login is whatever agy uses without the file
+// switch, usually the keyring, where AO does not read; `agy models` shows
+// whether it works, without an email. A sign-in file in the computer's own
+// folder is not read for it: agy without the switch ignores that file wherever
+// a keyring exists.
 func (a *Antigravity) Identity(ctx context.Context, home string) (domain.AgentAccountIdentityCheck, error) {
-	folder := home
-	if folder == "" {
-		folder = a.DeviceHome
+	if home == "" {
+		return a.deviceIdentity(ctx)
 	}
-	if identity, found, err := readAgySignIn(folder); found || err != nil {
-		return identity, err
-	}
-	if home != "" {
-		return domain.AgentAccountIdentityCheck{}, nil // no sign-in of its own yet
-	}
-	return a.deviceIdentity(ctx)
+	identity, _, err := readAgySignIn(home)
+	return identity, err
 }
 
 func (a *Antigravity) deviceIdentity(ctx context.Context) (domain.AgentAccountIdentityCheck, error) {

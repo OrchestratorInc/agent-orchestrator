@@ -378,7 +378,7 @@ func GeminiDirFlag(dir string) string { return "--gemini_dir=" + dir }
 // agy reads its folder from the flag only. A session on a saved Antigravity
 // account has the account's folder here.
 func appendGeminiDirFlag(cmd *[]string, env map[string]string) {
-	if home := strings.TrimSpace(env["GEMINI_HOME"]); home != "" {
+	if home := strings.TrimSpace(env[GeminiHomeEnv]); home != "" {
 		*cmd = append(*cmd, GeminiDirFlag(home))
 	}
 }

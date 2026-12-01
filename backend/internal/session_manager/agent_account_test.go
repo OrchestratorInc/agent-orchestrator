@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -46,13 +47,13 @@ func (a *transitionAccounts) env(accountID string) map[string]string {
 	return map[string]string{}
 }
 
-func (a *transitionAccounts) SessionLaunchEnv(_ context.Context, id domain.SessionID) (map[string]string, error) {
+func (a *transitionAccounts) SessionLaunchEnv(_ context.Context, id domain.SessionID, _ domain.AgentHarness) (map[string]string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.env(a.bound[id]), nil
 }
 
-func (a *transitionAccounts) SessionLaunchEnvWith(_ context.Context, _ domain.SessionID, accountID string) (map[string]string, error) {
+func (a *transitionAccounts) SessionLaunchEnvWith(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, accountID string) (map[string]string, error) {
 	a.mu.Lock()
 	hook := a.onLaunchWith
 	a.launchOverrides = append(a.launchOverrides, accountID)
@@ -326,14 +327,14 @@ func TestImportedAgyLaunchRunsOnTheComputersLogin(t *testing.T) {
 	rec.Metadata.ImportSource = &domain.SessionImportSource{NativeID: "native-1", ConfigDir: "/imports/agy"}
 	accounts.bound[rec.ID] = "acct-b"
 	accountEnv := func() map[string]string {
-		return map[string]string{"GEMINI_HOME": "/accounts/b", agyFileTokenEnv: "true"}
+		return map[string]string{"GEMINI_HOME": "/accounts/b", agy.FileTokenEnv: "true"}
 	}
 
 	// A check's environment: the import's folder, the record and the account's
 	// sign-in left as they are.
 	env := accountEnv()
 	manager.applyImportedConfigEnv(ctx, rec, env)
-	if env["GEMINI_HOME"] != "/imports/agy" || env[agyFileTokenEnv] != "true" {
+	if env["GEMINI_HOME"] != "/imports/agy" || env[agy.FileTokenEnv] != "true" {
 		t.Fatalf("check env = %v, want the import's folder with the account's sign-in", env)
 	}
 	if got := accounts.boundTo(rec.ID); got != "acct-b" {
@@ -353,7 +354,7 @@ func TestImportedAgyLaunchRunsOnTheComputersLogin(t *testing.T) {
 	manager.recordImportedComputerLogin(ctx, rec)
 	env = accountEnv()
 	manager.applyImportedConfigEnv(ctx, rec, env)
-	if env[agyFileTokenEnv] != "true" || accounts.boundTo(rec.ID) != "acct-b" {
+	if env[agy.FileTokenEnv] != "true" || accounts.boundTo(rec.ID) != "acct-b" {
 		t.Fatalf("env = %v binding = %q, want the account it could not leave", env, accounts.boundTo(rec.ID))
 	}
 
@@ -366,7 +367,7 @@ func TestImportedAgyLaunchRunsOnTheComputersLogin(t *testing.T) {
 	}
 	env = accountEnv()
 	manager.applyImportedConfigEnv(ctx, rec, env)
-	if _, set := env[agyFileTokenEnv]; set || env["GEMINI_HOME"] != "/imports/agy" {
+	if _, set := env[agy.FileTokenEnv]; set || env["GEMINI_HOME"] != "/imports/agy" {
 		t.Fatalf("launch env = %v, want the import's folder on the computer's login", env)
 	}
 }

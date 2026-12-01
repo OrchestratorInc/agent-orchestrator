@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
@@ -220,6 +221,11 @@ type LoginOptions struct {
 	// Only the CLI's own sign-in methods take it, and a success leaves the
 	// computer's own login and AO's saved keys as they were.
 	AccountEnv map[string]string
+	// AccountArgs and AccountSignedIn are the account folder's command-line
+	// arguments and sign-in check, which a guided account login runs with
+	// and finishes on.
+	AccountArgs     []string
+	AccountSignedIn func(context.Context) bool
 }
 
 func (o LoginOptions) sharesDevice() bool { return o.Device != nil && *o.Device }
@@ -240,19 +246,20 @@ func AccountLoginMethod(agentID, method string) bool {
 	// A guided method adds an account only where it runs, and only for a
 	// harness that can point it at the account's folder and see it land there.
 	if plan := planByAgentID[agentID]; plan.guidedMethods[method] != nil {
-		return plan.guidedSupported() && plan.accountLogin != nil
+		return plan.guidedSupported() && plan.accountFolders
 	}
 	args, _, err := loginArgs(agentID, method)
 	return err == nil && len(args) > 0
 }
 
-// StartAccountLogin runs the CLI's own sign-in for method in an account folder
-// whose environment is env. The renderer follows it like any UI login.
-func (s *Service) StartAccountLogin(ctx context.Context, agentID, method, secret string, env map[string]string) (LoginSnapshot, error) {
-	if len(env) == 0 {
+// StartAccountLogin runs the CLI's own sign-in for method in the account
+// folder the account catalog describes. The renderer follows it like any UI
+// login.
+func (s *Service) StartAccountLogin(ctx context.Context, agentID, method, secret string, folder ports.AgentAccountFolder) (LoginSnapshot, error) {
+	if len(folder.Env) == 0 {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_ACCOUNT_INVALID", "An account login needs its account folder.", nil)
 	}
-	return s.StartLoginWithOptions(ctx, agentID, method, secret, LoginOptions{AccountEnv: env})
+	return s.StartLoginWithOptions(ctx, agentID, method, secret, LoginOptions{AccountEnv: folder.Env, AccountArgs: folder.Args, AccountSignedIn: folder.SignedIn})
 }
 
 // StartLoginWithOptions is StartLogin with a model and device setting for
@@ -292,7 +299,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		if secret != "" || model != "" || opts.sharesDevice() {
 			return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "This sign-in method does not accept a credential or setting.", nil)
 		}
-		return s.startHiddenLogin(ctx, agentID, method, steps, opts.AccountEnv)
+		return s.startHiddenLogin(ctx, agentID, method, steps, opts)
 	}
 	args, needsSecret, err := loginArgs(agentID, method)
 	if err != nil {
@@ -489,30 +496,27 @@ type guidedAuthTerminal interface {
 }
 
 func (s *Service) startNativeLogin(ctx context.Context, agentID string) (LoginSnapshot, error) {
-	return s.startHiddenLogin(ctx, agentID, "native", nil, nil)
+	return s.startHiddenLogin(ctx, agentID, "native", nil, LoginOptions{})
 }
 
 // startHiddenLogin runs the plan's native command in a hidden terminal. The
 // "native" method lets the user answer the CLI's own prompts from the panel;
 // a guided method walks the CLI's menu with its reviewed steps instead.
-func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, steps []guidedStep, accountEnv map[string]string) (LoginSnapshot, error) {
+func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, steps []guidedStep, opts LoginOptions) (LoginSnapshot, error) {
 	plan, ok := planByAgentID[agentID]
 	if !ok || len(plan.command) == 0 || plan.LaunchMode != LaunchTerminal {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness has no native login command.", nil)
 	}
 	// An account login runs the CLI in the account's folder and finishes when
 	// its sign-in lands there.
+	accountEnv := opts.AccountEnv
 	var accountSignedIn func(context.Context) bool
 	if accountEnv != nil {
-		var args []string
-		pointed := false
-		if plan.accountLogin != nil {
-			args, accountSignedIn, pointed = plan.accountLogin(accountEnv)
-		}
-		if !pointed {
+		if !plan.accountFolders || opts.AccountSignedIn == nil {
 			return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_ACCOUNT_INVALID", "An account login needs its account folder.", nil)
 		}
-		plan.command = append(append([]string(nil), plan.command...), args...)
+		accountSignedIn = opts.AccountSignedIn
+		plan.command = append(append([]string(nil), plan.command...), opts.AccountArgs...)
 		plan.accountEnv = accountEnv
 	}
 	terminal, ok := s.terminals.(guidedAuthTerminal)
