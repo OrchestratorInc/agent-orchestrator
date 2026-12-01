@@ -25,9 +25,12 @@ export async function registerCloudPush(client: Pick<CloudClient, "putPushDevice
 	if (!token) return { ok: false, reason: "unavailable" };
 	// Signing out while the token was on its way: registering now would undo it.
 	if (cancelled?.()) return { ok: false, reason: "unavailable" };
-	sending?.();
 	try {
-		await client.putPushDevice(await getInstallId(), { token, platform: Platform.OS, deviceName: Device.deviceName ?? undefined });
+		const installId = await getInstallId();
+		// Signing out while the install id was on its way: the same.
+		if (cancelled?.()) return { ok: false, reason: "unavailable" };
+		sending?.();
+		await client.putPushDevice(installId, { token, platform: Platform.OS, deviceName: Device.deviceName ?? undefined });
 		return { ok: true };
 	} catch (error) {
 		if (error instanceof CloudError && (error.status === 404 || error.status === 405)) return { ok: false, reason: "unsupported-server" };

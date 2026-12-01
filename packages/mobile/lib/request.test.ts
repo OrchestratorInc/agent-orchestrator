@@ -67,7 +67,7 @@ it("passes the answer and the request's own init through", async () => {
 it("keeps a streamed answer tied to its caller after the headers arrive", async () => {
 	const fetch = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200 }));
 	const controller = new AbortController();
-	await request("https://example.test/events", { signal: controller.signal, timeoutMs: 1_000, fetch: fetch as unknown as typeof globalThis.fetch });
+	await request("https://example.test/events", { signal: controller.signal, timeoutMs: 1_000, stream: true, fetch: fetch as unknown as typeof globalThis.fetch });
 	const sent = (fetch.mock.calls[0]?.[1] as RequestInit).signal!;
 	await vi.advanceTimersByTimeAsync(5_000);
 	expect(sent.aborted).toBe(false);
@@ -97,4 +97,32 @@ it("reads a buffered answer inside the deadline", async () => {
 	const answer = await requestBuffered("https://example.test/token");
 	expect(answer.status).toBe(400);
 	await expect(answer.json()).resolves.toEqual({ error: "invalid" });
+});
+
+// A finite request lets go of its caller's signal once it is over: one signal
+// reused for many reads (an artifact's pages) collects nothing.
+it("lets go of its caller's signal once a finite request is over", async () => {
+	const fetch = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, text: async () => "{}" }));
+	const controller = new AbortController();
+	const remove = vi.spyOn(controller.signal, "removeEventListener");
+	await requestJson("https://example.test/a", { signal: controller.signal, fetch: fetch as unknown as typeof globalThis.fetch });
+	const sent = (fetch.mock.calls[0]?.[1] as RequestInit).signal!;
+	expect(remove.mock.calls.filter(([type]) => type === "abort")).toHaveLength(2);
+	controller.abort();
+	expect(sent.aborted).toBe(false);
+});
+
+// The caller was released (deadline or cancel); an answer that comes after is
+// not read, so nothing the read does (a refusal's plan sheet) happens late.
+it("does not read an answer that comes after its caller was released", async () => {
+	let answer!: (response: unknown) => void;
+	const cancelBody = vi.fn(async () => {});
+	vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+	const read = vi.fn(async () => "read");
+	const result = await outcome(request("https://example.test/a", { timeoutMs: 1_000 }, read), 1_000);
+	expect(result?.error).toBeInstanceOf(TimeoutError);
+	answer({ ok: false, status: 403, body: { cancel: cancelBody }, text: async () => "" });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(read).not.toHaveBeenCalled();
+	expect(cancelBody).toHaveBeenCalledOnce();
 });

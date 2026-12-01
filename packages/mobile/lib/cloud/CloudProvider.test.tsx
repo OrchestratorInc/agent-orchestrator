@@ -357,6 +357,18 @@ describe("CloudProvider", () => {
 	});
 
 
+	// The removal's own token refresh can find the session ended: that is the
+	// same expired session, and the person is asked the same way.
+	it("says the session expired when it ends during the removal", async () => {
+		await mount();
+		fixtures.unregister.mockImplementation(async () => {
+			fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+			return false;
+		});
+		await act(async () => { await expect(latest!.signOut()).rejects.toMatchObject({ name: "CloudPushRemovalError", expired: true }); });
+		expect(fixtures.signOutOfAccount).not.toHaveBeenCalled();
+	});
+
 	// WorkOS ending the session is not the person leaving: their drafts wait
 	// for them to sign in again, and go only if someone else signs in instead.
 	it("keeps Cloud drafts through an expired session, for the same person only", async () => {

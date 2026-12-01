@@ -280,6 +280,7 @@ export function createCloudClient(options: CloudClientOptions) {
 					headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
 					signal: input.signal,
 					timeoutMs: STREAM_OPEN_TIMEOUT_MS,
+					stream: true,
 					fetch: nativeFetch,
 				}, async (response) => {
 					answered = true;

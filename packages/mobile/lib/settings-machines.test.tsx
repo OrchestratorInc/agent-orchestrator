@@ -422,6 +422,29 @@ describe("Settings", () => {
 		expect(fixtures.syncAccountHosts).toHaveBeenCalledOnce();
 	});
 
+	// Sign-out is open while a sign-in's machines still sync: that sync ending
+	// afterwards must not bring the signed-out account's machines back.
+	it("drops a sign-in's machine sync that ends after a sign-out", async () => {
+		const person = { id: "u1", email: "me@example.com", name: "Prasad Ware" };
+		let synced!: () => void;
+		fixtures.signIn.mockImplementation(async () => {
+			fixtures.account = person;
+			fixtures.accountState = { kind: "signed-in", account: person };
+			for (const listener of fixtures.accountListeners) listener();
+			return person;
+		});
+		fixtures.syncAccountHosts.mockImplementation(() => new Promise<void>((resolve) => { synced = resolve; }));
+		const root = await renderSettings();
+		await act(async () => { row(root, "Sign in to Orchestrator").props.onPress(); });
+		await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+		fixtures.reloadConfig.mockClear();
+		fixtures.account = null as never;
+		fixtures.accountState = { kind: "signed-out" };
+		for (const listener of fixtures.accountListeners) listener();
+		await act(async () => { synced(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+		expect(fixtures.reloadConfig).not.toHaveBeenCalled();
+	});
+
 	// WorkOS ended the session: the person and their machines stay, and the
 	// account asks to be signed in again instead of reading as signed out.
 	it("asks an expired session to sign in again from the person's own row", async () => {

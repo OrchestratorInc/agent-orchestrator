@@ -6,7 +6,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as Updates from "expo-updates";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Alert, Linking, Platform, StyleSheet, View } from "react-native";
-import { signInToAccount, useAccountState, type Account } from "../../lib/account";
+import { getAccountState, signInToAccount, useAccountState, type Account } from "../../lib/account";
 import { AccountAvatar, accountName } from "../../lib/AccountAvatar";
 import { syncAccountHosts } from "../../lib/accountHosts";
 import { CloudPushRemovalError, useCloud } from "../../lib/cloud/CloudProvider";
@@ -120,8 +120,16 @@ export default function SettingsScreen() {
 	function signIn() {
 		void signInToAccount().then((value) => {
 			if (!value) return;
+			// Sign-out stays open meanwhile: a sync ending after it is dropped.
+			const stillSignedIn = () => {
+				const now = getAccountState();
+				return (now.kind === "signed-in" || now.kind === "refreshing") && now.account.id === value.id;
+			};
 			void syncAccountHosts(value).then(async () => {
-				setPairedHosts(await loadHosts());
+				if (!stillSignedIn()) return;
+				const hosts = await loadHosts();
+				if (!stillSignedIn()) return;
+				setPairedHosts(hosts);
 				await reloadConfig();
 			}).catch(() => {});
 		}).catch((error: unknown) => {

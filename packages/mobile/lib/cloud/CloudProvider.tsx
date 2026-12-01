@@ -433,7 +433,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		if (!removed && !keepPush) {
 			// Still signed in: a later connect may register again.
 			signingOut.current = false;
-			throw new CloudPushRemovalError({ expired });
+			// The removal's token refresh may have found the session ended.
+			throw new CloudPushRemovalError({ expired: expired || getAccountState().kind === "expired" });
 		}
 		await signOutOfAccount();
 		await clearAccountHosts().catch(() => {});

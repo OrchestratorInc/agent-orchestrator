@@ -40,6 +40,12 @@ export type RequestOptions = RequestInit & {
 	timeoutMs?: number;
 	/** The fetch to send it with: expo/fetch for a streamed body, or a test's. Defaults to the global fetch. */
 	fetch?: typeof fetch;
+	/**
+	 * The answer's body keeps streaming after `read` returns (an event stream):
+	 * the caller's signal stays tied to it. Otherwise the request lets go of the
+	 * signal once it is over.
+	 */
+	stream?: boolean;
 };
 
 /**
@@ -55,20 +61,31 @@ export async function request<T = Response>(
 	options: RequestOptions = {},
 	read: (response: Response) => Promise<T> = async (response) => response as unknown as T,
 ): Promise<T> {
-	const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal, fetch: send = (url, sendInit) => fetch(url, sendInit), ...init } = options;
+	const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal, stream = false, fetch: send = (url, sendInit) => fetch(url, sendInit), ...init } = options;
 	if (signal?.aborted) throw abortError();
 	const controller = new AbortController();
 	let timedOut = false;
+	let released = false;
 	let settle!: (error: Error) => void;
-	const stopped = new Promise<never>((_resolve, reject) => { settle = reject; });
-	// Kept for the request's whole life: a body still streaming after `read`
-	// returned (an event stream) stops with its caller.
-	signal?.addEventListener("abort", () => controller.abort(), { once: true });
+	const stopped = new Promise<never>((_resolve, reject) => { settle = (error) => { released = true; reject(error); }; });
+	// The request stops with its caller; a stream's body, still running after
+	// `read` returned, keeps that tie for its whole life.
+	const forward = () => controller.abort();
+	signal?.addEventListener("abort", forward, { once: true });
 	const cancel = () => settle(abortError());
 	const timer = setTimeout(() => { timedOut = true; controller.abort(); settle(new TimeoutError()); }, timeoutMs);
 	signal?.addEventListener("abort", cancel);
 	try {
-		return await Promise.race([stopped, (async () => read(await send(input, { ...init, signal: controller.signal })))()]);
+		return await Promise.race([stopped, (async () => {
+			const response = await send(input, { ...init, signal: controller.signal });
+			// Answered after the caller was released (a transport that ignored
+			// the abort): nobody waits for it, so nothing reading it does may happen.
+			if (released) {
+				void response.body?.cancel().catch(() => {});
+				throw abortError();
+			}
+			return read(response);
+		})()]);
 	} catch (error) {
 		if (signal?.aborted) throw abortError();
 		if (timedOut) throw error instanceof TimeoutError ? error : new TimeoutError("Request", { cause: error });
@@ -76,6 +93,7 @@ export async function request<T = Response>(
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", cancel);
+		if (!stream) signal?.removeEventListener("abort", forward);
 		// The losing branch of the race may still reject; nobody awaits it now.
 		stopped.catch(() => {});
 	}
