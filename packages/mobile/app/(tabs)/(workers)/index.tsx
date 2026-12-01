@@ -44,6 +44,7 @@ import {
 	workerProjectOptions,
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
+import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -67,9 +68,9 @@ export default function FleetScreen() {
 	const cloudFailed = Boolean(cloud) && !cloudSessionsLoaded && Boolean(cloudSessionsError);
 	// Cloud workers on this board refresh at the live rate while it is in front.
 	useFocusEffect(useCallback(() => watchCloud(), [watchCloud]));
-	const fleetLoading = hostStates.length ? hostStates.some((host) => host.loading) : loading;
+	const fleetLoading = hostStates.length ? hostStates.some((host) => reachIsLoading(host.reach)) : loading;
 	const fleetError = hostStates.length > 1
-		? hostStates.every((host) => host.connection === "closed" && !host.loading)
+		? hostStates.every((host) => host.reach.phase === "offline")
 		: Boolean(error);
 	const unreadCount = (hostStates.length > 1
 		? hostStates.reduce((count, host) => count + host.notificationsUnread, 0)
@@ -217,7 +218,7 @@ export default function FleetScreen() {
 	const emptyView = unpaired ? "unpaired"
 		: resolving || (!selectedHost && fleetLoading && allSessions.length === 0 && !cloudReady) || (cloudInView && cloudLoading) ? "loading"
 			: cloudInView && cloudFailed ? "cloud"
-			: selectedHost && selectedHost.connection !== "open" ? "machine"
+			: selectedHost && selectedHost.reach.phase !== "connected" ? "machine"
 				: fleetError && !cloud ? "error"
 					: workerProjectId !== ALL_WORKER_PROJECTS ? "project"
 						: workerEnvironmentId !== ALL_WORKER_ENVIRONMENTS ? "environment"
