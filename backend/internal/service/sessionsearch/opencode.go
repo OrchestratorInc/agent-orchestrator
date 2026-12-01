@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,9 +136,9 @@ LIMIT 1`
 // Probe the legacy message tables because either can be present; in a mixed
 // store the resolved session's data may live in either one, but never use rows
 // from a different session or combine duplicate copies.
-func (s *openCodeStore) messages(ctx context.Context, sessionID string, v2 bool, afterSeq, afterUpdated int64) (openCodeRead, error) {
+func (s *openCodeStore) messages(ctx context.Context, sessionID string, v2 bool, afterSeq, afterUpdated, previousCount int64) (openCodeRead, error) {
 	if v2 {
-		return s.v2Messages(ctx, sessionID, afterSeq, afterUpdated)
+		return s.v2Messages(ctx, sessionID, afterSeq, afterUpdated, previousCount)
 	}
 	if s.mixed {
 		// Retained message rows are authoritative when present. Read a full
@@ -193,6 +194,7 @@ type openCodeRead struct {
 	revisited []int64
 	// fullSnapshot is true only when this read enumerates every indexed row.
 	fullSnapshot bool
+	messageCount int64 // v2 only: provider rows through cursor, including unindexed kinds
 }
 
 func (s *openCodeStore) hasTable(ctx context.Context, name string) (bool, error) {
@@ -251,8 +253,28 @@ ORDER BY seq`, sessionID, afterSeq, afterUpdated, afterUpdated)
 // v2Messages replays an entire changed message and its ordered parts. A
 // streaming update can change only a part, leaving the parent seq and
 // timestamp untouched. Select on both clocks, including the latest tick.
-func (s *openCodeStore) v2Messages(ctx context.Context, sessionID string, afterSeq, afterUpdated int64) (openCodeRead, error) {
-	rows, err := s.db.QueryContext(ctx, `
+func (s *openCodeStore) v2Messages(ctx context.Context, sessionID string, afterSeq, afterUpdated, previousCount int64) (openCodeRead, error) {
+	// Compare the old prefix with the prior snapshot. A committed revert
+	// physically deletes rows. A new turn can refill the total count and
+	// advance the tail before the next sweep, hiding that deletion from
+	// either metric alone. Count and read in the same provider snapshot.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return openCodeRead{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var prefixCount, messageCount int64
+	if err := tx.QueryRowContext(ctx, `
+SELECT COUNT(*) FILTER (WHERE seq <= ?2), COUNT(*)
+FROM session_message WHERE session_id = ?1`, sessionID, afterSeq).Scan(&prefixCount, &messageCount); err != nil {
+		return openCodeRead{}, err
+	}
+	fullSnapshot := prefixCount != previousCount
+	if fullSnapshot {
+		afterSeq, afterUpdated = -1, 0
+	}
+
+	rows, err := tx.QueryContext(ctx, `
 WITH changed AS (
     SELECT m.id, m.session_id, m.seq, m.type, m.data, m.time_created, m.time_updated
     FROM session_message AS m
@@ -271,7 +293,7 @@ ORDER BY m.seq, p.ordinal`, sessionID, afterSeq, afterUpdated)
 		return openCodeRead{}, err
 	}
 	defer func() { _ = rows.Close() }()
-	read := openCodeRead{cursor: afterSeq, updated: afterUpdated}
+	read := openCodeRead{cursor: afterSeq, updated: afterUpdated, fullSnapshot: fullSnapshot, messageCount: messageCount}
 	var message struct {
 		seq, created int64
 		kind, data   string
@@ -556,9 +578,16 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 	}
 	// FileMtime holds the latest row update read (see sessionMessages).
 	// Start before the first valid sequence, including seq 0.
-	cursor, updated := int64(-1), int64(0)
+	cursor, updated, previousCount := int64(-1), int64(0), int64(-1)
 	if hadPrevious && previous.Path == path && previous.Fingerprint == fingerprint {
 		cursor, updated = previous.CursorValue, previous.FileMtime
+		if v2 {
+			// A missing or invalid stamp predates rewind tracking and requires
+			// one full snapshot before the incremental cursor can be reused.
+			if count, err := strconv.ParseInt(previous.Stamp, 10, 64); err == nil && count >= 0 {
+				previousCount = count
+			}
+		}
 	} else if hadPrevious && (found || (store.mixed && previous.Fingerprint != "")) {
 		if err := s.store.DeleteSessionSearchDocsForSource(ctx, sourceKey); err != nil {
 			s.log.Warn("session search reset failed", "source", sourceKey, "error", err)
@@ -581,7 +610,7 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 		})
 		return false
 	}
-	read, err := store.messages(ctx, providerID, v2, cursor, updated)
+	read, err := store.messages(ctx, providerID, v2, cursor, updated, previousCount)
 	if err != nil {
 		s.recordSourceError(ctx, sourceKey, domain.SessionSearchSourceNative, target, err)
 		return false
@@ -625,6 +654,9 @@ func (s *Service) indexOpenCodeSession(ctx context.Context, target domain.Sessio
 		DocCount:    count,
 		State:       domain.SessionSearchSourceActive,
 		UpdatedAt:   now,
+	}
+	if v2 {
+		source.Stamp = strconv.FormatInt(read.messageCount, 10)
 	}
 	if err := s.store.UpsertSessionSearchSource(ctx, source); err != nil {
 		s.log.Warn("session search source update failed", "source", sourceKey, "error", err)

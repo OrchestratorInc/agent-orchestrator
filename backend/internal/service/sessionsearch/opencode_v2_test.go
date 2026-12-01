@@ -36,7 +36,7 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 		type TEXT NOT NULL, data TEXT NOT NULL, time_created INTEGER, time_updated INTEGER)`)
 	exec(`CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
 		type TEXT NOT NULL, data TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, PRIMARY KEY (message_id, ordinal))`)
-	exec(`INSERT INTO session_v2 VALUES ('exact', '/tmp/proj', 1, 1), ('newer', '/tmp/proj', 2, 2)`)
+	exec(`INSERT INTO session_v2 VALUES ('exact', '/tmp/proj', 1, 1), ('newer', '/tmp/proj', 2, 20)`)
 	exec(`INSERT INTO session_message VALUES
 		('user', 'exact', 4, 'user', '{"text":"quartzneedletext","files":[]}', 4, 4),
 		('reply', 'exact', 7, 'assistant', '{"content":[{"type":"text","text":"staleinlinepartneedle"}]}', 7, 7),
@@ -125,6 +125,36 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 	}
 	assert("finishedpartneedle", "")
 	assert("sametickneedle", "v2-exact")
+
+	// OpenCode's committed revert removes message rows from the boundary
+	// onward. New rows may already have been appended before the next sweep,
+	// so neither the largest sequence nor the total row count need drop.
+	exec(`DELETE FROM session_part WHERE message_id = 'reply';
+		DELETE FROM session_message WHERE session_id = 'exact' AND seq >= 7;
+		UPDATE session_v2 SET time_updated = 10 WHERE id = 'exact';
+		INSERT INTO session_message VALUES
+		('fresh', 'exact', 15, 'user', '{"text":"postrevertneedle"}', 11, 11),
+		('fresh-idle', 'exact', 16, 'idle', '{}', 12, 12)`)
+	if _, err := f.svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assert("sametickneedle", "")
+	assert("secondpartneedle", "")
+	assert("toolneedle", "")
+	assert("replacementneedle", "v2-exact")
+	assert("zerosequenceneedle", "v2-exact")
+	assert("postrevertneedle", "v2-exact")
+	assert("fallbackneedletext", "v2-fallback")
+
+	// Reverting to the first message can leave the transcript empty.
+	exec(`DELETE FROM session_message WHERE session_id = 'exact';
+		UPDATE session_v2 SET time_updated = 13 WHERE id = 'exact'`)
+	if _, err := f.svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assert("replacementneedle", "")
+	assert("postrevertneedle", "")
+	assert("fallbackneedletext", "v2-fallback")
 }
 
 func TestOpenCodeMixedStoreKeepsTranscriptsWithTheirRecordedSessions(t *testing.T) {
