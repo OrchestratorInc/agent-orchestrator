@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { File } from "@/components/app-icons";
 import type { ArtifactRow } from "../lib/artifacts";
 import { formatTimeCompact } from "../lib/format-time";
@@ -41,6 +42,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 	previewLive?: boolean;
 	selection?: ArtifactCardSelection;
 }) {
+	const { t } = useTranslation();
 	const toggle = selection && !selection.disabledReason ? selection.onToggle : undefined;
 	const descriptionId = useId();
 	return (
@@ -67,7 +69,8 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					<span className="flex min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 						{context ? <><span className="truncate">{context}</span><span aria-hidden="true">·</span></> : null}
 						<ArtifactShareMark row={row} className="relative z-[2]" iconClassName="size-3" />
-						<time dateTime={openedAt ?? row.updatedAt} className="shrink-0 tabular-nums">{formatTimeCompact(openedAt ?? row.updatedAt)}</time>
+						{/* Someone else's link says when it was opened here; a file, when it last changed. */}
+						<time dateTime={openedAt ?? row.updatedAt} className="shrink-0 tabular-nums">{openedAt ? t("artifacts.recentlyOpened.openedAgo", { time: formatTimeCompact(openedAt) }) : formatTimeCompact(row.updatedAt)}</time>
 					</span>
 				</span>
 			</Pressable>

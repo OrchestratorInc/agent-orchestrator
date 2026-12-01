@@ -1684,6 +1684,9 @@ describe("ArtifactsView Recently opened", () => {
 			expect.stringContaining("caching-options.md"),
 		]);
 		expect(within(recentList()).getAllByText("Cloud · Shared with you")).toHaveLength(2);
+		// Someone else's link says when it was opened; one's own files, when they changed.
+		expect(within(recentList()).getAllByRole("listitem")[0]!.querySelector("time")?.textContent).toMatch(/^Opened /);
+		expect(within(recentList()).getAllByRole("listitem")[1]!.querySelector("time")?.textContent).not.toMatch(/^Opened /);
 		// Library is the one list as before: own artifacts, not the links only opened.
 		expect(within(artifactList()).queryByText("roadmap.md")).not.toBeInTheDocument();
 		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(3);
@@ -1843,6 +1846,27 @@ describe("ArtifactsView Recently opened", () => {
 		expect(thumbnails.map((item) => [item.dataset.linkId, item.dataset.live])).toEqual([["deck", "true"], ["chart", "false"]]);
 		// Library keeps its icon-only shared cards and its own live previews.
 		expect(within(artifactList()).queryByTestId("shared-artifact-thumbnail")).not.toBeInTheDocument();
+	});
+
+	it("keeps both sections while selecting, with other people's links not selectable", async () => {
+		const user = userEvent.setup();
+		seed([opened("roadmap", "2026-10-12T00:00:00Z")]);
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Select" }));
+		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
+		expect(within(recentList()).getByRole("checkbox", { name: "Select roadmap.md" })).toBeDisabled();
+		expect(within(recentList()).queryByRole("button", { name: "Remove from Recently opened" })).not.toBeInTheDocument();
+	});
+
+	it("draws no live shared page while Recently opened is folded", async () => {
+		const user = userEvent.setup();
+		seed([{ ...opened("deck", "2026-10-13T00:00:00Z", "deck.html"), contentType: "text/html" }]);
+		renderView();
+		expect(within(recentList()).getByTestId("shared-artifact-thumbnail")).toHaveAttribute("data-live", "true");
+		await user.click(screen.getByRole("button", { name: "Recently opened" }));
+		expect(screen.queryByTestId("shared-artifact-thumbnail")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Recently opened" }));
+		expect(within(recentList()).getByTestId("shared-artifact-thumbnail")).toHaveAttribute("data-live", "true");
 	});
 
 	it("shows opened links even with no artifacts of one's own", () => {

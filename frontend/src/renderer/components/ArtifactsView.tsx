@@ -384,24 +384,22 @@ export function ArtifactsView() {
 	}, [recentKey]);
 	// Only the signed-in account's: until its list loads, another account's never shows.
 	const recentEntries = useRecentlyOpenedStore((state) => state.key === recentKey ? state.entries : NO_RECENT);
-	// Links this person published themselves: opening one is opening their own file.
+	// Links published from this computer: opening one is opening a file listed in
+	// Library already, so it is not listed again. Hidden, never deleted: another
+	// account signed in here may have opened it as someone else's link.
 	const ownLinkIds = useMemo(() => new Set(groups
 		.filter((group) => group.id !== SHARED_WITH_ME_GROUP_ID)
 		.flatMap((group) => group.rows.flatMap((row) => {
 			const linkId = row.shareUrl ? sharedArtifactLinkId(row.shareUrl) : null;
 			return linkId ? [linkId] : [];
 		}))), [groups]);
-	// A link opened before the person's own artifacts loaded may be their own:
-	// once known, it leaves the stored list rather than taking a slot.
-	useEffect(() => {
-		const own = recentEntries.filter((entry) => ownLinkIds.has(entry.linkId));
-		for (const entry of own) useRecentlyOpenedStore.getState().remove(entry.linkId);
-	}, [recentEntries, ownLinkIds]);
 	const recentOthers = useMemo(() => recentEntries.filter((entry) => !ownLinkIds.has(entry.linkId)), [recentEntries, ownLinkIds]);
-	// Sections only on the plain All view: a search, filter, location or selection shows the one list as before.
-	const showSections = location === undefined && !filtering && query.trim() === "" && !selecting;
+	// Sections only on the plain All view: a search, filter or location shows the one list as before.
+	// Selecting keeps them, so the cards under the pointer do not move.
+	const showSections = location === undefined && !filtering && query.trim() === "";
 	const collapsedSections = useArtifactsViewStore((state) => state.collapsedSections);
 	const toggleSection = useArtifactsViewStore((state) => state.toggleSection);
+	const recentFolded = collapsedSections.includes(RECENT_SECTION_ID);
 	const untitled = t("artifacts.recentlyOpened.untitled");
 	const recentCards = useMemo(() => {
 		if (!showSections) return [];
@@ -422,7 +420,8 @@ export function ArtifactsView() {
 	// width) comes first: it has no snapshot to fall back on.
 	const livePreviews = useMemo(() => {
 		const live = new Set<string>();
-		for (const [index, item] of recentCards.entries()) {
+		// A folded Recently opened draws nothing, so it takes no slot.
+		for (const [index, item] of recentFolded ? [] : recentCards.entries()) {
 			if (index < 2 && "entry" in item && item.row.kind === "html") live.add(artifactKey(item.row));
 		}
 		for (const { row } of cards) {
@@ -433,7 +432,7 @@ export function ArtifactsView() {
 			if (page || pdf) live.add(artifactKey(row));
 		}
 		return live;
-	}, [recentCards, cards]);
+	}, [recentCards, recentFolded, cards]);
 	const [confirmingRecentClear, setConfirmingRecentClear] = useState(false);
 	const removeRecent = (linkId: string) => {
 		useRecentlyOpenedStore.getState().remove(linkId);
@@ -506,6 +505,7 @@ export function ArtifactsView() {
 							previewLive={livePreviews.has(artifactKey(item.row))}
 							sharedPreview
 							onPreview={openRecentShared}
+							selection={selectionFor(item.row, t("artifacts.owner.shared"))}
 							openedAt={item.entry.openedAt}
 							onRemove={() => removeRecent(item.entry.linkId)}
 						/>
@@ -525,6 +525,7 @@ export function ArtifactsView() {
 						// Its live preview, if any, is in Library below: the four-preview cap counts once.
 						previewLive={false}
 						onPreview={openRecentOwn}
+						selection={selectionFor(card.row, card.projectName)}
 					/>
 				);
 			})}
@@ -747,7 +748,7 @@ export function ArtifactsView() {
 								<>
 									<ArtifactsSection
 										title={t("artifacts.recentlyOpened.title")}
-										collapsed={collapsedSections.includes(RECENT_SECTION_ID)}
+										collapsed={recentFolded}
 										onToggle={() => toggleSection(RECENT_SECTION_ID)}
 										action={recentOthers.length > 0 ? (
 											<Button type="button" size="sm" variant="quiet" onClick={() => setConfirmingRecentClear(true)}>

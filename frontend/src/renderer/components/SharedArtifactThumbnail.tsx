@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { CloudCpError } from "../lib/cloud-cp";
 import type { ArtifactRow } from "../lib/artifacts";
@@ -9,30 +9,43 @@ import { artifactFileIcon } from "./artifact-file-icon";
 const PAGE_WIDTH = 1000;
 const PAGE_HEIGHT = 625;
 
-/** How long a link's view stays fresh, as in SharedArtifactFrame (its token lasts about ten minutes). */
+/** How long a card keeps a link's view before asking again: well inside its token's ten minutes. */
 const VIEW_STALE_MS = 5 * 60_000;
+
+/** Whether someone else's link is an image: by its type, or by its name when stored without one. */
+function isSharedImage(row: ArtifactRow): boolean {
+	const type = row.shared?.contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+	if (type.startsWith("image/")) return true;
+	return isRasterImagePath(row.name) || isSvgPath(row.name);
+}
 
 /**
  * Someone else's link drawn live on its card, from its file host, never a copy:
  * once the card is near the screen it asks the control plane for the link's
- * view (the same request, cached by the same key, as opening it), then shows an
- * image as an image and a page in a frame sandboxed as SharedArtifactFrame's
- * is, scaled to the card. A page draws only while `previewLive`, which counts
- * toward the page's live preview cap. Anything else, a link that no longer
+ * view, then shows an image as an image and a page in a frame sandboxed as
+ * SharedArtifactFrame's is, scaled to the card, with no autoplay. A page draws
+ * only while `previewLive`, which counts toward the page's live preview cap,
+ * and only while the card is on screen. Anything else, a link that no longer
  * opens, or no sign-in keeps the file's icon.
+ *
+ * Its view is cached under its own key, never the preview's: opening the link
+ * always checks it again, so a card's earlier answer can neither hand the
+ * preview an expired token nor count as an open.
  */
 export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow; previewLive: boolean }) {
 	const container = useRef<HTMLSpanElement>(null);
-	const [visible, setVisible] = useState(false);
+	// Near the screen once (the view is asked for), and near it now (a page is drawn).
+	const [seen, setSeen] = useState(false);
+	const [onScreen, setOnScreen] = useState(false);
 	const [width, setWidth] = useState(0);
-	const [failed, setFailed] = useState(false);
+	const [failedUrl, setFailedUrl] = useState<string>();
 	const linkId = row.shared?.linkId ?? "";
-	const image = isRasterImagePath(row.name) || isSvgPath(row.name);
+	const image = isSharedImage(row);
 	const page = row.kind === "html" && previewLive;
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const view = useQuery({
-		queryKey: ["shared-artifact-view", baseUrl, userId, linkId],
-		enabled: ready && visible && Boolean(linkId) && (image || page),
+		queryKey: ["shared-artifact-thumbnail", baseUrl, userId, linkId],
+		enabled: ready && seen && Boolean(linkId) && (image || page),
 		staleTime: VIEW_STALE_MS,
 		gcTime: VIEW_STALE_MS,
 		retry: (count, error) => !(error instanceof CloudCpError && error.status === 404) && count < 1,
@@ -42,9 +55,9 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 		const element = container.current;
 		if (!element) return;
 		const observer = new IntersectionObserver(([entry]) => {
-			if (!entry?.isIntersecting) return;
-			setVisible(true);
-			observer.disconnect();
+			const near = Boolean(entry?.isIntersecting);
+			setOnScreen(near);
+			if (near) setSeen(true);
 		}, { rootMargin: "200px" });
 		observer.observe(element);
 		return () => observer.disconnect();
@@ -59,8 +72,15 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 		return () => observer.disconnect();
 	}, [page]);
 	const contentUrl = view.data?.contentUrl;
+	// An image that failed (an expired token, say) is tried again once a fresh view brings a new URL.
+	const showContent = Boolean(contentUrl) && failedUrl !== contentUrl;
+	// A card that was off screen past its token's life asks again when it comes back.
+	const refetch = view.refetch;
+	const fetchedAt = view.dataUpdatedAt;
+	useEffect(() => {
+		if (onScreen && fetchedAt > 0 && Date.now() - fetchedAt > VIEW_STALE_MS) void refetch();
+	}, [onScreen, fetchedAt, refetch]);
 	const Icon = artifactFileIcon(row);
-	const showContent = Boolean(contentUrl) && !failed;
 	return (
 		<span
 			inert
@@ -70,12 +90,13 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 			className="pointer-events-none absolute inset-0 block overflow-hidden bg-[var(--solid-muted,var(--muted))]"
 		>
 			{showContent && image ? (
-				<img alt="" className="size-full object-cover object-top" decoding="async" draggable={false} onError={() => setFailed(true)} referrerPolicy="no-referrer" src={contentUrl} />
-			) : showContent && page && width > 0 ? (
+				<img alt="" className="size-full object-cover object-top" decoding="async" draggable={false} key={contentUrl} onError={() => setFailedUrl(contentUrl)} referrerPolicy="no-referrer" src={contentUrl} />
+			) : showContent && page && onScreen && width > 0 ? (
 				<iframe
+					allow="autoplay 'none'; fullscreen 'none'; microphone 'none'; camera 'none'"
 					className="absolute left-0 top-0 origin-top-left border-0 bg-background"
+					key={contentUrl}
 					loading="eager"
-					onError={() => setFailed(true)}
 					referrerPolicy="no-referrer"
 					sandbox="allow-scripts"
 					src={contentUrl}

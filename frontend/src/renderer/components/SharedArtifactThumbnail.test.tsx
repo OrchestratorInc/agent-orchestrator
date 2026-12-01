@@ -1,20 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp";
 import { sharedArtifactRow } from "../lib/artifacts";
+import { SharedArtifactFrame } from "./SharedArtifactFrame";
 import { SharedArtifactThumbnail } from "./SharedArtifactThumbnail";
 
-const mocks = vi.hoisted(() => ({ ready: true, view: vi.fn() }));
+const mocks = vi.hoisted(() => ({ ready: true, view: vi.fn(), sight: [] as Array<(entries: { isIntersecting: boolean }[]) => void> }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { viewArtifactShare: mocks.view }, ready: mocks.ready, baseUrl: "https://cp.test", userId: "user-1" }) }));
 
 function row(name: string, contentType: string) {
 	return sharedArtifactRow({ linkId: "roadmap", name, contentType, updatedAt: "2030-01-01T00:00:00Z", access: "restricted" });
 }
 
-function renderThumbnail(name: string, contentType: string, previewLive = true) {
+function renderThumbnail(name: string, contentType: string, previewLive = true, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<QueryClientProvider client={client}>
 			<SharedArtifactThumbnail previewLive={previewLive} row={row(name, contentType)} />
 		</QueryClientProvider>,
 	);
@@ -24,8 +25,9 @@ describe("SharedArtifactThumbnail", () => {
 	beforeEach(() => {
 		mocks.ready = true;
 		mocks.view.mockReset();
+		mocks.sight = [];
 		vi.stubGlobal("IntersectionObserver", class {
-			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) { mocks.sight.push(callback); }
 			observe() { this.callback([{ isIntersecting: true }]); }
 			disconnect() {}
 		});
@@ -51,6 +53,8 @@ describe("SharedArtifactThumbnail", () => {
 		const frame = container.querySelector("iframe")!;
 		expect(frame).toHaveAttribute("sandbox", "allow-scripts");
 		expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
+		// A shared page may not play sound or take the screen from a card nobody opened.
+		expect(frame.getAttribute("allow")).toContain("autoplay 'none'");
 		expect(frame.style.transform).toBe("scale(0.3)");
 	});
 
@@ -74,5 +78,52 @@ describe("SharedArtifactThumbnail", () => {
 		await waitFor(() => expect(mocks.view).toHaveBeenCalled());
 		expect(container.querySelector("img")).toBeNull();
 		expect(container.querySelector("svg")).not.toBeNull();
+	});
+
+	it("draws an image by its type when its name does not say", async () => {
+		mocks.view.mockResolvedValue({ linkId: "roadmap", name: "Screenshot", contentType: "image/png", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/" });
+		const { container } = renderThumbnail("Screenshot", "image/png");
+		await waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "https://roadmap.share.test/"));
+	});
+
+	it("tries an image again when a fresh view brings a new URL", async () => {
+		mocks.view.mockResolvedValueOnce({ linkId: "roadmap", name: "chart.png", contentType: "image/png", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/?vt=old" });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { container } = renderThumbnail("chart.png", "image/png", true, client);
+		const first = await waitFor(() => {
+			const image = container.querySelector("img");
+			expect(image).not.toBeNull();
+			return image!;
+		});
+		act(() => { first.dispatchEvent(new Event("error")); });
+		expect(container.querySelector("img")).toBeNull();
+		mocks.view.mockResolvedValueOnce({ linkId: "roadmap", name: "chart.png", contentType: "image/png", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/?vt=new" });
+		await act(async () => { await client.refetchQueries(); });
+		await waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "https://roadmap.share.test/?vt=new"));
+	});
+
+	it("stops a shared page once its card leaves the screen", async () => {
+		mocks.view.mockResolvedValue({ linkId: "roadmap", name: "plan.html", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/" });
+		const { container } = renderThumbnail("plan.html", "text/html");
+		await waitFor(() => expect(container.querySelector("iframe")).not.toBeNull());
+		act(() => mocks.sight.forEach((callback) => callback([{ isIntersecting: false }])));
+		expect(container.querySelector("iframe")).toBeNull();
+		act(() => mocks.sight.forEach((callback) => callback([{ isIntersecting: true }])));
+		expect(container.querySelector("iframe")).not.toBeNull();
+		expect(mocks.view).toHaveBeenCalledTimes(1);
+	});
+
+	it("never lends its view to the preview: opening the link checks it again", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		mocks.view.mockResolvedValueOnce({ linkId: "roadmap", name: "plan.html", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/?vt=card" });
+		const { container } = renderThumbnail("plan.html", "text/html", true, client);
+		await waitFor(() => expect(container.querySelector("iframe")).not.toBeNull());
+		// The owner revokes it before the person opens it.
+		mocks.view.mockRejectedValueOnce(new CloudCpError("not found", { status: 404, code: "not_found" }));
+		const onViewed = vi.fn();
+		render(<QueryClientProvider client={client}><SharedArtifactFrame linkId="roadmap" onViewed={onViewed} title="plan.html" /></QueryClientProvider>);
+		expect(await screen.findByText("This artifact is no longer shared with you.")).toBeInTheDocument();
+		expect(onViewed).not.toHaveBeenCalled();
+		expect(mocks.view).toHaveBeenCalledTimes(2);
 	});
 });

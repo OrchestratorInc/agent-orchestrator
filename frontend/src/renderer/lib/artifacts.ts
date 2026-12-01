@@ -63,7 +63,7 @@ export type ArtifactRow = {
 	 * their email or a team they are in, or one they opened from its page. It
 	 * has no session; it opens through the link's viewer access.
 	 */
-	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess };
+	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess; contentType?: string };
 };
 
 /** The group ID of the links shared with this person. */
@@ -98,7 +98,7 @@ export function sharedArtifactRow(item: SharedArtifactLink): ArtifactRow {
 		sessionId: `shared:${item.linkId}`,
 		// Where a session's file names its session, a team's link names the team.
 		sessionTitle: sharedThrough(item),
-		shared: { linkId: item.linkId, ...(item.viewerUrl ? { viewerUrl: item.viewerUrl } : {}), access: item.access },
+		shared: { linkId: item.linkId, ...(item.viewerUrl ? { viewerUrl: item.viewerUrl } : {}), access: item.access, ...(item.contentType ? { contentType: item.contentType } : {}) },
 	};
 }
 
