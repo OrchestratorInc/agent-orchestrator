@@ -7,6 +7,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 // returns to it.
 
 const secure = vi.hoisted(() => new Map<string, string>());
+/** Holds an async step open while set: the PKCE digest, or a SecureStore read. */
+const gates = vi.hoisted(() => ({ digest: null as null | Promise<void>, read: null as null | Promise<void> }));
 const platform = vi.hoisted(() => ({ OS: "android" }));
 const browser = vi.hoisted(() => ({ openAuthSessionAsync: vi.fn(), openBrowserAsync: vi.fn(), dismissBrowser: vi.fn() }));
 
@@ -20,14 +22,14 @@ vi.mock("expo-crypto", () => {
 	return {
 		// A fresh value per call, as the real one: each attempt has its own state and verifier.
 		getRandomBytes: () => new Uint8Array(32).fill(++n % 255),
-		digestStringAsync: async (_algorithm: string, input: string) => `digest-${input.slice(0, 6)}=`,
+		digestStringAsync: async (_algorithm: string, input: string) => { if (gates.digest) await gates.digest; return `digest-${input.slice(0, 6)}=`; },
 		CryptoDigestAlgorithm: { SHA256: "SHA-256" },
 		CryptoEncoding: { BASE64: "base64" },
 	};
 });
 vi.mock("expo-web-browser", () => browser);
 vi.mock("expo-secure-store", () => ({
-	getItemAsync: vi.fn(async (key: string) => secure.get(key) ?? null),
+	getItemAsync: vi.fn(async (key: string) => { if (gates.read) await gates.read; return secure.get(key) ?? null; }),
 	setItemAsync: vi.fn(async (key: string, value: string) => void secure.set(key, value)),
 	deleteItemAsync: vi.fn(async (key: string) => void secure.delete(key)),
 }));
@@ -68,6 +70,8 @@ beforeEach(() => {
 	vi.resetModules();
 	secure.clear();
 	exchanges.length = 0;
+	gates.digest = null;
+	gates.read = null;
 	platform.OS = "android";
 	vi.stubGlobal("fetch", workos());
 	// What expo-web-browser's Android polyfill reports when the person comes back
@@ -271,4 +275,117 @@ it("ignores an old callback a cold start reads again while a newer sign-in waits
 	await flush();
 	expect(account.getAccountState().kind).toBe("signing-in");
 	expect(exchanges).toHaveLength(0);
+});
+
+// ---- Overlapping sign-in, cancel and sign-out ------------------------------
+// A cancel or a sign-out ends the sign-in under way, wherever it has got to.
+
+function deferred<T = void>() {
+	let resolve!: (value: T) => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
+	return { promise, resolve, reject };
+}
+
+/** WorkOS answering only when told to. */
+function heldExchange() {
+	const answer = deferred<void>();
+	const real = workos();
+	vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => { await answer.promise; return real(url, init); }));
+	return answer;
+}
+
+it("opens no browser for a sign-in cancelled while it was being prepared", async () => {
+	const { account, redirectSystemPath } = await load();
+	const digest = deferred();
+	gates.digest = digest.promise;
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	await account.cancelSignIn();
+	digest.resolve();
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: null });
+	expect(browser.openBrowserAsync).not.toHaveBeenCalled();
+	// Nothing it prepared can sign in afterwards, and nothing reads as waiting.
+	const stored = JSON.parse(secure.get("ao.account.signInAttempts") ?? "[]") as { state: string; cancelled?: true }[];
+	for (const attempt of stored) {
+		redirectSystemPath({ path: callback(attempt.state), initial: false });
+	}
+	await flush();
+	expect(exchanges).toHaveLength(0);
+	vi.resetModules();
+	const restarted = await load();
+	await expect(restarted.account.loadAccountState()).resolves.toEqual({ kind: "signed-out" });
+});
+
+it("saves nothing from a code exchange the person cancelled", async () => {
+	const { account, redirectSystemPath } = await load();
+	const answer = heldExchange();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	redirectSystemPath({ path: callback(opened().at(-1)!.searchParams.get("state")!), initial: false });
+	await flush();
+	await account.cancelSignIn();
+	answer.resolve();
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: null });
+	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
+	expect(secure.has("ao.account.session")).toBe(false);
+});
+
+it("ignores the same callback again while its code is being exchanged", async () => {
+	const { account, redirectSystemPath } = await load();
+	const answer = heldExchange();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	answer.resolve();
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: PERSON });
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+	expect(exchanges).toHaveLength(1);
+});
+
+it("does not sign back in from a callback that was being matched when the person signed out", async () => {
+	const { account, redirectSystemPath } = await load();
+	void account.signInToAccount().catch(() => {});
+	await flush();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	const read = deferred();
+	gates.read = read.promise;
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	const signingOut = account.signOutOfAccount();
+	gates.read = null;
+	read.resolve();
+	await signingOut;
+	await flush();
+	expect(exchanges).toHaveLength(0);
+	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
+	expect(secure.has("ao.account.session")).toBe(false);
+});
+
+it("leaves a newer sign-in alone when an older one's exchange fails after a sign-out", async () => {
+	const { account, redirectSystemPath } = await load();
+	const answer = deferred<void>();
+	vi.stubGlobal("fetch", vi.fn(async () => { await answer.promise; throw new TypeError("Network request failed"); }));
+	void account.signInToAccount().catch(() => {});
+	await flush();
+	redirectSystemPath({ path: callback(opened().at(-1)!.searchParams.get("state")!), initial: false });
+	await flush();
+	await account.signOutOfAccount();
+	vi.stubGlobal("fetch", workos());
+	const second = track(account.signInToAccount());
+	await flush();
+	answer.resolve();
+	await flush();
+	expect(second.state).toBe("pending");
+	expect(account.getAccountState().kind).toBe("signing-in");
+	redirectSystemPath({ path: callback(opened().at(-1)!.searchParams.get("state")!, "c2"), initial: false });
+	await flush();
+	expect(second).toMatchObject({ state: "resolved", value: PERSON });
 });

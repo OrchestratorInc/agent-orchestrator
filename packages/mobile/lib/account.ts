@@ -306,6 +306,15 @@ function clearAttempts(): Promise<void> {
 	return SecureStore.deleteItemAsync(ATTEMPTS_KEY);
 }
 
+/**
+ * Whose sign-in work this is. A cancel or a sign-out moves it on, so whatever
+ * an earlier sign-in still had in flight (preparing its attempt, matching or
+ * exchanging its callback) finds it is no longer the owner and changes nothing.
+ */
+let signInOwner = 0;
+/** Callbacks whose code is being exchanged: the same one again meanwhile is a duplicate. */
+const completing = new Set<string>();
+
 /** The sign-in under way in this runtime: everyone who asked to sign in hears how it ends. */
 let waiter: { promise: Promise<Account | null>; resolve(account: Account | null): void; reject(error: unknown): void } | null = null;
 let stopWaitingForBrowser: (() => void) | null = null;
@@ -355,7 +364,7 @@ function watchForReturn(): () => void {
 	return () => { clearTimeout(timer); sub.remove(); };
 }
 
-async function startAttempt(): Promise<Attempt> {
+async function startAttempt(owns: () => boolean): Promise<Attempt | null> {
 	const verifier = randomHex();
 	const attemptState = randomHex();
 	const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, { encoding: Crypto.CryptoEncoding.BASE64 });
@@ -369,8 +378,13 @@ async function startAttempt(): Promise<Attempt> {
 	const attempt = { state: attemptState, verifier, url: url.toString(), createdAt: Date.now() };
 	// Kept before the browser opens: the callback may come to a runtime that
 	// has never seen this one.
-	await mutateCredentials(async () => writeAttempts([...(await readAttempts()), attempt]));
-	return attempt;
+	// Cancelled while it was being prepared: nothing is kept, and no browser opens.
+	const kept = await mutateCredentials(async () => {
+		if (!owns()) return false;
+		await writeAttempts([...(await readAttempts()), attempt]);
+		return true;
+	});
+	return kept ? attempt : null;
 }
 
 /**
@@ -395,13 +409,16 @@ async function reopenAttempt(): Promise<Attempt | undefined> {
  */
 export async function signInToAccount({ resume = false }: { resume?: boolean } = {}): Promise<Account | null> {
 	const ending = currentWaiter();
+	const owner = signInOwner;
+	const owns = () => owner === signInOwner;
 	refreshing = null;
 	accountGeneration++;
 	const before = state;
 	setState({ kind: "signing-in", ...(shownPerson(before) ? { account: shownPerson(before)! } : {}) });
 	try {
 		const latest = resume ? (await liveAttempts()).at(-1) : Platform.OS === "android" ? await reopenAttempt() : undefined;
-		const attempt = latest ?? await startAttempt();
+		const attempt = latest ?? await startAttempt(owns);
+		if (!attempt || !owns()) return ending.promise;
 		if (Platform.OS === "android") {
 			stopWaitingForBrowser?.();
 			stopWaitingForBrowser = watchForReturn();
@@ -413,13 +430,15 @@ export async function signInToAccount({ resume = false }: { resume?: boolean } =
 			else if (waiter === ending) await cancelSignIn();
 		}
 	} catch (error) {
-		await failSignIn(error);
+		// A browser that failed to open for a sign-in already ended changes nothing.
+		if (owns()) await failSignIn(error);
 	}
 	return ending.promise;
 }
 
 /** Stop the sign-in under way; a callback for it that arrives later changes nothing. */
 export async function cancelSignIn(): Promise<void> {
+	signInOwner++;
 	// Kept, marked: its tab stays open on Android (see Sign-in attempts).
 	await mutateCredentials(async () => writeAttempts((await readAttempts()).map((attempt) => ({ ...attempt, cancelled: true as const }))));
 	await restoreAfterSignIn();
@@ -447,12 +466,18 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	let callback: URL;
 	try { callback = new URL(url); } catch { return null; }
 	if (callback.protocol !== "ao-app:" || callback.hostname !== "callback") return null;
+	// Owned from its arrival: a cancel or sign-out from here on ends it.
+	const owner = signInOwner;
+	const owns = () => owner === signInOwner;
+	const attemptState = callback.searchParams.get("state") ?? "";
+	if (completing.has(attemptState)) return null;
 	const match = await mutateCredentials(async () => {
 		const found = (await liveAttempts()).find((attempt) => attempt.state === callback.searchParams.get("state"));
 		// Consumed together: one sign-in per callback, and no second one from a duplicate.
 		if (found) await clearAttempts();
 		return found;
 	});
+	if (!owns()) return null;
 	if (!match) {
 		// The URL a cold start reads can be an old callback the activity kept
 		// (plugins/withAndroidKeepNewIntent): that is no sign-in failing.
@@ -460,6 +485,7 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		return null;
 	}
 	if (state.kind !== "signing-in") setState({ kind: "signing-in", ...(shownPerson(state) ? { account: shownPerson(state)! } : {}) });
+	completing.add(attemptState);
 	try {
 		if (callback.searchParams.has("error")) throw new AoError("ACCOUNT_SIGN_IN_INCOMPLETE", "Orchestrator sign-in was not completed. Try again.");
 		const code = callback.searchParams.get("code");
@@ -467,7 +493,7 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		const generation = ++accountGeneration;
 		refreshing = null;
 		const session = await authenticate({ grant_type: "authorization_code", code, code_verifier: match.verifier });
-		const account = await mutateCredentials(async () => generation === accountGeneration ? saveAccount(session, generation) : null);
+		const account = await mutateCredentials(async () => generation === accountGeneration && owns() ? saveAccount(session, generation) : null);
 		if (!account) return null;
 		setState({ kind: "signed-in", account });
 		emit({ type: "sign-in", result: "succeeded" });
@@ -475,12 +501,16 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		settleSignIn({ account });
 		return account;
 	} catch (error) {
-		await failSignIn(error);
+		// Only the sign-in this exchange belongs to can fail with it.
+		if (owns()) await failSignIn(error);
 		return null;
+	} finally {
+		completing.delete(attemptState);
 	}
 }
 
 export async function signOutOfAccount(): Promise<void> {
+	signInOwner++;
 	accountGeneration++;
 	refreshing = null;
 	accessToken = null;
