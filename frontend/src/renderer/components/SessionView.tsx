@@ -2797,6 +2797,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				openCenterFile(resolved.path, options);
 				return;
 			}
+			if (resolved?.kind === "memory") {
+				openCenterFile(resolved.path, { ...options, mode: "file", source: { kind: "memory", rootId: resolved.rootId } });
+				return;
+			}
 			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path)) return;
 			// Outside the session, or the daemon could not say. Nothing shows the
 			// path belongs here, so open it as written and let the file pane say
