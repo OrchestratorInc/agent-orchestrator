@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { PanelRight } from "lucide-react";
+import { PanelRight } from "@/components/app-icons";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, useBot } from "../../hooks/useBots";

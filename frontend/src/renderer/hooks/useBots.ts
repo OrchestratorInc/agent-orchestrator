@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
+import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
 
 export type Bot = components["schemas"]["BotResponse"];
 export type BotRepo = components["schemas"]["BotRepoResponse"];
@@ -25,6 +26,11 @@ export const botSessionsQueryKey = (botId: string, parentSessionId?: string) =>
 
 const BOTS_REFETCH_MS = 15_000;
 const BOT_SESSIONS_REFETCH_MS = 5_000;
+const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
+/** Enough of the chat's tail that hidden reports rarely push every shown message out. */
+const BOT_LAST_MESSAGE_TAIL = 20;
+/** The daemon's smallest command-output cap: the preview reads messages, never tool output. */
+const BOT_LAST_MESSAGE_OUTPUT_LIMIT = 64;
 
 async function listBots(signal?: AbortSignal): Promise<Bot[]> {
 	const { data, error } = await apiClient.GET("/api/v1/bots", { signal });
@@ -83,6 +89,29 @@ export function useBotSessions(botId: string | undefined, parentSessionId?: stri
 		},
 		enabled: Boolean(botId),
 		refetchInterval: botId ? BOT_SESSIONS_REFETCH_MS : false,
+	});
+}
+
+export const botLastMessageQueryKey = (homeSessionId: string) => ["bots", "last-message", homeSessionId] as const;
+
+/**
+ * The newest message a bot's chat shows, for its sidebar row: a short tail of
+ * the home session's conversation reduced by {@link latestBotMessagePreview}.
+ * Null while the chat has nothing to show.
+ */
+export function useBotLastMessage(homeSessionId: string | undefined) {
+	return useQuery({
+		queryKey: botLastMessageQueryKey(homeSessionId ?? ""),
+		queryFn: async ({ signal }): Promise<BotMessagePreview | null> => {
+			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation", {
+				params: { path: { sessionId: homeSessionId as string }, query: { limit: BOT_LAST_MESSAGE_TAIL, outputLimit: BOT_LAST_MESSAGE_OUTPUT_LIMIT } },
+				signal,
+			});
+			if (error) throw error;
+			return latestBotMessagePreview(data?.messages ?? []) ?? null;
+		},
+		enabled: Boolean(homeSessionId),
+		refetchInterval: homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false,
 	});
 }
 

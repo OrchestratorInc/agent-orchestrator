@@ -31,3 +31,20 @@ export function quickBotDefaults(bots: readonly Pick<Bot, "name" | "color" | "re
 		repos: repoPath ? [{ path: repoPath }] : [],
 	};
 }
+
+/**
+ * A bot row's compact timestamp: the time for today, the weekday within the
+ * past week, the day and month before that.
+ */
+export function formatBotRowTime(iso: string, now: Date, locale: string): string {
+	const at = new Date(iso);
+	if (Number.isNaN(at.getTime())) return "";
+	const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+	if (at.getTime() >= startOfToday) {
+		return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
+	}
+	if (at.getTime() >= startOfToday - 6 * 86_400_000) {
+		return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(at);
+	}
+	return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(at);
+}
