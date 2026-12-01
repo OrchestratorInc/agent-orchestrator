@@ -4682,7 +4682,8 @@ describe("ChatWorkspace timeline", () => {
 		fireEvent.scroll(log);
 		expect(reads.every((read) => read.mock.calls.length > 0)).toBe(true);
 		const marker = screen.getByRole("scrollbar", { name: "Conversation scrollbar" }).querySelector<HTMLElement>("[data-chat-scroll-marker]");
-		expect(Number(marker?.dataset.scrollTarget)).toBe(1660);
+		// The prompt at 2050 parks 160px (the 800px viewport's inset) below the top.
+		expect(Number(marker?.dataset.scrollTarget)).toBe(1890);
 	});
 
 	it("provides an interactive conversation minimap", () => {
@@ -4890,9 +4891,10 @@ describe("ChatWorkspace timeline", () => {
 		const log = screen.getByRole("log");
 		const markers = screen.getByTestId("chat-conversation-minimap").querySelectorAll("[data-chat-scroll-marker]");
 		expect(markers).toHaveLength(100);
-		fireEvent.pointerDown(markers[40]!, { pointerId: 1 });
+		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: Number.parseFloat((markers[40] as HTMLElement).style.top) });
 		fireEvent.scroll(log);
-		await waitFor(() => expect(screen.getByText("Minimap target outside the viewport")).toBeInTheDocument());
+		// The tick's preview names it too: look in the transcript.
+		await waitFor(() => expect(within(log).getByText("Minimap target outside the viewport")).toBeInTheDocument());
 		log.scrollTop = 0;
 		fireEvent.scroll(log);
 		await waitFor(() => expect(screen.getByText("Oldest virtual prompt")).toBeInTheDocument());
@@ -5323,12 +5325,71 @@ describe("ChatWorkspace timeline", () => {
 				const current = ticks.flatMap((tick, index) =>
 					tick.classList.contains("chat-scroll-marker-current") ? [index] : [],
 				);
-				const readingLine = scrollTop + 250;
+				const readingLine = scrollTop + 101;
 				const expected = scrollTop >= maxScroll - 2
 					? 3
 					: ([0, 1, 2, 3].findLast((index) => turnTop(index) <= readingLine) ?? 0);
 				expect({ scrollTop, current }).toEqual({ scrollTop, current: [expected] });
 			}
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("jumps to the previewed tick's prompt on click and scrubs the conversation on drag", () => {
+		useUiStore.setState({
+			inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } },
+		});
+		// Four turns 700px apart (each 600px tall) in a 500px viewport; the prompt
+		// inset there is 100px.
+		const turnTop = (index: number) => index * 700;
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (!this.hasAttribute("data-chat-scroll-anchor")) return original.call(this);
+			const anchors = Array.from(this.parentElement?.querySelectorAll(":scope > [data-chat-scroll-anchor]") ?? []);
+			const log = this.closest<HTMLElement>("[role='log']");
+			const top = turnTop(anchors.indexOf(this)) - (log?.scrollTop ?? 0);
+			return { top, bottom: top + 600, height: 600, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+		});
+		try {
+			render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			stubGeometry(log, { scrollHeight: 2700, clientHeight: 500, scrollTop: 0 });
+			stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+			fireEvent.scroll(log);
+			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+			// Four ticks 8px apart, centred on the 600px track.
+			expect(markers.map((marker) => Number.parseFloat(marker.style.top))).toEqual([288, 296, 304, 312]);
+			const current = () => Array.from(scrollbar.querySelectorAll(".chat-scroll-marker"))
+				.findIndex((tick) => tick.classList.contains("chat-scroll-marker-current"));
+
+			// The pointer is nearest the second tick but over the third tick's hit box:
+			// the click follows the previewed tick and parks its prompt at the inset.
+			fireEvent.pointerMove(scrollbar, { clientY: 297 });
+			expect(markers[1]!.querySelector(".chat-scroll-marker")).toHaveClass("chat-scroll-marker-active");
+			fireEvent.pointerDown(markers[2]!, { pointerId: 1, button: 0, clientY: 297 });
+			expect(log.scrollTop).toBe(turnTop(1) - 100);
+			expect(current()).toBe(1);
+			// A jitter of a pixel or two is still a click, not a drag.
+			fireEvent.pointerMove(scrollbar, { pointerId: 1, clientY: 298 });
+			expect(log.scrollTop).toBe(turnTop(1) - 100);
+			fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: 298 });
+
+			// Dragging scrubs: on a tick, that prompt; between ticks, through the turn.
+			fireEvent.pointerDown(markers[0]!, { pointerId: 2, button: 0, clientY: 288 });
+			expect(log.scrollTop).toBe(0);
+			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 300 });
+			expect(log.scrollTop).toBe(turnTop(1) - 100 + (turnTop(2) - turnTop(1)) / 2);
+			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 304 });
+			expect(log.scrollTop).toBe(turnTop(2) - 100);
+			expect(current()).toBe(2);
+			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 600 });
+			expect(log.scrollTop).toBe(2200);
+			fireEvent.pointerUp(scrollbar, { pointerId: 2, clientY: 600 });
+			// Released: moving no longer scrolls.
+			fireEvent.pointerMove(scrollbar, { clientY: 288 });
+			expect(log.scrollTop).toBe(2200);
 		} finally {
 			spy.mockRestore();
 		}
@@ -7698,20 +7759,22 @@ describe("promptSpacerHeight", () => {
 		expect(promptTopInset(300)).toBe(80);
 	});
 
-	it("picks the turn whose top last crossed the mid-viewport reading line as the current tick", () => {
+	it("picks the turn whose top last crossed the prompt-inset reading line as the current tick", () => {
 		const tops = [40, 700, 1400, 3000];
 		const at = (scrollTop: number, atEnd = false) => currentScrollMarker(tops, { scrollTop, viewportHeight: 600, atEnd });
 		expect(currentScrollMarker([], { scrollTop: 0, viewportHeight: 600, atEnd: false })).toBe(-1);
 		// Top of the chat, and above the first turn (a header or load-older row).
 		expect(at(0)).toBe(0);
 		expect(currentScrollMarker([500, 900], { scrollTop: 0, viewportHeight: 600, atEnd: false })).toBe(0);
-		// The line is exactly on a turn's top: that turn.
-		expect(at(400)).toBe(1);
-		expect(at(399)).toBe(0);
+		// The line (inset 120px, plus 1) reaches a turn's top: that turn, so a tick
+		// click that parks its prompt at the inset lights that tick.
+		expect(at(700 - 120)).toBe(1);
+		expect(at(579)).toBe(1);
+		expect(at(578)).toBe(0);
 		// Deep inside a long reply, no prompt on screen: still the turn being read.
 		expect(at(2000)).toBe(2);
-		expect(at(2699)).toBe(2);
-		expect(at(2700)).toBe(3);
+		expect(at(2878)).toBe(2);
+		expect(at(2879)).toBe(3);
 		// At the end the last turn wins even if its top has not reached the line.
 		expect(at(1500, true)).toBe(3);
 		expect(currentScrollMarker([0], { scrollTop: 0, viewportHeight: 600, atEnd: false })).toBe(0);

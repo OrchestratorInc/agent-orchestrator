@@ -3560,6 +3560,9 @@ const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
  */
 const MINIMAP_TEXT_CLEARANCE_PX = 16;
 
+/** Pointer travel on the minimap before a press becomes a drag rather than a tick click. */
+const MINIMAP_DRAG_SLOP_PX = 3;
+
 /**
  * Whether the minimap, in the timeline's right gutter, would sit over the
  * centered text column: the chat is too narrow for both.
@@ -3792,7 +3795,8 @@ export function Timeline({
 	const drag = useRef<{
 		pointerId: number;
 		startY: number;
-		startScrollTop: number;
+		/** Past the click slop: the pointer now scrubs the conversation. */
+		scrubbing: boolean;
 	} | null>(null);
 	// Coming back to a chat the reader left mid-history reopens there, not at the end.
 	const pendingReading = useRef<ReadingPosition | undefined>(readingPositions.get(uiSessionId));
@@ -5201,7 +5205,7 @@ export function Timeline({
 
 	// Long transcripts use measured/estimated row positions for the full minimap,
 	// including turns that are currently outside the mounted viewport.
-	const anchorGeometry = useRef<{ height: number; width: number; tops: number[]; centers: number[] } | null>(null);
+	const anchorGeometry = useRef<{ height: number; width: number; tops: number[] } | null>(null);
 	const contentMutations = useRef<MutationObserver | null>(null);
 
 	const updateScrollbar = useCallback(() => {
@@ -5225,32 +5229,33 @@ export function Timeline({
 				scrollContent.current?.querySelectorAll<HTMLElement>("[data-chat-scroll-anchor]") ?? [],
 			);
 			const tops: number[] = [];
-			const centers: number[] = [];
 			if (virtualized) {
 				groups.forEach((group, index) => {
 					const row = virtualizer.measurementsCache[index];
 					if (!groupHasHumanPrompt(group) || !row) return;
 					tops.push(row.start);
-					centers.push(row.start + row.size / 2);
 				});
 			} else {
 				for (const anchor of anchors) {
 					const rect = anchor.getBoundingClientRect();
 					const top = rect.top - viewportRect.top + node.scrollTop;
 					tops.push(top);
-					centers.push(top + rect.height / 2);
 				}
 			}
-			geometry = { height: node.scrollHeight, width: node.clientWidth, tops, centers };
+			geometry = { height: node.scrollHeight, width: node.clientWidth, tops };
 			anchorGeometry.current = geometry;
 		}
-		const { tops, centers } = geometry;
+		const { tops } = geometry;
 		// 8px is the existing 2px dash + 6px gap cadence.
-		const markerGap = centers.length > 1 ? Math.min(8, (trackHeight - 12) / (centers.length - 1)) : 0;
-		const markerStart = (trackHeight - markerGap * Math.max(0, centers.length - 1)) / 2;
-		const markers = centers.map((contentY, index) => ({
+		const markerGap = tops.length > 1 ? Math.min(8, (trackHeight - 12) / (tops.length - 1)) : 0;
+		const markerStart = (trackHeight - markerGap * Math.max(0, tops.length - 1)) / 2;
+		// A tick parks its prompt where the latest prompt rests, a band below the top.
+		// Centering the whole turn landed mid-reply, or on the next prompt, for any
+		// turn that was not about one viewport tall.
+		const inset = promptTopInset(node.clientHeight);
+		const markers = tops.map((contentY, index) => ({
 			top: markerStart + index * markerGap,
-			scrollTop: Math.min(maxScroll, Math.max(0, contentY - node.clientHeight / 2)),
+			scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
 		}));
 		const atEnd = maxScroll - node.scrollTop <= 2;
 		const next = {
@@ -5989,42 +5994,91 @@ export function Timeline({
 		}
 	}
 
-	function setScrollFromTrack(clientY: number) {
-		cancelScrollFollow();
+	/** The tick nearest a pointer on the track: what the hover preview names. */
+	function markerNearest(clientY: number): number {
+		const track = scrollTrack.current;
+		if (!track || scrollbar.markers.length === 0) return -1;
+		const pointerY = clientY - track.getBoundingClientRect().top;
+		let nearest = 0;
+		for (let index = 1; index < scrollbar.markers.length; index += 1) {
+			if (
+				Math.abs(scrollbar.markers[index]!.top - pointerY) <
+				Math.abs(scrollbar.markers[nearest]!.top - pointerY)
+			) {
+				nearest = index;
+			}
+		}
+		return nearest;
+	}
+
+	/** Parks a tick's prompt where `updateScrollbar` aimed it, mounting it first when windowed. */
+	function jumpToMarker(index: number) {
+		const node = scroller.current;
+		const marker = scrollbar.markers[index];
+		if (!node || !marker) return;
+		const group = navigableGroups[index];
+		const groupIndex = virtualized && group ? groups.findIndex((candidate) => candidate.key === group.key) : -1;
+		if (groupIndex < 0) {
+			node.scrollTop = marker.scrollTop;
+			onScroll();
+			return;
+		}
+		// An unmeasured row's start is an estimate: land on it, then re-aim once it
+		// has mounted and measured.
+		const target = () => {
+			const row = virtualizer.measurementsCache[groupIndex];
+			const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+			return row ? Math.min(maxScroll, Math.max(0, row.start - promptTopInset(node.clientHeight))) : marker.scrollTop;
+		};
+		node.scrollTop = target();
+		onScroll();
+		window.requestAnimationFrame(() => {
+			const next = target();
+			if (Math.abs(node.scrollTop - next) > 1) {
+				node.scrollTop = next;
+				onScroll();
+			}
+		});
+	}
+
+	/**
+	 * Where a drag at `clientY` reads: each tick's own prompt on the tick, the turn
+	 * between two ticks in proportion, and the track's ends at the chat's ends.
+	 */
+	function scrollTopAtTrack(clientY: number): number {
 		const node = scroller.current;
 		const track = scrollTrack.current;
-		if (!node || !track) return;
-		const rect = track.getBoundingClientRect();
-		const travel = Math.max(1, track.clientHeight - scrollbar.height);
-		const top = Math.min(travel, Math.max(0, clientY - rect.top - scrollbar.height / 2));
-		node.scrollTop = (top / travel) * Math.max(0, node.scrollHeight - node.clientHeight);
-		updateScrollbar();
+		if (!node || !track) return 0;
+		const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+		const y = clientY - track.getBoundingClientRect().top;
+		const stops = [
+			{ top: 0, scrollTop: 0 },
+			...scrollbar.markers,
+			{ top: Math.max(track.clientHeight, scrollbar.markers.at(-1)?.top ?? 0), scrollTop: maxScroll },
+		];
+		if (y <= 0) return 0;
+		for (let index = 1; index < stops.length; index += 1) {
+			const from = stops[index - 1]!;
+			const to = stops[index]!;
+			if (y > to.top) continue;
+			const span = to.top - from.top;
+			const scrollTop = span > 0 ? from.scrollTop + ((y - from.top) / span) * (to.scrollTop - from.scrollTop) : to.scrollTop;
+			return Math.min(maxScroll, Math.max(0, scrollTop));
+		}
+		return maxScroll;
 	}
 
 	function onScrollbarPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
 		cancelScrollFollow();
-		if (!minimapEnabled || minimapCrowdedRef.current) return;
-		const track = scrollTrack.current;
-		const node = scroller.current;
-		if (!track || !node) return;
-		const marker = (event.target as HTMLElement).closest<HTMLElement>("[data-chat-scroll-marker]");
-		if (marker?.dataset.scrollTarget) {
-			const group = navigableGroups[Number(marker.dataset.markerIndex)];
-			if (virtualized && group) {
-				virtualizer.scrollToIndex(groups.findIndex((candidate) => candidate.key === group.key), { align: "center" });
-			} else {
-				node.scrollTop = Number(marker.dataset.scrollTarget);
-			}
-			onScroll();
-			return;
-		}
+		if (!minimapEnabled || minimapCrowdedRef.current || event.button !== 0) return;
+		// The nearest tick, not the hit box under the pointer: tightly packed ticks'
+		// boxes overlap, and the later one used to win over the one being previewed.
+		const index = markerNearest(event.clientY);
+		if (index < 0) return;
 		noteReaderIntent();
-		setScrollFromTrack(event.clientY);
-		drag.current = {
-			pointerId: event.pointerId,
-			startY: event.clientY,
-			startScrollTop: node.scrollTop,
-		};
+		setHoveredMarker(index);
+		jumpToMarker(index);
+		drag.current = { pointerId: event.pointerId, startY: event.clientY, scrubbing: false };
 		event.currentTarget.setPointerCapture(event.pointerId);
 	}
 
@@ -6032,28 +6086,19 @@ export function Timeline({
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const active = drag.current;
 		const node = scroller.current;
-		const track = scrollTrack.current;
-		if (!node || !track) return;
+		if (!node) return;
+		const nearest = markerNearest(event.clientY);
 		if (!active) {
-			const pointerY = event.clientY - track.getBoundingClientRect().top;
-			let nearest = 0;
-			for (let index = 1; index < scrollbar.markers.length; index += 1) {
-				if (
-					Math.abs(scrollbar.markers[index]!.top - pointerY) <
-					Math.abs(scrollbar.markers[nearest]!.top - pointerY)
-				) {
-					nearest = index;
-				}
-			}
-			if (scrollbar.markers.length > 0) setHoveredMarker(nearest);
+			if (nearest >= 0) setHoveredMarker(nearest);
 			return;
 		}
 		if (active.pointerId !== event.pointerId) return;
+		if (!active.scrubbing && Math.abs(event.clientY - active.startY) < MINIMAP_DRAG_SLOP_PX) return;
+		active.scrubbing = true;
 		noteReaderIntent();
-		const travel = Math.max(1, track.clientHeight - scrollbar.height);
-		const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
-		node.scrollTop = active.startScrollTop + ((event.clientY - active.startY) / travel) * maxScroll;
-		updateScrollbar();
+		if (nearest >= 0) setHoveredMarker(nearest);
+		node.scrollTop = scrollTopAtTrack(event.clientY);
+		onScroll();
 	}
 
 	function stopScrollbarDrag(event: ReactPointerEvent<HTMLDivElement>) {
@@ -8276,7 +8321,8 @@ export function promptTopInset(viewportHeight: number): number {
  * the reading line, the first turn before any has, the last turn at the end.
  * Exactly one tick, at every scroll position, so reading between two prompts
  * (a long reply, tool calls, rows that are not turns) still shows where you are.
- * The line sits mid-viewport because a tick click centers its turn there.
+ * The line sits at the prompt inset, where a tick click parks its prompt, so the
+ * clicked tick is the one that lights, however short its turn.
  * `tops` are content offsets in document order.
  */
 export function currentScrollMarker(
@@ -8285,7 +8331,8 @@ export function currentScrollMarker(
 ): number {
 	if (tops.length === 0) return -1;
 	if (atEnd) return tops.length - 1;
-	const readingLine = scrollTop + viewportHeight / 2;
+	// One pixel past the inset: a parked prompt sits exactly on it, give or take rounding.
+	const readingLine = scrollTop + promptTopInset(viewportHeight) + 1;
 	let low = 0;
 	let high = tops.length - 1;
 	while (low < high) {
