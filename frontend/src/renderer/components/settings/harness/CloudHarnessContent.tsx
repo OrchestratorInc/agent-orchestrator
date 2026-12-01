@@ -180,7 +180,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 							<ChevronLeft aria-hidden="true" />{t("settings.harness.allHarnesses")}
 						</Button>
 					</div>}
-					<div className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-200", highlightedAgentId === selected && "bg-accent-weak ring-2 ring-inset ring-accent")}>
+					<div className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-moderate", highlightedAgentId === selected && "bg-accent-weak ring-2 ring-inset ring-accent")}>
 						<AgentAvatar className="size-7 shrink-0" decorative provider={selected} />
 						<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selected}`}>{agentLabel(selected)}</span>
 					</div>
