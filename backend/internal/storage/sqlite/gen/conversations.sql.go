@@ -4855,15 +4855,19 @@ func (q *Queries) SelectProjectConversation(ctx context.Context, projectID *doma
 }
 
 const selectProviderEventWindowEnd = `-- name: SelectProviderEventWindowEnd :one
-SELECT id, received_at FROM conversation_provider_events
-WHERE id > ?1
-ORDER BY id
-LIMIT 1 OFFSET ?2
+SELECT id, received_at FROM (
+    SELECT id, received_at FROM conversation_provider_events
+    WHERE id > ?1
+    ORDER BY id
+    LIMIT ?2
+)
+ORDER BY id DESC
+LIMIT 1
 `
 
 type SelectProviderEventWindowEndParams struct {
-	AfterID      int64
-	WindowOffset int64
+	AfterID    int64
+	WindowRows int64
 }
 
 type SelectProviderEventWindowEndRow struct {
@@ -4872,7 +4876,7 @@ type SelectProviderEventWindowEndRow struct {
 }
 
 func (q *Queries) SelectProviderEventWindowEnd(ctx context.Context, arg SelectProviderEventWindowEndParams) (SelectProviderEventWindowEndRow, error) {
-	row := q.db.QueryRowContext(ctx, selectProviderEventWindowEnd, arg.AfterID, arg.WindowOffset)
+	row := q.db.QueryRowContext(ctx, selectProviderEventWindowEnd, arg.AfterID, arg.WindowRows)
 	var i SelectProviderEventWindowEndRow
 	err := row.Scan(&i.ID, &i.ReceivedAt)
 	return i, err

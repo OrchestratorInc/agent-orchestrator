@@ -5331,10 +5331,10 @@ func (s *Store) ProviderEventsSince(
 // PruneProviderEvents settles the next window of archive rows after afterID
 // when the whole window was received before before. It deletes rows no replay
 // can bring back, empties the payloads of the rest, and returns the id to
-// continue from; it returns afterID when no full old window is left.
+// continue from; it returns afterID when no old window is left.
 func (s *Store) PruneProviderEvents(ctx context.Context, afterID int64, before time.Time, window int64) (next, deleted int64, err error) {
 	end, err := s.qr.SelectProviderEventWindowEnd(ctx, gen.SelectProviderEventWindowEndParams{
-		AfterID: afterID, WindowOffset: window - 1,
+		AfterID: afterID, WindowRows: window,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return afterID, 0, nil

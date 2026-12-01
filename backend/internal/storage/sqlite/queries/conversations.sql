@@ -2017,10 +2017,14 @@ ORDER BY conversation_provider_events.id
 LIMIT sqlc.arg(page_limit);
 
 -- name: SelectProviderEventWindowEnd :one
-SELECT id, received_at FROM conversation_provider_events
-WHERE id > sqlc.arg(after_id)
-ORDER BY id
-LIMIT 1 OFFSET sqlc.arg(window_offset);
+SELECT id, received_at FROM (
+    SELECT id, received_at FROM conversation_provider_events
+    WHERE id > sqlc.arg(after_id)
+    ORDER BY id
+    LIMIT sqlc.arg(window_rows)
+)
+ORDER BY id DESC
+LIMIT 1;
 
 -- name: DeleteSettledProviderEvents :execrows
 DELETE FROM conversation_provider_events

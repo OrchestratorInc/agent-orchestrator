@@ -198,3 +198,16 @@ func TestPruneProviderEventsKeepsHostRowsUntilALaterPromptCompletes(t *testing.T
 		"message ":                    retainedPayload,
 	})
 }
+
+func TestPruneProviderEventsSettlesAShortLastWindow(t *testing.T) {
+	f := newRetentionFixture(t)
+	f.conversation("chat")
+
+	f.startTurn("chat", "turn-1", 0)
+	f.archive("chat", "", "message", 1)
+	f.finishTurn("chat", "turn-1", 2)
+
+	f.prune(minute(60))
+
+	assertPayloads(t, f.payloads("chat"), map[string]string{})
+}
