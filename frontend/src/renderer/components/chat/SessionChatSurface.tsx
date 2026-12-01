@@ -79,8 +79,12 @@ export interface ConversationWorkState {
 	queuedTurnCount: number;
 }
 
-/** What Resume sends with the agent picked after a usage limit; the new agent reads the chat's history from the switch's handoff note. */
-const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the latest request in this conversation.";
+/**
+ * What Resume sends with the agent picked after a usage limit. The request that hit the limit
+ * is not in this text: the daemon puts it in the switch's handoff note, under "Unfinished
+ * request", for the turn the switch names (`resumeTurnId`).
+ */
+const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.";
 
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
@@ -644,8 +648,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
 		: commands.send(input);
 	// Sends a message on the agent picked in the composer: the daemon switches the chat and
-	// sends in one request. Without a pick it is an ordinary send.
-	const sendThroughPick = async (message: Exclude<Parameters<typeof commands.send>[0], string>) => {
+	// sends in one request. Without a pick it is an ordinary send. `resumeTurnId` names the
+	// usage-limited turn being resumed, so the daemon hands its request to the new agent.
+	const sendThroughPick = async (message: Exclude<Parameters<typeof commands.send>[0], string>, resumeTurnId?: string) => {
 		if (!pendingSwitch) return sendWhenReady(message);
 		// The bar shows the mode the agent will start in only once its modes are known
 		// (Pi runs only with permissions bypassed); nothing goes before then.
@@ -656,7 +661,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		}
 		const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
 		const effort = switchEffort(pendingSwitch);
-		const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode };
+		const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode, resumeTurnId };
 		// The transcript draws the "Switched" line from this while the daemon works.
 		const switchDisplay = currentHarness
 			? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
@@ -693,8 +698,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Resume after a usage limit goes to the agent picked in the composer, as a message would.
 	// The old agent is out of quota, so replaying the failed prompt on it would only fail again.
 	// It is a plain message, not a stopped-task continuation: a limited turn failed rather than
-	// stopped, and the daemon refuses to continue a task that was not stopped. One id serves the
-	// same unresolved Resume, so a click after an unanswered request cannot send it twice.
+	// stopped, and the daemon refuses to continue a task that was not stopped. The limited turn's
+	// id goes with the switch, so the daemon hands that request over: a failed turn is left out
+	// of the handoff otherwise, and a queued message or an earlier task would read as the latest.
+	// One id serves the same unresolved Resume, so a click after an unanswered request cannot
+	// send it twice.
 	const resumeIntent = useRef<{ key: string; clientMessageId: string }>(undefined);
 	const resumeOnPickedAgent = pendingSwitch
 		? async (limitedTurnId: string) => {
@@ -706,7 +714,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				: RESUME_ON_PICKED_AGENT_PROMPT;
 			// A new Resume replaces an earlier switch's failure, as a new message does.
 			clearSwitchError();
-			const sent = await sendThroughPick({ text, clientMessageId: resumeIntent.current.clientMessageId });
+			const sent = await sendThroughPick({ text, clientMessageId: resumeIntent.current.clientMessageId }, limitedTurnId);
 			resumeIntent.current = undefined;
 			return sent;
 		}

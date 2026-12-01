@@ -361,6 +361,11 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return err
 	}
+	// Read before anything stops, so a request that is no longer the chat's latest
+	// refuses the switch while the source still runs.
+	if noteInput.UnfinishedRequest, err = s.unfinishedRequest(ctx, conversation.ID, request.ResumeTurnID); err != nil {
+		return err
+	}
 	startCfg, sourceDriver, err := s.branchLaunchConfig(source)
 	if err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "source launch configuration is unavailable", Cause: err}
@@ -372,8 +377,10 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return err
 	}
+	// Only a switch lets queued messages stay, and only those a failed turn's
+	// queue hold explains; an edit or a branch activation refuses them.
 	beginHandoff := func(ctx context.Context) (domain.ProviderSwitchResult, error) {
-		return domain.ProviderSwitchResult{}, source.BeginIdleBranchHandoff(ctx)
+		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx)
 	}
 	if request.Force {
 		beginHandoff = source.BeginForcedBranchHandoff
@@ -437,6 +444,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
+		KeepQueue: source.queueKeptThroughHandoff(),
 	}
 	if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
 		targetCfg.ProviderSwitch.AutoCompactWindow = request.AutoCompactWindow

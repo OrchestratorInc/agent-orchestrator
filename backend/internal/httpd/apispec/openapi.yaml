@@ -26058,6 +26058,9 @@ components:
           - auto
           - bypass-permissions
           type: string
+        resumeTurnId:
+          maxLength: 200
+          type: string
         targetHarness:
           type: string
         ultracode:

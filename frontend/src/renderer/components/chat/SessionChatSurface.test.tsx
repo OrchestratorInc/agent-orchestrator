@@ -596,9 +596,31 @@ describe("SessionChatSurface usage-limited chat", () => {
 		const sent = conversationCommandState.send.mock.calls[0]![0];
 		expect(sent).toEqual(expect.objectContaining({
 			text: expect.stringContaining("usage limit"),
-			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: "chosen-model" }),
+			// The limited turn is named, so the daemon hands its request to the new agent: a
+			// failed turn is left out of the handoff, and the message itself only says "carry on".
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: "chosen-model", resumeTurnId: "turn-limited" }),
 		}));
 		expect(sent.continuation).toBeUndefined();
+	});
+
+	it("names the limited turn for each Resume, and no turn for an ordinary message with a pick", async () => {
+		withTurns([limited]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Use the other agent", undefined, "plain-message");
+		});
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
+		});
+		const [plain, resumed] = conversationCommandState.send.mock.calls.map(([input]) => input as { providerSwitch?: { resumeTurnId?: string } });
+		expect(plain?.providerSwitch?.resumeTurnId).toBeUndefined();
+		expect(resumed?.providerSwitch?.resumeTurnId).toBe("turn-limited-2");
 	});
 
 	it.each([

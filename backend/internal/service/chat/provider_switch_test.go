@@ -149,16 +149,25 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 // message queued behind it, the state a limited chat is in.
 func holdQueueBehindUsageLimit(t *testing.T, h *harness) {
 	t.Helper()
+	holdQueueBehindUsageLimitOn(t, h, h.conv, "provider-turn-1", "long task")
+}
+
+// holdQueueBehindUsageLimitOn is holdQueueBehindUsageLimit for the controller the
+// provider conv backs (a chat that was edited runs on another one), with request as
+// the request that hits the limit. It returns that turn's id.
+func holdQueueBehindUsageLimitOn(t *testing.T, h *harness, conv *fakeConversation, providerTurn, request string) string {
+	t.Helper()
 	ctx := context.Background()
-	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "long task", Origin: domain.MessageOriginHuman}); err != nil {
+	limited, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: request, Origin: domain.MessageOriginHuman})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: providerTurn})
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "queued behind it", Origin: domain.MessageOriginHuman}); err != nil {
 		t.Fatalf("Send queued: %v", err)
 	}
-	h.conv.emit(ports.ChatEvent{
-		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerTurn,
 		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit),
 	})
 	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
@@ -168,6 +177,43 @@ func holdQueueBehindUsageLimit(t *testing.T, h *harness) {
 		}
 		return states[domain.TurnStateFailed] == 1 && states[domain.TurnStateQueued] == 1 && states[domain.TurnStateRunning] == 0
 	})
+	return limited.ID
+}
+
+// finishEarlierTurn completes a turn and waits until it is settled, not just answered:
+// the next send must find the chat with nothing open.
+func finishEarlierTurn(t *testing.T, h *harness, text, providerTurn string) string {
+	t.Helper()
+	id := completeTurn(t, h, text, providerTurn)
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		for _, turn := range snapshot.Turns {
+			if turn.ID == id {
+				return turn.State == domain.TurnStateCompleted
+			}
+		}
+		return false
+	})
+	return id
+}
+
+// queuedTurns counts the messages still waiting in the chat's active lineage.
+func queuedTurns(t *testing.T, h *harness) int {
+	t.Helper()
+	conversation, err := h.st.ConversationForSession(context.Background(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(context.Background(), conversation.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := 0
+	for _, turn := range snapshot.Turns {
+		if turn.State == domain.TurnStateQueued {
+			queued++
+		}
+	}
+	return queued
 }
 
 // A failed turn holds the queue, so the chat is idle with messages still queued.
@@ -261,6 +307,239 @@ func TestSwitchAndSendAContinuationRefusesAfterAUsageLimit(t *testing.T) {
 		ports.ChatUserMessage{Text: "Continue from where you stopped.", Origin: domain.MessageOriginHuman, Continuation: true, ClientMessageID: "continue-1"})
 	if !errors.Is(err, chatsvc.ErrContinuationUnavailable) {
 		t.Fatalf("continuation after a usage limit = %v, want ErrContinuationUnavailable", err)
+	}
+}
+
+// Resume on a picked agent must hand over the request that hit the limit. A failed turn
+// is not a finished exchange, so the note's turns leave it out, and the message sent
+// with the switch only says "carry on". With an earlier task that did finish and a
+// follow-up queued behind the failure, neither can stand in for it: the new agent must
+// read the failed request itself, and the follow-up still goes ahead of Resume.
+func TestResumeOnAnotherAgentHandsOverTheRequestThatHitTheLimit(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	finishEarlierTurn(t, h, "write the README", "provider-turn-1")
+	limited := holdQueueBehindUsageLimitOn(t, h, h.conv, "provider-turn-2", "migrate the billing tables")
+
+	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "resume-handoff", ResumeTurnID: limited},
+		ports.ChatUserMessage{Text: "Carry on with the unfinished request.", Origin: domain.MessageOriginHuman, ClientMessageID: "resume-handoff-1"})
+	if err != nil || !switched {
+		t.Fatalf("resume on the picked agent = switched %v, err %v", switched, err)
+	}
+
+	note := lastStart(driver).SystemPrompt
+	_, unfinished, found := strings.Cut(note, "## Unfinished request")
+	if !found || !strings.Contains(unfinished, "migrate the billing tables") {
+		t.Fatalf("the target's note does not hand over the request that hit the limit:\n%s", note)
+	}
+	// The earlier task that did finish is the latest turn the note shows, and the failed
+	// request is told apart from it, not mistaken for a handled one.
+	if latest, _, _ := strings.Cut(note, "## Unfinished request"); !strings.Contains(latest, "## Latest turn\nUser:\nwrite the README") ||
+		strings.Contains(latest, "migrate the billing tables") {
+		t.Fatalf("the note's turns must be the finished task alone, got:\n%s", latest)
+	}
+	if strings.Contains(note, "queued behind it") {
+		t.Fatalf("the queued follow-up is delivered as a message, not written into the note:\n%s", note)
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err := h.st.LoadConversationSnapshot(ctx, conversation.ID); err != nil ||
+		!strings.Contains(snapshot.ActiveBranch.HandoffNote, "migrate the billing tables") {
+		t.Fatalf("the stored branch note lost the unfinished request, which a restart would then forget: %q, %v", snapshot.ActiveBranch.HandoffNote, err)
+	}
+
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+	awaitTexts := func(n int) []string {
+		var got []string
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if got = claude.sentTexts(); len(got) >= n {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return got
+	}
+	if got := awaitTexts(1); len(got) != 1 || !strings.Contains(got[0], "queued behind it") {
+		t.Fatalf("Claude received %q, want the held follow-up first", got)
+	}
+	claude.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted})
+	if got := awaitTexts(2); len(got) != 2 || !strings.Contains(got[1], "Carry on with the unfinished request.") {
+		t.Fatalf("Claude received %q, want Resume after the follow-up", got)
+	}
+}
+
+// A switch that does not resume anything hands over only what finished.
+func TestPlainProviderSwitchLeavesTheLimitedRequestOutOfTheNote(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	finishEarlierTurn(t, h, "write the README", "provider-turn-1")
+	holdQueueBehindUsageLimitOn(t, h, h.conv, "provider-turn-2", "migrate the billing tables")
+
+	if err := h.svc.SwitchProvider(context.Background(), testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "plain-after-limit",
+	}); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+	note := lastStart(driver).SystemPrompt
+	if strings.Contains(note, "Unfinished request") || strings.Contains(note, "migrate the billing tables") {
+		t.Fatalf("a switch that resumes nothing must not add the failed request:\n%s", note)
+	}
+	if !strings.Contains(note, "Requests in it were already handled; do not carry them out again.") {
+		t.Fatalf("the note lost its rule that its requests are done:\n%s", note)
+	}
+}
+
+// Resume names the turn it resumes. When that is no longer the chat's latest, the
+// switch refuses before anything stops, as the Resume button is no longer offered.
+func TestResumeOnAnotherAgentRefusesATurnThatIsNotTheLimitedOne(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	finished := finishEarlierTurn(t, h, "write the README", "provider-turn-1")
+	holdQueueBehindUsageLimitOn(t, h, h.conv, "provider-turn-2", "migrate the billing tables")
+	startsBefore := func() int { driver.mu.Lock(); defer driver.mu.Unlock(); return driver.startCalls }
+	before := startsBefore()
+
+	for name, turnID := range map[string]string{"an unknown turn": "no-such-turn", "a finished turn": finished} {
+		_, _, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+			domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "stale-" + turnID, ResumeTurnID: turnID},
+			ports.ChatUserMessage{Text: "Carry on.", Origin: domain.MessageOriginHuman, ClientMessageID: "stale-" + turnID})
+		var refusal *domain.ProviderSwitchError
+		if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported {
+			t.Fatalf("resuming %s = %v, want an unsupported refusal", name, err)
+		}
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessCodex {
+		t.Fatalf("session = %+v found=%v err=%v, want it left on Codex", record, found, err)
+	}
+	if after := startsBefore(); after != before {
+		t.Fatalf("a refused resume started %d agents", after-before)
+	}
+	if queued := queuedTurns(t, h); queued != 1 {
+		t.Fatalf("queued turns after the refusals = %d, want the held message kept", queued)
+	}
+}
+
+// An edit moves the chat to a new branch of the same agent. A held message would be left
+// off that branch, so an edit stays refused while anything is queued, as before a switch
+// could carry a held queue over.
+func TestEditRefusesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	first := finishEarlierTurn(t, h, "write the README", "provider-turn-1")
+	holdQueueBehindUsageLimitOn(t, h, h.conv, "provider-turn-2", "migrate the billing tables")
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeBefore := conversation.ActiveBranchID
+
+	_, err = h.svc.EditMessage(ctx, testSession, first, ports.ChatUserMessage{
+		Text: "write the README, shorter", ClientMessageID: "edit-held", Origin: domain.MessageOriginHuman,
+	})
+	if !errors.Is(err, chatsvc.ErrTurnRunning) {
+		t.Fatalf("edit with a held message = %v, want ErrTurnRunning", err)
+	}
+	after, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ActiveBranchID != activeBefore {
+		t.Fatalf("the refused edit switched the active branch from %q to %q", activeBefore, after.ActiveBranchID)
+	}
+	if queued := queuedTurns(t, h); queued != 1 {
+		t.Fatalf("queued turns after the refused edit = %d, want the held message still visible", queued)
+	}
+	driver.mu.Lock()
+	starts := driver.startCalls
+	driver.mu.Unlock()
+	if starts != 1 {
+		t.Fatalf("a refused edit started %d agents, want only the first", starts)
+	}
+}
+
+// Branch activation leaves the chat's current branch the same way an edit does.
+func TestActivateBranchRefusesAChatWhoseQueueIsHeldByAFailedTurn(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	first := finishEarlierTurn(t, h, "write the README", "provider-turn-1")
+	edited, err := h.svc.EditMessage(ctx, testSession, first, ports.ChatUserMessage{
+		Text: "write the README, shorter", ClientMessageID: "edit-for-branch", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatalf("EditMessage: %v", err)
+	}
+	driver.mu.Lock()
+	edit := driver.fresh
+	driver.mu.Unlock()
+	edit.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
+		for _, turn := range snapshot.Turns {
+			if turn.ID == edited.Turn.ID {
+				return turn.State.Terminal()
+			}
+		}
+		return false
+	})
+	holdQueueBehindUsageLimitOn(t, h, edit, "provider-turn-102", "migrate the billing tables")
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeBefore := conversation.ActiveBranchID
+
+	if _, err := h.svc.ActivateBranch(ctx, testSession, edited.SourceBranchID); !errors.Is(err, chatsvc.ErrTurnRunning) {
+		t.Fatalf("branch activation with a held message = %v, want ErrTurnRunning", err)
+	}
+	after, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ActiveBranchID != activeBefore {
+		t.Fatalf("the refused activation switched the active branch from %q to %q", activeBefore, after.ActiveBranchID)
+	}
+	if queued := queuedTurns(t, h); queued != 1 {
+		t.Fatalf("queued turns after the refused activation = %d, want the held message still visible", queued)
+	}
+}
+
+// A switch carries queued messages over only when a queue hold explains them. Messages
+// waiting with nothing holding them are work the stopped agent would still do.
+func TestProviderSwitchRefusesQueuedMessagesNoQueueHoldExplains(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	holdQueueBehindUsageLimit(t, h)
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.ReleaseConversationQueue(ctx, conversation.ID); err != nil {
+		t.Fatalf("release the queue hold: %v", err)
+	}
+
+	err = h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "unheld-queue",
+	})
+	var refusal *domain.ProviderSwitchError
+	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalBusy || !errors.Is(err, chatsvc.ErrTurnRunning) {
+		t.Fatalf("switch with queued messages and no hold = %v, want a busy refusal", err)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessCodex {
+		t.Fatalf("session = %+v found=%v err=%v, want it left on Codex", record, found, err)
+	}
+	driver.mu.Lock()
+	starts := driver.startCalls
+	driver.mu.Unlock()
+	if starts != 1 || queuedTurns(t, h) != 1 {
+		t.Fatalf("refused switch left %d agents started and %d queued, want 1 and 1", starts, queuedTurns(t, h))
 	}
 }
 
@@ -1466,5 +1745,29 @@ func TestProviderSwitchRecordsTheAgentChoiceOnlyWhenTheAgentChanged(t *testing.T
 	}
 	if got := choices.count(); got != 1 {
 		t.Fatalf("recorded %d choices after picking the running agent, want 1", got)
+	}
+}
+
+// A one-click Continue that hit the limit says only "continue"; the task it was
+// continuing is quoted in its internal context block, and that is the request to hand over.
+func TestResumeHandsOverTheTaskAContinuePromptQuotes(t *testing.T) {
+	quoted := `[{"type":"image","data":"aGk=","mimeType":"image/png"},` +
+		`{"type":"text","internal":true,"text":"Continue the interrupted task.\n\nInterrupted task context (JSON):\n{\"originalRequest\":\" migrate the billing tables \",\"partialResponseTail\":\"half done\"}"}]`
+	if got := chatsvc.ContinuedRequest(quoted); got != "migrate the billing tables" {
+		t.Fatalf("task quoted by the continue prompt = %q", got)
+	}
+	for _, none := range []string{"", "not json", `[{"type":"text","text":"Interrupted task context (JSON):\n{\"originalRequest\":\"user-typed, not internal\"}"}]`,
+		`[{"type":"text","internal":true,"text":"Interrupted task context (JSON):\nnot json"}]`} {
+		if got := chatsvc.ContinuedRequest(none); got != "" {
+			t.Errorf("ContinuedRequest(%q) = %q, want none", none, got)
+		}
+	}
+	if !chatsvc.HasAttachments(quoted) {
+		t.Error("an image the user attached was not counted")
+	}
+	for _, none := range []string{"", "not json", `[{"type":"text","text":"typed"}]`, `[{"type":"text","internal":true,"text":"ctx"},{"type":"resource","internal":true}]`} {
+		if chatsvc.HasAttachments(none) {
+			t.Errorf("HasAttachments(%q) = true, want only what the user attached to count", none)
+		}
 	}
 }

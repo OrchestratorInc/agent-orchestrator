@@ -8,6 +8,7 @@ const now = "2026-10-19T12:00:00Z";
 
 interface SwitchRequest {
 	targetHarness: string;
+	resumeTurnId?: string;
 	message?: { text: string; clientMessageId: string; continuation?: boolean };
 }
 
@@ -153,6 +154,8 @@ test("Resume goes to the agent picked in the composer, not the one that hit the 
 	await expect.poll(() => requests.length).toBe(1);
 	expect(requests[0]).toMatchObject({
 		targetHarness: "claude-code",
+		// The failed turn is named, so the daemon hands its request to the new agent.
+		resumeTurnId: "turn-limited",
 		message: { text: expect.stringContaining("usage limit") },
 	});
 	// Not a stopped-task continuation: the daemon refuses one for a turn that failed.
