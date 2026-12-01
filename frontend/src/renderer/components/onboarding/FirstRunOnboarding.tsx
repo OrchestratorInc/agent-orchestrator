@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { MessageKey } from "../../i18n";
 import { useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
+import { useDocumentFlag } from "../../hooks/useElementFlag";
 import {
 	type AgentReadiness,
 	agentReadinessQueryKey,
@@ -456,6 +457,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		return {};
 	}
 	const toolAgents = useToolAgents();
+	useDocumentFlag("data-first-run-onboarding", !settingsAside);
 	const scene = (
 		<OnboardingScene
 			step={step}

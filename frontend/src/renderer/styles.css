@@ -381,7 +381,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	backdrop-filter: none;
 }
 
-body:has(.diagnostics-dialog-overlay) #root {
+html[data-diagnostics-overlay-open] #root {
 	filter: blur(var(--blur-overlay));
 }
 
@@ -820,17 +820,20 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
  * ends one gap before New terminal, the same space a tab leaves before a
  * separator. It is the reorder group's last tab, or the session tab when that
  * group is empty; its frame sits inside the tab's context-menu trigger. */
-.center-panel-shell--tab-pills :is([data-tab-scroll-region] > div > div:last-child > [data-terminal-tab-key]:last-child, [data-tab-scroll-region] > div > [data-terminal-tab-key]:has(+ div:empty:last-child)) [data-terminal-tab-frame] {
+.center-panel-shell--tab-pills [data-tab-scroll-region] > div > div:last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame],
+.center-panel-shell--tab-pills [data-tab-scroll-region] > div > [data-terminal-tab-key]:has(+ div:empty:last-child) [data-terminal-tab-frame] {
 	margin-inline-end: var(--floating-tab-gap);
 }
 
-.center-panel-shell--tab-pills :is([data-tab-scroll-region] > div > div:last-child > [data-terminal-tab-key]:last-child, [data-tab-scroll-region] > div > [data-terminal-tab-key]:has(+ div:empty:last-child)) [data-terminal-tab-frame]::after {
+.center-panel-shell--tab-pills [data-tab-scroll-region] > div > div:last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after,
+.center-panel-shell--tab-pills [data-tab-scroll-region] > div > [data-terminal-tab-key]:has(+ div:empty:last-child) [data-terminal-tab-frame]::after {
 	content: none;
 }
 
 /* With nothing after the strip (orchestrators have no New terminal), the last
  * tab ends at its pill. */
-.center-panel-shell--tab-pills [data-testid="session-terminal-region"]:not(:has(> [data-testid="session-tab-strip-action"])) :is([data-tab-scroll-region] > div > div:last-child > [data-terminal-tab-key]:last-child, [data-tab-scroll-region] > div > [data-terminal-tab-key]:has(+ div:empty:last-child)) [data-terminal-tab-frame] {
+.center-panel-shell--tab-pills [data-testid="session-terminal-region"]:not(:has(> [data-testid="session-tab-strip-action"])) [data-tab-scroll-region] > div > div:last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame],
+.center-panel-shell--tab-pills [data-testid="session-terminal-region"]:not(:has(> [data-testid="session-tab-strip-action"])) [data-tab-scroll-region] > div > [data-terminal-tab-key]:has(+ div:empty:last-child) [data-terminal-tab-frame] {
 	margin-inline-end: 0;
 }
 
@@ -2209,14 +2212,17 @@ textarea,
 	mask-image: linear-gradient(to right, transparent 0, #000 var(--session-title-fade-start), #000 calc(100% - var(--session-title-fade-end)), transparent 100%);
 }
 
-/* Only with motion allowed: under reduced motion the title keeps its static
-   fade and never slides. */
-@media (prefers-reduced-motion: no-preference) {
-	.group\/session-row:is(:hover, :has(:focus-visible)) .session-title[data-overflow] {
-		animation: session-title-fade var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
-	}
+/* Fade overflowing titles a little wider on hover so they clear the revealed
+   pin/archive buttons without changing padding or triggering layout. */
+.group\/session-row:hover .session-title[data-overflow] {
+	--session-title-fade-end: 40px;
+}
 
-	.group\/session-row:is(:hover, :has(:focus-visible)) .session-title[data-overflow] .session-title-track {
+/* Only with motion allowed: under reduced motion the title keeps its static
+   fade and never slides. Scroll runs purely on the GPU compositor (`translate`). */
+@media (prefers-reduced-motion: no-preference) {
+	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow] .session-title-track,
+	.group\/session-row:has(:focus-visible) .session-title[data-overflow] .session-title-track {
 		animation: session-title-scroll var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
 	}
 }
@@ -3049,6 +3055,16 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	box-shadow: none !important;
 }
 
+/* Isolate sidebar hover/marquee style and layout work from the center panel
+   and sibling rows. Omit paint containment on rows so TREE_ROW_HIT_CLASS can
+   extend its pointer hit area into the tree gutter without clipping. */
+[data-sidebar="content"] {
+	contain: layout style;
+}
+[data-session-row] {
+	contain: layout style;
+}
+
 /* Keyboard focus for the row highlight: focus-visible only (not focus-within),
    so a mouse click on Pinned / footer rows does not leave the pill stuck on.
    Project folder toggle + trailing actions live outside the nav-row host but
@@ -3097,7 +3113,11 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 		color: var(--color-foreground);
 	}
 
-	.group\/session-row:hover [data-session-action-buttons],
+	.group\/session-row:hover [data-session-action-buttons] {
+		opacity: 1;
+		pointer-events: auto;
+	}
+
 	.group\/scratchpad:hover [data-scratchpad-archive-action] {
 		scale: 1;
 		opacity: 1;
@@ -6934,7 +6954,8 @@ html[data-window-translucent="true"] .app-shell-root .ao-startup-screen {
 @property --browser-hole-w { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --browser-hole-h { syntax: "<length>"; inherits: false; initial-value: 0px; }
 
-html[data-window-translucent="true"][data-browser-hole="true"]:has(.browser-panel[data-browser-native-page="live"]) .app-shell-root::before {
+html[data-window-translucent="true"][data-browser-hole="true"][data-browser-native-live] .app-shell-root::before,
+html[data-window-translucent="true"][data-browser-hole="true"][data-browser-popout-open] .app-shell-root::before {
 	--browser-hole-x: inherit;
 	--browser-hole-y: inherit;
 	--browser-hole-w: inherit;
@@ -6951,7 +6972,7 @@ html[data-window-translucent="true"][data-browser-hole="true"]:has(.browser-pane
  * window it takes the chrome treatment (clear canvases, the one 70% tint) back
  * from the floating-surface rule above, and the shell under it is hidden so
  * the desktop blur shows through instead of the app. */
-html[data-window-translucent="true"]:has(.first-run-onboarding:not([data-aside])) .app-shell-root {
+html[data-window-translucent="true"][data-first-run-onboarding] .app-shell-root {
 	visibility: hidden;
 }
 
@@ -7747,7 +7768,7 @@ html[data-new-desktop-ui] .left-titlebar-cluster-left-fullscreen {
 	left: var(--spacing-titlebar-cluster-left-fullscreen);
 }
 
-html[data-new-desktop-ui]:has(.native-fullscreen) [data-slot="titlebar-history"] > div {
+html[data-new-desktop-ui][data-native-fullscreen] [data-slot="titlebar-history"] > div {
 	padding-left: var(--titlebar-history-inset-fullscreen);
 }
 
@@ -8362,7 +8383,8 @@ html[data-new-desktop-ui] .settings-menu-surface [role="radiogroup"].rounded-md 
 /* One overlay family. Selects, option menus, popovers and hover cards take
  * the action menu's edge, and select rows its rows: 28px, full-strength
  * labels and the same 12% highlight. Cmd+K's edge and highlight follow. */
-html[data-new-desktop-ui] :is([data-slot="select-content"], .settings-menu-surface, [data-slot="popover-content"], [data-slot="hover-card-content"], [role="dialog"]:has(> [data-slot="command"])) {
+html[data-new-desktop-ui] :is([data-slot="select-content"], .settings-menu-surface, [data-slot="popover-content"], [data-slot="hover-card-content"]),
+html[data-new-desktop-ui] [role="dialog"]:has(> [data-slot="command"]) {
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
 
