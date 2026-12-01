@@ -7,7 +7,8 @@ import { ConfirmDialog } from "../ConfirmDialog";
 /**
  * Confirms and deletes a bot: every session it runs stops, its folder and the
  * bot go, and its sessions stay in history. Bots are never archived. Shared by
- * the right panel and the sidebar row menu. Leaves the bot's chat if it is open.
+ * the sidebar row's ⋮ and right-click menus. Leaves the bot's chat if it is
+ * open, the way removing the open project leaves its page.
  */
 export function DeleteBotDialog({ bot, open, onOpenChange }: {
 	bot: Pick<Bot, "id" | "name">;
@@ -37,7 +38,7 @@ export function DeleteBotDialog({ bot, open, onOpenChange }: {
 				remove.mutate(bot.id, {
 					onSuccess: () => {
 						onOpenChange(false);
-						if (pathname === `/bots/${bot.id}`) void navigate({ to: "/" });
+						if (pathname === `/bots/${bot.id}`) void navigate({ to: "/", replace: true });
 					},
 				})
 			}

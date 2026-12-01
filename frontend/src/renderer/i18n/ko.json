@@ -5512,6 +5512,7 @@
 	"bots.sidebar.title": "봇",
 	"bots.sidebar.open": "{{name}} 열기",
 	"bots.sidebar.fromYou": "나: {{text}}",
+	"bots.sidebar.actions": "{{name}} 봇 작업",
 	"bots.board.filter": "봇으로 필터",
 	"bots.board.chip": "{{name}} ({{count}})",
 	"bots.board.startedBy": "{{name}}이(가) 시작함",

@@ -5959,6 +5959,7 @@
 	"bots.sidebar.title": "Botlar",
 	"bots.sidebar.open": "{{name}} aç",
 	"bots.sidebar.fromYou": "Siz: {{text}}",
+	"bots.sidebar.actions": "{{name}} bot işlemleri",
 	"bots.board.filter": "Bota göre filtrele",
 	"bots.board.chip": "{{name}} ({{count}})",
 	"bots.board.startedBy": "{{name}} tarafından başlatıldı",

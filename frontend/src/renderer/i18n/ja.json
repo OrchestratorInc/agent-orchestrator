@@ -5512,6 +5512,7 @@
 	"bots.sidebar.title": "ボット",
 	"bots.sidebar.open": "{{name}} を開く",
 	"bots.sidebar.fromYou": "あなた: {{text}}",
+	"bots.sidebar.actions": "{{name}} のボット操作",
 	"bots.board.filter": "ボットで絞り込む",
 	"bots.board.chip": "{{name}}（{{count}}）",
 	"bots.board.startedBy": "{{name}} が開始",
