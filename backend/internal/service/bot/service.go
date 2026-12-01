@@ -1,0 +1,475 @@
+// Package bot owns local Orchestrator bots: creating a bot with its repos and
+// home session, invoking it, changing its definition, and deleting it. A bot
+// is one more client of the daemon: spawning and messaging go through the
+// session service like any other session, folders through the session
+// manager's bot path, and storage only through the store.
+package bot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+)
+
+// Store is the bot persistence boundary.
+type Store interface {
+	InsertBot(ctx context.Context, bot domain.Bot, repos []domain.BotRepo) error
+	GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, error)
+	ListBots(ctx context.Context, ownerID string) ([]domain.Bot, error)
+	UpdateBot(ctx context.Context, bot domain.Bot) (bool, error)
+	SetBotHomeSession(ctx context.Context, id domain.BotID, sessionID domain.SessionID, now time.Time) error
+	DeleteBot(ctx context.Context, id domain.BotID) (bool, error)
+	ListSessionsByBot(ctx context.Context, botID domain.BotID) ([]domain.SessionRecord, error)
+	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.BotRepo, error)
+	ReplaceBotRepos(ctx context.Context, botID domain.BotID, repos []domain.BotRepo) ([]domain.BotRepo, error)
+}
+
+// Sessions is the session service: the bot's home session is started and
+// messaged exactly like any other session.
+type Sessions interface {
+	Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error)
+	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
+	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	// Restore brings a stopped session back in its folder.
+	Restore(ctx context.Context, id domain.SessionID) error
+}
+
+// Folders is the session manager's bot path: the folders under <data>/bots
+// that hold a bot's sessions and their worktrees.
+type Folders interface {
+	// SyncBotHome gives a running home session a read-only copy of each of
+	// the bot's repos at its default branch, and drops copies of removed ones.
+	SyncBotHome(ctx context.Context, home domain.SessionID) error
+	// RemoveBotFolders removes a bot's whole folder.
+	RemoveBotFolders(ctx context.Context, id domain.BotID) error
+}
+
+// RepoInspector reads a local repo's facts when it is added to a bot.
+type RepoInspector interface {
+	InspectRepo(ctx context.Context, path string) (RepoFacts, error)
+}
+
+// RepoFacts are what adding a repo records: where it is on this machine, and
+// the origin and default branch that identify it across machines.
+type RepoFacts struct {
+	Path          string
+	OriginURL     string
+	DefaultBranch string
+}
+
+// Deps wires a Service.
+type Deps struct {
+	Store    Store
+	Sessions Sessions
+	Repos    RepoInspector
+	Folders  Folders
+	Logger   *slog.Logger
+	// Clock and NewID default to the wall clock and random UUIDs.
+	Clock func() time.Time
+	NewID func() string
+}
+
+// Service owns bot reads and writes.
+type Service struct {
+	store    Store
+	sessions Sessions
+	repos    RepoInspector
+	folders  Folders
+	logger   *slog.Logger
+	clock    func() time.Time
+	newID    func() string
+}
+
+// New builds a Service.
+func New(deps Deps) *Service {
+	s := &Service{
+		store:    deps.Store,
+		sessions: deps.Sessions,
+		repos:    deps.Repos,
+		folders:  deps.Folders,
+		logger:   deps.Logger,
+		clock:    deps.Clock,
+		newID:    deps.NewID,
+	}
+	if s.logger == nil {
+		s.logger = slog.Default()
+	}
+	if s.clock == nil {
+		s.clock = func() time.Time { return time.Now().UTC() }
+	}
+	if s.newID == nil {
+		s.newID = uuid.NewString
+	}
+	if s.repos == nil {
+		s.repos = GitRepos{}
+	}
+	return s
+}
+
+// RepoInput adds one existing local repo to a bot. Name is what
+// `ao spawn --repo` uses; empty derives it from the folder name.
+type RepoInput struct {
+	Name  string
+	Path  string
+	Setup domain.BotRepoSetup
+}
+
+// CreateInput is a new bot. Repos may be empty.
+type CreateInput struct {
+	Name      string
+	Color     string
+	Objective string
+	Settings  domain.BotSettings
+	Repos     []RepoInput
+}
+
+// UpdateInput changes a bot's definition. Nil fields are left as they are.
+type UpdateInput struct {
+	Name      *string
+	Color     *string
+	Objective *string
+	Settings  *domain.BotSettings
+}
+
+// ErrHomeSession wraps a failure to start a new bot's home session. The bot
+// is deleted, so no half-made bot is left behind.
+var ErrHomeSession = errors.New("could not start the bot's home session")
+
+// Create adds a bot with its repos and starts its home session in the bot's
+// own folder. Any failure after the bot row exists deletes it again.
+func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error) {
+	now := s.clock()
+	bot := domain.Bot{
+		ID:        domain.BotID(s.newID()),
+		OwnerID:   domain.LocalBotOwnerID,
+		Name:      strings.TrimSpace(in.Name),
+		Color:     strings.TrimSpace(in.Color),
+		Objective: strings.TrimSpace(in.Objective),
+		Settings:  in.Settings.Normalize(),
+		Runtime:   domain.BotRuntimeLocal,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := s.authorize(ctx, bot); err != nil {
+		return domain.Bot{}, err
+	}
+	if err := bot.Validate(); err != nil {
+		return domain.Bot{}, err
+	}
+	repos, err := s.resolveRepos(ctx, bot.ID, nil, in.Repos, now)
+	if err != nil {
+		return domain.Bot{}, err
+	}
+	if err := s.store.InsertBot(ctx, bot, repos); err != nil {
+		return domain.Bot{}, err
+	}
+	home, _, _, err := s.sessions.Spawn(ctx, ports.SpawnConfig{
+		Kind:                domain.KindBot,
+		BotID:               bot.ID,
+		DisplayName:         bot.Name,
+		DisplayNameExplicit: true,
+	})
+	if err != nil {
+		s.abandon(ctx, bot.ID)
+		return domain.Bot{}, fmt.Errorf("%w: %w", ErrHomeSession, err)
+	}
+	if err := s.store.SetBotHomeSession(ctx, bot.ID, home.ID, s.clock()); err != nil {
+		s.abandon(ctx, bot.ID)
+		return domain.Bot{}, fmt.Errorf("%w: %w", ErrHomeSession, err)
+	}
+	bot.HomeSessionID = home.ID
+	return bot, nil
+}
+
+// abandon deletes a bot whose creation failed part way, with any session it
+// got and its folder. It runs detached from the request so a cancelled
+// request still cleans up.
+func (s *Service) abandon(ctx context.Context, id domain.BotID) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := s.remove(ctx, id); err != nil {
+		s.logger.Warn("bot create: delete after failure", "bot", id, "error", err)
+	}
+}
+
+// Get returns one bot.
+func (s *Service) Get(ctx context.Context, id domain.BotID) (domain.Bot, error) {
+	bot, found, err := s.store.GetBot(ctx, id)
+	if err != nil {
+		return domain.Bot{}, err
+	}
+	if !found {
+		return domain.Bot{}, domain.ErrBotNotFound
+	}
+	if err := s.authorize(ctx, bot); err != nil {
+		return domain.Bot{}, err
+	}
+	return bot, nil
+}
+
+// List returns the caller's bots, oldest first.
+func (s *Service) List(ctx context.Context) ([]domain.Bot, error) {
+	return s.store.ListBots(ctx, s.owner(ctx))
+}
+
+// Repos returns one bot's repos.
+func (s *Service) Repos(ctx context.Context, id domain.BotID) ([]domain.BotRepo, error) {
+	if _, err := s.Get(ctx, id); err != nil {
+		return nil, err
+	}
+	return s.store.ListBotRepos(ctx, id)
+}
+
+// Update changes a bot's definition. When its objective or settings change,
+// the running home session is told instead of restarted.
+func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (domain.Bot, error) {
+	bot, err := s.Get(ctx, id)
+	if err != nil {
+		return domain.Bot{}, err
+	}
+	before := bot
+	if in.Name != nil {
+		bot.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Color != nil {
+		bot.Color = strings.TrimSpace(*in.Color)
+	}
+	if in.Objective != nil {
+		bot.Objective = strings.TrimSpace(*in.Objective)
+	}
+	if in.Settings != nil {
+		bot.Settings = in.Settings.Normalize()
+	}
+	if err := bot.Validate(); err != nil {
+		return domain.Bot{}, err
+	}
+	bot.UpdatedAt = s.clock()
+	found, err := s.store.UpdateBot(ctx, bot)
+	if err != nil {
+		return domain.Bot{}, err
+	}
+	if !found {
+		return domain.Bot{}, domain.ErrBotNotFound
+	}
+	if contextChanged(before, bot) {
+		s.sendContext(ctx, bot, nil)
+	}
+	return bot, nil
+}
+
+// ReplaceRepos makes repos the bot's whole repo list. A repo the bot keeps
+// (same name) keeps its id, so sessions working in it stay linked.
+func (s *Service) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoInput) ([]domain.BotRepo, error) {
+	bot, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := s.store.ListBotRepos(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := s.resolveRepos(ctx, id, existing, in, s.clock())
+	if err != nil {
+		return nil, err
+	}
+	stored, err := s.store.ReplaceBotRepos(ctx, id, repos)
+	if err != nil {
+		return nil, err
+	}
+	s.syncHome(ctx, bot)
+	s.sendContext(ctx, bot, stored)
+	return stored, nil
+}
+
+// Delete deletes a bot for good. A bot is never archived: deleting it kills
+// every session it has, home session and workers alike, removes the bot's
+// folder with every session's worktrees, then the bot with its repos. The
+// sessions stay in history, no longer linked to a bot, and their branches stay
+// in the repos. If a session or the folder cannot be removed the bot is kept,
+// so the delete can be retried.
+func (s *Service) Delete(ctx context.Context, id domain.BotID) error {
+	if _, err := s.Get(ctx, id); err != nil {
+		return err
+	}
+	return s.remove(ctx, id)
+}
+
+// remove is Delete without the access check.
+func (s *Service) remove(ctx context.Context, id domain.BotID) error {
+	if err := s.killSessions(ctx, id); err != nil {
+		return err
+	}
+	if s.folders != nil {
+		if err := s.folders.RemoveBotFolders(ctx, id); err != nil {
+			return fmt.Errorf("remove folder of bot %s: %w", id, err)
+		}
+	}
+	_, err := s.store.DeleteBot(ctx, id)
+	return err
+}
+
+// syncHome brings a running home session's repo copies in line with the
+// bot's repos. A stopped home session gets them when it next starts, so a
+// failure is only logged.
+func (s *Service) syncHome(ctx context.Context, bot domain.Bot) {
+	if s.folders == nil || bot.HomeSessionID == "" {
+		return
+	}
+	if err := s.folders.SyncBotHome(ctx, bot.HomeSessionID); err != nil {
+		s.logger.Warn("bot home: sync repo copies", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
+	}
+}
+
+// killSessions kills a bot's live sessions. The home session goes first so it
+// cannot start new workers while the rest are being killed; the list is read
+// again after it, to catch a worker it started meanwhile.
+func (s *Service) killSessions(ctx context.Context, id domain.BotID) error {
+	bot, _, err := s.store.GetBot(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, home := range []bool{true, false} {
+		sessions, err := s.store.ListSessionsByBot(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, rec := range sessions {
+			if rec.IsTerminated || home != (rec.ID == bot.HomeSessionID) {
+				continue
+			}
+			if _, err := s.sessions.Kill(ctx, rec.ID); err != nil {
+				return fmt.Errorf("kill session %s of bot %s: %w", rec.ID, id, err)
+			}
+		}
+	}
+	return nil
+}
+
+// sendContext tells a running home session about its new context. A home
+// session that is not running gets the same context from its system prompt
+// when it next starts, so a failed delivery is only logged.
+func (s *Service) sendContext(ctx context.Context, bot domain.Bot, repos []domain.BotRepo) {
+	if bot.HomeSessionID == "" {
+		return
+	}
+	if repos == nil {
+		var err error
+		if repos, err = s.store.ListBotRepos(ctx, bot.ID); err != nil {
+			s.logger.Warn("bot context: list repos", "bot", bot.ID, "error", err)
+			return
+		}
+	}
+	message := sessionmanager.BotContextUpdate(bot, repos)
+	if err := s.sessions.Send(ctx, bot.HomeSessionID, message, nil); err != nil {
+		s.logger.Info("bot context: home session not reachable; it reads the new context when it next starts",
+			"bot", bot.ID, "session", bot.HomeSessionID, "error", err)
+	}
+}
+
+// contextChanged reports whether anything the bot's prompt shows changed.
+// Name and color are only the bot's look.
+func contextChanged(before, after domain.Bot) bool {
+	return before.Objective != after.Objective ||
+		before.Settings.Rules != after.Settings.Rules ||
+		before.Settings.AskBeforeSessions != after.Settings.AskBeforeSessions
+}
+
+// authorize is the one access check every bot read and write goes through.
+// Locally every bot is the local user's, so it only refuses another owner's.
+func (s *Service) authorize(ctx context.Context, bot domain.Bot) error {
+	if bot.OwnerID != s.owner(ctx) {
+		return domain.ErrBotNotFound
+	}
+	return nil
+}
+
+// owner is who is asking. Until sharing exists it is always the local user.
+func (s *Service) owner(context.Context) string { return domain.LocalBotOwnerID }
+
+// resolveRepos inspects each new repo and assigns ids and names. existing
+// lets a kept repo keep its id and added time.
+func (s *Service) resolveRepos(ctx context.Context, botID domain.BotID, existing []domain.BotRepo, in []RepoInput, now time.Time) ([]domain.BotRepo, error) {
+	byName := make(map[string]domain.BotRepo, len(existing))
+	for _, repo := range existing {
+		byName[repo.Name] = repo
+	}
+	taken := make(map[string]bool, len(in))
+	out := make([]domain.BotRepo, 0, len(in))
+	for _, input := range in {
+		facts, err := s.repos.InspectRepo(ctx, input.Path)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, input.Path, err)
+		}
+		name := strings.TrimSpace(input.Name)
+		if name == "" {
+			name = uniqueRepoName(repoNameFromPath(facts.Path), taken)
+		}
+		if taken[name] {
+			return nil, fmt.Errorf("%w: %q", domain.ErrBotRepoNameExists, name)
+		}
+		taken[name] = true
+		repo := domain.BotRepo{
+			ID:            domain.BotRepoID(s.newID()),
+			BotID:         botID,
+			Name:          name,
+			Path:          facts.Path,
+			OriginURL:     facts.OriginURL,
+			DefaultBranch: facts.DefaultBranch,
+			Setup:         input.Setup,
+			AddedAt:       now,
+		}
+		if kept, ok := byName[name]; ok {
+			repo.ID = kept.ID
+			repo.AddedAt = kept.AddedAt
+		}
+		if err := repo.Validate(); err != nil {
+			return nil, err
+		}
+		out = append(out, repo)
+	}
+	return out, nil
+}
+
+var repoNameUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// repoNameFromPath derives a spawn name from a repo's folder name.
+func repoNameFromPath(path string) string {
+	name := repoNameUnsafe.ReplaceAllString(filepath.Base(path), "-")
+	name = strings.TrimLeft(name, "._-")
+	if len(name) > domain.MaxBotRepoNameLength {
+		name = name[:domain.MaxBotRepoNameLength]
+	}
+	if name == "" {
+		name = "repo"
+	}
+	return name
+}
+
+func uniqueRepoName(base string, taken map[string]bool) string {
+	if !taken[base] {
+		return base
+	}
+	for n := 2; ; n++ {
+		suffix := fmt.Sprintf("-%d", n)
+		candidate := base
+		if len(candidate)+len(suffix) > domain.MaxBotRepoNameLength {
+			candidate = candidate[:domain.MaxBotRepoNameLength-len(suffix)]
+		}
+		candidate += suffix
+		if !taken[candidate] {
+			return candidate
+		}
+	}
+}

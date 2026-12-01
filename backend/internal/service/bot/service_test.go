@@ -1,0 +1,528 @@
+package bot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+type fakeStore struct {
+	bots     map[domain.BotID]domain.Bot
+	repos    map[domain.BotID][]domain.BotRepo
+	sessions []domain.SessionRecord
+	deleted  []domain.BotID
+}
+
+func newFakeStore() *fakeStore {
+	return &fakeStore{bots: map[domain.BotID]domain.Bot{}, repos: map[domain.BotID][]domain.BotRepo{}}
+}
+
+func (f *fakeStore) InsertBot(_ context.Context, bot domain.Bot, repos []domain.BotRepo) error {
+	f.bots[bot.ID] = bot
+	f.repos[bot.ID] = repos
+	return nil
+}
+
+func (f *fakeStore) GetBot(_ context.Context, id domain.BotID) (domain.Bot, bool, error) {
+	bot, ok := f.bots[id]
+	return bot, ok, nil
+}
+
+func (f *fakeStore) ListBots(_ context.Context, owner string) ([]domain.Bot, error) {
+	var out []domain.Bot
+	for _, bot := range f.bots {
+		if bot.OwnerID == owner {
+			out = append(out, bot)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) UpdateBot(_ context.Context, bot domain.Bot) (bool, error) {
+	old, ok := f.bots[bot.ID]
+	if !ok {
+		return false, nil
+	}
+	bot.HomeSessionID = old.HomeSessionID
+	f.bots[bot.ID] = bot
+	return true, nil
+}
+
+func (f *fakeStore) SetBotHomeSession(_ context.Context, id domain.BotID, sid domain.SessionID, _ time.Time) error {
+	bot := f.bots[id]
+	bot.HomeSessionID = sid
+	f.bots[id] = bot
+	return nil
+}
+
+func (f *fakeStore) DeleteBot(_ context.Context, id domain.BotID) (bool, error) {
+	if _, ok := f.bots[id]; !ok {
+		return false, nil
+	}
+	delete(f.bots, id)
+	delete(f.repos, id)
+	f.deleted = append(f.deleted, id)
+	for i := range f.sessions {
+		if f.sessions[i].BotID == id {
+			f.sessions[i].BotID = ""
+		}
+	}
+	return true, nil
+}
+
+func (f *fakeStore) ListSessionsByBot(_ context.Context, id domain.BotID) ([]domain.SessionRecord, error) {
+	var out []domain.SessionRecord
+	for _, rec := range f.sessions {
+		if rec.BotID == id {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	for _, rec := range f.sessions {
+		if rec.ID == id {
+			return rec, true, nil
+		}
+	}
+	return domain.SessionRecord{}, false, nil
+}
+
+func (f *fakeStore) ListBotRepos(_ context.Context, id domain.BotID) ([]domain.BotRepo, error) {
+	return f.repos[id], nil
+}
+
+func (f *fakeStore) ReplaceBotRepos(_ context.Context, id domain.BotID, repos []domain.BotRepo) ([]domain.BotRepo, error) {
+	f.repos[id] = repos
+	return repos, nil
+}
+
+type fakeSessions struct {
+	store    *fakeStore
+	spawnErr error
+	killErr  error
+	spawned  []ports.SpawnConfig
+	sent     map[domain.SessionID][]string
+	killed   []domain.SessionID
+	restored []domain.SessionID
+	// events orders restores and sends against the folders' syncs.
+	events *[]string
+}
+
+func (f *fakeSessions) Restore(_ context.Context, id domain.SessionID) error {
+	f.restored = append(f.restored, id)
+	*f.events = append(*f.events, "restore "+string(id))
+	for i := range f.store.sessions {
+		if f.store.sessions[i].ID == id {
+			f.store.sessions[i].IsTerminated = false
+		}
+	}
+	return nil
+}
+
+type fakeFolders struct {
+	events    *[]string
+	removeErr error
+	removed   []domain.BotID
+}
+
+func (f *fakeFolders) SyncBotHome(_ context.Context, home domain.SessionID) error {
+	*f.events = append(*f.events, "sync "+string(home))
+	return nil
+}
+
+func (f *fakeFolders) RemoveBotFolders(_ context.Context, id domain.BotID) error {
+	if f.removeErr != nil {
+		return f.removeErr
+	}
+	f.removed = append(f.removed, id)
+	return nil
+}
+
+func (f *fakeSessions) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if f.spawnErr != nil {
+		return domain.Session{}, 0, 0, f.spawnErr
+	}
+	f.spawned = append(f.spawned, cfg)
+	id := domain.SessionID(fmt.Sprintf("home-%d", len(f.spawned)))
+	f.store.sessions = append(f.store.sessions, domain.SessionRecord{ID: id, Kind: cfg.Kind, BotID: cfg.BotID})
+	return domain.Session{ID: id}, 0, 0, nil
+}
+
+func (f *fakeSessions) Kill(_ context.Context, id domain.SessionID) (bool, error) {
+	if f.killErr != nil {
+		return false, f.killErr
+	}
+	f.killed = append(f.killed, id)
+	for i := range f.store.sessions {
+		if f.store.sessions[i].ID == id {
+			f.store.sessions[i].IsTerminated = true
+		}
+	}
+	return true, nil
+}
+
+func (f *fakeSessions) Send(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment) error {
+	if f.sent == nil {
+		f.sent = map[domain.SessionID][]string{}
+	}
+	f.sent[id] = append(f.sent[id], message)
+	*f.events = append(*f.events, "send "+string(id))
+	return nil
+}
+
+type fakeRepos struct{}
+
+func (fakeRepos) InspectRepo(_ context.Context, path string) (RepoFacts, error) {
+	if strings.Contains(path, "missing") {
+		return RepoFacts{}, errors.New("not a git repo")
+	}
+	return RepoFacts{Path: path, OriginURL: "git@example.com:" + filepath.Base(path), DefaultBranch: "main"}, nil
+}
+
+func newTestService(t *testing.T) (*Service, *fakeStore, *fakeSessions) {
+	svc, store, sessions, _ := newTestServiceWithFolders(t)
+	return svc, store, sessions
+}
+
+func newTestServiceWithFolders(t *testing.T) (*Service, *fakeStore, *fakeSessions, *fakeFolders) {
+	t.Helper()
+	store := newFakeStore()
+	events := &[]string{}
+	sessions := &fakeSessions{store: store, events: events}
+	folders := &fakeFolders{events: events}
+	n := 0
+	svc := New(Deps{
+		Store:    store,
+		Sessions: sessions,
+		Repos:    fakeRepos{},
+		Folders:  folders,
+		Clock:    func() time.Time { return time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC) },
+		NewID: func() string {
+			n++
+			return fmt.Sprintf("id-%d", n)
+		},
+	})
+	return svc, store, sessions, folders
+}
+
+func TestCreateStartsHomeSessionAndNamesRepos(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	bot, err := svc.Create(context.Background(), CreateInput{
+		Name:      "Sentry Fixer",
+		Color:     "blue",
+		Objective: "Fix Sentry errors",
+		Repos: []RepoInput{
+			{Path: "/src/web"},
+			{Path: "/other/web"},
+			{Name: "api", Path: "/src/api-server"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if bot.HomeSessionID != "home-1" || store.bots[bot.ID].HomeSessionID != "home-1" {
+		t.Fatalf("home session not recorded: %+v", store.bots[bot.ID])
+	}
+	if len(sessions.spawned) != 1 {
+		t.Fatalf("spawned %d sessions, want 1", len(sessions.spawned))
+	}
+	got := sessions.spawned[0]
+	if got.Kind != domain.KindBot || got.BotID != bot.ID || got.DisplayName != "Sentry Fixer" || got.ProjectID != "" {
+		t.Fatalf("home spawn config = %+v", got)
+	}
+	if bot.OwnerID != domain.LocalBotOwnerID || bot.Settings.Version != domain.BotSettingsVersion {
+		t.Fatalf("bot = %+v", bot)
+	}
+	var names []string
+	for _, repo := range store.repos[bot.ID] {
+		names = append(names, repo.Name)
+		if repo.BotID != bot.ID || repo.DefaultBranch != "main" || repo.OriginURL == "" {
+			t.Fatalf("repo = %+v", repo)
+		}
+	}
+	if strings.Join(names, ",") != "web,web-2,api" {
+		t.Fatalf("repo names = %v", names)
+	}
+}
+
+func TestCreateRejectsBadInputWithoutStoring(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	cases := []CreateInput{
+		{Name: "", Color: "blue"},
+		{Name: "ok", Color: "not a color"},
+		{Name: "ok", Color: "blue", Repos: []RepoInput{{Path: "/missing"}}},
+		{Name: "ok", Color: "blue", Repos: []RepoInput{{Name: "a", Path: "/x"}, {Name: "a", Path: "/y"}}},
+	}
+	for i, in := range cases {
+		if _, err := svc.Create(context.Background(), in); err == nil {
+			t.Fatalf("case %d: Create succeeded", i)
+		}
+	}
+	if len(store.bots) != 0 || len(sessions.spawned) != 0 {
+		t.Fatalf("stored %d bots, spawned %d", len(store.bots), len(sessions.spawned))
+	}
+}
+
+func TestCreateDeletesBotWhenHomeSessionFails(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	sessions.spawnErr = errors.New("no harness")
+	_, err := svc.Create(context.Background(), CreateInput{Name: "b", Color: "blue"})
+	if !errors.Is(err, ErrHomeSession) {
+		t.Fatalf("err = %v, want ErrHomeSession", err)
+	}
+	if len(store.deleted) != 1 {
+		t.Fatalf("deleted = %v", store.deleted)
+	}
+	bots, _ := svc.List(context.Background())
+	if len(bots) != 0 {
+		t.Fatalf("listed %d bots after failed create", len(bots))
+	}
+}
+
+func TestUpdateSendsContextOnlyWhenPromptChanges(t *testing.T) {
+	svc, _, sessions := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	color := "red"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Color: &color}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions.sent[bot.HomeSessionID]) != 0 {
+		t.Fatalf("color change sent context: %v", sessions.sent)
+	}
+	objective := "Keep CI green"
+	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &objective})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Color != "red" || updated.Objective != objective {
+		t.Fatalf("updated = %+v", updated)
+	}
+	msgs := sessions.sent[bot.HomeSessionID]
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "Keep CI green") || !strings.Contains(msgs[0], "`web`") {
+		t.Fatalf("context messages = %q", msgs)
+	}
+	bad := ""
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Name: &bad}); !errors.Is(err, domain.ErrInvalidBotName) {
+		t.Fatalf("empty name err = %v", err)
+	}
+}
+
+func TestReplaceReposKeepsIDsOfKeptRepos(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}, {Path: "/src/api"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := store.repos[bot.ID]
+	repos, err := svc.ReplaceRepos(ctx, bot.ID, []RepoInput{{Path: "/src/web"}, {Path: "/src/docs"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repos[0].Name != "web" || repos[0].ID != before[0].ID {
+		t.Fatalf("kept repo lost its id: before %+v after %+v", before[0], repos[0])
+	}
+	if repos[1].Name != "docs" || repos[1].ID == before[1].ID {
+		t.Fatalf("new repo = %+v", repos[1])
+	}
+	msgs := sessions.sent[bot.HomeSessionID]
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "`docs`") || strings.Contains(msgs[0], "`api`") {
+		t.Fatalf("context messages = %q", msgs)
+	}
+	// The home session's copies change before it is told about them.
+	if got := strings.Join(*sessions.events, ","); got != "sync home-1,send home-1" {
+		t.Fatalf("events = %s", got)
+	}
+}
+
+func TestDeleteKillsSessionsAndRemovesBot(t *testing.T) {
+	svc, store, sessions, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two workers, one already ended, and a session of another bot.
+	store.sessions = append(store.sessions,
+		domain.SessionRecord{ID: "w-live", Kind: domain.KindWorker, BotID: bot.ID},
+		domain.SessionRecord{ID: "w-done", Kind: domain.KindWorker, BotID: bot.ID, IsTerminated: true},
+		domain.SessionRecord{ID: "other", Kind: domain.KindWorker, BotID: "other-bot"},
+	)
+	if err := svc.Delete(ctx, bot.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if got := fmt.Sprint(sessions.killed); got != "[home-1 w-live]" {
+		t.Fatalf("killed = %s, want the home session first, then the live worker", got)
+	}
+	if _, err := svc.Get(ctx, bot.ID); !errors.Is(err, domain.ErrBotNotFound) {
+		t.Fatalf("Get after delete err = %v", err)
+	}
+	if fmt.Sprint(folders.removed) != fmt.Sprintf("[%s]", bot.ID) {
+		t.Fatalf("bot folders removed = %v", folders.removed)
+	}
+	if err := svc.Delete(ctx, bot.ID); !errors.Is(err, domain.ErrBotNotFound) {
+		t.Fatalf("second Delete err = %v", err)
+	}
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{}); !errors.Is(err, domain.ErrBotNotFound) {
+		t.Fatalf("Update after delete err = %v", err)
+	}
+}
+
+func TestDeleteKeepsBotWhenASessionCannotBeKilled(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions.killErr = errors.New("busy")
+	if err := svc.Delete(ctx, bot.ID); err == nil {
+		t.Fatal("Delete succeeded although the home session could not be killed")
+	}
+	if _, ok := store.bots[bot.ID]; !ok || len(store.deleted) != 0 {
+		t.Fatalf("bot removed after a failed kill: deleted=%v", store.deleted)
+	}
+}
+
+func TestDeleteKeepsBotWhenItsFolderCannotBeRemoved(t *testing.T) {
+	svc, store, _, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folders.removeErr = errors.New("busy")
+	if err := svc.Delete(ctx, bot.ID); err == nil {
+		t.Fatal("Delete succeeded although the folder could not be removed")
+	}
+	if _, ok := store.bots[bot.ID]; !ok {
+		t.Fatal("bot removed although its folder is still there")
+	}
+}
+
+func TestInvokeDeliversToTheHomeSessionInOrder(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []string{"fix the login crash", "  then bump deps  "} {
+		if err := svc.Invoke(ctx, bot.ID, InvokeInput{Message: msg}); err != nil {
+			t.Fatalf("Invoke: %v", err)
+		}
+	}
+	if got := sessions.sent[bot.HomeSessionID]; fmt.Sprint(got) != "[fix the login crash then bump deps]" {
+		t.Fatalf("home received %q", got)
+	}
+	if got := strings.Join(*sessions.events, ","); got != "sync home-1,send home-1,sync home-1,send home-1" {
+		t.Fatalf("events = %s; copies must be synced before each request", got)
+	}
+
+	// A stopped home session is brought back first; restore places its copies.
+	store.sessions[0].IsTerminated = true
+	*sessions.events = nil
+	if err := svc.Invoke(ctx, bot.ID, InvokeInput{Message: "again", From: "session w-1", Context: "The build fails on main."}); err != nil {
+		t.Fatalf("Invoke stopped home: %v", err)
+	}
+	if got := strings.Join(*sessions.events, ","); got != "restore home-1,send home-1" {
+		t.Fatalf("events = %s", got)
+	}
+	last := sessions.sent[bot.HomeSessionID][2]
+	for _, want := range []string{"Request from session w-1:", "again", "Context to work from:\nThe build fails on main."} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("invocation %q missing %q", last, want)
+		}
+	}
+
+	if err := svc.Invoke(ctx, bot.ID, InvokeInput{Message: "  "}); !errors.Is(err, ErrEmptyRequest) {
+		t.Fatalf("empty request err = %v", err)
+	}
+	if err := svc.Invoke(ctx, "nope", InvokeInput{Message: "hi"}); !errors.Is(err, domain.ErrBotNotFound) {
+		t.Fatalf("unknown bot err = %v", err)
+	}
+}
+
+func TestDeleteHidesAnotherOwnersBot(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	store.bots["x"] = domain.Bot{ID: "x", OwnerID: "someone-else", Name: "x", Color: "blue"}
+	if err := svc.Delete(context.Background(), "x"); !errors.Is(err, domain.ErrBotNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok := store.bots["x"]; !ok || len(sessions.killed) != 0 {
+		t.Fatal("another owner's bot was touched")
+	}
+	if _, err := svc.Get(context.Background(), "nope"); !errors.Is(err, domain.ErrBotNotFound) {
+		t.Fatalf("Get missing err = %v", err)
+	}
+}
+
+func TestGetHidesAnotherOwnersBot(t *testing.T) {
+	svc, store, _ := newTestService(t)
+	store.bots["x"] = domain.Bot{ID: "x", OwnerID: "someone-else", Name: "x", Color: "blue"}
+	if _, err := svc.Get(context.Background(), "x"); !errors.Is(err, domain.ErrBotNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRepoNameFromPath(t *testing.T) {
+	cases := map[string]string{
+		"/src/web":                        "web",
+		"/src/My Repo!":                   "My-Repo-",
+		"/src/.hidden":                    "hidden",
+		"/src/" + "日本":                    "repo",
+		"/src/" + strings.Repeat("a", 80): strings.Repeat("a", domain.MaxBotRepoNameLength),
+	}
+	for path, want := range cases {
+		if got := repoNameFromPath(path); got != want {
+			t.Errorf("repoNameFromPath(%q) = %q, want %q", path, got, want)
+		}
+		if err := domain.ValidateBotRepoName(repoNameFromPath(path)); err != nil {
+			t.Errorf("derived name for %q invalid: %v", path, err)
+		}
+	}
+}
+
+func TestGitReposInspect(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "https://example.com/repo.git"}} {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	facts, err := GitRepos{}.InspectRepo(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("InspectRepo: %v", err)
+	}
+	if facts.Path != repo || facts.OriginURL != "https://example.com/repo.git" {
+		t.Fatalf("facts = %+v", facts)
+	}
+	for _, bad := range []string{filepath.Join(repo, "sub"), dir, "relative/path", filepath.Join(dir, "missing")} {
+		if _, err := (GitRepos{}).InspectRepo(context.Background(), bad); err == nil {
+			t.Errorf("InspectRepo(%q) succeeded", bad)
+		}
+	}
+}
