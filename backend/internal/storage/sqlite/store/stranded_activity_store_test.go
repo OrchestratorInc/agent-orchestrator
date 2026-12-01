@@ -201,9 +201,9 @@ func TestSettleStrandedActivitiesLeavesInFlightAOActions(t *testing.T) {
 	}
 }
 
-// A background subagent's run is on the child's clock, so the ACP driver files it
-// with no turn (announced_subagents.go). Settling the parent's turn while the
-// child still runs leaves the row running, and the child's own end settles it.
+// A background subagent's step runs on the child's clock, so the ACP driver files
+// it with no turn (opencode_subagents.go). Settling the parent's turn while the
+// step still runs leaves it running, and the child's own completion settles it.
 func TestSettleTurnLeavesAChildStepWithNoTurnRunning(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()
@@ -297,5 +297,72 @@ func TestSettleStrandedActivitiesFailsADetachedChildsRunningRows(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s = %q, want %q", id, got, want)
 		}
+	}
+}
+
+// A project conversation rebound to a new session keeps one timeline, and its
+// turn-less child rows carry no session. The old controller's cleanup must
+// leave the replacement's running background child alone; the owner's own
+// cleanup still fails it.
+func TestCleanupOwnedControllerWorkLeavesAReboundConversationsDetachedRows(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "detached-rebind")
+	createSession := func() domain.SessionID {
+		t.Helper()
+		rec := sampleRecord("detached-rebind")
+		rec.Mode = domain.SessionModeChat
+		created, err := s.CreateSession(ctx, rec)
+		if err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+		return created.ID
+	}
+	oldSession := createSession()
+	conversation, err := s.CreateConversation(ctx, "detached-rebind-conversation",
+		domain.ConversationScopeProject, "detached-rebind", oldSession, histClock)
+	if err != nil {
+		t.Fatalf("CreateConversation(old): %v", err)
+	}
+	if err := s.ClaimChatControllerGeneration(ctx, oldSession, "old-generation"); err != nil {
+		t.Fatalf("ClaimChatControllerGeneration(old): %v", err)
+	}
+	newSession := createSession()
+	if _, err := s.CreateConversation(ctx, "ignored", domain.ConversationScopeProject,
+		"detached-rebind", newSession, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("CreateConversation(new): %v", err)
+	}
+	if err := s.ClaimChatControllerGeneration(ctx, newSession, "new-generation"); err != nil {
+		t.Fatalf("ClaimChatControllerGeneration(new): %v", err)
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+		ID: "subagent-run", Kind: domain.ActivityKindMCPTool, Status: domain.ActivityStatusRunning,
+		Summary: "SubagentRun", ProviderItemID: "subagent-run",
+		Detail: []byte(`{"parentProviderItemId":"call_launch","providerToolName":"SubagentRun"}`),
+	}, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("upsert run: %v", err)
+	}
+	read := func() domain.ActivityStatus {
+		t.Helper()
+		got, found, err := s.ActivityStatusByProviderItem(ctx, conversation.ID, "subagent-run")
+		if err != nil || !found {
+			t.Fatalf("read run: found=%v err=%v", found, err)
+		}
+		return got
+	}
+
+	if owned, err := s.CleanupOwnedControllerWork(ctx, oldSession, conversation.ID,
+		"old-generation", histClock.Add(2*time.Minute)); err != nil || !owned {
+		t.Fatalf("CleanupOwnedControllerWork(old): owned=%v err=%v", owned, err)
+	}
+	if got := read(); got != domain.ActivityStatusRunning {
+		t.Fatalf("replacement's run after the old controller's cleanup = %q, want running", got)
+	}
+	if owned, err := s.CleanupOwnedControllerWork(ctx, newSession, conversation.ID,
+		"new-generation", histClock.Add(3*time.Minute)); err != nil || !owned {
+		t.Fatalf("CleanupOwnedControllerWork(new): owned=%v err=%v", owned, err)
+	}
+	if got := read(); got != domain.ActivityStatusFailed {
+		t.Fatalf("run after its own controller's cleanup = %q, want failed", got)
 	}
 }
