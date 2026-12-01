@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -413,6 +415,10 @@ type hostCall struct{ auth, expectedHost, caller, body string }
 func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method+" "+r.URL.Path == "GET /api/v1/identity" {
+			_, _ = io.WriteString(w, `{"hostId":"h_b","apiVersion":1}`)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		*calls = append(*calls, hostCall{r.Header.Get("Authorization"), r.Header.Get("X-AO-Expected-Host-ID"), r.Header.Get(caller.Header), string(body)})
 		switch {
@@ -437,7 +443,12 @@ func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Serve
 func TestHostFlagRunsTheCommandOnTheAccountsMachine(t *testing.T) {
 	var calls []hostCall
 	remote := remoteDaemon(t, "tok-new", &calls)
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusMisdirectedRequest) }))
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("the account token went to another machine: %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"hostId":"h_other","apiVersion":1}`)
+	}))
 	t.Cleanup(other.Close)
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
@@ -478,6 +489,74 @@ func TestHostFlagStaysOnTheMachineTheNameFirstMatched(t *testing.T) {
 	f.signIn(t, accountHost{HostID: "h_a", Label: "build", URL: moved.URL, Token: "tok-a"})
 	if _, err := f.exec(t, "project", "ls", "--host", "build"); err == nil || len(calls) != 0 {
 		t.Fatalf("err = %v, calls to the other machine = %d; want an error and none", err, len(calls))
+	}
+}
+
+func TestHostFlagDoesNotResendAWriteThatMayHaveArrived(t *testing.T) {
+	var posts atomic.Int32
+	dropAfterReading := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			_, _ = io.WriteString(w, `{"hostId":"h_b","apiVersion":1}`)
+			return
+		}
+		posts.Add(1)
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		_ = conn.Close()
+	})
+	saved, listed := httptest.NewServer(dropAfterReading), httptest.NewServer(dropAfterReading)
+	t.Cleanup(saved.Close)
+	t.Cleanup(listed.Close)
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + listed.URL + `","token":"tok"}]`}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: saved.URL, Token: "tok"})
+	clearCallerEnv(t)
+	if _, err := f.exec(t, "send", "--session", "rd-1", "--message", "hi", "--host", "box"); err == nil || posts.Load() != 1 {
+		t.Fatalf("err = %v, sends = %d; want an error and exactly one send", err, posts.Load())
+	}
+}
+
+func TestHostFlagMustNameAMachine(t *testing.T) {
+	f := &linkFixture{}
+	f.start(t)
+	f.signIn(t)
+	if _, err := f.exec(t, "project", "ls", "--host", " "); err == nil || !strings.Contains(err.Error(), "--host is empty") {
+		t.Fatalf("err = %v, want the empty --host usage error", err)
+	}
+}
+
+func TestHostFlagKeepsFollowUpHintsOnThatMachine(t *testing.T) {
+	got := (&commandContext{host: "h_b"}).onHost("run `ao task start s-1` then `ao send --session s-1`")
+	if want := "run `ao task start s-1 --host h_b` then `ao send --session s-1 --host h_b`"; got != want {
+		t.Fatalf("hint = %q, want %q", got, want)
+	}
+}
+
+func TestSavingHostsDoesNotUndoALogoutOrAnotherLogin(t *testing.T) {
+	f := &linkFixture{}
+	f.start(t)
+	f.signIn(t)
+	started, err := readCLILogin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.exec(t, "logout"); err != nil {
+		t.Fatal(err)
+	}
+	addHosts := func(l *cliLogin) { l.Hosts = []accountHost{{HostID: "h_b"}} }
+	if _, err := updateCLILogin(context.Background(), started, addHosts); !errors.Is(err, errNotSignedIn) {
+		t.Fatalf("err = %v, want %v", err, errNotSignedIn)
+	}
+	if login, _ := readCLILogin(); login != nil {
+		t.Fatalf("logout undone: %+v", login)
+	}
+	f.signIn(t)
+	other := *started
+	other.UserID = "user_2"
+	if _, err := updateCLILogin(context.Background(), &other, addHosts); err == nil {
+		t.Fatal("saved over another account's sign-in")
+	}
+	if login, _ := readCLILogin(); login == nil || len(login.Hosts) != 0 {
+		t.Fatalf("sign-in = %+v, want it unchanged", login)
 	}
 }
 

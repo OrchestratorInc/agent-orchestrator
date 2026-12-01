@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -251,6 +252,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
 			}
 			ctx.fromSession = callerSession()
+			if cmd.Flags().Changed("host") && strings.TrimSpace(ctx.host) == "" {
+				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`")}
+			}
 			if ctx.host != "" {
 				host, err := ctx.resolveHost(cmd.Context(), false)
 				if err != nil {
@@ -332,8 +336,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 type commandContext struct {
 	deps Deps
 	// host is --host: the account machine this command's daemon calls go to.
-	host        string
-	fromSession string
+	host          string
+	verifiedHosts sync.Map
+	fromSession   string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)

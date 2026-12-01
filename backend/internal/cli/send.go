@@ -168,9 +168,9 @@ func (c *commandContext) steerMessage(
 			if recoverOnly {
 				return fmt.Errorf("%w; delivery handle %s remains unresolved and was not resent", err, clientMessageID)
 			}
-			return fmt.Errorf(
-				"%w; recover this delivery without resending it: ao send --session %s --steer --recover-only --client-message-id %s",
-				err, strings.TrimPrefix(sessionPath, "sessions/"), clientMessageID)
+			return fmt.Errorf("%w; recover this delivery without resending it: %s", err, c.onHost(fmt.Sprintf(
+				"`ao send --session %s --steer --recover-only --client-message-id %s`",
+				strings.TrimPrefix(sessionPath, "sessions/"), clientMessageID)))
 		}
 		if errors.Is(err, errDaemonUnavailable) || !hasResponseErr || responseErr.StatusCode >= 500 {
 			return fmt.Errorf(

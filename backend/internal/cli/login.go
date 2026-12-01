@@ -20,6 +20,7 @@ import (
 	"rsc.io/qr"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
 
 // The AuthKit client the desktop signs in with. It is public configuration.
@@ -123,7 +124,13 @@ func newLogoutCommand(*commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unlock, err := lockCLILogin(cmd.Context())
+			if err != nil {
+				return err
+			}
+			err = os.Remove(path)
+			unlock()
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), "Signed out. If this machine is on your account, it stays there; `ao hosts devices revoke` removes it.")
@@ -161,7 +168,13 @@ func (c *commandContext) runLogin(ctx context.Context, out io.Writer, label stri
 		CloudURL: cloudBase, ClientID: clientID, RefreshToken: session.RefreshToken,
 		UserID: session.User.ID, Email: session.User.Email, Hosts: directory.Hosts,
 	}
-	if err := writeCLILogin(login); err != nil {
+	unlock, err := lockCLILogin(ctx)
+	if err != nil {
+		return err
+	}
+	err = writeCLILogin(login)
+	unlock()
+	if err != nil {
 		return err
 	}
 	var status remoteHostStatus
@@ -345,8 +358,50 @@ func (c *commandContext) accountSession(ctx context.Context) (*cliLogin, workOSD
 	if err != nil {
 		return nil, workOSDeviceSession{}, err
 	}
-	login.RefreshToken = session.RefreshToken
-	return login, session, writeCLILogin(login)
+	used := login.RefreshToken
+	login, err = updateCLILogin(ctx, login, func(latest *cliLogin) {
+		if latest.RefreshToken == used {
+			latest.RefreshToken = session.RefreshToken
+		}
+	})
+	return login, session, err
+}
+
+func lockCLILogin(ctx context.Context) (func(), error) {
+	path, err := cliLoginPath()
+	if err != nil {
+		return nil, err
+	}
+	lock, err := datadirlock.AcquireNamed(ctx, filepath.Dir(path), "cli-login.lock", 30*time.Second)
+	switch {
+	case errors.Is(err, datadirlock.ErrUnsupported):
+		return func() {}, nil
+	case errors.Is(err, datadirlock.ErrLocked):
+		return nil, errors.New("another ao command is saving this machine's sign-in; try again")
+	case err != nil:
+		return nil, err
+	}
+	return func() { _ = lock.Release() }, nil
+}
+
+func updateCLILogin(ctx context.Context, from *cliLogin, change func(*cliLogin)) (*cliLogin, error) {
+	unlock, err := lockCLILogin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	latest, err := readCLILogin()
+	if err != nil {
+		return nil, err
+	}
+	if latest == nil {
+		return nil, errNotSignedIn
+	}
+	if latest.UserID != from.UserID || latest.CloudURL != from.CloudURL {
+		return nil, errors.New("this machine signed in to another account while the command ran; run it again")
+	}
+	change(latest)
+	return latest, writeCLILogin(latest)
 }
 
 func refreshWorkOSSession(ctx context.Context, login *cliLogin) (workOSDeviceSession, error) {
@@ -378,11 +433,7 @@ func (c *commandContext) refreshAccountHosts(ctx context.Context) (*cliLogin, er
 	if err != nil {
 		return nil, err
 	}
-	if latest, err := readCLILogin(); err == nil && latest != nil {
-		login = latest
-	}
-	login.Hosts = directory.Hosts
-	return login, writeCLILogin(login)
+	return updateCLILogin(ctx, login, func(latest *cliLogin) { latest.Hosts = directory.Hosts })
 }
 
 func readAccountHosts(ctx context.Context, cloudBase, accessToken string) (accountHostDirectory, error) {
