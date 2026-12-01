@@ -483,4 +483,31 @@ describe("Antigravity subagents", () => {
 		expect(readSubagent(agyLaunch, [read], true).state).toBe("working");
 		expect(readSubagent(agyLaunch, [read], false).state).toBe("unknown");
 	});
+
+	const run = (id: string, status: ConversationActivity["status"], sequence: number) =>
+		step(id, "tool-agy", { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+	const report = (id: string, message: string, sequence: number) => ({ ...handback(id, "tool-agy", message), sequence });
+
+	it("reads a child as working while its run is open, with no step running", () => {
+		const read = step("read", "tool-agy", { activityKind: "mcp_tool", summary: "File a.txt", sequence: 3 });
+		expect(readSubagent(agyLaunch, [run("run-1", "running", 2), read], false)).toMatchObject({ state: "working", steps: [read] });
+		expect(readSubagent(agyLaunch, [run("run-1", "running", 2), read], false, true).state).not.toBe("working");
+	});
+
+	// agy exited mid-step: a new controller fails the child's turn-less rows.
+	it("reads a child whose run failed with no report as unknown, not working", () => {
+		const read = step("read", "tool-agy", { activityKind: "mcp_tool", summary: "File a.txt", status: "failed", sequence: 3 });
+		expect(readSubagent(agyLaunch, [run("run-1", "failed", 2), read], false).state).toBe("unknown");
+	});
+
+	it("takes the second report, and reads the run between the reports as working", () => {
+		const first = [run("run-1", "completed", 2), report("hb-1", "alpha", 3)];
+		const working = [...first, run("run-2", "running", 4), step("ls", "tool-agy", { sequence: 5 })];
+		expect(readSubagent(agyLaunch, working, false).state).toBe("working");
+
+		const second = [...first, run("run-2", "completed", 4), step("ls", "tool-agy", { sequence: 5 }), report("hb-2", "beta", 6)];
+		const agent = readSubagent(agyLaunch, second, false);
+		expect(agent).toMatchObject({ state: "done", report: "beta" });
+		expect(agent.steps.map((item) => item.id)).toEqual(["hb-1", "ls"]);
+	});
 });

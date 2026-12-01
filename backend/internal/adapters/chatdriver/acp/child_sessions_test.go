@@ -106,6 +106,8 @@ func childSessionUpdate(t *testing.T, agent *fakeAgent, session string, update a
 	}
 }
 
+// nextChildActivity returns the next activity other than a child's run, which
+// the tests of runs read with childEvents.
 func nextChildActivity(t *testing.T, conv *conversation) ports.ChatEvent {
 	t.Helper()
 	deadline := time.After(3 * time.Second)
@@ -114,6 +116,9 @@ func nextChildActivity(t *testing.T, conv *conversation) ports.ChatEvent {
 		case event := <-conv.Events():
 			switch event.Kind {
 			case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted, ports.ChatEventActivityText:
+				if event.Summary == childSessionRunTool {
+					continue
+				}
 				return event
 			}
 		case <-deadline:
@@ -227,6 +232,12 @@ func TestChildSessionFilesItsWorkUnderItsLaunch(t *testing.T) {
 		t.Fatalf("launch completion = %#v", done)
 	}
 
+	// The child's run opens with its first tool call.
+	run := nextChildRun(t, conv)
+	if rd := childDetail(t, run); rd["providerToolName"] != childSessionRunTool || rd["parentProviderItemId"] != "call-launch" ||
+		run.ProviderTurnID != "" || run.ActivityStatus != domain.ActivityStatusRunning {
+		t.Fatalf("child run = %#v %s", run, run.Detail)
+	}
 	read := nextChildActivity(t, conv)
 	if read.ProviderItemID != conv.childItemID("child-1", "call-read") || read.ProviderTurnID != "" ||
 		childDetail(t, read)["parentProviderItemId"] != "call-launch" {
@@ -620,5 +631,134 @@ func TestChildSessionLoadThatFailsIsTriedAgain(t *testing.T) {
 	defer agent.mu.Unlock()
 	if agent.loadCalls != 2 {
 		t.Fatalf("loaded %d times", agent.loadCalls)
+	}
+}
+
+// nextChildRun returns the next event of a child's run.
+func nextChildRun(t *testing.T, conv *conversation) ports.ChatEvent {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case event := <-conv.Events():
+			if event.Summary == childSessionRunTool {
+				return event
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for a child's run")
+			return ports.ChatEvent{}
+		}
+	}
+}
+
+// childEvents gathers the activities the conversation emits until it goes quiet.
+func childEvents(t *testing.T, conv *conversation) []ports.ChatEvent {
+	t.Helper()
+	var events []ports.ChatEvent
+	for {
+		select {
+		case event := <-conv.Events():
+			switch event.Kind {
+			case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted, ports.ChatEventActivityText:
+				events = append(events, event)
+			}
+		case <-time.After(300 * time.Millisecond):
+			return events
+		}
+	}
+}
+
+func childEventsNamed(t *testing.T, events []ports.ChatEvent, tool string) []ports.ChatEvent {
+	t.Helper()
+	var out []ports.ChatEvent
+	for _, event := range events {
+		if childDetail(t, event)["providerToolName"] == tool {
+			out = append(out, event)
+		}
+	}
+	return out
+}
+
+func canHibernate(t *testing.T, conv *conversation) bool {
+	t.Helper()
+	ok, err := conv.CanHibernate(context.Background())
+	if err != nil {
+		t.Fatalf("CanHibernate: %v", err)
+	}
+	return ok
+}
+
+// A child's run spans its first tool call to its report, so the launch reads
+// as working between steps once the parent's turn has ended, and the
+// conversation does not hibernate under it. What the child says after its
+// report starts no run.
+func TestChildSessionRunSpansItsWorkToItsReport(t *testing.T) {
+	records := newChildSessionRecords()
+	records.record(childTestParent, "call-launch", "child-1")
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+	conv.mu.Lock()
+	conv.activeTurn = ""
+	conv.mu.Unlock()
+
+	childSessionUpdate(t, agent, "child-1", childRead("call-read"))
+	childSessionUpdate(t, agent, "child-1", childSays("Reading it."))
+	events := childEvents(t, conv)
+	runs := childEventsNamed(t, events, childSessionRunTool)
+	if len(runs) != 1 || runs[0].Kind != ports.ChatEventActivityStarted || runs[0].ActivityStatus != domain.ActivityStatusRunning ||
+		runs[0].ProviderTurnID != "" || childDetail(t, runs[0])["parentProviderItemId"] != "call-launch" {
+		t.Fatalf("runs = %#v", runs)
+	}
+	if events[0].ProviderItemID != runs[0].ProviderItemID {
+		t.Fatalf("the run opened after the step it covers: %#v", events)
+	}
+	if canHibernate(t, conv) {
+		t.Fatal("conversation can hibernate while its child runs")
+	}
+
+	childSessionUpdate(t, agent, "child-1", childSendsMessage("call-send", childTestParent, "alpha"))
+	childSessionUpdate(t, agent, "child-1", childSays("Sent."))
+	events = childEvents(t, conv)
+	ended := childEventsNamed(t, events, childSessionRunTool)
+	if len(ended) != 1 || ended[0].ProviderItemID != runs[0].ProviderItemID ||
+		ended[0].Kind != ports.ChatEventActivityCompleted || ended[0].ActivityStatus != domain.ActivityStatusCompleted {
+		t.Fatalf("run end = %#v", ended)
+	}
+	if handbacks := childEventsNamed(t, events, childSessionHandbackTool); len(handbacks) != 1 {
+		t.Fatalf("hand-backs = %#v", handbacks)
+	}
+	if !canHibernate(t, conv) {
+		t.Fatal("conversation cannot hibernate after its child reported")
+	}
+}
+
+// A child can report more than once, as when its parent sends it more work.
+// Each report is an item of its own, so the second does not overwrite the
+// first, and the work between them is a run of its own.
+func TestChildSessionReportsEachOnItsOwn(t *testing.T) {
+	records := newChildSessionRecords()
+	records.record(childTestParent, "call-launch", "child-1")
+	agent, conv, _ := startWithChildSessions(t, records.sessions())
+
+	childSessionUpdate(t, agent, "child-1", childRead("call-read"))
+	childSessionUpdate(t, agent, "child-1", childSendsMessage("call-send-1", childTestParent, "first"))
+	first := childEvents(t, conv)
+	childSessionUpdate(t, agent, "child-1", childRead("call-read-2"))
+	childSessionUpdate(t, agent, "child-1", childSendsMessage("call-send-2", childTestParent, "second"))
+	second := childEvents(t, conv)
+
+	firstReports, secondReports := childEventsNamed(t, first, childSessionHandbackTool), childEventsNamed(t, second, childSessionHandbackTool)
+	if len(firstReports) != 1 || len(secondReports) != 1 {
+		t.Fatalf("hand-backs = %#v then %#v", firstReports, secondReports)
+	}
+	if firstReports[0].ProviderItemID == secondReports[0].ProviderItemID {
+		t.Fatalf("both reports are item %q", firstReports[0].ProviderItemID)
+	}
+	input, _ := childDetail(t, secondReports[0])["input"].(map[string]any)
+	if input["message"] != "second" || childDetail(t, secondReports[0])["parentProviderItemId"] != "call-launch" {
+		t.Fatalf("second hand-back = %s", secondReports[0].Detail)
+	}
+	firstRuns, secondRuns := childEventsNamed(t, first, childSessionRunTool), childEventsNamed(t, second, childSessionRunTool)
+	if len(firstRuns) != 2 || len(secondRuns) != 2 || firstRuns[0].ProviderItemID == secondRuns[0].ProviderItemID {
+		t.Fatalf("runs = %#v then %#v", firstRuns, secondRuns)
 	}
 }

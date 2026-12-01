@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +32,9 @@ import (
 //     because the child runs on its own clock and a step filed on the parent's
 //     turn would be settled with it;
 //   - what it says becomes nested "Subagent response" steps;
-//   - its report to the parent becomes a SubagentHandback step.
+//   - its report to the parent becomes a SubagentHandback step, one per report;
+//   - a SubagentRun step runs from the child's first tool call to its report,
+//     so the child reads as working between steps after the parent's turn.
 //
 // The renderer groups those by parentProviderItemId (subagent-team.ts), so the
 // timeline needs no agent-specific code.
@@ -70,6 +73,10 @@ const (
 	// childSessionHandbackTool marks the child's report to its launch, the name
 	// the renderer already reads for Claude's hand-back.
 	childSessionHandbackTool = "SubagentHandback"
+	// childSessionRunTool marks one run of a child under its launch, from its
+	// first tool call to its report. It is how the renderer knows a child is
+	// working while it has no step running.
+	childSessionRunTool = "SubagentRun"
 	// childSessionFindTimeout bounds how long a completed launch waits for the
 	// agent to record the session it started; the agent writes it at once.
 	childSessionFindTimeout = 30 * time.Second
@@ -112,6 +119,12 @@ type childSessionState struct {
 	// attachment's alone, and never take an earlier message's name.
 	adopted    map[string]struct{}
 	attachment string
+	// run names each child's run in progress, and runs counts the runs a child
+	// has started since it was loaded, which names them stably across loads as
+	// messages are. titles is each launch's title, for the run's background task.
+	run    map[string]string
+	runs   map[string]int
+	titles map[string]string
 }
 
 type childSaying struct{ id, text string }
@@ -128,6 +141,9 @@ func (c *conversation) childStateLocked() *childSessionState {
 			said:     map[string]*childSaying{},
 			messages: map[string]int{},
 			adopted:  map[string]struct{}{},
+			run:      map[string]string{},
+			runs:     map[string]int{},
+			titles:   map[string]string{},
 			// Random, not the clock, which can step back and name two
 			// attachments alike.
 			attachment: uuid.NewString(),
@@ -185,7 +201,8 @@ func (c *conversation) observeChildLaunch(tool *toolState, session string) {
 	if c.childSessions == nil || tool.status != acpsdk.ToolCallStatusCompleted || session == "" {
 		return
 	}
-	if _, ok := c.childSessions.Launch(childCallView(tool)); !ok {
+	launch, ok := c.childSessions.Launch(childCallView(tool))
+	if !ok {
 		return
 	}
 	c.mu.Lock()
@@ -196,6 +213,7 @@ func (c *conversation) observeChildLaunch(tool *toolState, session string) {
 		return
 	}
 	s.finding[item] = struct{}{}
+	s.titles[item] = launch.Title
 	c.mu.Unlock()
 	go c.findChildSession(session, tool.id, item)
 }
@@ -275,13 +293,22 @@ func (c *conversation) followChildSession(child string) {
 	forget := func(registered bool) {
 		c.mu.Lock()
 		s := c.childStateLocked()
+		launch := s.launchOf[child]
 		delete(s.said, child)
 		delete(s.messages, child)
-		if !registered {
+		delete(s.runs, child)
+		if registered {
+			// The next load replays the open run under the same name.
+			delete(s.run, child)
+		} else {
 			delete(s.launchOf, child)
 			delete(s.parentOf, child)
 		}
 		c.mu.Unlock()
+		if !registered {
+			// Nothing more of a child let go is followed, so its run ends here.
+			c.endChildRun(child, launch, domain.ActivityStatusFailed, c.sourceEmitter(""))
+		}
 	}
 	for attempt := 1; ; attempt++ {
 		err := c.loadChildSession(child)
@@ -452,7 +479,8 @@ func (c *conversation) childUpdate(child, launch string, params acpsdk.SessionNo
 		c.mu.Unlock()
 		if report, ok := c.childSessions.Report(childCallView(tool), parent); ok {
 			if tool.status == acpsdk.ToolCallStatusCompleted {
-				emit(c.childHandbackEvent(launch, report))
+				c.endChildRun(child, launch, domain.ActivityStatusCompleted, emit)
+				emit(c.childHandbackEvent(launch, tool.id, report))
 				return
 			}
 			// A report still in flight shows once it lands, as the hand-back. One
@@ -460,6 +488,8 @@ func (c *conversation) childUpdate(child, launch string, params acpsdk.SessionNo
 			if !toolTerminal(tool.status) {
 				return
 			}
+		} else {
+			c.childWorking(child, launch, true, emit)
 		}
 		event := c.toolEvent("", tool, toolTerminal(tool.status))
 		event.ProviderItemID = c.childItemID(child, tool.id)
@@ -488,6 +518,7 @@ func (c *conversation) childUpdate(child, launch string, params acpsdk.SessionNo
 		text := strings.TrimSpace(said.text)
 		id := said.id
 		c.mu.Unlock()
+		c.childWorking(child, launch, false, emit)
 		// Nothing on the wire says a child's message is over, so each piece settles
 		// it with the text so far: a message the child stops at stays complete.
 		detail, _ := json.Marshal(map[string]any{"parentProviderItemId": launch, "nestedAgent": true})
@@ -499,10 +530,82 @@ func (c *conversation) childUpdate(child, launch string, params acpsdk.SessionNo
 	}
 }
 
-// childHandbackEvent is a child's report to the launch that started it, named
-// by its item id. A child that reports again replaces its report, so the
-// latest one stands.
-func (c *conversation) childHandbackEvent(launch, message string) ports.ChatEvent {
+// childWorking opens a run of child under launch when opens is set and none is
+// open, and keeps an open run from reading as stale. A run's first tool call
+// opens it, not what the child says: after its report a child can still say it
+// is done, which starts no work.
+func (c *conversation) childWorking(child, launch string, opens bool, emit func(ports.ChatEvent)) {
+	c.mu.Lock()
+	s := c.childStateLocked()
+	run, open := s.run[child]
+	if !open && opens {
+		s.runs[child]++
+		run = strconv.Itoa(s.runs[child])
+		if _, adopted := s.adopted[child]; adopted {
+			// Named under this attachment, as an adopted child's messages are.
+			run = s.attachment + ":" + run
+		}
+		s.run[child] = run
+	}
+	title := s.titles[launch]
+	c.mu.Unlock()
+	if !open && !opens {
+		return
+	}
+	// An open run counts as a background task, so the conversation does not
+	// hibernate under the child (CanHibernate).
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{
+		ID: childRunTaskID(child), RunID: run, Kind: "agent", Description: title, State: "running",
+	}, time.Now())
+	if !open {
+		emit(c.childRunEvent(launch, run, domain.ActivityStatusRunning))
+	}
+}
+
+// endChildRun closes child's open run, if any, with status.
+func (c *conversation) endChildRun(child, launch string, status domain.ActivityStatus, emit func(ports.ChatEvent)) {
+	c.mu.Lock()
+	s := c.childStateLocked()
+	run, open := s.run[child]
+	delete(s.run, child)
+	c.mu.Unlock()
+	if !open || launch == "" {
+		return
+	}
+	state := "completed"
+	if status == domain.ActivityStatusFailed {
+		state = "failed"
+	}
+	c.backgroundObserved.Finish(childRunTaskID(child), state, time.Now())
+	emit(c.childRunEvent(launch, run, status))
+}
+
+// childRunEvent opens or ends one run of a child under its launch. It carries
+// no turn: the child runs on its own clock.
+func (c *conversation) childRunEvent(launch, run string, status domain.ActivityStatus) ports.ChatEvent {
+	detail, _ := json.Marshal(map[string]any{
+		"parentProviderItemId": launch,
+		"providerToolName":     childSessionRunTool,
+	})
+	event := ports.ChatEvent{
+		Kind:           ports.ChatEventActivityCompleted,
+		ProviderItemID: c.providerItemID("subagent-run:" + lengthPrefixedTuple(launch, run)),
+		ActivityKind:   domain.ActivityKindMCPTool, ActivityStatus: status,
+		Summary: childSessionRunTool, Detail: detail,
+	}
+	if status == domain.ActivityStatusRunning {
+		event.Kind = ports.ChatEventActivityStarted
+	}
+	return event
+}
+
+func childRunTaskID(child string) string { return "subagent-session:" + child }
+
+// childHandbackEvent is a child's report to the launch that started it. Each
+// report is an item of its own, named by the report's tool call, which a replay
+// of the child's history names alike: a child that reports again adds a report
+// rather than overwriting its first, and the latest one stands.
+func (c *conversation) childHandbackEvent(launch, call, message string) ports.ChatEvent {
 	detail := map[string]any{
 		"parentProviderItemId": launch,
 		"providerToolName":     childSessionHandbackTool,
@@ -513,7 +616,7 @@ func (c *conversation) childHandbackEvent(launch, message string) ports.ChatEven
 	encoded, _ := json.Marshal(detail)
 	return ports.ChatEvent{
 		Kind:           ports.ChatEventActivityCompleted,
-		ProviderItemID: c.providerItemID("subagent-handback:" + launch),
+		ProviderItemID: c.providerItemID("subagent-handback:" + lengthPrefixedTuple(launch, call)),
 		ActivityKind:   domain.ActivityKindMCPTool, ActivityStatus: domain.ActivityStatusCompleted,
 		Summary: childSessionHandbackTool, Detail: encoded,
 	}
