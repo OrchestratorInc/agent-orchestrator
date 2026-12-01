@@ -26,6 +26,13 @@ describe("latestBotMessagePreview", () => {
 		])?.text).toBe("Shown");
 	});
 
+	it("keeps automation the user authored, like the bot chat", () => {
+		expect(latestBotMessagePreview([
+			message({ sequence: 1, text: "Earlier" }),
+			message({ sequence: 2, role: "user", origin: "automation", authoredByUser: true, text: "Scheduled ask" }),
+		])?.text).toBe("Scheduled ask");
+	});
+
 	it("flattens the text to one line and skips blank messages", () => {
 		expect(latestBotMessagePreview([
 			message({ sequence: 1, text: "First line\n\n  second   line " }),
