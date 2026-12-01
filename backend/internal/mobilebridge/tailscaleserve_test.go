@@ -23,7 +23,14 @@ type recordingRunner struct {
 
 func (r *recordingRunner) run(ctx context.Context, args ...string) ([]byte, error) {
 	r.calls = append(r.calls, args)
+	if strings.Join(args, " ") == "status --json" {
+		return selfStatus("prasads-macbook-pro.tail057d04.ts.net"), nil
+	}
 	return []byte(r.out), r.err
+}
+
+func selfStatus(name string) []byte {
+	return []byte(fmt.Sprintf(`{"BackendState":"Running","Self":{"DNSName":%q}}`, name+"."))
 }
 
 func TestServeApplyIssuesExpectedArgv(t *testing.T) {
@@ -114,8 +121,11 @@ func TestServeApplyPropagatesError(t *testing.T) {
 func rootHeldBy(proxy string) TailscaleRunner {
 	status := fmt.Sprintf(`{"TCP":{"443":{"HTTPS":true}},"Web":{"host.ts.net:443":{"Handlers":{"/":{"Proxy":%q}}}}}`, proxy)
 	return func(ctx context.Context, args ...string) ([]byte, error) {
-		if strings.Join(args, " ") == "serve status --json" {
+		switch strings.Join(args, " ") {
+		case "serve status --json":
 			return []byte(status), nil
+		case "status --json":
+			return selfStatus("host.ts.net"), nil
 		}
 		return nil, nil
 	}
@@ -181,5 +191,25 @@ func TestServeClearLeavesAnotherLiveRoute(t *testing.T) {
 	}}
 	if err := s.Clear(context.Background(), 3011); err != nil || cleared {
 		t.Fatalf("Clear = %v, cleared = %v; want another app's live route left alone", err, cleared)
+	}
+}
+
+func TestServeIgnoresARouteLeftUnderAnEarlierName(t *testing.T) {
+	other := fmt.Sprintf("http://127.0.0.1:%d", liveLoopbackPort(t))
+	status := fmt.Sprintf(`{"TCP":{"443":{"HTTPS":true}},"Web":{"host-2.ts.net:443":{"Handlers":{"/":{"Proxy":%q}}}}}`, other)
+	s := &Serve{Run: func(ctx context.Context, args ...string) ([]byte, error) {
+		switch strings.Join(args, " ") {
+		case "serve status --json":
+			return []byte(status), nil
+		case "status --json":
+			return selfStatus("host-3.ts.net"), nil
+		}
+		return nil, nil
+	}}
+	if err := s.Apply(context.Background(), 3011); err != nil {
+		t.Fatalf("Apply = %v, want the route under host-2 ignored", err)
+	}
+	if got := s.Target(context.Background()); got != 0 {
+		t.Errorf("Target = %d, want 0", got)
 	}
 }

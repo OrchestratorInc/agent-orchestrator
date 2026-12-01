@@ -77,75 +77,60 @@ func (s *Serve) Clear(ctx context.Context, bridgePort int) error {
 // undeterminable. Callers compare it against the live bridge port to detect a
 // stale config left by a crash or an out-of-band edit.
 func (s *Serve) Target(ctx context.Context) int {
-	out, err := s.run(ctx, "serve", "status", "--json")
+	_, _, root, err := s.root(ctx)
+	if err != nil || root == nil {
+		return 0
+	}
+	u, err := url.Parse(root.Proxy)
 	if err != nil {
 		return 0
 	}
-	var parsed struct {
-		Web map[string]struct {
-			Handlers map[string]struct{ Proxy string } `json:"Handlers"`
-		} `json:"Web"`
-	}
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		return 0
-	}
-	// parsed.Web is keyed "hostname:port". A user may also run `tailscale serve`
-	// for something unrelated on another port (e.g. --https=8443); skip any site
-	// not on :443 so its handler is never mistaken for AO's proxy target — Go
-	// map iteration order would otherwise make that pick random.
-	for key, site := range parsed.Web {
-		if !strings.HasSuffix(key, ":443") {
-			continue
-		}
-		for _, h := range site.Handlers {
-			u, err := url.Parse(h.Proxy)
-			if err != nil {
-				continue
-			}
-			if port, err := strconv.Atoi(u.Port()); err == nil {
-				return port
-			}
-		}
-	}
-	return 0
+	port, _ := strconv.Atoi(u.Port())
+	return port
 }
 
 // Holder reports what already serves the root of the tailnet's HTTPS :443 —
 // a proxy target, a path, or a TCP forward — or "" when nothing does, or only a
 // loopback proxy whose port has no listener left (an unclean exit leaves one).
 func (s *Serve) Holder(ctx context.Context) (string, error) {
+	key, forward, root, err := s.root(ctx)
+	switch {
+	case err != nil:
+		return "", err
+	case forward != "":
+		return forward, nil
+	case root == nil, root.Proxy != "" && deadLoopbackProxy(root.Proxy):
+		return "", nil
+	case root.Proxy != "":
+		return root.Proxy, nil
+	case root.Path != "":
+		return root.Path, nil
+	}
+	return key, nil
+}
+
+type serveHandler struct{ Proxy, Path, Text string }
+
+// root reads this computer's :443 root handler under its current tailnet name.
+func (s *Serve) root(ctx context.Context) (key, forward string, root *serveHandler, err error) {
 	out, err := s.run(ctx, "serve", "status", "--json")
 	if err != nil || strings.TrimSpace(string(out)) == "" {
-		return "", err
+		return "", "", nil, err
 	}
 	var parsed struct {
 		TCP map[string]struct{ TCPForward string } `json:"TCP"`
 		Web map[string]struct {
-			Handlers map[string]struct{ Proxy, Path, Text string } `json:"Handlers"`
+			Handlers map[string]serveHandler `json:"Handlers"`
 		} `json:"Web"`
 	}
 	if err := json.Unmarshal(out, &parsed); err != nil {
-		return "", err
+		return "", "", nil, err
 	}
-	if forward := parsed.TCP["443"].TCPForward; forward != "" {
-		return forward, nil
+	key = queryTailscale(ctx, s.run).Name + ":443"
+	if handler, ok := parsed.Web[key].Handlers["/"]; ok {
+		root = &handler
 	}
-	for key, site := range parsed.Web {
-		root, ok := site.Handlers["/"]
-		if !strings.HasSuffix(key, ":443") || !ok {
-			continue
-		}
-		switch {
-		case root.Proxy != "" && deadLoopbackProxy(root.Proxy):
-			return "", nil
-		case root.Proxy != "":
-			return root.Proxy, nil
-		case root.Path != "":
-			return root.Path, nil
-		}
-		return key, nil
-	}
-	return "", nil
+	return key, parsed.TCP["443"].TCPForward, root, nil
 }
 
 func deadLoopbackProxy(proxy string) bool {

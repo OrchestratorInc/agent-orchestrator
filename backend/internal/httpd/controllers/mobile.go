@@ -1561,7 +1561,7 @@ func (b *BridgeService) probeTailscale(link string) error {
 	if b.ProbeTailscale != nil {
 		return b.ProbeTailscale(link)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	client := &http.Client{Timeout: 5 * time.Second}
 	for {
