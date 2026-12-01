@@ -243,10 +243,70 @@ func TestAChildReportsOnlyAfterEveryRowIsRead(t *testing.T) {
 	if len(first) != messagePage*maxMessagePages || len(ends(first)) != 0 || len(done) != 0 {
 		t.Fatalf("first read = %d updates, %d ends, done %v; want full pages and no report", len(first), len(ends(first)), done)
 	}
-	reader.Read(context.Background(), launch6)
+	// The rest of the backlog comes next, in order, still with no report.
+	rest, done := reader.Read(context.Background(), launch6)
+	if len(rest) != 3 || len(ends(rest)) != 0 || len(done) != 0 {
+		t.Fatalf("second read = %d updates, %d ends, done %v; want the last three rows and no report", len(rest), len(ends(rest)), done)
+	}
+	for i, update := range rest {
+		want := fmt.Sprintf("step %d", messagePage*maxMessagePages+i)
+		if chunk := update.Update.AgentMessageChunk; chunk == nil || chunk.Content.Text.Text != want {
+			t.Fatalf("row %d = %+v; want %q", i, update.Update, want)
+		}
+	}
 	updates, done := reader.Read(context.Background(), launch6)
-	if got := ends(updates); len(got) != 1 || len(done) != 1 {
-		t.Fatalf("ends = %+v, done %v; want the report once the backlog is read", got, done)
+	if got := ends(updates); len(updates) != 1 || len(got) != 1 || got[0].Report != fmt.Sprintf("step %d", rows-1) || len(done) != 1 {
+		t.Fatalf("ends = %+v, done %v; want only the report, the final reply, once the backlog is read", got, done)
+	}
+}
+
+func TestAFailedExitIsAFailedStepAndAMeaningfulOneIsNot(t *testing.T) {
+	path, db := stateDB(t)
+	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'running', '{"session_id": "child-1"}')`)
+	for _, row := range [][2]string{
+		{"call_1", `{"output": "no such file", "exit_code": 2, "error": null}`},
+		{"call_2", `{"output": "", "exit_code": 1, "exit_code_meaning": "No matches found", "error": null}`},
+		{"call_3", `{"output": "ok", "exit_code": 0, "error": null}`},
+	} {
+		run(t, db, `INSERT INTO messages (session_id, role, content, tool_call_id, tool_name) VALUES ('child-1', 'tool', ?, ?, 'terminal')`, row[1], row[0])
+	}
+	updates, _ := newStateReader(path).Read(context.Background(), launch6)
+	if len(updates) != 3 {
+		t.Fatalf("updates = %+v", updates)
+	}
+	failed := updates[0].Update.ToolCallUpdate
+	if *failed.Status != acpsdk.ToolCallStatusFailed || failed.RawOutput != "no such file" {
+		t.Fatalf("failed exit = %+v; want Failed with its output", failed)
+	}
+	if exit, _ := failed.Meta["terminal_exit"].(map[string]any); exit["exit_code"] != float64(2) {
+		t.Fatalf("failed exit meta = %v; want its exit code kept", failed.Meta)
+	}
+	for _, update := range updates[1:] {
+		if call := update.Update.ToolCallUpdate; *call.Status != acpsdk.ToolCallStatusCompleted || call.Meta != nil {
+			t.Fatalf("%s = %+v; want Completed", call.ToolCallId, call)
+		}
+	}
+}
+
+func TestTheSummaryIsTheChildsDelegationsEvenUnderNewerMentions(t *testing.T) {
+	noSummaryWait(t)
+	path, db := stateDB(t)
+	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'completed', '{"session_id": "child-1"}')`)
+	run(t, db, `INSERT INTO async_delegations VALUES ('deleg_1', '{"results": [{"summary": "Mine.", "subagent_id": "sa-0-a"}]}', 1)`)
+	for i := range 5 {
+		run(t, db, `INSERT INTO async_delegations VALUES (?, '{"results": [{"summary": "About sa-0-a.", "subagent_id": "sa-9-z"}]}', ?)`,
+			fmt.Sprintf("deleg_later_%d", i), 10+i)
+	}
+	for _, launch := range [][]acpdriver.FollowedLaunch{
+		launch6,
+		// A dispatch with no delegation id still finds the result listing the child.
+		{{ID: "call_7", Result: `{"status": "dispatched", "subagent_ids": ["sa-0-a"]}`}},
+	} {
+		reader := newStateReader(path)
+		updates, _ := reader.Read(context.Background(), launch)
+		if got := ends(updates); len(got) != 1 || got[0].Report != "Mine." {
+			t.Fatalf("%s ends = %+v; want the child's own summary", launch[0].ID, got)
+		}
 	}
 }
 

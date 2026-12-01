@@ -242,12 +242,16 @@ func TestStoredUpdatesNameTheirChild(t *testing.T) {
 	} {
 		conv.fileStoredUpdate(follower, update)
 	}
-	for _, want := range []string{"sa-0-a", "sa-0-b", "sa-0-a"} {
-		e := <-conv.events
-		var detail map[string]any
-		_ = json.Unmarshal(e.Detail, &detail)
-		if detail["childId"] != want || detail["parentProviderItemId"] != conv.providerItemID("call_6") {
-			t.Fatalf("%s detail = %v; want childId %s under the launch", e.Summary, detail, want)
+	// The updates file synchronously: whatever is missing fails, never blocks.
+	filed := drainEvents(conv)
+	want := []string{"sa-0-a", "sa-0-b", "sa-0-a"}
+	if len(filed) != len(want) {
+		t.Fatalf("filed %d events, want %d: %+v", len(filed), len(want), filed)
+	}
+	for i, e := range filed {
+		detail := eventDetail(e)
+		if detail["childId"] != want[i] || detail["parentProviderItemId"] != conv.providerItemID("call_6") {
+			t.Fatalf("%s detail = %v; want childId %s under the launch", e.Summary, detail, want[i])
 		}
 	}
 }
@@ -330,9 +334,11 @@ func TestStoredChildRunsFromItsDispatchToItsEnd(t *testing.T) {
 	conv.observeStoredLaunch(tool, "turn-1", tool.content)
 	launch := conv.providerItemID("call_6")
 	opened := drainEvents(conv)
+	// The run carries no turn: settling the delegation's turn, right after the
+	// dispatch, would otherwise end it while the child works.
 	if len(opened) != 1 || opened[0].Summary != storedRunTool || opened[0].ActivityStatus != domain.ActivityStatusRunning ||
-		eventDetail(opened[0])["parentProviderItemId"] != launch || opened[0].ProviderTurnID != "turn-1" {
-		t.Fatalf("opened = %+v; want one running SubagentRun under the launch, on its turn", opened)
+		eventDetail(opened[0])["parentProviderItemId"] != launch || opened[0].ProviderTurnID != "" {
+		t.Fatalf("opened = %+v; want one running SubagentRun under the launch, with no turn", opened)
 	}
 	if !conv.backgroundObserved.Active(time.Now(), time.Hour) {
 		t.Fatal("an open run must keep the conversation from hibernating")
@@ -344,7 +350,7 @@ func TestStoredChildRunsFromItsDispatchToItsEnd(t *testing.T) {
 	conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-a", End: &StoredEnd{Run: "sa-a", Status: domain.ActivityStatusCompleted, Report: "Done."}})
 	ended := drainEvents(conv)
 	if len(ended) != 2 || ended[0].ProviderItemID != opened[0].ProviderItemID || ended[0].ActivityStatus != domain.ActivityStatusCompleted ||
-		ended[1].Summary != storedHandbackTool || eventDetail(ended[1])["parentProviderItemId"] != launch {
+		ended[0].ProviderTurnID != "" || ended[1].Summary != storedHandbackTool || eventDetail(ended[1])["parentProviderItemId"] != launch {
 		t.Fatalf("ended = %+v; want the run closed, then the hand-back under the launch", ended)
 	}
 	if conv.backgroundObserved.Active(time.Now(), time.Hour) {
@@ -421,5 +427,42 @@ func TestEachChildOfABatchIsALaunchOfItsOwnAndEndsOnItsOwn(t *testing.T) {
 	if len(last) != 2 || last[0].ProviderItemID != runs[launches["Read B"]] || last[0].ActivityStatus != domain.ActivityStatusFailed ||
 		eventDetail(last[1])["parentProviderItemId"] != launches["Read B"] {
 		t.Fatalf("B's end = %+v; want its run failed and its hand-back under its launch", last)
+	}
+}
+
+func TestStoredLaunchKeepsItsDispatchAndPromptAcrossLaterUpdates(t *testing.T) {
+	conv := dispatchingConversation()
+	t.Cleanup(func() { close(conv.closing) })
+	launch := conv.storedSubagents.Launch
+	conv.storedSubagents.Launch = func(call StoredCall) (StoredLaunch, bool) {
+		shown, ok := launch(call)
+		if call.Text == "Delegating task: Read A" {
+			shown.Prompt = "Read A"
+		}
+		return shown, ok
+	}
+	tool := delegateTool("")
+	tool.content = []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("Delegating task: Read A"))}
+	conv.observeStoredLaunch(tool, "turn-1", tool.content)
+	tool.status = acpsdk.ToolCallStatusCompleted
+	tool.content = []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("dispatched a"))}
+	conv.observeStoredLaunch(tool, "turn-1", tool.content)
+
+	// The dispatch replaced the start text; the launch keeps the task it gave.
+	detail := map[string]any{}
+	conv.decorateStoredLaunch(tool, detail)
+	encoded, _ := json.Marshal(detail)
+	_ = json.Unmarshal(encoded, &detail)
+	if input, _ := detail["input"].(map[string]any); input["prompt"] != "Read A" {
+		t.Fatalf("detail = %v; want the start text's prompt kept", detail)
+	}
+
+	// A later update with no result of its own keeps the dispatch read.
+	conv.observeStoredLaunch(tool, "turn-1", nil)
+	conv.mu.Lock()
+	got := conv.stored.launches["call_6"].result
+	conv.mu.Unlock()
+	if got != "dispatched a" {
+		t.Fatalf("result = %q; want the dispatch kept", got)
 	}
 }

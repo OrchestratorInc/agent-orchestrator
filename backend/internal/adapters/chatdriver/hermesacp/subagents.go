@@ -145,8 +145,9 @@ const (
 var summaryWait = 30 * time.Second
 
 type dispatched struct {
-	Status      string   `json:"status"`
-	SubagentIDs []string `json:"subagent_ids"`
+	Status       string   `json:"status"`
+	DelegationID string   `json:"delegation_id"`
+	SubagentIDs  []string `json:"subagent_ids"`
 }
 
 func (r *stateReader) open() *sql.DB {
@@ -188,7 +189,7 @@ func (r *stateReader) Read(ctx context.Context, launches []acpdriver.FollowedLau
 		}
 		allEnded := true
 		for _, subagent := range result.SubagentIDs {
-			childUpdates, ended := r.readChild(ctx, db, launch.ID, subagent)
+			childUpdates, ended := r.readChild(ctx, db, launch.ID, result.DelegationID, subagent)
 			updates = append(updates, childUpdates...)
 			allEnded = allEnded && ended
 		}
@@ -203,7 +204,7 @@ func (r *stateReader) Read(ctx context.Context, launches []acpdriver.FollowedLau
 // ended and been reported. A child reports only once every row it wrote has
 // been read, and once Hermes has written its summary, or summaryWait has
 // passed without one.
-func (r *stateReader) readChild(ctx context.Context, db *sql.DB, launch, subagent string) ([]acpdriver.StoredUpdate, bool) {
+func (r *stateReader) readChild(ctx context.Context, db *sql.DB, launch, delegation, subagent string) ([]acpdriver.StoredUpdate, bool) {
 	if r.ended[subagent] {
 		return nil, true
 	}
@@ -226,7 +227,7 @@ func (r *stateReader) readChild(ctx context.Context, db *sql.DB, launch, subagen
 	if !ended || !caughtUp {
 		return updates, false
 	}
-	report := r.summary(ctx, db, subagent)
+	report := r.summary(ctx, db, delegation, subagent)
 	if report == "" {
 		// Hermes writes the summary when it delivers the delegation's result,
 		// which can come after the child's record ends.
@@ -338,25 +339,54 @@ func (r *stateReader) readMessagePage(ctx context.Context, db *sql.DB, launch, s
 			}
 			status := acpsdk.ToolCallStatusCompleted
 			var result map[string]any
+			var exit *float64
 			if json.Unmarshal([]byte(content), &result) == nil && result["error"] != nil {
 				status = acpsdk.ToolCallStatusFailed
+			} else if code, failed := failedExit(result); failed {
+				status, exit = acpsdk.ToolCallStatusFailed, &code
 			}
 			output := content
 			if text, ok := result["output"].(string); ok {
 				output = text
 			}
-			add(acpsdk.UpdateToolCall(acpsdk.ToolCallId(toolCallID), acpsdk.WithUpdateStatus(status),
+			update := acpsdk.UpdateToolCall(acpsdk.ToolCallId(toolCallID), acpsdk.WithUpdateStatus(status),
 				acpsdk.WithUpdateRawOutput(output),
-				acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))})))
+				acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))}))
+			if exit != nil {
+				// The exit code the output text leaves out, as hermes acp reports
+				// a terminal's.
+				update.ToolCallUpdate.Meta = map[string]any{"terminal_exit": map[string]any{"exit_code": *exit}}
+			}
+			add(update)
 		}
 	}
 	return out, read, rows.Err() == nil
 }
 
+// failedExit is a tool result's exit code, and whether it is a failure: a
+// nonzero exit Hermes gives no meaning for. A meaning marks an exit that is not
+// a failure, such as grep finding nothing.
+func failedExit(result map[string]any) (float64, bool) {
+	code, ok := result["exit_code"].(float64)
+	if !ok || code == 0 {
+		return 0, false
+	}
+	meaning, _ := result["exit_code_meaning"].(string)
+	return code, strings.TrimSpace(meaning) == ""
+}
+
 // summary is the child's summary from its delegation's result, if it has one.
-func (r *stateReader) summary(ctx context.Context, db *sql.DB, subagent string) string {
-	rows, err := db.QueryContext(ctx, `SELECT COALESCE(result_json, '') FROM async_delegations WHERE result_json LIKE ? ORDER BY updated_at DESC LIMIT 4`,
-		"%"+subagent+"%")
+// The dispatch names the delegation; without that name, only results that
+// list the child are candidates.
+func (r *stateReader) summary(ctx context.Context, db *sql.DB, delegation, subagent string) string {
+	query, arg := `SELECT COALESCE(result_json, '') FROM async_delegations WHERE delegation_id = ?`, delegation
+	if delegation == "" {
+		query, arg = `SELECT COALESCE(result_json, '') FROM async_delegations
+			WHERE json_valid(result_json) AND EXISTS (
+				SELECT 1 FROM json_each(result_json, '$.results') AS item WHERE json_extract(item.value, '$.subagent_id') = ?)
+			ORDER BY updated_at DESC LIMIT 4`, subagent
+	}
+	rows, err := db.QueryContext(ctx, query, arg)
 	if err != nil {
 		return ""
 	}
