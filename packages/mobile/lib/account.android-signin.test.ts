@@ -459,3 +459,21 @@ it("lets a cancelled attempt's late callback leave a newer sign-in alone", async
 	await flush();
 	expect(newer).toMatchObject({ state: "resolved", value: PERSON });
 });
+
+// The same callback twice in a row, before the first has started its
+// exchange: the second is still that sign-in's, and fails nothing.
+it("takes the same callback delivered twice back to back as one sign-in", async () => {
+	const { account, redirectSystemPath } = await load();
+	const answer = heldExchange();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	redirectSystemPath({ path: callback(state), initial: false });
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	expect(account.getAccountState().kind).toBe("signing-in");
+	answer.resolve();
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: PERSON });
+	expect(exchanges).toHaveLength(1);
+});

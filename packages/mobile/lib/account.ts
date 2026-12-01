@@ -484,6 +484,8 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	});
 	if (!owns() || match === "cancelled") return null;
 	if (!match) {
+		// A duplicate of a callback that is still being exchanged: that sign-in finishes it.
+		if (completing.has(attemptState)) return null;
 		// The URL a cold start reads can be an old callback the activity kept
 		// (plugins/withAndroidKeepNewIntent): that is no sign-in failing.
 		if (!coldStart && (state.kind === "signing-in" || waiter)) await failSignIn(new AoError("ACCOUNT_SIGN_IN_UNVERIFIED", "This sign-in couldn't be verified. Try again."));
