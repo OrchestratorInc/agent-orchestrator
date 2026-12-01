@@ -9058,7 +9058,7 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 						// Rise with the heading, on the heading's curve, fading in a little behind it.
 						animate={{ opacity: 1, y: 0, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.slow, delay: 0.06, ease: EASE_OUT } } }}
 						// Sink with the heading; the fade finishes before they reach the composer.
-						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: [0.4, 0, 1, 1] } } }}
+						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
 					>
 						<ul aria-label={t(label)} className="flex flex-wrap justify-center gap-2 pb-4">
 							{chips(onPick)}
