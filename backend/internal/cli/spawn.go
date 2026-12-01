@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
@@ -139,6 +140,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if err := checkBotSpawn(&opts); err != nil {
 					return err
 				}
+			} else if botScratchSpawn(opts) {
+				if err := checkBotScratchSpawn(&opts); err != nil {
+					return err
+				}
+				botWorker = true
 			}
 			if opts.standalone {
 				if opts.kind == "orchestrator" {
@@ -289,7 +295,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		return pflag.NormalizedName(name)
 	})
 	f.StringVar(&opts.project, "project", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
-	f.StringArrayVar(&opts.repos, "repo", nil, "Inside a bot's session: a bot repo the worker works in (repeat for work that spans repos). The bot's agent is used unless --agent is given")
+	f.StringArrayVar(&opts.repos, "repo", nil, "Inside a bot's session: a bot repo the worker works in (repeat for work that spans repos). Leave it out for a scratch worker with no repo. The bot's agent is used unless --agent is given")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
 	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
 	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")
@@ -565,6 +571,29 @@ func withProvisionErrorID(reason, errorID string) string {
 		return reason + " [error " + id.Display() + "]"
 	}
 	return reason
+}
+
+// botScratchSpawn reports `ao spawn` without --repo inside a bot's session:
+// a scratch worker for the bot, in a plain folder with no repo. --project and
+// --standalone keep their usual meaning there.
+func botScratchSpawn(opts spawnOptions) bool {
+	return strings.TrimSpace(os.Getenv(sessionenv.EnvBotID)) != "" &&
+		strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" &&
+		!opts.standalone && strings.TrimSpace(opts.project) == ""
+}
+
+// checkBotScratchSpawn refuses flags a scratch worker has no use for: it has
+// no repo, so no branch, base, issue or PR.
+func checkBotScratchSpawn(opts *spawnOptions) error {
+	if opts.kind != "" && opts.kind != "worker" {
+		return usageError{fmt.Errorf("a bot's session starts worker sessions only")}
+	}
+	if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.baseBranch) != "" ||
+		strings.TrimSpace(opts.issue) != "" || strings.TrimSpace(opts.claimPR) != "" {
+		return usageError{fmt.Errorf("a scratch worker has no repo, so no --branch, --base, --issue or --claim-pr; name a bot repo with --repo")}
+	}
+	opts.kind = "worker"
+	return nil
 }
 
 // checkBotSpawn validates `ao spawn --repo`: a worker a bot's session starts
