@@ -163,8 +163,6 @@ const STRIP_REQUEST_HEADERS = [
 	...HOP_BY_HOP_HEADERS,
 ];
 
-// The host's change stream, which it compresses only for a client that asks
-// (backend remote_compression.go).
 const EVENT_STREAM_PATH = /^\/api\/v1\/events(?:\?|$)/;
 
 // Nothing in this file may log a secret. Not the connection password, not the
@@ -292,11 +290,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		return out;
 	};
 
-	// Ask for the change stream compressed only where the host's bytes reach this
-	// proxy unchanged: a plain-HTTP (LAN) address, or inside the tunnel's
-	// WebSocket. An HTTPS intermediary such as Cloudflare's edge might hold back
-	// or re-encode a compressed stream. Each encoded chunk is relayed as it
-	// arrives, and Chromium's EventSource decodes every flushed frame at once.
+	// Opt in only where the host's bytes arrive unchanged (a LAN address or the tunnel's WebSocket):
+	// an HTTPS intermediary may hold back or re-encode a compressed stream.
 	const askForCompressedEvents = (headers: OutgoingHttpHeaders, path: string, kind: PreviewTarget["kind"] | undefined, direct: boolean): OutgoingHttpHeaders => {
 		if (direct && kind === undefined && EVENT_STREAM_PATH.test(path.slice(prefix.length))) headers["x-ao-event-stream-compression"] = "1";
 		return headers;

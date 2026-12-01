@@ -125,8 +125,6 @@ func TestRemoteJSONCompressionPreservesExistingEncoding(t *testing.T) {
 	}
 }
 
-// An event stream is compressed only when its client asks, and then every flush
-// must leave the frames written so far decodable while the stream stays open.
 func TestRemoteJSONCompressionFlushesEventStreams(t *testing.T) {
 	const first, second = "id: 1\nevent: session_updated\ndata: {}\n\n", "event: heartbeat\ndata: {}\n\n"
 	for _, tc := range []struct {

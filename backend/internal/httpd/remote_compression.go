@@ -19,22 +19,13 @@ import (
 // page and 35 µs more per refresh. Level 9 costs 2.7 times level 6's CPU for 1-3 more points.
 const remoteJSONCompressionLevel = 6
 
-// remoteEventStreamCompressionHeader is how a remote client asks for its event
-// stream compressed, with "1"; Accept-Encoding still picks the encoding. Without
-// it an event stream stays identity even when Accept-Encoding allows gzip: a
-// phone's HTTP stack advertises gzip on the app's behalf, and an intermediary
-// can hold back or re-encode a compressed stream, so only a client that knows
-// each flushed frame reaches its reader at once may ask. On a stream of change
-// notices, one gzip stream flushed per event sends each in about a tenth of
-// its bytes (about 330 B down to 32 B).
+// remoteEventStreamCompressionHeader set to "1" opts an event stream into compression. It is
+// opt-in because phones advertise gzip themselves and an intermediary may hold back a gzip stream.
 const remoteEventStreamCompressionHeader = "X-AO-Event-Stream-Compression"
 
-// remoteJSONCompression compresses remote JSON, and a remote event stream whose
-// client asks for it (remoteEventStreamCompressionHeader). Chi retains
-// responsibility for content types, existing encodings and streaming/upgrade
-// writer interfaces; its Flush ends a deflate block with a sync flush, so every
-// flushed event decodes on arrival. Its pinned version does not negotiate
-// Accept-Encoding quality values.
+// remoteJSONCompression compresses remote JSON and opted-in event streams. Chi retains responsibility
+// for content types, existing encodings and streaming/upgrade writer interfaces;
+// its pinned version does not negotiate Accept-Encoding quality values.
 func remoteJSONCompression(next http.Handler) http.Handler {
 	compressor := middleware.NewCompressor(remoteJSONCompressionLevel, "application/json", "text/event-stream")
 	// HTTP deflate requires zlib framing; chi's default encoder emits raw DEFLATE.
@@ -80,7 +71,7 @@ type remoteJSONResponseWriter struct {
 func (w *remoteJSONResponseWriter) WriteHeader(status int) {
 	if !w.wroteHeader {
 		w.wroteHeader = true
-		// Chi matches the media type exactly as written, without parameters.
+		// Match chi's check (media type as written, no parameters) so both agree on what gets encoded.
 		contentType, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";")
 		if w.uncompressed == nil {
 			addVary(w.Header(), "Accept-Encoding")
@@ -135,8 +126,6 @@ func (w *remoteJSONResponseWriter) Push(target string, opts *http.PushOptions) e
 
 func (w *remoteJSONResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// addVary names a request header the response varies by, unless Vary already
-// names it or is "*".
 func addVary(h http.Header, name string) {
 	for _, field := range h.Values("Vary") {
 		for _, token := range strings.Split(field, ",") {

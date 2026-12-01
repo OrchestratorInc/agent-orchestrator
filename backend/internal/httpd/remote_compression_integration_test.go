@@ -203,8 +203,6 @@ func TestLANManagerCompressionThroughTunnel(t *testing.T) {
 	}
 }
 
-// idleEventSource has nothing to replay: a stream from it carries only its
-// cursor, the live events a test publishes and heartbeats.
 type idleEventSource struct{}
 
 func (idleEventSource) EventsAfter(context.Context, int64, int) ([]cdc.Event, error) {
@@ -213,10 +211,6 @@ func (idleEventSource) EventsAfter(context.Context, int64, int) ([]cdc.Event, er
 
 func (idleEventSource) LatestSeq(context.Context) (int64, error) { return 0, nil }
 
-// The CDC stream as a remote desktop reads it, directly and through the
-// tunnel: compressed only when asked, each event and heartbeat decodable as
-// soon as it is flushed while the stream stays open, and never compressed by
-// the loopback listener.
 func TestLANManagerCompressesRequestedEventStreamOnWire(t *testing.T) {
 	restore := eventsHeartbeatInterval
 	eventsHeartbeatInterval = 100 * time.Millisecond
@@ -264,8 +258,7 @@ func TestLANManagerCompressesRequestedEventStreamOnWire(t *testing.T) {
 				}
 			}
 			frames := bufio.NewReader(body)
-			// The handler never ends the stream, so every frame read here decoded
-			// before the stream ended; a frame held back fails at ctx's deadline.
+			// The stream never ends, so a frame the encoder held back fails at ctx's deadline.
 			next := func() string {
 				var frame strings.Builder
 				for {
@@ -300,7 +293,6 @@ func TestLANManagerCompressesRequestedEventStreamOnWire(t *testing.T) {
 	}
 }
 
-// Asking for a compressed event stream leaves every other response as it was.
 func TestLANManagerEventStreamOptInLeavesJSONUnchanged(t *testing.T) {
 	body := strings.Repeat(`{"id":"scratch-session"}`, 200)
 	remote := NewMobileLAN(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -328,9 +320,7 @@ func TestLANManagerEventStreamOptInLeavesJSONUnchanged(t *testing.T) {
 	}
 }
 
-// eventStreamClient reaches router the way a client of route does: "remote"
-// over the LAN chain, "tunnel" as HTTP/2 inside the LAN WebSocket tunnel (the
-// desktop's path to an HTTPS host), and "loopback" on the local listener.
+// eventStreamClient: "tunnel" is HTTP/2 inside the LAN WebSocket, the desktop's path to an HTTPS host.
 func eventStreamClient(ctx context.Context, t *testing.T, router http.Handler, route string) (*http.Client, string) {
 	t.Helper()
 	remote := NewMobileLAN(router, "h_scratch", 0, discardLogger(), nil)

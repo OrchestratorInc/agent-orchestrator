@@ -343,7 +343,7 @@ describe("startRemoteProxy", () => {
 			return { status: 200, body: "{}" };
 		});
 		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
-		// The proxy alone decides: a renderer's own copy of the header never transits.
+		// A renderer's own copy of the header must not transit: the proxy decides.
 		const headers = { "x-ao-event-stream-compression": "1" };
 		for (const path of ["/api/v1/events?after=latest", "/api/v1/events", "/api/v1/events/x", "/api/v1/notifications/stream", "/api/v1/projects"]) {
 			await (await fetch(`${proxy.base}${path}`, { headers })).text();
@@ -1099,7 +1099,6 @@ describe("startRemoteProxy streams", () => {
 
 		const res = await fetch(`${proxy.base}/api/v1/events`);
 		expect(res.headers.get("content-encoding")).toBe("gzip");
-		// fetch decodes gzip as it arrives, as Chromium's EventSource does.
 		const reader = res.body!.getReader();
 		const started = Date.now();
 		const first = new TextDecoder().decode((await reader.read()).value);
@@ -1363,7 +1362,6 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 		await proxy.close();
 		await new Promise<void>((resolve) => secureUpstream?.close(() => resolve()));
 
-		// Plain HTTP/2 to an HTTPS host crosses whatever serves that address.
 		const direct = await startSecureUpstream(false);
 		proxy = await startRemoteProxy({ hostId: "h_workbox", label: "workbox", url: `https://127.0.0.1:${direct.port}`, password: "pw" });
 		await (await fetch(`${proxy.base}/api/v1/events?after=latest`)).text();
