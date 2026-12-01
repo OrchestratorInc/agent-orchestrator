@@ -19902,6 +19902,11 @@ components:
       type: object
     BrowserRemoteCommandResponse:
       properties:
+        change:
+          additionalProperties: {}
+          description: What a command that acted on the Browser panel's page changed
+            there.
+          type: object
         error:
           type: string
         files:

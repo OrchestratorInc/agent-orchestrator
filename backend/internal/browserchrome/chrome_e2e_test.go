@@ -136,21 +136,29 @@ func TestChromeE2E(t *testing.T) {
 		}
 	}
 
-	filled := run("act", map[string]interface{}{"instruction": "email", "action": "fill", "value": "me@example.com"})
-	if filled["outcome"] != "matched" {
-		t.Fatalf("fill act = %#v", filled)
+	// refFor finds an element's ref in a snapshot by its role and name.
+	refFor := func(snapshot map[string]interface{}, role, name string) string {
+		t.Helper()
+		refs, _ := snapshot["refs"].(map[string]interface{})
+		for ref, raw := range refs {
+			if info, _ := raw.(map[string]interface{}); info["role"] == role && info["name"] == name {
+				return ref
+			}
+		}
+		t.Fatalf("no %s %q in snapshot", role, name)
+		return ""
 	}
-	saved := run("act", map[string]interface{}{
-		"instruction":   "the save button",
-		"postcondition": map[string]interface{}{"kind": "text", "value": "Saved me@example.com"},
-	})
-	postcondition, _ := saved["postcondition"].(map[string]interface{})
-	if saved["outcome"] != "matched" || postcondition["status"] != "satisfied" {
-		t.Fatalf("save act = %#v", saved)
+	// refOnPage reads the current page's snapshot for an element's ref.
+	refOnPage := func(role, name string) string {
+		t.Helper()
+		return refFor(run("snapshot", map[string]interface{}{"interactive": true}), role, name)
 	}
-	if result, _ := saved["result"].(map[string]interface{}); result["inputTier"] != "trusted" {
-		t.Fatalf("save used %v input, want trusted", result["inputTier"])
+	run("fill", map[string]interface{}{"ref": refFor(snapshot, "textbox", "Email"), "text": "me@example.com"})
+	saved := run("click", map[string]interface{}{"ref": refFor(snapshot, "button", "Save")})
+	if saved["inputTier"] != "trusted" {
+		t.Fatalf("save used %v input, want trusted", saved["inputTier"])
 	}
+	run("wait", map[string]interface{}{"text": "Saved me@example.com", "timeoutMs": 5000})
 
 	run("press", map[string]interface{}{"key": "Enter"})
 	run("wait", map[string]interface{}{"text": "Enter pressed", "timeoutMs": 5000})
@@ -176,10 +184,7 @@ func TestChromeE2E(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(inside["text"]), `button "Inside frame"`) {
 		t.Fatalf("frame snapshot = %#v", inside)
 	}
-	frameClick := run("act", map[string]interface{}{"instruction": "inside frame button"})
-	if frameClick["outcome"] != "matched" {
-		t.Fatalf("frame act = %#v", frameClick)
-	}
+	run("click", map[string]interface{}{"ref": refFor(inside, "button", "Inside frame")})
 	run("frame", map[string]interface{}{"target": "main"})
 
 	shot := run("screenshot", map[string]interface{}{"annotate": true})
@@ -205,10 +210,7 @@ func TestChromeE2E(t *testing.T) {
 		t.Fatalf("console = %#v", console)
 	}
 
-	asked := run("act", map[string]interface{}{"instruction": "ask button", "postcondition": map[string]interface{}{"kind": "dialog"}})
-	if pc, _ := asked["postcondition"].(map[string]interface{}); pc["status"] != "satisfied" {
-		t.Fatalf("dialog act = %#v", asked)
-	}
+	run("click", map[string]interface{}{"ref": refOnPage("button", "Ask")})
 	if status := run("dialog", map[string]interface{}{"operation": "status"}); status["open"] != true || status["type"] != "confirm" {
 		t.Fatalf("dialog status = %#v", status)
 	}
@@ -264,9 +266,10 @@ func TestChromeE2E(t *testing.T) {
 		t.Helper()
 		return extension(fmt.Sprintf(`chrome.tabs.get(%d).then((tab) => ({ active: tab.active }))`, tabID))["active"].(bool)
 	}
-	run("act", map[string]interface{}{"instruction": "save button"})
+	save := refOnPage("button", "Save")
+	run("click", map[string]interface{}{"ref": save})
 	run("wait", map[string]interface{}{"text": "Saved", "timeoutMs": 5000})
-	if tier := inputTier(run("act", map[string]interface{}{"instruction": "save button"})); tier != "trusted" {
+	if tier := run("click", map[string]interface{}{"ref": save})["inputTier"]; tier != "trusted" {
 		t.Fatalf("input tier behind the user's tab = %v", tier)
 	}
 	if shot := run("screenshot", nil); shot["data"] == "" || shot["data"] == nil {
@@ -301,8 +304,8 @@ func TestChromeE2E(t *testing.T) {
 	if hidden["visibility"] != "hidden" {
 		t.Fatalf("minimized agent page visibility = %v, want hidden", hidden["visibility"])
 	}
-	run("act", map[string]interface{}{"instruction": "email", "action": "fill", "value": "hidden@example.com"})
-	if tier := inputTier(run("act", map[string]interface{}{"instruction": "save button"})); tier != "trusted" {
+	run("fill", map[string]interface{}{"ref": refOnPage("textbox", "Email"), "text": "hidden@example.com"})
+	if tier := run("click", map[string]interface{}{"ref": refOnPage("button", "Save")})["inputTier"]; tier != "trusted" {
 		t.Fatalf("input tier in a minimized window = %v", tier)
 	}
 	run("wait", map[string]interface{}{"text": "Saved hidden@example.com", "timeoutMs": 5000})
@@ -448,11 +451,6 @@ func evalInExtension(ctx context.Context, cdp, expression string) (map[string]in
 }
 
 // inputTier reads which input tier an act result's dispatch used.
-func inputTier(act map[string]interface{}) interface{} {
-	result, _ := act["result"].(map[string]interface{})
-	return result["inputTier"]
-}
-
 func errorAs(err error, target *browserruntime.CommandError) bool {
 	return errors.As(err, target)
 }

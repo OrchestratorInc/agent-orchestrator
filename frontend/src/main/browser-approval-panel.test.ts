@@ -54,14 +54,6 @@ describe("describePanelApprovalTarget", () => {
 		expect(page.evaluate.mock.calls[0][0]).toContain('"mode":"match","role":"button","name":"Place order"');
 	});
 
-	it("resolves act instructions with the same matcher act uses", async () => {
-		const page = fakePage(checkoutFacts);
-		const out = await describePanelApprovalTarget({
-			action: "act", instruction: "click the place order button", snapshot: async () => ({ refs }), page,
-		});
-		expect(out.target).toMatchObject({ role: "button", name: "Place order", instruction: "click the place order button" });
-	});
-
 	it("describes the focused element for Enter without a snapshot", async () => {
 		const page = fakePage({ facts: { role: "textbox", name: "Message", isSubmit: true, submitName: "Send" }, viewport: { width: 0, height: 0 } });
 		const snapshot = vi.fn();
@@ -75,7 +67,7 @@ describe("describePanelApprovalTarget", () => {
 	it("returns page facts only when the ref is unknown", async () => {
 		const page = fakePage(checkoutFacts);
 		const out = await describePanelApprovalTarget({ action: "click", ref: "e99", snapshot: async () => ({ refs }), page });
-		expect(out.target).toEqual({ pageUrl: "https://shop.example/checkout", pageTitle: "Checkout", instruction: undefined });
+		expect(out.target).toEqual({ pageUrl: "https://shop.example/checkout", pageTitle: "Checkout" });
 		expect(page.evaluate).not.toHaveBeenCalled();
 	});
 
@@ -85,13 +77,6 @@ describe("describePanelApprovalTarget", () => {
 		const out = await describePanelApprovalTarget({ action: "click", ref: "e4", snapshot: async () => ({ refs }), page });
 		expect(out.target).toMatchObject({ role: "button", name: "Place order" });
 		expect(out.partial).toBe(true);
-	});
-
-	it("reports the matched ref for act so an approval can be bound to it", async () => {
-		const out = await describePanelApprovalTarget({
-			action: "act", instruction: "place order", snapshot: async () => ({ refs }), page: fakePage(checkoutFacts),
-		});
-		expect(out.resolvedRef).toBe("e4");
 	});
 
 	it("does not read DOM facts when several controls share the role and name", async () => {

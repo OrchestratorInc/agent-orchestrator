@@ -86,30 +86,6 @@ func TestBrowserActionPrintsChangeReport(t *testing.T) {
 	}
 }
 
-func TestBrowserActPrintsChangeInsteadOfMatchingCaveat(t *testing.T) {
-	var output bytes.Buffer
-	cmd := &cobra.Command{}
-	cmd.SetOut(&output)
-	err := writeBrowserResult(cmd, "act", map[string]any{
-		"outcome": "matched", "resolvedRef": "e3",
-		"candidate": map[string]any{"role": "button", "name": "Select seat 1"},
-		"change": map[string]any{
-			"status": "changed", "added": float64(1),
-			"lines": []any{`+ button "Pay ₹300" [ref=e8]`},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := output.String()
-	if !strings.Contains(text, "Page changes (1 added):\n"+browserUntrustedBegin+"\n+ button \"Pay ₹300\" [ref=e8]\n") {
-		t.Fatalf("act output has no change report:\n%s", text)
-	}
-	if strings.Contains(text, "element matching is not proof") {
-		t.Fatalf("the change report already shows the effect:\n%s", text)
-	}
-}
-
 func TestBrowserSnapshotSaysWhenThePageHadNotSettled(t *testing.T) {
 	tests := []struct {
 		name   string

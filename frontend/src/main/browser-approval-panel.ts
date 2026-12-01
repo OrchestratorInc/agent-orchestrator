@@ -1,5 +1,5 @@
 // The panel runtime's answer to the daemon's internal "describe" action: what
-// a click, act, or Enter would act on, so the approval gate can decide whether
+// a click or Enter would act on, so the approval gate can decide whether
 // to ask the user first. Refs live inside agent-browser, so the element's role
 // and name come from its snapshot, and the DOM facts (form, fields, position)
 // from the visible control with that role and name.
@@ -11,7 +11,22 @@ import {
 	type ApprovalElementFacts,
 } from "../shared/browser-approval-describe";
 import { sanitizeBrowserTitle, sanitizeBrowserURL } from "../shared/browser-sanitize";
-import { matchInstruction, parseSnapshotEntries } from "./browser-act-matcher";
+
+type SnapshotEntry = { role: string; name: string; ref: string };
+
+// The role and name of each ref in agent-browser's structured refs map, in ref
+// order.
+export function parseSnapshotEntries(snapshotRefs: unknown): SnapshotEntry[] {
+	const entries: SnapshotEntry[] = [];
+	if (!snapshotRefs || typeof snapshotRefs !== "object" || Array.isArray(snapshotRefs)) return entries;
+	for (const [ref, value] of Object.entries(snapshotRefs)) {
+		if (!/^e\d+$/.test(ref) || !value || typeof value !== "object" || Array.isArray(value)) continue;
+		const { role, name } = value as { role?: unknown; name?: unknown };
+		if (typeof role !== "string" || typeof name !== "string") continue;
+		entries.push({ role, name, ref });
+	}
+	return entries.sort((a, b) => Number(a.ref.slice(1)) - Number(b.ref.slice(1)));
+}
 
 export type PanelApprovalPage = {
 	url: string;
@@ -25,8 +40,6 @@ export type PanelApprovalPage = {
 export type PanelApprovalInput = {
 	action: string;
 	ref?: string;
-	instruction?: string;
-	nth?: number;
 	/** Capture the element too. The daemon asks only once it will prompt. */
 	image?: boolean;
 	/** The interactive snapshot: its refs, and its text for the engine's hints. */
@@ -54,9 +67,7 @@ export function snapshotIconName(text: string | undefined, ref: string): string 
 }
 
 export type PanelApprovalDescription = {
-	target: Partial<ApprovalElementFacts> & { pageUrl: string; pageTitle: string; instruction?: string };
-	/** The ref act matched, so an approved act can be bound to it. */
-	resolvedRef?: string;
+	target: Partial<ApprovalElementFacts> & { pageUrl: string; pageTitle: string };
 	/**
 	 * The element was named but its form could not be read, or it has neither
 	 * a name nor an icon to judge it by; the daemon asks rather than trust a
@@ -73,24 +84,20 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 	const page = { pageUrl: sanitizeBrowserURL(input.page.url), pageTitle: sanitizeBrowserTitle(input.page.title) };
 	let role = "";
 	let name = "";
-	let resolvedRef: string | undefined;
 	let request: ApprovalDescribeRequest = { mode: "focused" };
 	let unnamedWithoutIcon = false;
 	if (input.action !== "press") {
 		const { refs, text } = await input.snapshot();
 		const entries = parseSnapshotEntries(refs);
-		if (input.action === "act") {
-			const match = matchInstruction(input.instruction ?? "", refs, { nth: input.nth });
-			if (match.outcome === "matched") ({ role, name, ref: resolvedRef } = match.candidate);
-		} else if (input.ref) {
+		if (input.ref) {
 			const wanted = input.ref.replace(/^@/, "");
 			const hit = entries.find((entry) => entry.ref === wanted);
 			if (hit) ({ role, name } = hit);
 		}
 		if (!role && !name) {
-			return { target: { ...page, instruction: input.instruction }, untrustedExternalContent: true };
+			return { target: page, untrustedExternalContent: true };
 		}
-		const ref = resolvedRef ?? input.ref?.replace(/^@/, "");
+		const ref = input.ref?.replace(/^@/, "");
 		// An element with no name is judged by the icon it shows; with neither,
 		// the gate asks.
 		if (!name && ref) {
@@ -109,8 +116,7 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 			// form. Report only what the snapshot knows about the chosen one.
 			if (entries.filter((entry) => entry.role === role && entry.name === name).length > 1) {
 				return {
-					target: { role, name, ...page, ...(input.instruction ? { instruction: input.instruction } : {}) },
-					...(resolvedRef ? { resolvedRef } : {}),
+					target: { role, name, ...page },
 					partial: true,
 					untrustedExternalContent: true,
 				};
@@ -138,7 +144,6 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 		...(role ? { role } : {}),
 		...(name ? { name } : {}),
 		...page,
-		...(input.instruction ? { instruction: input.instruction } : {}),
 	};
 	const crop = input.image ? approvalCropRect(facts?.rect, viewport) : undefined;
 	let image: string | undefined;
@@ -151,7 +156,6 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 	}
 	return {
 		target,
-		...(resolvedRef ? { resolvedRef } : {}),
 		// A named element whose DOM could not be read has no form facts, and an
 		// element with neither a name nor an icon cannot be judged.
 		...((!facts && (role || name)) || unnamedWithoutIcon ? { partial: true as const } : {}),

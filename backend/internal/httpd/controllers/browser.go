@@ -19,7 +19,7 @@ import (
 const browserCapabilityHeader = "X-AO-Browser-Capability"
 
 var browserTelemetryActions = map[string]struct{}{
-	"open": {}, "snapshot": {}, "act": {}, "click": {}, "dblclick": {}, "focus": {}, "fill": {}, "type": {}, "press": {},
+	"open": {}, "snapshot": {}, "click": {}, "dblclick": {}, "focus": {}, "fill": {}, "type": {}, "press": {},
 	"hover": {}, "highlight": {}, "unhighlight": {}, "scrollintoview": {}, "drag": {}, "tabs": {}, "tab-new": {},
 	"tab-select": {}, "tab-close": {}, "scroll": {}, "select": {}, "check": {}, "uncheck": {}, "get": {}, "wait": {},
 	"screenshot": {}, "network-start": {}, "network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
@@ -212,7 +212,7 @@ func (c *BrowserController) executeEngine(w http.ResponseWriter, r *http.Request
 		writeBrowserError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, BrowserRemoteCommandResponse{Output: out.Output, Error: out.Error})
+	envelope.WriteJSON(w, http.StatusOK, BrowserRemoteCommandResponse{Output: out.Output, Error: out.Error, Change: out.Change})
 }
 
 func browserTelemetryAction(action string) string {

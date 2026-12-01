@@ -186,7 +186,6 @@ func TestEveryGatedActionPathIsChecked(t *testing.T) {
 	}{
 		{"click", map[string]interface{}{"ref": "e4"}},
 		{"dblclick", map[string]interface{}{"ref": "e4"}},
-		{"act", map[string]interface{}{"instruction": "place order button"}},
 		{"press", map[string]interface{}{"key": "Enter"}},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
@@ -214,7 +213,6 @@ func TestNonActingActionsSkipDescribe(t *testing.T) {
 		{"snapshot", nil},
 		{"fill", map[string]interface{}{"ref": "e2", "text": "hi"}},
 		{"press", map[string]interface{}{"key": "Tab"}},
-		{"act", map[string]interface{}{"instruction": "card number", "action": "fill", "value": "4242"}},
 	} {
 		if _, _, err := svc.Execute(context.Background(), "s1", token, tc.action, tc.args); err != nil {
 			t.Fatalf("%s: %v", tc.action, err)
@@ -268,13 +266,14 @@ func TestApprovalTimeoutDenies(t *testing.T) {
 }
 
 func TestOlderExtensionIsRefusedWithoutAsking(t *testing.T) {
-	// An older Chrome extension does not know describe. The instruction text
-	// still flags an obviously risky act, but with no binding an approval
-	// could not run, so the agent is told to update and the user not asked.
+	// An older Chrome extension does not know describe. A click on an element
+	// it cannot describe would need the user's approval, but with no binding
+	// an approval could not run, so the agent is told to update and the user
+	// not asked.
 	rt := &scriptedRuntime{describeErr: browserruntime.CommandError{Code: "INVALID_ARGUMENT", Message: "Unsupported browser action: describe"}}
 	svc, gate, token := approvalService(t, rt)
-	_, _, err := svc.Execute(context.Background(), "s1", token, "act", map[string]interface{}{"instruction": "click the place order button"})
-	if apiErrorCode(err) != "BROWSER_APPROVAL_UNBOUND" || slices.Contains(rt.received(), "act") || len(gate.Pending()) != 0 {
+	_, _, err := svc.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "e7"})
+	if apiErrorCode(err) != "BROWSER_APPROVAL_UNBOUND" || slices.Contains(rt.received(), "click") || len(gate.Pending()) != 0 {
 		t.Fatalf("err=%v received=%v pending=%d", err, rt.received(), len(gate.Pending()))
 	}
 }
@@ -388,13 +387,13 @@ func TestApprovedActionIsBoundToTheApprovedPage(t *testing.T) {
 	rt := &scriptedRuntime{describe: described}
 	svc, gate, token := approvalService(t, rt)
 	answer(t, gate, approval.DecisionAllowOnce)
-	if _, _, err := svc.Execute(context.Background(), "s1", token, "act", map[string]interface{}{"instruction": "place order"}); err != nil {
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "click", map[string]interface{}{"ref": "e7"}); err != nil {
 		t.Fatal(err)
 	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	binding, _ := rt.lastArgs["approvalBinding"].(map[string]interface{})
-	if binding["ref"] != "e7" || binding["tabId"] != "t1" || binding["document"] != float64(3) || rt.lastArgs["instruction"] != "place order" {
+	if binding["ref"] != "e7" || binding["tabId"] != "t1" || binding["document"] != float64(3) || rt.lastArgs["ref"] != "e7" {
 		t.Fatalf("dispatched args = %v", rt.lastArgs)
 	}
 }
@@ -475,7 +474,6 @@ func TestTypedLineBreakIsGatedLikeEnter(t *testing.T) {
 	}{
 		{"type", map[string]interface{}{"ref": "e1", "text": "4111\n"}},
 		{"type", map[string]interface{}{"ref": "@e1", "text": "4111\r"}},
-		{"act", map[string]interface{}{"instruction": "Card", "action": "type", "value": "4111\n"}},
 	} {
 		rt := &scriptedRuntime{describe: cardField()}
 		svc, gate, token := approvalService(t, rt)
@@ -527,8 +525,7 @@ func TestTypingWithoutLineBreakSkipsDescribe(t *testing.T) {
 		args   map[string]interface{}
 	}{
 		{"type", map[string]interface{}{"ref": "e1", "text": "4111"}},
-		{"act", map[string]interface{}{"instruction": "Card", "action": "type", "value": "4111"}},
-		{"act", map[string]interface{}{"instruction": "Card", "action": "fill", "value": "4111\n"}},
+		{"fill", map[string]interface{}{"ref": "e1", "text": "4111\n"}},
 	} {
 		if _, _, err := svc.Execute(context.Background(), "s1", token, tc.action, tc.args); err != nil {
 			t.Fatalf("%s: %v", tc.action, err)

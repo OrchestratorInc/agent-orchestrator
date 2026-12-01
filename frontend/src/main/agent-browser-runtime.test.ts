@@ -40,20 +40,23 @@ describe("agent-browser command policy", () => {
 		}
 	});
 
-	it("lets agents send only the engine commands Orchestrator does not wrap, without script", () => {
+	it("lets agents send page commands in the engine's syntax, but not tabs, keys, or script", () => {
 		for (const args of [
 			["find", "role", "button", "click", "--name", "Save"],
 			["is", "visible", "e3"],
 			["get", "box", "@e3"],
 			["diff", "snapshot"],
 			["wait", "--text", "Saved"],
+			["click", "#save"],
+			["fill", "input[name=q]", "socks"],
+			["snapshot", "-i", "-s", "#seat-layout"],
 		]) {
 			expect(() => validateAgentEngineCommand(args)).not.toThrow();
 		}
 		for (const args of [
-			["click", "@e3"],
 			["tab", "new"],
-			["snapshot", "-i"],
+			["press", "Enter"],
+			["keyboard", "type", "x"],
 			["wait", "--fn", "window.ready"],
 			["wait", "-f=window.ready"],
 			["eval", "document.title"],

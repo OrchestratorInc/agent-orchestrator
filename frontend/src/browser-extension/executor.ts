@@ -2,7 +2,6 @@
 // to the session's AO tab group, gated by per-session consent and the site
 // policy, and returns the same result shapes as AO's Browser panel.
 
-import { matchInstruction, type ActCandidate } from "../main/browser-act-matcher";
 import { approvalCropRect, type ApprovalElementFacts } from "../shared/browser-approval-describe";
 import { sanitizeBrowserTitle, sanitizeBrowserURL } from "../shared/browser-sanitize";
 import type { ChromeApi, Tab } from "./chrome-api";
@@ -19,11 +18,10 @@ import type { RefInfo } from "./snapshot";
 import type { TrustedInput } from "./trusted-input";
 import { normalizeAgentURL, originOf } from "./urls";
 
-const ACT_VERBS = new Set(["click", "dblclick", "focus", "hover", "fill", "type", "check", "uncheck"]);
 const NAVIGATION_TIMEOUT_MS = 30_000;
 // Heavy pages can take many seconds to fire load after they are usable.
 const LOAD_GRACE_MS = 1_500;
-const POSTCONDITION_POLL_MS = 150;
+const WAIT_POLL_MS = 150;
 const CONTENT_TIMEOUT_MS = 15_000;
 // The element crop in an approval prompt is optional: a tab Chrome is not
 // painting (hidden behind another tab) must not hold the prompt back.
@@ -61,18 +59,10 @@ export class Executor {
 	private readonly extras = new Map<string, SessionExtras>();
 	/** One activate-and-capture at a time per Chrome window, across sessions. */
 	private readonly captureLocks = new Map<number, Promise<unknown>>();
-	private readonly navigationCounts = new Map<number, number>();
 	/** Tabs whose approved trusted Enter opened a dialog before its key guard could report. */
 	private readonly pendingPressChecks = new Set<number>();
 
 	constructor(private readonly deps: ExecutorDeps) {}
-
-	start(): void {
-		const count = (tabId: number, frameId: number) => {
-			if (frameId === 0) this.navigationCounts.set(tabId, (this.navigationCounts.get(tabId) ?? 0) + 1);
-		};
-		this.deps.chrome.webNavigation.onCommitted.addListener((details) => count(details.tabId, details.frameId));
-	}
 
 	private extrasFor(sessionId: string): SessionExtras {
 		let extras = this.extras.get(sessionId);
@@ -113,8 +103,6 @@ export class Executor {
 				return this.open(ctx, normalizeAgentURL(stringArg(args, "url", "URL_REQUIRED", "url is required")));
 			case "snapshot":
 				return this.snapshot(ctx, args.interactive === true, args.delta === true, args.full === true);
-			case "act":
-				return this.act(ctx, args);
 			case "click":
 			case "dblclick":
 			case "hover":
@@ -502,7 +490,7 @@ export class Executor {
 		});
 	}
 
-	// --- snapshot and act ---------------------------------------------------
+	// --- snapshot ---------------------------------------------------
 
 	private async rawSnapshot(ctx: Context, page: ActiveTab, interactive: boolean): Promise<{ text: string; refs: Record<string, RefInfo> }> {
 		const value = (await this.content(page, ctx, { op: "snapshot", interactive })) as { snapshot: string; refs: Record<string, RefInfo> };
@@ -523,133 +511,6 @@ export class Executor {
 			ctx.extras.baseline = { revision, text: current.text, refs: current.refs, logicalTabId: page.logicalId, interactive };
 			return { ...result, untrustedExternalContent: true };
 		});
-	}
-
-	private async act(ctx: Context, args: Record<string, unknown>): Promise<unknown> {
-		const instruction = stringArg(args, "instruction", "INVALID_ARGUMENT", "instruction is required");
-		const verb = typeof args.action === "string" && args.action.trim() ? args.action.trim() : "click";
-		if (!ACT_VERBS.has(verb)) throw new BridgeError("INVALID_ARGUMENT", `Unsupported act verb: ${verb}`);
-		const value = verb === "fill" || verb === "type" ? stringArg(args, "value", "INVALID_ARGUMENT", "value is required", true) : undefined;
-		const nth = typeof args.nth === "number" && Number.isFinite(args.nth) ? Math.trunc(args.nth) : undefined;
-		const postcondition = parsePostcondition(args.postcondition);
-		return this.withPage(ctx, async (page) => {
-			const resolve = async () => {
-				const snapshot = await this.rawSnapshot(ctx, page, true);
-				return { snapshot, match: matchInstruction(instruction, snapshot.refs, { nth }) };
-			};
-			const unresolved = (outcome: "ambiguous" | "no-match", candidates: unknown, snapshot: string) => {
-				ctx.extras.baseline = undefined;
-				return { outcome, instruction, ...(outcome === "ambiguous" ? { candidates } : {}), snapshot, untrustedExternalContent: true };
-			};
-			let dispatched = false;
-			// An approval whose description matched no element approved none: a
-			// later match would act on something the user never saw.
-			if (args.approvalBinding !== undefined && !(isRecord(args.approvalBinding) && typeof args.approvalBinding.ref === "string" && args.approvalBinding.ref !== "")) {
-				throw new BridgeError(
-					"BROWSER_TARGET_CHANGED",
-					"The user approved this action before Orchestrator could find the element it acts on. Take a new snapshot and try again.",
-				);
-			}
-			const perform = async (candidate: ActCandidate, retried: boolean, beforeSnapshot: string) => {
-				const beforeNavigations = this.navigationCounts.get(page.tabId) ?? 0;
-				const before = { tabId: page.logicalId, url: sanitizeBrowserURL(page.tab.url ?? "") };
-				const alreadySatisfied = postcondition ? await this.postconditionHoldsNow(ctx, page, postcondition) : false;
-				const result = (await this.elementAction(ctx, verb, candidate.ref, {
-					...(value !== undefined ? { text: value } : {}),
-					...(args.approvalBinding !== undefined ? { approvalBinding: args.approvalBinding } : {}),
-				})) as Record<string, unknown>;
-				dispatched = true;
-				const observed = !postcondition
-					? undefined
-					: postcondition.kind === "dialog" && result.dialogOpened === true
-						? { status: "satisfied", kind: "dialog", dialog: result.dialog }
-						: await this.observePostcondition(ctx, page, postcondition, beforeNavigations, beforeSnapshot, alreadySatisfied);
-				const after = await this.refreshed(page);
-				const navigated = (this.navigationCounts.get(page.tabId) ?? 0) > beforeNavigations;
-				return {
-					outcome: "matched",
-					resolvedRef: candidate.ref,
-					candidate,
-					result,
-					inputDispatched: true,
-					before,
-					after: { tabId: page.logicalId, url: sanitizeBrowserURL(after.tab.url ?? "") },
-					navigation: { status: navigated ? "observed" : "not-observed" },
-					...(observed ? { postcondition: observed } : {}),
-					retried,
-					untrustedExternalContent: true,
-				};
-			};
-			const first = await resolve();
-			if (first.match.outcome !== "matched") {
-				return unresolved(first.match.outcome, "candidates" in first.match ? first.match.candidates : undefined, first.snapshot.text);
-			}
-			try {
-				return await perform(first.match.candidate, false, first.snapshot.text);
-			} catch (error) {
-				if (dispatched || !(error instanceof BridgeError) || error.code !== "STALE_REFERENCE") throw error;
-				const second = await resolve();
-				if (second.match.outcome !== "matched") {
-					return unresolved(second.match.outcome, "candidates" in second.match ? second.match.candidates : undefined, second.snapshot.text);
-				}
-				return perform(second.match.candidate, true, second.snapshot.text);
-			}
-		});
-	}
-
-	private async postconditionHoldsNow(ctx: Context, page: ActiveTab, postcondition: Postcondition): Promise<boolean> {
-		if (postcondition.kind === "url") return ((await this.refreshed(page)).tab.url ?? "").includes(postcondition.value!);
-		if (postcondition.kind === "text") {
-			const text = (await this.content(page, ctx, { op: "get", property: "text" })) as { value: string };
-			return text.value.includes(postcondition.value!);
-		}
-		return false;
-	}
-
-	private async observePostcondition(
-		ctx: Context,
-		page: ActiveTab,
-		postcondition: Postcondition,
-		beforeNavigations: number,
-		beforeSnapshot: string,
-		alreadySatisfied: boolean,
-	): Promise<Record<string, unknown>> {
-		const deadline = Date.now() + postcondition.timeoutMs;
-		const navigated = () => (this.navigationCounts.get(page.tabId) ?? 0) > beforeNavigations;
-		if ((postcondition.kind === "url" || postcondition.kind === "text") && alreadySatisfied && !navigated()) {
-			return { status: "already-satisfied", kind: postcondition.kind, expected: postcondition.value, reason: "pre-existing" };
-		}
-		for (;;) {
-			throwIfAborted(ctx.signal);
-			try {
-				if (postcondition.kind === "navigation" && navigated()) return { status: "satisfied", kind: "navigation" };
-				if ((postcondition.kind === "url" || postcondition.kind === "text") && (await this.postconditionHoldsNow(ctx, page, postcondition))) {
-					return { status: "satisfied", kind: postcondition.kind, expected: postcondition.value };
-				}
-				if (postcondition.kind === "dom-change") {
-					if (navigated()) return { status: "satisfied", kind: "dom-change" };
-					const snapshot = await this.rawSnapshot(ctx, page, true);
-					if (snapshot.text !== beforeSnapshot) return { status: "satisfied", kind: "dom-change" };
-				}
-				if (postcondition.kind === "dialog") {
-					const dialog = await this.deps.trusted.dialog(page.tabId, "status");
-					if (dialog.open === true) return { status: "satisfied", kind: "dialog", dialog };
-				}
-			} catch (error) {
-				// The page may be between documents mid-navigation; keep observing.
-				if (!(error instanceof BridgeError) || !["BROWSER_TARGET_UNAVAILABLE", "BROWSER_PAGE_RESTRICTED", "STALE_REFERENCE"].includes(error.code)) throw error;
-			}
-			const remaining = deadline - Date.now();
-			if (remaining <= 0) {
-				return {
-					status: "unmet",
-					kind: postcondition.kind,
-					...(postcondition.value !== undefined ? { expected: postcondition.value } : {}),
-					reason: "timeout",
-				};
-			}
-			await sleep(Math.min(POSTCONDITION_POLL_MS, remaining));
-		}
 	}
 
 	// --- element actions ------------------------------------------------------
@@ -674,8 +535,8 @@ export class Executor {
 	}
 
 	/**
-	 * An approved action may only land on the tab, document, and (for act) the
-	 * element the user approved. The daemon passes what describe reported.
+	 * An approved action may only land on the tab, document, and element the
+	 * user approved. The daemon passes what describe reported.
 	 */
 	private async assertApprovalBinding(ctx: Context, page: ActiveTab, binding: unknown, ref?: string): Promise<void> {
 		if (binding === undefined) return;
@@ -834,7 +695,7 @@ export class Executor {
 						return { satisfied: true, ...this.result({ ...page, tab }) };
 					}
 					if (Date.now() >= deadline) throw timeout();
-					await sleep(POSTCONDITION_POLL_MS, ctx.signal);
+					await sleep(WAIT_POLL_MS, ctx.signal);
 				}
 			}
 			const [kind, value] =
@@ -861,7 +722,7 @@ export class Executor {
 					throw timeout();
 				} catch (error) {
 					if (error instanceof BridgeError && ["BROWSER_TARGET_UNAVAILABLE", "BROWSER_PAGE_RESTRICTED"].includes(error.code) && Date.now() < deadline) {
-						await sleep(POSTCONDITION_POLL_MS, ctx.signal);
+						await sleep(WAIT_POLL_MS, ctx.signal);
 						continue;
 					}
 					throw error;
@@ -946,13 +807,11 @@ export class Executor {
 	}
 
 	/**
-	 * Internal: what a click, act, or Enter would act on, for the daemon's
+	 * Internal: what a click or Enter would act on, for the daemon's
 	 * approval gate. It reads and captures; it never dispatches input.
 	 */
 	private async describe(ctx: Context, args: Record<string, unknown>): Promise<unknown> {
 		const action = typeof args.action === "string" ? args.action : "";
-		const instruction = typeof args.instruction === "string" ? args.instruction : undefined;
-		const nth = typeof args.nth === "number" && Number.isFinite(args.nth) ? Math.trunc(args.nth) : undefined;
 		return this.withPage(ctx, async (page) => {
 			const fresh = await this.refreshed(page);
 			// The address and title come from the same reply as the document id:
@@ -962,14 +821,8 @@ export class Executor {
 			const factsFor = (doc: { url?: string; title?: string }) => ({
 				pageUrl: sanitizeBrowserURL(doc.url || fresh.tab.url || ""),
 				pageTitle: sanitizeBrowserTitle(doc.title ?? fresh.tab.title ?? ""),
-				...(instruction ? { instruction } : {}),
 			});
-			let ref = action !== "press" && typeof args.ref === "string" ? args.ref.replace(/^@/, "") : undefined;
-			if (action === "act") {
-				const snapshot = await this.rawSnapshot(ctx, fresh, true);
-				const match = matchInstruction(instruction ?? "", snapshot.refs, { nth });
-				ref = match.outcome === "matched" ? match.candidate.ref : undefined;
-			}
+			const ref = action !== "press" && typeof args.ref === "string" ? args.ref.replace(/^@/, "") : undefined;
 			if (action !== "press" && !ref) {
 				const current = (await this.content(fresh, ctx, { op: "ping" })) as { documentId?: string; url?: string; title?: string };
 				return { target: factsFor(current), binding: { tabId: fresh.logicalId, document: current.documentId ?? "" }, untrustedExternalContent: true };
@@ -1064,24 +917,6 @@ export class Executor {
 			};
 		});
 	}
-}
-
-type Postcondition = { kind: "url" | "text" | "dialog" | "navigation" | "dom-change"; value?: string; timeoutMs: number };
-
-function parsePostcondition(raw: unknown): Postcondition | undefined {
-	if (raw === undefined) return undefined;
-	if (!isRecord(raw)) throw new BridgeError("INVALID_ARGUMENT", "postcondition must be an object");
-	const kind = raw.kind;
-	if (kind !== "url" && kind !== "text" && kind !== "dialog" && kind !== "navigation" && kind !== "dom-change") {
-		throw new BridgeError("INVALID_ARGUMENT", "postcondition.kind must be url, text, dialog, navigation, or dom-change");
-	}
-	const value = typeof raw.value === "string" ? raw.value : undefined;
-	if ((kind === "url" || kind === "text") && !value) throw new BridgeError("INVALID_ARGUMENT", `postcondition ${kind} requires value`);
-	const timeoutMs = raw.timeoutMs === undefined ? 10_000 : Number(raw.timeoutMs);
-	if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 55_000) {
-		throw new BridgeError("INVALID_ARGUMENT", "postcondition.timeoutMs must be an integer between 1 and 55000");
-	}
-	return { kind, ...(value !== undefined ? { value } : {}), timeoutMs };
 }
 
 function inheritsParentOrigin(url: string): boolean {

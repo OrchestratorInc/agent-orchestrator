@@ -967,10 +967,21 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 }
 
 // Engine commands an agent may send in the engine's own syntax (`ao browser
-// find …`). The rest of ALLOWED_COMMANDS stay behind Orchestrator's commands,
-// which add what the engine lacks (tab ownership, approvals bound to an
-// element, the vault, change reports).
+// find …`, `ao browser click "#save"`). A command naming its element by ref
+// reaches Orchestrator's own action instead, which binds an approval to that
+// element; tabs, frames, dialogs, and key presses always do. Keep in step with
+// browserEngineCommandWords in backend/internal/cli/browser_engine.go.
 const AGENT_ENGINE_COMMANDS = new Set([
+	"snapshot",
+	"click",
+	"dblclick",
+	"fill",
+	"type",
+	"check",
+	"uncheck",
+	"select",
+	"drag",
+	"highlight",
 	"find",
 	"is",
 	"get",

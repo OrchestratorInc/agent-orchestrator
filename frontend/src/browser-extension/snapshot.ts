@@ -1,7 +1,7 @@
 // Accessibility-style page snapshot for the AO Browser Bridge content script.
 // Runs in the extension's isolated world, so page JavaScript cannot observe
 // it. Output matches agent-browser's compact format (`- role "name" [ref=eN]`)
-// and refs map, so `ao browser act` and agent prompts work unchanged.
+// and refs map, so refs, Chrome-mode `find`, and agent prompts work unchanged.
 
 import { BridgeError } from "./protocol";
 

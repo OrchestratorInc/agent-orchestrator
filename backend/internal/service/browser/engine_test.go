@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -125,22 +126,100 @@ func TestEngineRefusedCommandNeverAsks(t *testing.T) {
 	}
 }
 
-func TestEngineCommandsAreRefusedInChromeMode(t *testing.T) {
+// chromeFindRuntime is the Chrome extension as Chrome-mode find sees it: a
+// snapshot of refs, a describe that names the element, and recorded actions.
+type chromeFindRuntime struct {
+	refs    map[string]interface{}
+	mu      sync.Mutex
+	actions []string
+	last    map[string]interface{}
+}
+
+func (c *chromeFindRuntime) Status() browserruntime.Status {
+	return browserruntime.Status{Connected: true}
+}
+
+func (c *chromeFindRuntime) Execute(_ context.Context, _ domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.actions = append(c.actions, action)
+	switch action {
+	case "snapshot":
+		return browserruntime.Result{Value: map[string]interface{}{"refs": c.refs}}, nil
+	case describeAction:
+		entry, _ := c.refs[args["ref"].(string)].(map[string]interface{})
+		return browserruntime.Result{Value: map[string]interface{}{
+			"target":  map[string]interface{}{"role": entry["role"], "name": entry["name"], "pageUrl": "https://tickets.example/seats"},
+			"binding": map[string]interface{}{"ref": args["ref"], "tabId": "t1", "document": float64(1)},
+		}}, nil
+	}
+	c.last = args
+	return browserruntime.Result{Value: map[string]interface{}{"ok": true}}, nil
+}
+
+func chromeEngineService(t *testing.T, chrome *chromeFindRuntime) (*Service, string, *panelEngineRuntime) {
+	t.Helper()
 	panel := &panelEngineRuntime{page: &fakeRemote{refs: checkoutRefs}}
 	svc, _, token := engineService(t, panel)
 	targets, err := OpenTargetStore(filepath.Join(t.TempDir(), "targets.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.UseChrome(&fakeRuntime{}, targets, nil)
+	svc.UseChrome(chrome, targets, nil)
 	if _, _, err := svc.Execute(context.Background(), "s1", token, "target", map[string]interface{}{"target": "chrome"}); err != nil {
 		t.Fatal(err)
 	}
+	return svc, token, panel
+}
 
-	_, err = svc.ExecuteEngine(context.Background(), "s1", token, []string{"is", "visible", "e2"})
+var seatMapRefs = map[string]interface{}{
+	"e2":  map[string]interface{}{"role": "button", "name": "Zoom in"},
+	"e10": map[string]interface{}{"role": "button", "name": "Zoom out"},
+	"e11": map[string]interface{}{"role": "textbox", "name": "Promo code"},
+}
 
-	if apiErrorCode(err) != "BROWSER_ENGINE_CHROME_UNSUPPORTED" || len(panel.checked) != 0 {
-		t.Fatalf("err=%v checked=%v", err, panel.checked)
+func TestChromeModeFindRunsTheActionOnTheOneMatchingRef(t *testing.T) {
+	chrome := &chromeFindRuntime{refs: seatMapRefs}
+	svc, token, panel := chromeEngineService(t, chrome)
+
+	out, err := svc.ExecuteEngine(context.Background(), "s1", token, []string{"find", "role", "button", "click", "--name", "Zoom out"})
+	if err != nil || out.Output != "Done: click button [ref=e10]" {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+	if chrome.last["ref"] != "e10" || len(panel.checked) != 0 {
+		t.Fatalf("clicked %v; panel checked %v", chrome.last, panel.checked)
+	}
+
+	if _, err := svc.ExecuteEngine(context.Background(), "s1", token, []string{"find", "label", "Promo", "fill", "SAVE10"}); err != nil {
+		t.Fatal(err)
+	}
+	if chrome.last["ref"] != "e11" || chrome.last["text"] != "SAVE10" {
+		t.Fatalf("filled %v", chrome.last)
+	}
+}
+
+func TestChromeModeFindRefusesSeveralMatchesWithoutActing(t *testing.T) {
+	chrome := &chromeFindRuntime{refs: seatMapRefs}
+	svc, token, _ := chromeEngineService(t, chrome)
+
+	_, err := svc.ExecuteEngine(context.Background(), "s1", token, []string{"find", "role", "button", "click", "--name", "Zoom"})
+
+	if apiErrorCode(err) != "BROWSER_FIND_AMBIGUOUS" || !strings.Contains(err.Error(), "e2, e10") || slices.Contains(chrome.actions, "click") {
+		t.Fatalf("err=%v actions=%v", err, chrome.actions)
+	}
+	if _, err := svc.ExecuteEngine(context.Background(), "s1", token, []string{"find", "role", "button", "click", "--name", "Zoom", "--exact"}); apiErrorCode(err) != "BROWSER_FIND_NO_MATCH" {
+		t.Fatalf("exact err = %v", err)
+	}
+}
+
+func TestChromeModeRefusesOtherEngineCommands(t *testing.T) {
+	chrome := &chromeFindRuntime{refs: seatMapRefs}
+	svc, token, panel := chromeEngineService(t, chrome)
+	for _, args := range [][]string{{"is", "visible", "e2"}, {"find", "placeholder", "Search", "click"}, {"find", "role", "button", "text"}} {
+		_, err := svc.ExecuteEngine(context.Background(), "s1", token, args)
+		if apiErrorCode(err) != "BROWSER_ENGINE_CHROME_UNSUPPORTED" || len(panel.checked) != 0 || len(chrome.actions) != 0 {
+			t.Fatalf("%v: err=%v checked=%v actions=%v", args, err, panel.checked, chrome.actions)
+		}
 	}
 }
 

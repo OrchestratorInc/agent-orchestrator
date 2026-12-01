@@ -319,64 +319,6 @@ async function run(): Promise<void> {
 							e3: { role: "button", name: "Leave guarded page" },
 						},
 					};
-				case "click": {
-					const element = args.ref === "e1" ? "continue" : args.ref === "e2" ? "no-effect" : "guarded";
-					// Dispatch a real Chromium click through the DevTools input domain used by
-					// browser automation runtimes. This gives the page the user activation that
-					// beforeunload requires. Await the page's click event before returning so
-					// the fixture synchronizes on browser evidence instead of renderer timing.
-					const contents = activeWebContents();
-					const clickObserved = contents.executeJavaScript(`
-						new Promise((resolve) => {
-							document.getElementById(${JSON.stringify(element)}).addEventListener(
-								"click",
-								() => resolve(true),
-								{ once: true },
-							);
-						})
-					`);
-					const { x, y } = (await contents.executeJavaScript(`
-						(() => {
-							const rect = document.getElementById(${JSON.stringify(element)}).getBoundingClientRect();
-							return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
-						})()
-					`)) as { x: number; y: number };
-					if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
-					await contents.debugger.sendCommand("Input.dispatchMouseEvent", {
-						type: "mouseMoved",
-						x,
-						y,
-					});
-					await contents.debugger.sendCommand("Input.dispatchMouseEvent", {
-						type: "mousePressed",
-						x,
-						y,
-						button: "left",
-						clickCount: 1,
-					});
-					await contents.debugger.sendCommand("Input.dispatchMouseEvent", {
-						type: "mouseReleased",
-						x,
-						y,
-						button: "left",
-						clickCount: 1,
-					});
-					let clickTimeout: ReturnType<typeof setTimeout> | undefined;
-					try {
-						await Promise.race([
-							clickObserved,
-							new Promise<never>((_resolve, reject) => {
-								clickTimeout = setTimeout(
-									() => reject(new Error(`Chromium did not dispatch a click to ${element}`)),
-									5_000,
-								);
-							}),
-						]);
-					} finally {
-						if (clickTimeout) clearTimeout(clickTimeout);
-					}
-					return { clicked: true };
-				}
 				default:
 					throw new Error(`unexpected integration action: ${action}`);
 			}
@@ -454,37 +396,6 @@ async function run(): Promise<void> {
 		process.stdout.write("browser native CSS drag-region override integration passed\n");
 
 		await host.execute("integration-session", "open", { url: fixtureURL });
-		const satisfied = (await host.execute("integration-session", "act", {
-			instruction: "continue",
-			postcondition: { kind: "navigation", timeoutMs: 1_000 },
-		})) as Record<string, unknown>;
-		assert.deepEqual(satisfied.postcondition, {
-			status: "satisfied",
-			kind: "navigation",
-		});
-
-		await host.execute("integration-session", "open", { url: fixtureURL });
-		const unmet = (await host.execute("integration-session", "act", {
-			instruction: "do nothing",
-			postcondition: { kind: "navigation", timeoutMs: 250 },
-		})) as Record<string, unknown>;
-		assert.deepEqual(unmet.postcondition, {
-			status: "unmet",
-			kind: "navigation",
-			reason: "timeout",
-		});
-
-		await host.execute("integration-session", "open", { url: fixtureURL });
-		const cancelled = (await host.execute("integration-session", "act", {
-			instruction: "leave guarded page",
-			postcondition: { kind: "navigation", timeoutMs: 1_000 },
-		})) as Record<string, unknown>;
-		assert.deepEqual(cancelled.postcondition, {
-			status: "cancelled",
-			kind: "navigation",
-			reason: "beforeunload",
-		});
-		assert.equal((cancelled.after as { url: string }).url, fixtureURL);
 		await host.execute("integration-session", "snapshot", {
 			interactive: true,
 		});

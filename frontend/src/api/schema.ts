@@ -6757,6 +6757,10 @@ export interface components {
             sessionId: string;
         };
         BrowserRemoteCommandResponse: {
+            /** @description What a command that acted on the Browser panel's page changed there. */
+            change?: {
+                [key: string]: unknown;
+            };
             error?: string;
             /** @description Files the command wrote, by path, base64. */
             files?: {

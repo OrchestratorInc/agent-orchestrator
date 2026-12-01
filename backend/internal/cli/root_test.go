@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -471,6 +472,11 @@ func executeCLI(t *testing.T, deps Deps, args ...string) (string, string, error)
 	deps.Err = &errOut
 	if deps.Sleep == nil {
 		deps.Sleep = func(time.Duration) {}
+	}
+	// As executeWithDeps does: agent-browser's syntax never reaches Cobra.
+	if len(args) > 1 && args[0] == "browser" && isBrowserEngineCommand(args[1:]) {
+		err := (&commandContext{deps: deps.withDefaults()}).runBrowserEngine(context.Background(), args[1:])
+		return out.String(), errOut.String(), err
 	}
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)

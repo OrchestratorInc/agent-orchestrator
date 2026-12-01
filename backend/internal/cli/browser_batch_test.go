@@ -94,8 +94,6 @@ func startBatchBrowserServer(t *testing.T, s *batchBrowserServer) Deps {
 	return Deps{ProcessAlive: func(int) bool { return true }}
 }
 
-const actMatchedSatisfied = `{"outcome":"matched","resolvedRef":"e3","candidate":{"role":"button","name":"Sign in"},"postcondition":{"kind":"text","status":"satisfied"}}`
-
 func TestParseBrowserBatchLinesQuotesAndJSON(t *testing.T) {
 	steps, err := parseBrowserBatch(`
 # log in
@@ -154,7 +152,8 @@ ao browser act Sign\ in --expect-text "Welcome, \"Ada\""
 func TestBrowserBatchValidatesEveryStepBeforeRunningAny(t *testing.T) {
 	for name, steps := range map[string]string{
 		"unknown command":         "open http://x\nclik e3",
-		"unknown flag":            "open http://x\nact Save --expect-txt Saved",
+		"unknown flag":            "open http://x\nnetwork start --durashun 5",
+		"retired act":             "open http://x\nact Save",
 		"arg count":               "open http://x\nfill e2",
 		"json on a step":          "open http://x\nsnapshot --json",
 		"nested batch":            "open http://x\nbatch -",
@@ -163,10 +162,10 @@ func TestBrowserBatchValidatesEveryStepBeforeRunningAny(t *testing.T) {
 		"flag before chrome":      "open http://x\n--json=false chrome setup",
 		"batch flag before batch": "open http://x\n--verbose batch --steps 'click e1'",
 		"json with value":         "open http://x\nsnapshot --json=true",
-		"json after dash value":   "open http://x\nact Message --action fill --value -- --json",
 		"help command":            "open http://x\nhelp click",
 		"help flag":               "open http://x\nclick e1 --help",
-		"act postconditions":      "click e1\nact Save --expect-text Saved --expect-url /done",
+		"tab usage":               "click e1\ntab new a b",
+		"dialog usage":            "click e1\ndialog maybe",
 		"wait conditions":         "click e1\nwait --text a --url b",
 		"snapshot full":           "click e1\nsnapshot --full",
 		"screenshot base64":       "click e1\nscreenshot --base64",
@@ -187,34 +186,30 @@ func TestBrowserBatchValidatesEveryStepBeforeRunningAny(t *testing.T) {
 }
 
 func TestBrowserBatchRunsStepsInOrderWithCompactOutput(t *testing.T) {
-	server := &batchBrowserServer{respond: func(body browserCommandRequestDTO) (int, string) {
-		if body.Action == "act" && body.Args["action"] == "click" {
-			return http.StatusOK, actMatchedSatisfied
-		}
-		return 0, ""
-	}}
+	server := &batchBrowserServer{}
 	deps := startBatchBrowserServer(t, server)
 	out, errOut, err := executeCLI(t, deps, "browser", "batch", "--steps", strings.Join([]string{
 		"open http://localhost:5173/login",
-		`fill e2 "ada@example.test"`,
-		`act "Sign in" --expect-text Welcome`,
+		`fill @e2 "ada@example.test"`,
+		`find role button click --name "Sign in"`,
 		"get text",
 	}, "\n"))
 	if err != nil {
 		t.Fatalf("err=%v stderr=%s out=%s", err, errOut, out)
 	}
-	if got, want := server.actions(), []string{"open", "fill", "act", "get"}; !reflect.DeepEqual(got, want) {
+	if got, want := server.actions(), []string{"open", "fill", "engine", "get"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("actions = %v, want %v", got, want)
 	}
-	// Steps reach the daemon with the single command's arguments.
-	if got := server.requests[2].Args["postcondition"].(map[string]any)["value"]; got != "Welcome" {
-		t.Fatalf("act postcondition = %#v", server.requests[2].Args)
+	// A ref step reaches the daemon as Orchestrator's action; a locator step
+	// reaches the panel as written.
+	if server.requests[1].Args["ref"] != "e2" || fmt.Sprint(server.requests[2].Args["argv"]) != "[find role button click --name Sign in]" {
+		t.Fatalf("requests = %+v", server.requests)
 	}
 	for _, want := range []string{
 		"Batch completed: 4/4 steps ok",
 		"[1] ok: open http://localhost:5173/login\n",
-		"[2] ok: fill e2 <redacted>\n",
-		`[3] ok: act "Sign in" --expect-text Welcome -> matched button [ref=e3]; postcondition text: satisfied`,
+		"[2] ok: fill @e2 <redacted>\n",
+		`[3] ok: find role button click --name "Sign in"`,
 		"[4] ok: get text\n<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>\nOrder #42 total $19.99\n<<<END UNTRUSTED EXTERNAL CONTENT>>>",
 	} {
 		if !strings.Contains(out, want) {
@@ -229,96 +224,37 @@ func TestBrowserBatchRunsStepsInOrderWithCompactOutput(t *testing.T) {
 }
 
 func TestBrowserBatchStopsAtFirstFailure(t *testing.T) {
-	cases := map[string]struct {
-		respond   func(browserCommandRequestDTO) (int, string)
-		wantError string
-	}{
-		"unmet postcondition": {
-			respond: func(b browserCommandRequestDTO) (int, string) {
-				if b.Action == "act" {
-					return http.StatusOK, `{"outcome":"matched","resolvedRef":"e3","candidate":{"role":"button","name":"Sign in"},"postcondition":{"kind":"text","status":"unmet","reason":"timeout"}}`
-				}
-				return 0, ""
-			},
-			wantError: "postcondition text unmet (timeout)",
-		},
-		"ambiguous act": {
-			respond: func(b browserCommandRequestDTO) (int, string) {
-				if b.Action == "act" {
-					return http.StatusOK, `{"outcome":"ambiguous","candidates":[{"ref":"e1","role":"button","name":"Sign in"},{"ref":"e2","role":"link","name":"Sign in"}]}`
-				}
-				return 0, ""
-			},
-			wantError: "act was ambiguous (2 candidates)",
-		},
-		"no match": {
-			respond: func(b browserCommandRequestDTO) (int, string) {
-				if b.Action == "act" {
-					return http.StatusOK, `{"outcome":"no-match","snapshot":"heading Login"}`
-				}
-				return 0, ""
-			},
-			wantError: "act matched no element",
-		},
-		"cancelled navigation": {
-			respond: func(b browserCommandRequestDTO) (int, string) {
-				if b.Action == "act" {
-					return http.StatusOK, `{"outcome":"matched","resolvedRef":"e3","candidate":{"role":"link","name":"Leave"},"navigation":{"status":"cancelled","reason":"beforeunload"}}`
-				}
-				return 0, ""
-			},
-			wantError: "navigation cancelled (beforeunload)",
-		},
-		"daemon error": {
-			respond: func(b browserCommandRequestDTO) (int, string) {
-				if b.Action == "act" {
-					return http.StatusConflict, `{"error":"conflict","code":"STALE_REF","message":"element reference e3 is stale"}`
-				}
-				return 0, ""
-			},
-			wantError: "stale",
-		},
+	server := &batchBrowserServer{respond: func(b browserCommandRequestDTO) (int, string) {
+		if b.Action == "click" {
+			return http.StatusConflict, `{"error":"conflict","code":"STALE_REF","message":"element reference e3 is stale"}`
+		}
+		return 0, ""
+	}}
+	deps := startBatchBrowserServer(t, server)
+	out, _, err := executeCLI(t, deps, "browser", "batch", "--steps",
+		"open http://localhost:5173/login\nclick @e3\nclick e5\nget text")
+	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "step 2 of 4") {
+		t.Fatalf("err = %v\n%s", err, out)
 	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			server := &batchBrowserServer{respond: tc.respond}
-			deps := startBatchBrowserServer(t, server)
-			out, _, err := executeCLI(t, deps, "browser", "batch", "--steps",
-				"open http://localhost:5173/login\nact \"Sign in\" --expect-text Welcome\nclick e5\nget text")
-			if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "step 2 of 4") {
-				t.Fatalf("err = %v\n%s", err, out)
-			}
-			// Steps after the failure never reach the browser; the failure
-			// snapshot does, so the agent can recover in its next call.
-			if name == "no match" {
-				// Its own output is already the latest snapshot.
-				if got, want := server.actions(), []string{"open", "act"}; !reflect.DeepEqual(got, want) {
-					t.Fatalf("actions = %v, want %v", got, want)
-				}
-				if !strings.Contains(out, "heading Login") || strings.Contains(out, "Final snapshot") {
-					t.Fatalf("no-match output:\n%s", out)
-				}
-				return
-			}
-			if got, want := server.actions(), []string{"open", "act", "snapshot"}; !reflect.DeepEqual(got, want) {
-				t.Fatalf("actions = %v, want %v", got, want)
-			}
-			if server.requests[2].Args["interactive"] != true {
-				t.Fatalf("failure snapshot args = %#v", server.requests[2].Args)
-			}
-			for _, want := range []string{
-				"Batch stopped at step 2 of 4: 1 ok, 1 failed, 2 not run",
-				"[2] FAILED: act \"Sign in\" --expect-text Welcome",
-				tc.wantError,
-				"[3] not run: click e5",
-				"[4] not run: get text",
-				"Final snapshot (interactive):\n<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>\nbutton Sign in [ref=e9]",
-			} {
-				if !strings.Contains(out, want) {
-					t.Errorf("output missing %q:\n%s", want, out)
-				}
-			}
-		})
+	// Steps after the failure never reach the browser; the failure snapshot
+	// does, so the agent can recover in its next call.
+	if got, want := server.actions(), []string{"open", "click", "snapshot"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("actions = %v, want %v", got, want)
+	}
+	if server.requests[2].Args["interactive"] != true {
+		t.Fatalf("failure snapshot args = %#v", server.requests[2].Args)
+	}
+	for _, want := range []string{
+		"Batch stopped at step 2 of 4: 1 ok, 1 failed, 2 not run",
+		"[2] FAILED: click @e3",
+		"stale",
+		"[3] not run: click e5",
+		"[4] not run: get text",
+		"Final snapshot (interactive):\n<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>\nbutton Sign in [ref=e9]",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -355,13 +291,13 @@ func TestBrowserBatchSnapshotModesAndVerbose(t *testing.T) {
 
 func TestBrowserBatchJSONOutput(t *testing.T) {
 	server := &batchBrowserServer{respond: func(b browserCommandRequestDTO) (int, string) {
-		if b.Action == "act" {
-			return http.StatusOK, `{"outcome":"ambiguous","candidates":[{"ref":"e1"},{"ref":"e2"}]}`
+		if b.Action == "check" {
+			return http.StatusConflict, `{"error":"conflict","code":"STALE_REF","message":"element reference e4 is stale"}`
 		}
 		return 0, ""
 	}}
 	deps := startBatchBrowserServer(t, server)
-	out, _, err := executeCLI(t, deps, "browser", "--json", "batch", "--steps", `[["get","url"],["act","Nope"],["click","e1"]]`)
+	out, _, err := executeCLI(t, deps, "browser", "--json", "batch", "--steps", `[["get","url"],["check","@e4"],["click","e1"]]`)
 	if err == nil {
 		t.Fatal("expected failure")
 	}
@@ -373,7 +309,7 @@ func TestBrowserBatchJSONOutput(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 	statuses := []string{result.Steps[0].Status, result.Steps[1].Status, result.Steps[2].Status}
-	if !reflect.DeepEqual(statuses, []string{"ok", "failed", "skipped"}) || !strings.HasPrefix(result.Steps[1].Error, "act was ambiguous") {
+	if !reflect.DeepEqual(statuses, []string{"ok", "failed", "skipped"}) || !strings.Contains(result.Steps[1].Error, "stale") {
 		t.Fatalf("steps = %+v", result.Steps)
 	}
 	if !strings.Contains(result.Snapshot, "button Sign in [ref=e9]") {
@@ -445,26 +381,6 @@ func TestBrowserBatchRemoteStillRejectsNonPageSteps(t *testing.T) {
 	}
 }
 
-func TestBrowserBatchSkipsFailureSnapshotWhenNoMatchAlreadyHasOne(t *testing.T) {
-	server := &batchBrowserServer{respond: func(b browserCommandRequestDTO) (int, string) {
-		if b.Action == "act" {
-			return http.StatusOK, `{"outcome":"no-match","snapshot":"checkbox Terms [ref=e12]"}`
-		}
-		return 0, ""
-	}}
-	deps := startBatchBrowserServer(t, server)
-	out, _, err := executeCLI(t, deps, "browser", "batch", "--steps", "act Terms --action check\nclick e3")
-	if err == nil {
-		t.Fatal("expected failure")
-	}
-	if got := server.actions(); !reflect.DeepEqual(got, []string{"act"}) {
-		t.Fatalf("actions = %v", got)
-	}
-	if strings.Contains(out, "Final snapshot") || !strings.Contains(out, "checkbox Terms [ref=e12]") {
-		t.Fatalf("output:\n%s", out)
-	}
-}
-
 // An approval gate in the browser service refuses a step with
 // BROWSER_ACTION_DENIED; the batch must stop there and name the step.
 func TestBrowserBatchStopsAtDeniedStep(t *testing.T) {
@@ -492,11 +408,11 @@ func TestBrowserBatchAllowsHelpAsData(t *testing.T) {
 	server := &batchBrowserServer{}
 	deps := startBatchBrowserServer(t, server)
 	_, _, err := executeCLI(t, deps, "browser", "batch", "--steps",
-		"fill e2 help\nact Help --action fill --value help\nwait --text help")
+		"fill e2 help\nfind label Help fill help\nwait --text help")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := server.actions(); !reflect.DeepEqual(got, []string{"fill", "act", "wait"}) {
+	if got := server.actions(); !reflect.DeepEqual(got, []string{"fill", "engine", "wait"}) {
 		t.Fatalf("actions = %v", got)
 	}
 }
@@ -605,16 +521,16 @@ func TestBrowserBatchStepsFlagWinsEvenWhenEmpty(t *testing.T) {
 func TestBrowserBatchRedactsTypedValues(t *testing.T) {
 	server := &batchBrowserServer{}
 	deps := startBatchBrowserServer(t, server)
-	steps := "fill e2 s3cret-pw\ntype e3 s3cret-pw\nact Password --action fill --value s3cret-pw\nact Password --action=fill --value=s3cret-pw\nclick e4"
+	steps := "fill e2 s3cret-pw\ntype e3 s3cret-pw\nfind label Password fill s3cret-pw\nclick e4"
 	out, _, err := executeCLI(t, deps, "browser", "batch", "--verbose", "--steps", steps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out, "s3cret-pw") || !strings.Contains(out, "[1] ok: fill e2 <redacted>") ||
-		!strings.Contains(out, "--value <redacted>") || !strings.Contains(out, "--value=<redacted>") {
+		!strings.Contains(out, "find label Password fill <redacted>") {
 		t.Fatalf("output:\n%s", out)
 	}
-	if server.requests[0].Args["text"] != "s3cret-pw" || server.requests[2].Args["value"] != "s3cret-pw" {
+	if server.requests[0].Args["text"] != "s3cret-pw" || fmt.Sprint(server.requests[2].Args["argv"]) != "[find label Password fill s3cret-pw]" {
 		t.Fatalf("the browser must still get the real value: %#v", server.requests)
 	}
 	jsonOut, _, err := executeCLI(t, deps, "browser", "--json", "batch", "--steps", steps)
@@ -666,7 +582,7 @@ func TestBrowserBatchValidationErrorsHideTypedValues(t *testing.T) {
 	}
 	// Errors that do not echo the value keep their detail.
 	_, _, err := executeCLI(t, deps, "browser", "batch", "--steps", "fill e2")
-	if err == nil || !strings.Contains(err.Error(), "accepts 2 arg") {
+	if err == nil || !strings.Contains(err.Error(), "usage: fill <ref> <text>") {
 		t.Fatalf("arg count err = %v", err)
 	}
 }
@@ -743,8 +659,8 @@ func TestBrowserBatchRejectsScreenshotBase64WithDirectHint(t *testing.T) {
 func TestBrowserBatchUnknownCommandNamesOnlyTheCommandWord(t *testing.T) {
 	server := &batchBrowserServer{}
 	deps := startBatchBrowserServer(t, server)
-	_, _, err := executeCLI(t, deps, "browser", "batch", "--steps", "actt Password --action fill --value hunter2")
-	if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), `"actt"`) {
+	_, _, err := executeCLI(t, deps, "browser", "batch", "--steps", "fil e2 hunter2")
+	if err == nil || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), `"fil"`) {
 		t.Fatalf("err = %v", err)
 	}
 }

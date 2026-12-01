@@ -19,6 +19,9 @@ type RemoteResponse struct {
 	Output string            `json:"output"`
 	Error  string            `json:"error,omitempty"`
 	Files  map[string]string `json:"files,omitempty"`
+	// Change is what a command that acts on the Browser panel's page changed
+	// there, as Orchestrator's own click reports it.
+	Change map[string]interface{} `json:"change,omitempty"`
 }
 
 // RemoteBrowser forwards raw agent-browser commands to the host's own
@@ -659,7 +662,9 @@ func positiveBox(box map[string]interface{}) bool {
 			return false
 		}
 	}
-	return box["width"].(float64) > 0 && box["height"].(float64) > 0
+	width, _ := box["width"].(float64)
+	height, _ := box["height"].(float64)
+	return width > 0 && height > 0
 }
 
 // snapshotIconName is what an unnamed element shows, from the engine's

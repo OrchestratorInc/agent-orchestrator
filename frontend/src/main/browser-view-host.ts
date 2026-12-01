@@ -68,12 +68,10 @@ import type { BrowserProfileStore } from "./browser-profile-store";
 import type { BrowserHistoryStore } from "./browser-history-store";
 import type { BrowserDownloadManager } from "./browser-download-manager";
 import type { BrowserDownloadActionInput } from "../shared/browser-downloads";
-import { matchInstruction } from "./browser-act-matcher";
 import { type ActionChange, type TypedValue, describeSnapshotChange } from "./browser-action-change";
 import { PAGE_SETTLE, type PageSettle, type PageWatch, type SettlePage, settlePage, watchPage } from "./browser-page-settle";
 import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport, type RemoteTabReport } from "../shared/remote-tab";
-import type { ActCandidate } from "./browser-act-matcher";
 import { BrowserScreencast } from "./browser-screencast";
 import { type BrowserSiteBlock, canOpenInUserBrowser, classifySiteResponse, isLoopbackHost } from "../shared/browser-site-block";
 import type { UserBrowser } from "./user-browser";
@@ -5269,6 +5267,8 @@ export function createBrowserViewHost(
         const withActionChange = async <T extends Record<string, unknown>>(
           dispatch: (beforeDispatch?: (target: BrowserEntry) => Promise<void>) => Promise<T>,
           justTyped?: TypedValue,
+          // The action's own verb, for a command in the engine's syntax.
+          verb: string = action,
         ): Promise<T & { change?: ActionChange }> => {
           if (!reportChanges) return dispatch();
           const target = agentEntry(session);
@@ -5282,7 +5282,7 @@ export function createBrowserViewHost(
           const result = await dispatch(
             justTyped ? async (dispatchedTo) => rememberTyped(dispatchedTo, justTyped) : undefined,
           );
-          const watched = watch ? { watch, evident: SELF_EVIDENT_ACTIONS.has(action) } : undefined;
+          const watched = watch ? { watch, evident: SELF_EVIDENT_ACTIONS.has(verb) } : undefined;
           return { ...result, change: await observeActionChange(before, baseline, watched) };
         };
         switch (action) {
@@ -5385,220 +5385,6 @@ export function createBrowserViewHost(
               ...settleResult,
               untrustedExternalContent: true,
             };
-          }
-          case "act": {
-            const instruction = stringArg(
-              args,
-              "instruction",
-              "INVALID_ARGUMENT",
-              "instruction is required",
-            );
-            // An approval whose description matched no element approved none:
-            // a later match would act on something the user never saw.
-            if (approvalBinding && !approvalBinding.ref) {
-              throw browserError(
-                "BROWSER_TARGET_CHANGED",
-                "The user approved this action before Orchestrator could find the element it acts on. Take a new snapshot and try again.",
-              );
-            }
-            const postcondition = actionPostcondition(args);
-            const verb =
-              typeof args.action === "string" && args.action.trim()
-                ? args.action.trim()
-                : "click";
-            if (!ACT_VERBS.has(verb)) {
-              throw browserError(
-                "INVALID_ARGUMENT",
-                `Unsupported act verb: ${verb}`,
-              );
-            }
-            const value =
-              verb === "fill" || verb === "type"
-                ? stringArg(
-                    args,
-                    "value",
-                    "INVALID_ARGUMENT",
-                    "value is required",
-                    true,
-                  )
-                : undefined;
-            const nth =
-              typeof args.nth === "number" && Number.isFinite(args.nth)
-                ? Math.trunc(args.nth)
-                : undefined;
-            const nativeArgsForRef = (ref: string) =>
-              value !== undefined ? { ref, text: value } : { ref };
-            const snapshotOnce = async (): Promise<{
-              text: string;
-              refs: unknown;
-            }> => {
-              const result = await runNative("snapshot", { interactive: true });
-              if (typeof result.snapshot !== "string") {
-                throw browserError(
-                  "BROWSER_AUTOMATION_INVALID_OUTPUT",
-                  "Browser snapshot output was invalid",
-                );
-              }
-              return { text: result.snapshot, refs: result.refs };
-            };
-            const unresolved = (
-              outcome: "ambiguous" | "no-match",
-              candidates: unknown,
-              snapshot: string,
-            ) => {
-              // These outcomes hand the agent a tree of their own, so a later
-              // delta must not be measured against the one it replaced.
-              session.snapshotDeltaBaseline = undefined;
-              return {
-                outcome,
-                instruction,
-                ...(outcome === "ambiguous" ? { candidates } : {}),
-                snapshot,
-                untrustedExternalContent: true as const,
-              };
-            };
-            let inputWasDispatched = false;
-            const performMatchedAction = async (
-              candidate: ActCandidate,
-              retried: boolean,
-              beforeSnapshot: string,
-            ) => {
-              const actionEntry = agentEntry(session);
-              const before = actionFacts(actionEntry);
-              const generations = {
-                documentGeneration: actionEntry.documentGeneration,
-                navigationGeneration: actionEntry.navigationGeneration,
-                blockedNavigationGeneration:
-                  actionEntry.blockedNavigationGeneration,
-              };
-              // URL/text expectations can already be true before the input is
-              // dispatched. Capture that fact first so an immediately successful
-              // native wait is not misreported as an application effect caused by
-              // this action.
-              const postconditionWasSatisfied = postcondition
-                ? await actionPostconditionSatisfiedBeforeDispatch(
-                    postcondition,
-                    actionEntry,
-                    runNative,
-                  )
-                : false;
-              const changeBefore = {
-                tabId: actionEntry.tabId,
-                document: actionEntry.documentGeneration,
-                url: actionEntry.view.webContents.getURL(),
-              };
-              const changeBaseline = reportChanges ? await changeBaselineFor(actionEntry) : undefined;
-              const changeWatch = reportChanges ? await watchPage(settleTarget()) : undefined;
-              const result = await runNative(
-                verb,
-                nativeArgsForRef(candidate.ref),
-                undefined,
-                // Recorded against the tab that receives the input.
-                reportChanges && value !== undefined
-                  ? async (dispatchedTo) => rememberTyped(dispatchedTo, { ref: candidate.ref, text: value })
-                  : undefined,
-              );
-              inputWasDispatched = true;
-              const observed = postcondition
-                ? await observeActionPostcondition(
-                    postcondition,
-                    session,
-                    actionEntry,
-                    generations,
-                    beforeSnapshot,
-                    postconditionWasSatisfied,
-                    result,
-                    runNative,
-                    signal,
-                  )
-                : undefined;
-              const resultEntry = agentEntry(session);
-              const navigation =
-                resultEntry.tabId !== actionEntry.tabId ||
-                actionEntry.navigationGeneration >
-                  generations.navigationGeneration
-                  ? { status: "observed" }
-                  : actionEntry.blockedNavigationGeneration >
-                      generations.blockedNavigationGeneration
-                    ? { status: "cancelled", reason: "beforeunload" }
-                    : { status: "not-observed" };
-              const after = actionFacts(resultEntry);
-              const change = reportChanges
-                ? await observeActionChange(
-                    changeBefore,
-                    changeBaseline,
-                    changeWatch ? { watch: changeWatch, evident: SELF_EVIDENT_ACTIONS.has(verb) } : undefined,
-                  )
-                : undefined;
-              return {
-                // "matched" remains element-resolution status. inputDispatched and
-                // postcondition report the distinct action/application outcomes.
-                outcome: "matched",
-                resolvedRef: candidate.ref,
-                candidate,
-                result,
-                inputDispatched: true,
-                before,
-                after,
-                navigation,
-                ...(observed ? { postcondition: observed } : {}),
-                ...(change ? { change } : {}),
-                retried,
-                untrustedExternalContent: true,
-              };
-            };
-
-            const snapshot1 = await snapshotOnce();
-            const match1 = matchInstruction(instruction, snapshot1.refs, {
-              nth,
-            });
-            if (match1.outcome !== "matched")
-              return unresolved(
-                match1.outcome,
-                "candidates" in match1 ? match1.candidates : undefined,
-                snapshot1.text,
-              );
-
-            try {
-              return await performMatchedAction(
-                match1.candidate,
-                false,
-                snapshot1.text,
-              );
-            } catch (error) {
-              // Element attributes/positions on real pages shift between the
-              // snapshot that resolved a ref and the action that uses it, going
-              // stale — this is the one case worth a single automatic retry
-              // (re-snapshot, re-match the *original* instruction, try once
-              // more) rather than making the agent notice and redo the whole
-              // snapshot->click chain itself, which is the entire point of this
-              // primitive. Any other failure, or a second stale ref, rethrows as
-              // itself — an honest failure beats silently doing nothing on a
-              // mutating action, and this must not become an unbounded loop
-              // (mirrors ensureNativeActiveTab's "retry once, then surface
-              // reality" convention elsewhere in this file).
-              // A stale-ref failure is known to happen before dispatch. Once the
-              // native action resolves, no observation failure may replay a
-              // potentially non-idempotent action.
-              if (inputWasDispatched || !isStaleReferenceError(error))
-                throw error;
-              const snapshot2 = await snapshotOnce();
-              const match2 = matchInstruction(instruction, snapshot2.refs, {
-                nth,
-              });
-              if (match2.outcome !== "matched") {
-                return unresolved(
-                  match2.outcome,
-                  "candidates" in match2 ? match2.candidates : undefined,
-                  snapshot2.text,
-                );
-              }
-              return performMatchedAction(
-                match2.candidate,
-                true,
-                snapshot2.text,
-              );
-            }
           }
           case "click": {
             if (args.human === true) assertPanelPainted(session);
@@ -5837,17 +5623,23 @@ export function createBrowserViewHost(
                 if (probed) throw browserError("BROWSER_SECRET_FIELD_LOCKED", probed);
               }
             }
-            const ran = await runNative(argv[0]!, {}, signal, undefined, async () => {
-              const result = await options.agentBrowserRuntime!.run(
-                sessionId,
-                argv,
-                agentBrowserTargets(session),
-                signal,
-              );
-              return { output: result.stdout };
-            });
+            const dispatchEngine = () =>
+              runNative(argv[0]!, {}, signal, undefined, async () => {
+                const result = await options.agentBrowserRuntime!.run(
+                  sessionId,
+                  argv,
+                  agentBrowserTargets(session),
+                  signal,
+                );
+                return { output: result.stdout };
+              });
+            // A command that acts on the page reports what it changed, as
+            // Orchestrator's own click and fill do.
+            const verb = internal ? undefined : engineChangingVerb(argv);
+            const ran = verb ? await withActionChange(dispatchEngine, undefined, verb) : await dispatchEngine();
             return {
               output: sanitizeURLsInText(typeof ran.output === "string" ? ran.output : ""),
+              ...("change" in ran && ran.change ? { change: ran.change } : {}),
               untrustedExternalContent: true,
             };
           }
@@ -6017,8 +5809,8 @@ export function createBrowserViewHost(
             };
           }
           case "describe": {
-            // Internal: the daemon's approval gate asks what a click, act,
-            // or Enter would act on before it lets the action run.
+            // Internal: the daemon's approval gate asks what a click or Enter
+            // would act on before it lets the action run.
             const describeEntry = agentEntry(session);
             await describeEntry.ready;
             const contents = describeEntry.view.webContents;
@@ -6027,12 +5819,6 @@ export function createBrowserViewHost(
               action: typeof args.action === "string" ? args.action : "",
               image: args.image === true,
               ref: typeof args.ref === "string" ? args.ref : undefined,
-              instruction:
-                typeof args.instruction === "string" ? args.instruction : undefined,
-              nth:
-                typeof args.nth === "number" && Number.isFinite(args.nth)
-                  ? Math.trunc(args.nth)
-                  : undefined,
               snapshot: async () => {
                 const result = await runNative("snapshot", { interactive: true });
                 // The facts below come from describeEntry; a snapshot of
@@ -6098,9 +5884,7 @@ export function createBrowserViewHost(
                 "The page changed while Orchestrator was reading it. Take a new snapshot and try again.",
               );
             }
-            const boundRef =
-              described.resolvedRef ??
-              (typeof args.ref === "string" ? args.ref.replace(/^@/, "") : undefined);
+            const boundRef = typeof args.ref === "string" ? args.ref.replace(/^@/, "") : undefined;
             return {
               ...described,
               binding: {
@@ -6402,45 +6186,7 @@ function isBrowserTargetMismatch(error: unknown): boolean {
   );
 }
 
-function isAgentBrowserWaitTimeout(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "AGENT_BROWSER_WAIT_TIMEOUT",
-  );
-}
 
-// The `{ref[, text]}`-shaped action family "act" can resolve a target for and
-// then perform, matching every case in the switch above that only ever needs a
-// ref (or a ref plus text). "drag" (needs two independently-matched targets)
-// and "select" (needs matching an option's text within a resolved control, not
-// just the control) are harder matching problems and are deliberately excluded
-// from v1.
-const ACT_VERBS = new Set([
-  "click",
-  "dblclick",
-  "focus",
-  "hover",
-  "fill",
-  "type",
-  "check",
-  "uncheck",
-]);
-
-type ActionPostcondition = {
-  kind: "url" | "text" | "dialog" | "navigation" | "dom-change";
-  value?: string;
-  timeoutMs: number;
-};
-
-type ActionNativeRunner = (
-  action: string,
-  args?: Record<string, unknown>,
-  signal?: AbortSignal,
-) => Promise<Record<string, unknown>>;
-
-const ACTION_POSTCONDITION_POLL_INTERVAL_MS = 200;
 // A change report on a page Orchestrator cannot watch reads the page right
 // after the action, then again after these pauses while nothing has changed
 // yet. A watched page is read once, after it settles (browser-page-settle).
@@ -6448,67 +6194,38 @@ const ACTION_CHANGE_RECHECK_DELAYS_MS = [150, 350];
 // Actions that change a value without changing the DOM: their effect is
 // certain, so the wait after them looks only for the page to go quiet.
 const SELF_EVIDENT_ACTIONS = new Set(["fill", "type", "select", "check", "uncheck"]);
-const ACTION_OBSERVATION_DEADLINE = Symbol("action-observation-deadline");
 
-function actionFacts(entry: BrowserEntry): Record<string, unknown> {
-  return {
-    tabId: entry.tabId,
-    url: sanitizeBrowserURL(entry.view.webContents.getURL()),
-    documentGeneration: entry.documentGeneration,
-    navigationGeneration: entry.navigationGeneration,
-  };
+// Engine verbs that act on the page, so their result reports what changed.
+const ENGINE_CHANGING_VERBS = new Set(["click", "dblclick", "fill", "type", "check", "uncheck", "select", "drag"]);
+// agent-browser's `find` locators, and how many words each takes.
+const ENGINE_FIND_LOCATOR_WORDS: Record<string, number> = { nth: 2 };
+
+/**
+ * The verb of a command in agent-browser's syntax that acts on the page
+ * (`click "#save"`, `find role button click --name Save`), or undefined.
+ */
+export function engineChangingVerb(argv: string[]): string | undefined {
+  const command = argv[0]?.toLowerCase();
+  if (!command) return undefined;
+  if (command !== "find") return ENGINE_CHANGING_VERBS.has(command) ? command : undefined;
+  // find <locator> <value...> [<verb> [text]] [--name <n>] [--exact]; the verb
+  // defaults to click.
+  const words: string[] = [];
+  for (let i = 1; i < argv.length; i += 1) {
+    const word = argv[i]!;
+    if (word === "--name") {
+      i += 1;
+      continue;
+    }
+    if (word.startsWith("--")) continue;
+    words.push(word);
+  }
+  const locator = words[0]?.toLowerCase();
+  if (!locator) return undefined;
+  const verb = (words[1 + (ENGINE_FIND_LOCATOR_WORDS[locator] ?? 1)] ?? "click").toLowerCase();
+  return ENGINE_CHANGING_VERBS.has(verb) ? verb : undefined;
 }
 
-function actionPostcondition(
-  args: Record<string, unknown>,
-): ActionPostcondition | undefined {
-  if (args.postcondition === undefined) return undefined;
-  if (
-    !args.postcondition ||
-    typeof args.postcondition !== "object" ||
-    Array.isArray(args.postcondition)
-  ) {
-    throw browserError("INVALID_ARGUMENT", "postcondition must be an object");
-  }
-  const raw = args.postcondition as Record<string, unknown>;
-  const kind = raw.kind;
-  if (
-    !["url", "text", "dialog", "navigation", "dom-change"].includes(
-      String(kind),
-    )
-  ) {
-    throw browserError(
-      "INVALID_ARGUMENT",
-      "postcondition.kind must be url, text, dialog, navigation, or dom-change",
-    );
-  }
-  const value = typeof raw.value === "string" ? raw.value : undefined;
-  if ((kind === "url" || kind === "text") && !value) {
-    throw browserError(
-      "INVALID_ARGUMENT",
-      `postcondition ${kind} requires value`,
-    );
-  }
-  if (
-    raw.timeoutMs !== undefined &&
-    (typeof raw.timeoutMs !== "number" ||
-      !Number.isInteger(raw.timeoutMs) ||
-      raw.timeoutMs < 1 ||
-      raw.timeoutMs > 55_000)
-  ) {
-    throw browserError(
-      "INVALID_ARGUMENT",
-      "postcondition.timeoutMs must be an integer between 1 and 55000",
-    );
-  }
-  const requestedTimeout =
-    typeof raw.timeoutMs === "number" ? raw.timeoutMs : 10_000;
-  return {
-    kind: kind as ActionPostcondition["kind"],
-    ...(value !== undefined ? { value } : {}),
-    timeoutMs: requestedTimeout,
-  };
-}
 
 // Runs the approval gate's element description in the approval world. A page
 // that a dialog blocks never answers, so the request's own deadline (signal)
@@ -6558,249 +6275,6 @@ function waitForActionPoll(
   });
 }
 
-async function actionPostconditionSatisfiedBeforeDispatch(
-  postcondition: ActionPostcondition,
-  entry: BrowserEntry,
-  runNative: ActionNativeRunner,
-): Promise<boolean> {
-  if (postcondition.kind === "url") {
-    return entry.view.webContents.getURL().includes(postcondition.value!);
-  }
-  if (postcondition.kind !== "text") return false;
-  const result = await runNative("get", { property: "text" });
-  const text =
-    typeof result.text === "string"
-      ? result.text
-      : typeof result.value === "string"
-        ? result.value
-        : undefined;
-  if (text === undefined) {
-    throw browserError(
-      "BROWSER_AUTOMATION_INVALID_OUTPUT",
-      "Browser text output was invalid",
-    );
-  }
-  return text.includes(postcondition.value!);
-}
-
-async function runActionObservationUntil(
-  deadline: number,
-  runNative: ActionNativeRunner,
-  action: string,
-  args: Record<string, unknown>,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown> | typeof ACTION_OBSERVATION_DEADLINE> {
-  throwIfAborted(signal);
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) return ACTION_OBSERVATION_DEADLINE;
-
-  const controller = new AbortController();
-  let deadlineReached = false;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let rejectExternalAbort: ((error: unknown) => void) | undefined;
-  const externalAbort = new Promise<never>((_resolve, reject) => {
-    rejectExternalAbort = reject;
-  });
-  const onExternalAbort = () => {
-    controller.abort();
-    rejectExternalAbort?.(
-      browserError("BROWSER_COMMAND_CANCELED", "Browser command was canceled"),
-    );
-  };
-  signal?.addEventListener("abort", onExternalAbort, { once: true });
-  // AbortSignal does not replay an abort that raced with listener
-  // registration. Close that narrow gap before starting provider I/O.
-  if (signal?.aborted) {
-    signal.removeEventListener("abort", onExternalAbort);
-    throw browserError(
-      "BROWSER_COMMAND_CANCELED",
-      "Browser command was canceled",
-    );
-  }
-
-  const operation = runNative(action, args, controller.signal);
-  const internalDeadline = new Promise<typeof ACTION_OBSERVATION_DEADLINE>(
-    (resolve) => {
-      timeout = setTimeout(() => {
-        deadlineReached = true;
-        controller.abort();
-        resolve(ACTION_OBSERVATION_DEADLINE);
-      }, remaining);
-    },
-  );
-
-  try {
-    return await Promise.race([operation, internalDeadline, externalAbort]);
-  } catch (error) {
-    if (signal?.aborted)
-      throw browserError(
-        "BROWSER_COMMAND_CANCELED",
-        "Browser command was canceled",
-      );
-    if (deadlineReached) return ACTION_OBSERVATION_DEADLINE;
-    throw error;
-  } finally {
-    if (timeout) clearTimeout(timeout);
-    signal?.removeEventListener("abort", onExternalAbort);
-    // A provider that ignores cancellation must not produce an unhandled
-    // rejection after the bounded caller has already returned. The real native
-    // runner kills its process on this signal; this catch is the defensive edge.
-    void operation.catch(() => undefined);
-  }
-}
-
-async function observeActionPostcondition(
-  postcondition: ActionPostcondition,
-  session: BrowserSessionEntry,
-  sourceEntry: BrowserEntry,
-  before: {
-    documentGeneration: number;
-    navigationGeneration: number;
-    blockedNavigationGeneration: number;
-  },
-  beforeSnapshot: string,
-  wasSatisfiedBeforeDispatch: boolean,
-  actionResult: Record<string, unknown>,
-  runNative: ActionNativeRunner,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown>> {
-  const deadline = Date.now() + postcondition.timeoutMs;
-  // A popup from the agent's tab moves the agent; the person switching tabs
-  // in the panel does not count as this action navigating.
-  const activeTabChanged = () =>
-    agentEntry(session).tabId !== sourceEntry.tabId;
-  const satisfiedNavigation = () =>
-    activeTabChanged() ||
-    sourceEntry.navigationGeneration > before.navigationGeneration;
-  const cancelledNavigation = () =>
-    !satisfiedNavigation() &&
-    sourceEntry.blockedNavigationGeneration >
-      before.blockedNavigationGeneration;
-  const correlatedPageEffect = () =>
-    satisfiedNavigation() ||
-    sourceEntry.documentGeneration > before.documentGeneration;
-
-  if (postcondition.kind === "url" || postcondition.kind === "text") {
-    if (wasSatisfiedBeforeDispatch && !correlatedPageEffect()) {
-      return {
-        status: "already-satisfied",
-        kind: postcondition.kind,
-        expected: postcondition.value,
-        reason: "pre-existing",
-      };
-    }
-    try {
-      const result = await runActionObservationUntil(
-        deadline,
-        runNative,
-        "wait",
-        {
-          [postcondition.kind]: postcondition.value,
-          timeoutMs: Math.max(1, deadline - Date.now()),
-        },
-        signal,
-      );
-      if (result === ACTION_OBSERVATION_DEADLINE) {
-        return {
-          status: cancelledNavigation() ? "cancelled" : "unmet",
-          kind: postcondition.kind,
-          expected: postcondition.value,
-          reason: cancelledNavigation() ? "beforeunload" : "timeout",
-        };
-      }
-      return {
-        status: "satisfied",
-        kind: postcondition.kind,
-        expected: postcondition.value,
-      };
-    } catch (error) {
-      throwIfAborted(signal);
-      if (!isAgentBrowserWaitTimeout(error)) throw error;
-      return {
-        status: cancelledNavigation() ? "cancelled" : "unmet",
-        kind: postcondition.kind,
-        expected: postcondition.value,
-        reason: cancelledNavigation() ? "beforeunload" : "timeout",
-      };
-    }
-  }
-  if (postcondition.kind === "dialog" && actionResult.dialogOpened === true) {
-    return { status: "satisfied", kind: postcondition.kind };
-  }
-
-  for (;;) {
-    throwIfAborted(signal);
-    if (postcondition.kind === "navigation" && satisfiedNavigation()) {
-      return { status: "satisfied", kind: postcondition.kind };
-    }
-    if (cancelledNavigation()) {
-      return {
-        status: "cancelled",
-        kind: postcondition.kind,
-        reason: "beforeunload",
-      };
-    }
-    if (postcondition.kind === "dom-change") {
-      if (sourceEntry.documentGeneration > before.documentGeneration) {
-        return { status: "satisfied", kind: postcondition.kind };
-      }
-      // Compare like-for-like with act's interactive baseline. A full-page
-      // snapshot would differ even when the DOM had not changed. Each process-
-      // backed observation receives only the remaining postcondition budget.
-      const snapshot = await runActionObservationUntil(
-        deadline,
-        runNative,
-        "snapshot",
-        { interactive: true },
-        signal,
-      );
-      if (snapshot === ACTION_OBSERVATION_DEADLINE) {
-        return { status: "unmet", kind: postcondition.kind, reason: "timeout" };
-      }
-      if (
-        typeof snapshot.snapshot === "string" &&
-        snapshot.snapshot !== beforeSnapshot
-      ) {
-        return { status: "satisfied", kind: postcondition.kind };
-      }
-    }
-    if (postcondition.kind === "dialog") {
-      const dialog = await runActionObservationUntil(
-        deadline,
-        runNative,
-        "dialog",
-        { operation: "status" },
-        signal,
-      );
-      if (dialog === ACTION_OBSERVATION_DEADLINE) {
-        return { status: "unmet", kind: postcondition.kind, reason: "timeout" };
-      }
-      if (
-        dialog.open === true ||
-        dialog.isOpen === true ||
-        typeof dialog.type === "string"
-      ) {
-        return { status: "satisfied", kind: postcondition.kind, dialog };
-      }
-    }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0)
-      return { status: "unmet", kind: postcondition.kind, reason: "timeout" };
-    await waitForActionPoll(
-      signal,
-      Math.min(ACTION_POSTCONDITION_POLL_INTERVAL_MS, remaining),
-    );
-  }
-}
-
-function isStaleReferenceError(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "STALE_REFERENCE",
-  );
-}
 
 function tabResult(
   entry: BrowserEntry,

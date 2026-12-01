@@ -63,14 +63,13 @@ var categoryNouns = map[string]string{
 // Target describes what a browser action would act on. The runtime's
 // describe step fills it from the live page; fields it cannot read stay empty.
 type Target struct {
-	Action      string `json:"action"`
-	Key         string `json:"key,omitempty"`
-	Instruction string `json:"instruction,omitempty"`
-	Role        string `json:"role,omitempty"`
-	Name        string `json:"name,omitempty"`
-	Tag         string `json:"tag,omitempty"`
-	InputType   string `json:"inputType,omitempty"`
-	Href        string `json:"href,omitempty"`
+	Action    string `json:"action"`
+	Key       string `json:"key,omitempty"`
+	Role      string `json:"role,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Tag       string `json:"tag,omitempty"`
+	InputType string `json:"inputType,omitempty"`
+	Href      string `json:"href,omitempty"`
 	// IsSubmit means the action submits a form (a submit control, or Enter in
 	// a form field).
 	IsSubmit        bool   `json:"isSubmit,omitempty"`
@@ -102,7 +101,7 @@ type Verdict struct {
 // GatedActions are the browser actions Classify can flag. Everything else
 // (reading, typing, scrolling, navigation by URL) never asks.
 var GatedActions = map[string]struct{}{
-	"click": {}, "dblclick": {}, "press": {}, "act": {}, "check": {}, "uncheck": {}, "select": {},
+	"click": {}, "dblclick": {}, "press": {}, "check": {}, "uncheck": {}, "select": {},
 }
 
 type phraseSet struct {
@@ -175,9 +174,6 @@ func Classify(target Target, mode Mode) Verdict {
 	}
 	role := strings.ToLower(strings.TrimSpace(target.Role))
 	name := normalize(target.Name)
-	if action == "act" && name == "" {
-		name, role = instructionTarget(target.Instruction)
-	}
 	verdict := classifyRisk(action, role, name, target)
 	if !verdict.NeedsApproval && mode == ModeEverySubmit && target.IsSubmit && submitsByPress(action, role, target.Key) {
 		verdict = Verdict{NeedsApproval: true, Category: CategorySubmit, Reason: "This submits a form, and this session asks before every form submission."}
@@ -324,10 +320,7 @@ func labelReason(target Target, role, category string) string {
 }
 
 func displayName(target Target) string {
-	if strings.TrimSpace(target.Name) != "" {
-		return strings.TrimSpace(target.Name)
-	}
-	return strings.TrimSpace(target.Instruction)
+	return strings.TrimSpace(target.Name)
 }
 
 // matchPhrase returns the phrase found in name. Links only match when the
@@ -399,33 +392,6 @@ func containsAny(name string, phrases []string) bool {
 		}
 	}
 	return false
-}
-
-// instructionTarget extracts the element words from an act instruction:
-// "click the place order button" -> ("place order", "button").
-func instructionTarget(instruction string) (string, string) {
-	words := strings.Fields(normalize(instruction))
-	if len(words) > 0 {
-		switch words[0] {
-		case "click", "tap", "press", "hit", "open", "select", "choose", "dblclick":
-			words = words[1:]
-		}
-	}
-	filtered := words[:0]
-	for _, word := range words {
-		if word != "the" && word != "a" && word != "an" && word != "on" {
-			filtered = append(filtered, word)
-		}
-	}
-	role := ""
-	if n := len(filtered); n > 0 {
-		switch filtered[n-1] {
-		case "button", "link", "tab", "checkbox", "menuitem":
-			role = filtered[n-1]
-			filtered = filtered[:n-1]
-		}
-	}
-	return strings.Join(filtered, " "), role
 }
 
 // IsEnterKey reports whether a press dispatches Enter: "Enter", its alias
@@ -523,10 +489,6 @@ func MayNeedApproval(action string, args map[string]any) bool {
 	case "press":
 		key, _ := args["key"].(string)
 		return IsActivationKey(key)
-	case "act":
-		verb, _ := args["action"].(string)
-		verb = strings.ToLower(strings.TrimSpace(verb))
-		return verb == "" || verb == "click" || verb == "dblclick"
 	case "check", "uncheck", "select":
 		// Only every-submit mode could care, and only on submit; a value
 		// change alone never submits.
@@ -535,19 +497,14 @@ func MayNeedApproval(action string, args map[string]any) bool {
 	return true
 }
 
-// TypesLineBreak reports a type (or act's type verb) whose text holds a line
-// break: runtimes that type key by key press Enter for it.
+// TypesLineBreak reports a type whose text holds a line break: runtimes that
+// type key by key press Enter for it.
 func TypesLineBreak(action string, args map[string]any) bool {
-	switch action {
-	case "type":
-		text, _ := args["text"].(string)
-		return HasLineBreak(text)
-	case "act":
-		verb, _ := args["action"].(string)
-		value, _ := args["value"].(string)
-		return strings.EqualFold(strings.TrimSpace(verb), "type") && HasLineBreak(value)
+	if action != "type" {
+		return false
 	}
-	return false
+	text, _ := args["text"].(string)
+	return HasLineBreak(text)
 }
 
 // HasLineBreak reports whether typed text contains a line break. Runtimes
@@ -630,12 +587,6 @@ func summarize(action string, target Target) string {
 			text = fmt.Sprintf("Press Space on %q", label)
 		default:
 			text = fmt.Sprintf("Press Enter in %q", label)
-		}
-	case "act":
-		if label == "" {
-			text = fmt.Sprintf("Act: %q", strings.TrimSpace(target.Instruction))
-		} else {
-			text = fmt.Sprintf("Click %q", label)
 		}
 	default:
 		text = fmt.Sprintf("Click %q", label)
