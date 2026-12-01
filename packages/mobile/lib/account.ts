@@ -431,14 +431,14 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 	if (!match) {
 		// The URL a cold start reads can be an old callback the activity kept
 		// (plugins/withAndroidKeepNewIntent): that is no sign-in failing.
-		if (!coldStart && (state.kind === "signing-in" || waiter)) await failSignIn(new Error("This sign-in couldn't be verified. Try again."));
+		if (!coldStart && (state.kind === "signing-in" || waiter)) await failSignIn(new AoError("ACCOUNT_SIGN_IN_UNVERIFIED", "This sign-in couldn't be verified. Try again."));
 		return null;
 	}
 	if (state.kind !== "signing-in") setState({ kind: "signing-in", ...(shownPerson(state) ? { account: shownPerson(state)! } : {}) });
 	try {
-		if (callback.searchParams.has("error")) throw new Error("Orchestrator sign-in was not completed. Try again.");
+		if (callback.searchParams.has("error")) throw new AoError("ACCOUNT_SIGN_IN_INCOMPLETE", "Orchestrator sign-in was not completed. Try again.");
 		const code = callback.searchParams.get("code");
-		if (!code) throw new Error("Orchestrator sign-in did not return a code. Try again.");
+		if (!code) throw new AoError("ACCOUNT_SIGN_IN_NO_CODE", "Orchestrator sign-in did not return a code. Try again.");
 		const generation = ++accountGeneration;
 		refreshing = null;
 		const session = await authenticate({ grant_type: "authorization_code", code, code_verifier: match.verifier });
