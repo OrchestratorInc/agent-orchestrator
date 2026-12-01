@@ -705,7 +705,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersCreateBotRequest":       "CreateBotRequest",
 	"ControllersUpdateBotRequest":       "UpdateBotRequest",
 	"ControllersReplaceBotReposRequest": "ReplaceBotReposRequest",
-	"ControllersInvokeBotRequest":       "InvokeBotRequest",
 	"ControllersBotRepoResponse":        "BotRepoResponse",
 	"ControllersBotResponse":            "BotResponse",
 	"ControllersBotEnvelope":            "BotEnvelope",
@@ -5086,8 +5085,8 @@ func awakeOperations() []operation {
 	}
 }
 
-// botOperations declares the local bot surface: bots, their repos, and
-// requests queued on a bot's home session. Bots have no project.
+// botOperations declares the local bot surface: bots and their repos. Bots
+// have no project.
 func botOperations() []operation {
 	errs := func(statuses ...int) []respUnit {
 		out := make([]respUnit, 0, len(statuses))
@@ -5139,14 +5138,6 @@ func botOperations() []operation {
 			reqBody:    controllers.ReplaceBotReposRequest{},
 			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
 				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/bots/{botId}/messages", id: "invokeBot", tag: "bots",
-			summary:    "Queue a request on the bot's home session; requests are handled in order",
-			pathParams: []any{controllers.BotIDParam{}},
-			reqBody:    controllers.InvokeBotRequest{},
-			resps: append([]respUnit{{http.StatusAccepted, nil}},
-				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable)...),
 		},
 	}
 }

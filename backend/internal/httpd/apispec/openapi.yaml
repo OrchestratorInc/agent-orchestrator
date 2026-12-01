@@ -3738,72 +3738,6 @@ paths:
       summary: Change a bot's name, color, objective or settings
       tags:
       - bots
-  /api/v1/bots/{botId}/messages:
-    post:
-      operationId: invokeBot
-      parameters:
-      - description: Bot identifier.
-        in: path
-        name: botId
-        required: true
-        schema:
-          description: Bot identifier.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/InvokeBotRequest'
-        required: true
-      responses:
-        "202":
-          description: Accepted
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "413":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Request Entity Too Large
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Queue a request on the bot's home session; requests are handled in
-        order
-      tags:
-      - bots
   /api/v1/bots/{botId}/repos:
     put:
       operationId: replaceBotRepos
@@ -24892,24 +24826,6 @@ components:
           type: string
       required:
       - path
-      type: object
-    InvokeBotRequest:
-      properties:
-        context:
-          description: What the caller hands the bot to work on top of.
-          maxLength: 102400
-          type: string
-        from:
-          description: Caller other than the user in the bot's chat, such as a session
-            or an app.
-          maxLength: 256
-          type: string
-        message:
-          description: What the bot is asked to do.
-          maxLength: 102400
-          type: string
-      required:
-      - message
       type: object
     InvokeCueRequest:
       properties:
