@@ -172,6 +172,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
 		const startedAt = Date.now();
 		let answered = false;
+		let status = 0;
 		try {
 			return await request(buildUrl(baseUrl, path, init.query), {
 				method,
@@ -182,6 +183,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				fetch: doFetch,
 			}, async (response) => {
 				answered = true;
+				status = response.status;
 				noteRequestAnswered(startedAt);
 				if (!response.ok) throw await refusal(response);
 				return read ? read(response) : response as unknown as T;
@@ -190,6 +192,8 @@ export function createCloudClient(options: CloudClientOptions) {
 			if (init.signal?.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
 			// A refusal, or an answer that didn't parse, is the control plane's word.
 			if (answered && !isTimeoutError(cause)) throw cause;
+			// A 401's headers settle it, whatever became of its body.
+			if (status === 401) throw new CloudAuthError("Orchestrator Cloud request failed (401).", { status: 401 });
 			throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 		}
 	}
@@ -272,6 +276,7 @@ export function createCloudClient(options: CloudClientOptions) {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
 			let answered = false;
+			let status = 0;
 			try {
 				// Bounded until the stream opens, a refusal's body included; an
 				// accepted stream's body then runs until `signal` aborts.
@@ -284,12 +289,15 @@ export function createCloudClient(options: CloudClientOptions) {
 					fetch: nativeFetch,
 				}, async (response) => {
 					answered = true;
+					status = response.status;
 					if (!response.ok) throw await refusal(response);
 					return response;
 				});
 			} catch (cause) {
 				if (input.signal.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
 				if (answered && !isTimeoutError(cause)) throw cause;
+				// A 401's headers settle it, whatever became of its body.
+				if (status === 401) throw new CloudAuthError("Orchestrator Cloud request failed (401).", { status: 401 });
 				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 			}
 		},
@@ -301,6 +309,7 @@ export function createCloudClient(options: CloudClientOptions) {
 			const token = await bearer();
 			const nativeFetch = options.nativeFetch ?? doFetch;
 			let answered = false;
+			let status = 0;
 			try {
 				// The answer, refusal or attachment, is read inside the upload's deadline.
 				return await request(buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments`, { name: input.name }), {
@@ -312,6 +321,7 @@ export function createCloudClient(options: CloudClientOptions) {
 					fetch: nativeFetch,
 				}, async (response) => {
 					answered = true;
+					status = response.status;
 					if (!response.ok) throw await refusal(response);
 					const { attachment } = JSON.parse(await response.text()) as { attachment: CloudAttachment };
 					return attachment;
@@ -319,6 +329,8 @@ export function createCloudClient(options: CloudClientOptions) {
 			} catch (cause) {
 				if (input.signal?.aborted) throw Object.assign(new Error("Request cancelled"), { name: "AbortError" });
 				if (answered && !isTimeoutError(cause)) throw cause;
+				// A 401's headers settle it, whatever became of its body.
+				if (status === 401) throw new CloudAuthError("Orchestrator Cloud request failed (401).", { status: 401 });
 				throw new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0, cause });
 			}
 		},

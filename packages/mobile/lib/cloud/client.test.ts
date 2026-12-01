@@ -220,6 +220,23 @@ describe("cloud client deadlines", () => {
 		}
 	});
 
+	// The headers already say 401: a body that stalls is only missing detail,
+	// and the person is still told their sign-in ended.
+	it("keeps a 401 an auth error when its body never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(401));
+			const outcomes: unknown[] = [];
+			void client.getMe().catch((cause: unknown) => { outcomes.push(cause); });
+			void client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => { outcomes.push(cause); });
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(outcomes).toHaveLength(2);
+			for (const error of outcomes) expect(error).toBeInstanceOf(CloudAuthError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("still hands back an accepted stream without reading it", async () => {
 		const body = new ReadableStream();
 		const { client } = harness(() => new Response(body, { status: 200 }));
