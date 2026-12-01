@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EASE_DRAWER, EASE_IN_OUT, EASE_OUT, MOTION_MS, cssEase, stepSpring, type SpringState } from "./motion";
 
-const tokens = readFileSync(new URL("../../styles/tokens.css", import.meta.url), "utf8");
-const styles = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+// Paths from the frontend root, where vitest runs.
+const tokens = readFileSync(resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
+const styles = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8");
 
 function cssValue(source: string, name: string): string {
 	const match = source.match(new RegExp(`${name}:\\s*([^;]+);`));
