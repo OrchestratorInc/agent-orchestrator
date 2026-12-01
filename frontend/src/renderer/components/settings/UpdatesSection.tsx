@@ -483,8 +483,9 @@ function UpdateActions({
 	const showCheck = status.state !== "available" && !downloading;
 	const fillPercent = status.state === "preparing" ? 100 : Math.min(100, Math.max(0, status.percent ?? 0));
 
-	// Two rows with one shape. The version row carries the build and the
-	// always-present Check action; the status row carries one title line, one
+	// Two rows with one shape. The version row carries the build and the Check
+	// action (hidden only while an update is available or downloading); the
+	// status row carries one title line, one
 	// muted detail line and the primary action (Update, Updating…, Restart).
 	// Actions share one size, and download progress fills the Updating button
 	// itself, so moving between states does not reflow the card.
@@ -560,6 +561,8 @@ function UpdateActions({
 							statusCopy.tone === "error" ? "text-pretty text-error" : "truncate text-settings-label",
 							rowState === "downloading" && "tabular-nums",
 						)}
+						// A truncated label stays readable on hover.
+						title={statusCopy.tone === "error" ? undefined : statusCopy.label}
 					>
 						{statusCopy.label}
 					</p>
@@ -568,7 +571,7 @@ function UpdateActions({
 							{detailParts.map((part, index) => (
 								<span key={part} className={cn("flex gap-1.5", index === detailParts.length - 1 ? "min-w-0" : "shrink-0")}>
 									{index > 0 ? <span aria-hidden="true">·</span> : null}
-									<span className="truncate">{part}</span>
+									<span className="truncate" title={part}>{part}</span>
 								</span>
 							))}
 						</p>
