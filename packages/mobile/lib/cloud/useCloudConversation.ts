@@ -147,6 +147,13 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const [foreground, setForeground] = useState(() => shouldPoll(AppState.currentState));
 	const resumed = useRef(false);
 	const checkedOut = useRef(false);
+	// Ends a checkout still waiting for its worker when this chat goes away or changes session.
+	const checkoutAbort = useRef(new AbortController());
+	useEffect(() => {
+		const controller = new AbortController();
+		checkoutAbort.current = controller;
+		return () => controller.abort();
+	}, [orgId, sessionId]);
 
 	/** Holds the list and what it lacks, and keeps them for a reopen. */
 	const hold = useCallback((key: string | undefined, nextEvents: CloudClientEvent[], nextHistory: CloudChatHistory | undefined) => {
@@ -310,7 +317,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	// (cloudCheckoutOnOpen). A paused session asks once its wake is accepted.
 	const askCheckout = useCallback((opened: CloudSession) => {
 		if (!orgId || checkedOut.current || opened.id !== sessionId) return;
-		const request = checkoutOnOpen(client, orgId, opened);
+		const request = checkoutOnOpen(client, orgId, opened, { signal: checkoutAbort.current.signal });
 		// Nothing to ask yet (no worker, no workspace failure): a later read may have one.
 		if (!request) return;
 		checkedOut.current = true;
@@ -528,7 +535,7 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
 	const retryStartup = useCallback(async () => {
 		if (!orgId || !session) return;
-		await recoverCloudStartup(client, orgId, session);
+		await recoverCloudStartup(client, orgId, session, { signal: checkoutAbort.current.signal });
 		await loadSession();
 	}, [client, loadSession, orgId, session]);
 

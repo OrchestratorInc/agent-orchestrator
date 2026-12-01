@@ -3,6 +3,7 @@ import { stepStatus } from "../session/sessionStartup";
 import { createCloudClient } from "./client";
 import { CloudError } from "./errors";
 import { readFileSync } from "node:fs";
+import { CLOUD_RECOVERY_ENDPOINTS } from "../../../shared/cloud/session-lifecycle";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudStartupView } from "./startup";
 import type { CloudSession } from "./types";
@@ -88,11 +89,46 @@ describe("opening a Cloud session", () => {
 		expect(c.requestWorkspaceCheckout).not.toHaveBeenCalled();
 	});
 
+	it("offers no recovery for a runtime that ended without failing to start", async () => {
+		const c = client();
+		const gone = session({ desiredState: "running", observedState: "terminated", runtimeState: "terminated", runtimeError: "sandbox was deleted", startupError: undefined });
+		await recoverCloudStartup(c, "o", gone, { intervalMs: 0 });
+		expect(c.retryStartup).not.toHaveBeenCalled();
+		expect(c.requestWorkspaceCheckout).not.toHaveBeenCalled();
+		expect(c.resumeSession).not.toHaveBeenCalled();
+	});
+
+	it("stops asking for the checkout once the chat goes away", async () => {
+		const controller = new AbortController();
+		const c = { ...client(), requestWorkspaceCheckout: vi.fn(async () => {
+			controller.abort();
+			throw new CloudError("The session worker is not connected.", { status: 409, code: "WORKER_UNAVAILABLE" });
+		}) };
+		await expect(checkoutOnOpen(c, "o", session({ desiredState: "running", observedState: "running", runtimeConnected: true }), { intervalMs: 0, signal: controller.signal })).rejects.toBeDefined();
+		expect(c.requestWorkspaceCheckout).toHaveBeenCalledTimes(1);
+	});
+
 	// Steer acts on a turn a worker took; with only a waiting message it would
 	// send a new message instead, so the composer must not offer it.
 	it("offers Steer only for a turn a worker took", () => {
 		const screen = readFileSync(new URL("./CloudSessionScreen.tsx", import.meta.url), "utf8");
 		expect(screen).toMatch(/<ChatComposer[\s\S]*?steerUnavailable=\{!turnLifecycle\?\.runningTurnId\}[\s\S]*?\/>/);
+	});
+});
+
+// Each recovery posts to the endpoint the shared model names (and the contract test checks).
+describe("the Cloud client's recovery requests", () => {
+	it("post to the endpoints the shared model names", async () => {
+		const calls: string[] = [];
+		const client = createCloudClient({
+			baseUrl: "https://cloud.example.test", getToken: async () => "access", newKey: () => "k",
+			fetch: (async (url: string) => { calls.push(url); return new Response(JSON.stringify({ requested: true, session: { id: "s1" } }), { status: 200, headers: { "Content-Type": "application/json" } }); }) as unknown as typeof fetch,
+		});
+		await client.requestWorkspaceCheckout("o", "s1");
+		await client.retryStartup("o", "s1");
+		await client.restoreSession("o", "s1");
+		const url = (template: string) => `https://cloud.example.test/api/cloud/v1${template.replace("{orgId}", "o").replace("{sessionId}", "s1")}`;
+		expect(calls).toEqual([url(CLOUD_RECOVERY_ENDPOINTS.workspace_checkout), url(CLOUD_RECOVERY_ENDPOINTS.startup_retry), url(CLOUD_RECOVERY_ENDPOINTS.restore)]);
 	});
 });
 

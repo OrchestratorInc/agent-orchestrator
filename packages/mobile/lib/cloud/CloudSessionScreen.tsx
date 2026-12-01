@@ -60,6 +60,7 @@ import { cloudErrorMessage } from "./errors";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
 import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "./interfaceSwitchCopy";
 import { cloudSessionNotice } from "../../../shared/cloud/session-lifecycle";
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudSessionRow } from "./mapping";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups } from "./sessionMenu";
@@ -281,8 +282,8 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	const { send: sendMessage, steer: steerTurn } = conversation;
 	const send = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
-		if (sources.length && (!attachmentLimit || !orgId)) throw new Error("This organization's plan doesn't take attachments.");
-		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new Error(`A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
+		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
+		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
 		const attachmentIds: string[] = [];
 		for (const source of sources) {
 			const uploaded = await uploadCloudSource(client, { orgId: orgId!, sessionId }, source, attachmentLimit!, cloudUploadDeps.sha256);
@@ -547,8 +548,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	// or Waking up is never hidden by a failure, which the chat's checklist shows.
 	const sessionNotice = cloudSessionNotice(session, { wake: wake.phase, checklistShowsWorkspaceFailure: checklist });
 	const retryAction = busyAction === "retry" ? "Retrying…" : "Retry";
-	const failureBody = (message: string | undefined, detail: string | undefined) =>
-		[message ?? "Orchestrator Cloud stopped starting this session.", detail?.slice(-200)].filter(Boolean).join(" ");
+	const failureBody = (message: string, detail: string | undefined) => [message, detail?.slice(-200)].filter(Boolean).join(" ");
 
 	const banners = (
 		<>
@@ -563,6 +563,10 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 				<InlineBanner tone="muted" icon="busy" title="Waking up" body="Starting its sandbox so the agent can continue." />
 			) : sessionNotice?.kind === "paused" ? (
 				<InlineBanner tone="muted" icon="idle" title="Paused" body="It wakes when you send a message." />
+			) : sessionNotice?.kind === "unavailable" ? (
+				// The runtime ended without failing to start (a sandbox that went away):
+				// nothing to retry, as the desktop says.
+				<InlineBanner tone="muted" icon="warning" title="This session isn't running" body={sessionNotice.problem.message ?? "Its cloud workspace is no longer running."} />
 			) : sessionNotice?.kind === "start_failed" || sessionNotice?.kind === "workspace_failed" ? (
 				checklist ? null : <InlineBanner accessibilityRole="alert" tone="danger" icon="warning" title="The session failed to start" body={failureBody(sessionNotice.problem.message, "detail" in sessionNotice.problem ? sessionNotice.problem.detail : undefined)} action={retryAction} onPress={busyAction ? undefined : retryStart} />
 			) : sessionNotice?.kind === "retrying" ? (

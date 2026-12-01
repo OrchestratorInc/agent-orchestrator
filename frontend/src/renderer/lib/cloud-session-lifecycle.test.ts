@@ -5,6 +5,7 @@ import {
 	CLOUD_RECOVERY_ENDPOINTS,
 	CLOUD_STARTUP_ERROR_CODES,
 	cloudCheckoutOnOpen,
+	cloudStartFailed,
 	cloudDelivery,
 	cloudFailedStartupSteps,
 	cloudLifecycleStage,
@@ -126,7 +127,7 @@ describe("a start the control plane gave up on", () => {
 
 	it("reads as retrying while AO still tries, and as unavailable when parked without a reason", () => {
 		expect(cloudStartupProblem({ ...parked, observedState: "failed", runtimeState: "failed" })).toMatchObject({ kind: "retrying" });
-		expect(cloudStartupProblem({ ...parked, startupError: undefined })).toMatchObject({ kind: "unavailable", recovery: "startup_retry" });
+		expect(cloudStartupProblem({ ...parked, startupError: undefined })).toEqual({ kind: "unavailable" });
 	});
 
 	// A Coder bootstrap that cannot prepare the working folder reports the
@@ -140,6 +141,18 @@ describe("a start the control plane gave up on", () => {
 			.toMatchObject({ phase: "failed", code: "working_directory_unusable", recovery: "startup_retry" });
 		expect(desktopProblem({ runtimeConnected: true, cloud: { orgId: "o", desiredState: "running", observedState: "running", startupError: { ...checkoutFailed, at: "" } } }))
 			.toMatchObject({ phase: "failed", recovery: "workspace_checkout" });
+	});
+
+	// A session that ran (its worker checked in) and whose sandbox went away:
+	// terminated, a runtime error, no startup error. It did not fail to start, and
+	// startup-retry refuses it (409 startup_retry_unavailable), so it offers no Retry.
+	it("shows a runtime that ended without a startup reason as not running, with no Retry", () => {
+		const gone: CloudSessionFacts = { desiredState: "running", observedState: "terminated", runtimeState: "terminated", runtimeConnected: false, runtimeError: "sandbox was deleted" };
+		expect(cloudStartupProblem(gone)).toEqual({ kind: "unavailable", message: "sandbox was deleted" });
+		expect(cloudStartupProblem(gone)).not.toHaveProperty("recovery");
+		expect(cloudStartFailed(cloudStartupProblem(gone))).toBe(false);
+		expect(cloudSessionNotice(gone, { checklistShowsWorkspaceFailure: true })).toEqual({ kind: "unavailable", problem: { kind: "unavailable", message: "sandbox was deleted" } });
+		expect(cloudDelivery(gone)).toEqual({ state: "held", reason: "unknown" });
 	});
 
 	it("treats a code it does not know as the control plane's", () => {

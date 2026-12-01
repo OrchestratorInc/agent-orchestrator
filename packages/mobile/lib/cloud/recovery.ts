@@ -26,10 +26,12 @@ const WORKER_WAIT_INTERVAL_MS = 2_000;
 
 const errorCode = (error: unknown) => (error instanceof CloudError ? error.code : undefined);
 
-function wakeThenCheckout(client: RecoveryClient, orgId: string, session: CloudSession, intervalMs: number): Promise<unknown> {
+type RecoveryOptions = { intervalMs?: number; /** Ends the wait for the worker when the chat goes away. */ signal?: AbortSignal };
+
+function wakeThenCheckout(client: RecoveryClient, orgId: string, session: CloudSession, { intervalMs = WORKER_WAIT_INTERVAL_MS, signal }: RecoveryOptions): Promise<unknown> {
 	const wake = cloudLifecycleStage(session) === "paused" ? client.resumeSession(orgId, session.id) : Promise.resolve();
 	return wake.then(() => requestCheckoutUntilWorkerAnswers(() => client.requestWorkspaceCheckout(orgId, session.id), {
-		errorCode, deadlineMs: WORKER_WAIT_MS, intervalMs,
+		errorCode, deadlineMs: WORKER_WAIT_MS, intervalMs, signal,
 	}));
 }
 
@@ -38,14 +40,13 @@ export async function recoverCloudStartup(
 	client: RecoveryClient,
 	orgId: string,
 	session: CloudSession,
-	{ intervalMs = WORKER_WAIT_INTERVAL_MS }: { intervalMs?: number } = {},
+	options: RecoveryOptions = {},
 ): Promise<void> {
 	const problem = cloudStartupProblem(session);
-	if (problem?.kind === "workspace_failed") {
-		await wakeThenCheckout(client, orgId, session, intervalMs);
-		return;
-	}
-	await client.retryStartup(orgId, session.id);
+	if (problem?.kind === "workspace_failed") await wakeThenCheckout(client, orgId, session, options);
+	// Only a start the control plane gave up on: a runtime that just ended
+	// (unavailable) has no Retry, and startup-retry refuses it once a worker checked in.
+	else if (problem?.kind === "startup_failed") await client.retryStartup(orgId, session.id);
 }
 
 /**
@@ -54,11 +55,11 @@ export async function recoverCloudStartup(
  * workspace again (a failed Setup only on an explicit Retry). Refusals are the
  * caller's to ignore: the session's notice already says what is wrong.
  */
-export function checkoutOnOpen(client: RecoveryClient, orgId: string, session: CloudSession, { intervalMs = WORKER_WAIT_INTERVAL_MS }: { intervalMs?: number } = {}): Promise<unknown> | undefined {
+export function checkoutOnOpen(client: RecoveryClient, orgId: string, session: CloudSession, { intervalMs = WORKER_WAIT_INTERVAL_MS, signal }: RecoveryOptions = {}): Promise<unknown> | undefined {
 	// Only for a session read under this organization (one left over from
 	// before an organization switch is not this session).
 	if (session.orgId !== orgId || !cloudCheckoutOnOpen(session)) return undefined;
 	return requestCheckoutUntilWorkerAnswers(() => client.requestWorkspaceCheckout(orgId, session.id), {
-		errorCode, deadlineMs: WORKER_WAIT_MS, intervalMs,
+		errorCode, deadlineMs: WORKER_WAIT_MS, intervalMs, signal,
 	});
 }

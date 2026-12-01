@@ -132,13 +132,16 @@ export function cloudFailedStartupSteps(step: CloudStartupStep): { id: CloudStar
  *   workspace, restore the conversation or start the agent. Final whatever the
  *   runtime does: the agent does not start until a workspace checkout.
  * - startup_failed: the worker never started and AO stopped trying (runtime terminated).
- * - unavailable: AO parked the runtime without a recorded reason.
+ * - unavailable: the runtime ended without a recorded startup reason (a
+ *   sandbox that ran and went away, say). It did not fail to start, and no
+ *   startup retry applies (a worker that checked in makes it 409), so it
+ *   offers no recovery.
  * - retrying: a startup problem AO is still retrying in the background.
  */
 export type CloudStartupProblem =
 	| { kind: "workspace_failed"; code: string; message: string; detail?: string; at?: string; step: CloudStartupStep; recovery: "workspace_checkout"; rerunOnOpen: boolean }
 	| { kind: "startup_failed"; code?: string; message: string; detail?: string; at?: string; recovery: "startup_retry" }
-	| { kind: "unavailable"; message?: string; recovery: "startup_retry" }
+	| { kind: "unavailable"; message?: string }
 	| { kind: "retrying"; code?: string; message: string };
 
 export function cloudStartupProblem(session: CloudSessionFacts): CloudStartupProblem | undefined {
@@ -163,12 +166,12 @@ export function cloudStartupProblem(session: CloudSessionFacts): CloudStartupPro
 			? { kind: "startup_failed", code: error?.code, message, detail, at: error?.at, recovery: "startup_retry" }
 			: { kind: "retrying", code: error?.code, message };
 	}
-	return final ? { kind: "unavailable", message: session.runtimeError?.trim() || undefined, recovery: "startup_retry" } : undefined;
+	return final ? { kind: "unavailable", message: session.runtimeError?.trim() || undefined } : undefined;
 }
 
-/** A start that failed for good (not one AO is still retrying). */
-export function cloudStartFailed(problem: CloudStartupProblem | undefined): problem is Exclude<CloudStartupProblem, { kind: "retrying" }> {
-	return problem !== undefined && problem.kind !== "retrying";
+/** A start that failed for good, with a Retry (not one AO is still retrying, nor a runtime that just ended). */
+export function cloudStartFailed(problem: CloudStartupProblem | undefined): problem is Extract<CloudStartupProblem, { kind: "workspace_failed" | "startup_failed" }> {
+	return problem?.kind === "workspace_failed" || problem?.kind === "startup_failed";
 }
 
 // ---- Opening a session
@@ -204,6 +207,7 @@ export async function requestCheckoutUntilWorkerAnswers<T>(
 ): Promise<T> {
 	const deadline = Date.now() + deadlineMs;
 	for (;;) {
+		if (signal?.aborted) throw new AoError("CLOUD_CHECKOUT_RETRY_CANCELLED", "The retry was cancelled.");
 		try {
 			return await send();
 		} catch (error) {
@@ -211,7 +215,6 @@ export async function requestCheckoutUntilWorkerAnswers<T>(
 			if (!code || !CLOUD_WORKER_NOT_READY_CODES.has(code) || signal?.aborted || Date.now() >= deadline) throw error;
 		}
 		await sleep(intervalMs);
-		if (signal?.aborted) throw new AoError("CLOUD_CHECKOUT_RETRY_CANCELLED", "The retry was cancelled.");
 	}
 }
 
@@ -259,8 +262,9 @@ export type CloudWakeRequest = "idle" | "waking" | "refused" | "failed";
  * The one notice a session shows above its content, most important first:
  * archived; a wake the plan refused; a wake that failed; paused or waking
  * (never hidden by a failure, which shows in the conversation); a start that
- * failed for good; a workspace failure (only where the conversation does not
- * show it as its checklist); a startup AO is still retrying; the sandbox's stage.
+ * failed for good; a runtime that ended without a startup reason (no Retry); a
+ * workspace failure (only where the conversation does not show it as its
+ * checklist); a startup AO is still retrying; the sandbox's stage.
  */
 export type CloudSessionNotice =
 	| { kind: "archived"; recovery: "restore" }
@@ -268,7 +272,8 @@ export type CloudSessionNotice =
 	| { kind: "wake_failed" }
 	| { kind: "paused" }
 	| { kind: "waking" }
-	| { kind: "start_failed"; problem: Extract<CloudStartupProblem, { kind: "startup_failed" | "unavailable" }> }
+	| { kind: "start_failed"; problem: Extract<CloudStartupProblem, { kind: "startup_failed" }> }
+	| { kind: "unavailable"; problem: Extract<CloudStartupProblem, { kind: "unavailable" }> }
 	| { kind: "workspace_failed"; problem: Extract<CloudStartupProblem, { kind: "workspace_failed" }> }
 	| { kind: "retrying"; problem: Extract<CloudStartupProblem, { kind: "retrying" }> }
 	| { kind: "stage"; stage: "provisioning" | "starting" | "restoring" };
@@ -284,7 +289,8 @@ export function cloudSessionNotice(
 	if (wake === "waking" || stage === "resuming") return { kind: "waking" };
 	if (stage === "paused") return { kind: "paused" };
 	const problem = cloudStartupProblem(session);
-	if (problem?.kind === "startup_failed" || problem?.kind === "unavailable") return { kind: "start_failed", problem };
+	if (problem?.kind === "startup_failed") return { kind: "start_failed", problem };
+	if (problem?.kind === "unavailable") return { kind: "unavailable", problem };
 	if (problem?.kind === "workspace_failed") return checklistShowsWorkspaceFailure ? undefined : { kind: "workspace_failed", problem };
 	if (problem?.kind === "retrying") return { kind: "retrying", problem };
 	if (stage === "provisioning" || stage === "starting" || stage === "restoring") return { kind: "stage", stage };
