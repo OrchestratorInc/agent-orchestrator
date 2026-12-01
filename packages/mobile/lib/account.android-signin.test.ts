@@ -477,3 +477,30 @@ it("takes the same callback delivered twice back to back as one sign-in", async 
 	expect(signingIn).toMatchObject({ state: "resolved", value: PERSON });
 	expect(exchanges).toHaveLength(1);
 });
+
+// The session being replaced expires (its refresh is refused) while the new
+// sign-in's code is being exchanged: the new sign-in still finishes, and its
+// caller hears so.
+it("finishes a sign-in whose old session expires during the code exchange", async () => {
+	secure.set("ao.account.session", JSON.stringify({ ...PERSON, refreshToken: "old", clientId: "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X" }));
+	const { account, redirectSystemPath } = await load();
+	await account.loadAccountState();
+	const answer = deferred<void>();
+	const real = workos();
+	vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+		const body = JSON.parse(init.body as string) as { grant_type: string };
+		if (body.grant_type === "refresh_token") return { ok: false, json: async () => ({ error: "invalid_grant" }) };
+		await answer.promise;
+		return real(url, init);
+	}));
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	redirectSystemPath({ path: callback(opened().at(-1)!.searchParams.get("state")!), initial: false });
+	await flush();
+	await account.getAccountAccessToken().catch(() => {});
+	await flush();
+	answer.resolve();
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: PERSON });
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+});

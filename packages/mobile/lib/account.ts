@@ -500,11 +500,15 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		if (callback.searchParams.has("error")) throw new AoError("ACCOUNT_SIGN_IN_INCOMPLETE", "Orchestrator sign-in was not completed. Try again.");
 		const code = callback.searchParams.get("code");
 		if (!code) throw new AoError("ACCOUNT_SIGN_IN_NO_CODE", "Orchestrator sign-in did not return a code. Try again.");
-		const generation = ++accountGeneration;
+		let generation = ++accountGeneration;
 		refreshing = null;
 		const session = await authenticate({ grant_type: "authorization_code", code, code_verifier: match.verifier });
+		// Only a cancel or a sign-out (which settle the sign-in themselves) can
+		// stop it now. The session it replaces expiring meanwhile does not: this
+		// is the sign-in that fixes that, so it takes the account over.
 		const account = await mutateCredentials(async () => {
-			if (generation !== accountGeneration || !owns()) return null;
+			if (!owns()) return null;
+			if (generation !== accountGeneration) { generation = ++accountGeneration; refreshing = null; }
 			const previous = await SecureStore.getItemAsync(STORE_KEY);
 			const saved = await saveAccount(session, generation);
 			if (owns()) return saved;
