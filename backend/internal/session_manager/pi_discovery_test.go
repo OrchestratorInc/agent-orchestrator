@@ -173,7 +173,7 @@ func TestSpawn_TUIOMPDiscoveredEffort(t *testing.T) {
 		case "fixture/reasoning":
 			want = []string{"low", "high"}
 		case "fixture/unmapped":
-			want = []string{"minimal", "low", "medium", "high"}
+			want = nil
 		case "fixture/partial":
 			want = []string{"low", "medium", "high"}
 		}
@@ -184,14 +184,16 @@ func TestSpawn_TUIOMPDiscoveredEffort(t *testing.T) {
 	for _, tc := range []struct {
 		name, model, effort string
 		inherited, rejected bool
+		wantEffort          string // expected launch effort; "*" means same as tc.effort
 	}{
-		{"explicit", "fixture/reasoning", "high", false, false},
-		{"inherited", "fixture/reasoning", "high", true, false},
-		{"unsupported level", "fixture/reasoning", "xhigh", false, true},
-		{"no reasoning", "fixture/plain", "high", false, true},
-		{"unmapped inherited", "fixture/unmapped", "high", true, false},
-		{"unmapped xhigh", "fixture/unmapped", "xhigh", false, true},
-		{"partial xhigh", "fixture/partial", "xhigh", false, true},
+		{"explicit", "fixture/reasoning", "high", false, false, "*"},
+		{"inherited", "fixture/reasoning", "high", true, false, "*"},
+		{"unsupported level", "fixture/reasoning", "xhigh", false, true, "*"},
+		{"no reasoning", "fixture/plain", "high", false, true, "*"},
+		// unmapped has nil efforts: inherited effort is cleared silently, explicit is rejected.
+		{"unmapped inherited", "fixture/unmapped", "high", true, false, ""},
+		{"unmapped xhigh", "fixture/unmapped", "xhigh", false, true, "*"},
+		{"partial xhigh", "fixture/partial", "xhigh", false, true, "*"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, rt, _ := newManager()
@@ -219,8 +221,12 @@ func TestSpawn_TUIOMPDiscoveredEffort(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if agent.lastConfig.Effort != tc.effort || agent.launchCalls != 1 || rt.created != 1 {
-				t.Fatalf("launch effort=%q, launches=%d, runtimes=%d; want %q, 1, 1", agent.lastConfig.Effort, agent.launchCalls, rt.created, tc.effort)
+			wantEffort := tc.wantEffort
+			if wantEffort == "*" {
+				wantEffort = tc.effort
+			}
+			if agent.lastConfig.Effort != wantEffort || agent.launchCalls != 1 || rt.created != 1 {
+				t.Fatalf("launch effort=%q, launches=%d, runtimes=%d; want %q, 1, 1", agent.lastConfig.Effort, agent.launchCalls, rt.created, wantEffort)
 			}
 		})
 	}

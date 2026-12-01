@@ -303,11 +303,15 @@ func ompRecordEfforts(record map[string]any) []string {
 	if thinkingObj, ok := record["thinking"].(map[string]any); ok {
 		if rawEfforts, ok := thinkingObj["efforts"].([]any); ok {
 			efforts := make([]string, 0, len(rawEfforts))
+			seen := make(map[string]bool, len(rawEfforts))
 			for _, v := range rawEfforts {
 				if s, ok := v.(string); ok {
 					switch s {
 					case "minimal", "low", "medium", "high", "xhigh", "max":
-						efforts = append(efforts, s)
+						if !seen[s] {
+							efforts = append(efforts, s)
+							seen[s] = true
+						}
 					}
 				}
 			}
@@ -319,10 +323,11 @@ func ompRecordEfforts(record map[string]any) []string {
 	// Fall back to the legacy thinkingLevelMap present on Pi-based OMP records.
 	levels, mapped := record["thinkingLevelMap"].(map[string]any)
 	if !mapped {
-		// No thinking.efforts and no thinkingLevelMap: apply Pi's default
-		// minimal–high range, matching the piRules=true behavior OMP records
-		// inherited before this function was split out.
-		return []string{"minimal", "low", "medium", "high"}
+		// No thinking.efforts and no thinkingLevelMap: no known levels.
+		// Return nil so the picker offers nothing rather than inventing levels
+		// OMP may not support (matches main's parseProviderModelRecords with
+		// piRules=false, and #8512's unlisted-record behaviour).
+		return nil
 	}
 	var efforts []string
 	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {

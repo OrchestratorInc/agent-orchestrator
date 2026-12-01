@@ -156,7 +156,10 @@ INSERT INTO model_cache VALUES ('anthropic:account', '[
   {"id":"claude-unknown-levels","provider":"anthropic","name":"Claude Unknown","reasoning":true,
    "thinking":{"mode":"anthropic-adaptive","efforts":["off","auto","ultra"]}},
   {"id":"claude-legacy","provider":"anthropic","name":"Claude Legacy","reasoning":true,
-   "thinkingLevelMap":{"high":"high","low":null}}
+   "thinkingLevelMap":{"high":"high","low":null}},
+  {"id":"claude-unmapped","provider":"anthropic","name":"Claude Unmapped","reasoning":true},
+  {"id":"claude-duped","provider":"anthropic","name":"Claude Duped","reasoning":true,
+   "thinking":{"mode":"anthropic-adaptive","efforts":["high","high","max","max"]}}
 ]');`)
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +189,14 @@ INSERT INTO model_cache VALUES ('anthropic:account', '[
 	// Legacy thinkingLevelMap still works.
 	if want := []string{"minimal", "medium", "high"}; !reflect.DeepEqual(byID["anthropic/claude-legacy"].Efforts, want) {
 		t.Errorf("legacy efforts = %v, want %v", byID["anthropic/claude-legacy"].Efforts, want)
+	}
+	// No thinking.efforts and no thinkingLevelMap: nil, not Pi defaults.
+	if byID["anthropic/claude-unmapped"].Efforts != nil {
+		t.Errorf("unmapped efforts = %v, want nil", byID["anthropic/claude-unmapped"].Efforts)
+	}
+	// Duplicate entries in thinking.efforts are deduplicated.
+	if want := []string{"high", "max"}; !reflect.DeepEqual(byID["anthropic/claude-duped"].Efforts, want) {
+		t.Errorf("duped efforts = %v, want %v", byID["anthropic/claude-duped"].Efforts, want)
 	}
 }
 
