@@ -319,7 +319,10 @@ func ompRecordEfforts(record map[string]any) []string {
 	// Fall back to the legacy thinkingLevelMap present on Pi-based OMP records.
 	levels, mapped := record["thinkingLevelMap"].(map[string]any)
 	if !mapped {
-		return nil
+		// No thinking.efforts and no thinkingLevelMap: apply Pi's default
+		// minimal–high range, matching the piRules=true behavior OMP records
+		// inherited before this function was split out.
+		return []string{"minimal", "low", "medium", "high"}
 	}
 	var efforts []string
 	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
