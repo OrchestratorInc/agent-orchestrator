@@ -104,6 +104,7 @@ const MAX_RECENT_LIST = 2;
 /** The Artifacts page's sections under All, as collapsedSections names them. */
 const RECENT_SECTION_ID = "recent";
 const LIBRARY_SECTION_ID = "library";
+const NO_RECENT: never[] = [];
 
 /** Where the open preview came from, for Recently opened and its telemetry. */
 type PreviewSource = "page" | ArtifactRecentSource | "recently_opened";
@@ -223,7 +224,10 @@ export function ArtifactsView() {
 					: (Date.parse(right.row.updatedAt) || 0) - (Date.parse(left.row.updatedAt) || 0)));
 	}, [visibleGroups, pinnedArtifactIds, hostLabels, cloudUserId, sort, t]);
 	// Only the cards on screen and near it are built; a long list would otherwise build every card at once.
-	const grid = useVirtualGridRows(cards.length, scrollElement);
+	// Recently opened sits above the list under All; when it folds or grows the list moves.
+	const recentLayoutKey = useArtifactsViewStore((state) => String(state.collapsedSections.includes(RECENT_SECTION_ID)));
+	const recentCount = useRecentlyOpenedStore((state) => state.entries.length);
+	const grid = useVirtualGridRows(cards.length, scrollElement, `${recentLayoutKey}:${recentCount}:${view}`);
 	// Only the first few pages and PDFs render live; the rest show their thumbnail.
 	const livePreviews = useMemo(() => {
 		const live = new Set<string>();
@@ -390,7 +394,8 @@ export function ArtifactsView() {
 	useEffect(() => {
 		useRecentlyOpenedStore.getState().load(recentKey);
 	}, [recentKey]);
-	const recentEntries = useRecentlyOpenedStore((state) => state.entries);
+	// Only the signed-in account's: until its list loads, another account's never shows.
+	const recentEntries = useRecentlyOpenedStore((state) => state.key === recentKey ? state.entries : NO_RECENT);
 	// Links this person published themselves: opening one is opening their own file.
 	const ownLinkIds = useMemo(() => new Set(groups
 		.filter((group) => group.id !== SHARED_WITH_ME_GROUP_ID)
@@ -398,6 +403,12 @@ export function ArtifactsView() {
 			const linkId = row.shareUrl ? sharedArtifactLinkId(row.shareUrl) : null;
 			return linkId ? [linkId] : [];
 		}))), [groups]);
+	// A link opened before the person's own artifacts loaded may be their own:
+	// once known, it leaves the stored list rather than taking a slot.
+	useEffect(() => {
+		const own = recentEntries.filter((entry) => ownLinkIds.has(entry.linkId));
+		for (const entry of own) useRecentlyOpenedStore.getState().remove(entry.linkId);
+	}, [recentEntries, ownLinkIds]);
 	const recentOthers = useMemo(() => recentEntries.filter((entry) => !ownLinkIds.has(entry.linkId)), [recentEntries, ownLinkIds]);
 	// Sections only on the plain All view: a search, filter, location or selection shows the one list as before.
 	const showSections = location === undefined && !filtering && query.trim() === "" && !selecting;
@@ -505,7 +516,8 @@ export function ArtifactsView() {
 						owner={card.owner}
 						pinned={card.pinned}
 						view={view}
-						previewLive={livePreviews.has(artifactKey(card.row))}
+						// Its live preview, if any, is in Library below: the four-preview cap counts once.
+						previewLive={false}
 						onPreview={openRecentOwn}
 					/>
 				);
@@ -1002,7 +1014,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 							<span className="hidden @lg:group-hover/artifact:inline @lg:group-focus-within/artifact:inline">{openedAt ? t("artifacts.recentlyOpened.openedAgo", { time: formatTimeCompact(time) }) : t("shell.updatedAt", { time: formatTimeCompact(time) })}</span>
 						</time>
 					</div>
-					{selection ? null : <div className="relative z-[2] flex shrink-0 items-center gap-1 @max-lg:[&>button]:hidden">
+					{selection ? null : <div className={cn("relative z-[2] flex shrink-0 items-center gap-1", !onRemove && "@max-lg:[&>button]:hidden")}>
 						{removeButton}
 						{row.bundle || row.shared ? null : <DeferredArtifactActionsMenu
 							artifact={row}
