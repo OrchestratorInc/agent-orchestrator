@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSessionScmSummary } from "../../hooks/useSessionScmSummary";
 import type { ReviewTarget } from "../../hooks/useSessionWorkspaceFiles";
 import { openThreads, shownCommit, threadsForCommit, type DiffThread } from "../../lib/diff-threads";
+import { ADDED_TO_CHAT_MS } from "../PRComments";
 import type { WorkspaceSession } from "../../types/workspace";
 
 /** What the reader did to threads here, kept while their cards scroll out of view. */
 export type DiffThreadState = {
 	resolvedHere: ReadonlySet<string>;
-	/** Threads quoted into the chat from here. */
+	/** Threads just quoted into the chat from here; each fades after a moment, as in the PR tab. */
 	added: ReadonlySet<string>;
 	/** Open replies and their text, by thread. */
 	replies: ReadonlyMap<string, string>;
@@ -82,7 +83,16 @@ export function useDiffThreads({ enabled, hostId, session, showResolved, target 
 		if (!next.delete(key)) next.add(key);
 		return next;
 	}), []);
-	const markAdded = useCallback((key: string) => setAdded((current) => withKey(current, key)), []);
+	const addedTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+	useEffect(() => () => { for (const timer of addedTimers.current.values()) clearTimeout(timer); }, []);
+	const markAdded = useCallback((key: string) => {
+		setAdded((current) => withKey(current, key));
+		clearTimeout(addedTimers.current.get(key));
+		addedTimers.current.set(key, setTimeout(() => {
+			addedTimers.current.delete(key);
+			setAdded((current) => { const next = new Set(current); next.delete(key); return next; });
+		}, ADDED_TO_CHAT_MS));
+	}, []);
 	const saveReply = useCallback((key: string, text: string) => setReplies((current) => (!current.has(key) || current.get(key) === text ? current : new Map(current).set(key, text))), []);
 	const openReply = useCallback((key: string) => setReplies((current) => (current.has(key) ? current : new Map(current).set(key, ""))), []);
 	const closeReply = useCallback((key: string) => setReplies((current) => {

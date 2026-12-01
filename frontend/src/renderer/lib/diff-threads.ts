@@ -72,6 +72,31 @@ export function threadLineShown(thread: PRThread, diff: FileDiffMetadata): boole
 	return false;
 }
 
+/**
+ * Where the thread's line sits from the top of the file's diff, for ordering
+ * threads. Old and new line numbers don't compare, so a deleted line counts at
+ * the new line its change starts on, just before that change's added lines.
+ */
+export function threadRowOrder(thread: PRThread, diff: FileDiffMetadata | undefined): number {
+	const line = thread.line ?? 0;
+	if (!diff || threadSide(thread) === "additions") return line * 2 + 1;
+	for (const hunk of diff.hunks) {
+		let oldLine = hunk.deletionStart;
+		let newLine = hunk.additionStart;
+		for (const part of hunk.hunkContent) {
+			if (part.type === "context") {
+				oldLine += part.lines;
+				newLine += part.lines;
+				continue;
+			}
+			if (line >= oldLine && line < oldLine + part.deletions) return newLine * 2;
+			oldLine += part.deletions;
+			newLine += part.additions;
+		}
+	}
+	return line * 2;
+}
+
 export function threadLocation(thread: PRThread): string {
 	return thread.path ? `${thread.path}${thread.line ? `:${thread.line}` : ""}` : "";
 }

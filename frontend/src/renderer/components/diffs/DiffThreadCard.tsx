@@ -61,7 +61,8 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 	const resolved = thread.resolved || state.resolvedHere.has(key);
 	const added = state.added.has(key);
 	const draft = state.replies.get(key);
-	const open = state.expanded.has(key) || draft !== undefined;
+	// Folding keeps a reply draft; reopening the thread brings it back.
+	const open = state.expanded.has(key);
 	const fail = (reason: unknown, fallback: string) => setError(reason instanceof Error ? reason.message : fallback);
 
 	const resolve = useMutation({

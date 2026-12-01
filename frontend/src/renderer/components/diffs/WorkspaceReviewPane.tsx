@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { setDiffViewOption, useDiffViewOptions } from "../../lib/diff-view-options";
-import { threadLineShown, threadSide, type DiffThread } from "../../lib/diff-threads";
+import { threadLineShown, threadRowOrder, threadSide, type DiffThread } from "../../lib/diff-threads";
 import { usePRViewEnabled } from "../../lib/pr-view";
 import { prThreadDiffUrl } from "../../lib/pr-display";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -456,10 +456,12 @@ export function WorkspaceReviewPane({
 	// The threads drawn in the diff, top to bottom, for each card's up and down.
 	const threadOrder = useMemo(() => {
 		const fileIndex = new Map(allFiles.map((file, index) => [file.path, index]));
+		const row = (entry: DiffThread) => threadRowOrder(entry.thread, metadataByPath.get(entry.thread.path ?? ""));
 		return [...threadsByPath.values()].flat().sort((a, b) =>
 			(fileIndex.get(a.thread.path ?? "") ?? 0) - (fileIndex.get(b.thread.path ?? "") ?? 0)
+			|| row(a) - row(b)
 			|| (a.thread.line ?? 0) - (b.thread.line ?? 0));
-	}, [allFiles, threadsByPath]);
+	}, [allFiles, metadataByPath, threadsByPath]);
 	const { expand: expandThread } = threads.state;
 	const goToThread = useCallback((entry: DiffThread) => {
 		expandThread(entry.key);
@@ -632,14 +634,23 @@ export function WorkspaceReviewPane({
 	// source is showing, then its file, then its line.
 	// Another source's thread is reachable when the whole branch is at its PR's head.
 	const threadElsewhere = (entry: DiffThread) => {
-		if (threads.onCommit.some((shown) => shown.key === entry.key)) return !threadsByPath.get(entry.thread.path ?? "")?.some((shown) => shown.key === entry.key);
+		if (threads.onCommit.some((shown) => shown.key === entry.key)) {
+			const path = entry.thread.path ?? "";
+			// Not in this review, or filtered out: only the provider shows it.
+			if (!filteredFiles.some((file) => file.path === path)) return true;
+			// Its patch hasn't loaded yet (another page, say), so where it lands is unknown.
+			if (!metadataByPath.has(path)) return false;
+			return !threadsByPath.get(path)?.some((shown) => shown.key === entry.key);
+		}
 		return !(target.branch.kind === "checked_out" && entry.pr.headSha === session?.branchState?.head && onShowAllCommits);
 	};
 	const pickThread = useCallback((entry: DiffThread) => {
 		const onScreen = threads.onCommit.some((shown) => shown.key === entry.key);
 		const path = entry.thread.path ?? "";
 		const unplaced = onScreen && metadataByPath.has(path) && !threadsByPath.get(path)?.some((shown) => shown.key === entry.key);
-		if (unplaced || (!onScreen && !(target.branch.kind === "checked_out" && entry.pr.headSha === session?.branchState?.head && onShowAllCommits))) {
+		// Its file isn't in this review, or the filter hides it.
+		const excluded = onScreen && !filteredFiles.some((file) => file.path === path);
+		if (excluded || unplaced || (!onScreen && !(target.branch.kind === "checked_out" && entry.pr.headSha === session?.branchState?.head && onShowAllCommits))) {
 			const url = entry.thread.comments[0]?.url;
 			if (url) window.open(prThreadDiffUrl(url), "_blank", "noopener,noreferrer");
 			return;
@@ -647,7 +658,7 @@ export function WorkspaceReviewPane({
 		if (!onScreen) onShowAllCommits?.();
 		requestedPending.current = undefined;
 		setPendingThread(entry);
-	}, [metadataByPath, onShowAllCommits, session?.branchState?.head, target.branch.kind, threads.onCommit, threadsByPath]);
+	}, [filteredFiles, metadataByPath, onShowAllCommits, session?.branchState?.head, target.branch.kind, threads.onCommit, threadsByPath]);
 	const handledThreadKey = useRef<number | undefined>(undefined);
 	// The request whose thread is pending, so a pending thread that can't be shown hands the
 	// request back (its file at its line) instead of dropping it.
@@ -675,11 +686,13 @@ export function WorkspaceReviewPane({
 		setPendingThread(entry);
 	}, [onThreadRequestHandled, onThreadRequestMissed, threadRequest, threads.onCommit, threads.open, threads.ready]);
 	const pendingThreadPath = pendingThread?.thread.path;
+	// A target that doesn't show the thread doesn't jump to its file.
+	const pendingThreadShown = pendingThread ? threads.onCommit.some((entry) => entry.key === pendingThread.key) : false;
 	useEffect(() => {
-		if (pendingThreadPath && filesKnown) revealPath(pendingThreadPath);
+		if (pendingThreadPath && filesKnown && pendingThreadShown) revealPath(pendingThreadPath);
 		// Once per picked thread and target; a filter keystroke must not jump back.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [pendingThread, reviewSelectionKey, filesKnown]);
+	}, [pendingThread, reviewSelectionKey, filesKnown, pendingThreadShown]);
 	useEffect(() => {
 		if (!pendingThread || pendingScrollPath) return undefined;
 		// Its commits are still on the way.
@@ -687,6 +700,9 @@ export function WorkspaceReviewPane({
 		const path = pendingThread.thread.path ?? "";
 		const id = `${reviewSelectionKey}:${path}`;
 		if (!items.some((item) => item.id === id)) {
+			// A deferred file the jump just asked for is still on its way.
+			const file = filteredFiles.find((entry) => entry.path === path);
+			if (file && isDeferredByDefault(file) && !loadedDeferredPaths.has(path)) return undefined;
 			// Its file isn't in this review, or its diff failed: nothing to wait for.
 			if (target.state === "ready" && filesKnown && !pendingDiffPaths.has(path)) {
 				setPendingThread(null);
@@ -709,16 +725,18 @@ export function WorkspaceReviewPane({
 		setPendingThread(null);
 		missRequestedThread();
 		return undefined;
-	}, [expandThread, filesKnown, missRequestedThread, items, pendingDiffPaths, pendingScrollPath, pendingThread, reviewSelectionKey, target.state, threads.onCommit, threadsByPath]);
+	}, [expandThread, filesKnown, filteredFiles, missRequestedThread, items, loadedDeferredPaths, pendingDiffPaths, pendingScrollPath, pendingThread, reviewSelectionKey, target.state, threads.onCommit, threadsByPath]);
 	// A wait that never ends (the commits changed meanwhile) must not jump the
 	// reader somewhere much later.
 	useEffect(() => {
 		if (!pendingThread) return undefined;
 		const timer = setTimeout(() => {
-			requestedPending.current = undefined;
 			setPendingThread(null);
+			missRequestedThread();
 		}, PENDING_THREAD_TIMEOUT_MS);
 		return () => clearTimeout(timer);
+		// Timed from the pick alone; a new callback must not restart the wait.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [pendingThread]);
 	useEffect(() => {
 		if (!highlightedThread) return;
@@ -791,7 +809,7 @@ export function WorkspaceReviewPane({
 				const pending = pendingDiffPaths.has(file.path);
 				const unavailable = !file.binary && !deferred && !serverDeferredReason && !pending;
 				// Asked to leave out whitespace, git has no patch left for this file.
-				const whitespaceOnly = unavailable && ignoreWhitespace;
+				const whitespaceOnly = unavailable && ignoreWhitespace && !firstError && !groupError;
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
 				return (
@@ -884,7 +902,7 @@ export function WorkspaceReviewPane({
 					onPickThread={pickThread}
 					onToggleViewed={(file, checked) => markViewed(file, checked)}
 					elsewhere={threadElsewhere}
-					placed={(entry) => threadsByPath.get(entry.thread.path ?? "")?.some((shown) => shown.key === entry.key) ?? false}
+					placed={(entry) => threads.onCommit.some((shown) => shown.key === entry.key) && !threadElsewhere(entry)}
 					threads={threads.open}
 					viewed={viewed}
 				/>
