@@ -174,3 +174,47 @@ it("does not start a second race on resume while the resume's own race is runnin
 	expect(app.config).toBe(tunnel);
 	expect(state.resolve.mock.calls.length).toBe(races + 1);
 });
+
+// The race can give up before the previous route answers (a slow link: both
+// wait for the slow-link limit). The waiting send must not fail while that
+// route is about to be used: the race's "nothing answered" waits for it.
+it("lets the previous route answer before the race gives up on the machine", async () => {
+	await connectThenLeave(tunnel);
+	const race = deferred<ServerConfig | null>();
+	state.resolve.mockReturnValueOnce(race.promise);
+	const probe = deferred<boolean>();
+	state.stillAnswers.mockReturnValueOnce(probe.promise);
+	await act(async () => { state.onState!("active"); });
+	await flush();
+	let ready: unknown;
+	void app.waitForConnection().then((config) => { ready = config; }, (error: unknown) => { ready = error; });
+	await act(async () => { race.resolve(null); });
+	await flush();
+	expect(ready).toBeUndefined();
+
+	await act(async () => { probe.resolve(true); });
+	await flush();
+	expect(ready).toBe(tunnel);
+	expect(app.config).toBe(tunnel);
+	expect(app.connection).toBe("open");
+	expect(state.stillAnswers).toHaveBeenCalledTimes(1);
+	expect(resumes()).toEqual([expect.objectContaining({ outcome: "connected", route: "previous" })]);
+});
+
+it("still fails the waiting send when neither the race nor the previous route answers", async () => {
+	await connectThenLeave(tunnel);
+	const race = deferred<ServerConfig | null>();
+	state.resolve.mockReturnValueOnce(race.promise);
+	const probe = deferred<boolean>();
+	state.stillAnswers.mockReturnValueOnce(probe.promise);
+	await act(async () => { state.onState!("active"); });
+	await flush();
+	let ready: unknown;
+	void app.waitForConnection().then((config) => { ready = config; }, (error: unknown) => { ready = error; });
+	await act(async () => { race.resolve(null); });
+	await act(async () => { probe.resolve(false); });
+	await flush();
+	expect(ready).toBeInstanceOf(Error);
+	expect(app.config).toBeNull();
+	expect(resumes()).toEqual([expect.objectContaining({ outcome: "unreachable" })]);
+});

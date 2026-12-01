@@ -667,6 +667,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				attemptedHostId = selected.id;
 				moveReach("attempt");
 			}
+			// The route from before leaving, once its own check below put it in
+			// use; null when it did not answer or was not wanted.
+			let previousRoute: Promise<ServerConfig | null> | null = null;
 			if (resumeFrom && selected && resumeFrom.hostId === selected.id) {
 				resumeRaceRef.current = resolution;
 				// The race below asks every endpoint, keeps the best for a grace
@@ -677,17 +680,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				// That identity check is the one the race makes, so a LAN address
 				// that is now another machine's still gets nothing. The race goes on
 				// and can still move to a better route; its result replaces this one.
-				void endpointStillAnswers(resumeFrom).then((answers) => {
-					if (!answers || !mountedRef.current || !pollActiveRef.current) return;
+				previousRoute = endpointStillAnswers(resumeFrom).then((answers) => {
+					if (!answers || !mountedRef.current || !pollActiveRef.current) return null;
 					// Superseded (another machine, leaving the app again), or the race
 					// already verified a route: that one stands.
-					if (resolution !== configResolution.current || cfgRef.current || selectedHostIdRef.current !== resumeFrom.hostId) return;
+					if (resolution !== configResolution.current || cfgRef.current || selectedHostIdRef.current !== resumeFrom.hostId) return null;
 					cfgRef.current = resumeFrom;
 					setConfig(resumeFrom);
 					// Set with the config so the poll starts once, not again when the
 					// race's `finally` marks the resolution done.
 					setConfigResolved(true);
 					resumeTimer.connected(selected.id, "previous", resumeFrom.endpointKind);
+					return resumeFrom;
 				});
 			}
 			// Let every other paired machine connect while the selected one's
@@ -707,6 +711,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				if (refusedInUse || (live === null && resolution === configResolution.current)) void reloadConfig(options);
 			});
 			if (resolution !== configResolution.current) return null;
+			// The race found nothing while the route from before leaving is still
+			// being asked: its answer decides, or a send waiting for this return
+			// would fail just before that route went into use.
+			if (!(c && isConfigured(c)) && previousRoute) {
+				const answered = await previousRoute;
+				if (resolution !== configResolution.current) return null;
+				if (answered && cfgRef.current === answered) c = answered;
+			}
 			// A re-check (a network change, the look for a better address) that
 			// found nothing must not cost a connection that still works: the one in
 			// use is asked once more, with the slow-link limit, before it goes.
