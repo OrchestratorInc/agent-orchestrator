@@ -922,7 +922,7 @@ func Run(buildVersion string) (retErr error) {
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
-	_, botReportSvc, botReportsDone, err := wireBots(ctx, store, sessionSvc, sessMgr, log)
+	botSvc, botReportSvc, botReportsDone, err := wireBots(ctx, store, sessionSvc, sessMgr, log)
 	if err != nil {
 		return err
 	}
@@ -1450,6 +1450,7 @@ func Run(buildVersion string) (retErr error) {
 		Directories:        fsbrowsersvc.New(),
 		ShellTerminals:     shellTermSvc,
 		PaneTerminals:      shellTermSvc,
+		Bots:               botSvc,
 		Cues:               cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
 		AgentAuth:          agentAuthSvc,
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
