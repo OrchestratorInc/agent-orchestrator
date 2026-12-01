@@ -341,6 +341,15 @@ describe("TurnOutcome", () => {
 		expect(screen.getByText("Model is temporarily overloaded")).toBeInTheDocument();
 		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
 	});
+
+	it("keeps non-SDK -32603 errors with extra data fields as failed even if data.error mentions context canceled", () => {
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Upstream call failed","data":{"error":"context canceled","details":"proxy timeout"}}';
+		render(<TurnOutcome state="failed" error={raw} />);
+
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Upstream call failed")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
+	});
 });
 
 describe("LiveResponseStatus", () => {

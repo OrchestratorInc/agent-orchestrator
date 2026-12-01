@@ -785,7 +785,7 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
 		if (
 			code === -32800
 			|| /^request cancell?ed$/i.test(rawMessage)
-			|| /context canceled/i.test(dataError)
+			|| (code === -32603 && data !== undefined && Object.keys(data).length === 1 && /context canceled/i.test(dataError))
 		) {
 			return { kind: "stopped", label: "Stopped before finishing" };
 		}
