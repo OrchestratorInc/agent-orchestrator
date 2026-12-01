@@ -1173,6 +1173,17 @@ button.settings-row-bar {
 /* Non-row content in a settings card (forms, release notes, terminals, QR,
  * charts): a direct card child inset to the rows' text edge. Block by default;
  * add flex/gap utilities for its own layout. */
+/* A card whose rows hold same-size buttons: drop the card's 4px block
+ * padding and give every row 12px, so a 28px button sits equally far from
+ * the card edge and from the hairline between rows. */
+.settings-grouped-rows.settings-even-rows {
+	padding-block: 0;
+}
+
+.settings-grouped-rows.settings-even-rows > .settings-row-bar {
+	padding-block: var(--space-3);
+}
+
 @utility settings-content-row {
 	padding-inline: var(--settings-row-inset);
 	padding-block: var(--space-3);
