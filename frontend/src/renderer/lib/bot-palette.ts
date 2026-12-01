@@ -1,3 +1,4 @@
+import type { MessageKey } from "../i18n";
 import { ACCOUNT_COLORS } from "./account-identity";
 
 /**
@@ -23,7 +24,7 @@ export function nextBotColor(used: readonly string[]): BotColor {
 }
 
 /** i18n keys for each colour's name (shared with the account colour picker). */
-export const BOT_COLOR_LABEL_KEYS: Record<BotColor, string> = {
+export const BOT_COLOR_LABEL_KEYS: Record<BotColor, MessageKey> = {
 	red: "settings.agentAccounts.color.red",
 	orange: "settings.agentAccounts.color.orange",
 	amber: "settings.agentAccounts.color.amber",
