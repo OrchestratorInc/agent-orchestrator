@@ -150,12 +150,12 @@ func TestBotHomeRunsInItsOwnFolderWithReadOnlyRepoCopies(t *testing.T) {
 	}
 
 	prompt := start.SystemPrompt
-	for _, want := range []string{"## Orchestrator Bot", "Sentry Fixer", "ao spawn --repo", "## How You Talk", "Fix Sentry errors", "`web`", "`api`", "Never push to main."} {
+	for _, want := range []string{"## Who You Are", "You are Sentry Fixer.", "When someone says hi or asks who you are", "your focus", "Sentry Fixer", "ao spawn --repo", "## How You Talk", "Fix Sentry errors", "`web`", "`api`", "Never push to main."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("bot prompt missing %q:\n%s", want, prompt)
 		}
 	}
-	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented"} {
+	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented", "Orchestrator bot", "Orchestrator Bot"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("bot prompt has %q:\n%s", unwanted, prompt)
 		}
@@ -190,7 +190,7 @@ func TestBotWorkerGetsItsOwnBranchInEachNamedRepo(t *testing.T) {
 			t.Errorf("worker prompt missing %q:\n%s", want, start.SystemPrompt)
 		}
 	}
-	if strings.Contains(start.SystemPrompt, "## Orchestrator Bot") || strings.Contains(start.SystemPrompt, "ao send") {
+	if strings.Contains(start.SystemPrompt, "## Who You Are") || strings.Contains(start.SystemPrompt, "ao send") {
 		t.Errorf("worker prompt has home instructions:\n%s", start.SystemPrompt)
 	}
 	if got := f.chat.turns[len(f.chat.turns)-1]; !strings.Contains(got, "Fix the login crash") {
@@ -905,5 +905,21 @@ func TestBotDeleteStopsWhenCleanupStepsCannotBeSaved(t *testing.T) {
 	}
 	if _, err := os.Stat(f.folder(worker.ID)); err != nil {
 		t.Fatalf("worker folder removed: %v", err)
+	}
+}
+
+func TestBotHomeGreetingNamesFocusOrDefaultWork(t *testing.T) {
+	withFocus := botHomeTemplate(botPromptContext{Bot: domain.Bot{Name: "Ship", Objective: "Keep main green"}})
+	for _, want := range []string{"You are Ship.", "say you are Ship, then your focus", "ask you anything about your repos or give you a task"} {
+		if !strings.Contains(withFocus, want) {
+			t.Errorf("home prompt with a focus missing %q:\n%s", want, withFocus)
+		}
+	}
+	noFocus := botHomeTemplate(botPromptContext{Bot: domain.Bot{Name: "Ship"}})
+	if !strings.Contains(noFocus, "then what you do: you take tasks on your repos") || strings.Contains(noFocus, "your focus") {
+		t.Errorf("home prompt without a focus should name the default work:\n%s", noFocus)
+	}
+	if strings.Contains(withFocus+noFocus, "Orchestrator") {
+		t.Errorf("home prompt should not call the bot an Orchestrator bot")
 	}
 }
