@@ -4,7 +4,9 @@ import path from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
-const BASELINE = 917;
+// Stable carries three bare Errors from main fixes (#9370, #7623, #9265) without
+// the main-only AoError migrations that keep main under its own baseline.
+const BASELINE = 920;
 
 /** Source files the ratchet counts: app code, not tests or their doubles. */
 function isCountedFile(file: string): boolean {
