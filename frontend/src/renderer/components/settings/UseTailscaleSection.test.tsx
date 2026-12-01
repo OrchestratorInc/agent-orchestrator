@@ -72,12 +72,12 @@ test("names the app that holds Tailscale's HTTPS port", async () => {
 });
 
 test.each([
-	[{ enabled: false, useTailscale: true }, "Saved. The link appears when you turn on Connect mobile."],
+	[{ enabled: false, useTailscale: true }, "Saved. Starts when you turn on Connect mobile."],
 	[
 		{ useTailscale: true, securePairing: { enabled: true, available: true, active: true, host: "mac.tail1.ts.net", port: 443, reason: "" } },
-		"Ready at https://mac.tail1.ts.net. Sign in to the same tailnet on your phone or other computer, then scan the code or add this address as a remote host.",
+		"Ready at https://mac.tail1.ts.net",
 	],
-	[{ useTailscale: true }, "Tailscale stopped on this computer. Your devices can't connect until it's running again."],
+	[{ useTailscale: true }, "Tailscale isn't running, so devices can't connect."],
 ])("shows the saved choice's state", async (overrides, text) => {
 	state.status = status(overrides);
 	renderSection();
@@ -88,7 +88,7 @@ test.each([
 test("turning on Connect mobile with the choice saved runs the checks that need it", async () => {
 	state.status = status({ enabled: false, useTailscale: true });
 	const client = renderSection();
-	await screen.findByText("Saved. The link appears when you turn on Connect mobile.");
+	await screen.findByText("Saved. Starts when you turn on Connect mobile.");
 	expect(apiClient.POST).not.toHaveBeenCalled();
 
 	state.status = status({ enabled: true, useTailscale: true });

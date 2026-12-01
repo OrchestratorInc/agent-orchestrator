@@ -72,17 +72,17 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 	} else if (change.error instanceof Error) {
 		note = <span className="text-error">{change.error.message}</span>;
 	} else if (status.useTailscale && !status.enabled) {
-		note = t("mobile.useTailscale.saved", "Saved. The link appears when you turn on Connect mobile.");
+		note = t("mobile.useTailscale.saved", "Saved. Starts when you turn on Connect mobile.");
 	} else if (status.useTailscale && status.securePairing?.active) {
 		note = t(
 			"mobile.useTailscale.ready",
-			"Ready at {{link}}. Sign in to the same tailnet on your phone or other computer, then scan the code or add this address as a remote host.",
+			"Ready at {{link}}",
 			{ link: `https://${status.securePairing.host}` },
 		);
 	} else if (status.useTailscale) {
 		note = (
 			<span className="text-warning">
-				{t("mobile.useTailscale.stopped", "Tailscale stopped on this computer. Your devices can't connect until it's running again.")}
+				{t("mobile.useTailscale.stopped", "Tailscale isn't running, so devices can't connect.")}
 			</span>
 		);
 	}
@@ -96,7 +96,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 				<>
 					{t(
 						"mobile.useTailscale.help",
-						"Connect your phone and other computers over Tailscale instead of through Orchestrator. Nothing is opened to the internet.",
+						"Connect devices only over your tailnet. Nothing is opened to the internet.",
 					)}
 					{note && (
 						<span className="mt-1 block" role="status">
