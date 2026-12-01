@@ -107,3 +107,85 @@ func TestOpenCodeV2SearchReadsSessionParts(t *testing.T) {
 	assert("finishedpartneedle", "")
 	assert("sametickneedle", "v2-exact")
 }
+
+func TestOpenCodeMixedStoreKeepsTranscriptsWithTheirRecordedSessions(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	dir := filepath.Join(home, "opencode")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	exec := func(stmt string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, time_updated INTEGER);
+		CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
+		CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
+		INSERT INTO session_v2 VALUES ('migrated', '/tmp/shared', 1, 1);
+		INSERT INTO session_message VALUES ('v2-msg', 'migrated', 1, 'user', '{"text":"mixedv2promptneedle"}', 1, 1);`)
+
+	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeV2Data: home})
+	seedTUIProject(t, f.store, "proj")
+	ids := make(map[string]string)
+	for _, row := range []struct{ key, id, cwd string }{
+		{"actual-v2", "migrated", "/tmp/shared"},
+		{"actual-v1", "legacy-only", "/tmp/shared"},
+		{"missing", "deleted", "/tmp/shared"},
+	} {
+		rec, err := f.store.CreateSession(ctx, domain.SessionRecord{
+			ID: domain.SessionID(row.key), ProjectID: "proj", Kind: domain.KindWorker,
+			Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeTUI,
+			Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
+			Metadata:  domain.SessionMetadata{WorkspacePath: row.cwd, AgentSessionID: row.id},
+			CreatedAt: testNow, UpdatedAt: testNow,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[row.key] = string(rec.ID)
+	}
+	index := func() {
+		t.Helper()
+		if _, err := f.svc.IndexAll(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index()
+	// Seed previously indexed directory matches, as the old reader would.
+	if got := search(t, f.svc, "mixedv2promptneedle"); len(got.Results) != 3 {
+		t.Fatalf("expected stale matches in the existing index, got %+v", got.Results)
+	}
+	exec(`CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, time_updated INTEGER);
+		CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT, time_created INTEGER);
+		CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT, message_id TEXT, data TEXT);
+		INSERT INTO session VALUES ('legacy-only', '/tmp/shared', 2, 2), ('migrated', '/tmp/shared', 3, 3);
+		INSERT INTO message VALUES
+			('legacy-msg', 'legacy-only', '{"role":"user"}', 1),
+			('legacy-reply', 'legacy-only', '{"role":"assistant","content":[{"type":"text","text":"mixedlegacyinline"}]}', 2),
+			('stale-copy', 'migrated', '{"role":"user","content":[{"type":"text","text":"mixedstalev1"}]}', 3);
+		INSERT INTO part VALUES ('part-a', 'legacy-only', 'legacy-msg', '{"type":"text","text":"mixedlegacypart"}');`)
+	index()
+	for _, want := range []struct{ query, key string }{
+		{"mixedv2promptneedle", "actual-v2"},
+		{"mixedlegacypart", "actual-v1"},
+		{"mixedlegacyinline", "actual-v1"},
+		{"mixedstalev1", ""},
+	} {
+		got := search(t, f.svc, want.query).Results
+		if want.key == "" {
+			if len(got) != 0 {
+				t.Fatalf("%q got %+v; want no results", want.query, got)
+			}
+		} else if len(got) != 1 || got[0].SessionID != ids[want.key] {
+			t.Fatalf("%q got %+v; want only %s", want.query, got, ids[want.key])
+		}
+	}
+}
