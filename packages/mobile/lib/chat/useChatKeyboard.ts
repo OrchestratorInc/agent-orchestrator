@@ -24,6 +24,12 @@ const platform = Platform.OS === "ios" ? "ios" : "android";
  */
 export const TOUCH_HOLD_MAX_MS = 10_000;
 
+/**
+ * How soon after a close keyboard-controller reported at a drag's end React
+ * Native's "shown" proves it wrong (see the `keyboardDidHide` listener).
+ */
+const DRAG_END_CONTRADICTION_MS = 300;
+
 function initialState(insetsBottom: number): ChatKeyboardState {
 	// A screen can mount with the keyboard already up (focus kept across a push).
 	// React Native's own record is the one that cannot have gone stale.
@@ -118,6 +124,8 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 		// React Native's keyboardDidShow, while Keyboard.isVisible() still says
 		// hidden, so visibility alone cannot tell a close that is stale.
 		let opens = 0;
+		// When keyboard-controller last reported a close as a drag ended (see below).
+		let dragEndHideAt = -Infinity;
 		// A report held under a finger keeps the opens seen when it was made, so an
 		// open during the hold still makes a held close stale.
 		const settleThenCorrect = (signal: Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }>, opensAtReport = opens) => {
@@ -149,6 +157,11 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 			}),
 			...(floating ? [] : [KeyboardEvents.addListener("keyboardWillHide", () => setClosing(true))]),
 			KeyboardEvents.addListener("keyboardDidHide", () => {
+				// A drag that never reached the keyboard can still end with
+				// keyboard-controller reading its height as 0 (Android): it reports a
+				// close and drops the composer behind keys that stayed up. React
+				// Native says so at once (below).
+				if (touching.current) dragEndHideAt = Date.now();
 				setClosing(false);
 				setControllerOpen(false);
 				dispatch({ kind: "controller-hidden" });
@@ -162,7 +175,18 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 			}),
 			Keyboard.addListener("keyboardDidShow", (event) => {
 				opens += 1;
-				settleThenCorrect({ kind: "platform-shown", height: event.endCoordinates.height, insetsBottom: insetsBottom.current });
+				const signal = { kind: "platform-shown", height: event.endCoordinates.height, insetsBottom: insetsBottom.current } as const;
+				// The keyboard never moved, so there is no animation to wait out: the
+				// composer goes back on it now rather than after the settle.
+				if (Date.now() - dragEndHideAt < DRAG_END_CONTRADICTION_MS && Keyboard.isVisible()) {
+					dragEndHideAt = -Infinity;
+					if (settle) clearTimeout(settle);
+					settle = undefined;
+					heldReport.current = undefined;
+					dispatch(signal);
+					return;
+				}
+				settleThenCorrect(signal);
 			}),
 			Keyboard.addListener("keyboardDidHide", () => settleThenCorrect({ kind: "platform-hidden" })),
 		];

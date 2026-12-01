@@ -298,6 +298,38 @@ describe("a finger on the screen", () => {
 		expect(latest?.keyboardVisible).toBe(false);
 	});
 
+	// A scroll that never reached the keyboard can still end with
+	// keyboard-controller reporting it hidden (height 0) while it stays up.
+	it("puts the composer back at once when React Native contradicts a close the drag's end reported", async () => {
+		await mount();
+		await fire("controller", "keyboardWillShow", { height: 336 });
+		await touch("onTouchStart");
+		fixture.visible = false;
+		await fire("platform", "keyboardDidHide");
+		await settle();
+		await fire("controller", "keyboardDidHide");
+		expect(latest?.keyboardVisible).toBe(false);
+		fixture.visible = true;
+		await fire("platform", "keyboardDidShow", { endCoordinates: { height: 312 } });
+		// No settle: the keyboard never moved, and the composer stands on it again.
+		expect(latest?.keyboardVisible).toBe(true);
+		expect(latest?.composerLift).toBeGreaterThan(0);
+	});
+
+	it("keeps a drag's close when React Native agrees", async () => {
+		await mount();
+		await fire("controller", "keyboardWillShow", { height: 336 });
+		await touch("onTouchStart");
+		fixture.visible = false;
+		await fire("platform", "keyboardDidHide");
+		await settle();
+		await fire("controller", "keyboardDidHide");
+		await settle();
+		await settle();
+		expect(latest?.keyboardVisible).toBe(false);
+		expect(latest?.composerLift).toBe(0);
+	});
+
 	it("applies a held report once the hold's cap runs out", async () => {
 		await mount();
 		await fire("controller", "keyboardWillShow", { height: 336 });
