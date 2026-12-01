@@ -312,6 +312,35 @@ describe("TurnOutcome", () => {
 		expect(screen.getByText("The agent was interrupted by you")).toBeInTheDocument();
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
+
+	it("presents a cancelled ACP request as a calm stop instead of a raw JSON error", () => {
+		const onRetry = vi.fn();
+		const raw = 'ACP session/prompt: {"code":-32800,"message":"Request cancelled","data":{"error":"context canceled"}}';
+		render(<TurnOutcome state="failed" error={raw} retry={{ onRetry }} />);
+
+		expect(screen.getByText("Stopped before finishing")).toBeInTheDocument();
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(raw)).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Retry this turn" }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it("presents a controller-ended turn as a calm stop instead of internal jargon", () => {
+		render(<TurnOutcome state="failed" error="controller ended before the turn completed" />);
+
+		expect(screen.getByText("The agent stopped before this turn finished")).toBeInTheDocument();
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(/controller ended/)).not.toBeInTheDocument();
+	});
+
+	it("extracts a readable summary from ACP JSON-RPC errors and tucks raw details behind a disclosure", () => {
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model is temporarily overloaded","data":{"error":"overloaded"}}';
+		render(<TurnOutcome state="failed" error={raw} />);
+
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Model is temporarily overloaded")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
+	});
 });
 
 describe("LiveResponseStatus", () => {
