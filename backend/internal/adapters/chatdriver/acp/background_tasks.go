@@ -134,6 +134,13 @@ func (c *conversation) observeBackgroundTool(tool *toolState) {
 	if kind == "shell" {
 		command = stringField(input, "command", "cmd")
 	}
+	// session/load delivers old tool calls again. A job that history shows as
+	// over ended at some earlier, unknown time: recording it now would list it
+	// as just finished, with no duration.
+	if state != "running" && state != "paused" && c.historyReplayActive() {
+		c.backgroundObserved.Remove(id)
+		return
+	}
 	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: id, RunID: tool.id, Kind: kind, Description: description, Command: command, State: state, StartedAt: &now}, now)
 	if kind == "agent" {
 		if session := stringField(output, "sessionId", "sessionID", "session_id"); session != "" {
