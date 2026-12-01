@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TerminalMux } from "../lib/terminal-mux";
 import type { WorkspaceSession } from "../types/workspace";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
+import { resetWakeKeysForTests, WAKE_KEYS_DROPPED_NOTICE, WAKE_KEYS_MAX_AGE_MS } from "../lib/terminal-wake-keys";
 import { useTerminalSession, type AttachableTerminal } from "../hooks/useTerminalSession";
 import { useUiStore } from "../stores/ui-store";
 import { contrastRatio, mixColor } from "../lib/theme-color";
@@ -3742,4 +3743,130 @@ describe("useTerminalSession follows its session pausing", () => {
 			expect(pane.createMux).toHaveBeenCalledTimes(1);
 		});
 	}
+});
+
+describe("useTerminalSession keeps the keys typed while its session wakes", () => {
+	beforeEach(() => resetWakeKeysForTests());
+
+	// A cloud agent pane whose mux connections are recorded, which the test can
+	// mount again (as a woken worker's new epoch does).
+	function wakingPane(sessionId = "cloud-4", provider = "opencode") {
+		const session = {
+			id: sessionId, provider, terminalHandleId: sessionId,
+			cloud: { orgId: "org-1", desiredState: "running", observedState: "running" },
+		} as unknown as WorkspaceSession;
+		const wakes: boolean[] = [];
+		const changes: Array<(state: "open" | "closed" | "waiting" | "paused") => void> = [];
+		const opened: Array<() => void> = [];
+		const errors: Array<(message: string) => void> = [];
+		const sendInputs: Array<ReturnType<typeof vi.fn<TerminalMux["sendInput"]>>> = [];
+		const createMux = vi.fn(({ wake }: { wake: boolean }): TerminalMux => {
+			const index = wakes.length;
+			wakes.push(wake);
+			sendInputs[index] = vi.fn<TerminalMux["sendInput"]>();
+			return {
+				open: vi.fn(), close: vi.fn(), resize: vi.fn(), dispose: vi.fn(), sendInput: sendInputs[index],
+				onData: () => () => {},
+				onOpened: (_id, listener) => { opened[index] = listener; return () => {}; },
+				onExit: () => () => {},
+				onError: (_id, listener) => { errors[index] = listener; return () => {}; },
+				onConnectionChange: (listener) => { changes[index] = listener; return () => {}; },
+			};
+		});
+		const hook: { terminal?: AttachableTerminal; writeln?: ReturnType<typeof vi.fn> } = {};
+		function Pane() {
+			const terminal = useTerminalSession(session, { daemonReady: true, isVisible: true, createMux });
+			return <XtermTerminal theme="dark" onReady={(attachable) => {
+				hook.terminal = attachable;
+				hook.writeln = vi.spyOn(attachable, "writeln") as unknown as ReturnType<typeof vi.fn>;
+				return terminal.attach(attachable);
+			}} />;
+		}
+		const client = new QueryClient();
+		const view = render(<QueryClientProvider client={client}><Pane key="1" /></QueryClientProvider>);
+		const remount = () => view.rerender(<QueryClientProvider client={client}><Pane key="2" /></QueryClientProvider>);
+		const type = (text: string) => {
+			for (const character of text) act(() => { hook.terminal!.sendUserInput(character, "keyboard"); });
+		};
+		const sent = (index: number) => (sendInputs[index]?.mock.calls ?? []).map((call) => call[1]);
+		return { createMux, wakes, changes, opened, errors, sendInputs, hook, remount, type, sent, view };
+	}
+
+	it("delivers every key typed while paused, once and in order, after a wake whose first ticket is refused while the session resumes", async () => {
+		const pane = wakingPane();
+		act(() => pane.opened[0]());
+		act(() => pane.changes[0]("paused"));
+		// The first key wakes it; the keys typed while it wakes are held too.
+		pane.type("echo hi4\r");
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
+		expect(pane.wakes).toEqual([false, true]);
+		// The waking session's worker is not up yet: the control plane answers
+		// the ticket 409 and the pane asks again.
+		act(() => pane.changes[1]("waiting"));
+		pane.type("!");
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(3), { timeout: 3_000 });
+		act(() => pane.opened[2]());
+		expect(pane.sent(2)).toEqual(["e", "c", "h", "o", " ", "h", "i", "4", "\r", "!"]);
+		expect(pane.sent(1)).toEqual([]);
+		// Once: a later reconnect sends none of them again.
+		act(() => pane.changes[2]("closed"));
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(4), { timeout: 3_000 });
+		act(() => pane.opened[3]());
+		expect(pane.sent(3)).toEqual([]);
+	});
+
+	it("delivers them after the pane is mounted again for the woken worker, past the line-buffered echo", async () => {
+		// codex panes buffer a typed line locally until Enter; held keys go to the
+		// terminal itself, so a line without Enter is not left on this side.
+		const pane = wakingPane("cloud-4", "codex");
+		act(() => pane.opened[0]());
+		act(() => pane.changes[0]("paused"));
+		pane.type("zz9");
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(2));
+		// The woken worker comes back under a new epoch: the pane mounts again.
+		pane.remount();
+		await waitFor(() => expect(pane.createMux).toHaveBeenCalledTimes(3));
+		act(() => pane.opened[2]());
+		expect(pane.sent(2)).toEqual(["z", "z", "9"]);
+		expect(pane.sent(1)).toEqual([]);
+	});
+
+	it("never delivers them to another terminal", async () => {
+		const first = wakingPane("cloud-4");
+		act(() => first.opened[0]());
+		act(() => first.changes[0]("paused"));
+		first.type("ab");
+		await waitFor(() => expect(first.createMux).toHaveBeenCalledTimes(2));
+		const other = wakingPane("cloud-5");
+		act(() => other.opened[0]());
+		expect(other.sent(0)).toEqual([]);
+		act(() => first.opened[1]());
+		expect(first.sent(1)).toEqual(["a", "b"]);
+	});
+
+	it("drops them with a notice when the wake fails, or when no terminal takes them in time", async () => {
+		const failed = wakingPane("cloud-4");
+		act(() => failed.opened[0]());
+		act(() => failed.changes[0]("paused"));
+		failed.type("ls");
+		await waitFor(() => expect(failed.createMux).toHaveBeenCalledTimes(2));
+		act(() => failed.errors[1]("The plan's session hours are used up."));
+		expect(failed.hook.writeln).toHaveBeenCalledWith(WAKE_KEYS_DROPPED_NOTICE);
+		failed.view.unmount();
+
+		const late = wakingPane("cloud-6");
+		act(() => late.opened[0]());
+		act(() => late.changes[0]("paused"));
+		late.type("pwd");
+		await waitFor(() => expect(late.createMux).toHaveBeenCalledTimes(2));
+		const now = Date.now();
+		vi.spyOn(Date, "now").mockReturnValue(now + WAKE_KEYS_MAX_AGE_MS + 1_000);
+		try {
+			act(() => late.opened[1]());
+			expect(late.sent(1)).toEqual([]);
+			expect(late.hook.writeln).toHaveBeenCalledWith(WAKE_KEYS_DROPPED_NOTICE);
+		} finally {
+			vi.restoreAllMocks();
+		}
+	});
 });

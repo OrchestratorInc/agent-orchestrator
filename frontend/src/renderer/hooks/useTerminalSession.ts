@@ -19,6 +19,7 @@ import { consumeFreshTerminalHandle } from "../lib/fresh-terminal-handles";
 import { captureRendererEvent } from "../lib/telemetry";
 import { LOCAL_ECHO_ENABLED, withLineBufferedLocalInput } from "../lib/terminal-local-echo";
 import { createTerminalMux, muxUrlFromApiBase, type TerminalMux } from "../lib/terminal-mux";
+import { dropWakeKeys, hasWakeKeys, holdWakeKeys, takeWakeKeys, WAKE_KEYS_DROPPED_NOTICE, WAKE_KEYS_MAX_AGE_MS, wakeKeysTerminal } from "../lib/terminal-wake-keys";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { shellTerminalsQueryKey } from "./useShellTerminals";
@@ -280,14 +281,17 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		// session is paused (a reconnect nobody asked for must not wake or keep a
 		// billed session running). awaitingWake marks such a pane; it reconnects
 		// with wakeNext set (the ticket asks to wake the session) once it is shown
-		// or the person types in it, and wakeInput holds what they typed until
-		// the new connection takes input.
+		// or the person types in it. What they type until a terminal takes input
+		// again is held outside the pane (lib/terminal-wake-keys), so it survives
+		// every reconnect and a remount of the pane.
 		awaitingWake: false,
 		// The pane waits on its paused session (markPaused), not merely off
 		// screen: the person's click or key then asks to wake it.
 		pausedWait: false,
 		wakeNext: false,
-		wakeInput: [] as string[],
+		// Drops this pane's held keys, with a notice, once they have waited the
+		// longest a wake may take (lib/terminal-wake-keys).
+		wakeKeysTimer: null as ReturnType<typeof setTimeout> | null,
 		// The current attachment's flush, published so teardown can land buffered
 		// bytes instead of discarding them (the closure lives inside connect).
 		flushReplay: null as ((preserveBeforeTeardown?: boolean) => void) | null,
@@ -383,6 +387,28 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		const r = runtime.current;
 		return !r.detached && r.generation === generation && r.handle === handle && r.mux === mux;
 	}, []);
+
+	// Keys held for a wake (lib/terminal-wake-keys) that no terminal took in
+	// time are dropped, and the pane says so.
+	const clearWakeKeysTimer = useCallback(() => {
+		const r = runtime.current;
+		if (r.wakeKeysTimer) clearTimeout(r.wakeKeysTimer);
+		r.wakeKeysTimer = null;
+	}, []);
+	const dropHeldWakeKeys = useCallback((keysTerminal: string) => {
+		const r = runtime.current;
+		if (r.wakeKeysTimer) clearTimeout(r.wakeKeysTimer);
+		r.wakeKeysTimer = null;
+		if (dropWakeKeys(keysTerminal)) r.terminal?.writeln(WAKE_KEYS_DROPPED_NOTICE);
+	}, []);
+	const armWakeKeysTimer = useCallback((keysTerminal: string) => {
+		const r = runtime.current;
+		if (r.wakeKeysTimer) return;
+		r.wakeKeysTimer = setTimeout(() => {
+			r.wakeKeysTimer = null;
+			dropHeldWakeKeys(keysTerminal);
+		}, WAKE_KEYS_MAX_AGE_MS + 1);
+	}, [dropHeldWakeKeys]);
 
 	const clearOpenTimer = useCallback((generation: number) => {
 		const r = runtime.current;
@@ -842,6 +868,8 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				r.inputReady = false;
 				flushReplay(false, true);
 				terminal.writeln(`\r\n\x1b[2m[terminal error] ${message}\x1b[0m`);
+				// The wake failed: keys held for it are dropped, and the pane says so.
+				dropHeldWakeKeys(wakeKeysTerminal(sessionRef.current?.id, handle));
 				setError(message);
 				transition("error");
 				// Pane errors are terminal for this attachment. Keep the renderer
@@ -892,11 +920,17 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				mux.sendInput(handle, queued);
 			}
 			r.queuedProtocolInputs = [];
-			// What the person typed into the paused pane, which woke it.
-			for (const typed of r.wakeInput) {
-				mux.sendInput(handle, typed);
+			// What the person typed while the session woke (into this pane, or
+			// into an earlier mount of it): once, in order, straight to the
+			// terminal. Not through the line-buffered local echo, which would
+			// keep a line without Enter on this side, where the next remount
+			// (the woken worker's new epoch) would lose it.
+			const held = takeWakeKeys(wakeKeysTerminal(sessionRef.current?.id, handle));
+			clearWakeKeysTimer();
+			if (held.expired) terminal.writeln(WAKE_KEYS_DROPPED_NOTICE);
+			for (const typed of held.keys) {
+				baseMux.sendInput(handle, typed);
 			}
-			r.wakeInput = [];
 		};
 		const input = terminal.onUserInput((data, source) => {
 			if (!isCurrentAttachment(generation, handle, mux)) {
@@ -912,11 +946,17 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				return true;
 			}
 			if (!r.inputReady) {
-				// Typing into a cloud pane waiting on its paused session wakes it;
-				// the keys go once the new connection takes input.
-				if (r.awaitingWake && source !== "hover" && !optionsRef.current.inputDisabled && optionsRef.current.isVisible !== false) {
-					r.wakeInput.push(data);
-					wakeConnectRef.current();
+				// Typing into a cloud pane waiting on its paused session wakes it.
+				// Every key typed until a terminal takes input again, including
+				// those typed while the wake reconnects, is held and goes then.
+				const keysTerminal = wakeKeysTerminal(sessionRef.current?.id, handle);
+				if ((r.awaitingWake || hasWakeKeys(keysTerminal)) && source !== "hover" &&
+					!optionsRef.current.inputDisabled && optionsRef.current.isVisible !== false) {
+					if (holdWakeKeys(keysTerminal, data)) armWakeKeysTimer(keysTerminal);
+					// After this key's dispatch: reconnecting now would register the
+					// new attachment's listener inside it, which would hold the key
+					// a second time.
+					if (r.awaitingWake) queueMicrotask(() => wakeConnectRef.current());
 					return true;
 				}
 				return false;
@@ -1026,8 +1066,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			}, OPEN_TIMEOUT_MS);
 		}
 	}, [
+		armWakeKeysTimer,
 		clearOpenTimer,
 		clearReplayTimers,
+		clearWakeKeysTimer,
+		dropHeldWakeKeys,
 		invalidateWorkspaces,
 		isCurrentAttachment,
 		scheduleReattach,
@@ -1060,7 +1103,9 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.wakeNext = optionsRef.current.isVisible !== false && cloudDesiredStateRef.current !== "running";
 			r.awaitingWake = false;
 			r.pausedWait = false;
-			r.wakeInput = [];
+			// Keys held for a wake stay held (lib/terminal-wake-keys): this pane
+			// may be mounted again, for the woken worker's new epoch, and takes
+			// them once its terminal accepts input.
 			setError(undefined);
 			setHasAttached(false);
 			if (handle) {
@@ -1256,6 +1301,9 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.detached = true;
 			r.inputReady = false;
 			teardownMux();
+			// Held keys stay for the pane's next mount; their age bound drops them.
+			if (r.wakeKeysTimer) clearTimeout(r.wakeKeysTimer);
+			r.wakeKeysTimer = null;
 		},
 		[teardownMux],
 	);
