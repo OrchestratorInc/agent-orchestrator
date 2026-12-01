@@ -169,7 +169,7 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
 	}
 	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
-	err = m.provisionBotRepos(ctx, src)
+	err = m.provisionBotRepos(ctx, src, nil)
 	provisioned(err)
 	if err != nil {
 		m.rollbackBotSpawnWorkspace(ctx, src)
@@ -276,12 +276,16 @@ func mergedRepoEnv(repos []domain.BotRepo) map[string]string {
 }
 
 // provisionBotRepos runs each repo's setup in its worktree: links, then
-// post-create commands. A home session's read-only copies get none.
-func (m *Manager) provisionBotRepos(ctx context.Context, src SessionSource) error {
+// post-create commands. only, when not nil, limits it to those repo names. A
+// home session's read-only copies get none.
+func (m *Manager) provisionBotRepos(ctx context.Context, src SessionSource, only map[string]bool) error {
 	if src.Kind == domain.KindBot {
 		return nil
 	}
 	for _, repo := range src.Repos {
+		if only != nil && !only[repo.Name] {
+			continue
+		}
 		dir := src.Folder + "/" + repo.Name
 		if err := applySymlinks(repo.Path, dir, repo.Setup.Symlinks); err != nil {
 			return fmt.Errorf("repo %s: %w", repo.Name, err)

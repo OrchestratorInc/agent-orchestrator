@@ -206,8 +206,10 @@ func (m *Manager) resumeBotRecord(ctx context.Context, operation string, rec dom
 }
 
 // placeBotSession rebuilds a bot session's source and makes sure its folder
-// and worktrees are there. A home session's copies move to their repo's
-// default branch.
+// and worktrees are there. A home session first drops copies of repos the bot
+// no longer has under that name, then its copies move to their repo's default
+// branch. A worker worktree made again here gets its repo's setup, as at
+// spawn.
 func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord) (SessionSource, error) {
 	src, err := m.sessionSource(ctx, rec)
 	if err != nil {
@@ -216,8 +218,23 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord)
 	if !samePathString(src.Folder, rec.Metadata.WorkspacePath) {
 		return SessionSource{}, fmt.Errorf("session folder %s is not where its bot keeps it", rec.Metadata.WorkspacePath)
 	}
-	if _, err := m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos()); err != nil {
+	if src.Kind == domain.KindBot {
+		if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
+			return SessionSource{}, err
+		}
+	}
+	placed, err := m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos())
+	if err != nil {
 		return SessionSource{}, err
+	}
+	created := map[string]bool{}
+	for _, repo := range placed {
+		if repo.Created {
+			created[repo.Name] = true
+		}
+	}
+	if err := m.provisionBotRepos(ctx, src, created); err != nil {
+		return SessionSource{}, fmt.Errorf("repo setup: %w", err)
 	}
 	if src.Kind == domain.KindBot {
 		if err := m.botWorkspace().Refresh(ctx, src.Folder, src.WorkRepos()); err != nil {
@@ -461,28 +478,10 @@ func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	if !ok || rec.IsTerminated || rec.Kind != domain.KindBot || !m.isBotSession(rec) {
 		return nil
 	}
-	src, err := m.placeBotSession(ctx, rec)
-	if err != nil {
+	if _, err := m.placeBotSession(ctx, rec); err != nil {
 		return fmt.Errorf("sync bot home %s: %w", id, err)
 	}
-	keep := make(map[string]bool, len(src.Repos))
-	for _, repo := range src.Repos {
-		keep[repo.Name] = true
-	}
-	entries, err := os.ReadDir(src.Folder)
-	if err != nil {
-		return fmt.Errorf("sync bot home %s: %w", id, err)
-	}
-	var errs []error
-	for _, entry := range entries {
-		if !entry.IsDir() || keep[entry.Name()] || !isLinkedWorktree(filepath.Join(src.Folder, entry.Name())) {
-			continue
-		}
-		if err := m.botWorkspace().RemoveRepo(ctx, src.Folder, botrepos.Repo{Name: entry.Name()}, true); err != nil {
-			errs = append(errs, fmt.Errorf("remove copy of %s: %w", entry.Name(), err))
-		}
-	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // RemoveBotFolders removes a deleted bot's whole folder: every session folder
