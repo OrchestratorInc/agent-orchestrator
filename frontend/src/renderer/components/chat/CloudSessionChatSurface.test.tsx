@@ -3075,6 +3075,45 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBe("cancel failed"));
 	});
 
+	// Stop cancels a turn; cancelling one the control plane still has queued ends
+	// it as deleted, so the message a parked session's failure card promised to
+	// send on retry was gone. A message no worker has taken is never stoppable,
+	// and a session no worker is coming for keeps it queued.
+	describe("a message no worker has taken", () => {
+		const queuedOnly: CloudCpClientEvent[] = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Continue", turnId: "turn-q" }, createdAt: session.updatedAt },
+		];
+		const parked = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", desiredState: "running", observedState: "terminated", runtimeState: "terminated", startupError: { code: "worker_never_started", message: "The worker never started.", at: session.updatedAt } } } satisfies WorkspaceSession;
+		const starting = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", desiredState: "running", observedState: "bootstrapping" } } satisfies WorkspaceSession;
+
+		it("stays queued while no worker is coming for it", () => {
+			expect(toSnapshot(parked, queuedOnly).turns).toEqual([expect.objectContaining({ id: "turn-q", state: "queued" })]);
+			expect(toSnapshot({ ...parked, cloud: { orgId: "org-1", desiredState: "paused", observedState: "stopped" } }, queuedOnly).turns[0].state).toBe("queued");
+			expect(toSnapshot({ ...parked, cloud: { orgId: "org-1" } }, queuedOnly).turns[0].state).toBe("queued");
+			// Archived, even with a worker still reported connected on a running sandbox.
+			expect(toSnapshot({ ...session, isTerminated: true, runtimeConnected: true, cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } }, queuedOnly).turns[0].state).toBe("queued");
+		});
+
+		it("reads as the request being worked on while the session starts, but cannot be stopped", async () => {
+			expect(toSnapshot(starting, queuedOnly).turns).toEqual([expect.objectContaining({ id: "turn-q", state: "running", unclaimed: true })]);
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: queuedOnly, hasMore: false, nextAfter: 1 });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			cloudMocks.cancelTurn.mockReset();
+			cloudMocks.chatProps.mockClear();
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			render(
+				<QueryClientProvider client={queryClient}>
+					<CloudSessionChatSurface session={starting} />
+				</QueryClientProvider>,
+			);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.turns[0]).toMatchObject({ id: "turn-q", state: "running", unclaimed: true }));
+			const props = cloudMocks.chatProps.mock.lastCall?.[0];
+			expect(props.onInterrupt).toBeUndefined();
+			expect(props.onSteer).toBeUndefined();
+			expect(cloudMocks.cancelTurn).not.toHaveBeenCalled();
+		});
+	});
+
 	it("appends only newer events without duplicating replayed pages", () => {
 		const event = (sequence: number): CloudCpClientEvent => ({
 			sessionId: session.id,

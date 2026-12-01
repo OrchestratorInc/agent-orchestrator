@@ -2654,6 +2654,25 @@ describe("ChatWorkspace timeline", () => {
 		window.getSelection()!.removeAllRanges();
 	});
 
+	it("offers Add to chat on a finished answer while its turn still runs, but not on the one still streaming", () => {
+		const snapshot = structuredClone(chatFixture);
+		snapshot.turns[0] = { ...snapshot.turns[0]!, state: "running", completedAt: undefined };
+		render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const log = screen.getByRole("log");
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		const select = (text: string) => {
+			const body = Array.from(log.querySelectorAll("[data-chat-message-body]")).find((node) => node.textContent?.includes(text))!;
+			const range = document.createRange(); range.selectNodeContents(body);
+			const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+			fireEvent.pointerUp(log);
+		};
+		select("Tests are still running");
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		select("Two files are modified against the base commit");
+		expect(screen.getByRole("button", { name: "Add to chat" })).toBeInTheDocument();
+	});
+
 	it("adds text selected in a rendered page, only from the frame the reader is using, and the chip leads back to it", () => {
 		const snapshot = structuredClone(chatFixtureSettled);
 		const at = snapshot.items.findIndex((item) => item.id === "a-4");
@@ -3987,9 +4006,11 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	// An asynchronous spawn puts the session on screen before its agent exists.
-	// The opening brief reads as sent, the setup checklist sits where the reply
-	// will appear, and the composer stays open: what the user types is queued.
-	it("shows a starting session's checklist under its opening brief and keeps it typeable", () => {
+	// The opening brief reads as sent, the active startup step sits in the single
+	// live row where the reply will appear (with click-to-peek steps), and the
+	// composer stays open: what the user types is queued.
+	it("shows a starting session's active step on one line under its opening brief, peeks steps on click, and keeps it typeable", async () => {
+		const user = userEvent.setup();
 		render(
 			<ChatWorkspace
 				snapshot={startingSnapshot("queued")}
@@ -3998,12 +4019,17 @@ describe("ChatWorkspace timeline", () => {
 			/>,
 		);
 
-		const startup = screen.getByTestId("session-startup");
-		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Setting up session$/);
-		const workingMark = screen.getByTestId("live-working-label").previousElementSibling as HTMLElement;
+		const label = screen.getByTestId("live-working-label");
+		expect(label).toHaveTextContent(/^Getting Codex ready$/);
+		const workingMark = label.previousElementSibling as HTMLElement;
 		expect(within(workingMark).getByTestId("response-spinner")).toBeInTheDocument();
+		// Single line by default: no duplicate spinner or checklist shown until clicked.
+		expect(screen.queryByTestId("session-startup")).not.toBeInTheDocument();
 		// It takes the Working row's slot inside the brief's turn, so the handoff moves nothing.
-		expect(startup.closest("[data-chat-scroll-anchor]")).toContainElement(screen.getByText("Fix clicking attachments"));
+		expect(label.closest("[data-chat-scroll-anchor]")).toContainElement(screen.getByText("Fix clicking attachments"));
+
+		await user.click(screen.getByTestId("live-startup-row"));
+		const startup = screen.getByTestId("session-startup");
 		const steps = within(startup).getAllByRole("listitem");
 		expect(steps.map((step) => [step.dataset.step, step.dataset.status])).toEqual([
 			["fetch", "done"],
@@ -4049,7 +4075,7 @@ describe("ChatWorkspace timeline", () => {
 			/>,
 		);
 		expect(screen.getByText("Fix clicking attachments")).toBeInTheDocument();
-		expect(screen.getByTestId("session-startup")).toBeInTheDocument();
+		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Getting Codex ready$/);
 		expect(screen.queryByText("What do you want to work on?")).not.toBeInTheDocument();
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		expect(screen.queryByText("The controller is not connected")).not.toBeInTheDocument();
@@ -4067,15 +4093,17 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Codex 准备期间可先排队发送消息")).toBeInTheDocument();
 	});
 
-	// The checklist keeps the working slot until the agent is up and its first
+	// The startup line keeps the working slot until the agent is up and its first
 	// turn is live, then leaves nothing behind.
-	it("hands a clean start over to the working line while preserving its spinner and collapsing the checklist", async () => {
+	it("hands a clean start over to the working line while preserving its spinner and collapsing any peeked steps", async () => {
+		const user = userEvent.setup();
 		const view = render(
 			<ChatWorkspace
 				snapshot={startingSnapshot("queued")}
 				session={{ ...chatSession, provisionState: "provisioning", provisionSteps: startingSteps("done") }}
 			/>,
 		);
+		await user.click(screen.getByTestId("live-startup-row"));
 		expect(screen.getByTestId("session-startup")).toBeInTheDocument();
 		const label = screen.getByTestId("live-working-label");
 		const spinner = label.previousElementSibling?.querySelector("canvas, svg");
@@ -4122,7 +4150,7 @@ describe("ChatWorkspace timeline", () => {
 			/>,
 		);
 		expect(screen.getByTestId("queued-message-dock")).toHaveTextContent("And add a regression check");
-		expect(screen.getByTestId("session-startup").closest("[data-chat-scroll-anchor]")).toContainElement(screen.getByText("Fix clicking attachments"));
+		expect(screen.getByTestId("live-working-label").closest("[data-chat-scroll-anchor]")).toContainElement(screen.getByText("Fix clicking attachments"));
 	});
 
 	it("waits for every startup step before handing over to Working", () => {
@@ -4132,9 +4160,9 @@ describe("ChatWorkspace timeline", () => {
 				session={{ ...chatSession, branch: "ao/mer-1/root", provisionState: "provisioning", provisionSteps: startingSteps("done").map((step) => step.id === "worktree" ? { ...step, status: "running", endedAt: undefined } : step) }}
 			/>,
 		);
-		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Setting up session$/);
-		expect(screen.getByTestId("session-startup")).toBeInTheDocument();
-		expect(within(screen.getByTestId("session-startup")).getByText("Preparing your workspace")).toHaveClass("chat-working-shimmer");
+		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Preparing your workspace$/);
+		expect(within(screen.getByTestId("live-working-task")).getByText("Preparing your workspace")).toHaveClass("chat-working-shimmer");
+		expect(screen.queryByTestId("session-startup")).not.toBeInTheDocument();
 		expect(screen.queryByText("ao/mer-1/root")).not.toBeInTheDocument();
 	});
 

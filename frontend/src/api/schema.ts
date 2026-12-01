@@ -354,7 +354,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Claude Code and Codex accounts with their limits */
+        /** List Claude Code, Codex, and Agy accounts with their limits */
         get: operations["listAgentAccounts"];
         put?: never;
         post?: never;
@@ -1796,6 +1796,23 @@ export interface paths {
         };
         /** List repositories accessible with the stored GitHub token */
         get: operations["listGitHubRepos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/repository": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a github.com repository URL to GitHub's current owner/name and the owner's avatar */
+        get: operations["getGitHubRepository"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6023,7 +6040,7 @@ export interface components {
             /** @enum {string} */
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
             /** @enum {string} */
-            provider: "claude" | "codex";
+            provider: "claude" | "codex" | "agy";
             sameLoginAs?: string;
             signedIn: boolean;
         };
@@ -8317,6 +8334,12 @@ export interface components {
             name?: string;
             owner?: string;
             private?: null | boolean;
+        };
+        GitHubRepositoryResponse: {
+            /** @description The owner's id-based avatar on avatars.githubusercontent.com. */
+            ownerAvatarUrl?: string;
+            /** @description GitHub's current owner/name, which differs from the URL's after a rename or transfer. */
+            repo?: string;
         };
         GitHubStatusResponse: {
             connected: boolean;
@@ -10735,7 +10758,7 @@ export interface components {
             organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
-            provider: "claude" | "codex";
+            provider: "claude" | "codex" | "agy";
             windows: components["schemas"]["UsageLimitSpan"][];
         };
         UsageLimitPoint: {
@@ -17320,6 +17343,47 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getGitHubRepository: {
+        parameters: {
+            query: {
+                /** @description Repository URL or Git SSH remote, such as a Cloud project's repository. */
+                url: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubRepositoryResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
