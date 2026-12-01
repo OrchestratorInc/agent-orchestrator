@@ -75,8 +75,6 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 			void queryClient.invalidateQueries({ queryKey: ["session-fork-options"] });
 			void navigate(sessionNavigateTarget(session.workspaceId, data.sessionId, session.hostId));
 		},
-		// Hook-level onSettled still runs if the chat is hidden in a kept-alive <Activity>
-		// while the fork request finishes; a per-call mutate callback would be skipped.
 		onSettled: () => {
 			inFlight.current = false;
 		},
