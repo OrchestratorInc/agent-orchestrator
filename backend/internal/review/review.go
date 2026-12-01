@@ -569,6 +569,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		due = append(due, reviewState)
 	}
+	// Validate ownership and the pinned checkout before publishing active
+	// reviewer state; a rejected checkout must leave no new active row.
 	due, checkout, err := e.workspaceBatch(ctx, worker, prs, due, source == domain.ReviewTriggerAuto)
 	if err != nil {
 		return TriggerResult{}, err
@@ -578,6 +580,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	replaceWorkspaceSurface := checkout != "" && hasReview
 	replaceSurface := hasConfigOverride || replaceWorkspaceSurface
 	if checkout != "" {
+		// Automatic sweeps already returned above when a reviewer is busy.
+		// Explicit triggers cannot queue across unrecorded checkout boundaries.
 		if hadRunningReviewer {
 			return TriggerResult{}, fmt.Errorf("%w: workspace reviewer still running", ErrReviewAlreadyRunning)
 		}

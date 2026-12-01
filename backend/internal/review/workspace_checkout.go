@@ -48,9 +48,15 @@ func (e *Engine) workspaceBatch(ctx context.Context, worker domain.SessionRecord
 	owners := pullRequestsByURL(prs)
 	var selected []PRReviewState
 	var directory string
-	first := owners[due[0].PRURL]
+	first, ok := owners[due[0].PRURL]
+	if !ok {
+		return nil, "", fmt.Errorf("%w: due pull request %s not tracked in this workspace", ErrInvalid, due[0].PRURL)
+	}
 	for _, state := range due {
-		pr := owners[state.PRURL]
+		pr, ok := owners[state.PRURL]
+		if !ok {
+			return nil, "", fmt.Errorf("%w: due pull request %s not tracked in this workspace", ErrInvalid, state.PRURL)
+		}
 		// Scope the sweep before touching unrelated worktrees: their absence
 		// must not stop this repository's eligible review.
 		if auto && state.PRURL != due[0].PRURL && !samePRRepository(pr, first) {
@@ -87,6 +93,8 @@ func sameRepositoryName(provider, a, b string) bool {
 
 // restoreWorkspaceReviewer resolves the checkout for the previous launch, not
 // the worker root and not a PR chosen from today's review queue.
+// A missing history or tracker is not provenance: returning the worker root
+// could silently restore a child repository's conversation in another checkout.
 func (e *Engine) restoreWorkspaceReviewer(ctx context.Context, worker domain.SessionRecord, review domain.Review, runs []domain.ReviewRun) (string, error) {
 	path := worker.Metadata.WorkspacePath
 	if e.projects == nil {
@@ -183,6 +191,9 @@ func reviewCheckout(ctx context.Context, p domain.ProjectRecord, w domain.Sessio
 	if matches(p.RepoOriginURL) || matches(p.Config.CanonicalRepoURL) {
 		name = domain.RootWorkspaceRepoName
 		origin = p.RepoOriginURL
+		if strings.TrimSpace(origin) == "" {
+			origin = p.Config.CanonicalRepoURL
+		}
 		rel = "."
 	}
 	for _, r := range repos {
@@ -209,7 +220,13 @@ func reviewCheckout(ctx context.Context, p domain.ProjectRecord, w domain.Sessio
 		path = tree.WorktreePath
 	}
 	if path == "" {
-		return "", fmt.Errorf("%w: missing session worktree for %s", ErrInvalid, name)
+		if name != domain.RootWorkspaceRepoName {
+			return "", fmt.Errorf("%w: missing session worktree for %s", ErrInvalid, name)
+		}
+		// Legacy root checkouts may predate the per-repository records.
+		// Preserve the same Git root, registered origin and pinned-commit
+		// validation below; never infer a path for an unregistered child.
+		path = expected
 	}
 	root, err := filepath.EvalSymlinks(w.Metadata.WorkspacePath)
 	if err != nil {

@@ -184,7 +184,7 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			guard := &fakeLauncher{alive: true}
 			st := &fakeStore{}
 			eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{target}}, &fixture, guard)
-			if _, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: target.URL}); err == nil || guard.spawned || guard.notified || len(st.runs) > 0 {
+			if _, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: target.URL}); err == nil || guard.spawned || guard.notified || len(st.runs) > 0 || st.review != nil || st.upsertCalls != 0 {
 				t.Fatalf("unsafe routing: err=%v", err)
 			}
 		})
@@ -214,6 +214,74 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		}
 		if _, _, err := e.workspaceBatch(t.Context(), worker, inputs, due[1:], true); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("selected missing checkout accepted: %v", err)
+		}
+	})
+
+	t.Run("legacy root without a session worktree row", func(t *testing.T) {
+		project := catalog.project
+		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root", HeadSHA: git(root, "rev-parse", "HEAD")}
+		for _, canonicalOnly := range []bool{false, true} {
+			if canonicalOnly {
+				project.Config.CanonicalRepoURL = project.RepoOriginURL
+				project.RepoOriginURL = ""
+			}
+			got, err := reviewCheckout(t.Context(), project, worker, catalog.repos, catalog.trees[1:], rootPR, rootPR.HeadSHA)
+			if err != nil || got != root {
+				t.Fatalf("canonicalOnly=%t: checkout=%q err=%v", canonicalOnly, got, err)
+			}
+		}
+		if _, err := reviewCheckout(t.Context(), project, worker, catalog.repos, nil, rootPR, "HEAD"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("legacy root accepted unpinned head: %v", err)
+		}
+	})
+	t.Run("root reached through a Linux symlink", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("Linux symlink coverage")
+		}
+		alias := filepath.Join(t.TempDir(), "workspace")
+		if err := os.Symlink(root, alias); err != nil {
+			t.Fatal(err)
+		}
+		linkedWorker := worker
+		linkedWorker.Metadata.WorkspacePath = alias
+		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root"}
+		if got, err := reviewCheckout(t.Context(), catalog.project, linkedWorker, catalog.repos, nil, rootPR, git(root, "rev-parse", "HEAD")); err != nil || got != alias {
+			t.Fatalf("verified root alias: checkout=%q err=%v", got, err)
+		}
+	})
+	t.Run("untracked due pull request", func(t *testing.T) {
+		due := Plan(inputs, nil)
+		for _, prs := range [][]domain.PullRequest{nil, inputs[:1]} {
+			for _, auto := range []bool{false, true} {
+				_, _, err := e.workspaceBatch(t.Context(), worker, prs, due, auto)
+				if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "not tracked in this workspace") {
+					t.Fatalf("auto=%t prs=%d: error=%v", auto, len(prs), err)
+				}
+			}
+		}
+	})
+	t.Run("busy automatic sweep defers without replacing workspace reviewer", func(t *testing.T) {
+		harness := domain.ReviewerCodex
+		row := domain.Review{ID: "busy-workspace-review", SessionID: worker.ID, Harness: harness, ReviewerHandleID: "busy-pane"}
+		st := &fakeStore{review: &row, runs: []domain.ReviewRun{
+			{ID: "running", ReviewID: row.ID, SessionID: worker.ID, Harness: harness, PRURL: pr.URL, TargetSHA: pr.HeadSHA, Status: domain.ReviewRunRunning},
+		}}
+		launcher := &fakeLauncher{alive: true}
+		eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: inputs}, catalog, launcher)
+		result, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+		if err != nil || result.Created || launcher.spawned || launcher.notified || len(st.runs) != 1 || st.runs[0].Status != domain.ReviewRunRunning {
+			t.Fatalf("busy auto sweep modified active work: result=%+v err=%v", result, err)
+		}
+	})
+	t.Run("restore requires historical checkout provenance", func(t *testing.T) {
+		for _, prs := range []bool{false, true} {
+			eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, fakePRs{prs: inputs}, catalog, &fakeLauncher{})
+			if !prs {
+				eng.prs = nil
+			}
+			if path, err := eng.restoreWorkspaceReviewer(t.Context(), worker, domain.Review{}, nil); path != "" || !errors.Is(err, ErrInvalid) {
+				t.Fatalf("restore lacks provenance: checkout=%q err=%v", path, err)
+			}
 		}
 	})
 
