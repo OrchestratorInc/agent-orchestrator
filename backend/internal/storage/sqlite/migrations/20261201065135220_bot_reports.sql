@@ -27,6 +27,15 @@ CREATE INDEX idx_bot_reports_bot ON bot_reports (bot_id, created_at, id);
 
 -- +goose Down
 -- +goose StatementBegin
+-- Same guard as the bots migration: refuse while a bot session exists, before
+-- any report is dropped.
+CREATE TEMP TABLE bot_reports_down_guard (
+    bot_sessions INTEGER CHECK (bot_sessions = 0)
+);
+INSERT INTO bot_reports_down_guard
+SELECT COUNT(*) FROM sessions WHERE kind = 'bot';
+DROP TABLE bot_reports_down_guard;
+
 DROP INDEX IF EXISTS idx_bot_reports_bot;
 DROP INDEX IF EXISTS idx_bot_reports_session;
 DROP INDEX IF EXISTS idx_bot_reports_due;
