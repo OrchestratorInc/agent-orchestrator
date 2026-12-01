@@ -5742,8 +5742,9 @@ export function Timeline({
 	// an upward wheel at the top and the button above the first turn still ask.
 	const olderPages = useRef({ hasOlder, loadingOlder, onLoadOlder });
 	olderPages.current = { hasOlder, loadingOlder, onLoadOlder };
-	// The oldest loaded row: an older page moves it, live rows and turns do not.
-	const oldestRow = `${groups[0]?.key ?? ""}:${groups[0]?.items[0]?.id ?? ""}`;
+	// The oldest loaded row: an older page moves it (or oldestSequence when a page
+	// held only hidden items), while live rows and turns do not.
+	const oldestRow = `${groups[0]?.key ?? ""}:${groups[0]?.items[0]?.id ?? ""}:${snapshot.oldestSequence}`;
 	const oldestRowRef = useRef(oldestRow);
 	oldestRowRef.current = oldestRow;
 	const fillRequestedFor = useRef<string | undefined>(undefined);
