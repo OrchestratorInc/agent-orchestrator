@@ -1767,13 +1767,14 @@ const UNREPORTED_UPDATE_KINDS = new Set(["timeout", "unreachable", "rate-limited
 
 // A check that hit AO's deadline is a timeout: whatever electron-updater emits
 // for the cancelled request while it settles, and the deadline error rethrown after.
-function isUpdateCheckDeadline(err: unknown, phase: UpdateErrorPhase): boolean {
-  if (checkDeadlineHit && phase !== "download") return true;
+// macOS staging failures ("stage") never come from the check, so they still report.
+function isUpdateCheckDeadline(err: unknown, phase: UpdateErrorPhase, reason?: MainErrorReason): boolean {
+  if (checkDeadlineHit && phase !== "download" && reason !== "stage") return true;
   return err instanceof Error && err.message === UPDATE_CHECK_TIMEOUT_MESSAGE;
 }
 
 export function reportUpdateFailure(err: unknown, phase: UpdateErrorPhase, reason?: MainErrorReason): void {
-  if (isUpdateCheckDeadline(err, phase)) return;
+  if (isUpdateCheckDeadline(err, phase, reason)) return;
   const kind = describeUpdateFailure(err, phase).info?.kind;
   if (kind && UNREPORTED_UPDATE_KINDS.has(kind)) return;
   captureMainError({ category: "update", reason: reason ?? phase, error: err, ...(kind ? { detail: `kind:${kind}` } : {}) });

@@ -2971,6 +2971,32 @@ describe("startAutoUpdates", () => {
     } finally { resetMainErrorCaptureForTests(); }
   });
 
+  it("still reports a macOS staging failure while a timed-out check settles", async () => {
+    vi.useFakeTimers();
+    const h = await importAutoUpdater();
+    const { setMainErrorSink, resetMainErrorCaptureForTests } = await import("./main-error-capture");
+    const sink = vi.fn(); setMainErrorSink(sink);
+    try {
+      h.autoUpdater.httpExecutor.request.mockImplementation(async (_options, token) => token!.createPromise<string>(() => {}));
+      h.autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+        h.updaterEvents.get("checking-for-update")?.();
+        try {
+          await h.autoUpdater.httpExecutor.request({});
+        } catch (err) {
+          // Unrelated staging error lands inside the settle window.
+          h.module.reportUpdateFailure(new Error("native staging failed"), "install", "stage");
+          h.module.reportUpdateFailure(new Error("cancelled check"), "check");
+          throw err;
+        }
+      });
+      const checking = h.module.startAutoUpdates(stateDir);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await checking;
+      const reported = sink.mock.calls.filter(([capture]) => capture.category === "update");
+      expect(reported.map(([capture]) => capture.reason)).toEqual(["stage"]);
+    } finally { resetMainErrorCaptureForTests(); }
+  });
+
   it("clears the check deadline before an automatic download continues", async () => {
     vi.useFakeTimers();
     const h = await importAutoUpdater();
