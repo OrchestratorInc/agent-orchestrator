@@ -153,6 +153,10 @@ func writeAccountList(cmd *cobra.Command, accounts []agentAccount) error {
 			if !account.SignedIn {
 				state = "signed out"
 			}
+		case !account.SignedIn && account.LoggedIn && account.Problem == "":
+			// A login the CLI launches with but that has no subscription, such as an
+			// API key, as Usage > Limits shows it. A login problem keeps "signed out".
+			state = "logged in, no subscription"
 		case !account.SignedIn:
 			state = "signed out"
 		}

@@ -158,6 +158,33 @@ func TestAccountListTellsOrganizationsApart(t *testing.T) {
 	}
 }
 
+func TestAccountListStateOfALoginWithoutASubscription(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		account agentAccount
+		want    string
+	}{
+		{"subscription login", agentAccount{ID: "a", Provider: "grok", Device: true, SignedIn: true, LoggedIn: true}, "signed in"},
+		{"API key only", agentAccount{ID: "a", Provider: "grok", Device: true, LoggedIn: true}, "logged in, no subscription"},
+		{"API key only, and the default", agentAccount{ID: "a", Provider: "claude", Device: true, LoggedIn: true, Default: true}, "logged in, no subscription, default"},
+		{"signed out", agentAccount{ID: "a", Provider: "grok", Device: true}, "signed out"},
+		{"another login keeps its problem", agentAccount{ID: "a", Provider: "claude", LoggedIn: true, Problem: "other_login"}, "signed out (other_login)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			if err := writeAccountList(cmd, []agentAccount{tt.account}); err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if got := strings.TrimSpace(lines[1][strings.Index(lines[0], "STATE"):]); got != tt.want {
+				t.Fatalf("STATE = %q, want %q\n%s", got, tt.want, out.String())
+			}
+		})
+	}
+}
+
 func TestAccountListJSONKeepsOrganization(t *testing.T) {
 	out, _, err := runAccountCLI(t, "completed", "account", "ls", "--json")
 	if err != nil {
