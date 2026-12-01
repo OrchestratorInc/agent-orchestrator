@@ -18,9 +18,13 @@ import (
 type savingLauncher struct {
 	*recordingLauncher
 	saved []RestoreSettings
+	err   error
 }
 
 func (l *savingLauncher) SaveConversationModel(_ context.Context, _ domain.SessionID, model, effort string) error {
+	if l.err != nil {
+		return l.err
+	}
 	l.saved = append(l.saved, RestoreSettings{Model: model, Effort: effort})
 	return nil
 }
@@ -265,5 +269,36 @@ func TestRestoreWithSettingsEffortOnlyKeepsARetiredSavedModel(t *testing.T) {
 	}
 	if model, effort, ok := f.launched(t, domain.SessionModeChat); !ok || model != "future" || effort != "low" {
 		t.Fatalf("launched=%t model=%q effort=%q, want future at low", ok, model, effort)
+	}
+}
+
+// A failed conversation save leaves the session as it was, and a retry of a
+// pick the session already holds still saves it where a resumed chat reads it.
+func TestRestoreWithSettingsRetryRepairsTheConversationSettings(t *testing.T) {
+	f := newTerminatedSession(t, domain.SessionModeChat)
+	ctx := context.Background()
+	f.saver.err = errors.New("database is locked")
+	if _, err := f.manager.RestoreWithSettings(ctx, f.rec.ID, RestoreSettings{Model: "opus"}); err == nil {
+		t.Fatal("restore succeeded although the conversation settings were not saved")
+	}
+	stored, _, _ := f.store.GetSession(ctx, f.rec.ID)
+	if stored.Metadata.Model != "fable" || !stored.IsTerminated {
+		t.Fatalf("a failed save changed the session: model=%q terminated=%t", stored.Metadata.Model, stored.IsTerminated)
+	}
+	if _, _, ok := f.launched(t, domain.SessionModeChat); ok {
+		t.Fatal("a failed save launched the agent")
+	}
+
+	// The session and the conversation drifted apart: the session already says opus.
+	f.saver.err = nil
+	stored.Metadata.Model = "opus"
+	if err := f.manager.store.UpdateSession(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.RestoreWithSettings(ctx, f.rec.ID, RestoreSettings{Model: "opus"}); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(f.saver.saved) != 1 || f.saver.saved[0].Model != "opus" {
+		t.Fatalf("conversation settings saved = %+v, want opus", f.saver.saved)
 	}
 }

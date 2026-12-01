@@ -3865,28 +3865,34 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		if err != nil {
 			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 		}
-		if model != rec.Metadata.Model || effort != rec.Metadata.Effort {
-			// The relaunch reads the pick from rec; it is saved only once every
-			// guard below has passed, so a refused restore leaves the session as it was.
-			rec.Metadata.Model, rec.Metadata.Effort = model, effort
-			savePicks = func() error {
-				// The pick is kept even if the relaunch then fails; the user
-				// asked for it, and the next restore retries on it.
-				current, err := m.getRecord(ctx, id)
-				if err == nil {
-					current.Metadata.Model, current.Metadata.Effort = model, effort
-					err = m.store.UpdateSession(ctx, current)
-				}
-				// A resumed chat runs on its conversation's saved model, not the
-				// session's, so the pick is saved there too.
-				if saver, ok := m.chat.(chatModelSaver); err == nil && ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-					err = saver.SaveConversationModel(ctx, id, model, effort)
-				}
-				if err != nil {
+		// The relaunch reads the pick from rec; it is saved only once every guard
+		// below has passed, so a refused restore leaves the session as it was.
+		changed := model != rec.Metadata.Model || effort != rec.Metadata.Effort
+		rec.Metadata.Model, rec.Metadata.Effort = model, effort
+		savePicks = func() error {
+			// A resumed chat runs on its conversation's saved model, not the
+			// session's. That is saved first and on every pick, even one the
+			// session already holds, so a retry repairs a save that failed or
+			// settings that drifted apart, and a failure leaves the session as it was.
+			if saver, ok := m.chat.(chatModelSaver); ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+				if err := saver.SaveConversationModel(ctx, id, model, effort); err != nil {
 					return fmt.Errorf("restore %s: save model: %w", id, err)
 				}
+			}
+			if !changed {
 				return nil
 			}
+			// The pick is kept even if the relaunch then fails; the user asked
+			// for it, and the next restore retries on it.
+			current, err := m.getRecord(ctx, id)
+			if err == nil {
+				current.Metadata.Model, current.Metadata.Effort = model, effort
+				err = m.store.UpdateSession(ctx, current)
+			}
+			if err != nil {
+				return fmt.Errorf("restore %s: save model: %w", id, err)
+			}
+			return nil
 		}
 	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
