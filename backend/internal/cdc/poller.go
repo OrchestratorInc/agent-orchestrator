@@ -8,22 +8,15 @@ import (
 )
 
 // DefaultPollInterval is how often a poller without a Wake channel checks
-// change_log for new rows.
+// change_log, and how often a Wake poller may once its burst budget is spent.
 const DefaultPollInterval = 100 * time.Millisecond
 
 // wakeFallbackInterval is how often a poller with a Wake channel polls without
 // a signal, for change_log rows written outside the store's write lock.
 const wakeFallbackInterval = time.Second
 
-// burstGap and burstPolls space a Wake poller's polls. Up to burstPolls polls
-// may follow one another burstGap apart, and that budget refills by one poll
-// an Interval. Changes made in quick succession after a quiet moment (a
-// rename, then a pin) are then each published within burstGap, where waiting
-// out an Interval after every poll held each one back up to 100 ms. Sustained
-// writes (a streamed reply's deltas, a storm) still poll at most once an
-// Interval: every poll wakes each change subscriber (event streams, the report
-// coordinator, terminal titles), which costs the daemon far more than the
-// query does.
+// Up to burstPolls polls may run burstGap apart; one is regained per Interval.
+// A plain short gap would wake every change subscriber on each streamed delta.
 const (
 	burstGap   = 10 * time.Millisecond
 	burstPolls = 10
@@ -120,7 +113,6 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 		t := time.NewTicker(tick)
 		defer t.Stop()
 		full := false
-		// Polls the loop may still make burstGap apart (see burstPolls).
 		budget, refilled := float64(p.burst), time.Now()
 		for {
 			// Reads are not cancellable (see poll), so a backlog of full batches
@@ -142,8 +134,7 @@ func (p *Poller) Start(ctx context.Context) <-chan struct{} {
 			}
 			full = err == nil && n == p.batch
 			if p.wake != nil {
-				// Space polls during a burst of writes: burstGap while the budget
-				// lasts, then until it has refilled by one poll.
+				// Space polls during a burst of writes.
 				now := time.Now()
 				budget = min(float64(p.burst), budget+float64(now.Sub(refilled))/float64(p.interval)) - 1
 				refilled = now
