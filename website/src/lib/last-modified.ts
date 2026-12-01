@@ -16,32 +16,45 @@ export function sitePath(file: string): string | undefined {
   return dir ? file.slice(dir.length) : undefined;
 }
 
-/** The oldest and newest commit dates of every file under `content/`, from a single `git log`. */
-function loadCommitDates(): Map<string, Dates> {
+/**
+ * The oldest and newest commit dates of every site file, from
+ * `git log --name-status -M --format=%x00%cI` output (newest commit first).
+ */
+export function parseCommitLog(log: string): Map<string, Dates> {
   const dates = new Map<string, Dates>();
+  for (const entry of log.split("\0").slice(1)) {
+    const [date = "", ...lines] = entry.split("\n");
+    for (const line of lines) {
+      const [status = "", ...paths] = line.split("\t");
+      // A pure move (R100) is not an edit: skip it so a page keeps the date of
+      // its last real change, and the move to website/ does not touch every page.
+      if (status === "R100") continue;
+      const file = sitePath(paths.at(-1) ?? "");
+      if (!file) continue;
+      // Commits are listed newest first, so the first date seen for a file
+      // is its last change and the last date seen is when it was added.
+      const known = dates.get(file);
+      if (known) known.published = new Date(date);
+      else dates.set(file, { published: new Date(date), modified: new Date(date) });
+    }
+  }
+  return dates;
+}
+
+/** The commit dates of every file under `content/`, from a single `git log`. */
+function loadCommitDates(): Map<string, Dates> {
   try {
     const pathspecs = SITE_DIRS.map((dir) => `:(top)${dir}${CONTENT_DIR}`);
-    const log = execFileSync("git", ["log", "--name-only", "--format=%x00%cI", "--", ...pathspecs], {
+    const log = execFileSync("git", ["log", "--name-status", "-M", "--format=%x00%cI", "--", ...pathspecs], {
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    for (const entry of log.split("\0").slice(1)) {
-      const [date = "", ...names] = entry.split("\n");
-      for (const name of names) {
-        const file = name && sitePath(name);
-        if (!file) continue;
-        // Commits are listed newest first, so the first date seen for a file
-        // is its last change and the last date seen is when it was added.
-        const known = dates.get(file);
-        if (known) known.published = new Date(date);
-        else dates.set(file, { published: new Date(date), modified: new Date(date) });
-      }
-    }
+    return parseCommitLog(log);
   } catch {
     // No git, or no history: every page falls back to the build time.
+    return new Map();
   }
-  return dates;
 }
 
 /**
