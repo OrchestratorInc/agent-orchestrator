@@ -130,6 +130,16 @@
 	--color-status-terminated-foreground: var(--chart-3);
 	--color-status-unknown: var(--chart-4);
 
+	/*
+	 * Comments on a shared Cloud session: a commented passage's tint, the
+	 * stronger tint while its thread is open, and a quote's edge in the comment
+	 * pane. Checked against --background with --foreground text: tint 1.45:1 and
+	 * text 11.2:1, strong 2.29:1 and text 7.1:1, edge 4.9:1.
+	 */
+	--color-comment-highlight: rgb(250 204 21 / 0.16);
+	--color-comment-highlight-strong: rgb(250 204 21 / 0.32);
+	--color-comment-quote-edge: rgb(250 204 21 / 0.6);
+
 	/* Compatibility roles used by non-session surfaces. */
 	--color-working: var(--color-status-working);
 	--color-warning: var(--color-status-needs-you);
@@ -140,6 +150,18 @@
 
 	--agent-tone-lightness: 0.65;
 	--agent-tone-chroma: 0.15;
+
+	/* Account badge palette: the agent-tone lightness and chroma with a fixed hue, so each
+	   color holds >= 4.5:1 against the fixed dark badge foreground in both themes. */
+	--account-color-red: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 25);
+	--account-color-orange: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 55);
+	--account-color-amber: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 85);
+	--account-color-green: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 145);
+	--account-color-teal: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 185);
+	--account-color-blue: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 250);
+	--account-color-violet: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 295);
+	--account-color-pink: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 350);
+	--account-badge-foreground: oklch(0.12 0.02 270);
 
 	/* Interactive overlays */
 	--color-interactive-hover: color-mix(in oklch, var(--foreground) 4%, transparent);
@@ -253,6 +275,8 @@
 	--radius-sm: calc(var(--radius) * 0.6);
 	--radius-md: calc(var(--radius) * 0.8);
 	--radius-lg: var(--radius);
+	/* Buttons, inputs and select triggers. */
+	--radius-control: var(--radius-md);
 	--radius-panel: calc(var(--radius) * 1.4);
 	--radius-full: 999px; /* pills, avatars, status dots */
 	--radius-swatch: 2px; /* board lane squares: square-reading, not a dot */
@@ -779,11 +803,32 @@
 
 	--agent-tone-lightness: 0.6;
 	--agent-tone-chroma: 0.15;
+
+	/* Account badge palette: the agent-tone lightness and chroma with a fixed hue, so each
+	   color holds >= 4.5:1 against the fixed dark badge foreground in both themes. */
+	--account-color-red: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 25);
+	--account-color-orange: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 55);
+	--account-color-amber: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 85);
+	--account-color-green: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 145);
+	--account-color-teal: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 185);
+	--account-color-blue: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 250);
+	--account-color-violet: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 295);
+	--account-color-pink: oklch(var(--agent-tone-lightness) var(--agent-tone-chroma) 350);
+	--account-badge-foreground: oklch(0.12 0.02 270);
 	--color-status-idle: var(--muted-foreground);
 	--color-status-exited: var(--destructive);
 	--color-status-terminated: var(--color-text-passive);
 	--color-status-terminated-foreground: var(--color-text-passive);
 	--color-status-unknown: var(--chart-4);
+
+	/*
+	 * The comment tints deepen on the light canvas, where a pale yellow mix
+	 * disappears: tint 1.24:1 and text 14.5:1, strong 1.45:1 and text 12.4:1,
+	 * edge 4.72:1 (WCAG non-text contrast).
+	 */
+	--color-comment-highlight: rgb(234 179 8 / 0.35);
+	--color-comment-highlight-strong: rgb(234 179 8 / 0.6);
+	--color-comment-quote-edge: #a16207;
 
 	--color-working: var(--color-status-working);
 	--color-warning: var(--color-status-needs-you);

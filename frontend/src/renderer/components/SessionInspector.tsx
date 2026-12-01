@@ -11,6 +11,7 @@ import { DevicePanel } from "./DevicePanel";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { AppLink } from "./AppLink";
 import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../lib/review-comments";
+import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../../../packages/shared/review/review-messages";
 import { ReviewCommentsSection, type ReviewCommentActions } from "./review/ReviewComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import type { ArtifactRow } from "../lib/artifacts";
@@ -50,7 +51,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
-import { supportsLocalBackgroundTasks } from "./BackgroundTasks";
+import { supportsBackgroundTasks } from "./BackgroundTasks";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -71,7 +72,7 @@ import { latestScriptRun } from "../lib/cloud-script-runs";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
-import { CloudPRGitStepButton, PRActionButton } from "./PRActions";
+import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
 import { PRChecksGroups, PRLabelsAndReviewers } from "./PRCardDetails";
 import {
@@ -84,12 +85,11 @@ import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, use
 import { useCloudCp } from "../hooks/useCloudCp";
 import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
-import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
-import { sanitizeWorkerMessagePart } from "../lib/worker-message";
+import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -247,13 +247,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// The Background tasks tab: every task this chat ran, and one at a time when opened.
 	const uiKey = session ? sessionUiKey(session.id, hostId) : "";
 	const taskTabs = useUiStore((state) => (uiKey ? state.inspectorSessions[uiKey]?.taskTabs : undefined));
-	useReleaseTaskOutputs(session?.id ?? "", taskTabs);
+	useReleaseTaskOutputs(uiKey, taskTabs);
 	const activeTaskTabId = useUiStore((state) => (uiKey ? state.inspectorSessions[uiKey]?.activeTaskTab : undefined));
 	const activeTaskTab = taskTabs?.find((tab) => tab.task.id === activeTaskTabId);
-	// Only a local chat reports tasks: a session on another host (`hostId` prop or field) never polls this daemon.
-	const tasksWatchable = Boolean(session && !hostId && supportsLocalBackgroundTasks(session));
+	const tasksWatchable = Boolean(session && supportsBackgroundTasks(session));
 	// Polls every 2 s only while the tab shows; each reading asks the provider.
-	const tasksQuery = useBackgroundTasks(session?.id ?? "", tasksWatchable, requestedView === "task" && isInspectorVisible);
+	const tasksQuery = useBackgroundTasks(session?.id ?? "", tasksWatchable, requestedView === "task" && isInspectorVisible, hostId);
 	const tasksReading = tasksQuery.data;
 	// A failed refresh keeps the last reading: still shown, but marked stale.
 	const tasksStale = tasksQuery.isError && tasksReading !== undefined;
@@ -312,10 +311,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// local worker sessions only until remote and cloud providers exist, and
 	// only with Developer mode on.
 	const deviceAvailable = devicesEnabled && session !== undefined && !session.cloud && !hostId && !orchestrator;
-	// The orchestrator's rail also offers its chat's Subagents panel while it lists
-	// any, and Background tasks once its composer strip has opened one.
+	// The orchestrator's rail also offers its chat's Side chat and Subagents panels
+	// while the host passes them, and Background tasks once its composer strip has
+	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
+		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "task" && Boolean(taskTabs?.length))
 		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
@@ -441,7 +442,7 @@ export const SessionInspector = memo(function SessionInspector({
 				}
 				tabs={tabs}
 				taskView={session && taskTabs?.length ? (
-					<BackgroundTasksPanel isVisible={isInspectorVisible} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} tasks={taskTabs} uiKey={uiKey} />
+					<BackgroundTasksPanel hostId={hostId} isVisible={isInspectorVisible} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} tasks={taskTabs} uiKey={uiKey} />
 				) : undefined}
 			/>
 		</div>
@@ -1196,6 +1197,7 @@ function PRViewSummaryCard({
 	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr, { noChecks });
 	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
+	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		// Cloud sessions merge from here; a local session merges from its action button.
 		mutationFn: async () => {
@@ -1206,6 +1208,9 @@ function PRViewSummaryCard({
 			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
 			queryClient.invalidateQueries({ queryKey: workspaceKey }),
 		]),
+		// A refused merge can change what the card offers: the control plane
+		// records who may merge when GitHub refuses, and the PR may have moved.
+		onError: () => queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
 	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
@@ -1238,7 +1243,7 @@ function PRViewSummaryCard({
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
-				canMerge && asksToMerge ? (
+				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1278,6 +1283,7 @@ function PRViewSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
+			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
@@ -1340,6 +1346,25 @@ function PRViewSummaryCard({
 	);
 }
 
+/**
+ * A Cloud PR's merge control when AO can't merge it as the person (its
+ * mergeAccess): "Merge on GitHub" once it is ready, or, without write access,
+ * a note that a maintainer has to merge it while it is open. Undefined when
+ * Merge works as usual, as on every local PR.
+ */
+function cloudMergeOutsideAO(pr: SessionPRSummary, canMerge: boolean, cloudOrgId?: string): ReactNode {
+	if (!cloudOrgId) return undefined;
+	const route = prMergeRoute(pr);
+	if (route === "maintainer" && pr.state === "open") return <PRMergeOutsideAO pr={pr} route="maintainer" />;
+	if (route === "github" && canMerge) return <PRMergeOutsideAO pr={pr} route="github" />;
+	return undefined;
+}
+
+/** Why an open Cloud PR's merge is a maintainer's: the line under its merge status. */
+function cloudMaintainerMergeNotice(pr: SessionPRSummary, cloudOrgId?: string): ReactNode {
+	return cloudOrgId && pr.state === "open" && prMergeRoute(pr) === "maintainer" ? <PRMaintainerMergeNotice pr={pr} /> : undefined;
+}
+
 /** The card as it was before the PR view; shown while that preview is off. Delete with the prView flag. */
 function ClassicPRSummaryCard({
 	canOpenReviews,
@@ -1374,6 +1399,7 @@ function ClassicPRSummaryCard({
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
 	const presentation = prCardPresentation(pr);
 	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
+	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		mutationFn: async () => {
 			if (usePreviewData) return;
@@ -1410,6 +1436,9 @@ function ClassicPRSummaryCard({
 				queryClient.invalidateQueries({ queryKey: workspaceKey }),
 			]);
 		},
+		// A refused Cloud merge can change what the card offers: the control
+		// plane records who may merge when GitHub refuses.
+		onError: () => cloudOrgId ? queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }) : undefined,
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
 	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
@@ -1436,7 +1465,7 @@ function ClassicPRSummaryCard({
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
-				canMerge && asksToMerge ? (
+				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1473,6 +1502,7 @@ function ClassicPRSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
+			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
@@ -2501,6 +2531,8 @@ function MergedReviewsSection({
 	const openInAOBrowser = useSessionBrowserLink(session);
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const sendMessageToWorker = useSendToSessionWorker(session, hostId);
+	// Only a terminal session's /send limits a message's size; chat and Cloud take one whole.
+	const workerMessageMaxBytes = sessionWorkerMessageMaxBytes(session);
 	const openPRs = sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft");
 	const blocks = buildReviewBlocks({
 		openPRs: openPRs.map((pr) => ({ url: pr.url, number: pr.number })),
@@ -2520,7 +2552,7 @@ function MergedReviewsSection({
 			await cloudClient.sendSessionReviewToWorker(session.cloud.orgId, session.id, comment.runId);
 			return;
 		}
-		await sendMessageToWorker(reviewCommentWorkerMessage(comment, block), t("inspector.sendToWorkerAgentError"));
+		await sendMessageToWorker(reviewCommentWorkerMessage(comment, block, workerMessageMaxBytes), t("inspector.sendToWorkerAgentError"));
 	};
 	const actions: ReviewCommentActions = {
 		onSend: async (comment, block) => {
@@ -2536,8 +2568,10 @@ function MergedReviewsSection({
 					onSent(comment);
 				}
 			} else {
-				await sendMessageToWorker(reviewCommentsWorkerMessage(block, comments), t("inspector.sendToWorkerAgentError"));
-				for (const comment of comments) onSent(comment);
+				// A batch too large for one message leaves its last comments out; they stay unsent.
+				const message = reviewCommentsWorkerMessage(block, comments, workerMessageMaxBytes);
+				await sendMessageToWorker(message.text, t("inspector.sendToWorkerAgentError"));
+				for (const comment of message.included) onSent(comment);
 			}
 			onWorkerMessageSent?.();
 		},
@@ -2585,35 +2619,6 @@ function MergedReviewsSection({
 	);
 }
 
-/** One comment as the worker reads it: who, where, what, and a link back. */
-function reviewCommentWorkerMessage(comment: ReviewComment, block: ReviewPRBlock): string {
-	const reviewerId = comment.source === "orchestrator" ? comment.harness || "reviewer" : comment.author;
-	if (comment.kind === "inline") {
-		return formatInlineReviewCommentMessage({ body: comment.body, file: comment.file, line: comment.line, reviewerId, url: comment.url });
-	}
-	return formatReviewSummaryMessage({
-		body: comment.body,
-		pullRequestUrl: block.webUrl,
-		reviewerId,
-		source: comment.source === "orchestrator" ? "agent" : "external",
-		url: comment.url,
-	});
-}
-
-/** A PR's open comments in one message, so the worker takes them as one round. */
-function reviewCommentsWorkerMessage(block: ReviewPRBlock, comments: ReviewComment[]): string {
-	const lines = [
-		`Pull request #${block.number} has ${comments.length} open review ${comments.length === 1 ? "comment" : "comments"}. Address the actionable ones, run the relevant tests, commit the fixes, and push the branch.`,
-	];
-	comments.forEach((comment, index) => {
-		const reviewer = sanitizeWorkerMessagePart(comment.source === "orchestrator" ? `Orchestrator review (${comment.harness || "reviewer"})` : `@${comment.author}`);
-		const location = comment.file ? sanitizeWorkerMessagePart(`${comment.file}${comment.line ? `:${comment.line}` : ""}`) : comment.kind === "summary" ? "review summary" : "general PR comment";
-		lines.push("", `${index + 1}. ${reviewer} · ${location}`, sanitizeWorkerMessagePart(comment.body.trim() || "No comment body provided."));
-		if (comment.url) lines.push(`URL: ${sanitizeWorkerMessagePart(comment.url)}`);
-	});
-	return lines.join("\n");
-}
-
 function buildReviewerAgentConfig(
 	existing: WorkspaceSession["reviewerConfig"] | undefined,
 	model: string,
@@ -2628,43 +2633,6 @@ function buildReviewerAgentConfig(
 	if (effort) next.effort = effort;
 	else delete next.effort;
 	return Object.keys(next).length > 0 ? next : undefined;
-}
-
-function formatInlineReviewCommentMessage(comment: { body?: string; file?: string; line?: number; reviewerId?: string; url?: string }): string {
-	const reviewer = sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer");
-	const file = sanitizeWorkerMessagePart(comment.file?.trim() || "");
-	const location = file ? `${file}${comment.line ? `:${comment.line}` : ""}` : "general PR comment";
-	const body = sanitizeWorkerMessagePart(comment.body?.trim() || "No comment body provided.");
-	const url = sanitizeWorkerMessagePart(comment.url?.trim() || "");
-	const lines = [
-		`A reviewer left an unresolved inline comment on your PR. Address it, commit the fix, and push the branch to GitHub.`,
-		"",
-		`Reviewer: @${reviewer}`,
-		`Location: ${location}`,
-		"",
-		"Comment:",
-		body,
-	];
-	if (url) {
-		lines.push("", `Comment URL: ${url}`);
-	}
-	lines.push("", "You should not need to re-fetch review data unless you need additional context beyond what Orchestrator has provided here.");
-	return lines.join("\n");
-}
-
-function formatReviewSummaryMessage(summary: { body: string; pullRequestUrl?: string; reviewerId: string; source: "agent" | "external"; url?: string | null }): string {
-	const reviewer = sanitizeWorkerMessagePart(summary.reviewerId.trim() || "reviewer");
-	const body = sanitizeWorkerMessagePart(summary.body.trim());
-	const url = sanitizeWorkerMessagePart((summary.url || summary.pullRequestUrl || "").trim());
-	const source = summary.source === "agent" ? "Orchestrator review" : "external PR review";
-	const lines = [
-		`An ${source} from ${reviewer} has feedback for your pull request. Address the actionable items, run relevant tests, commit the fixes, and push the branch.`,
-		"",
-		"Review summary:",
-		body,
-	];
-	if (url) lines.push("", `Review URL: ${url}`);
-	return lines.join("\n");
 }
 
 function projectConfig(project: components["schemas"]["ProjectOrDegraded"] | undefined): ProjectConfig | undefined {
@@ -2837,6 +2805,7 @@ function ReviewPanel({
 									>
 										<SelectTrigger
 											aria-label={t("inspector.selectReviewerAgent")}
+											data-field="compact"
 											className="h-control-md max-w-[11rem] text-xs"
 											size="sm"
 										>
