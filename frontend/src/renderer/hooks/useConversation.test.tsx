@@ -2700,76 +2700,66 @@ describe("kept-alive chat mutations across Activity hide/show", () => {
 		});
 	}
 
+	function keptChats(renderChat: (sessionId: string, commands: ReturnType<typeof useConversationCommands>) => ReactNode) {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const latest: { commands?: ReturnType<typeof useConversationCommands> } = {};
+		function KeptChat({ sessionId }: { sessionId: string }) {
+			const commands = useConversationCommands(sessionId);
+			if (sessionId === "ao-1") latest.commands = commands;
+			return renderChat(sessionId, commands);
+		}
+		const host = (activeId: string) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<KeepRecentAlive activeKey={activeId}>
+						<KeptChat key={activeId} sessionId={activeId} />
+					</KeepRecentAlive>
+				</TooltipProvider>
+			</QueryClientProvider>
+		);
+		const { rerender } = render(host("ao-1"));
+		return { latest, show: (activeId: string) => act(() => rerender(host(activeId))) };
+	}
+
 	it("clears sendPending and busy when a send settles while hidden in KeepRecentAlive", async () => {
 		const firstResponse = deferred<{ data: { turnId: string }; error: undefined }>();
 		const secondResponse = deferred<{ data: { turnId: string }; error: undefined }>();
 		postMock
 			.mockReturnValueOnce(firstResponse.promise)
 			.mockReturnValueOnce(secondResponse.promise);
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		let latestCommands: ReturnType<typeof useConversationCommands> | undefined;
-
-		function KeptChat({ sessionId }: { sessionId: string }) {
-			const commands = useConversationCommands(sessionId);
-			if (sessionId === "ao-1") latestCommands = commands;
-			return (
-				<ChatWorkspace
-					snapshot={readySnapshot(sessionId)}
-					busy={commands.busy}
-					sendPending={commands.sendPending}
-					onSend={(text, attachments, clientMessageId) =>
-						commands.send({ text, attachments, clientMessageId })
-					}
-				/>
-			);
-		}
-
-		function Host({ activeId }: { activeId: string }) {
-			return (
-				<QueryClientProvider client={queryClient}>
-					<TooltipProvider>
-						<KeepRecentAlive activeKey={activeId}>
-							<KeptChat key={activeId} sessionId={activeId} />
-						</KeepRecentAlive>
-					</TooltipProvider>
-				</QueryClientProvider>
-			);
-		}
-
+		const { latest, show } = keptChats((sessionId, commands) => (
+			<ChatWorkspace
+				snapshot={readySnapshot(sessionId)}
+				busy={commands.busy}
+				sendPending={commands.sendPending}
+				onSend={(text, attachments, clientMessageId) =>
+					commands.send({ text, attachments, clientMessageId })
+				}
+			/>
+		));
 		const user = userEvent.setup();
-		const { rerender } = render(<Host activeId="ao-1" />);
 
-		// Type and send the first message through the real composer, leaving POST in flight.
 		const firstEditor = queryShown<HTMLElement>('[aria-label="Message the agent"]')!;
 		expect(firstEditor).not.toBeNull();
 		await typeInLexicalEditor(firstEditor, "first prompt");
 		await user.click(queryShown<HTMLButtonElement>('button[aria-label="Send message"]')!);
 		await waitFor(() => {
 			expect(postMock).toHaveBeenCalledTimes(1);
-			expect(latestCommands?.sendPending).toBe(true);
-			expect(latestCommands?.busy).toBe(true);
+			expect(latest.commands?.sendPending).toBe(true);
+			expect(latest.commands?.busy).toBe(true);
 		});
 
-		// Switch to another session while POST /conversation/messages is still in flight.
-		act(() => {
-			rerender(<Host activeId="ao-2" />);
-		});
-
-		// The daemon accepts the message while ao-1 is hidden in <Activity mode="hidden">.
+		show("ao-2");
 		await act(async () => {
 			firstResponse.resolve({ data: { turnId: "turn-1" }, error: undefined });
 			await Promise.resolve();
 		});
-
-		// Return to ao-1: the composer must be ready to send again, not stuck spinning.
-		act(() => {
-			rerender(<Host activeId="ao-1" />);
-		});
+		show("ao-1");
 		await waitFor(() => {
-			expect(latestCommands?.sendPending).toBe(false);
-			expect(latestCommands?.busy).toBe(false);
+			expect(latest.commands?.sendPending).toBe(false);
+			expect(latest.commands?.busy).toBe(false);
 		});
 
 		const editor = queryShown<HTMLElement>('[aria-label="Message the agent"]')!;
@@ -2790,55 +2780,32 @@ describe("kept-alive chat mutations across Activity hide/show", () => {
 			await Promise.resolve();
 		});
 		await waitFor(() => {
-			expect(latestCommands?.sendPending).toBe(false);
+			expect(latest.commands?.sendPending).toBe(false);
 		});
 	});
 
 	it("clears sendPending and busy when a failed send settles while hidden in KeepRecentAlive", async () => {
 		const failedResponse = deferred<{ data: undefined; error: { code: string } }>();
 		postMock.mockReturnValueOnce(failedResponse.promise);
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		let latestCommands: ReturnType<typeof useConversationCommands> | undefined;
+		const { latest, show } = keptChats((sessionId, commands) => (
+			<div data-testid={`chat-${sessionId}`}>{commands.sendPending ? "sending" : "idle"}</div>
+		));
 
-		function KeptChat({ sessionId }: { sessionId: string }) {
-			const commands = useConversationCommands(sessionId);
-			if (sessionId === "ao-1") latestCommands = commands;
-			return <div data-testid={`chat-${sessionId}`}>{commands.sendPending ? "sending" : "idle"}</div>;
-		}
-
-		function Host({ activeId }: { activeId: string }) {
-			return (
-				<QueryClientProvider client={queryClient}>
-					<KeepRecentAlive activeKey={activeId}>
-						<KeptChat key={activeId} sessionId={activeId} />
-					</KeepRecentAlive>
-				</QueryClientProvider>
-			);
-		}
-
-		const { rerender } = render(<Host activeId="ao-1" />);
 		let sendPromise!: Promise<unknown>;
 		act(() => {
-			sendPromise = latestCommands!.send("will fail").catch(() => {});
+			sendPromise = latest.commands!.send("will fail").catch(() => {});
 		});
-		await waitFor(() => expect(latestCommands?.sendPending).toBe(true));
+		await waitFor(() => expect(latest.commands?.sendPending).toBe(true));
 
-		act(() => {
-			rerender(<Host activeId="ao-2" />);
-		});
+		show("ao-2");
 		await act(async () => {
 			failedResponse.resolve({ data: undefined, error: { code: "CHAT_SEND_FAILED" } });
 			await sendPromise;
 		});
-
-		act(() => {
-			rerender(<Host activeId="ao-1" />);
-		});
+		show("ao-1");
 		await waitFor(() => {
-			expect(latestCommands?.sendPending).toBe(false);
-			expect(latestCommands?.busy).toBe(false);
+			expect(latest.commands?.sendPending).toBe(false);
+			expect(latest.commands?.busy).toBe(false);
 		});
 	});
 });
