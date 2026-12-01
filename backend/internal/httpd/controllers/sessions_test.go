@@ -6017,6 +6017,24 @@ func TestSessionsAPI_SpawnPassesBotRepoNames(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_SpawnReposNeedsParent(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+
+	for _, raw := range []string{
+		`{"kind":"worker","repos":["web"],"prompt":"ship it"}`,
+		`{"kind":"worker","parentSessionId":"  ","repos":["web"],"prompt":"ship it"}`,
+	} {
+		body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions", raw)
+		if status != http.StatusBadRequest || !strings.Contains(string(body), "BOT_PARENT_REQUIRED") || !strings.Contains(string(body), "parentSessionId") {
+			t.Fatalf("spawn %s = %d; body=%s; want 400 BOT_PARENT_REQUIRED", raw, status, body)
+		}
+	}
+	if svc.lastSpawn.Prompt != "" {
+		t.Fatalf("spawn reached the service without a parent: %+v", svc.lastSpawn)
+	}
+}
+
 func TestSessionsAPI_SessionCarriesBotAndParent(t *testing.T) {
 	svc := newFakeSessionService()
 	sess := svc.sessions["ao-1"]

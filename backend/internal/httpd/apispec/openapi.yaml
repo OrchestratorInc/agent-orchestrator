@@ -29684,8 +29684,8 @@ components:
           maxLength: 102400
           type: string
         repos:
-          description: Bot repo names the worker works in. Only valid when parentSessionId
-            is a bot's session.
+          description: Bot repo names the worker works in. Requires parentSessionId,
+            the bot session that starts the worker.
           items:
             type: string
           maxItems: 64
