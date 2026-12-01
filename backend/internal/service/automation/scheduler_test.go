@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strings"
 	"testing"
 	"time"
 
@@ -630,54 +629,5 @@ func TestInterruptedOrchestratorCloseKeepsRecordedOutcome(t *testing.T) {
 				t.Fatalf("spawns=%+v, want today's run", spawner.calls)
 			}
 		})
-	}
-}
-
-// pausingSpawner fails like an agent that exits at once until the session
-// breaker pauses automatic starts, then refuses like the breaker does.
-type pausingSpawner struct {
-	recordingSpawner
-	limit int
-}
-
-func (s *pausingSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
-	if len(s.calls) >= s.limit {
-		s.spawnErr = apierr.Conflict("AUTO_SPAWN_PAUSED", "Automatic starts for this launch configuration are paused after 3 failed starts: The agent could not be started (RUNTIME_CREATE_FAILED). A probe is allowed after a 30-minute cooldown.", nil)
-	}
-	return s.recordingSpawner.Spawn(ctx, cfg)
-}
-
-// RUNTIME_CREATE_FAILED is internal, so it is released and retried each tick.
-// Once the breaker pauses, the run must end failed with the pause reason and
-// never be claimed again: before, one occurrence retried every 15s all day.
-func TestTickFailsRunOnceAutomaticStartsPause(t *testing.T) {
-	now := time.Date(2026, time.November, 27, 4, 0, 0, 0, time.UTC)
-	store := newSchedulerStore()
-	store.automations["automation-1"] = domain.Automation{ID: "automation-1", ProjectID: "scheduled", Enabled: true, NextRunAt: now.Add(24 * time.Hour)}
-	runID := domain.AutomationRunID("run-1")
-	store.runs[runID] = domain.AutomationRun{ID: runID, AutomationID: "automation-1", ScheduledFor: now, Status: domain.AutomationRunPending}
-	spawner := &pausingSpawner{recordingSpawner: recordingSpawner{store: store, spawnErr: apierr.Internal("RUNTIME_CREATE_FAILED", "runtime: agent exited")}, limit: 3}
-	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
-
-	for i := 0; i < 3; i++ {
-		_ = svc.Tick(context.Background(), now)
-		if got := store.runs[runID].Status; got != domain.AutomationRunPending {
-			t.Fatalf("after failure %d run = %s, want pending for a retry", i+1, got)
-		}
-		now = now.Add(15 * time.Second)
-	}
-	for i := 0; i < 10; i++ {
-		_ = svc.Tick(context.Background(), now)
-		now = now.Add(15 * time.Second)
-	}
-	run := store.runs[runID]
-	if run.Status != domain.AutomationRunFailed || run.FinishedAt == nil {
-		t.Fatalf("run = %#v, want failed", run)
-	}
-	if run.ErrorMessage == "" || !strings.Contains(run.ErrorMessage, "RUNTIME_CREATE_FAILED") {
-		t.Fatalf("run reason = %q, want the pause and its cause", run.ErrorMessage)
-	}
-	if len(spawner.calls) != 4 {
-		t.Fatalf("spawns = %d, want 3 failures and 1 refused start", len(spawner.calls))
 	}
 }

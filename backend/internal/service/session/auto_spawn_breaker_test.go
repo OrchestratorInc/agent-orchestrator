@@ -22,7 +22,19 @@ func newBreakerService(t *testing.T) (*Service, *fakeStore, *fakeCommander, *int
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
 	attempts := 0
 	fc := &fakeCommander{spawnHook: func(context.Context) { attempts++ }}
-	return NewWithDeps(Deps{Manager: fc, Store: st}), st, fc, &attempts
+	svc := NewWithDeps(Deps{Manager: fc, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	return svc, st, fc, &attempts
+}
+
+// stepClock moves 15s, one scheduler tick, on every read, so consecutive
+// failures are far enough apart to count.
+func stepClock(now *time.Time) func() time.Time {
+	return func() time.Time {
+		*now = now.Add(15 * time.Second)
+		return *now
+	}
 }
 
 var (
@@ -208,6 +220,75 @@ func TestAutoSpawnDifferentFailureOrSuccessBreaksTheStreak(t *testing.T) {
 	}
 }
 
+// Tracker intake starts every new issue in one loop, so one outage fails
+// several within milliseconds. That burst counts once.
+func TestAutoSpawnBurstWithinOnePollCountsOnce(t *testing.T) {
+	svc, _, fc, attempts := newBreakerService(t)
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = func() time.Time { return now }
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrWorkspaceCreate)
+	for poll := 0; poll < autoSpawnFailureLimit-1; poll++ {
+		for issue := 0; issue < 5; issue++ {
+			if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+				t.Fatalf("poll %d issue %d paused intake", poll+1, issue+1)
+			}
+		}
+		now = now.Add(time.Minute)
+	}
+	if *attempts != 10 {
+		t.Fatalf("attempts = %d, want 10", *attempts)
+	}
+	_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("third poll = %v, want a pause after failures in three polls", err)
+	}
+}
+
+// One automation's failures must not pause another with the same launch
+// configuration, nor tracker intake.
+func TestAutoSpawnAutomationsAreIsolated(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	runID := domain.AutomationRunID("run-1")
+	broken := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AutomationRunID: &runID, AutomationID: "automation-broken"}
+	healthy := broken
+	healthy.AutomationID = "automation-healthy"
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrSpawnDeliverPrompt)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), broken)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), broken); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("broken automation = %v, want paused", err)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), healthy); err != nil {
+		t.Fatalf("healthy automation = %v, want it to run", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil {
+		t.Fatalf("tracker intake = %v, want it to run", err)
+	}
+}
+
+// Raw causes (git output, paths) never reach the pause; curated messages do.
+func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
+	for _, tc := range []struct {
+		failure error
+		want    string
+	}{
+		{fmt.Errorf("spawn: %w: fatal: /Users/someone/repo is locked", sessionmanager.ErrWorkspaceCreate), "The agent could not be started (WORKSPACE_CREATE_FAILED)."},
+		{context.DeadlineExceeded, "Session spawn timed out before the agent could start"},
+	} {
+		svc, st, fc, _ := newBreakerService(t)
+		fc.spawnErr = tc.failure
+		for i := 0; i < autoSpawnFailureLimit; i++ {
+			_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+		}
+		pauses := svc.AutoSpawnPauses(t.Context(), st.projects["mer"])
+		if len(pauses) != 1 || pauses[0].Message != tc.want {
+			t.Fatalf("pauses = %+v, want message %q", pauses, tc.want)
+		}
+	}
+}
+
 func TestAutoSpawnCancelledStartsNeverCount(t *testing.T) {
 	svc, _, fc, attempts := newBreakerService(t)
 	fc.spawnErr = context.Canceled
@@ -224,7 +305,7 @@ func TestAutoSpawnCancelledStartsNeverCount(t *testing.T) {
 func TestAutoSpawnCooldownAllowsRecoveryWithoutSettingsChange(t *testing.T) {
 	svc, st, fc, attempts := newBreakerService(t)
 	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
-	svc.clock = func() time.Time { return now }
+	svc.clock = stepClock(&now)
 	fc.spawnErr = ports.ErrChatAuthRequired
 	for i := 0; i < 3; i++ {
 		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
@@ -253,7 +334,7 @@ func TestAutoSpawnCooldownAllowsRecoveryWithoutSettingsChange(t *testing.T) {
 func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 	svc, _, fc, attempts := newBreakerService(t)
 	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
-	svc.clock = func() time.Time { return now }
+	svc.clock = stepClock(&now)
 	fc.spawnErr = sessionmanager.ErrUnsupportedModel
 	for i := 0; i < 3; i++ {
 		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)

@@ -27,6 +27,12 @@ const autoSpawnFailureLimit = 3
 // A paused key admits one automatic probe after this cooldown.
 const autoSpawnCooldown = 30 * time.Minute
 
+// autoSpawnFailureSpacing is the least time between two failures that both
+// count. Tracker intake starts every new issue in one loop, so one outage can
+// fail several in a few milliseconds; those count once per poll. Schedules
+// retry every 15s tick, so each of their failures still counts.
+const autoSpawnFailureSpacing = 10 * time.Second
+
 // automaticSpawn reports a start no person asked for just now: tracker intake
 // (CreatedBy automation) or a schedule occurrence (AutomationRunID). Manual
 // starts from the desktop, CLI or mobile, and agents running `ao spawn`, are
@@ -37,6 +43,7 @@ func automaticSpawn(cfg ports.SpawnConfig) bool {
 
 type autoSpawnKey struct {
 	project       domain.ProjectID
+	automation    domain.AutomationID // empty for tracker intake
 	harness       domain.AgentHarness
 	model, effort string
 	kind          domain.SessionKind
@@ -46,7 +53,8 @@ type autoSpawnStreak struct {
 	code     string
 	message  string
 	count    int
-	settings string // the project's agent settings when the streak began
+	failedAt time.Time // the last failure that counted
+	settings string    // the project's agent settings when the streak began
 	pausedAt time.Time
 	probing  bool
 }
@@ -137,7 +145,11 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	if streak.code != code {
 		streak.code, streak.count, streak.pausedAt = code, 0, time.Time{}
 	}
+	if streak.count > 0 && !streak.probing && now.Sub(streak.failedAt) < autoSpawnFailureSpacing {
+		return false
+	}
 	streak.count++
+	streak.failedAt = now
 	streak.message = message
 	if streak.probing || (streak.count >= autoSpawnFailureLimit && streak.pausedAt.IsZero()) {
 		streak.probing = false
@@ -201,7 +213,7 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			launch := cfg
 			launch.Harness = harness
 			tuning := sessionmanager.EffectiveSpawnAgentConfig(launch, project.Config)
-			key := autoSpawnKey{project: cfg.ProjectID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind}
+			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind}
 			var pause *domain.AutoSpawnPause
 			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg), s.now())
 			if pause != nil {
@@ -253,13 +265,29 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	// tick, and schedules retried RUNTIME_CREATE_FAILED every 15s all day.
 	// A different code or a success breaks the streak, so a short blip that
 	// does not repeat identically three times never pauses.
-	// Internal messages wrap raw causes, so the pause names only the code.
+	// Most spawn errors wrap raw causes (git or setup output, paths), so the
+	// pause names only the code unless the message was written for people.
 	message := fmt.Sprintf("The agent could not be started (%s).", code)
 	var apiErr *apierr.Error
-	if errors.As(mapped, &apiErr) && apiErr.Kind != apierr.KindInternal {
+	if errors.As(mapped, &apiErr) && autoSpawnReadableFailure(code) {
 		message = apiErr.Message
 	}
 	if s.autoSpawns.finish(attempt, code, message, s.now()) && s.logger != nil {
 		s.logger.Warn("session: automatic launch configuration paused", "project", attempt.key.project, "harness", attempt.key.harness, "code", code)
+	}
+}
+
+// autoSpawnReadableFailure lists codes whose messages are written for people
+// (a missing login, an unsupported model) and are safe to show in the pause.
+func autoSpawnReadableFailure(code string) bool {
+	switch code {
+	case "UNSUPPORTED_MODEL", "UNSUPPORTED_EFFORT", "UNKNOWN_HARNESS", "AGENT_REQUIRED",
+		"AGENT_BINARY_NOT_FOUND", "RUNTIME_PREREQUISITE_MISSING", "CHAT_PERMISSION_MODE_UNSUPPORTED",
+		"SESSION_MODE_UNSUPPORTED", "CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED", "TARGET_AGENT_UNAUTHORIZED",
+		"CODEX_ACCOUNT_AUTH_UNVERIFIED", "AGENT_ACCOUNT_DEFAULT_UNUSABLE", "CHAT_DRIVER_INCOMPATIBLE",
+		"SPAWN_TIMEOUT":
+		return true
+	default:
+		return false
 	}
 }
