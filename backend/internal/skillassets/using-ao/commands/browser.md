@@ -22,7 +22,10 @@ decision.
 Use `ao browser batch` as your default way to drive the browser. Every separate
 `ao browser` call costs a full turn (and can incur an approval check), and turns
 — not the browser — are what make browser tasks slow. Always pair an action with
-its follow-up `snapshot --interactive --delta` in the same batch:
+its follow-up `snapshot --interactive --delta` in the same batch (on a remote
+host where `AO_AGENT_BROWSER_URL` is set, `act` and `snapshot --delta` are not
+available — read [browser-remote.md](browser-remote.md) for the remote
+workflow):
 
 ```bash
 # 1. Open and read the page in one call (first --delta call returns the full tree):
@@ -245,8 +248,9 @@ path instead of jumping straight to the element. Use it only when a page
 ignores an ordinary click because it watches pointer movement; it is slower and
 changes nothing else. If `click <ref>` fails because the element is covered by
 `<html>` (off-viewport or inside a custom scroll container), batch `focus <ref>`,
-`press Enter`, and `snapshot --interactive --delta` instead of spending extra
-turns retrying `scrollintoview` + `click`.
+`press Enter` (for buttons and links) or `press Space` (for checkboxes and
+switches), and `snapshot --interactive --delta` instead of spending extra turns
+retrying `scrollintoview` + `click`.
 
 `--human` clicks and drags, and `screenshot`, need the Browser panel to be
 visible on screen: a hidden or covered window stops painting, and these
