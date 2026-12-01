@@ -421,7 +421,11 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	defer cancel()
 	// The 201 has already gone out, so the request logger never sees this.
-	captureBackgroundFault(cleanupCtx, cause, "chat_spawn", "")
+	var agent domain.AgentHarness
+	if rec, ok, err := m.store.GetSession(cleanupCtx, id); err == nil && ok {
+		agent = rec.Harness
+	}
+	captureBackgroundFaultFor(cleanupCtx, cause, "chat_spawn", "", agent)
 	m.stopChatBestEffort(cleanupCtx, id)
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
 	message := cause.Error()
