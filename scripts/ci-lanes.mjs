@@ -3,10 +3,19 @@ import { pathToFileURL } from 'node:url';
 
 const FRONTEND = /^(frontend\/(?!src\/docs\/|native\/)|packages\/(product-ui|shared|cloud-client)\/)/;
 
+// Files outside frontend/ that a frontend test reads directly. No frontend/ path
+// matches them, so without this map a change to one of them picks no lane and the
+// test it can break never ran. docs/telemetry.md is read by
+// frontend/src/renderer/lib/ui-usage-registry.test.ts, which fails when the doc
+// stops naming a UI event, surface, control or shortcut id.
+export const OUTSIDE_FRONTEND_TEST_FILES = {
+  'docs/telemetry.md': 'src/renderer/lib/ui-usage-registry.test.ts',
+};
+
 export const LANES = {
   go: [/^backend\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^contracts\/errors\//, /^packages\/shared\/telemetry\/error-ids\//, /^scripts\/check-hand-typed-error-ids\.sh$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/],
   'cli-e2e': [/^backend\//, /^test\/cli\//],
-  frontend: [FRONTEND],
+  frontend: [FRONTEND, /^docs\/telemetry\.md$/],
   docs: [/^frontend\/src\/docs\//],
   boundary: [FRONTEND, /^backend\/internal\/httpd\//],
   cloud: [/^packages\/cloud-client\//, /^contracts\/cloud\//],
@@ -46,11 +55,14 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
 
 function vitestTarget(lanes, all, files) {
   if (!lanes.includes('frontend')) return '';
-  const related = files
-    .filter(file => file.status !== 'removed' && file.filename.startsWith('frontend/'))
+  const changed = files.filter(file => file.status !== 'removed');
+  const required = changed.map(file => OUTSIDE_FRONTEND_TEST_FILES[file.filename]).filter(Boolean);
+  const related = changed
+    .filter(file => file.filename.startsWith('frontend/'))
     .map(file => file.filename.slice('frontend/'.length));
-  if (all || related.length === 0 || related.some(path => /\s/.test(path))) return 'all';
-  return related.join(' ');
+  const targets = [...new Set([...required, ...related])];
+  if (all || targets.length === 0 || targets.some(path => /\s/.test(path))) return 'all';
+  return targets.join(' ');
 }
 
 export function outputs(pick) {
