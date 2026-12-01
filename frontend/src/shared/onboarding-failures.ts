@@ -70,8 +70,8 @@ export function onboardingFailureCause(cause: unknown): OnboardingFailureCause |
 
 /**
  * How the daemon ran an install (InstallJob.method): the package manager or
- * installer it chose. System targets (gh, git, tmux) report none, since the
- * platform alone decides theirs.
+ * installer it chose. System targets (gh, git, tmux) report `homebrew` on
+ * macOS and none on Windows, where theirs is always winget.
  */
 export const ONBOARDING_INSTALL_METHODS = [
 	"homebrew",

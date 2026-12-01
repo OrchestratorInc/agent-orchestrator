@@ -1523,8 +1523,8 @@ sampling.
   install (`InstallJob.method`): `homebrew`, `npm`, `pnpm`, `yarn`, `bun`,
   `winget`, `uv`, `pipx`, `official-installer` (the vendor's install script),
   `download`, `manual`, or `other` for a method this build does not know.
-  System targets (`gh`, `git`, `tmux`) report none: the platform alone
-  decides theirs (winget on Windows, Homebrew on macOS). An install that never
+  System targets (`gh`, `git`, `tmux`) report `homebrew` on macOS and none
+  on Windows, where theirs is always winget. An install that never
   started (`start_failed`, `request_failed`) has no job, so none either.
 - `failure_cause` on `action_finished` comes only with `reason`
   `install_failed` (`dependency_install`, `gh_install` and `agent_install`).

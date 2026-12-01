@@ -521,7 +521,7 @@ void _failureCausesMatch;
  * An install job's end state, as an action outcome. A failed job carries the
  * daemon's closed-list cause (none from a daemon too old to send one). Every
  * end state carries the method the daemon ran, so successes and failures can
- * be compared per method (none for a system target such as gh).
+ * be compared per method (none for a system target such as gh on Windows).
  */
 export function installJobOutcome(
 	status: string | undefined,
