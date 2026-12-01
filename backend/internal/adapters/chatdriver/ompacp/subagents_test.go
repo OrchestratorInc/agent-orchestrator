@@ -175,9 +175,8 @@ func TestABatchChildReportsWhileTheOthersWork(t *testing.T) {
 	rewrite := newSubagentRewriter()
 	rewrite(batchLaunch())
 	ls := map[string]any{"tool": "bash", "args": "ls", "endMs": 100.0}
-	out := rewrite(batchUpdate(map[string]any{"results": []any{}, "progress": []any{
-		childProgress("a", "Read A.", ls), childProgress("b", "Read B."), childProgress("c", "Read C.\nThen stop."),
-	}}, acpsdk.ToolCallStatusInProgress))
+	progress := []any{childProgress("a", "Read A.", ls), childProgress("b", "Read B."), childProgress("c", "Read C.\nThen stop.")}
+	out := rewrite(batchUpdate(map[string]any{"results": []any{}, "progress": progress}, acpsdk.ToolCallStatusInProgress))
 	if len(out) != 5 {
 		t.Fatalf("got %d updates; want the batch update, three launches and one step", len(out))
 	}
@@ -186,83 +185,43 @@ func TestABatchChildReportsWhileTheOthersWork(t *testing.T) {
 	}
 	launchA, step, launchC := out[1].ToolCall, out[2].ToolCall, out[4].ToolCall
 	inputA, _ := launchA.RawInput.(map[string]any)
-	if launchA.ToolCallId != "subagent:call_9:a" || claudeOf(launchA.Meta)["toolName"] != "Task" ||
-		claudeOf(launchA.Meta)["parentToolUseId"] != nil || launchA.Status != acpsdk.ToolCallStatusInProgress ||
+	// A child's launch is a background launch: its report says when it ended.
+	if launchA.ToolCallId != "subagent-launch:call_9:a" || claudeOf(launchA.Meta)["toolName"] != "Task" ||
+		claudeOf(launchA.Meta)["background"] != true || claudeOf(launchA.Meta)["parentToolUseId"] != nil ||
+		launchA.Status != acpsdk.ToolCallStatusCompleted ||
 		inputA["description"] != "Read A." || inputA["subagent_type"] != "explore" || inputA["prompt"] != "Read A." {
 		t.Fatalf("child launch = %+v", launchA)
 	}
-	if claudeOf(step.Meta)["parentToolUseId"] != "subagent:call_9:a" || step.Title != "bash: ls" {
+	if claudeOf(step.Meta)["parentToolUseId"] != "subagent-launch:call_9:a" || step.Title != "bash: ls" {
 		t.Fatalf("step = %+v; want it under its own child", step)
 	}
 	if launchC.Title != "Read C." {
 		t.Fatalf("child title = %q; want the task's first line", launchC.Title)
 	}
 
-	out = rewrite(batchUpdate(map[string]any{"results": []any{childResult("a", "A is fine.")}, "progress": []any{
-		childProgress("a", "Read A.", ls), childProgress("b", "Read B."), childProgress("c", "Read C.\nThen stop."),
-	}}, acpsdk.ToolCallStatusInProgress))
-	if len(out) != 3 {
-		t.Fatalf("got %d updates; want the batch update, child a's end and its report", len(out))
+	out = rewrite(batchUpdate(map[string]any{"results": []any{childResult("a", "A is fine.")}, "progress": progress},
+		acpsdk.ToolCallStatusInProgress))
+	if len(out) != 2 {
+		t.Fatalf("got %d updates; want the batch update and child a's report only", len(out))
 	}
-	if ended := out[1].ToolCallUpdate; ended.ToolCallId != "subagent:call_9:a" || *ended.Status != acpsdk.ToolCallStatusCompleted {
-		t.Fatalf("child a's launch update = %+v; want it completed", out[1])
-	}
-	report := out[2].ToolCall
+	report := out[1].ToolCall
 	input, _ := report.RawInput.(map[string]any)
-	if claudeOf(report.Meta)["parentToolUseId"] != "subagent:call_9:a" || input["message"] != "A is fine." {
+	if claudeOf(report.Meta)["parentToolUseId"] != "subagent-launch:call_9:a" || input["message"] != "A is fine." {
 		t.Fatalf("report = %+v; want child a's, under its own launch", report)
 	}
 
 	out = rewrite(batchUpdate(map[string]any{"results": []any{
 		childResult("a", "A is fine."), childResult("b", "B is fine."), childResult("c", "C is fine."),
 	}}, acpsdk.ToolCallStatusCompleted))
-	if len(out) != 5 {
-		t.Fatalf("got %d updates; want the batch update and b's and c's end and report", len(out))
+	if len(out) != 3 {
+		t.Fatalf("got %d updates; want the batch update and b's and c's reports", len(out))
 	}
 	for i, want := range []string{"b", "c"} {
-		ended, report := out[1+2*i].ToolCallUpdate, out[2+2*i].ToolCall
+		report := out[1+i].ToolCall
 		input, _ := report.RawInput.(map[string]any)
-		if ended.ToolCallId != acpsdk.ToolCallId("subagent:call_9:"+want) ||
-			claudeOf(report.Meta)["parentToolUseId"] != "subagent:call_9:"+want ||
-			input["message"] != strings.ToUpper(want)+" is fine." {
-			t.Fatalf("child %s: end %+v, report %+v", want, ended, report)
+		if claudeOf(report.Meta)["parentToolUseId"] != "subagent-launch:call_9:"+want || input["message"] != strings.ToUpper(want)+" is fine." {
+			t.Fatalf("child %s's report = %+v", want, report)
 		}
-	}
-}
-
-// A background batch returns before its children end: each child still at
-// work completes as a background launch, which waits for its report.
-func TestABackgroundBatchChildWaitsForItsReport(t *testing.T) {
-	rewrite := newSubagentRewriter()
-	rewrite(batchLaunch())
-	rewrite(batchUpdate(map[string]any{"results": []any{childResult("a", "A is fine.")}, "progress": []any{
-		childProgress("a", "Read A."), childProgress("b", "Read B."),
-	}}, acpsdk.ToolCallStatusInProgress))
-	out := rewrite(batchUpdate(map[string]any{"results": []any{}, "async": map[string]any{"state": "running", "jobId": "j1", "type": "task"}},
-		acpsdk.ToolCallStatusCompleted))
-	if len(out) != 2 {
-		t.Fatalf("got %d updates; want the batch update and child b settled", len(out))
-	}
-	if meta := out[0].ToolCallUpdate.Meta; meta != nil {
-		t.Fatalf("batch call meta = %v; the batch call is not a launch", meta)
-	}
-	settled := out[1].ToolCallUpdate
-	if settled.ToolCallId != "subagent:call_9:b" || *settled.Status != acpsdk.ToolCallStatusCompleted || claudeOf(settled.Meta)["background"] != true {
-		t.Fatalf("child b = %+v; want a completed background launch", settled)
-	}
-	// A child first seen after its batch returned starts settled the same way.
-	out = rewrite(batchUpdate(map[string]any{"results": []any{childResult("b", "B is fine.")}, "progress": []any{
-		childProgress("c", "Read C."),
-	}}, acpsdk.ToolCallStatusCompleted))
-	if len(out) != 3 {
-		t.Fatalf("got %d updates; want the batch update, child c's launch and b's report", len(out))
-	}
-	launch := out[1].ToolCall
-	if launch.ToolCallId != "subagent:call_9:c" || launch.Status != acpsdk.ToolCallStatusCompleted || claudeOf(launch.Meta)["background"] != true {
-		t.Fatalf("child c = %+v; want a completed background launch", launch)
-	}
-	if report := out[2].ToolCall; claudeOf(report.Meta)["parentToolUseId"] != "subagent:call_9:b" {
-		t.Fatalf("report = %+v; want child b's", report)
 	}
 }
 
@@ -276,8 +235,13 @@ func TestAFailedBatchFailsItsUnreportedChildren(t *testing.T) {
 	if len(out) != 2 {
 		t.Fatalf("got %d updates; want the batch update and child b failed", len(out))
 	}
-	if failed := out[1].ToolCallUpdate; failed.ToolCallId != "subagent:call_9:b" || *failed.Status != acpsdk.ToolCallStatusFailed {
+	if failed := out[1].ToolCallUpdate; failed.ToolCallId != "subagent-launch:call_9:b" || *failed.Status != acpsdk.ToolCallStatusFailed {
 		t.Fatalf("child b = %+v; want it failed with its batch", failed)
+	}
+	// A child first seen after its batch failed fails with it.
+	out = rewrite(batchUpdate(map[string]any{"progress": []any{childProgress("c", "Read C.")}}, acpsdk.ToolCallStatusFailed))
+	if len(out) != 2 || out[1].ToolCall == nil || out[1].ToolCall.Status != acpsdk.ToolCallStatusFailed {
+		t.Fatalf("got %+v; want child c's launch, failed", out)
 	}
 }
 
