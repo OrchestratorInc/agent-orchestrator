@@ -153,5 +153,14 @@ describe("SessionInspectorRail session navigation", () => {
 		Object.defineProperty(end, "propertyName", { value: "width" });
 		fireEvent(panel, end);
 		expect(onClose).toHaveBeenCalledTimes(1);
+
+		// Closing Quick Details keeps its transparent chrome while the rail slides out.
+		rerender(renderShared(false, false, true));
+		expect(panel).toHaveAttribute("data-rail-state", "collapsed");
+		expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
+		const slideEnd = new Event("transitionend");
+		Object.defineProperty(slideEnd, "propertyName", { value: "transform" });
+		fireEvent(panel, slideEnd);
+		expect(panel).toHaveAttribute("data-rail-mode", "closed");
 	});
 });

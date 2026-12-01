@@ -244,7 +244,13 @@ export function SessionInspectorRail({
 			: lastOpenMode === "quick-details"
 				? quickDetailsWidth
 				: inspectorWidth;
-	const railMode = isOpen ? "inspector" : quickDetailsOpen ? "quick-details" : "closed";
+	// A closing Quick Details keeps its transparent chrome until the slide-out
+	// settles; otherwise the container's background and border flash in mid-slide.
+	const railMode = isOpen
+		? "inspector"
+		: quickDetailsOpen || (lastOpenMode === "quick-details" && !railSettledClosed)
+			? "quick-details"
+			: "closed";
 
 	// The rail clips to its box except 2px past its left edge: the resize line is
 	// centered on the divider, which can be the session column's last pixel just
