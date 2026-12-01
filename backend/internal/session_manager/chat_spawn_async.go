@@ -418,8 +418,6 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	// ctx is the start's own budget: a stage it killed is a timeout.
 	cause = classifySpawnError(ctx, RelabelSpawnTimeout(cause, ctx))
 	m.logger.Error("spawn: asynchronous chat start failed", "sessionID", id, "error", cause)
-	cleanupCtx, cancel := spawnRollbackContext(ctx)
-	defer cancel()
 	// The 201 has already gone out, so the request logger never sees this.
 	// The harness id is only a diagnostic tag. Its read gets its own short
 	// deadline, taken from the caller rather than the rollback context, so a
@@ -431,6 +429,9 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 		agent = rec.Harness
 	}
 	cancelLookup()
+	// Started after the lookup so recovery keeps its full rollback budget.
+	cleanupCtx, cancel := spawnRollbackContext(ctx)
+	defer cancel()
 	captureBackgroundFaultFor(cleanupCtx, cause, "chat_spawn", "", agent)
 	m.stopChatBestEffort(cleanupCtx, id)
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
