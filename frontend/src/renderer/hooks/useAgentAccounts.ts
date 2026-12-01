@@ -10,6 +10,9 @@ import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransit
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
+/** Providers whose CLI supports multiple isolated account folders managed by Orchestrator. */
+export type ManagedAgentAccountProvider = components["schemas"]["StartAgentAccountLoginRequest"]["provider"];
+export type AgentAccountColor = NonNullable<AgentAccount["color"]>;
 /** How an account signs in: a method, its credential, and a new account's name. */
 export type AgentAccountLoginRequest = Omit<components["schemas"]["StartAgentAccountLoginRequest"], "provider">;
 /** The providers whose CLI can run on an API key account. */
@@ -28,8 +31,8 @@ const usageQueryKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId),
 const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session", sessionId];
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
-/** The account a harness signs in with, or null when it has none. */
-export function agentAccountProviderFor(harness: string | undefined): AgentAccountProvider | null {
+/** The managed multi-account provider a harness signs in with, or null when it has none. */
+export function agentAccountProviderFor(harness: string | undefined): ManagedAgentAccountProvider | null {
 	if (harness === "claude-code") return "claude";
 	if (harness === "codex") return "codex";
 	return null;
@@ -55,7 +58,7 @@ export function useAgentAccounts(enabled = true, hostId?: HostId) {
 	return useQuery({ queryKey: agentAccountsQueryKeyFor(hostId), queryFn: () => fetchAgentAccounts(false, hostId), refetchInterval: 60_000, enabled });
 }
 
-export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex" };
+export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY" };
 
 type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken" | "settings.agentAccounts.apiKeyDefaultName", options?: { provider: string }) => string;
 
@@ -76,12 +79,28 @@ export function agentAccountUsable(account: Pick<AgentAccount, "signedIn" | "log
  * reports no identity. */
 export function agentAccountName(account: Pick<AgentAccount, "email" | "provider"> & { signedIn?: boolean; kind?: AgentAccount["kind"]; name?: string }, t: AccountNameT): string {
 	if (account.kind === "api_key") return account.name || t("settings.agentAccounts.apiKeyDefaultName");
-	if (account.email) return account.email;
+	// A name the user gave leads, so two logins of one provider tell apart at a glance.
+	if (account.email) return account.name && account.name !== account.email ? `${account.name} · ${account.email}` : account.email;
 	// A setup token or a metered sign-in can report no email; its label stands in.
 	if (account.name) return account.name;
 	return account.provider === "claude" && account.signedIn
 		? t("settings.agentAccounts.oauthToken")
 		: t("settings.agentAccounts.cliLoginOf", { provider: agentAccountProviderNames[account.provider] });
+}
+
+/** An account as the session and new-task pickers list it: its label plus what its badge shows.
+ * `letters` is accountLetters over every account of the provider, not only the listed ones, so a
+ * badge shows the same letters here as in Settings. */
+export function agentAccountChoiceOption(account: AgentAccount, peers: readonly AgentAccount[], t: AccountNameT, letters: ReadonlyMap<string, string>) {
+	return {
+		id: account.id,
+		label: agentAccountLabel(account, peers, t),
+		disabled: !agentAccountUsable(account),
+		name: account.name || undefined,
+		email: account.email || undefined,
+		color: account.color,
+		letters: letters.get(account.id),
+	};
 }
 
 export function withoutSameLogins<T extends Pick<AgentAccount, "id" | "sameLoginAs">>(accounts: T[], keepId?: string): T[] {
@@ -168,7 +187,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 		refresh: async () => setAccounts(await fetchAgentAccounts(true, hostId)),
 		/** Adds an account. With a method the CLI signs in in the background and
 		 * the app follows its authOperationId; without one it runs in a terminal. */
-		startLogin: async (provider: AgentAccountProvider, request: AgentAccountLoginRequest = {}) =>
+		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) =>
 			unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } })),
 		/** Signs a saved account in again in its own folder; verify and cancel are the same as a new sign-in. */
 		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) =>
@@ -183,8 +202,14 @@ export function useAgentAccountActions(hostId?: HostId) {
 			if (error) throw apiErrorException(error);
 		},
 		/** Adds an account that runs the CLI on an API key; the daemon checks the key with the provider first. */
-		addApiKey: async (provider: AgentAccountApiKeyProvider, name: string, apiKey: string) =>
-			setAccounts(unwrap(await client(hostId).POST("/api/v1/agents/accounts/api-keys", { body: { provider, name, apiKey } })).accounts),
+		addApiKey: async (provider: AgentAccountApiKeyProvider, name: string, apiKey: string, color?: AgentAccountColor) =>
+			setAccounts(unwrap(await client(hostId).POST("/api/v1/agents/accounts/api-keys", { body: { provider, name, apiKey, ...(color ? { color } : {}) } })).accounts),
+		/** Renames an account and sets its color; an empty color takes the first one no other account of the provider uses. */
+		update: async (accountId: string, change: { name?: string; color?: AgentAccountColor | "" }) => {
+			const updated = unwrap(await client(hostId).PATCH("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } }, body: change }));
+			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			return updated;
+		},
 		replaceApiKey: async (accountId: string, apiKey: string) =>
 			setAccounts(unwrap(await client(hostId).PUT("/api/v1/agents/accounts/{accountId}/api-key", { params: { path: { accountId } }, body: { apiKey } })).accounts),
 		makeDefault: async (accountId: string) =>

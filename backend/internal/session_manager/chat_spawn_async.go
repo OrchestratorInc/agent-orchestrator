@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 type asyncChatSpawn struct {
@@ -27,6 +28,9 @@ type asyncChatSpawn struct {
 	preparation       *taskPreparation
 	releaseHarness    func()
 	retry             bool
+	// attribution is the trailer decision made before the first prompt,
+	// applied by the workspace setup in the background.
+	attribution spawnAttribution
 }
 
 type asyncChatSpawnRun struct {
@@ -68,7 +72,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	if in.prompt != "" {
 		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt); err != nil {
 			rollback()
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAsyncPromptQueueCauses, err))
 		}
 		rec, err = m.getRecord(ctx, id)
 		if err != nil {
@@ -213,12 +217,19 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	stageStarted = time.Now()
 	if !reusePublishedWorkspace || slices.Contains(plan, domain.SessionProvisionStepSetup) {
 		provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
-		err := m.provisionWorkspace(ctx, in.project, ws.Path)
+		err := m.provisionSpawnWorkspace(ctx, in.project, id, ws.Path, in.attribution)
 		provisioned(err)
 		if err != nil {
 			m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 			m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrWorkspaceProvision, err))
 			return
+		}
+	} else {
+		// A reused workspace skips Setup but still credits Orchestrator.
+		if in.attribution.decided {
+			m.configureAttribution(ctx, in.project, ws.Path, in.attribution.coAuthor)
+		} else {
+			m.applyCommitAttribution(ctx, in.project, id, ws.Path, attributionFromSettings)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -297,7 +308,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	m.logAsyncChatSpawnStage(id, "controller_start", stageStarted)
 	stageStarted = time.Now()
 	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
-		m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err))
+		m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAsyncPromptDrainCauses, err)))
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "queue_drain", stageStarted)
@@ -417,6 +428,10 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	var setupErr *SetupStepError
 	if errors.As(cause, &setupErr) {
 		message = setupErr.Error()
+	} else if guidance, _, _, ok := ProjectNotARepoGuidance(cause); ok {
+		// A project folder that lost its .git: show how to recover, not
+		// git's raw exit 128 (#8905).
+		message = guidance
 	}
 	if _, err := m.setProvisionStateCause(cleanupCtx, id, domain.SessionProvisionFailed, message, cause); err != nil {
 		m.logger.Error("spawn: record failed start", "sessionID", id, "error", err)
@@ -438,7 +453,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error()); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -446,7 +461,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionReady, ""); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error()); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -465,7 +480,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		fail := func(cause error) (RestoreResult, bool, error) {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, err := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, cause.Error()); err != nil {
+			if _, err := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, cause.Error(), cause); err != nil {
 				return RestoreResult{}, false, errors.Join(cause, err)
 			}
 			return RestoreResult{}, false, cause
@@ -492,6 +507,9 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 	if err != nil {
 		return RestoreResult{}, false, err
 	}
+	// A retry decides attribution again, before its prompt is written, and
+	// carries the decision to its workspace setup.
+	attribution := spawnAttribution{coAuthor: m.recordSpawnAttributionFor(ctx, project, rec.ID), decided: true}
 	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
 	if err != nil {
 		return RestoreResult{}, false, err
@@ -542,6 +560,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		cfg: cfg, project: project, projectKind: projectKind,
 		record: rec, branch: branch, systemPrompt: systemPrompt, systemPromptFile: systemPromptFile,
 		retry: true, releaseHarness: releaseHarness,
+		attribution: attribution,
 	})
 	if err != nil {
 		return RestoreResult{}, false, err
@@ -594,7 +613,15 @@ func (m *Manager) setProvisionStateCause(
 	message string,
 	cause error,
 ) (domain.SessionRecord, error) {
-	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, m.clock()); err != nil {
+	// A failed start keeps the error ID of its cause next to the message: the
+	// API answered long ago, so the row is the only way the ID reaches anyone.
+	errorID := ""
+	if state == domain.SessionProvisionFailed {
+		if found, ok := errid.Of(cause); ok {
+			errorID = found.String()
+		}
+	}
+	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, errorID, m.clock()); err != nil {
 		return domain.SessionRecord{}, err
 	}
 	rec, err := m.getRecord(ctx, id)

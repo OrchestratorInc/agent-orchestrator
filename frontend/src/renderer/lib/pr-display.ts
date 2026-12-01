@@ -1,8 +1,10 @@
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { prRepositoryFromUrl } from "../../../../packages/shared/review/review-comments";
 import { sortedPRs, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
 import { appI18n, type PluralMessageKey } from "../i18n";
 import type {
 	PRCardPresentation,
+	PRCardSignal,
 	PRCardStatus,
 	PRCheckState,
 	PRChecksTally,
@@ -228,7 +230,44 @@ export function prStatusRows(pr: SessionPRSummary): PRStatusRow[] {
  * `noChecks` (see prHasNoChecks) stops a PR that nothing checks from
  * waiting on checks; the classic card leaves it unset.
  */
+/**
+ * The card's status: its rows, what decides the merge, and, beside the
+ * readiness line, unresolved comments and approvals as small counts.
+ */
 export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean } = {}): PRCardPresentation {
+	const presentation = cardPresentation(pr, options);
+	if (!presentation.readinessRows) return presentation;
+	const signals = readinessSignals(pr);
+	return signals.length > 0 ? { ...presentation, readinessSignals: signals } : presentation;
+}
+
+/**
+ * Unresolved comments when there are any; approvals when the repo asks for
+ * review or someone has given a verdict. Nothing to say, no count.
+ */
+export function readinessSignals(pr: SessionPRSummary): PRCardSignal[] {
+	const signals: PRCardSignal[] = [];
+	const unresolved = pr.review.unresolvedThreadCount ?? pr.review.unresolvedBy.reduce((sum, reviewer) => sum + reviewer.count, 0);
+	// Open threads are review back-and-forth, not a fault: the count stays muted.
+	if (unresolved > 0) signals.push({ key: "comments", count: unresolved, tone: "neutral", label: appI18n.t("inspector.unresolvedCount", { count: unresolved }) });
+	const { approvedBy, changesRequestedBy } = latestReviewers(pr.review.reviews);
+	const decision = pr.review.decision;
+	const approvedLine = approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : undefined;
+	if (decision === "changes_requested" || (decision === "none" && changesRequestedBy.length > 0)) {
+		const label = changesRequestedBy.length > 0 ? appI18n.t("pr.review.changesRequestedBy", { names: changesRequestedBy.join(", ") }) : appI18n.t("pr.review.changesRequested");
+		signals.push({ key: "approvals", count: approvedBy.length, tone: "error", label: [label, approvedLine].filter(Boolean).join(" · ") });
+	} else if (decision === "review_required") {
+		// "1/2" against the people asked, as the Review row counts it; a bare count when nobody is listed.
+		const asked = askedReviewerCount(pr, approvedBy);
+		signals.push({ key: "approvals", count: approvedBy.length, ...(asked > 0 ? { of: asked } : {}), tone: "review", label: [appI18n.t("pr.card.reviewRequired"), approvedLine].filter(Boolean).join(" · ") });
+	} else if (approvedBy.length > 0) {
+		// Only the approvals the reviews show: GitHub's "approved" alone doesn't say how many.
+		signals.push({ key: "approvals", count: approvedBy.length, tone: "success", label: approvedLine ?? appI18n.t("pr.review.approved") });
+	}
+	return signals;
+}
+
+function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean }): PRCardPresentation {
 	// CI "unknown" means checks are still being read, unless the PR has none.
 	const awaitingChecks = pr.ci.state === "unknown" && !options.noChecks;
 	const queued = prMergeQueueEntry(pr);
@@ -266,7 +305,10 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 	} else if (pr.state === "draft") {
 		primary = cardStatus("lifecycle", "pr.card.draft", "neutral");
 	} else if (pr.mergeability.state === "mergeable") {
-		primary = cardStatus("merge", "pr.card.readyToMerge", "success");
+		// Ready, but not for this person when only a maintainer can merge it.
+		primary = prMergeRoute(pr) === "maintainer"
+			? cardStatus("merge", "pr.card.readyForMaintainer", "neutral")
+			: cardStatus("merge", "pr.card.readyToMerge", "success");
 	} else if (pr.review.decision === "approved") {
 		primary = cardStatus("review", "pr.card.reviewApproved", "success");
 	} else {
@@ -354,13 +396,15 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean }): PRCardStatus[] {
 	const merge = pr.mergeability.state;
 	const conflictsKnown = merge !== "unknown";
-	const conflicts = (value: "pr.merge.conflictsWithBase" | "pr.fact.none" | "pr.fact.unknown", state: PRCheckState) =>
+	const conflicts = (value: "pr.fact.found" | "pr.fact.unknown", state: PRCheckState) =>
 		({ title: appI18n.t("pr.fact.conflicts"), value: appI18n.t(value), state });
-	const rows: PRCardStatus[] = [
-		merge === "conflicting"
-			? { ...cardStatus("merge", "pr.card.mergeConflict", "error", undefined, mergeLinks(pr)), fact: conflicts("pr.merge.conflictsWithBase", "failed") }
-			: { ...cardStatus("merge", conflictsKnown ? "pr.merge.noConflicts" : "pr.merge.conflictsUnknown", conflictsKnown ? "success" : "passive"), fact: conflicts(conflictsKnown ? "pr.fact.none" : "pr.fact.unknown", conflictsKnown ? "passed" : "pending") },
-	];
+	// The Conflicts row shows only when there is something to say: no row means no conflicts.
+	const rows: PRCardStatus[] = [];
+	if (merge === "conflicting") {
+		rows.push({ ...cardStatus("merge", "pr.card.mergeConflict", "error", undefined, mergeLinks(pr)), fact: conflicts("pr.fact.found", "failed") });
+	} else if (!conflictsKnown) {
+		rows.push({ ...cardStatus("merge", "pr.merge.conflictsUnknown", "passive"), fact: conflicts("pr.fact.unknown", "pending") });
+	}
 	// The row opens to the checks, each with its own link, so it carries no
 	// link of its own; it says the counts at each state in place of its label.
 	const checks = prChecksTally(pr);
@@ -398,18 +442,37 @@ export const prCheckStates: PRCheckState[] = ["failed", "running", "pending", "p
 
 /**
  * How many of a PR's checks stand at each state, worst first, with the counts
- * in words. Undefined until its checks are listed.
+ * in words. While checks run, every state but skipped; once they finish, only
+ * the failures when there are any. Undefined until its checks are listed.
  */
 export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
 	const checks = pr.ci.checks ?? [];
 	if (checks.length === 0) return undefined;
-	const counts = prCheckStates
-		.map((state) => {
-			const count = checks.filter((check) => prCheckState[check.status] === state).length;
-			return { state, count, label: appI18n.t(`pr.checks.count.${state}`, { count }) };
-		})
-		.filter((entry) => entry.count > 0);
-	return { title: appI18n.t("pr.tab.checks"), counts };
+	const count = (state: PRCheckState) => checks.filter((check) => prCheckState[check.status] === state).length;
+	const failed = count("failed");
+	const running = count("running");
+	const waiting = running + count("pending");
+	const passed = count("passed");
+	// One figure, the way a merge box says it: what failed, else how far the run has got.
+	// Skipped checks never count toward it.
+	const figure: PRChecksTally["counts"][number] =
+		failed > 0
+			? { state: "failed", count: failed, label: appI18n.t("pr.checks.count.failed", { count: failed }) }
+			: waiting > 0
+				? { state: running > 0 ? "running" : "pending", count: passed, label: appI18n.t("pr.checks.progress", { passed, total: passed + waiting }) }
+				: passed > 0
+					? { state: "passed", count: passed, label: appI18n.t("pr.checks.count.passed", { count: passed }) }
+					: { state: "skipped", count: checks.length, label: appI18n.t("pr.checks.count.skipped", { count: checks.length }) };
+	return { title: appI18n.t("pr.tab.checks"), counts: [figure] };
+}
+
+/**
+ * The people a review is owed by: those who approved plus those still asked.
+ * GitHub drops a reviewer from the requested list once they review.
+ */
+function askedReviewerCount(pr: SessionPRSummary, approvedBy: string[]): number {
+	const waiting = (pr.requestedReviewers ?? []).filter((reviewer) => !approvedBy.includes(reviewer.login)).length;
+	return approvedBy.length + waiting;
 }
 
 /**
@@ -435,8 +498,10 @@ function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 		);
 	}
 	if (decision === "review_required") {
-		// A partial approval still counts for something when more reviews are needed.
-		return row(appI18n.t("pr.card.reviewRequired"), "review", approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : unresolved, "pending", appI18n.t("pr.fact.required"));
+		// How many of the people asked have approved; who they are is in the full PR view.
+		const asked = askedReviewerCount(pr, approvedBy);
+		const value = asked > 0 ? appI18n.t("pr.fact.approvedOf", { approved: approvedBy.length, total: asked }) : appI18n.t("pr.fact.required");
+		return row(appI18n.t("pr.card.reviewRequired"), "review", undefined, "pending", value);
 	}
 	if (decision === "approved" || approvedBy.length > 0) {
 		return row(
@@ -483,6 +548,7 @@ function cardStatus(
 		| "pr.card.checksCancelled"
 		| "pr.card.draft"
 		| "pr.card.readyToMerge"
+		| "pr.card.readyForMaintainer"
 		| "pr.card.reviewApproved"
 		| "pr.card.open"
 		| "pr.card.checksPassing"
@@ -597,6 +663,30 @@ export function prCanMerge(pr: SessionPRSummary, options: { noChecks?: boolean }
 		reviewAllowsMerge(pr.review.decision) &&
 		!pr.review.hasUnresolvedHumanComments
 	);
+}
+
+/**
+ * Where the person can merge a PR, from AO Cloud's mergeAccess: here, with
+ * the Merge button ("ao"); only on GitHub, because AO can't write to the
+ * repository as them: its GitHub App isn't installed there, or the session's
+ * owner hasn't connected GitHub, and the control plane doesn't say which
+ * ("github"); or not at all, because they don't have write access
+ * ("maintainer"). A local PR, or one from a control plane that doesn't say,
+ * merges here as before.
+ */
+export type PRMergeRoute = "ao" | "github" | "maintainer";
+
+export function prMergeRoute(pr: Pick<SessionPRSummary, "mergeAccess">): PRMergeRoute {
+	const access = pr.mergeAccess;
+	if (!access) return "ao";
+	if (access.permission === "read" || access.via === "none") return "maintainer";
+	// via is the control plane's answer to whether a merge from AO can work:
+	// "github" means AO can't write to the repository as the person (its
+	// GitHub App isn't installed there and they connected no token, or the
+	// session's owner hasn't connected GitHub), so a merge from AO is refused
+	// whatever their permission, unknown included.
+	if (access.via === "github") return "github";
+	return "ao";
 }
 
 export type PRMergeQueueEntry = NonNullable<SessionPRSummary["mergeQueue"]>;
@@ -1111,19 +1201,8 @@ function pluralize(noun: PRNoun, count: number): string {
 	return appI18n.t(prNounKeys[noun], { count });
 }
 
-/**
- * owner/name of the repository a pull request URL points at (GitHub
- * /owner/name/pull/N or GitLab /owner/name/-/merge_requests/N), or undefined.
- */
-export function prRepositoryFromUrl(raw: string | undefined): string | undefined {
-	if (!raw) return undefined;
-	try {
-		const match = new URL(raw).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues|-\/merge_requests)\/\d+/);
-		return match?.[1];
-	} catch {
-		return undefined;
-	}
-}
+// Shared with the comment model in packages/shared/review.
+export { prRepositoryFromUrl };
 
 /**
  * Whether a session's pull requests span more than one repository (a

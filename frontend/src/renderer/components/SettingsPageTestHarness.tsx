@@ -27,9 +27,9 @@ function CenterPane() {
 }
 
 /** Test-only stand-in for the shell: settings sidebar section beside the settings pane. */
-export function SettingsDialog() {
+export function SettingsDialog({ routedProjectIsCloud }: { routedProjectIsCloud?: boolean } = {}) {
 	return (
-		<SettingsProvider>
+		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
 			<TooltipProvider>
 				<SidebarProvider>
 					<Nav />

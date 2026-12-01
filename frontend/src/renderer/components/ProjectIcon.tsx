@@ -58,7 +58,7 @@ export function ProjectIcon({
 				<span
 					className={cn(
 						"inline-flex size-full items-center justify-center rounded-[4px] font-semibold leading-none text-foreground/80",
-						className ? "text-xs" : "text-[9px]",
+						className ? "text-xs" : "text-glyph",
 						projectTileColor(seed),
 					)}
 				>

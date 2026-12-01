@@ -146,7 +146,7 @@ export function CloudAgentSetupStep({
 				</div>
 			) : null}
 			{templateMissing ? (
-				<p className="text-[12px] leading-5 text-muted-foreground" role="alert">
+				<p className="text-label leading-5 text-muted-foreground" role="alert">
 					{t("createProject.coderTemplateRequiredHint", { defaultValue: "Select a Coder template above before creating this project." })}
 				</p>
 			) : null}
@@ -361,12 +361,12 @@ export function CloudGitHubConnectCard({ connection, disabled }: { connection: C
 				<GitHubIcon className="size-5" />
 			</span>
 			<span className="min-w-0">
-				<span className="block text-[14px] font-medium text-foreground">
+				<span className="block text-body font-medium text-foreground">
 					{connection.busy
 						? t("createProject.githubWaiting", { defaultValue: "Waiting for GitHub..." })
 						: t("createProject.connectRepository", { defaultValue: "Connect repository" })}
 				</span>
-				<span className="mt-0.5 block text-[12px] leading-5 text-muted-foreground">
+				<span className="mt-0.5 block text-label leading-5 text-muted-foreground">
 					{connection.busy
 						? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
 						: t("createProject.connectRepositoryHint", { defaultValue: "Choose the GitHub repositories Orchestrator can work on" })}
@@ -386,7 +386,7 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 	return (
 		<>
 			{busy ? (
-				<div className="flex items-center justify-between gap-3 text-[12px] leading-5 text-muted-foreground">
+				<div className="flex items-center justify-between gap-3 text-label leading-5 text-muted-foreground">
 					<span>
 						{appConnected
 							? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
@@ -406,14 +406,14 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 
 			{appConnected ? (
 				repositories.isError ? (
-					<div className="flex items-center gap-2 text-[12px] leading-5 text-destructive" role="alert">
+					<div className="flex items-center gap-2 text-label leading-5 text-destructive" role="alert">
 						<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
 						<Button type="button" variant="link" disabled={repositories.isFetching} onClick={() => void repositories.refetch()}>
 							{t("createProject.retry")}
 						</Button>
 					</div>
 				) : !appRepositoriesReady || (!allActiveInstallationsReady && !repositories.isLoading && (repositories.data?.length ?? 0) === 0) ? (
-					<div className="flex items-center gap-2 text-[12px] leading-5 text-muted-foreground">
+					<div className="flex items-center gap-2 text-label leading-5 text-muted-foreground">
 						<span>
 							{appRepositorySyncFailed
 								? t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })
@@ -426,7 +426,7 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 						) : null}
 					</div>
 				) : noRepositoriesShared ? null : appRepositorySyncFailed ? (
-					<div className="flex items-center gap-2 text-[12px] leading-5 text-destructive">
+					<div className="flex items-center gap-2 text-label leading-5 text-destructive">
 						<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
 						<Button type="button" variant="link" disabled={busy} onClick={() => void connection.retrySync()}>
 							{t("createProject.retry")}
@@ -435,7 +435,7 @@ export function CloudGitHubConnectionStatus({ connection }: { connection: CloudG
 				) : null
 			) : null}
 			{error ? (
-				<p className="text-[12px] leading-5 text-destructive" role="alert">{error}</p>
+				<p className="text-label leading-5 text-destructive" role="alert">{error}</p>
 			) : null}
 		</>
 	);

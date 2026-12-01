@@ -22,6 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const postHogBufferSize = 128
@@ -219,6 +220,29 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"agent": {},
 		"port":  {},
 	},
+	// Daemon startup split into back-to-back steps, in milliseconds. The step
+	// names match backend/internal/daemon/startup_timing.go.
+	"ao.daemon.ready": {
+		"prepare_ms":           {},
+		"lock_wait_ms":         {},
+		"store_open_ms":        {},
+		"lifecycle_setup_ms":   {},
+		"chat_setup_ms":        {},
+		"session_setup_ms":     {},
+		"install_recovery_ms":  {},
+		"services_setup_ms":    {},
+		"codex_recovery_ms":    {},
+		"startup_reconcile_ms": {},
+		"listen_ms":            {},
+		"startup_ms":           {},
+	},
+	"ao.daemon.startup_reconciled": {
+		"chat_hosts_ms":        {},
+		"reviewer_recovery_ms": {},
+		"sessions_ms":          {},
+		"runtime_ms":           {},
+		"reconcile_ms":         {},
+	},
 	"ao.http.5xx": {
 		"count":        {},
 		"window_start": {},
@@ -272,6 +296,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"error_code":        {},
+		"error_id":          {},
 		"error_kind":        {},
 		"fingerprint":       {},
 		"harness":           {},
@@ -296,6 +321,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"error_code":        {},
+		"error_id":          {},
 		"error_kind":        {},
 		"fingerprint":       {},
 		"harness":           {},
@@ -318,6 +344,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"cause_type":  {},
 		"component":   {},
 		"error_code":  {},
+		"error_id":    {},
 		"fingerprint": {},
 		"harness":     {},
 		"kind":        {},
@@ -902,6 +929,15 @@ func isAllowedCommandValue(key, value string) bool {
 }
 
 func sanitizeRemoteValue(key string, v any) (any, bool) {
+	if key == "error_id" {
+		// An error ID is exactly ten digits (pkg/errid), whatever type it came in.
+		text, _ := v.(string)
+		id, ok := errid.Parse(text)
+		if !ok || id.String() != text {
+			return nil, false
+		}
+		return text, true
+	}
 	switch value := v.(type) {
 	case string:
 		value = strings.TrimSpace(value)

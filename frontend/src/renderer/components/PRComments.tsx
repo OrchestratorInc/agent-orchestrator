@@ -103,7 +103,7 @@ export function PRAvatar({ name, bot, size = "md" }: { name: string; bot?: boole
 	const login = name.replace(/\[bot\]$/, "");
 	// GitHub Actions has no profile picture under its login.
 	const src = login === "github-actions" ? "https://avatars.githubusercontent.com/in/15368?s=40&v=4" : `https://github.com/${login}.png?size=40`;
-	const box = size === "sm" ? "size-4 text-[8px]" : size === "md" ? "size-5 text-[10px]" : "size-6 text-xs";
+	const box = size === "sm" ? "size-4 text-nano" : size === "md" ? "size-5 text-micro" : "size-6 text-xs";
 	if (failed || !/^[A-Za-z0-9-]+$/.test(login)) {
 		return <span aria-hidden="true" className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold uppercase text-muted-foreground", box)}>{login.slice(0, 1)}</span>;
 	}

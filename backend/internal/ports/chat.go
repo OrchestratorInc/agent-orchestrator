@@ -46,6 +46,8 @@ var (
 	// resumed. Callers must surface a recovery choice, never silently start a
 	// new provider conversation.
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
+	// ErrChatUsageLimited means a usage limit refused resuming the conversation.
+	ErrChatUsageLimited = errors.New("the agent's account is at its usage limit")
 	// ErrChatRecoveryInconclusive means a detached provider host may still own
 	// live work, but this daemon could not safely attach to it. Startup recovery
 	// must preserve the durable session and worktree rather than treating the
@@ -308,6 +310,14 @@ var PermissionModesStrictestFirst = []PermissionMode{
 	PermissionModeDefault, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModeBypassPermissions,
 }
 
+// SkillsOf returns the session whose shared skills a provider gets.
+func SkillsOf(sessionID, skillSessionID domain.SessionID) domain.SessionID {
+	if skillSessionID != "" {
+		return skillSessionID
+	}
+	return sessionID
+}
+
 // ChatStartConfig is what a driver needs to open a new provider conversation.
 type ChatStartConfig struct {
 	SessionID domain.SessionID
@@ -362,6 +372,10 @@ type ChatStartConfig struct {
 	// access alongside WorkspacePath. Workspace projects use this for child repo
 	// worktrees; it is not a replacement for AO's worktree ownership.
 	AdditionalDirectories []string
+	// SkillSessionID is the session whose shared skills the provider gets, when
+	// that is not SessionID: a side conversation runs in a provider host of its
+	// own but uses its session's skills. Empty means SessionID.
+	SkillSessionID domain.SessionID
 	// MCPServers are client-supplied tool servers for this provider conversation.
 	// User/provider configuration still loads normally; these are additive.
 	MCPServers []ChatMCPServerConfig
@@ -402,7 +416,9 @@ type ChatResumeConfig struct {
 	// approximate branch must never inherit the parent's opaque-id scope.
 	ProviderScopeID       string
 	AdditionalDirectories []string
-	MCPServers            []ChatMCPServerConfig
+	// See ChatStartConfig.SkillSessionID.
+	SkillSessionID domain.SessionID
+	MCPServers     []ChatMCPServerConfig
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -578,6 +594,15 @@ type ChatModel struct {
 // Optional: a driver without it simply offers no choice, and the UI shows none.
 type ChatModelLister interface {
 	ListModels(ctx context.Context) ([]ChatModel, error)
+}
+
+// ChatModelVariantResolver is implemented by conversations whose model option
+// lists base models with the reasoning level in a separate option, so a model
+// id that folds the level in (gemini-3.8-flash-low) runs as its base model plus
+// that level. ModelVariantBase reports the offered base model such an id runs
+// as. Optional: without it, a model id runs only as itself.
+type ChatModelVariantResolver interface {
+	ModelVariantBase(model string) (base string, ok bool)
 }
 
 // ChatConfigOptionType is the interaction an advertised provider setting needs.
@@ -1008,6 +1033,12 @@ const (
 	ChatEventTurnDiff ChatEventKind = "turn.diff"
 	// ChatEventCompacted reports that the provider summarized earlier history to
 	// reclaim context. It is a fact about the conversation, not a turn.
+	//
+	// ActivityStatus carries where the compaction is: running while the provider
+	// summarizes, failed (Summary holds the provider's reason) when it gave up,
+	// and empty or completed once the history was replaced. A driver that can see
+	// a compaction start reports it running and then settles the same
+	// ProviderItemID, so the timeline shows one row that changes in place.
 	ChatEventCompacted ChatEventKind = "thread.compacted"
 	// ChatEventUsage is a token accounting update for the conversation.
 	ChatEventUsage ChatEventKind = "usage"
