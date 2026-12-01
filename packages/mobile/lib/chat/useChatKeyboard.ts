@@ -69,9 +69,9 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 	// keyboard-controller reported this opening, so the list made its own room.
 	const [controllerOpen, setControllerOpen] = useState(false);
 	// A finger is on the screen, and the platform report its settle found while
-	// it was there (see `touch`).
+	// it was there, with the opens seen when it was reported (see `touch`).
 	const touching = useRef(false);
-	const heldReport = useRef<Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }> | undefined>(undefined);
+	const heldReport = useRef<{ signal: Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }>; opensAtReport: number } | undefined>(undefined);
 	const releaseTouch = useRef<() => void>(() => {});
 
 	useEffect(() => {
@@ -84,15 +84,16 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 		// React Native's keyboardDidShow, while Keyboard.isVisible() still says
 		// hidden, so visibility alone cannot tell a close that is stale.
 		let opens = 0;
-		const settleThenCorrect = (signal: Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }>) => {
+		// A report held under a finger keeps the opens seen when it was made, so an
+		// open during the hold still makes a held close stale.
+		const settleThenCorrect = (signal: Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }>, opensAtReport = opens) => {
 			if (settle) clearTimeout(settle);
 			heldReport.current = undefined;
-			const opensAtReport = opens;
 			settle = setTimeout(() => {
 				settle = undefined;
 				// Under a finger the keyboard is not settled: checked again once it lets go.
 				if (touching.current) {
-					heldReport.current = signal;
+					heldReport.current = { signal, opensAtReport };
 					return;
 				}
 				if (Keyboard.isVisible() !== (signal.kind === "platform-shown")) return;
@@ -126,7 +127,7 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 		];
 		releaseTouch.current = () => {
 			const held = heldReport.current;
-			if (held) settleThenCorrect(held);
+			if (held) settleThenCorrect(held.signal, held.opensAtReport);
 		};
 		return () => {
 			if (settle) clearTimeout(settle);

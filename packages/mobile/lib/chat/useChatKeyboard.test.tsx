@@ -264,6 +264,22 @@ describe("a finger on the screen", () => {
 		expect(latest?.composerLift).toBe(0);
 	});
 
+	it("drops a held close once the keyboard opened again during the hold", async () => {
+		await mount();
+		await fire("controller", "keyboardWillShow", { height: 336 });
+		await touch("onTouchStart");
+		fixture.visible = false;
+		await fire("platform", "keyboardDidHide");
+		await settle();
+		// keyboard-controller sees an open while the close is held; React Native
+		// has not caught up by the time the finger lets go.
+		await fire("controller", "keyboardWillShow", { height: 336 });
+		await touch("onTouchEnd");
+		await settle();
+		expect(latest?.keyboardVisible).toBe(true);
+		expect(latest?.composerLift).toBeUndefined();
+	});
+
 	it("lets go when the keyboard stops moving, after a scroll took the touch", async () => {
 		await mount();
 		await fire("controller", "keyboardWillShow", { height: 336 });
