@@ -4436,6 +4436,7 @@ describe("ChatWorkspace timeline", () => {
 			</QueryClientProvider>,
 		);
 		expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("chat-timeline")).not.toBeInTheDocument();
 		expect(screen.getByText("What should your agents work on?")).toBeInTheDocument();
 	});
 
