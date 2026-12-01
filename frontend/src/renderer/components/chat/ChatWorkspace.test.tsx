@@ -5505,7 +5505,9 @@ describe("ChatWorkspace timeline", () => {
 		expect(row!.getBoundingClientRect().top).toBe(160);
 	});
 
-	it("clears a pending re-latch when a tick click parks a live chat near the end", () => {
+	// 500ms: past the keypress's 400ms intent window, the 1.8s re-latch still pending.
+	// 100ms: inside that window, so the keypress still reads as recent reader input.
+	it.each([500, 100])("clears a pending re-latch and stale intent when a tick click %ims after a nudge parks a live chat near the end", (delay) => {
 		vi.useFakeTimers();
 		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
 		const turnTop = (index: number) => index * 700;
@@ -5531,8 +5533,7 @@ describe("ChatWorkspace timeline", () => {
 			fireEvent.keyDown(log, { key: "ArrowUp" });
 			log.scrollTop = 2150;
 			fireEvent.scroll(log);
-			// Past the keypress's intent window, with the 1.8s re-latch still pending.
-			act(() => { vi.advanceTimersByTime(500); });
+			act(() => { vi.advanceTimersByTime(delay); });
 			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
 			fireEvent.pointerDown(markers[3]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[3]!.style.top) });
 			fireEvent.pointerUp(scrollbar, { pointerId: 1 });

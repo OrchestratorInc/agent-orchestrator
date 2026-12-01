@@ -6095,8 +6095,11 @@ export function Timeline({
 		if (index < 0) return;
 		// No reader intent for the jump itself: it would arm the re-latch, and a live
 		// chat would glide away from a prompt parked near the end. A drag notes it.
-		// One an earlier scroll armed would re-arm from this jump, so clear it too.
+		// One an earlier scroll armed would re-arm from this jump, so clear it too, and
+		// a wheel or key just before the click is not reader input for the jump either.
+		// -Infinity, not 0: early in a page's life performance.now() is under 400ms.
 		clearRelatch();
+		readerIntentAt.current = Number.NEGATIVE_INFINITY;
 		setHoveredMarker(index);
 		jumpToMarker(index);
 		drag.current = { pointerId: event.pointerId, startY: event.clientY, scrubbing: false };
