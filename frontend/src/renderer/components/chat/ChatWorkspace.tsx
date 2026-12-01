@@ -2007,6 +2007,7 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
+	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item));
 	const composerSettings = useMemo(
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
@@ -2032,7 +2033,7 @@ function ChatWorkspaceContent({
 					configOptions={configOptions ?? []}
 					onChangeConfigOption={newWorkDisabled || settingsLocked ? undefined : onChooseConfigOption}
 					configPending={configOptionPending}
-					autoSelectEffortOnOpen={snapshot.items.length === 0 && !turn}
+					autoSelectEffortOnOpen={!hasVisibleItems && !turn}
 					error={configOptionError}
 					// Turn settings require a live controller even while messages can queue.
 				// A background resume keeps the controls visible with their last values.
@@ -2076,7 +2077,7 @@ function ChatWorkspaceContent({
 			approvalModeLimits,
 			session?.cloud,
 			snapshot.controller.state,
-			snapshot.items.length,
+			hasVisibleItems,
 			turn,
 			stableModelReroute,
 			stableSettings,
@@ -2256,7 +2257,7 @@ function ChatWorkspaceContent({
 	// Older history remains above whatever is loaded (a page of only PR updates,
 	// say): the chat is not new, so it stays docked with its earlier messages to load.
 	const openedDocked = settledDocked !== false || Boolean(hasOlder);
-	const conversationEmpty = !openedDocked && !arrivingWithHistory && snapshot.items.length === 0 && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
+	const conversationEmpty = !openedDocked && !arrivingWithHistory && !hasVisibleItems && !turn && (localEchos?.length ?? 0) === 0 && (!hasStartup || sessionRole === "orchestrator");
 	// With comments, the composer keeps the messages' column (the Timeline's), whose margin holds their icons.
 	const commentColumn = Boolean(useContext(CommentMarkersContext));
 	const welcomeKind: WelcomeKind = artifactSession ? "artifact" : sessionRole === "orchestrator" ? "orchestrator" : "chat";
@@ -2504,7 +2505,7 @@ function ChatWorkspaceContent({
 					)}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
-						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && snapshot.items.length === 0 && "justify-end")}
+						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
 						data-composer-placement={conversationEmpty ? "center" : "dock"}
 					>
 						<ChatLinkProvider
@@ -3767,7 +3768,7 @@ export function Timeline({
 		onFindRequestHandled?.(findRequest.id);
 	}, [findRequest, onFindRequestHandled]);
 	const snapshot = find.snapshot;
-	const hasTranscript = snapshot.items.length > 0;
+	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item));
 	const arrivedEmpty = useRef(false);
 	if (arriving && !hasTranscript) arrivedEmpty.current = true;
 	const revealTranscript = arrivedEmpty.current && hasTranscript;
@@ -4744,7 +4745,7 @@ export function Timeline({
 	const timelineItems = useStableList(
 		[
 			...withSwitchMarkerKeys(items.filter(
-				(item) => !(item.kind === "message" && item.role === "user" && (
+				(item) => !isSilentProviderSwitch(item) && !(item.kind === "message" && item.role === "user" && (
 					(item.turnId && backgroundQueuedTurnIds.has(item.turnId)) ||
 					// A terminal switch hands the note over as the first prompt; it is not the user's.
 					item.text.trimStart().startsWith("<ao-handoff-request")
@@ -5775,8 +5776,9 @@ export function Timeline({
 	// an upward wheel at the top and the button above the first turn still ask.
 	const olderPages = useRef({ hasOlder, loadingOlder, onLoadOlder });
 	olderPages.current = { hasOlder, loadingOlder, onLoadOlder };
-	// The oldest loaded row: an older page moves it, live rows and turns do not.
-	const oldestRow = `${groups[0]?.key ?? ""}:${groups[0]?.items[0]?.id ?? ""}`;
+	// The oldest loaded row: an older page moves it (or oldestSequence when a page
+	// held only hidden items), while live rows and turns do not.
+	const oldestRow = `${groups[0]?.key ?? ""}:${groups[0]?.items[0]?.id ?? ""}:${snapshot.oldestSequence}`;
 	const oldestRowRef = useRef(oldestRow);
 	oldestRowRef.current = oldestRow;
 	const fillRequestedFor = useRef<string | undefined>(undefined);
@@ -7368,7 +7370,7 @@ function TimelineItem({
 		return <CompactionMarker activity={item} />;
 	}
 	if (item.detail?.event === "provider_switch") {
-		return <ProviderSwitchMarker activity={item} />;
+		return item.detail.silent ? null : <ProviderSwitchMarker activity={item} />;
 	}
 	// Read by the event, not the kind: a steer is stored as a `system` activity
 	// because that is AO's only durable write that can attach to a turn in flight,
@@ -7413,6 +7415,9 @@ const itemKey = (item: ConversationItem): string =>
 		? `client:${item.clientMessageId}`
 		: item.id;
 
+const isSilentProviderSwitch = (item: ConversationItem): boolean =>
+	item.kind === "activity" && item.detail?.event === "provider_switch" && Boolean(item.detail.silent);
+
 /**
  * The daemon's "Switched" line takes the id of the optimistic one above the same message,
  * so React keeps the node and its label morphs from "Switching…" to "Switched". The line
@@ -7430,7 +7435,7 @@ function withSwitchMarkerKeys(items: ConversationItem[], echoes: readonly Conver
 			sent !== undefined && sent.targetHarness === marker.detail?.targetHarness && marker.sequence > sent.afterSequence,
 		)?.clientMessageId;
 	};
-	const isMarker = (item: ConversationItem) => item.kind === "activity" && item.detail?.event === "provider_switch";
+	const isMarker = (item: ConversationItem) => item.kind === "activity" && item.detail?.event === "provider_switch" && !item.detail.silent;
 	// Only the marker nearest before a message was drawn with it (a failed switch, then another, leaves two).
 	const nearest = new Map<string, number>();
 	for (const item of items) {
@@ -7450,6 +7455,7 @@ function withLocalSwitchMarker(echo: ConversationLocalEcho, items: ConversationI
 		(item) =>
 			item.kind === "activity" &&
 			item.detail?.event === "provider_switch" &&
+			!item.detail.silent &&
 			item.detail.targetHarness === sent.targetHarness &&
 			item.sequence > sent.afterSequence,
 	);
