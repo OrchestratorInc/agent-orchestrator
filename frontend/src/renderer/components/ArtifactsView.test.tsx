@@ -1869,6 +1869,19 @@ describe("ArtifactsView Recently opened", () => {
 		expect(within(recentList()).getByTestId("shared-artifact-thumbnail")).toHaveAttribute("data-live", "true");
 	});
 
+	it("clears only the links shown, keeping one published from this computer", async () => {
+		const user = userEvent.setup();
+		const own = session("ao-1", "Design", [{ name: "mine.md", updatedAt: "2026-10-11T10:00:00Z" }]);
+		own.artifactFiles![0]!.shareUrl = "https://orchestrator.inc/artifact/mine";
+		mocks.workspaces = [{ id: "ao", name: "agent-orchestrator", path: "/code/ao", sessions: [own] }];
+		seed([opened("mine", "2026-10-12T00:00:00Z"), opened("roadmap", "2026-10-12T01:00:00Z")]);
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Clear" }));
+		await user.click(within(await screen.findByRole("dialog", { name: "Clear Recently opened?" })).getByRole("button", { name: "Clear" }));
+		expect(stored()?.entries.map((entry) => entry.linkId)).toEqual(["mine"]);
+		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.recent_removed", { action: "clear", count: 1 });
+	});
+
 	it("shows opened links even with no artifacts of one's own", () => {
 		mocks.workspaces = withoutArtifacts;
 		seed([opened("roadmap", "2026-10-12T00:00:00Z")]);

@@ -22,7 +22,8 @@ type RecentlyOpenedState = {
 	 */
 	record: (key: string | null, entry: RecentSharedArtifact) => { added: boolean; evicted: boolean } | null;
 	remove: (linkId: string) => void;
-	clear: () => number;
+	/** Removes these links (the ones shown), keeping any others; returns how many left. */
+	clear: (linkIds: ReadonlySet<string>) => number;
 };
 
 function readStored(key: string): RecentSharedArtifact[] {
@@ -63,13 +64,14 @@ export const useRecentlyOpenedStore = create<RecentlyOpenedState>((set, get) => 
 		writeStored(key, entries);
 		set({ entries });
 	},
-	clear: () => {
+	clear: (linkIds) => {
 		const { key } = get();
 		if (!key) return 0;
-		const count = readStored(key).length;
-		writeStored(key, []);
-		set({ entries: [] });
-		return count;
+		const stored = readStored(key);
+		const entries = stored.filter((entry) => !linkIds.has(entry.linkId));
+		writeStored(key, entries);
+		set({ entries });
+		return stored.length - entries.length;
 	},
 }));
 

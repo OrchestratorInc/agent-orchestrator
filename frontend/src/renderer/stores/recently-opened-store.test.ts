@@ -47,7 +47,7 @@ describe("recently opened store", () => {
 		store.record(ONE, entry("b", "2030-01-02T00:00:00Z"));
 		store.remove("a");
 		expect(useRecentlyOpenedStore.getState().entries.map((item) => item.linkId)).toEqual(["b"]);
-		expect(store.clear()).toBe(1);
+		expect(store.clear(new Set(["b"]))).toBe(1);
 		expect(useRecentlyOpenedStore.getState().entries).toEqual([]);
 		expect(window.localStorage.getItem(ONE)).toBeNull();
 	});
@@ -66,5 +66,14 @@ describe("recently opened store", () => {
 		// Another account's list changing leaves this one alone.
 		window.dispatchEvent(new StorageEvent("storage", { key: TWO }));
 		expect(useRecentlyOpenedStore.getState().entries.map((item) => item.linkId)).toEqual(["later"]);
+	});
+
+	it("clears only the links shown, keeping hidden ones", () => {
+		const store = useRecentlyOpenedStore.getState();
+		store.load(ONE);
+		store.record(ONE, entry("shown", "2030-01-01T00:00:00Z"));
+		store.record(ONE, entry("hidden", "2030-01-02T00:00:00Z"));
+		expect(store.clear(new Set(["shown"]))).toBe(1);
+		expect(useRecentlyOpenedStore.getState().entries.map((item) => item.linkId)).toEqual(["hidden"]);
 	});
 });

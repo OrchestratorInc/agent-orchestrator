@@ -126,4 +126,37 @@ describe("SharedArtifactThumbnail", () => {
 		expect(onViewed).not.toHaveBeenCalled();
 		expect(mocks.view).toHaveBeenCalledTimes(2);
 	});
+
+	it("shows the icon, not an expired page, when its card comes back after the view went stale", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			mocks.view.mockResolvedValueOnce({ linkId: "roadmap", name: "plan.html", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/?vt=old" });
+			const { container } = renderThumbnail("plan.html", "text/html");
+			await waitFor(() => expect(container.querySelector("iframe")).toHaveAttribute("src", "https://roadmap.share.test/?vt=old"));
+			act(() => mocks.sight.forEach((callback) => callback([{ isIntersecting: false }])));
+			vi.setSystemTime(Date.now() + 11 * 60_000);
+			let renew: (value: unknown) => void = () => undefined;
+			mocks.view.mockReturnValueOnce(new Promise((done) => { renew = done; }));
+			act(() => mocks.sight.forEach((callback) => callback([{ isIntersecting: true }])));
+			expect(container.querySelector("iframe")).toBeNull();
+			await act(async () => { renew({ linkId: "roadmap", name: "plan.html", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/?vt=new" }); });
+			await waitFor(() => expect(container.querySelector("iframe")).toHaveAttribute("src", "https://roadmap.share.test/?vt=new"));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("asks nothing again for a card that draws nothing live", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const { container } = renderThumbnail("plan.html", "text/html", false);
+			act(() => mocks.sight.forEach((callback) => callback([{ isIntersecting: false }])));
+			vi.setSystemTime(Date.now() + 11 * 60_000);
+			act(() => mocks.sight.forEach((callback) => callback([{ isIntersecting: true }])));
+			expect(container.querySelector("iframe")).toBeNull();
+			expect(mocks.view).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

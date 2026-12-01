@@ -439,7 +439,8 @@ export function ArtifactsView() {
 		void captureRendererEvent("ao.artifacts.recent_removed", { action: "remove", count: 1 });
 	};
 	const clearRecent = () => {
-		const count = useRecentlyOpenedStore.getState().clear();
+		// Only the links shown: hidden ones (published from this computer) stay, as everywhere else.
+		const count = useRecentlyOpenedStore.getState().clear(new Set(recentOthers.map((entry) => entry.linkId)));
 		setConfirmingRecentClear(false);
 		if (count > 0) void captureRendererEvent("ao.artifacts.recent_removed", { action: "clear", count });
 	};
@@ -459,7 +460,8 @@ export function ArtifactsView() {
 		const entry = recentFromView(shareView, new Date().toISOString());
 		if (!entry) return;
 		const result = useRecentlyOpenedStore.getState().record(recentStorageKey(account.baseUrl, account.userId), entry);
-		if (result?.added && (previewSource === "link" || previewSource === "shared_with_me")) {
+		// Not while one's own artifacts are loading: the link may be one's own, hidden once they load.
+		if (result?.added && !workspaceQuery.isLoading && (previewSource === "link" || previewSource === "shared_with_me")) {
 			void captureRendererEvent("ao.artifacts.recent_recorded", { source: previewSource, access: entry.access, evicted: result.evicted });
 		}
 	};

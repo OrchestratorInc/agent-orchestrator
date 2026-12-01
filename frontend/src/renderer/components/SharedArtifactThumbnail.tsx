@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { CloudCpError } from "../lib/cloud-cp";
 import type { ArtifactRow } from "../lib/artifacts";
@@ -39,6 +39,8 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 	const [onScreen, setOnScreen] = useState(false);
 	const [width, setWidth] = useState(0);
 	const [failedUrl, setFailedUrl] = useState<string>();
+	// Back on screen with a view past its freshness: the icon shows until a new one arrives.
+	const [refreshing, setRefreshing] = useState(false);
 	const linkId = row.shared?.linkId ?? "";
 	const image = isSharedImage(row);
 	const page = row.kind === "html" && previewLive;
@@ -51,11 +53,21 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 		retry: (count, error) => !(error instanceof CloudCpError && error.status === 404) && count < 1,
 		queryFn: ({ signal }) => client.viewArtifactShare(linkId, { signal }),
 	});
+	// What the observer reads when the card comes back, without being made again each render.
+	const latest = useRef({ fetchedAt: 0, drawable: false, refetch: view.refetch });
+	latest.current = { fetchedAt: view.dataUpdatedAt, drawable: ready && (image || page), refetch: view.refetch };
 	useLayoutEffect(() => {
 		const element = container.current;
 		if (!element) return;
 		const observer = new IntersectionObserver(([entry]) => {
 			const near = Boolean(entry?.isIntersecting);
+			// Decided in the same update as coming on screen, so an expired URL is never drawn,
+			// and asked again only when the card draws something (refetch ignores enabled).
+			const { fetchedAt, drawable, refetch } = latest.current;
+			if (near && drawable && fetchedAt > 0 && Date.now() - fetchedAt > VIEW_STALE_MS) {
+				setRefreshing(true);
+				void refetch().finally(() => setRefreshing(false));
+			}
 			setOnScreen(near);
 			if (near) setSeen(true);
 		}, { rootMargin: "200px" });
@@ -73,13 +85,8 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 	}, [page]);
 	const contentUrl = view.data?.contentUrl;
 	// An image that failed (an expired token, say) is tried again once a fresh view brings a new URL.
-	const showContent = Boolean(contentUrl) && failedUrl !== contentUrl;
-	// A card that was off screen past its token's life asks again when it comes back.
-	const refetch = view.refetch;
-	const fetchedAt = view.dataUpdatedAt;
-	useEffect(() => {
-		if (onScreen && fetchedAt > 0 && Date.now() - fetchedAt > VIEW_STALE_MS) void refetch();
-	}, [onScreen, fetchedAt, refetch]);
+	// A view that could not be renewed keeps the icon rather than an expired URL.
+	const showContent = Boolean(contentUrl) && failedUrl !== contentUrl && !refreshing && !view.isRefetchError;
 	const Icon = artifactFileIcon(row);
 	return (
 		<span
