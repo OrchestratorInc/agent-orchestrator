@@ -221,9 +221,14 @@
 	--tracking-wide-lg: 0.09em;
 	--tracking-wide-xl: 0.12em;
 
-	/* Motion */
-	--duration-fast: 120ms;
-	--duration-normal: 150ms;
+	/* Motion: every UI transition takes one of these steps (DESIGN.md §10).
+	   Loops (pulses, shimmers, sweeps) keep their own rhythm timings. */
+	--duration-quick: 80ms; /* exits, overlay fades */
+	--duration-fast: 120ms; /* hover, colour, icon, small opacity */
+	--duration-normal: 150ms; /* small state changes, menus opening */
+	--duration-moderate: 200ms; /* entries: toasts, rows, accordions */
+	--duration-slow: 250ms; /* larger entries and fades, docks */
+	--duration-panel: 280ms; /* sidebar and shell layout settling */
 
 	/* State opacity */
 	--opacity-control-disabled: 0.35;

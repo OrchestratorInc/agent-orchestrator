@@ -85,6 +85,7 @@ import { Label } from "./ui/label";
 import { Pressable } from "./ui/pressable";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Switch } from "./ui/switch";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export type CreateProjectInput = {
 	path: string;
@@ -1247,8 +1248,8 @@ function CreateProjectFlowBackdrop({ open }: { open: boolean }) {
 					// Arriving from another modal (lib/modal-handoff.ts), it shows at
 					// full strength so the dim never dips.
 					initial={document.documentElement.dataset.modalHandoff ? false : { opacity: 0 }}
-					animate={{ opacity: 1, transition: { duration: 0.08 } }}
-					exit={{ opacity: 0, transition: { duration: 0.06 } }}
+					animate={{ opacity: 1, transition: { duration: MOTION_S.quick } }}
+					exit={{ opacity: 0, transition: { duration: MOTION_S.quick } }}
 				/>
 			)}
 		</AnimatePresence>,
@@ -1801,7 +1802,7 @@ function ImportSourcePicker({
 		initial: { opacity: 0 },
 		animate: { opacity: 1 },
 		exit: { opacity: 0, pointerEvents: "none" as const },
-		transition: { duration: reduceMotion ? 0 : 0.12, ease: "easeOut" as const },
+		transition: { duration: reduceMotion ? 0 : MOTION_S.fast, ease: EASE_OUT },
 	};
 	// The focused tile unmounts when the step changes; hand focus to the new
 	// step's first control so keyboard users are not dropped to the top.
@@ -1889,7 +1890,7 @@ function ImportSourcePicker({
 				className="relative overflow-hidden"
 				initial={false}
 				animate={{ height: bodyHeight }}
-				transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: 0.25, bounce: 0 }}
+				transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: MOTION_S.slow, bounce: 0 }}
 			>
 			<div ref={bodyRef} className="flow-root">
 			<AnimatePresence mode="popLayout" initial={false}>
@@ -2220,7 +2221,7 @@ function ProjectImportDialog({
 																initial={{ opacity: 0, filter: "blur(2px)" }}
 																animate={{ opacity: 1, filter: "blur(0px)" }}
 																exit={{ opacity: 0, filter: "blur(2px)" }}
-																transition={{ duration: 0.15, ease: "easeOut" }}
+																transition={{ duration: MOTION_S.normal, ease: EASE_OUT }}
 																className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
 																aria-label={t("createProject.githubRepoChecking")}
 																role="status"
@@ -2238,7 +2239,7 @@ function ProjectImportDialog({
 															initial={{ opacity: 0, filter: "blur(2px)" }}
 															animate={{ opacity: 1, filter: "blur(0px)" }}
 															exit={{ opacity: 0, filter: "blur(2px)" }}
-															transition={{ duration: 0.15, ease: "easeOut" }}
+															transition={{ duration: MOTION_S.normal, ease: EASE_OUT }}
 															className="text-[12px] leading-5 text-destructive"
 															role="alert"
 														>

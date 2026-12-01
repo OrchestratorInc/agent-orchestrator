@@ -16,6 +16,7 @@ import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export type CloneRepositoryDetails = {
 	remoteUrl: string;
@@ -386,7 +387,7 @@ export default function CloneRepositoryDialog({
 												initial={{ opacity: 0, filter: "blur(2px)" }}
 												animate={{ opacity: 1, filter: "blur(0px)" }}
 												exit={{ opacity: 0, filter: "blur(2px)" }}
-												transition={{ duration: 0.15, ease: "easeOut" }}
+												transition={{ duration: MOTION_S.normal, ease: EASE_OUT }}
 												className="absolute right-0 top-0 max-w-[65%] truncate overflow-hidden whitespace-nowrap text-right text-[12px] leading-5 text-destructive"
 												role="alert"
 											>
@@ -553,8 +554,8 @@ function CloneActivityRow({
 						key={step}
 						className="chat-working-shimmer absolute inset-x-0 top-0 truncate tabular-nums"
 						initial={reducedMotion ? false : { opacity: 0, y: "100%" }}
-						animate={{ opacity: 1, y: 0, transition: { duration: reducedMotion ? 0 : 0.24, ease: "easeOut" } }}
-						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: "-100%", transition: { duration: 0.2, ease: "easeIn" } }}
+						animate={{ opacity: 1, y: 0, transition: { duration: reducedMotion ? 0 : MOTION_S.slow, ease: EASE_OUT } }}
+						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: "-100%", transition: { duration: MOTION_S.moderate, ease: EASE_OUT } }}
 					>
 						{label}
 					</motion.span>

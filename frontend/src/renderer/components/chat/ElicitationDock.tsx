@@ -52,7 +52,7 @@ export function ElicitationDock({
 			role="group"
 			aria-label="Agent question"
 			data-testid="elicitation-dock"
-			className="elicitation-dock animate-in fade-in-0 slide-in-from-bottom-1 duration-200 flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
+			className="elicitation-dock animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />

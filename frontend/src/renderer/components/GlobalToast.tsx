@@ -85,7 +85,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 				<div className="min-w-0 flex-1 py-0.5">
 					<p className="truncate font-medium text-(--color-text-import-title) group-focus-within:whitespace-normal group-hover:whitespace-normal">{toast.title}</p>
 					{toast.body ? (
-						<div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-150 group-focus-within:grid-rows-[1fr] group-hover:grid-rows-[1fr] motion-reduce:transition-none" data-toast-body="">
+						<div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-normal group-focus-within:grid-rows-[1fr] group-hover:grid-rows-[1fr] motion-reduce:transition-none" data-toast-body="">
 							<div className="min-h-0 overflow-hidden">
 								<p className="mt-1 wrap-break-word text-pretty text-[var(--color-text-import-muted)]">{toast.body}</p>
 							</div>

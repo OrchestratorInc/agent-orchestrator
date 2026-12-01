@@ -185,8 +185,8 @@ function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemor
 		<div className="settings-grouped-rows" data-testid="session-memory-stacked">
 			<div className="settings-content-row flex flex-col gap-3">
 				<div className="flex h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.06]">
-					<div className={cn("h-full transition-[width] duration-250 ease-out", aoFill)} style={{ width: pct(app.rssBytes) }} />
-					<div className="h-full bg-success/70 transition-[width] duration-250 ease-out" style={{ width: pct(system.availableBytes) }} />
+					<div className={cn("h-full transition-[width] duration-slow ease-out", aoFill)} style={{ width: pct(app.rssBytes) }} />
+					<div className="h-full bg-success/70 transition-[width] duration-slow ease-out" style={{ width: pct(system.availableBytes) }} />
 				</div>
 				<div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums text-settings-muted">
 					<LegendItem dot={aoFill} label={t("shell.memoryLegendAO")} value={formatMemory(app.rssBytes)} />
@@ -651,7 +651,7 @@ function ShareCell({ bytes, maxBytes, tone }: { bytes: number; maxBytes: number;
 					    it looks like a width bar but animates only a transform. */}
 					<div
 						className={cn(
-							"h-full w-full rounded-full transition-transform duration-250 ease-out",
+							"h-full w-full rounded-full transition-transform duration-slow ease-out",
 							!tone ? "bg-passive" : tone === "critical" ? "bg-destructive" : tone === "warning" ? "bg-warning" : "bg-accent-strong",
 						)}
 						style={{ transform: `translateX(${Math.min(100, (bytes / maxBytes) * 100) - 100}%)` }}

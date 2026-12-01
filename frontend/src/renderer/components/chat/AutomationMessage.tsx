@@ -586,7 +586,7 @@ function YourAction({ queued, createdAt, children }: { queued?: boolean; created
 			<div data-queued={queued ? "" : undefined} className={cn(humanBubbleClass(queued), "min-w-0")}>
 				{children}
 			</div>
-			<div className="mt-1 flex h-7 items-center opacity-0 transition-opacity duration-150 ease-out group-hover/message:opacity-100 motion-reduce:transition-none">
+			<div className="mt-1 flex h-7 items-center opacity-0 transition-opacity duration-normal ease-out group-hover/message:opacity-100 motion-reduce:transition-none">
 				<MessageTimestamp createdAt={createdAt} />
 			</div>
 			{queued ? <QueuedNote /> : null}
@@ -990,7 +990,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3 shrink-0 transition-transform duration-150 group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("size-3 shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			{/* Grid rows 0fr to 1fr: the line never moves and nothing is measured. */}
@@ -998,7 +998,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 				id={bodyId}
 				inert={!open}
 				className={cn(
-					"grid min-w-0 transition-[grid-template-rows,opacity] duration-150 ease-out motion-reduce:transition-none",
+					"grid min-w-0 transition-[grid-template-rows,opacity] duration-normal ease-out motion-reduce:transition-none",
 					open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
 				)}
 			>
@@ -1113,7 +1113,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 		setOpen((current) => !current);
 	};
 	// Hover lightens the line's text, never a fill behind the row.
-	const hoverText = collapsible ? "transition-colors duration-150 group-hover/pr-event:text-foreground motion-reduce:transition-none" : undefined;
+	const hoverText = collapsible ? "transition-colors duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none" : undefined;
 	return (
 		<div className="relative min-w-0 pl-6" data-testid="pull-request-event">
 			<GitPullRequest aria-hidden="true" className={cn("absolute left-0 top-[6px] size-4", tone)} />
@@ -1136,7 +1136,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 				{collapsible ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 transition-[color,transform] duration-150 group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("size-3 shrink-0 transition-[color,transform] duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 				<time className="ml-auto shrink-0 tabular-nums" dateTime={at}>{formatMessageTimestamp(at)}</time>
@@ -1147,7 +1147,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 					id={bodyId}
 					inert={!open}
 					className={cn(
-						"grid min-w-0 transition-[grid-template-rows,opacity] duration-150 ease-out motion-reduce:transition-none",
+						"grid min-w-0 transition-[grid-template-rows,opacity] duration-normal ease-out motion-reduce:transition-none",
 						open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
 					)}
 				>
@@ -1251,14 +1251,14 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3 shrink-0 transition-transform duration-150 group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("size-3 shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			<div
 				id={bodyId}
 				inert={!open}
 				className={cn(
-					"grid min-w-0 transition-[grid-template-rows,opacity] duration-150 ease-out motion-reduce:transition-none",
+					"grid min-w-0 transition-[grid-template-rows,opacity] duration-normal ease-out motion-reduce:transition-none",
 					open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
 				)}
 			>
@@ -1364,7 +1364,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 		setOpened(true);
 		setOpen((current) => !current);
 	};
-	const hoverText = hasDetails ? "transition-colors duration-150 group-hover/review-done:text-foreground motion-reduce:transition-none" : undefined;
+	const hoverText = hasDetails ? "transition-colors duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none" : undefined;
 
 	return (
 		<div ref={rootRef} className="min-w-0" data-testid="review-done-event" data-verdict={automation.verdict}>
@@ -1437,7 +1437,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 				{hasDetails ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 transition-[color,transform] duration-150 group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("size-3 shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 			</div>
@@ -1451,7 +1451,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 					id={bodyId}
 					inert={!open}
 					className={cn(
-						"grid min-w-0 transition-[grid-template-rows,opacity] duration-150 ease-out motion-reduce:transition-none",
+						"grid min-w-0 transition-[grid-template-rows,opacity] duration-normal ease-out motion-reduce:transition-none",
 						open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
 					)}
 				>

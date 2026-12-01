@@ -221,6 +221,14 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 
 	--duration-fast: var(--duration-fast);
 	--duration-normal: var(--duration-normal);
+	/* Tailwind's duration-* utilities read --transition-duration-*: without
+	   these, duration-fast/duration-normal emitted nothing. */
+	--transition-duration-quick: var(--duration-quick);
+	--transition-duration-fast: var(--duration-fast);
+	--transition-duration-normal: var(--duration-normal);
+	--transition-duration-moderate: var(--duration-moderate);
+	--transition-duration-slow: var(--duration-slow);
+	--transition-duration-panel: var(--duration-panel);
 
 	/* Motion — press-feedback scale for interactive elements */
 	--scale-press: 0.97;
@@ -334,16 +342,18 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	/* Drawer settle for the sidebar and shell panel. */
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
 	--animate-status-pulse: status-pulse 1.8s ease-in-out infinite;
-	--animate-overlay-in: overlay-in 80ms var(--ease-out);
-	--animate-modal-in: modal-in 120ms var(--ease-out);
-	--animate-popover-in: popover-in 150ms var(--ease-out);
+	--animate-overlay-in: overlay-in var(--duration-quick) var(--ease-out);
+	--animate-modal-in: modal-in var(--duration-fast) var(--ease-out);
+	--animate-popover-in: popover-in var(--duration-normal) var(--ease-out);
 	/* Exits are shorter than entries: the system is responding, not deciding.
 	   They ease out too, so they start moving at once instead of lagging. */
-	--animate-overlay-out: overlay-out 60ms var(--ease-out);
-	--animate-modal-out: modal-out 70ms var(--ease-out);
-	--animate-popover-out: popover-out 100ms var(--ease-out);
+	--animate-overlay-out: overlay-out var(--duration-quick) var(--ease-out);
+	--animate-modal-out: modal-out var(--duration-quick) var(--ease-out);
+	--animate-popover-out: popover-out var(--duration-quick) var(--ease-out);
 }
 
 /* Pierre powers both the continuous review and focused source views. Keep its
@@ -416,15 +426,15 @@ html[data-modal-handoff] .dialog-overlay,
 }
 
 @utility modal-shake {
-	animation: project-import-shake 280ms ease-in-out;
+	animation: project-import-shake var(--duration-panel) var(--ease-in-out);
 }
 
 @utility toast-enter {
-	animation: toast-enter 180ms var(--ease-out);
+	animation: toast-enter var(--duration-moderate) var(--ease-out);
 }
 
 @utility toast-exit {
-	animation: toast-exit 180ms var(--ease-out) forwards;
+	animation: toast-exit var(--duration-moderate) var(--ease-out) forwards;
 }
 
 @utility w-daemon-failure-toast {
@@ -551,7 +561,7 @@ html[data-modal-handoff] .dialog-overlay,
 	padding-bottom: var(--size-center-panel-bottom-inset);
 	padding-left: 0;
 	/* Match the sidebar spring settle time (~280ms). */
-	transition: padding 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+	transition: padding var(--duration-panel) var(--ease-out);
 }
 
 @utility center-panel-surface {
@@ -566,8 +576,8 @@ html[data-modal-handoff] .dialog-overlay,
 	border: 1px solid var(--color-border-strong);
 	background-color: var(--color-bg-primary);
 	transition:
-		border-color 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
-		border-radius 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+		border-color var(--duration-panel) var(--ease-out),
+		border-radius var(--duration-panel) var(--ease-out);
 }
 
 /* A fully hidden sidebar no longer contributes a left layout gutter. Restore
@@ -591,7 +601,7 @@ html[data-modal-handoff] .dialog-overlay,
  * resize line sit on the panel border. Fullscreen drops the inset. */
 html[data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"] {
 	/* Match the sidebar spring settle time (~280ms). */
-	transition: margin-right 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+	transition: margin-right var(--duration-panel) var(--ease-out);
 }
 html[data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"][data-state="expanded"] {
 	margin-right: calc(-1 * var(--size-center-panel-inset-mac));
@@ -976,7 +986,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 /* Arriving from a floating page the surface is square; the corners snap to
  * the frame instead of morphing while its edge is visible. */
 .center-panel-shell--bare > .center-panel-surface {
-	transition: border-color 280ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+	transition: border-color var(--duration-panel) var(--ease-out);
 }
 
 /* The tab bar's header is 1px taller than the band; unfilled, it leaves the
@@ -1215,7 +1225,7 @@ button.settings-row-bar {
 	padding-block: var(--space-1);
 	font-size: var(--font-size-base);
 	transition-property: background-color, border-color, box-shadow;
-	transition-duration: 200ms;
+	transition-duration: var(--duration-moderate);
 }
 
 .review-run-controls-container {
@@ -1525,7 +1535,7 @@ button.settings-row-bar {
 	&::-webkit-search-cancel-button {
 		opacity: 0.4;
 		cursor: pointer;
-		transition: opacity var(--duration-fast) ease-out;
+		transition: opacity var(--duration-fast) var(--ease-out);
 	}
 
 	&::-webkit-search-cancel-button:hover {
@@ -1770,7 +1780,7 @@ textarea,
 	width: 7px;
 	opacity: 0;
 	pointer-events: none;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .terminal-scrollbar[data-scrollable="true"] {
@@ -2086,7 +2096,7 @@ textarea,
 }
 
 .cloud-session-loader--complete {
-	animation: cloud-session-loader-complete 250ms var(--ease-out) both;
+	animation: cloud-session-loader-complete var(--duration-slow) var(--ease-out) both;
 }
 
 @keyframes cloud-session-loader-complete {
@@ -2410,7 +2420,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 /* The live row's label (current step, retry chip, setup label) fades in once when the
    row changes what it is showing; the text inside then updates in place. */
 .chat-live-label {
-	animation: chat-live-label-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	animation: chat-live-label-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* Usage-limit sign (right of the model) and its tooltip: the status hue on the icon and label only. */
@@ -2432,7 +2442,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	border-radius: 999px;
 	color: var(--quota-tone);
 	cursor: default;
-	animation: quota-sign-in 280ms var(--ease-out);
+	animation: quota-sign-in var(--duration-slow) var(--ease-out);
 }
 .quota-sign:focus-visible {
 	outline: 2px solid var(--color-ring);
@@ -2525,7 +2535,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
    and a filling animation never ends, so a long reply kept a thousand finished
    animations alive and re-layerized them on every frame. */
 .stream-char {
-	animation: stream-char-in 300ms ease;
+	animation: stream-char-in var(--duration-slow) var(--ease-out);
 }
 
 @keyframes stream-char-in {
@@ -2558,7 +2568,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center opacity-0 transition-opacity duration-150; }
 .chat-md-stream [data-markdown="code-block"]:is(:hover, :focus-within) [data-markdown="code-header"] > span:last-child { @apply opacity-100; }
 .chat-md-stream pre > [data-markdown="code"] { @apply font-mono text-xs leading-[1.6] text-foreground; }
-.chat-md-stream [data-animated="true"] { animation: stream-char-in 300ms ease backwards; }
+.chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
 
 @keyframes chat-working-shimmer {
@@ -2628,8 +2638,8 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 		transparent
 	);
 	transition:
-		--edge-fade-start 150ms ease-out,
-		--edge-fade-end 150ms ease-out;
+		--edge-fade-start var(--duration-normal) var(--ease-out),
+		--edge-fade-end var(--duration-normal) var(--ease-out);
 }
 
 .edge-fade-x {
@@ -2709,7 +2719,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 }
 
 .session-marker-pop {
-	animation: session-marker-pop 200ms var(--ease-out) both;
+	animation: session-marker-pop var(--duration-moderate) var(--ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2798,7 +2808,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
  * staggered delay (set inline per-row via animation-delay). `both` holds the "from" state
  * (invisible) for the duration of that delay instead of flashing in early. */
 .ao-startup-checklist__row {
-	animation: ao-startup-status-in 220ms ease-out both;
+	animation: ao-startup-status-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* Mobile device "Removed · Undo" row: a hairline at the row's bottom edge that
@@ -2863,7 +2873,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .ao-install-progress__bar--determinate {
 	left: 0;
 	animation: none;
-	transition: width 300ms ease-out;
+	transition: width var(--duration-slow) var(--ease-out);
 }
 
 @keyframes overlay-in {
@@ -3253,11 +3263,11 @@ html.sidebar-reordering * {
 }
 
 .chat-worked-accordion-content[data-state="open"] {
-	animation: chat-worked-accordion-down 200ms cubic-bezier(0.22, 1, 0.36, 1);
+	animation: chat-worked-accordion-down var(--duration-moderate) var(--ease-out);
 }
 
 .chat-worked-accordion-content[data-state="closed"] {
-	animation: chat-worked-accordion-up 200ms cubic-bezier(0.22, 1, 0.36, 1);
+	animation: chat-worked-accordion-up var(--duration-moderate) var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3379,7 +3389,7 @@ html.sidebar-reordering * {
 	background: color-mix(in oklch, var(--foreground) 18%, var(--composer-bg-solid, var(--color-bg-elevated)));
 	color: color-mix(in oklch, var(--foreground) 88%, transparent);
 	box-shadow: 0 0 0 1px var(--color-border);
-	transition: background-color 150ms ease-out, color 150ms ease-out;
+	transition: background-color var(--duration-normal) var(--ease-out), color var(--duration-normal) var(--ease-out);
 }
 
 .composer-tile-remove:hover {
@@ -3396,7 +3406,7 @@ html.sidebar-reordering * {
 	border-radius: var(--radius-chat-composer);
 	background: var(--composer-bg);
 	box-shadow: none;
-	transition: box-shadow 300ms ease-out;
+	transition: box-shadow var(--duration-slow) var(--ease-out);
 }
 
 /* With a tray tucked under it, a hairline edge keeps the composer the layer on top. */
@@ -3471,7 +3481,7 @@ html.sidebar-reordering * {
 	border-radius: inherit;
 	pointer-events: none;
 	opacity: 0;
-	transition: opacity 300ms ease-out;
+	transition: opacity var(--duration-slow) var(--ease-out);
 	background: linear-gradient(90deg, color-mix(in srgb, var(--color-text-primary) 2%, transparent) 25%, color-mix(in srgb, var(--color-text-primary) 6%, transparent) 50%, color-mix(in srgb, var(--color-text-primary) 2%, transparent) 75%);
 	background-size: 200% 100%;
 	animation: chat-composer-starting 1.5s ease-in-out infinite paused;
@@ -3508,7 +3518,7 @@ html.sidebar-reordering * {
  */
 [data-chat-flash] {
 	border-radius: var(--radius-lg);
-	animation: chat-target-flash 1.6s ease-out;
+	animation: chat-target-flash 1.6s var(--ease-out);
 }
 
 @keyframes chat-target-flash {
@@ -3544,7 +3554,7 @@ html.sidebar-reordering * {
 }
 
 .chat-header-slide-in {
-	animation: chat-header-slide-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	animation: chat-header-slide-in var(--duration-slow) var(--ease-out) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3563,7 +3573,7 @@ html.sidebar-reordering * {
 }
 
 .queue-dock-enter {
-	animation: queue-dock-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	animation: queue-dock-in var(--duration-moderate) var(--ease-out) both;
 }
 
 /* A question already waiting when its chat opens is drawn in place (ChatComposer's useDockEntrance). */
@@ -3804,7 +3814,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 /* Opacity only, so the fade stays on the compositor. */
 .chat-welcome-leaving {
-	animation: chat-welcome-out 150ms ease-out both;
+	animation: chat-welcome-out var(--duration-normal) var(--ease-out) both;
 }
 
 @keyframes chat-welcome-out {
@@ -3817,7 +3827,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .chat-human-message-enter {
-	animation: chat-human-message-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+	animation: chat-human-message-in var(--duration-moderate) var(--ease-out) both;
 }
 
 @keyframes chat-human-message-in {
@@ -3856,8 +3866,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .chat-human-fold[data-animating] {
 	transition:
-		height 220ms cubic-bezier(0.4, 0, 0.2, 1),
-		--chat-human-fade 220ms cubic-bezier(0.4, 0, 0.2, 1);
+		height var(--duration-moderate) var(--ease-out),
+		--chat-human-fade var(--duration-moderate) var(--ease-out);
 }
 
 /* The message editor keeps the fold's height and scrolls inside it, so the
@@ -4002,7 +4012,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .chat-transcript-reveal {
-	animation: chat-transcript-reveal 250ms var(--ease-out) both;
+	animation: chat-transcript-reveal var(--duration-slow) var(--ease-out) both;
 }
 
 @keyframes chat-transcript-reveal {
@@ -4043,9 +4053,9 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
 	transition:
-		width 180ms cubic-bezier(0.16, 1, 0.3, 1),
-		background-color 140ms ease,
-		opacity 140ms ease;
+		width var(--duration-moderate) var(--ease-out),
+		background-color var(--duration-fast) var(--ease-out),
+		opacity var(--duration-fast) var(--ease-out);
 }
 
 .chat-scroll-marker-hit {
@@ -4274,9 +4284,9 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	white-space: nowrap;
 	interpolate-size: allow-keywords;
 	transition:
-		inline-size var(--duration-normal) ease,
-		opacity var(--duration-fast) ease,
-		transform var(--duration-normal) ease;
+		inline-size var(--duration-normal) var(--ease-out),
+		opacity var(--duration-fast) var(--ease-out),
+		transform var(--duration-normal) var(--ease-out);
 }
 
 /* Session switches restore the destination's topbar in its first frame; these
@@ -4408,8 +4418,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	color: var(--fg-muted);
 	-webkit-app-region: no-drag;
 	transition:
-		background-color 0.12s ease,
-		color 0.12s ease;
+		background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .window-titlebar__toggle:hover {
@@ -4447,8 +4457,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	line-height: 1;
 	color: var(--fg-muted);
 	transition:
-		background-color 0.12s ease,
-		color 0.12s ease;
+		background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .window-titlebar__menu-btn:hover,
@@ -4482,8 +4492,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	place-items: center;
 	color: var(--fg-muted);
 	transition:
-		background-color 0.12s ease,
-		color 0.12s ease;
+		background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .platform-windows .window-titlebar__control:hover {
@@ -4600,8 +4610,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	color: var(--fg-passive);
 	cursor: pointer;
 	transition:
-		background 0.12s ease,
-		color 0.12s ease;
+		background var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .session-inspector__tab:hover {
@@ -4674,7 +4684,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	width: 1px;
 	transform: translateX(-50%);
 	background: var(--border-1);
-	transition: background 0.12s ease;
+	transition: background var(--duration-fast) var(--ease-out);
 }
 
 .session-inspector__resize-handle:hover::after,
@@ -4708,8 +4718,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	font-size: 11px;
 	color: var(--fg-muted);
 	transition:
-		background 0.12s ease,
-		color 0.12s ease;
+		background var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .reviewer-terminal-header__back:hover {
@@ -4782,7 +4792,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	grid-column: 2;
 	width: min(100%, 240px);
 	justify-self: center;
-	transition: width var(--duration-fast) ease;
+	transition: width var(--duration-fast) var(--ease-out);
 }
 
 .session-inspector__topbar--browser:has(.browser-panel__address-bar--editing) > .browser-panel__topbar-host {
@@ -4819,7 +4829,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 		grid-row: 2;
 		width: 180px;
 		justify-self: center;
-		transition: width var(--duration-fast) ease;
+		transition: width var(--duration-fast) var(--ease-out);
 	}
 
 	.session-inspector__topbar--browser:has(.browser-panel__address-bar--editing)
@@ -4840,8 +4850,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	font-family: var(--font-family-base);
 	font-size: 12px;
 	transition:
-		border-color var(--duration-fast) ease,
-		box-shadow var(--duration-fast) ease;
+		border-color var(--duration-fast) var(--ease-out),
+		box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .inspector-field-input:focus,
@@ -4880,7 +4890,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	grid-column: 2;
 	width: min(100%, 240px);
 	justify-self: center;
-	transition: width var(--duration-fast) ease;
+	transition: width var(--duration-fast) var(--ease-out);
 }
 
 .session-inspector__topbar:has(> .files-panel__topbar-host) > .session-inspector__trailing {
@@ -4913,7 +4923,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 		grid-row: 2;
 		width: 180px;
 		justify-self: center;
-		transition: width var(--duration-fast) ease;
+		transition: width var(--duration-fast) var(--ease-out);
 	}
 
 	.session-inspector__topbar > .files-panel__topbar-host:focus-within {
@@ -5192,9 +5202,9 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	white-space: nowrap;
 	text-overflow: ellipsis;
 	transition:
-		background 0.12s ease,
-		border-color 0.12s ease,
-		color 0.12s ease;
+		background var(--duration-fast) var(--ease-out),
+		border-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
 }
 
 .reviewer-card__action svg {
@@ -5540,7 +5550,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid var(--border);
 	border-radius: 0;
 	background: var(--bg);
-	transition: border-color var(--duration-normal) ease;
+	transition: border-color var(--duration-normal) var(--ease-out);
 }
 
 /* Maximized browser overlay: a fixed layer over the app workspace (portaled to
@@ -5719,7 +5729,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	height: auto;
 	min-height: 0;
 	transform: translateX(-50%);
-	transition: width var(--duration-fast) ease;
+	transition: width var(--duration-fast) var(--ease-out);
 }
 
 .browser-popout-titlebar > .browser-panel__address-bar--editing {
@@ -5777,7 +5787,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	left: 50%;
 	width: min(480px, calc(100vw - 32px));
 	transform: translateX(-50%);
-	transition: width var(--duration-fast) ease;
+	transition: width var(--duration-fast) var(--ease-out);
 }
 
 .files-popout-titlebar > label:focus-within {
@@ -6087,10 +6097,10 @@ html[data-shell-linux] body > .files-popout-overlay {
 	translate: none;
 	scale: 1;
 	transition:
-		background-color var(--duration-fast) ease,
-		border-color var(--duration-fast) ease,
-		color var(--duration-fast) ease,
-		opacity var(--duration-fast) ease;
+		background-color var(--duration-fast) var(--ease-out),
+		border-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out),
+		opacity var(--duration-fast) var(--ease-out);
 }
 
 .browser-panel__toolbar.browser-panel__toolbar--annotation button:not(.browser-panel__annotation-send):not(:disabled):hover,
@@ -6190,11 +6200,11 @@ html[data-shell-linux] body > .files-popout-overlay {
 	color: var(--fg-muted);
 	transform-origin: center;
 	transition:
-		transform var(--duration-fast) ease-out,
-		filter var(--duration-fast) ease-out,
-		background-color var(--duration-fast) ease,
-		color var(--duration-fast) ease,
-		border-color var(--duration-fast) ease;
+		transform var(--duration-fast) var(--ease-out),
+		filter var(--duration-fast) var(--ease-out),
+		background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out),
+		border-color var(--duration-fast) var(--ease-out);
 }
 
 .browser-panel__tab-actions button:not(:disabled):hover,
@@ -6294,7 +6304,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	flex: 1;
 	max-width: 240px;
 	height: var(--size-control-md);
-	transition: max-width var(--duration-fast) ease;
+	transition: max-width var(--duration-fast) var(--ease-out);
 }
 
 .browser-panel > .browser-panel__address-bar--editing .browser-panel__url-wrap {
@@ -6336,8 +6346,8 @@ html[data-shell-linux] body > .files-popout-overlay {
 	font-size: 12px;
 	text-align: center;
 	transition:
-		border-color var(--duration-fast) ease,
-		box-shadow var(--duration-fast) ease;
+		border-color var(--duration-fast) var(--ease-out),
+		box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .browser-panel__url-input:focus,
@@ -6590,7 +6600,7 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 }
 
 .notification-row-enter {
-	animation: notification-row-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+	animation: notification-row-in var(--duration-moderate) var(--ease-out) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6740,7 +6750,7 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 .settings-focus-target {
 	background-color: var(--color-accent-weak);
 	box-shadow: inset 0 0 0 2px var(--color-accent);
-	transition: background-color 200ms, box-shadow 200ms;
+	transition: background-color var(--duration-moderate) var(--ease-out), box-shadow var(--duration-moderate) var(--ease-out);
 }
 
 /* The top effort level ("Ultra", "Ultracode"): a slow colour sweep on its label. */
@@ -7038,13 +7048,13 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	 * center panel with its own colour, as the app looks with transparency off.
 	 * Only these colours change, so the switch is one smooth ramp; the window's
 	 * contents keep the clear canvases throughout. */
-	transition: background-color 250ms cubic-bezier(0.23, 1, 0.32, 1);
+	transition: background-color var(--duration-slow) var(--ease-out);
 }
 
 .onboarding-preview-panel-backing {
 	border-radius: var(--radius-center-panel);
 	background-color: color-mix(in srgb, var(--background) 0%, transparent);
-	transition: background-color 250ms cubic-bezier(0.23, 1, 0.32, 1);
+	transition: background-color var(--duration-slow) var(--ease-out);
 }
 
 .onboarding-preview-stage[data-opaque="true"] .onboarding-preview-plate {
@@ -7300,7 +7310,7 @@ body.is-pane-dragging webview {
 [data-pane-drag-source] [data-pane-drag-chip],
 [data-pane-drag-source][data-terminal-tab-frame] {
 	opacity: 0.4;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .pane-drag-ghost {
@@ -7317,7 +7327,7 @@ body.is-pane-dragging webview {
 	box-shadow: var(--shadow-popover);
 	opacity: 0;
 	will-change: transform;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .pane-drag-ghost > [data-terminal-tab-frame],
@@ -7360,11 +7370,11 @@ body.is-pane-dragging webview {
 	opacity: 0;
 	contain: strict;
 	transition:
-		opacity var(--duration-fast) ease-out,
-		left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-		top 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-		width 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
-		height 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+		opacity var(--duration-fast) var(--ease-out),
+		left var(--duration-moderate) var(--ease-in-out),
+		top var(--duration-moderate) var(--ease-in-out),
+		width var(--duration-moderate) var(--ease-in-out),
+		height var(--duration-moderate) var(--ease-in-out);
 }
 
 .pane-drop-preview[data-visible] {
@@ -7473,7 +7483,7 @@ body.is-pane-dragging webview {
 	border-radius: 9999px;
 	background: color-mix(in oklch, var(--foreground) 30%, transparent);
 	opacity: 0;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .pane-split-junction:hover::after {
@@ -7483,7 +7493,7 @@ body.is-pane-dragging webview {
 /* The hover grip, matching ResizeHandle: 2px, fading at both ends. */
 .pane-split-divider::after {
 	opacity: 0;
-	transition: opacity var(--duration-fast) ease-out;
+	transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .pane-split-divider[data-orientation="vertical"]::after {
@@ -7558,7 +7568,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-pane
  * instead of the panel swapping frames in one frame. */
 html[data-new-desktop-ui] {
 	/* SHELL_PANEL_DRAWER, the sidebar's slide under Interface v2. */
-	--ease-shell-panel: 280ms cubic-bezier(0.32, 0.72, 0, 1);
+	--ease-shell-panel: var(--duration-panel) var(--ease-drawer);
 }
 
 /* The animated top is a separate, non-inherited property that only the
@@ -7695,7 +7705,7 @@ html[data-new-desktop-ui] [data-collapsible="rail"] :is([data-sidebar-topnav], [
 }
 
 html[data-new-desktop-ui] .sidebar-rail-clip :is(:is([data-sidebar-topnav], [data-sidebar-settings-nav]) .sidebar-expanded-chrome, [data-sidebar-settings-nav] [role="status"], [data-sidebar-sections], [data-sidebar-footer-expanded]) {
-	transition: opacity 150ms ease-out;
+	transition: opacity var(--duration-normal) var(--ease-out);
 }
 
 html[data-new-desktop-ui] [data-collapsible="rail"] :is(:is([data-sidebar-topnav], [data-sidebar-settings-nav]) .sidebar-expanded-chrome, [data-sidebar-settings-nav] [role="status"], [data-sidebar-sections], [data-sidebar-footer-expanded]) {
@@ -8233,7 +8243,7 @@ html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme=
 }
 
 html[data-new-desktop-ui] [class*="animate-popover-in"]:not([data-state="closed"]) {
-	animation: new-ui-menu-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+	animation: new-ui-menu-in var(--duration-normal) var(--ease-out);
 }
 
 html[data-new-desktop-ui] :is([class*="animate-popover-out"], [class*="animate-overlay-out"], [class*="animate-modal-out"])[data-state="closed"],

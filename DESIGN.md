@@ -336,9 +336,15 @@ When several peer objects are primarily chosen or scanned—projects, settings s
 
 Motion is functional and modest.
 
-- Fast feedback: `--duration-fast` (120ms) for hover, color, icon, and small opacity changes.
-- Normal movement: `--duration-normal` (150ms) for small layout and panel state changes.
-- Sidebar and route shell may use the established ~280ms settle transition where layout must remain spatially legible.
+- Every UI transition takes a step from the duration scale in `frontend/src/styles/tokens.css`. In Tailwind use `duration-<step>`; in CSS use `var(--duration-<step>)`. Code that can't read CSS variables (framer-motion, `element.animate`, the annotation overlay injected into web pages) imports the mirror in `frontend/src/renderer/lib/motion.ts`, which `motion.test.ts` keeps in sync:
+  - `quick` 80ms: exits and overlay fades.
+  - `fast` 120ms: hover, color, icon, and small opacity changes.
+  - `normal` 150ms: small state changes, menus opening.
+  - `moderate` 200ms: entries such as toasts, rows, and accordions.
+  - `slow` 250ms: larger entries and fades, docks.
+  - `panel` 280ms: the sidebar and shell settling, where layout must stay spatially legible.
+- Never write a literal duration (`180ms`, `duration-200`, `duration: 0.18`) or curve (`cubic-bezier(...)`, `ease`, `"easeOut"`) for UI motion. Easing comes from `--ease-out`, `--ease-in-out` or `--ease-drawer` (`ease-out` and `ease-in-out` in Tailwind; `EASE_OUT`, `EASE_IN_OUT`, `EASE_DRAWER` in TS). Keep standard UI under 300ms. Loops (pulses, shimmers, sweeps), springs, and the onboarding illustrations keep their own rhythm timings.
+- Keyboard-triggered surfaces opened many times a day (Cmd+K, the archive search) open and close without animation. Nothing scales up from or down to `scale(0)`; start at 0.95.
 - Use ease-out (`--ease-out`, `cubic-bezier(0.23, 1, 0.32, 1)`) for both entry and exit, so motion starts at once; never ease-in, which starts slow and reads as lag. Use ease-in-out only for elements already on screen that move or morph.
 - The working spinner/pulse may animate to show liveness. Do not animate text, metrics, or layout merely to make the interface feel busy.
 - Animations that loop or run while the user types animate only `transform` or `opacity`. Chromium runs those on the compositor; any other property (`background-position`, `mask-position`, `width`, `top`, `box-shadow`, color) restyles and repaints the element on the main thread every frame and delays input. `will-change` does not change that.

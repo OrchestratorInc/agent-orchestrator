@@ -32,6 +32,7 @@ import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
 import { Pressable } from "./ui/pressable";
+import { MOTION_S } from "@/lib/motion";
 
 /** Header shared by the steps after the welcome screen: back, title and subtext, close. */
 function FirstRunHeader({ onBack, onClose, disabled, title, description }: { onBack: () => void; onClose: () => void; disabled?: boolean; title: string; description: string }) {
@@ -463,7 +464,7 @@ export function AnimatedStepBody({ children }: { children: ReactNode }) {
 			className="relative min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain"
 			initial={false}
 			animate={{ height }}
-			transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: 0.25, bounce: 0 }}
+			transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: MOTION_S.slow, bounce: 0 }}
 		>
 			<div ref={bodyRef} className="flow-root">{children}</div>
 		</motion.div>
