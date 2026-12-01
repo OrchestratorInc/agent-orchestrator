@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { botColorVar, nextBotColor } from "./bot-palette";
-import { formatBotRowTime, lastUsedBotRepoPath, nextBotName, quickBotDefaults } from "./bots";
+import { formatBotRowTime, isBotSession, lastUsedBotRepoPath, nextBotName, quickBotDefaults } from "./bots";
 
 const repo = (path: string, addedAt: string) => ({ id: path, name: path, path, addedAt, setup: {} });
 
@@ -61,5 +61,14 @@ describe("formatBotRowTime", () => {
 
 	it("is empty for an unreadable time", () => {
 		expect(formatBotRowTime("not a time", now, "en-US")).toBe("");
+	});
+});
+
+describe("isBotSession", () => {
+	it("is a bot's home session or a session a bot started, from session fields", () => {
+		expect(isBotSession({ botHome: true })).toBe(true);
+		expect(isBotSession({ botId: "b1" })).toBe(true);
+		expect(isBotSession({})).toBe(false);
+		expect(isBotSession({ botId: "" })).toBe(false);
 	});
 });

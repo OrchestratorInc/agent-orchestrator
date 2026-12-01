@@ -135,6 +135,7 @@ export function toWorkspaceSession(
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
 		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
 		...(session.botId && session.kind !== "bot" ? { botId: session.botId } : {}),
+		...(session.kind === "bot" ? { botHome: true } : {}),
 		mode: session.mode === "chat" ? "chat" : "tui",
 		branch: session.branch || undefined,
 		status,
