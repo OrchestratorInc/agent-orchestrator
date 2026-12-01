@@ -41,6 +41,8 @@ export interface Settings {
 	commitAttribution?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
+	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
+	botsExperience?: boolean;
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
@@ -88,6 +90,8 @@ function settingsQueryOptions(hostId?: string) {
 				commitAttribution: data?.commitAttribution ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
+				// A daemon that predates bots has none to show.
+				botsExperience: data?.botsExperience ?? false,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
