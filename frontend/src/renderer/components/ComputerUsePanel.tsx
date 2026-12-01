@@ -120,7 +120,9 @@ const SESSION_TARGET_POLL_MS = 15_000;
  * computer here moves computer use there for this chat too, though it started
  * elsewhere. It shows the chat's own computer, which stays where the chat
  * started when "Run computer use on" changes in Settings, and falls back to
- * that setting while the daemon has not seen the chat start or call.
+ * that setting while the daemon has not seen the chat start or call. There is
+ * one "Run computer use on" for all chats, so the picker says that choosing
+ * here changes it for every chat.
  */
 function RunsOnPicker({ sessionId }: { sessionId: string }) {
 	const { t } = useTranslation();
@@ -143,7 +145,10 @@ function RunsOnPicker({ sessionId }: { sessionId: string }) {
 	const value = bound.data ?? targets.target?.hostId ?? THIS_COMPUTER;
 	const options = targets.options.some((option) => option.value === value)
 		? targets.options
-		: [...targets.options, { value, label: targets.saved.find((host) => host.hostId === value)?.label ?? value }];
+		// A computer no longer saved here (removed, or from before a sign-out)
+		// shows by name when the daemon still has it, and never as its host ID.
+		: [...targets.options, { value, label: targets.saved.find((host) => host.hostId === value)?.label
+			?? (targets.target?.hostId === value ? targets.target.label : t("settings.computerUse.anotherComputer")) }];
 	const unavailable = targets.target && targets.targetChecked && !targets.targetAvailable;
 	const choose = async (hostId: string) => {
 		await targets.choose(hostId, sessionId);
@@ -161,6 +166,7 @@ function RunsOnPicker({ sessionId }: { sessionId: string }) {
 					disabled={!targets.remote.data || targets.choosing}
 				/>
 			</div>
+			<p className="text-xs text-muted-foreground">{t("computerUse.runsOnAllChats")}</p>
 			{targets.error ? <p role="alert" className="text-xs text-error">{targets.error}</p> : null}
 			{!targets.error && unavailable ? (
 				<p className="text-xs text-error">{t("settings.computerUse.runOnUnavailable", { name: targets.targetLabel })}</p>

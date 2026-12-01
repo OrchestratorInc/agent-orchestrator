@@ -66,6 +66,19 @@ describe("ComputerUsePanel", () => {
 		expect(apiMocks.GET).toHaveBeenCalledWith("/api/v1/computer-use/sessions/{sessionId}/target", expect.objectContaining({ params: { path: { sessionId: "ao-1" } } }));
 	});
 
+	it("says that choosing a computer here changes it for every chat", async () => {
+		render(<ComputerUsePanel entries={entries} sessionId="ao-1" />);
+		expect(await screen.findByText(/Changes where computer use runs for every chat/)).toBeInTheDocument();
+	});
+
+	it("names a chat's computer that is no longer saved without showing its host ID", async () => {
+		apiMocks.sessionTarget = "h_gone";
+		render(<ComputerUsePanel entries={entries} sessionId="ao-1" />);
+		const picker = await screen.findByRole("button", { name: "Runs on" });
+		await waitFor(() => expect(picker).toHaveTextContent("Another computer"));
+		expect(picker).not.toHaveTextContent("h_gone");
+	});
+
 	it("moves this chat's computer use back to this computer from the panel", async () => {
 		render(<ComputerUsePanel entries={entries} sessionId="ao-1" />);
 		const picker = await screen.findByRole("button", { name: "Runs on" });

@@ -180,6 +180,7 @@ import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
 import { localComputerUseSessionId, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useSettings } from "../hooks/useSettings";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
@@ -2819,8 +2820,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// while it is not visible, so a user who closed it mid-run stays closed.
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
 	const { settings: computerUseSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	// Calls also come while computer use runs on another computer, even with it
+	// off here or no Cua Driver on this one.
+	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
 	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
-		live: computerUseSettings?.computerUse === true && !terminated,
+		live: (computerUseSettings?.computerUse === true || computerUseRunsElsewhere) && !terminated,
 		open: isInspectorOpen && inspectorView === "computerUse",
 	});
 	const latestComputerUseStep = computerUseTimeline.data?.at(-1)?.id ?? null;

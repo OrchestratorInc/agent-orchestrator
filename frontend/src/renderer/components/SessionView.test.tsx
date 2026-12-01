@@ -141,6 +141,10 @@ const computerUseTimelineState = vi.hoisted(() => ({
 // A step made before the test's session came on screen, and one made after.
 const stepBefore = (id: string) => ({ id, at: "2020-01-01T00:00:00Z" });
 const stepNow = (id: string) => ({ id, at: new Date(Date.now() + 1_000).toISOString() });
+const computerUseElsewhereState = vi.hoisted(() => ({ runsElsewhere: false }));
+vi.mock("../hooks/useComputerUseRunsElsewhere", () => ({
+	useComputerUseRunsElsewhere: (enabled: boolean) => enabled && computerUseElsewhereState.runsElsewhere,
+}));
 vi.mock("../hooks/useComputerUseTimeline", async (importOriginal) => ({
 	localComputerUseSessionId: (await importOriginal<typeof import("../hooks/useComputerUseTimeline")>()).localComputerUseSessionId,
 	useComputerUseTimeline: (sessionId: string | undefined, options: { live: boolean }) => {
@@ -6357,6 +6361,23 @@ describe("SessionView", () => {
 			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).toBe("computerUse");
 		} finally {
 			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("polls the computer-use timeline while computer use runs on another computer, though it is off here", () => {
+		const worker = workerSession("sess-1");
+		settingsState.computerUse = false;
+		computerUseElsewhereState.runsElsewhere = true;
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			expect(computerUseTimelineState.live).toBe(true);
+			worker.isTerminated = true;
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(computerUseTimelineState.live).toBe(false);
+		} finally {
+			settingsState.computerUse = undefined;
+			computerUseElsewhereState.runsElsewhere = false;
+			delete worker.isTerminated;
 		}
 	});
 

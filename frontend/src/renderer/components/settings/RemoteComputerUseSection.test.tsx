@@ -97,7 +97,7 @@ describe("Run computer use on", () => {
 
 		await userEvent.click(await runOnMenu());
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Studio Mac/ }));
-		expect(bridgeMocks.setComputerUseTarget).toHaveBeenCalledWith("mac");
+		expect(bridgeMocks.setComputerUseTarget).toHaveBeenCalledWith("mac", undefined);
 		await waitFor(async () => expect(await runOnMenu()).toHaveTextContent("Studio Mac"));
 	});
 
@@ -114,7 +114,7 @@ describe("Run computer use on", () => {
 		await waitFor(async () => expect(await runOnMenu()).toHaveTextContent("Studio Mac"));
 		await userEvent.click(await runOnMenu());
 		await userEvent.click(await screen.findByRole("menuitem", { name: /This computer/ }));
-		expect(apiMocks.del).toHaveBeenCalledWith("/api/v1/computer-use/remote/target");
+		expect(apiMocks.del).toHaveBeenCalledWith("/api/v1/computer-use/remote/target", { params: { query: {} } });
 		await waitFor(async () => expect(await runOnMenu()).toHaveTextContent("This computer"));
 	});
 
