@@ -5395,6 +5395,65 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
+	it("lets a drag that starts right after a tick click win over the click's re-aim", async () => {
+		stubVirtualTimelineGeometry();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(100)} />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByTestId("chat-conversation-minimap");
+		stubGeometry(scrollbar, { scrollHeight: 900, clientHeight: 900, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		const tickY = (index: number) => Number.parseFloat(markers[index]!.style.top);
+		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: tickY(40) });
+		// Before the next frame, the press turns into a drag up to tick 10.
+		fireEvent.pointerMove(scrollbar, { pointerId: 1, clientY: tickY(10) });
+		const scrubbed = log.scrollTop;
+		expect(scrubbed).toBe(Number(markers[10]!.dataset.scrollTarget));
+		await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+		expect(log.scrollTop).toBe(scrubbed);
+		fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: tickY(10) });
+	});
+
+	it("does not glide a live chat back to the end after a tick click near the end", () => {
+		vi.useFakeTimers();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		// Four turns 700px apart in a 500px viewport: the last tick parks 200px above
+		// the end, inside the re-latch band.
+		const turnTop = (index: number) => index * 700;
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (!this.hasAttribute("data-chat-scroll-anchor")) return original.call(this);
+			const anchors = Array.from(this.parentElement?.querySelectorAll(":scope > [data-chat-scroll-anchor]") ?? []);
+			const log = this.closest<HTMLElement>("[role='log']");
+			const top = turnTop(anchors.indexOf(this)) - (log?.scrollTop ?? 0);
+			return { top, bottom: top + 600, height: 600, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+		});
+		try {
+			const snapshot = structuredClone(chatFixtureLongHistory(4));
+			snapshot.turns.at(-1)!.state = "running";
+			render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			stubGeometry(log, { scrollHeight: 2700, clientHeight: 500, scrollTop: 0 });
+			stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+			fireEvent.scroll(log);
+			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+			expect(markers).toHaveLength(4);
+			// The fake clock starts at zero: move past the reader-intent window first.
+			act(() => { vi.advanceTimersByTime(1000); });
+			fireEvent.pointerDown(markers[3]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[3]!.style.top) });
+			fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+			act(() => { vi.advanceTimersByTime(3000); });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+		} finally {
+			spy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
 	it("fades the welcome heading out in place on the first send instead of popping it off", () => {
 		vi.useFakeTimers();
 		try {

@@ -5876,9 +5876,18 @@ export function Timeline({
 	// open something to read. Only the reader's own scrolling arms it, so streamed
 	// growth while unpinned (which moves nothing) never does.
 	const relatchTimer = useRef<number | undefined>(undefined);
+	// A windowed tick click re-aims once, a frame later; any newer navigation drops it.
+	const markerReaim = useRef<number | undefined>(undefined);
+	const cancelMarkerReaim = useCallback(() => {
+		if (markerReaim.current === undefined) return;
+		window.cancelAnimationFrame(markerReaim.current);
+		markerReaim.current = undefined;
+	}, []);
+	useEffect(() => cancelMarkerReaim, [cancelMarkerReaim]);
 	const noteReaderIntent = useCallback(() => {
 		readerIntentAt.current = performance.now();
-	}, []);
+		cancelMarkerReaim();
+	}, [cancelMarkerReaim]);
 	const liveTurnRef = useRef(false);
 	liveTurnRef.current = turn?.state === "running";
 	const clearRelatch = useCallback(() => {
@@ -6016,6 +6025,7 @@ export function Timeline({
 		const node = scroller.current;
 		const marker = scrollbar.markers[index];
 		if (!node || !marker) return;
+		cancelMarkerReaim();
 		const group = navigableGroups[index];
 		const groupIndex = virtualized && group ? groups.findIndex((candidate) => candidate.key === group.key) : -1;
 		if (groupIndex < 0) {
@@ -6032,7 +6042,8 @@ export function Timeline({
 		};
 		node.scrollTop = target();
 		onScroll();
-		window.requestAnimationFrame(() => {
+		markerReaim.current = window.requestAnimationFrame(() => {
+			markerReaim.current = undefined;
 			const next = target();
 			if (Math.abs(node.scrollTop - next) > 1) {
 				node.scrollTop = next;
@@ -6075,7 +6086,8 @@ export function Timeline({
 		// boxes overlap, and the later one used to win over the one being previewed.
 		const index = markerNearest(event.clientY);
 		if (index < 0) return;
-		noteReaderIntent();
+		// No reader intent for the jump itself: it would arm the re-latch, and a live
+		// chat would glide away from a prompt parked near the end. A drag notes it.
 		setHoveredMarker(index);
 		jumpToMarker(index);
 		drag.current = { pointerId: event.pointerId, startY: event.clientY, scrubbing: false };
@@ -6111,6 +6123,7 @@ export function Timeline({
 
 	function onScrollbarWheel(event: ReactWheelEvent<HTMLDivElement>) {
 		cancelScrollFollow();
+		cancelMarkerReaim();
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const node = scroller.current;
 		if (!node) return;
@@ -6121,6 +6134,7 @@ export function Timeline({
 
 	function onScrollbarKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
 		cancelScrollFollow();
+		cancelMarkerReaim();
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const node = scroller.current;
 		if (!node) return;
