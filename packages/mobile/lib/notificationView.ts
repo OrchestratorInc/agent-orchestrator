@@ -159,7 +159,7 @@ export type NotificationAction =
 
 export function notificationAction(
 	n: { type: string; sessionId?: string; prUrl?: string },
-	state: { terminated: boolean; sessionsReady: boolean },
+	state: { terminated: boolean; sessionsReady: boolean; restorable?: boolean },
 ): NotificationAction {
 	const sessionId = n.sessionId?.trim();
 	if (n.type === "review_completed" || n.type === "review_changes_requested") {
@@ -172,7 +172,8 @@ export function notificationAction(
 	// The board has not loaded yet, so whether it is terminated is unknown.
 	// Guessing "open" would land on a screen that cannot resolve the session.
 	if (!state.sessionsReady) return { kind: "none" };
-	const offerRestore = state.terminated && n.type === "needs_input";
+	// One the daemon cannot restore (no workspace was ever recorded) just opens.
+	const offerRestore = state.terminated && state.restorable !== false && n.type === "needs_input";
 	if (offerRestore) return { kind: "restore", sessionId };
 	return { kind: "open", sessionId };
 }

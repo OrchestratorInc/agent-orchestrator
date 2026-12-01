@@ -3,15 +3,14 @@ package sessionmanager
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // Spawn steps reported by spawn telemetry. The vocabulary is closed: it names
@@ -220,12 +219,12 @@ func workspaceCause(err error) string {
 // errors decide first, so a path in the message cannot override the real
 // errno; message text is only the fallback for errors that lost their type.
 func osErrorCause(err error) string {
-	switch {
-	case errors.Is(err, syscall.ENOSPC):
+	switch errid.SharedCause(err) {
+	case errid.CauseDiskFull:
 		return "disk_full"
-	case errors.Is(err, os.ErrPermission):
+	case errid.CausePermissionDenied, errid.CauseReadOnly:
 		return "permission"
-	case errors.Is(err, syscall.ENAMETOOLONG):
+	case errid.CausePathTooLong:
 		return "path_too_long"
 	}
 	text := strings.ToLower(err.Error())

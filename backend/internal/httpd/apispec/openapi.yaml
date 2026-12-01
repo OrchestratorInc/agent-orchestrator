@@ -4992,6 +4992,41 @@ paths:
       summary: List repositories accessible with the stored GitHub token
       tags:
       - github
+  /api/v1/github/repository:
+    get:
+      operationId: getGitHubRepository
+      parameters:
+      - description: Repository URL or Git SSH remote, such as a Cloud project's repository.
+        in: query
+        name: url
+        required: true
+        schema:
+          description: Repository URL or Git SSH remote, such as a Cloud project's
+            repository.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GitHubRepositoryResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Resolve a github.com repository URL to GitHub's current owner/name
+        and the owner's avatar
+      tags:
+      - github
   /api/v1/github/status:
     get:
       operationId: getGitHubStatus
@@ -17973,6 +18008,11 @@ components:
           type: object
         error:
           type: string
+        errorId:
+          description: The 10-digit ID of the place and cause this failure came from,
+            when the daemon knows it. Shown to people grouped, as 1-418-0001-21.
+          pattern: ^[1-9][0-9]{9}$
+          type: string
         message:
           type: string
         reporting_owner:
@@ -19477,6 +19517,18 @@ components:
           type: boolean
         harness:
           type: string
+        hookDedupeKey:
+          type: string
+        hookFilters:
+          items:
+            type: string
+          type: array
+        hookKey:
+          type: string
+        hookSecretSet:
+          type: boolean
+        hookSignatureHeader:
+          type: string
         id:
           type: string
         kind:
@@ -19513,6 +19565,11 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          enum:
+          - schedule
+          - call
+          type: string
         updatedAt:
           format: date-time
           type: string
@@ -19543,6 +19600,7 @@ components:
       - nextRunAt
       - createdAt
       - updatedAt
+      - trigger
       type: object
     AutomationRunResponse:
       properties:
@@ -22216,6 +22274,9 @@ components:
           type: string
         provisionError:
           type: string
+        provisionErrorId:
+          pattern: ^[1-9][0-9]{9}$
+          type: string
         provisionState:
           enum:
           - provisioning
@@ -23385,6 +23446,16 @@ components:
           - boolean
         harness:
           type: string
+        hookDedupeKey:
+          type: string
+        hookFilters:
+          items:
+            type: string
+          type: array
+        hookSecret:
+          type: string
+        hookSignatureHeader:
+          type: string
         kind:
           enum:
           - worker
@@ -23409,6 +23480,11 @@ components:
           type: string
         timezone:
           type: string
+        trigger:
+          enum:
+          - schedule
+          - call
+          type: string
         useCase:
           enum:
           - pr_review
@@ -23427,7 +23503,6 @@ components:
       - displayName
       - prompt
       - kind
-      - timezone
       type: object
     CreateConversationSideChatRequest:
       properties:
@@ -24220,6 +24295,16 @@ components:
           type:
           - "null"
           - boolean
+      type: object
+    GitHubRepositoryResponse:
+      properties:
+        ownerAvatarUrl:
+          description: The owner's id-based avatar on avatars.githubusercontent.com.
+          type: string
+        repo:
+          description: GitHub's current owner/name, which differs from the URL's after
+            a rename or transfer.
+          type: string
       type: object
     GitHubStatusResponse:
       properties:
@@ -26205,6 +26290,8 @@ components:
           - "null"
           - boolean
         autoReview:
+          type: boolean
+        browserTemporary:
           type: boolean
         canonicalRepoURL:
           type: string
@@ -30242,6 +30329,24 @@ components:
           - "null"
           - boolean
         harness:
+          type:
+          - "null"
+          - string
+        hookDedupeKey:
+          type:
+          - "null"
+          - string
+        hookFilters:
+          items:
+            type: string
+          type:
+          - "null"
+          - array
+        hookSecret:
+          type:
+          - "null"
+          - string
+        hookSignatureHeader:
           type:
           - "null"
           - string
