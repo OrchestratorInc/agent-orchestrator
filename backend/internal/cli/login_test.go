@@ -477,7 +477,7 @@ func TestHostFlagSendNamesWhoSentIt(t *testing.T) {
 	clearCallerEnv(t)
 	for _, tc := range []struct{ env, value, want string }{
 		{"AO_SESSION_ID", "agent-1", `{"userAuthored":true,"message":"[via agent-1 on laptop] hi"}`},
-		{"CLAUDECODE", "1", `{"userAuthored":true,"message":"[via Claude Code on laptop] hi"}`},
+		{"CLAUDECODE", "1", `{"userAuthored":true,"message":"[via claude-code on laptop] hi"}`},
 		{"", "", `{"userAuthored":true,"message":"[via ao send on laptop] hi"}`},
 	} {
 		t.Setenv("AO_SESSION_ID", "")

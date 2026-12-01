@@ -123,11 +123,6 @@ func (c *commandContext) sender(ctx context.Context) (prefix, session string) {
 		name = "ao send"
 		if match, ok := registry.DetectCaller(os.Getenv); ok {
 			name = string(match.Harness)
-			for _, agent := range registry.Harnessed() {
-				if agent.Harness == match.Harness {
-					name = agent.Manifest.Name
-				}
-			}
 		}
 	}
 	if c.host != "" {
