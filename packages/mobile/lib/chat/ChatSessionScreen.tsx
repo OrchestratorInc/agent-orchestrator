@@ -38,7 +38,7 @@ import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
 import { useKeepUnchanged } from "../keepUnchanged";
 import { useStableFunctionProps } from "../useStableFunctionProps";
-import { CHAT_COMPOSER_INPUT_ID, keyboardDragOffset } from "../session/keyboardInset";
+import { keyboardDragOffset } from "../session/keyboardInset";
 import { KeyboardFollower } from "./KeyboardFollower";
 import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -1069,18 +1069,23 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	return (
 		<ScreenActiveContext.Provider value={chatViewing}>
 		<KeyboardMotionScope>
-		{/* Drags that reach the composer move the keyboard with the finger, and
-		    let go it closes or springs back, as in Messages and WhatsApp. iOS
-		    does this itself for the list (`keyboardDismissMode`); this view
-		    moves its start up to the composer's top edge. On Android 11+ it
-		    drives the keyboard itself ("ios": only once the finger reaches it).
-		    Older Android leaves the keyboard alone, as before. */}
+		{/* A drag down the conversation that reaches the keyboard moves it with
+		    the finger, and let go it closes or springs back, as in Messages and
+		    WhatsApp; a scroll above leaves it open. On Android 11+ this view
+		    drives the keyboard ("ios": only once the finger reaches it), from the
+		    composer's top edge (`offset`). Older Android leaves the keyboard
+		    alone, as before. iOS does it natively for the list
+		    (ChatTimeline's `keyboardDismissMode`) from the keys' own edge:
+		    keyboard-controller's iOS `offset` (`textInputNativeID`) reported the
+		    keyboard back at the offset's height once a drag let go of it, which
+		    threw the composer up and back down as it closed. */}
 		<KeyboardGestureArea
 			style={styles.screen}
 			interpolator="ios"
 			showOnSwipeUp={false}
 			offset={dragOffset}
-			textInputNativeID={CHAT_COMPOSER_INPUT_ID}
+			// Android only: its insets takeover is what misleads React Native (useChatKeyboard).
+			{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}
 		>
 		{/* Not padded for the keyboard: the timeline moves its content with the
 		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`). */}

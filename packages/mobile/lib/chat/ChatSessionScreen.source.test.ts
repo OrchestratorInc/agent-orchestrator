@@ -199,9 +199,13 @@ describe("dragging the keyboard down", () => {
 		expect(screenSource).toContain("<KeyboardGestureArea");
 		expect(screenSource).toContain('interpolator="ios"');
 		expect(screenSource).toContain("showOnSwipeUp={false}");
-		// Both start at the composer's top edge, not the keys' (iOS needs the field's nativeID).
+		// Android takes hold at the composer's top edge.
 		expect(screenSource).toContain("offset={dragOffset}");
-		expect(screenSource).toContain("textInputNativeID={CHAT_COMPOSER_INPUT_ID}");
-		expect(composerSource).toContain("nativeID={CHAT_COMPOSER_INPUT_ID}");
+		// Not on iOS: keyboard-controller's iOS offset reported the keyboard back
+		// at the offset's height after a drag let go, throwing the composer up.
+		expect(screenSource).not.toContain("textInputNativeID=");
+		// Android's drag takes over the keyboard's insets, which React Native reads
+		// as a close; the screen's touches hold that report back (useChatKeyboard).
+		expect(screenSource).toContain('{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}');
 	});
 });

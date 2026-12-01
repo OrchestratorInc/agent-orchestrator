@@ -81,14 +81,11 @@ export function dockRestingInset(insetsBottom: number): number {
 	return insetsBottom > 0 ? insetsBottom : MIN_DOCK_INSET;
 }
 
-/** The composer field's `nativeID`, which ties it to the chat's keyboard drag (`keyboardDragOffset`). */
-export const CHAT_COMPOSER_INPUT_ID = "chat-composer-input";
-
 /**
  * How far above the open keyboard a drag down the conversation takes hold of
- * it: the composer's visible height, so the keyboard follows the finger from
- * the composer's top edge, as in Messages and WhatsApp, and a scroll anywhere
- * above that leaves it open.
+ * it on Android: the composer's visible height, so the keyboard follows the
+ * finger from the composer's top edge, as in Messages and WhatsApp, and a
+ * scroll anywhere above that leaves it open.
  *
  * `composerHeight` is the floating dock's measured height, which counts its
  * resting inset; with the keyboard up the dock rises by that inset less

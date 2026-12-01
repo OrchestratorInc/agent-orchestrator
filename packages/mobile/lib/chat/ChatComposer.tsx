@@ -18,7 +18,7 @@ import { textSelectionColors } from "../textSelection";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { Button } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
-import { CHAT_COMPOSER_INPUT_ID, KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
+import { KEYBOARD_DOCK_GAP } from "../session/keyboardInset";
 import { DictationField } from "../voice/DictationField";
 import { useVoiceInput } from "../voice/useVoiceInput";
 import { activeTurn, sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
@@ -1044,8 +1044,6 @@ function Composer({
 					<HardwareReturn style={[styles.inputSlot, dictating && styles.hiddenField]} enabled={!sendBlocked} onReturn={(modifiers) => { void submit(hardwareReturnIntent(modifiers), "keyboard"); }}>
 						<TextInput
 							ref={inputRef}
-							// Ties the field to the chat's keyboard drag (ChatSessionScreen).
-							nativeID={CHAT_COMPOSER_INPUT_ID}
 							onLayout={pasteLayout}
 							accessibilityLabel="Message the agent"
 							editable={!stopped && !submitting}
