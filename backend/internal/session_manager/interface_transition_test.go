@@ -3453,3 +3453,24 @@ func TestInterfaceTransitionAgyFailsWhenSourceDatabaseMissing(t *testing.T) {
 		t.Fatalf("status.ReasonCode = %q, want NATIVE_SESSION_MISSING", status.ReasonCode)
 	}
 }
+
+func TestRetainUnconfirmedTargetStopsRetryingWhenRecoveryEnds(t *testing.T) {
+	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeChat)
+	transition := domain.SessionInterfaceTransition{
+		ID: "transition-1", SessionID: "session-1",
+		SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat,
+		Phase: domain.SessionInterfaceTransitionTargetStarting,
+	}
+	store.transitions[transition.ID] = transition
+	store.advanceErr = func(domain.SessionInterfaceTransitionPhase) error { return sqliteCodeError(5) }
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	err := manager.retainUnconfirmedTransitionTarget(ctx, transition, errors.New("target stop unconfirmed"))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("retain error = %v, want the recovery deadline", err)
+	}
+	if got := store.transitions[transition.ID]; got.Phase != domain.SessionInterfaceTransitionTargetStarting {
+		t.Fatalf("phase = %s, want the transition still fenced", got.Phase)
+	}
+}
