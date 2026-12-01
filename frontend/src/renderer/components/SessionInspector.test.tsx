@@ -7594,5 +7594,26 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
-});
 
+  it("closes the New tab launcher when launcherDismissSignal changes", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const onLauncherOpenChange = vi.fn();
+    const inspector = (signal: number) => (
+      <SessionInspector launcherDismissSignal={signal} onLauncherOpenChange={onLauncherOpenChange} session={session([], { outputType: "pr" })} />
+    );
+    const { queryClient, rerender } = renderWithQuery(inspector(0));
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-launcher-item-files")).toBeInTheDocument();
+    onLauncherOpenChange.mockClear();
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{inspector(1)}</TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("inspector-launcher-item-files")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(onLauncherOpenChange).toHaveBeenLastCalledWith(false);
+  });
+});

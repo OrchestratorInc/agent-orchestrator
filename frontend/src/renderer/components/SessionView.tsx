@@ -1965,6 +1965,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const previewUrl = session?.previewUrl?.trim() || undefined;
 	const previewRevision = session?.previewRevision;
 	const [inspectorLauncherOpen, setInspectorLauncherOpen] = useState(false);
+	const [inspectorLauncherDismissSignal, setInspectorLauncherDismissSignal] = useState(0);
 	const browserSlotVisible = Boolean(
 		session &&
 			hasInspector &&
@@ -3104,12 +3105,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		"toggle-diff",
 		() => {
 			if (browserOnly) return;
+			// The New tab launcher covers the selected view, so Files under it is not on screen.
 			const showingDiff =
 				inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId) &&
+				!inspectorLauncherOpen &&
 				inspectorView === "files" &&
 				(useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true);
-			if (showingDiff) setInspectorOpenForSession(uiSessionId, false);
-			else prepareFilesInspector();
+			if (showingDiff) {
+				setInspectorOpenForSession(uiSessionId, false);
+				return;
+			}
+			if (inspectorLauncherOpen) setInspectorLauncherDismissSignal((n) => n + 1);
+			prepareFilesInspector();
 		},
 		hasInspector,
 	);
@@ -3673,6 +3680,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							onWorkerMessageSent={showChatSurface || reviewerChatId ? selectSessionTerminal : undefined}
 							onToggleBrowserPopOut={handleToggleBrowserPopOut}
 							onLauncherOpenChange={setInspectorLauncherOpen}
+							launcherDismissSignal={inspectorLauncherDismissSignal}
 							onViewChange={transitionInspectorView}
 							view={inspectorView}
 							browserView={hostId || inspectorView === "browser" ? browserView : undefined}

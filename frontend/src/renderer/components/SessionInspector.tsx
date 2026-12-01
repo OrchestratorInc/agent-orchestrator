@@ -213,6 +213,7 @@ export const SessionInspector = memo(function SessionInspector({
 	view: viewProp,
 	onViewChange,
 	onLauncherOpenChange,
+	launcherDismissSignal,
 	standaloneAgent = false,
 }: {
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
@@ -245,6 +246,8 @@ export const SessionInspector = memo(function SessionInspector({
 	onViewChange?: (view: InspectorView) => void;
 	/** Reports when the modular `+` panel launcher covers the inspector body (hides native browser overlays). */
 	onLauncherOpenChange?: (open: boolean) => void;
+	/** Changing this closes the New tab launcher (e.g. a shortcut reveals the view under it). */
+	launcherDismissSignal?: number;
 }) {
 	const { t } = useTranslation();
 	const panelVisible = useContext(InspectorPanelVisibleContext);
@@ -309,6 +312,11 @@ export const SessionInspector = memo(function SessionInspector({
 			updateLauncherOpen(false);
 		}
 	}, [isInspectorVisible, updateLauncherOpen]);
+	useEffect(() => {
+		if (!launcherDismissSignal) return;
+		setNewTabOpen(false);
+		updateLauncherOpen(false);
+	}, [launcherDismissSignal, updateLauncherOpen]);
 	const inspectorQueryClient = useQueryClient();
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
