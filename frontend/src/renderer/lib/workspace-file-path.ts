@@ -62,7 +62,7 @@ function isValidPathPrefix(normalized: string, prefix: string): boolean {
 	// absolute paths while still allowing absolute paths whose parent
 	// directories contain spaces.
 	if (isAbsoluteFileReference(normalized)) {
-		return !/\s(?:\/|\.(?:\/|$)|~\/|[A-Za-z]:\/)/.test(prefix);
+		return !/\s(?:\/|\.{1,2}(?:\/|$)|~\/|[A-Za-z]:\/)/.test(prefix);
 	}
 	return !/\s/.test(prefix);
 }

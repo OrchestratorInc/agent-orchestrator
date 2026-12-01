@@ -73,6 +73,7 @@ describe("workspace file lookup for a catalog", () => {
 			"/repo/src/b.ts /src/a.ts",
 			"C:\\repo\\src\\b.ts C:\\repo\\src\\a.ts",
 			"/usr/bin/vitest ./src/a.ts",
+			"/usr/bin/vitest ../src/a.ts",
 		];
 		for (const reference of nonMatches) {
 			expect(find(reference), reference).toBeUndefined();
