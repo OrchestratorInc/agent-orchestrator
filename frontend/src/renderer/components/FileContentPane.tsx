@@ -10,10 +10,12 @@ import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-me
 import { EditProvider } from "@pierre/diffs/react";
 import {
 	sessionArtifactFileQueryOptions,
+	sessionMemoryFileQueryKey,
 	sessionWorkspaceFileQueryKey,
 	sessionSourceFileQueryOptions,
 	sessionSourceFileRevisionQueryOptions,
 	updateSessionArtifactFile,
+	updateSessionMemoryFile,
 	updateSessionWorkspaceFile,
 	type WorkspaceDiffScope,
 	type WorkspaceFileDetail,
@@ -157,7 +159,7 @@ export function FileContentPane({
 	const { t } = useTranslation();
 	// An archived session's artifact takes no feedback: nothing starts or sends
 	// a comment, none shows, and the buttons that would are not offered.
-	const feedbackOff = source.kind === "artifact" && source.noFeedback === true;
+	const feedbackOff = (source.kind === "artifact" && source.noFeedback === true) || source.kind === "memory";
 	const annotation = useMemo<FileAnnotationModel>(() => feedbackOff
 		? { ...annotationProp, targets: [], begin: () => {}, submit: async () => {} }
 		: annotationProp, [annotationProp, feedbackOff]);
@@ -178,7 +180,7 @@ export function FileContentPane({
 	const openInBrowser = useContext(AppBrowserLinkContext);
 	const setFileDisplayMode = useUiStore((state) => state.setFileDisplayMode);
 	const uiSessionId = sessionUiKey(sessionId,hostId);
- const displayModePath = source.kind === "snapshot" ? `${JSON.stringify(source)}:${path}` : path;
+ const displayModePath = source.kind === "snapshot" ? `${JSON.stringify(source)}:${path}` : source.kind === "memory" ? `memory:${path}` : path;
 	// A mode picked in the toolbar outlives the pane: switching sessions
 	// unmounts it, and coming back should not drop Rich preview.
 	const restoredMode = () =>
@@ -301,6 +303,19 @@ export function FileContentPane({
 				setEditing(false);
 				setDraft("");
 				setMode(initialMode);
+				return;
+			}
+			if (source.kind === "memory") {
+				const saved = await updateSessionMemoryFile({
+					content: draft,
+					expectedFileFingerprint: detail.fileFingerprint,
+					path,
+					sessionId,
+					hostId,
+				});
+				queryClient.setQueryData(sessionMemoryFileQueryKey(sessionId, path, hostId), saved);
+				setEditing(false);
+				setDraft("");
 				return;
 			}
 			const saved = await updateSessionWorkspaceFile({
@@ -682,7 +697,7 @@ function artifactOriginOf(source: FilesSource): string | undefined {
 
 function CompleteFileView({ active = true, annotationReady = true, annotationRange, annotation, commitSha, detail, editing, markdownEditing = false, mediaKind, onContentReady, onEditChange, onRevealLineConsumed, revealLine, scope, sessionId, hostId, source, version }: { active?: boolean; annotationReady?: boolean; annotationRange?: FileAnnotationRange; annotation: FileAnnotationModel; commitSha?: string; detail: WorkspaceFileDetail; editing: boolean; markdownEditing?: boolean; mediaKind?: FileMediaKind; onContentReady?: () => void; onEditChange: (content: string) => void; onRevealLineConsumed?: (requestKey: number) => void; revealLine?: { line: number; requestKey: number }; scope: WorkspaceDiffScope; sessionId: string; hostId?: string; source: FilesSource; version: number | string }) {
 	const { t } = useTranslation();
-	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && (detail.deleted || detail.contentTruncated) && !detail.imageMediaType;
+	const needsRevision = !mediaKind && source.kind !== "artifact" && source.kind !== "snapshot" && source.kind !== "memory" && (detail.deleted || detail.contentTruncated) && !detail.imageMediaType;
 	const revision = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ commitSha, path: detail.path, scope, sessionId, hostId, side: detail.deleted ? "before" : "after", source, workspaceVersion: detail.workspaceVersion }),
 		enabled: needsRevision,

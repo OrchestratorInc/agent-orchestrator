@@ -536,6 +536,11 @@ type WorkspaceResolveQuery struct {
 	Path string `query:"path" required:"true" description:"Absolute or workspace-relative file path to classify."`
 }
 
+// MemoryFileQuery is the query string accepted by GET /api/v1/sessions/{sessionId}/memory/file.
+type MemoryFileQuery struct {
+	Path string `query:"path" required:"true" description:"Memory-relative file path to read."`
+}
+
 // WorkspaceTreeQuery is the query string accepted by GET /api/v1/sessions/{sessionId}/workspace/tree.
 type WorkspaceTreeQuery struct {
 	Filter          string `query:"filter,omitempty" description:"Case-insensitive path search across the selected snapshot."`
@@ -1169,7 +1174,7 @@ type ConversationSearchResponse struct {
 // the response never carries a local absolute path.
 type WorkspacePathResolutionResponse struct {
 	SessionID domain.SessionID             `json:"sessionId"`
-	Kind      sessionsvc.WorkspacePathKind `json:"kind" enum:"workspace,artifact,outside"`
+	Kind      sessionsvc.WorkspacePathKind `json:"kind" enum:"workspace,artifact,memory,outside"`
 	Path      string                       `json:"path"`
 }
 

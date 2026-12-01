@@ -21,6 +21,8 @@ const (
 	WorkspacePathKindWorkspace WorkspacePathKind = "workspace"
 	// WorkspacePathKindArtifact is a path inside the session artifact directory.
 	WorkspacePathKindArtifact WorkspacePathKind = "artifact"
+	// WorkspacePathKindMemory is a path inside the session's or project's agent memory directory.
+	WorkspacePathKindMemory WorkspacePathKind = "memory"
 	// WorkspacePathKindOutside is a path in neither root.
 	WorkspacePathKindOutside WorkspacePathKind = "outside"
 )
@@ -70,6 +72,11 @@ func (s *Service) ResolveWorkspacePath(ctx context.Context, id domain.SessionID,
 	}
 	if rel, ok := relativeWithinRoot(artifactDir, target); ok {
 		return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindArtifact, Path: rel}, nil
+	}
+	for _, memRoot := range s.sessionMemoryRoots(ctx, rec) {
+		if rel, ok := relativeWithinRoot(memRoot, target); ok {
+			return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindMemory, Path: rel}, nil
+		}
 	}
 	return WorkspacePathResolution{SessionID: id, Kind: WorkspacePathKindOutside}, nil
 }
