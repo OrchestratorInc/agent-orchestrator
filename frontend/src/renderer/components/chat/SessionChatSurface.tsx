@@ -66,6 +66,7 @@ import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type Workspac
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
+import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
@@ -870,8 +871,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
 					const effort = switchEffort(pendingSwitch);
 					const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode };
-					// The transcript draws the "Switched" line from this while the daemon works.
-					const switchDisplay = currentHarness
+					// The transcript draws the "Switched" line from this while the daemon works,
+					// except on an untouched chat where no prior conversation is being handed over.
+					const hasPriorConversation = Boolean(
+						snapshot && (snapshot.hasMoreBefore || snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
+					);
+					const switchDisplay = currentHarness && hasPriorConversation
 						? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
 						: undefined;
 					// Nothing was sent if the switch fails, so the draft stays editable. A refused
@@ -905,7 +910,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitch}
-				composerNotice={<><SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />{interfaceSwitch?.errorNotice ?? (switchError ? (
+				composerNotice={<><SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} /><SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />{interfaceSwitch?.errorNotice ?? (switchError ? (
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
 						message={apiErrorMessage(switchError)}

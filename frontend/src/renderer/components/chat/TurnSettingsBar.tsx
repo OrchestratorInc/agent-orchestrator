@@ -310,9 +310,17 @@ export function TurnSettingsBar({
 		Boolean(inlineExecutionMode) ||
 		grouped.toggles.length > 0 ||
 		grouped.extra.length > 0;
-	const rememberMode = modeOption
+	const catalogMode = modeOption
 		? modeOption.choices.find((choice) => choice.value === modeOption.currentValue)?.permissionMode
 		: settings.approvalMode ?? "default";
+	// When the ACP provider reports accept-edits for a session whose AO tier is auto or
+	// bypass-permissions (a many-to-one echo: both map to the same accept-edits choice),
+	// remember the effective AO tier rather than the catalog label. An explicit accept-edits
+	// selection — where settings.approvalMode is accept-edits — saves accept-edits as before.
+	const rememberMode = harness === "agy" && catalogMode === "accept-edits" && modeOption &&
+		(settings.approvalMode === "auto" || settings.approvalMode === "bypass-permissions")
+		? settings.approvalMode
+		: catalogMode;
 	// Codex's default is Full access, which the project stores as bypass.
 	const remembered = rememberMode !== undefined && rememberedPermissionMode !== undefined && (
 		rememberedPermissionMode === rememberMode ||
@@ -561,7 +569,7 @@ export function TurnSettingsBar({
 								alert={Boolean(startsInNote)}
 							>
 								{startsInNote ? (
-									<p role="note" className="flex items-start gap-2 px-3 py-2 text-[11px] leading-snug text-destructive">
+									<p role="note" className="flex items-start gap-2 px-3 py-2 text-caption leading-snug text-destructive">
 										<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
 										<span>{startsInNote}</span>
 									</p>
@@ -597,7 +605,7 @@ export function TurnSettingsBar({
 								showCaret
 							>
 								{approvalNote ? (
-									<p role="note" className="px-3 py-2 text-[11px] leading-snug text-muted-foreground">{approvalNote}</p>
+									<p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{approvalNote}</p>
 								) : null}
 								{approvalOrder.filter((mode) => !approvalModes || approvalModes.includes(mode) || approvalUnavailable(mode)).map((mode) => (
 									unified ? (
@@ -630,7 +638,7 @@ export function TurnSettingsBar({
 											{approvalCopy[mode].label}
 										</span>
 										{approvalUnavailable(mode) ? (
-											<span className="ml-auto pl-3 text-[11px] text-muted-foreground">{approvalUnavailable(mode)}</span>
+											<span className="ml-auto pl-3 text-caption text-muted-foreground">{approvalUnavailable(mode)}</span>
 										) : null}
 									</OptionMenuItem>
 									)
@@ -1312,7 +1320,7 @@ function UnavailableLabel({ label, reason }: { label: string; reason?: string })
 	return (
 		<span className="block min-w-0">
 			<span className="block truncate">{label}</span>
-			<span className="block whitespace-normal text-[10px] text-muted-foreground">{reason}</span>
+			<span className="block whitespace-normal text-micro text-muted-foreground">{reason}</span>
 		</span>
 	);
 }
@@ -1450,7 +1458,7 @@ function PermissionRow({
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span className={cn("text-xs", unrestricted ? "text-warning" : "text-foreground")}>{title}</span>
 				{description ? (
-					<span className={cn("text-[11px] leading-snug", unrestricted ? "text-warning/80" : "text-muted-foreground")}>
+					<span className={cn("text-caption leading-snug", unrestricted ? "text-warning/80" : "text-muted-foreground")}>
 						{description}
 					</span>
 				) : null}

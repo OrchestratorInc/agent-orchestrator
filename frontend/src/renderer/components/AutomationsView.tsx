@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ScrollArea } from "radix-ui";
 import { useTranslation } from "react-i18next";
@@ -34,6 +34,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "./ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { CopyButton } from "./chat/CopyButton";
+import { fetchMobileStatus, mobileStatusQueryKey, tunnelUrl } from "./settings/ConnectMobileContent";
 import { formatDuration } from "./SessionMemoryPanel";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
@@ -156,7 +158,7 @@ type ListedAutomation = {
 };
 
 function listLocal(item: Automation): ListedAutomation {
-	return { key: `local:${item.id}`, displayName: item.displayName, enabled: item.enabled, nextRunAt: item.nextRunAt, createdAt: item.createdAt, projectId: item.projectId, local: item };
+	return { key: `local:${item.id}`, displayName: item.displayName, enabled: item.enabled, nextRunAt: item.trigger === "call" ? undefined : item.nextRunAt, createdAt: item.createdAt, projectId: item.projectId, local: item };
 }
 
 function listCloud(item: CloudAutomation): ListedAutomation {
@@ -554,7 +556,7 @@ function AutomationRow({ rowKey, item, projectName, selected, onSelect }: { rowK
 			<div className="min-w-0 flex-1">
 				<h2 className="truncate text-control font-medium leading-5 text-foreground">{item.displayName}</h2>
 				<p className="flex min-w-0 items-center gap-1.5 text-caption leading-5 text-muted-foreground">
-					<span className="truncate">{scheduleLabel(item.rrule)}</span>
+					<span className="truncate">{item.trigger === "call" ? t("automations.whenCalled") : scheduleLabel(item.rrule)}</span>
 					<span aria-hidden="true" className="text-passive">·</span>
 					<span className="truncate">{projectName}</span>
 				</p>
@@ -564,7 +566,7 @@ function AutomationRow({ rowKey, item, projectName, selected, onSelect }: { rowK
 					? t("automations.paused")
 					: failed && failedAt
 						? t("automations.failedOn", { date: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(new Date(failedAt)) })
-						: item.nextRunAt ? displayRelativeTime(new Date(item.nextRunAt), t, locale) : null}
+						: item.nextRunAt && item.trigger !== "call" ? displayRelativeTime(new Date(item.nextRunAt), t, locale) : null}
 			</span>
 		</Pressable>
 	</article>;
@@ -742,24 +744,33 @@ function AutomationDetails({ item, projectName, busy, onClose, onEdit, onDelete,
 				</header>
 				<section className="flex flex-col gap-1">
 					<h3 className={FORM_CAPTION_CLASS}>{t("automations.field.schedule")}</h3>
-					<p className="text-sm text-foreground">
-						{scheduleLabel(item.rrule)}
-						<span aria-hidden="true" className="text-passive"> · </span>
-						<span className="text-muted-foreground">{item.timezone}</span>
-					</p>
-					<p className="text-xs tabular-nums text-muted-foreground">
-						{item.enabled ? t("automations.nextRunAt", { time: item.nextRunAt ? displayRelativeTime(new Date(item.nextRunAt), t, locale) : "—" }) : t("automations.paused")}
-					</p>
-					{blockingRun ? (
-						<div className="flex min-w-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
-							<span className="min-w-0 truncate">{t("automations.waitingForRun", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(blockingRun.scheduledFor)) })}</span>
-							{blockingSessionId ? (
-								<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => void navigate({ to: "/sessions/$sessionId", params: { sessionId: blockingSessionId } })}>
-									<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-								</Button>
+					{item.trigger === "call" ? (
+						<>
+							<p className="text-sm text-foreground">{t("automations.whenCalled")}</p>
+							<HookAddress hookKey={item.hookKey} />
+						</>
+					) : (
+						<>
+							<p className="text-sm text-foreground">
+								{scheduleLabel(item.rrule)}
+								<span aria-hidden="true" className="text-passive"> · </span>
+								<span className="text-muted-foreground">{item.timezone}</span>
+							</p>
+							<p className="text-xs tabular-nums text-muted-foreground">
+								{item.enabled ? t("automations.nextRunAt", { time: item.nextRunAt ? displayRelativeTime(new Date(item.nextRunAt), t, locale) : "—" }) : t("automations.paused")}
+							</p>
+							{blockingRun ? (
+								<div className="flex min-w-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
+									<span className="min-w-0 truncate">{t("automations.waitingForRun", { time: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(blockingRun.scheduledFor)) })}</span>
+									{blockingSessionId ? (
+										<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => void navigate({ to: "/sessions/$sessionId", params: { sessionId: blockingSessionId } })}>
+											<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+										</Button>
+									) : null}
+								</div>
 							) : null}
-						</div>
-					) : null}
+						</>
+					)}
 				</section>
 				<section className="flex flex-col gap-1">
 					<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
@@ -1033,6 +1044,11 @@ type AutomationFormSubmit = CloudAutomationFormSubmit | {
 	effort?: string;
 	timezone?: string;
 	rrule?: string;
+	trigger?: "schedule" | "call";
+	hookSecret?: string;
+	hookSignatureHeader?: string;
+	hookFilters?: string[];
+	hookDedupeKey?: string;
 };
 type AutomationFormDialogProps = {
 	open: boolean;
@@ -1125,6 +1141,11 @@ function AutomationFormDialog({
 		legacyRaw: null,
 	}));
 	const [initialSchedule, setInitialSchedule] = useState<ScheduleFields | null>(null);
+	const [calling, setCalling] = useState(false);
+	const [hookSecret, setHookSecret] = useState("");
+	const [hookHeader, setHookHeader] = useState("");
+	const [hookFilters, setHookFilters] = useState("");
+	const [hookDedupeKey, setHookDedupeKey] = useState("");
 	const [validationErrors, setValidationErrors] = useState<AutomationValidationErrors>({});
 
 	function patchSchedule(patch: Partial<ScheduleFields>) {
@@ -1161,6 +1182,11 @@ function AutomationFormDialog({
 		setEffort(automation?.effort ?? "");
 		setDeleteSessionOnComplete(cloudAutomation?.deleteSessionOnComplete ?? false);
 		setModelValid(true);
+		setCalling(automation?.trigger === "call");
+		setHookSecret("");
+		setHookHeader(automation?.hookSignatureHeader ?? "");
+		setHookFilters((automation?.hookFilters ?? []).join("\n"));
+		setHookDedupeKey(automation?.hookDedupeKey ?? "");
 		const defaultTime = nowLocalHHMM();
 		const [defaultHour, defaultMinute] = defaultTime.split(":");
 		const nextSchedule = edited
@@ -1184,7 +1210,7 @@ function AutomationFormDialog({
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open, automation, cloudAutomation, initialTemplateId]);
 
-	const nextRun = schedule.legacyRaw || (edited && edited.timezone !== localTimezone())
+	const nextRun = calling || schedule.legacyRaw || (edited && edited.timezone !== localTimezone())
 		? null
 		: nextScheduledRun(schedule);
 	// Re-render when the shown run passes or the day turns, so Next run and its
@@ -1291,9 +1317,9 @@ function AutomationFormDialog({
 		if (!name.trim()) nextErrors.name = t("automations.validation.name");
 		if (!prompt.trim()) nextErrors.prompt = t("automations.validation.prompt");
 		else if (new TextEncoder().encode(prompt.trim()).length > 4096) nextErrors.prompt = t("automations.validation.promptBytes");
-		if (schedule.preset !== "custom") {
+		if (!calling && schedule.preset !== "custom") {
 			if (!parseTimeValue(schedule.time)) nextErrors.time = t("automations.validation.time");
-		} else {
+		} else if (!calling) {
 			if (!parseHourMinute(schedule.hour, schedule.minute)) {
 				nextErrors.hour = t("automations.validation.hour");
 				nextErrors.minute = t("automations.validation.minute");
@@ -1322,7 +1348,7 @@ function AutomationFormDialog({
 			: {
 					project_id: projectId,
 					// Telemetry still files Weekdays under custom, where it lived before it was a preset.
-					schedule_preset: schedule.preset === "weekdays" ? "custom" : schedule.preset,
+					...(calling ? {} : { schedule_preset: schedule.preset === "weekdays" ? "custom" : schedule.preset }),
 					prompt_length_bucket: automationPromptLengthBucket(prompt.trim()),
 				};
 		try {
@@ -1343,13 +1369,20 @@ function AutomationFormDialog({
 				runsOn: "local",
 				// Kind is not a form choice: automations are workers, and editing
 				// leaves the stored kind untouched.
-				...(editing ? {} : { projectId, timezone, templateId, useCase: template?.useCase ?? "unknown", kind: "worker" as const }),
+				...(editing ? {} : { projectId, ...(calling ? { trigger: "call" as const } : { timezone }), templateId, useCase: template?.useCase ?? "unknown", kind: "worker" as const }),
 				displayName: name,
 				prompt,
 				...tuning,
 				// A new pin resets omitted backend fields, so persist the complete tuple.
 				...(harnessChanged && selectedHarness ? { harness: selectedHarness, model, mode, effort } : {}),
-				...(scheduleChanged ? { rrule: nextRRule } : {}),
+				...(calling
+					? {
+							hookSignatureHeader: hookHeader.trim(),
+							hookFilters: hookFilters.split("\n").map((line) => line.trim()).filter(Boolean),
+							hookDedupeKey: hookDedupeKey.trim(),
+							...(hookSecret || !hookHeader.trim() ? { hookSecret } : {}),
+						}
+					: scheduleChanged ? { rrule: nextRRule } : {}),
 			});
 		} catch (error) {
 			if (!funnel) throw error;
@@ -1406,7 +1439,7 @@ function AutomationFormDialog({
 								aria-invalid={Boolean(validationErrors.prompt) || undefined}
 								aria-describedby={validationErrors.prompt ? `${AUTOMATION_FIELD_IDS.prompt}-error` : undefined}
 								onChange={(event) => { setPrompt(event.target.value); if (event.target.value.trim()) clearValidationError("prompt"); }}
-								className="min-h-0 w-full flex-1 resize-none bg-transparent text-[13px] leading-5 outline-none"
+								className="min-h-0 w-full flex-1 resize-none bg-transparent text-control leading-5 outline-none"
 							/>
 						</div>
 						{validationErrors.prompt ? <p id={`${AUTOMATION_FIELD_IDS.prompt}-error`} className={onboardingFieldErrorClass}>{validationErrors.prompt}</p> : null}
@@ -1420,7 +1453,7 @@ function AutomationFormDialog({
 									icon={isCloud ? Cloud : Laptop}
 									label={t("automations.field.runsOn")}
 									value={runsOn}
-									onValueChange={(value) => { setRunsOn(value as RunsOn); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); }}
+									onValueChange={(value) => { setRunsOn(value as RunsOn); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); }}
 									options={[
 										{ value: "local", label: t("automations.runsOn.local") },
 										{ value: "cloud", label: t("automations.runsOn.cloud") },
@@ -1511,23 +1544,25 @@ function AutomationFormDialog({
 								<AutomationSelect
 									icon={Repeat}
 									label={t("automations.field.schedule")}
-									value={schedule.preset}
+									value={calling ? "call" : schedule.preset}
 									onValueChange={(value) => {
-										patchSchedule({ preset: value as ScheduleFields["preset"] });
+										setCalling(value === "call");
+										if (value !== "call") patchSchedule({ preset: value as ScheduleFields["preset"] });
 										clearValidationError("time");
 										clearValidationError("hour");
 										clearValidationError("minute");
 										clearValidationError("monthDay");
 									}}
-									options={[
+									options={editing && calling ? [{ value: "call", label: t("automations.whenCalled") }] : [
 										{ value: "daily", label: t("automations.schedule.daily") },
 										{ value: "weekdays", label: t("automations.customFrequency.weekdays") },
 										{ value: "weekly", label: t("automations.schedule.weekly") },
 										{ value: "custom", label: t("automations.schedule.custom") },
+										...(editing || isCloud ? [] : [{ value: "call", label: t("automations.whenCalled") }]),
 									]}
 								/>
 							</Field>
-							{schedule.preset === "weekly" ? (
+							{!calling && schedule.preset === "weekly" ? (
 								<Field label={t("automations.field.weekday")} hideLabel>
 									<AutomationSelect
 										icon={CalendarClock}
@@ -1541,7 +1576,7 @@ function AutomationFormDialog({
 									/>
 								</Field>
 							) : null}
-							{schedule.preset !== "custom" ? (
+							{!calling && schedule.preset !== "custom" ? (
 								<Field label={t("automations.field.localTime")} id={AUTOMATION_FIELD_IDS.time} error={validationErrors.time} hideLabel>
 									<div className="relative">
 									<Clock aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-icon-sm -translate-y-1/2 text-muted-foreground" />
@@ -1566,7 +1601,36 @@ function AutomationFormDialog({
 									</div>
 								</Field>
 							) : null}
-						{schedule.preset === "custom" ? (
+						{calling ? (
+							<>
+								<Field label={t("automations.hook.address")}>
+									<HookAddress hookKey={automation?.hookKey} inForm />
+								</Field>
+								<p className={onboardingFieldHintClass}>{t("automations.hook.promptHint", { example: "{{body.issue.title}}" })}</p>
+								<div className="grid grid-cols-2 gap-3">
+									<Field label={t("automations.hook.secret")} id="automation-hook-secret">
+										<Input id="automation-hook-secret" type="password" autoComplete="off" value={hookSecret} placeholder={automation?.hookSecretSet ? t("automations.hook.secretKept") : undefined} onChange={(event) => setHookSecret(event.target.value)} />
+									</Field>
+									<Field label={t("automations.hook.signatureHeader")} id="automation-hook-header">
+										<Input id="automation-hook-header" autoComplete="off" spellCheck={false} className="font-mono" placeholder="X-Hub-Signature-256" value={hookHeader} onChange={(event) => setHookHeader(event.target.value)} />
+									</Field>
+								</div>
+								<Field label={t("automations.hook.filters")} id="automation-hook-filters">
+									<textarea
+										id="automation-hook-filters"
+										spellCheck={false}
+										placeholder="body.action=opened"
+										value={hookFilters}
+										onChange={(event) => setHookFilters(event.target.value)}
+										data-field="textarea"
+										className="min-h-16 w-full resize-y rounded-md border border-transparent bg-input/50 px-3 py-2 font-mono text-control leading-5 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+									/>
+								</Field>
+								<Field label={t("automations.hook.dedupeKey")} id="automation-hook-dedupe">
+									<Input id="automation-hook-dedupe" autoComplete="off" spellCheck={false} className="font-mono" placeholder="{{headers.X-GitHub-Delivery}}" value={hookDedupeKey} onChange={(event) => setHookDedupeKey(event.target.value)} />
+								</Field>
+							</>
+						) : schedule.preset === "custom" ? (
 							<div className="grid grid-cols-2 gap-3">
 								<div className="col-span-2"><Field label={t("automations.field.frequency")}>
 									<AutomationSelect
@@ -1657,7 +1721,7 @@ function AutomationFormDialog({
 								</Field>
 							</div>
 						) : null}
-						<p className={onboardingFieldHintClass}>{t("automations.timezone", { timezone })}</p>
+						{calling ? null : <p className={onboardingFieldHintClass}>{t("automations.timezone", { timezone })}</p>}
 						</section>
 						{isCloud ? (
 							// What the switch does is visible help it is described by, as a Settings
@@ -1692,6 +1756,29 @@ function AutomationFormDialog({
 				</form>
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+function HookAddress({ hookKey, inForm = false }: { hookKey?: string; inForm?: boolean }) {
+	const { t } = useTranslation();
+	const status = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus });
+	if (!status.data) return null;
+	const base = tunnelUrl(status.data);
+	if (!base) {
+		return (
+			<span className="flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground">
+				{t("automations.hook.needsRemote")}
+				{inForm ? null : <Button type="button" size="sm" variant="quiet" onClick={() => useUiStore.getState().openGlobalSettings("mobile", { preserveProject: true })}>{t("automations.hook.turnOnRemote")}</Button>}
+			</span>
+		);
+	}
+	if (!hookKey) return <span className="text-caption text-muted-foreground">{t("automations.hook.addressAfterCreate")}</span>;
+	const url = `${base}/hooks/${hookKey}`;
+	return (
+		<span className="flex min-w-0 items-center gap-1">
+			<code className="truncate font-mono text-caption text-foreground">{url}</code>
+			<CopyButton compact text={url} label={t("automations.hook.copyAddress")} copiedLabel={t("automations.hook.copied")} />
+		</span>
 	);
 }
 

@@ -49,6 +49,9 @@ const (
 type Config struct {
 	DataDir string
 	Log     *slog.Logger
+	// AOCommand is the ao executable a lease's command runs to start its
+	// device again after it was shut down for going unused; empty is "ao".
+	AOCommand string
 }
 
 // Provider is the local DeviceProvider.
@@ -109,7 +112,10 @@ type hubProcess struct {
 	ready atomic.Bool
 }
 
-var _ ports.DeviceProvider = (*Provider)(nil)
+var (
+	_ ports.DeviceProvider      = (*Provider)(nil)
+	_ ports.DeviceAgentActivity = (*Provider)(nil)
+)
 
 // New returns a provider that starts nothing until EnsureReady.
 func New(cfg Config) *Provider {
@@ -1014,6 +1020,8 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 	helperBoot := ""
 	if expected {
 		helperBoot = p.currentBoots(ctx)[device.ID]
+		// The device service records it as the boot AO started.
+		device.BootID = helperBoot
 	}
 	if device.Platform == ports.DevicePlatformIOS {
 		// Booting alone does not attach a stream helper; the grid start does
@@ -1365,8 +1373,12 @@ func (p *Provider) AgentControl(device ports.DeviceInfo, sessionID string) (port
 	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(device.ID) {
 		return ports.DeviceAgentControl{}, fmt.Errorf("session or device id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.stateRoot(), "leases", sessionID, "agent-device")
-	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", "ao-" + sessionID}); err != nil {
+	path := filepath.Join(p.leaseDir(sessionID), "agent-device")
+	aoCommand := p.cfg.AOCommand
+	if aoCommand == "" {
+		aoCommand = "ao"
+	}
+	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", "ao-" + sessionID}, aoCommand, sessionID); err != nil {
 		return ports.DeviceAgentControl{}, err
 	}
 	return ports.DeviceAgentControl{Command: path}, nil
@@ -1379,11 +1391,171 @@ func (p *Provider) RevokeControl(sessionID string) error {
 	if !safeLeaseToken.MatchString(sessionID) {
 		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.stateRoot(), "leases", sessionID, "agent-device")
+	path := filepath.Join(p.leaseDir(sessionID), "agent-device")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
-	return writeRevokedWrapper(path)
+	// The command is revoked whatever happens to the marker: a released lease's
+	// command must not wake or drive the device again.
+	var markerErr error
+	if err := os.Remove(filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)); err != nil && !os.IsNotExist(err) {
+		markerErr = fmt.Errorf("remove the asleep marker: %w", err)
+	}
+	return errors.Join(writeRevokedWrapper(path), markerErr)
+}
+
+// deviceTools are the programs an agent builds, runs and drives a device with
+// outside AO (step 2 of the device guide): one of them naming the device's id
+// means work is under way on it.
+var deviceTools = map[string]bool{
+	"xcodebuild": true, "xcrun": true, "simctl": true, "adb": true,
+	"node": true, "maestro": true, "idb": true, "fastlane": true,
+}
+
+// DeviceInUse reports whether a build, test, install or log tool outside AO
+// is running against the device now: xcodebuild -destination id=<udid>, simctl
+// or adb naming it, npx expo run:ios --device <udid>, and the like. AO's own
+// processes (the daemon, the device hub, agent-device) do not count, nor do
+// the processes inside a simulator, whose paths hold its UDID too. A process
+// table that cannot be read counts as in use: unknown, so not shut down.
+func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) bool {
+	if device.ID == "" {
+		return false
+	}
+	out, err := p.run(ctx, "ps", "-axww", "-o", "pid=,ppid=,args=")
+	if err != nil {
+		return true
+	}
+	type proc struct {
+		ppid int
+		args string
+	}
+	procs := map[int]proc{}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(fields[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		procs[pid] = proc{ppid: ppid, args: strings.Join(fields[2:], " ")}
+	}
+	// isTool reads the program, or the script an interpreter runs (maestro and
+	// other tools are shell scripts: /bin/sh /usr/local/bin/maestro test ...).
+	isTool := func(args string) bool {
+		words := strings.Fields(args)
+		for i := 0; i < len(words) && i < 2; i++ {
+			if deviceTools[filepath.Base(words[i])] {
+				return true
+			}
+		}
+		return false
+	}
+	// aoHelper reads the program or script the same way: the device hub's
+	// entry point, or agent-device (its pinned entry point, AO's shim, or a
+	// lease's command). An argument that merely mentions them (a project under
+	// /work/agent-device-tests) does not count.
+	aoHelper := func(args string) bool {
+		words := strings.Fields(args)
+		for i := 0; i < len(words) && i < 2; i++ {
+			w := words[i]
+			switch filepath.Base(w) {
+			case "agent-device", "agent-device.mjs":
+				return true
+			case "cli.mjs":
+				if strings.Contains(w, "/expo-device-hub/") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	// ours reports whether a tool process is AO's own work: under the device
+	// hub or agent-device, or one the daemon itself ran (xcrun simctl ..., and
+	// the simctl that xcrun starts), reached from the daemon through tools
+	// only. An agent's tools descend from the daemon too, through its pty or
+	// chat host and the agent's shell, and are not AO's.
+	self := os.Getpid()
+	ours := func(pid int) bool {
+		toolsOnly := true
+		for range 64 { // a cycle or a deep tree is not AO's
+			pr, ok := procs[pid]
+			if !ok || pid <= 1 {
+				return false
+			}
+			if aoHelper(pr.args) {
+				return true
+			}
+			if !isTool(pr.args) {
+				toolsOnly = false
+			}
+			if pr.ppid == self {
+				return toolsOnly
+			}
+			pid = pr.ppid
+		}
+		return false
+	}
+	names := []string{device.ID}
+	if device.Platform == ports.DevicePlatformIOS && device.Name != "" {
+		names = append(names, "name="+device.Name)
+	}
+	for pid, pr := range procs {
+		if !isTool(pr.args) {
+			continue
+		}
+		named := false
+		for _, n := range names {
+			if strings.Contains(pr.args, n) {
+				named = true
+				break
+			}
+		}
+		if named && !ours(pid) {
+			return true
+		}
+	}
+	return false
+}
+
+// leaseDir holds one session's agent command and its activity files.
+func (p *Provider) leaseDir(sessionID string) string {
+	return filepath.Join(p.stateRoot(), "leases", sessionID)
+}
+
+// AgentLastUsed is when the session's agent last ran its device command: the
+// command touches a file each run.
+func (p *Provider) AgentLastUsed(sessionID string) time.Time {
+	if !safeLeaseToken.MatchString(sessionID) {
+		return time.Time{}
+	}
+	info, err := os.Stat(filepath.Join(p.leaseDir(sessionID), leaseUsedFile))
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// SetAgentAsleep marks the session's device asleep, so its command starts it
+// again before running, or awake.
+func (p *Provider) SetAgentAsleep(sessionID string, asleep bool) error {
+	if !safeLeaseToken.MatchString(sessionID) {
+		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
+	}
+	marker := filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)
+	if !asleep {
+		if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(p.leaseDir(sessionID), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, nil, 0o600)
 }
 
 // ReleaseControl closes agent-device sessions AO opened on this device for
