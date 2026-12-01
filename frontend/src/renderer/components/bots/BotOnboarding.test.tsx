@@ -37,7 +37,7 @@ describe("BotOnboarding", () => {
 
 	it("picks a character, colour and name in a pop-up, then opens the new bot's page", async () => {
 		render(<BotOnboarding />);
-		expect(screen.getByRole("dialog", { name: "Pick your bot" })).toBeInTheDocument();
+		expect(screen.getByRole("dialog", { name: "Name your bot" })).toBeInTheDocument();
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Bot 2");
 		expect(screen.getByText("Conductor")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Next character" }));
