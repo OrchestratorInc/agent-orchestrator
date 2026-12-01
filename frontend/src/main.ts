@@ -71,6 +71,7 @@ import { discoverMacTerminalApps } from "./main/mac-terminal-apps";
 import { registerCliLinkIpc } from "./main/cli-link-ipc";
 import { registerCliShadowIpc } from "./main/cli-shadow-ipc";
 import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
+import { createLoginShellRunner } from "./main/login-shell-runner";
 import { cliShadowEnabled } from "./shared/cli-shadow";
 import { registerDictationIpc } from "./main/dictation";
 import { launchCommand } from "./main/launch-command";
@@ -131,6 +132,7 @@ import {
 	SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL,
 	SET_TERMINAL_FOCUSED_CHANNEL,
 	SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL,
+	SET_ARTIFACT_ESCAPE_ARMED_CHANNEL,
 	APP_MENU_ACTION_CHANNEL,
 	APP_MENU_COMMAND_IDS,
 	SET_APP_MENU_AVAILABILITY_CHANNEL,
@@ -144,7 +146,7 @@ import {
 import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeSessionDeepLink } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
-import { createDesktopQuitController } from "./main/desktop-quit";
+import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
 import { createQuitConfirmController } from "./main/quit-confirm";
 import {
@@ -235,6 +237,7 @@ import { createBrowserCloseDiagnostics } from "./main/browser-close-diagnostics"
 import { repairBrowserProfileCookies } from "./main/browser-cookie-repair";
 import { browserProfilePartition } from "./shared/browser-profiles";
 import { createBrowserProfileStore } from "./main/browser-profile-store";
+import { createProjectBrowserTemporaryLookup } from "./main/browser-project-policy";
 import { defaultBrowserProfileName } from "./main/browser-default-profile-name";
 import { BrowserHistoryStore } from "./main/browser-history-store";
 import { createAwakeTrayMonitor } from "./main/awake-tray";
@@ -257,6 +260,7 @@ import { registerBrowserVaultIpc } from "./main/browser-vault-ipc";
 import { VaultStore } from "./main/browser-vault-store";
 import { vaultPlatformSupported } from "./main/browser-vault";
 import { createWindowComposition, type WindowComposition } from "./main/window-composition";
+import { captureWindowState, readWindowState, resolveRestoredWindowState, writeWindowState } from "./main/window-state";
 import { AgentBrowserRuntime } from "./main/agent-browser-runtime";
 import { sameBrowserRuntimeIdentity, type BrowserRuntimeIdentity } from "./main/browser-runtime-identity";
 import { connectSupervisor, type SupervisorLinkHandle } from "./main/supervisor-link";
@@ -659,6 +663,8 @@ let terminalFocused = false;
 let terminalFontSizeFocused = false;
 // An artifact viewer that can zoom is under the pointer or holds focus.
 let artifactZoomEngaged = false;
+// A full-screen artifact viewer or artifact preview is open.
+let artifactEscapeArmed = false;
 let chatDraftRisks: ChatDraftBoundaryKind[] = [];
 let chatDraftDialog: ChatDraftDialogCopy | undefined;
 let chatDraftQuitConfirmed = false;
@@ -930,7 +936,11 @@ const WINDOW_SHOW_FALLBACK_MS = 2_500;
 /** Windows created hidden whose showWhenRendererLoaded has not shown them yet. */
 const windowsAwaitingFirstShow = new WeakSet<BaseWindow>();
 
-function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void {
+function showWhenRendererLoaded(
+	window: BaseWindow,
+	contents: WebContents,
+	restore?: { maximized?: boolean; fullscreen?: boolean },
+): void {
 	let shown = false;
 	windowsAwaitingFirstShow.add(window);
 	const show = () => {
@@ -938,8 +948,12 @@ function showWhenRendererLoaded(window: BaseWindow, contents: WebContents): void
 		shown = true;
 		windowsAwaitingFirstShow.delete(window);
 		clearTimeout(fallback);
-		if (window.isDestroyed() || window.isVisible()) return;
+		if (window.isDestroyed() || window.isVisible() || browserQuitRequested || agentQuitCleanupPromise || agentQuitCleanupComplete) return;
 		window.show();
+		// Apply maximize/fullscreen only on first show: calling maximize() on a
+		// hidden BaseWindow shows it prematurely before the renderer has loaded.
+		if (restore?.maximized) window.maximize();
+		if (restore?.fullscreen) window.setFullScreen(true);
 	};
 	const fallback = setTimeout(show, WINDOW_SHOW_FALLBACK_MS);
 	contents.once("did-finish-load", show);
@@ -1179,6 +1193,9 @@ async function disposeAllBrowserViewHosts(): Promise<void> {
 	}
 }
 
+// Cached UI locale from startup so createWindowInternal avoids a duplicate disk read.
+let cachedUiLocale = DEFAULT_UI_SETTINGS.locale;
+
 async function createWindowInternal(): Promise<void> {
 	await disposeAllBrowserViewHosts();
 	const agentBrowserRuntime = new AgentBrowserRuntime({
@@ -1189,7 +1206,10 @@ async function createWindowInternal(): Promise<void> {
 		dataDir: path.join(os.homedir(), ".ao", ...(app.isPackaged ? ["br"] : ["dev", "br"])),
 		log: (message) => console.log(`AO: ${message}`),
 	});
-	await agentBrowserRuntime.prepare();
+	// Stale socket/dir scavenging runs in the background; run() awaits it if still in flight.
+	void agentBrowserRuntime.prepare().catch((error: unknown) => {
+		if (!browserQuitRequested) console.warn("AO: browser runtime cleanup failed:", error);
+	});
 	if (browserQuitRequested) {
 		await agentBrowserRuntime.dispose();
 		return;
@@ -1197,11 +1217,7 @@ async function createWindowInternal(): Promise<void> {
 	const browserProfileStore = await createBrowserProfileStore({ stateDir: browserProfileStateDir() });
 	// Agents start in a persistent profile, so a site the user signed in to once
 	// stays signed in for the next session. Temporary stays a per-session choice.
-	const settingsRunFile = runFilePath();
-	const profileLocale = settingsRunFile
-		? (await readUiSettings(path.dirname(settingsRunFile)).catch(() => DEFAULT_UI_SETTINGS)).locale
-		: DEFAULT_UI_SETTINGS.locale;
-	await browserProfileStore.ensureDefaultProfile(defaultBrowserProfileName(profileLocale)).catch((error: unknown) => {
+	await browserProfileStore.ensureDefaultProfile(defaultBrowserProfileName(cachedUiLocale)).catch((error: unknown) => {
 		console.warn(`AO: could not create the default browser profile: ${(error as Error).message}`);
 	});
 	// In the background: this must never hold up the window.
@@ -1220,10 +1236,19 @@ async function createWindowInternal(): Promise<void> {
 		historyStore: browserHistoryStore,
 		fromPartition: (partition) => session.fromPartition(partition),
 	});
-	await profileImporter.initialize();
+	// Stale staging-dir cleanup runs in the background so it never delays window creation.
+	void profileImporter.initialize().catch((error: unknown) => {
+		if (!browserQuitRequested) console.warn("AO: browser profile importer cleanup failed:", error);
+	});
+	const restoredWindowState = resolveRestoredWindowState(
+		readWindowState(app.getPath("userData")),
+		screen.getAllDisplays(),
+		{ minWidth: 960, minHeight: 640 },
+	);
 	const windowOptions: Electron.BaseWindowConstructorOptions = {
-		width: 1320,
-		height: 860,
+		width: restoredWindowState?.bounds.width ?? 1320,
+		height: restoredWindowState?.bounds.height ?? 860,
+		...(restoredWindowState ? { x: restoredWindowState.bounds.x, y: restoredWindowState.bounds.y } : {}),
 		minWidth: 960,
 		minHeight: 640,
 		title: app.isPackaged ? APP_DISPLAY_NAME : `${APP_DISPLAY_NAME} (dev)`,
@@ -1423,6 +1448,10 @@ async function createWindowInternal(): Promise<void> {
 		// for exit feedback first; hidden helper windows do not count. On macOS only a real quit asks (before-quit).
 		if (process.platform !== "darwin" && BaseWindow.getAllWindows().every((other) => other === mainWindow || !other.isVisible()) && exitFeedbackGate.intercept(() => mainWindow?.close())) {
 			event.preventDefault();
+			return;
+		}
+		if (mainWindow && !mainWindow.isDestroyed()) {
+			writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
 		}
 	});
 	// Windows shutdown or log off: never hold it.
@@ -1461,6 +1490,7 @@ async function createWindowInternal(): Promise<void> {
 		() => terminalFontSizeFocused,
 		() => artifactZoomEngaged,
 		(id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
+		() => artifactEscapeArmed,
 	);
 
 	browserViewHost = createBrowserViewHost({
@@ -1482,6 +1512,9 @@ async function createWindowInternal(): Promise<void> {
 		credentialFiller: browserCredentialFiller,
 		isCloseShellTerminalShortcutEnabled: () => closeShellTerminalShortcutEnabled,
 		browserProfileStore,
+		isProjectBrowserTemporary: createProjectBrowserTemporaryLookup({
+			daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
+		}),
 		browserHistoryStore,
 		browserDownloadManager: createBrowserDownloadManager({
 			downloadsDirectory: app.getPath("downloads"),
@@ -1527,7 +1560,10 @@ async function createWindowInternal(): Promise<void> {
 	}
 
 	mainWindow.once("show", () => launchTiming.mark("windowShown"));
-	showWhenRendererLoaded(mainWindow, shellWebContents);
+	showWhenRendererLoaded(mainWindow, shellWebContents, {
+		maximized: restoredWindowState?.maximized,
+		fullscreen: restoredWindowState?.fullscreen,
+	});
 	void shellWebContents.loadURL(rendererUrl());
 
 	if (isDev && process.env.AO_OPEN_DEVTOOLS === "1") {
@@ -1579,12 +1615,18 @@ async function createWindowInternal(): Promise<void> {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
+		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("did-start-loading", () => {
 		terminalFocused = false;
 		terminalFontSizeFocused = false;
 		artifactZoomEngaged = false;
 		trayLifecycle.clear();
+	});
+	// Main frame only: did-start-loading also fires when an artifact's iframe
+	// loads, which would disarm Escape while its viewer or preview is open.
+	shellWebContents.on("did-navigate", () => {
+		artifactEscapeArmed = false;
 	});
 	shellWebContents.on("render-process-gone", () => {
 		trayLifecycle.clear();
@@ -1827,43 +1869,9 @@ function telemetryOverrides(): Record<string, string> {
 	};
 }
 
-// Run the user's login shell to dump its env. stdin is ignored so an rc that
-// reads input hits EOF instead of hanging; stderr is ignored to drop banner
-// noise. Never rejects: resolves null on spawn error, non-zero exit, or timeout
-// (SIGKILLed), so the caller degrades to the static PATH floor.
-const loginShellRunner = (timeoutMs: number): ShellRunner => (shellPath, args) =>
-	new Promise((resolve) => {
-		let settled = false;
-		const finish = (value: string | null) => {
-			if (settled) return;
-			settled = true;
-			resolve(value);
-		};
-		let child: ReturnType<typeof spawn>;
-		try {
-			child = spawn(shellPath, args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
-		} catch {
-			finish(null);
-			return;
-		}
-		const timer = setTimeout(() => {
-			child.kill("SIGKILL");
-			finish(null);
-		}, timeoutMs);
-		let stdout = "";
-		// stdout may be typed Readable | null under this stdio config; guard it.
-		child.stdout?.on("data", (chunk: Buffer) => {
-			stdout += chunk.toString("utf8");
-		});
-		child.once("error", () => {
-			clearTimeout(timer);
-			finish(null);
-		});
-		child.once("exit", (code) => {
-			clearTimeout(timer);
-			finish(code === 0 ? stdout : null);
-		});
-	});
+// The login-shell env probe; see main/login-shell-runner.ts for why it runs
+// in its own process group.
+const loginShellRunner = (timeoutMs: number): ShellRunner => createLoginShellRunner(timeoutMs);
 
 const runLoginShell = loginShellRunner(SHELL_ENV_TIMEOUT_MS);
 
@@ -3774,6 +3782,11 @@ ipcMain.on(SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL, (event, engaged: unknown) => {
 	artifactZoomEngaged = engaged;
 });
 
+ipcMain.on(SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, (event, armed: unknown) => {
+	if (event.sender !== getShellWebContents() || typeof armed !== "boolean") return;
+	artifactEscapeArmed = armed;
+});
+
 ipcMain.on(SET_CHAT_DRAFT_RISK_CHANNEL, (event, risks: unknown, dialogCopy: unknown) => {
 	if (event.sender !== getShellWebContents()) return;
 	const parsed = parseChatDraftBoundaryKinds(risks);
@@ -4387,6 +4400,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 		const runFile = runFilePath();
 	const result = !runFile ? coerceUiSettings(settings) : await writeUiSettings(path.dirname(runFile), settings);
 	trayController?.setLocale(result.locale);
+	cachedUiLocale = result.locale;
 	soundNotificationsEnabled = result.soundNotificationsEnabled;
 	terminalShellPreference = result.terminalShell;
 	shellEnvPromise = null;
@@ -5115,18 +5129,20 @@ app.whenReady().then(async () => {
 	}
 
 	// Refresh the marker post-relocation so appPath records the final bundle path;
-	// the sticky installSource preserves the value captured above. A marker-write
-	// failure is non-fatal: log and continue so the app still boots.
-	try {
-		await writeAppStateOnLaunch();
-	} catch (err) {
+	// the sticky installSource preserves the value captured above. Non-fatal and
+	// independent of window creation, so run in the background.
+	void writeAppStateOnLaunch().catch((err) => {
 		console.error("failed to write app-state marker:", err);
-	}
+	});
 
 	const keybindingRunFile = runFilePath();
-	if (keybindingRunFile) {
-		keybindingOverrides = await readKeybindingOverrides(path.dirname(keybindingRunFile));
-	}
+	const settingsDir = keybindingRunFile ? path.dirname(keybindingRunFile) : null;
+	const [loadedKeybindings, initialUiSettings] = await Promise.all([
+		settingsDir ? readKeybindingOverrides(settingsDir) : Promise.resolve<KeybindingOverrides>({}),
+		settingsDir ? readUiSettings(settingsDir) : Promise.resolve({ ...DEFAULT_UI_SETTINGS }),
+	]);
+	keybindingOverrides = loadedKeybindings;
+	cachedUiLocale = initialUiSettings.locale;
 
 	registerRendererProtocol();
 	// A dev build's renderer is http://localhost, which Cloud file hosts refuse to frame; see dev-frame-ancestors.
@@ -5156,9 +5172,6 @@ app.whenReady().then(async () => {
 	};
 	bindArtifactSnapshotsAtStartup(0);
 	applyRuntimeAppIcon();
-	const initialUiSettings = keybindingRunFile
-		? await readUiSettings(path.dirname(keybindingRunFile))
-		: { ...DEFAULT_UI_SETTINGS };
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;
@@ -5294,7 +5307,7 @@ app.whenReady().then(async () => {
 // Full exit drops the supervisor socket, stopping the app-owned daemon after
 // its grace period and stopping agents. Planned updates explicitly detach.
 setUpdateRestartFailureHandler(() => {
-	if (!browserQuitRequested) focusMainWindow();
+	if (!browserQuitRequested && !agentQuitCleanupPromise && !agentQuitCleanupComplete) focusMainWindow();
 });
 
 let updateQuitDeadlineArmed = false;
@@ -5330,6 +5343,13 @@ app.on("before-quit", (event) => {
 		}
 		return;
 	}
+	if (mainWindow && !mainWindow.isDestroyed()) {
+		writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
+	}
+	// Every cancellable prompt (exit feedback, tray hide, unsafe chat draft) has
+	// passed; hide visible windows now so quitting feels immediate while async
+	// daemon, browser, and side-chat teardown runs in the background.
+	hideWindowsForQuit(BaseWindow.getAllWindows());
 	if (!agentQuitCleanupComplete) {
 		event.preventDefault();
 		// Quit has started: a pending crash respawn must not race the agent

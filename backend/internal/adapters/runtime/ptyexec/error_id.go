@@ -1,0 +1,12 @@
+package ptyexec
+
+import "github.com/aoagents/agent-orchestrator/backend/pkg/errid"
+
+// atPlace attaches the place's ID to err for its typed OS cause; nil stays nil.
+// Deferred by Spawn, so every return carries it.
+func atPlace(place errid.Causes, err error) error {
+	if err == nil {
+		return nil
+	}
+	return errid.Wrap(errid.ForCause(place, errid.SharedCause(err)), err)
+}

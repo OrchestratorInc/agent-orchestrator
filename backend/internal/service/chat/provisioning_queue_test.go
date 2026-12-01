@@ -622,10 +622,10 @@ func TestRetryAfterControllerStartedButBeforeDrainKeepsOpeningPrompt(t *testing.
 	if _, err := first.Start(ctx, start); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionFailed, "drain interrupted", time.Now()); err != nil {
+	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionFailed, "drain interrupted", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionProvisioning, "", time.Now()); err != nil {
+	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionProvisioning, "", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// Model daemon replacement: the old controller did not dispatch or clean up.

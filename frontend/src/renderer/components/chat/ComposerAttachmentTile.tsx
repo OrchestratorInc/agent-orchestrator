@@ -17,7 +17,7 @@ const TILE_CLASS = "relative h-14 shrink-0 rounded-lg border border-border bg-in
 const SQUARE_CLASS = "size-14 overflow-hidden rounded-[inherit]";
 
 /**
- * A tile's corner remove control: a solid disc ringed in the composer's color,
+ * A tile's corner remove control: a solid disc with the tile's own border,
  * so it reads over any picture. Its look lives in `.composer-tile-remove`:
  * the `secondary` button fill turns clear in a translucent window.
  */
