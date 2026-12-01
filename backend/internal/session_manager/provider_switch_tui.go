@@ -154,7 +154,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 			_ = m.store.UpdateSession(ctx, source)
 			return &domain.ProviderSwitchError{
 				Kind:   domain.ProviderSwitchRefusalRecoveryRequired,
-				Detail: fmt.Sprintf("%s and source restoration also failed: %s; %v", what, causeDetail(cause), restoreErr),
+				Detail: fmt.Sprintf("%s and source restoration also failed: %s; %s", what, causeDetail(cause), causeDetail(restoreErr)),
 				Cause:  errors.Join(cause, restoreErr),
 			}
 		}

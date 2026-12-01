@@ -207,3 +207,58 @@ func TestCheckTerminalLaunch(t *testing.T) {
 		t.Fatalf("no launcher: %v, want nil", err)
 	}
 }
+
+// writeSecondLauncher writes a launcher at the installer's HERMES_HOME
+// location beside the one fakeNativeBinary made.
+func writeSecondLauncher(t *testing.T, first, script string) string {
+	t.Helper()
+	home := filepath.Dir(filepath.Dir(filepath.Dir(first)))
+	second := filepath.Join(home, ".hermes", "hermes-agent", ".hermes", "bin", "hermes")
+	if err := os.MkdirAll(filepath.Dir(second), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return second
+}
+
+// Caught in review: a launcher whose --version fails could be a qualified
+// install, so a newer-line one beside it must not take over Chat, and the
+// terminal must not tell the user to install the release they may have.
+func TestUnreadableLauncherIsNotPassedOverForNewerLine(t *testing.T) {
+	newer := fakeNativeBinary(t)
+	if err := os.WriteFile(newer, []byte("#!/bin/sh\necho 'Hermes Agent v0.24.0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSecondLauncher(t, newer, "#!/bin/sh\necho 'Traceback (most recent call last):' >&2\nexit 1\n")
+	if path, err := New().ResolveBinary(t.Context()); path != "" || !errors.Is(err, ports.ErrAgentBinaryIdentityUnknown) {
+		t.Fatalf("ResolveBinary = %q, %v; want identity unknown, not the newer line", path, err)
+	}
+	if err := New().CheckTerminalLaunch(t.Context()); err != nil {
+		t.Fatalf("CheckTerminalLaunch = %v; want nil, so the launch reports the real failure", err)
+	}
+}
+
+// A launcher that reports an older, unsupported line is not a qualified
+// install, so it does not hold Chat back from a newer-line one.
+func TestUnsupportedOlderLineDoesNotHideNewerLine(t *testing.T) {
+	newer := fakeNativeBinary(t)
+	if err := os.WriteFile(newer, []byte("#!/bin/sh\necho 'Hermes Agent v0.24.0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSecondLauncher(t, newer, "#!/bin/sh\necho 'Hermes Agent v0.20.9'\n")
+	if path, err := New().ResolveBinary(t.Context()); err != nil || path != newer {
+		t.Fatalf("ResolveBinary = %q, %v; want the newer-line launcher %q", path, err, newer)
+	}
+}
+
+// nativeReleaseSupport treats the last entry as the newest qualified line.
+func TestQualifiedReleaseLinesAscend(t *testing.T) {
+	for i := 1; i < len(qualifiedReleaseLines); i++ {
+		prev, cur := qualifiedReleaseLines[i-1], qualifiedReleaseLines[i]
+		if cur[0] < prev[0] || (cur[0] == prev[0] && cur[1] <= prev[1]) {
+			t.Fatalf("qualifiedReleaseLines[%d] = v%d.%d does not follow v%d.%d; keep the list ascending", i, cur[0], cur[1], prev[0], prev[1])
+		}
+	}
+}

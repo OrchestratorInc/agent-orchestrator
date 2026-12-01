@@ -67,3 +67,44 @@ func TestTUISwitchToATerminalRefusedReleaseLeavesTheSourceRunning(t *testing.T) 
 		t.Fatalf("harness = %q, want the source agent kept", got)
 	}
 }
+
+// terminalCheckAgent answers the terminal launch check with err.
+type terminalCheckAgent struct {
+	recordingAgent
+	err error
+}
+
+func (a *terminalCheckAgent) CheckTerminalLaunch(context.Context) error { return a.err }
+
+// The preflight refuses only a launch the adapter refused. A check that
+// cannot answer (a slow first probe, a failed resolve) leaves the decision to
+// the launch, like the binary check does.
+func TestPreflightTUISwitchTargetTerminalLaunchCheck(t *testing.T) {
+	refused := fmt.Errorf("hermes: /home/u/.local/bin/hermes: %w", &ports.LaunchRefusedError{Message: terminalRefusedMessage})
+	for _, tc := range []struct {
+		name    string
+		err     error
+		refuses bool
+	}{
+		{name: "refused", err: refused, refuses: true},
+		{name: "cannot answer", err: fmt.Errorf("hermes: native identity check timed out: %w", context.DeadlineExceeded)},
+		{name: "allowed", err: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := preflightTUISwitchTarget(t.Context(), domain.HarnessHermes, &terminalCheckAgent{err: tc.err}, "")
+			if !tc.refuses {
+				if err != nil {
+					t.Fatalf("preflight = %v, want nil", err)
+				}
+				return
+			}
+			var refusal *domain.ProviderSwitchError
+			if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnavailable || refusal.Detail != terminalRefusedMessage {
+				t.Fatalf("preflight = %v, want an unavailable refusal with the fixed message", err)
+			}
+			if !errors.Is(err, refused) {
+				t.Fatalf("preflight cause = %v, want the adapter's error kept for the log", err)
+			}
+		})
+	}
+}

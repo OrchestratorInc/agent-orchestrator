@@ -124,6 +124,9 @@ type resolvedLauncher struct {
 // never moves existing terminal sessions onto it.
 func (*Plugin) resolveRelease(ctx context.Context) (resolvedLauncher, error) {
 	timedOut := false
+	// unverified is set when a launcher that could be on a qualified line
+	// would not confirm its version.
+	unverified := false
 	var unconfirmed []string
 	var newer []resolvedLauncher
 	validate := func(ctx context.Context, path string) bool {
@@ -136,8 +139,9 @@ func (*Plugin) resolveRelease(ctx context.Context) (resolvedLauncher, error) {
 		}
 		// Retry once: a probe can fail transiently on a loaded machine.
 		var reason string
+		var couldBeQualified bool
 		for range 2 {
-			support, why, timeout := probeNativeVersion(ctx, path)
+			support, why, timeout, unverifiable := probeNativeRelease(ctx, path)
 			if support == releaseQualified {
 				rememberIdentity(path)
 				return true
@@ -157,10 +161,11 @@ func (*Plugin) resolveRelease(ctx context.Context) (resolvedLauncher, error) {
 			if ctx.Err() != nil {
 				return false
 			}
-			reason = why
+			reason, couldBeQualified = why, unverifiable
 		}
 		// A fresh rejection outranks an earlier confirmation of this launcher.
 		forgetIdentity(path)
+		unverified = unverified || couldBeQualified
 		unconfirmed = append(unconfirmed, path+": "+reason)
 		return false
 	}
@@ -193,7 +198,11 @@ func (*Plugin) resolveRelease(ctx context.Context) (resolvedLauncher, error) {
 	if timedOut {
 		return resolvedLauncher{}, fmt.Errorf("hermes: native identity check timed out: %w", context.DeadlineExceeded)
 	}
-	if errors.Is(err, ports.ErrAgentBinaryNotFound) && len(newer) > 0 {
+	// A newer-line launcher is only a fallback when no installed launcher
+	// could be a qualified one: a qualified install whose --version failed
+	// must not quietly move Chat to the newer line, or have the terminal
+	// tell the user to install the release they already have.
+	if errors.Is(err, ports.ErrAgentBinaryNotFound) && len(newer) > 0 && !unverified {
 		return newer[0], nil
 	}
 	// An executable at an official install location that will not confirm its
@@ -528,6 +537,15 @@ func forgetIdentity(path string) { confirmedIdentities.Delete(path) }
 // reports why a probe that ran was not qualified, and whether it hit its own
 // deadline.
 func probeNativeVersion(ctx context.Context, path string) (support releaseSupport, reason string, timedOut bool) {
+	support, reason, timedOut, _ = probeNativeRelease(ctx, path)
+	return support, reason, timedOut
+}
+
+// probeNativeRelease is probeNativeVersion that also reports when the launcher
+// could be on a qualified line that AO could not confirm: its --version failed,
+// or it printed a qualified banner from a source checkout git could not show
+// as unmodified. Such a launcher must not be passed over for a newer-line one.
+func probeNativeRelease(ctx context.Context, path string) (support releaseSupport, reason string, timedOut, unverified bool) {
 	// A fresh install's first launch compiles Hermes's Python bytecode, which
 	// can take far longer than a warm run; the probe must outlast it.
 	probeCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -537,7 +555,7 @@ func probeNativeVersion(ctx context.Context, path string) (support releaseSuppor
 	cmd.WaitDelay = 100 * time.Millisecond
 	b, err := cmd.CombinedOutput()
 	if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
-		return releaseUnsupported, "", true
+		return releaseUnsupported, "", true, false
 	}
 	firstLine, _, _ := strings.Cut(string(b), "\n")
 	firstLine = strings.TrimSuffix(firstLine, "\r")
@@ -549,7 +567,7 @@ func probeNativeVersion(ctx context.Context, path string) (support releaseSuppor
 			// checkout with edited tracked files (locales, chrome) still prints
 			// it. Refuse when git reports such edits.
 			if root := launcherSourceRoot(path); root != "" && !sourceUnmodified(ctx, root) {
-				return releaseUnsupported, fmt.Sprintf("source checkout %s is modified or its state could not be verified with git; Orchestrator qualifies only unmodified releases", root), false
+				return releaseUnsupported, fmt.Sprintf("source checkout %s is modified or its state could not be verified with git; Orchestrator qualifies only unmodified releases", root), false, support == releaseQualified
 			}
 		}
 		if support == releaseUnsupported {
@@ -564,13 +582,13 @@ func probeNativeVersion(ctx context.Context, path string) (support releaseSuppor
 	}
 	switch {
 	case support == releaseQualified:
-		return support, "", false
+		return support, "", false, false
 	case support == releaseNewer:
-		return support, fmt.Sprintf("version banner %q is on a release line newer than the qualified ones (%s)", firstLine, qualifiedLinesText()), false
+		return support, fmt.Sprintf("version banner %q is on a release line newer than the qualified ones (%s)", firstLine, qualifiedLinesText()), false, false
 	case err != nil:
-		return support, fmt.Sprintf("version probe failed (%v): %q", err, firstLine), false
+		return support, fmt.Sprintf("version probe failed (%v): %q", err, firstLine), false, true
 	}
-	return support, fmt.Sprintf("version banner %q is not a Hermes release line Orchestrator has qualified", firstLine), false
+	return support, fmt.Sprintf("version banner %q is not a Hermes release line Orchestrator has qualified", firstLine), false, false
 }
 
 // qualifiedReleaseLines are the major.minor release lines whose composer,
