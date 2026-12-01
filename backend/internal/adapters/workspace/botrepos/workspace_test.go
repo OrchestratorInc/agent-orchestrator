@@ -240,3 +240,79 @@ func TestPathsStayInsideTheRoot(t *testing.T) {
 		t.Fatalf("outside folder touched: %v", err)
 	}
 }
+
+// Ensure says which worktrees it made; Reconcile drops copies whose name was
+// removed or now points at another clone, and leaves plain folders alone.
+func TestReconcileDropsStaleCopiesAndEnsureReportsNewOnes(t *testing.T) {
+	ctx := context.Background()
+	web, api, other := newRepo(t, "web"), newRepo(t, "api"), newRepo(t, "other")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, err := w.SessionDir("bot-1", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Reconcile(ctx, folder, nil); err != nil {
+		t.Fatalf("reconcile a missing folder: %v", err)
+	}
+	repos := []Repo{{Name: "web", Path: web, Ref: "main"}, {Name: "api", Path: api, Ref: "main"}}
+	placed, err := w.Ensure(ctx, folder, repos)
+	if err != nil || !placed[0].Created || !placed[1].Created {
+		t.Fatalf("first ensure: %+v %v", placed, err)
+	}
+	if placed, err = w.Ensure(ctx, folder, repos); err != nil || placed[0].Created || placed[1].Created {
+		t.Fatalf("second ensure reported new worktrees: %+v %v", placed, err)
+	}
+	if err := os.MkdirAll(filepath.Join(folder, "notes"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	now := []Repo{{Name: "web", Path: other, Ref: "main"}}
+	if err := w.Reconcile(ctx, folder, now); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	for _, name := range []string{"web", "api"} {
+		if _, err := os.Stat(filepath.Join(folder, name)); !os.IsNotExist(err) {
+			t.Fatalf("stale copy %s kept: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(folder, "notes")); err != nil {
+		t.Fatalf("plain folder removed: %v", err)
+	}
+	if placed, err = w.Ensure(ctx, folder, now); err != nil || !placed[0].Created {
+		t.Fatalf("ensure after reconcile: %+v %v", placed, err)
+	}
+	if !w.isWorktreeOf(ctx, filepath.Join(folder, "web"), other) {
+		t.Fatal("web copy does not come from the new clone")
+	}
+	if strings.Contains(git(t, api, "worktree", "list"), folder) {
+		t.Fatal("removed copy still registered with api")
+	}
+}
+
+// A bot repo added from a linked checkout keeps its copies across Ensure
+// calls: they are matched to it through the shared git directory.
+func TestEnsureReusesCopiesOfALinkedCheckout(t *testing.T) {
+	ctx := context.Background()
+	main := newRepo(t, "web")
+	linked := filepath.Join(t.TempDir(), "web-linked")
+	git(t, main, "worktree", "add", "-q", "-b", "feature", linked)
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, err := w.SessionDir("bot-1", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repos := []Repo{{Name: "web", Path: linked, Ref: "main"}}
+	if _, err := w.Ensure(ctx, folder, repos); err != nil {
+		t.Fatalf("first ensure: %v", err)
+	}
+	placed, err := w.Ensure(ctx, folder, repos)
+	if err != nil || placed[0].Created {
+		t.Fatalf("second ensure did not reuse the copy: %+v %v", placed, err)
+	}
+	if err := w.Reconcile(ctx, folder, repos); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "web")); err != nil {
+		t.Fatalf("reconcile dropped a copy of the linked checkout: %v", err)
+	}
+}

@@ -398,3 +398,83 @@ func TestBotHomeIsNeverHibernatedForIdling(t *testing.T) {
 		t.Fatal("fixture is not otherwise eligible; the check above proves nothing")
 	}
 }
+
+// A home copy follows its repo when the bot points the name at another clone,
+// whether the home is running (sync) or stopped (restore), and copies of
+// removed repos go.
+func TestBotHomeFollowsReposRepointedOrRemoved(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	folder := f.folder(home.ID)
+	commonDir := func(dir string) string {
+		return filepath.Clean(strings.TrimSpace(runManagerGit(t, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")))
+	}
+
+	other := newManagerGitRepo(t)
+	repos := f.st.repos["bot-1"]
+	repos[0].Path = other
+	f.st.repos["bot-1"] = repos
+	if err := f.m.SyncBotHome(context.Background(), home.ID); err != nil {
+		t.Fatalf("sync after repointing web: %v", err)
+	}
+	if got, want := commonDir(filepath.Join(folder, "web")), filepath.Join(other, ".git"); !samePathString(got, want) {
+		t.Fatalf("web copy belongs to %s, want %s", got, want)
+	}
+
+	if _, err := f.m.Kill(context.Background(), home.ID); err != nil {
+		t.Fatalf("kill home: %v", err)
+	}
+	repos[0].Path = f.web
+	f.st.repos["bot-1"] = repos[:1]
+	if _, err := f.m.RestoreWithMode(context.Background(), home.ID); err != nil {
+		t.Fatalf("restore home after repos changed while stopped: %v", err)
+	}
+	if got, want := commonDir(filepath.Join(folder, "web")), filepath.Join(f.web, ".git"); !samePathString(got, want) {
+		t.Fatalf("restored web copy belongs to %s, want %s", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "api")); !os.IsNotExist(err) {
+		t.Fatalf("copy of removed repo api still there: %v", err)
+	}
+}
+
+// A worker restored after a clean kill gets its repo's setup again: links and
+// post-create commands run in the worktrees made anew.
+func TestBotWorkerRestoreRedoesRepoSetup(t *testing.T) {
+	f := newBotFixture(t)
+	if err := os.WriteFile(filepath.Join(f.web, ".gitignore"), []byte(".env\n.setup-ran\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runManagerGit(t, f.web, "add", ".gitignore")
+	runManagerGit(t, f.web, "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-m", "ignore")
+	if err := os.WriteFile(filepath.Join(f.web, ".env"), []byte("SECRET=1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repos := f.st.repos["bot-1"]
+	repos[0].Setup.Symlinks = []string{".env"}
+	repos[0].Setup.PostCreate = []string{"touch .setup-ran"}
+	f.st.repos["bot-1"] = repos
+
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	dir := filepath.Join(f.folder(worker.ID), "web")
+	check := func(when string) {
+		t.Helper()
+		if _, err := os.Lstat(filepath.Join(dir, ".env")); err != nil {
+			t.Fatalf("%s: .env link missing: %v", when, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".setup-ran")); err != nil {
+			t.Fatalf("%s: post-create did not run: %v", when, err)
+		}
+	}
+	check("after spawn")
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("clean worker's worktree still there after kill: %v", err)
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore worker: %v", err)
+	}
+	check("after restore")
+}
