@@ -64,7 +64,7 @@ function BotOnboardingDialog() {
 				settings: botAgentSettings(agent),
 			});
 			closeBotOnboarding();
-			await openBot(bot.id, true);
+			await openBot(bot.id);
 		} catch (err) {
 			setError(apiErrorMessage(err, t("bots.createFailed")));
 		}

@@ -36,7 +36,7 @@ describe("BotOnboarding", () => {
 		useBotOnboardingStore.setState({ open: true });
 	});
 
-	it("picks a character, colour and name in a pop-up, then opens the new bot with its panel", async () => {
+	it("picks a character, colour and name in a pop-up, then opens the new bot's page with the panel closed", async () => {
 		render(<BotOnboarding />);
 		expect(screen.getByRole("dialog", { name: "Name your bot" })).toBeInTheDocument();
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Bot 2");
@@ -53,7 +53,7 @@ describe("BotOnboarding", () => {
 			repos: [],
 			settings: { version: 1, orchestrator: { agent: "claude-code" }, worker: { agent: "claude-code" } },
 		});
-		expect(openBot).toHaveBeenCalledWith("new-bot", true);
+		expect(openBot).toHaveBeenCalledWith("new-bot");
 		expect(useBotOnboardingStore.getState().open).toBe(false);
 	});
 
