@@ -358,6 +358,17 @@ installation while preventing a short, guessable project slug from yielding
 the same hash across installations. Usage summary events retain their separate
 random `project_telemetry_id`.
 
+Every desktop and daemon event that carries `project_id_hash` also carries
+`project_key`, so one project groups under one value whichever process sent
+the event. The desktop interface, the daemon and AO Cloud compute it the same
+way: the unsalted SHA-256 hex digest of the trimmed project ID, 64 characters
+like `session_id_hash`. A blank project ID (a standalone session) has none.
+`project_id_hash` keeps its earlier meaning for continuity. Because
+`project_key` is unsalted, a short, common local project name can be guessed
+from it, as it already could from the desktop interface's `project_id_hash`;
+an AO Cloud project ID is a random UUID. The expected values are pinned in
+`contracts/telemetry/project-key.json`.
+
 Desktop and daemon events carry `days_since_install` when the persisted install
 ID file has a valid timestamp. The daemon reads it at export time; the desktop
 receives that timestamp during telemetry bootstrap and recalculates the age
@@ -394,7 +405,11 @@ record to describe whether a user, orchestrator, schedule, or automation
 started the session. Session telemetry reports `kind: standalone` when the
 session has no project. Failed desktop orchestrator spawn outcomes include
 the daemon error code and HTTP status when available. These values contain
-no error message, project name, or request ID.
+no error message, project name, or request ID. A desktop orchestrator start
+(`ao.orchestrators.spawned`) carries the `session_id_hash` of the
+orchestrator it opened, which joins it to the daemon's `ao.sessions.spawned`
+for that session. It is sent once per session, so opening an orchestrator
+that is already running does not count as another start.
 
 The onboarding milestones use durable local reservations. A first app open is
 recorded only on the install day, before any session exists, and only once
@@ -540,11 +555,29 @@ New (`historical: false`) PR outcomes add:
 | `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `error_id`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
+| `ao.sessions.first_output` | The agent of a session that started with an opening prompt produces its first output (see below) | `first_output_ms`, `kind`, `harness`, `mode` (`chat` or `terminal`), `created_by`, and the common `session_id_hash` and `project_key` |
 
+- `first_output_ms` is the start a person actually waits through: from the
+  session service accepting the spawn (the same moment `spawn_duration_ms`
+  starts) to the agent's first output in reply to its opening prompt,
+  measured with the daemon's monotonic clock. It is sent once per session,
+  only for a start that became usable and handed the agent an opening prompt;
+  a session started without one waits for a person, so it has no first output
+  to time. A Chat session's first output is the first streamed reply text,
+  reasoning, tool step, plan, or question or approval request from its main
+  conversation (not a nested agent's). A terminal session's first output is
+  the first output the agent's hooks report: a tool step, a permission
+  request, or a finished turn with its reply. A submitted prompt, the agent
+  starting, a failed turn and guesses from the terminal screen do not count,
+  so a terminal agent whose hooks report only finished turns times its first
+  finished reply. Compare the two modes by `mode` and `harness`. A start
+  interrupted by a daemon restart, a retried start, and a first output later
+  than 30 minutes report nothing.
 - `spawn_duration_ms` is the whole launch: from the session service accepting
   the spawn request (desktop, mobile, CLI, API, an orchestrator, a schedule or
   issue intake all pass through it) to the session being usable, measured with
-  the daemon's monotonic clock. It does not include the agent's first reply.
+  the daemon's monotonic clock. It does not include the agent's first reply;
+  `ao.sessions.first_output` measures that.
   `duration_ms` keeps its earlier meaning, the time until the spawn request
   was answered, which for an asynchronous Chat start is before the session is
   usable. A retry of a failed start is its own attempt, timed from the retry,
@@ -1728,14 +1761,24 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   or account switch, its anonymous `distinct_id` changes to avoid attributing
   new anonymous events to the previous person.
 - Project and session identifiers included in telemetry are one-way hashed.
-  Daemon project hashes are salted by the random install ID. Hashing hides
-  the plain text while allowing related events on that install to be grouped.
+  Daemon `project_id_hash` is salted by the random install ID. `project_key`
+  and `session_id_hash` are unsalted, so the same project or session groups
+  across the desktop, the daemon and AO Cloud. Hashing hides the plain text
+  while allowing related events to be grouped.
 - Absolute local paths and local application URLs detected in desktop events
   are replaced with redaction markers before the events are sent.
 - Daemon events sent to PostHog and mobile events accept a fixed set of
   properties; unexpected fields are discarded.
 - Event rates are limited to reduce repeated background activity and error
-  loops.
+  loops. Session lifecycle events (`ao.sessions.spawned`,
+  `ao.sessions.spawn_failed`, `ao.sessions.spawn_cancelled`,
+  `ao.sessions.ended`, `ao.sessions.first_output`, and the desktop's
+  `ao.orchestrators.spawned` and `ao.orchestrators.spawn_failed`) are instead
+  sent at most once per session and event name, with a ceiling of 2,000 per
+  event name per day, so a burst of real session starts is counted in full.
+  An event that names no session (such as a start that failed before its
+  session existed) has only the daily ceiling. See
+  [PostHog cost controls](posthog-cost-controls.md).
 - Remote HTTP 5xx events contain only a count and rollup window. The minute
   rollup and daily rate limit bound them. Reportable HTTP errors still go to
   the existing gated daemon Sentry capture once, and local logs and local
@@ -1874,13 +1917,52 @@ website analytics, or desktop analytics are off, nothing is linked. Builds that
 sign in against another WorkOS environment, and development builds, return
 through other pages that never add a website ID.
 
-AO Cloud itself reports a few server-side events for signed-in users, currently
-`invite.sent` (organization role and a hash of the organization ID, never the
-invitee's email). Event names for pricing, checkout, and subscriptions are
-reserved with fixed property allowlists but nothing sends them yet. These
-server-side events are off unless the AO Cloud operator configures PostHog and
-are not controlled by the desktop opt-out below, which cannot reach the hosted
-service. Contact us to have an account's data removed.
+AO Cloud also reports server-side product events for signed-in users (see
+"AO Cloud server-side product events" below). While you are signed in, the
+desktop's Share usage analytics switch also stops them for your account. Contact
+us to have an account's data removed.
+
+## AO Cloud server-side product events
+
+AO Cloud runs some of your work while the desktop app is closed: an
+orchestrator starting workers, a paused session resuming, a turn finishing.
+Those moments never pass through the desktop, so AO Cloud reports them itself,
+to the same PostHog project and under the same AO Cloud user ID the desktop
+identifies you with, so one person's desktop and Cloud activity read as one
+timeline. They are lifecycle facts only:
+
+- a Cloud session was created or ended, with its kind (orchestrator or
+  worker), agent harness, who started it (you, an orchestrator, or an
+  automation) and how long it lasted;
+- startup durations: how long a session took to become ready, after a create
+  or a resume, and to its agent's first output;
+- turn outcomes: whether a turn completed or failed, a fixed failure code, and
+  how long it queued and ran;
+- a session pausing, resuming, or failing to resume or start, with a fixed
+  failure code;
+- plan, trial, usage-limit and billing state changes;
+- daily usage minutes, including minutes with a turn running and orchestrator
+  versus worker minutes.
+
+They never include prompts, messages or other conversation content, file
+contents, repository names, branch names, error text, or log output. Project
+and session identifiers are sent only as one-way hashes, and event names start
+with `cloud.` so they never mix with the desktop's. Earlier server-side events, such as `invite.sent`
+(organization role and a hash of the organization ID, never the invitee's
+email), follow the same rules.
+
+When you are signed in, the desktop sends its Share usage analytics choice to
+AO Cloud (`PUT /api/cloud/v1/me/analytics` with `{"optedOut": true}` or
+`false`): when you sign in, whenever you change the switch, and again later if
+AO Cloud could not be reached. While it is off, AO Cloud sends none of your
+account's server-side product events. The choice is your own and covers every
+organization you belong to; the last change wins. Turning analytics back on is
+sent only when this desktop had told AO Cloud you were opted out, so signing in
+on a desktop where you never turned it off does not undo an opt-out you made
+elsewhere. An older AO Cloud without this setting is skipped quietly and tried
+again at the next sign-in. Signed out, nothing is sent. Operational logs,
+billing, and security records AO Cloud needs to run the service are not
+product analytics and are not covered by the switch.
 
 ## Sharing your GitHub handle
 
@@ -1911,7 +1993,9 @@ it up the next time it connects and keeps it until a paired desktop that has
 analytics on tells it otherwise. With it off, the first-day exit feedback
 prompt never shows. Turning it back on resumes sending; the desktop
 interface uses a fresh anonymous identifier until the next restart. Data already
-sent to PostHog is not deleted.
+sent to PostHog is not deleted. While you are signed in to AO Cloud, the same
+switch also stops AO Cloud's server-side product events for your account (see
+"AO Cloud server-side product events").
 
 The **Share error events** control on the same page covers error diagnostics
 only: the daemon's Sentry capture of reportable 5xx errors, registered fault
@@ -2106,6 +2190,9 @@ renamed event. Events not listed keep their names.
 | `ao.renderer.artifact_create_failed` | `ao.artifacts.session_start_failed` |
 | (new) | other `ao.artifacts.*` events (see "Artifacts") |
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
+| (new) | `ao.sessions.first_output` with `first_output_ms` (see "How sessions start and end") |
+| (new property) | `project_key` on every event that carries `project_id_hash`; `session_id_hash` on `ao.orchestrators.spawned` |
+| (new, AO Cloud) | `cloud.*` server-side product events (see "AO Cloud server-side product events") |
 
 
 ## Questions or corrections

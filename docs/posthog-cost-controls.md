@@ -80,7 +80,8 @@ followed by a space:
    `ao.session.waiting_input_entered`, `ao.session.waiting_input_exited`,
    `ao.harness.update`, `ao.harness.version_switch`) for installs that have not
    updated.
-6. Keep `ao.sessions.ended` (one per session end). The `ao.usage.*` summaries
+6. Keep `ao.sessions.ended` (one per session end) and
+   `ao.sessions.first_output` (at most one per started session). The `ao.usage.*` summaries
    stay batched for messages; new worker PR outcomes are one event per PR
    (`count: 1`), which is low volume next to messages.
 7. Drop `$web_vitals` unless a time-boxed performance investigation needs it.
@@ -199,6 +200,9 @@ Use layered controls:
    - burst-prone daemon failures are aggregated before export
    - `ao.usage.*` summaries skip the minute cap and use a 100,000 per-name
      daily emergency cap, rather than the standard 200 per-name cap
+   - session lifecycle events skip the minute cap, are sent once per session,
+     and use a 2,000 per-name daily cap (see
+     [Session lifecycle events](#session-lifecycle-events) below)
 5. Use the AO kill switch for a stream that turns out to be noisy. Setting
    `AO_TELEMETRY_DISABLED_EVENTS` silences named streams (with `*` prefix
    matching) on installs that already exist, without shipping a release. Local
@@ -268,6 +272,43 @@ Do not rely on IP limiting alone. Many real users can share one NAT or VPN IP,
 and one attacker can rotate IPs. IP limits are useful as an edge backstop, but
 the primary product-specific limits should be per install ID, per event name,
 and per time window.
+
+### Session lifecycle events
+
+The standard caps (5 per event name per minute, 200 per day) suit error and
+diagnostic streams, where a burst is usually one fault repeating. They
+silently undercounted the sessions of the heaviest users, the people whose
+journeys matter most: an orchestrator that starts a batch of workers sends a
+burst of `ao.sessions.spawned` well above 5 in a minute, and a heavy day passes
+200 starts.
+
+These names describe one moment of one session, so they get a different
+limit instead:
+
+| Side | Event names |
+| --- | --- |
+| Daemon | `ao.sessions.spawned`, `ao.sessions.spawn_failed`, `ao.sessions.spawn_cancelled`, `ao.sessions.ended`, `ao.sessions.first_output` |
+| Desktop interface | `ao.orchestrators.spawned`, `ao.orchestrators.spawn_failed` |
+
+- No per-minute cap.
+- At most one export per session and event name: the limiter remembers the
+  session's hash for a week and drops a repeat. Opening an orchestrator that
+  is already running therefore does not count as another start, and a retried
+  start that fails again under the same session counts once.
+- A ceiling of 2,000 per event name per install per day, as the runaway
+  backstop. An event that names no session (a start that failed before its
+  session existed) has only this ceiling.
+
+Every other event name keeps its limits.
+
+Volume estimate. A session sends at most one spawned, one first output and
+one ended event, plus its failures, so an install sends about three events per
+session started. An install starting 100 sessions a day sends about 300
+session events a day, where the old caps could cut `ao.sessions.spawned` at
+200 and drop most of each burst. The ceiling bounds a runaway install at
+2,000 per name per day: 10,000 daemon and 4,000 desktop session events a day,
+or about 420,000 a month, which is under a tenth of the project's 30-day total
+measured above. Ordinary installs stay far below that.
 
 ## Dashboard Migration
 
