@@ -366,42 +366,50 @@ func ghCredentialArgs() []string {
 // so the next reachable live lookup still caches the remote's authoritative HEAD.
 func (r *Resolver) fallbackRemoteBranch(ctx context.Context, repo, remote string) (Resolution, bool) {
 	prefix := "refs/remotes/" + remote + "/"
-	out, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--format=%(refname)", prefix)
+	out, err := r.run(ctx, r.binary, "-C", repo, "for-each-ref", "--format=%(objecttype)\t%(*objecttype)\t%(refname)", prefix)
 	if err != nil {
 		return Resolution{}, false
 	}
 	headRef := remoteHeadRef(remote)
 	var branches []string
-	for _, ref := range nonEmptyLines(string(out)) {
-		if ref == headRef {
+	for _, line := range nonEmptyLines(string(out)) {
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		objType, peeledType, ref := parts[0], parts[1], parts[2]
+		if ref == headRef || (objType != "commit" && peeledType != "commit") {
 			continue
 		}
 		branch := strings.TrimPrefix(ref, prefix)
 		if branch == ref || strings.TrimSpace(branch) == "" {
 			continue
 		}
-		if err := r.validateBranch(ctx, repo, branch); err != nil || !r.refExists(ctx, repo, ref) {
-			continue
-		}
 		branches = append(branches, branch)
 	}
-	if len(branches) == 0 {
+	var chosen string
+	switch {
+	case len(branches) == 1:
+		chosen = branches[0]
+	case len(branches) > 1:
+		hasMain := contains(branches, "main")
+		hasMaster := contains(branches, "master")
+		if hasMain != hasMaster {
+			if hasMain {
+				chosen = "main"
+			} else {
+				chosen = "master"
+			}
+		}
+	}
+	if chosen == "" {
 		return Resolution{}, false
 	}
-	if len(branches) == 1 {
-		b := branches[0]
-		return Resolution{Branch: b, Remote: remote, Ref: remoteBranchRef(remote, b), Source: SourceFallbackRemoteBranch}, true
+	ref := remoteBranchRef(remote, chosen)
+	if err := r.validateBranch(ctx, repo, chosen); err != nil || !r.refExists(ctx, repo, ref) {
+		return Resolution{}, false
 	}
-	hasMain := contains(branches, "main")
-	hasMaster := contains(branches, "master")
-	if hasMain != hasMaster {
-		b := "main"
-		if hasMaster {
-			b = "master"
-		}
-		return Resolution{Branch: b, Remote: remote, Ref: remoteBranchRef(remote, b), Source: SourceFallbackRemoteBranch}, true
-	}
-	return Resolution{}, false
+	return Resolution{Branch: chosen, Remote: remote, Ref: ref, Source: SourceFallbackRemoteBranch}, true
 }
 
 func (r *Resolver) cachedRemoteHead(ctx context.Context, repo, remote string) (Resolution, bool) {

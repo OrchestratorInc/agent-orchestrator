@@ -334,6 +334,40 @@ func TestResolveFallsBackToUnambiguousMainOrMasterTrackingBranch(t *testing.T) {
 	}
 }
 
+func TestFallbackRemoteBranchBatchesRefInspection(t *testing.T) {
+	origin, repo := remoteRepo(t, "main")
+	for i := 0; i < 20; i++ {
+		runGit(t, repo, "update-ref", fmt.Sprintf("refs/remotes/origin/feat/b-%02d", i), "HEAD")
+	}
+	runGit(t, repo, "remote", "set-head", "origin", "-d")
+	if err := os.Rename(origin, origin+".offline"); err != nil {
+		t.Fatalf("take origin offline: %v", err)
+	}
+
+	var checkRefCalls, revParseCalls int
+	resolver := New("", func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+		for _, arg := range args {
+			if arg == "check-ref-format" {
+				checkRefCalls++
+			}
+			if arg == "rev-parse" {
+				revParseCalls++
+			}
+		}
+		return runCommand(ctx, binary, args...)
+	})
+	got, err := resolver.Resolve(context.Background(), context.Background(), repo)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if got.Branch != "main" || got.Source != SourceFallbackRemoteBranch {
+		t.Fatalf("resolution = %#v, want fallback main", got)
+	}
+	if checkRefCalls > 1 || revParseCalls > 1 {
+		t.Fatalf("fallback ran %d check-ref-format and %d rev-parse calls for 21 tracking branches; want <= 1 each", checkRefCalls, revParseCalls)
+	}
+}
+
 func TestResolveStaysUnresolvedWhenRemoteTrackingBranchesAreAmbiguous(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
