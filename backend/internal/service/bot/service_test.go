@@ -16,10 +16,11 @@ import (
 )
 
 type fakeStore struct {
-	bots     map[domain.BotID]domain.Bot
-	repos    map[domain.BotID][]domain.BotRepo
-	sessions []domain.SessionRecord
-	deleted  []domain.BotID
+	setHomeErr error
+	bots       map[domain.BotID]domain.Bot
+	repos      map[domain.BotID][]domain.BotRepo
+	sessions   []domain.SessionRecord
+	deleted    []domain.BotID
 }
 
 func newFakeStore() *fakeStore {
@@ -58,6 +59,9 @@ func (f *fakeStore) UpdateBot(_ context.Context, bot domain.Bot) (bool, error) {
 }
 
 func (f *fakeStore) SetBotHomeSession(_ context.Context, id domain.BotID, sid domain.SessionID, _ time.Time) error {
+	if f.setHomeErr != nil {
+		return f.setHomeErr
+	}
 	bot := f.bots[id]
 	bot.HomeSessionID = sid
 	f.bots[id] = bot
@@ -524,5 +528,33 @@ func TestGitReposInspect(t *testing.T) {
 		if _, err := (GitRepos{}).InspectRepo(context.Background(), bad); err == nil {
 			t.Errorf("InspectRepo(%q) succeeded", bad)
 		}
+	}
+}
+
+// When undoing a failed create fails too, the bot is kept and the error names
+// it, so deleting it later finishes the cleanup.
+func TestCreateNamesTheBotWhenUndoingItFails(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	ctx := context.Background()
+	store.setHomeErr = errors.New("database is locked")
+	sessions.killErr = errors.New("chat will not stop")
+	_, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	var incomplete *IncompleteBotError
+	if !errors.As(err, &incomplete) || !errors.Is(err, ErrHomeSession) || !errors.Is(err, store.setHomeErr) || !errors.Is(err, sessions.killErr) {
+		t.Fatalf("err = %v, want an IncompleteBotError", err)
+	}
+	if len(store.deleted) != 0 {
+		t.Fatalf("bot row deleted while its session still runs: %v", store.deleted)
+	}
+	if _, ok := store.bots[incomplete.BotID]; !ok {
+		t.Fatalf("bot %s named by the error is not kept", incomplete.BotID)
+	}
+
+	sessions.killErr = nil
+	if err := svc.Delete(ctx, incomplete.BotID); err != nil {
+		t.Fatalf("delete to finish cleanup: %v", err)
+	}
+	if bots, _ := svc.List(ctx); len(bots) != 0 {
+		t.Fatalf("listed %d bots after the cleanup finished", len(bots))
 	}
 }

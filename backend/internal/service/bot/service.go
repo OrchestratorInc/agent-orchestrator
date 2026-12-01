@@ -148,6 +148,23 @@ type UpdateInput struct {
 // is deleted, so no half-made bot is left behind.
 var ErrHomeSession = errors.New("could not start the bot's home session")
 
+// IncompleteBotError reports a bot whose failed creation could not be undone:
+// a session it got could not be ended, or its folder could not be removed.
+// The bot is kept, never deleted under a running session, so Delete with
+// BotID finishes the cleanup. It matches ErrHomeSession, Cause and Cleanup.
+type IncompleteBotError struct {
+	BotID   domain.BotID
+	Cause   error
+	Cleanup error
+}
+
+func (e *IncompleteBotError) Error() string {
+	return fmt.Sprintf("%s: %v; bot %s was kept because undoing it failed (delete it to finish): %v",
+		ErrHomeSession, e.Cause, e.BotID, e.Cleanup)
+}
+
+func (e *IncompleteBotError) Unwrap() []error { return []error{ErrHomeSession, e.Cause, e.Cleanup} }
+
 // Create adds a bot with its repos and starts its home session in the bot's
 // own folder. Any failure after the bot row exists deletes it again.
 func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error) {
@@ -183,26 +200,28 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error
 		DisplayNameExplicit: true,
 	})
 	if err != nil {
-		s.abandon(ctx, bot.ID)
-		return domain.Bot{}, fmt.Errorf("%w: %w", ErrHomeSession, err)
+		return domain.Bot{}, s.abandon(ctx, bot.ID, err)
 	}
 	if err := s.store.SetBotHomeSession(ctx, bot.ID, home.ID, s.clock()); err != nil {
-		s.abandon(ctx, bot.ID)
-		return domain.Bot{}, fmt.Errorf("%w: %w", ErrHomeSession, err)
+		return domain.Bot{}, s.abandon(ctx, bot.ID, err)
 	}
 	bot.HomeSessionID = home.ID
 	return bot, nil
 }
 
-// abandon deletes a bot whose creation failed part way, with any session it
-// got and its folder. It runs detached from the request so a cancelled
-// request still cleans up.
-func (s *Service) abandon(ctx context.Context, id domain.BotID) {
+// abandon deletes a bot whose creation failed part way with cause, with any
+// session it got and its folder, and returns the error Create reports. It
+// runs detached from the request so a cancelled request still cleans up. If
+// the cleanup fails the bot is kept (remove never deletes the row while a
+// session is still running) and an IncompleteBotError names it.
+func (s *Service) abandon(ctx context.Context, id domain.BotID, cause error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := s.remove(ctx, id); err != nil {
 		s.logger.Warn("bot create: delete after failure", "bot", id, "error", err)
+		return &IncompleteBotError{BotID: id, Cause: cause, Cleanup: err}
 	}
+	return fmt.Errorf("%w: %w", ErrHomeSession, cause)
 }
 
 // Get returns one bot.
