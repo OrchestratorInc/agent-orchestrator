@@ -10,7 +10,7 @@ import type { Endpoint } from "./endpoints";
 import { findHost, type Host } from "./hosts";
 import { EMPTY_LINK_TRACKER, failedPollOutcome, recordPoll, SLOW_POLL_MS, type LinkTracker, type PollOutcome } from "./linkHealth";
 import { machineAppearance, type MachineAppearance } from "./machineAppearance";
-import { createConnectionWaiters, MachineUnreachableError, nextReach, reachConnection, reachIsLoading, UNKNOWN_REACH, type MachineReach, type ReachEvent } from "./machineConnection";
+import { createConnectionWaiters, MachineUnreachableError, nextReach, reachConnection, reachIsLoading, UNKNOWN_REACH, type ConnectionWaiters, type MachineReach, type ReachEvent } from "./machineConnection";
 import { pollIntervalFor } from "./pollInterval";
 import { RE_RACE_COOLDOWN_MS, recoveryDelayMs } from "./reRace";
 import { sameServerConfig } from "./sameConfig";
@@ -360,13 +360,20 @@ export function startVerifiedOtherHost(host: Host, snapshot: HostSnapshot, publi
 }
 
 /** The selected host keeps its existing store/poll. These runners own every other paired host. */
-export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appActive: boolean, boards: OtherHostBoards) {
+export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appActive: boolean, boards: OtherHostBoards, sharedWaiters?: ConnectionWaiters) {
 	const [snapshots, setSnapshots] = useState<Record<string, HostSnapshot>>({});
 	const snapshotsRef = useRef<Record<string, HostSnapshot>>({});
 	const runners = useRef(new Map<string, { generation: number; runner: Runner; host: Host }>());
 	const generations = useRef(new Map<string, number>());
-	// Actions waiting for a machine's verified route (see waitForConnection).
-	const [waiters] = useState(() => createConnectionWaiters());
+	// Actions waiting for a machine's verified route (see waitForConnection),
+	// shared with the selected machine's store: a wait belongs to its machine,
+	// so it is settled by whichever of them owns the machine when its check
+	// ends, and survives the machine being promoted or demoted.
+	const [ownWaiters] = useState(() => createConnectionWaiters());
+	const waiters = sharedWaiters ?? ownWaiters;
+	// The machines paired at the last update, to fail the waits of one that is
+	// forgotten: nothing will ever check it again.
+	const pairedHostIds = useRef(new Set<string>());
 	const hostsRef = useRef(hosts);
 	const appActiveRef = useRef(appActive);
 	const boardsRef = useRef(boards);
@@ -474,6 +481,11 @@ export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appA
 		for (const hostId of [...runners.current.keys()]) {
 			if (!desiredBackgroundIds.has(hostId)) stopRunner(hostId);
 		}
+		const paired = new Set(hosts.map((host) => host.id));
+		for (const hostId of pairedHostIds.current) {
+			if (!paired.has(hostId)) waiters.reject(hostId, new MachineUnreachableError());
+		}
+		pairedHostIds.current = paired;
 
 		if (!appActive) {
 			// The route must be checked again on return (a LAN address may then be

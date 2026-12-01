@@ -573,7 +573,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	// Every other machine's board is kept the same way as the selected one's, so
 	// a machine that is off at launch still shows its last rows.
 	const otherHostBoards = useMemo(() => ({ load: loadBoard, save: boardSaver.schedule }), [boardSaver]);
-	const otherHosts = useOtherHosts(pairedHosts, selectedHostId, appActive, otherHostBoards);
+	// One set of waits for every machine (see useOtherHosts): a machine's waits
+	// go with it when it stops or starts being the selected one.
+	const otherHosts = useOtherHosts(pairedHosts, selectedHostId, appActive, otherHostBoards, connectionWaiters);
 	const reloadHostMetadata = useCallback(async () => {
 		const hosts = await loadHosts();
 		setPairedHosts((previous) => sameHostConnections(previous, hosts) ? previous : hosts);
@@ -643,9 +645,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				// Nothing live is on the board now: coming back to a machine shows
 				// its saved board again until a poll answers.
 				publishedFor.current = "";
-				// Another machine: nothing is known about it yet, and anything
-				// waiting for the previous one will not get it.
-				if (currentHostId) connectionWaiters.reject(currentHostId, new MachineUnreachableError());
+				// Another machine: nothing is known about it yet. Anything waiting
+				// for the previous one is now its own runner's to settle (the waits
+				// are shared with useOtherHosts), or fails if it was forgotten.
 				moveReach("reset");
 			}
 			if (selected) {
