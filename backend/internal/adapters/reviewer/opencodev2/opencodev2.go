@@ -117,7 +117,7 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 
 // The centered home layout shows the OpenCode release on its bottom row.
 // Do not accept an old prompt above unrelated rendered UI.
-var reviewerHomeVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
+var reviewerHomeVersion = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
 
 // matchReviewerFooter recognizes the actual prompt metadata row, which sits
 // immediately above the bottom edge of the prompt box. A previous turn's
