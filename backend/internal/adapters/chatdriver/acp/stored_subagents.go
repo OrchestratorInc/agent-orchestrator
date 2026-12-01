@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -378,7 +379,12 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 		// read is each launch's result as Read sees it: a launch it reports done
 		// stays followed if its result changed meanwhile.
 		read := map[string]string{}
-		var expired []*storedRun
+		type expiredRun struct {
+			run   *storedRun
+			turn  string
+			tools map[string]*toolState
+		}
+		var expired []expiredRun
 		for id, state := range follower.launches {
 			if time.Since(state.since) > storedSubagentFollowFor {
 				// No end will come for a child still running: its run fails.
@@ -386,9 +392,10 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 				for key, run := range follower.runs {
 					if run.call == id {
 						delete(follower.runs, key)
-						// Its tool calls left open will not end either.
-						delete(follower.tools, lengthPrefixedTuple(run.child))
-						expired = append(expired, run)
+						// Its tool calls left open will not end either: they fail with it.
+						scope := lengthPrefixedTuple(run.child)
+						expired = append(expired, expiredRun{run, state.turn, follower.tools[scope]})
+						delete(follower.tools, scope)
 					}
 				}
 				continue
@@ -403,8 +410,9 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 			follower.polling = false
 		}
 		c.mu.Unlock()
-		for _, run := range expired {
-			c.closeStoredRun(run, domain.ActivityStatusFailed)
+		for _, each := range expired {
+			c.endStoredTools(each.turn, each.run.launch, each.run.child, each.tools, domain.ActivityStatusFailed)
+			c.closeStoredRun(each.run, domain.ActivityStatusFailed)
 		}
 		if len(launches) == 0 {
 			return
@@ -449,6 +457,8 @@ func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredU
 	launch := c.storedChildLaunch(stored.Launch, stored.Child, batch)
 	scope := lengthPrefixedTuple(stored.Child)
 	if end := stored.End; end != nil {
+		// A step still open when the child ends ends with it, as its run does.
+		c.endStoredTools(state.turn, launch, stored.Child, follower.tools[scope], end.Status)
 		c.endStoredRun(follower, stored.Launch, stored.Child, end.Status)
 		detail := map[string]any{"parentProviderItemId": launch, "childId": stored.Child, "providerToolName": storedHandbackTool}
 		if report := strings.TrimSpace(end.Report); report != "" {
@@ -514,6 +524,23 @@ func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredU
 			ActivityKind:   domain.ActivityKindMCPTool, ActivityStatus: domain.ActivityStatusCompleted,
 			Summary: storedResponseSummary, Detail: detail, Text: text,
 		})
+	}
+}
+
+// endStoredTools ends a child's tool calls still open when the child ended,
+// or when it stopped being followed, as status.
+func (c *conversation) endStoredTools(turn, launch, child string, tools map[string]*toolState, status domain.ActivityStatus) {
+	ids := make([]string, 0, len(tools))
+	for id := range tools {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		event := c.toolEvent(turn, tools[id], true)
+		event.ActivityStatus = status
+		event.ProviderItemID = c.providerItemID("subagent-tool:" + lengthPrefixedTuple(child, id))
+		event.Detail = withStoredParent(event.Detail, launch, child)
+		c.emit(event)
 	}
 }
 

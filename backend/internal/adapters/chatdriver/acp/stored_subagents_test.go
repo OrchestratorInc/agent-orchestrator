@@ -244,7 +244,8 @@ func TestStoredUpdatesNameTheirChild(t *testing.T) {
 	}
 	// The updates file synchronously: whatever is missing fails, never blocks.
 	filed := drainEvents(conv)
-	want := []string{"sa-0-a", "sa-0-b", "sa-0-a"}
+	// sa-0-a's ls was still open when it failed: it fails with it.
+	want := []string{"sa-0-a", "sa-0-b", "sa-0-a", "sa-0-a"}
 	if len(filed) != len(want) {
 		t.Fatalf("filed %d events, want %d: %+v", len(filed), len(want), filed)
 	}
@@ -424,9 +425,37 @@ func TestEachChildOfABatchIsALaunchOfItsOwnAndEndsOnItsOwn(t *testing.T) {
 	}
 	conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-b", End: &StoredEnd{Run: "sa-b", Status: domain.ActivityStatusFailed, Report: "No."}})
 	last := drainEvents(conv)
-	if len(last) != 2 || last[0].ProviderItemID != runs[launches["Read B"]] || last[0].ActivityStatus != domain.ActivityStatusFailed ||
-		eventDetail(last[1])["parentProviderItemId"] != launches["Read B"] {
-		t.Fatalf("B's end = %+v; want its run failed and its hand-back under its launch", last)
+	// B's ls was still running: it fails with B, before B's run and hand-back.
+	if len(last) != 3 || last[0].ProviderItemID != conv.providerItemID("subagent-tool:"+lengthPrefixedTuple("sa-b", "call_12")) ||
+		last[0].Kind != ports.ChatEventActivityCompleted || last[0].ActivityStatus != domain.ActivityStatusFailed ||
+		eventDetail(last[0])["parentProviderItemId"] != launches["Read B"] ||
+		last[1].ProviderItemID != runs[launches["Read B"]] || last[1].ActivityStatus != domain.ActivityStatusFailed ||
+		eventDetail(last[2])["parentProviderItemId"] != launches["Read B"] {
+		t.Fatalf("B's end = %+v; want its open step and run failed, then its hand-back under its launch", last)
+	}
+}
+
+func TestAStoppedChildStopsItsOpenStep(t *testing.T) {
+	conv := dispatchingConversation()
+	t.Cleanup(func() { close(conv.closing) })
+	tool := delegateTool("dispatched a")
+	conv.observeStoredLaunch(tool, "turn-1", tool.content)
+	drainEvents(conv)
+	conv.mu.Lock()
+	follower := conv.stored
+	conv.mu.Unlock()
+	step := acpsdk.StartToolCall("call_12", "sleep 60", acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress))
+	conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-a", Update: &step})
+	started := drainEvents(conv)
+	conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-a", End: &StoredEnd{Run: "sa-a", Status: domain.ActivityStatusCancelled}})
+	ended := drainEvents(conv)
+	if len(started) != 1 || len(ended) != 3 || ended[0].ProviderItemID != started[0].ProviderItemID ||
+		ended[0].Kind != ports.ChatEventActivityCompleted || ended[0].ActivityStatus != domain.ActivityStatusCancelled ||
+		ended[0].ProviderTurnID != "turn-1" || ended[1].Summary != storedRunTool || ended[1].ActivityStatus != domain.ActivityStatusCancelled {
+		t.Fatalf("ended = %+v; want the open step cancelled, then the run, then the hand-back", ended)
+	}
+	if len(follower.tools) != 0 {
+		t.Fatalf("tools = %v; want the stopped child's tool state dropped", follower.tools)
 	}
 }
 
