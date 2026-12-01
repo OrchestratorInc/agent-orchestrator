@@ -238,7 +238,7 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: frontend/src/docs
+        working-directory: website
     steps:
       - uses: actions/checkout@v4
 
@@ -246,7 +246,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: frontend/src/docs/package-lock.json
+          cache-dependency-path: website/package-lock.json
 
       - name: Install docs dependencies
         run: npm ci

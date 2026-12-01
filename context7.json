@@ -2,7 +2,7 @@
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "Orchestrator",
   "description": "Desktop app for macOS, Windows and Linux that runs Claude Code, Codex and other coding agents in parallel, each in its own git worktree, and follows each task through CI and review to a merged pull request. Includes the bundled ao CLI and iPhone and Android companion apps.",
-  "folders": ["frontend/src/docs/content"],
+  "folders": ["website/content"],
   "excludeFiles": [
     "CHANGELOG.md",
     "changelog.md",

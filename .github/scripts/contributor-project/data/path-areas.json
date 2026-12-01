@@ -9,7 +9,7 @@
   {"glob": ".claude/*", "area": "docs-skills-localization"},
   {"glob": "docs/*", "area": "docs-skills-localization"},
   {"glob": "backend/internal/skillassets/*", "area": "docs-skills-localization"},
-  {"glob": "frontend/src/docs/*", "area": "docs-skills-localization"},
+  {"glob": "website/*", "area": "docs-skills-localization"},
   {"glob": "frontend/src/renderer/i18n/*", "area": "docs-skills-localization"},
   {"glob": ".github/workflows/*", "area": "testing-ci"},
   {"glob": ".github/actions/*", "area": "testing-ci"},

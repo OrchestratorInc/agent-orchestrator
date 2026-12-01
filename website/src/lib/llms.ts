@@ -21,7 +21,7 @@ export function markdownPath(slugs: string[]): string {
 
 /** Where the article's source file lives in the repository. */
 export function sourceUrl(page: Page): string {
-  return `${COMPANY.GITHUB_URL}/blob/main/frontend/src/docs/content/${page.path}`;
+  return `${COMPANY.GITHUB_URL}/blob/main/website/content/${page.path}`;
 }
 
 /** The article as Markdown, headed by its title, URL and description. */
