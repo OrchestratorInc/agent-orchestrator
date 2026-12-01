@@ -109,3 +109,8 @@ pnpm-lock.yaml
 
 /frontend/wake-helper/
 /frontend/dictation-helper/
+
+# The docs site moved to website/. A checkout that built it before the move
+# keeps its ignored build files (node_modules/, .next/, ...) here; keep them
+# ignored so `git add -A` cannot commit them. `rm -rf frontend/src/docs` frees them.
+/frontend/src/docs/
