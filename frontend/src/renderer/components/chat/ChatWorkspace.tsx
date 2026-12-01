@@ -228,7 +228,7 @@ import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { ErrorIdNote } from "../ErrorIdNote";
-import { SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
+import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
@@ -2572,7 +2572,16 @@ function ChatWorkspaceContent({
 									rollbackDisabled={Boolean(durableTurn || rollbackPending || newWorkDisabled)}
 									localEchos={localEchos}
 									composerSends={composerSends}
-									startup={sessionRole === "orchestrator" ? undefined : startup}
+									startup={
+										sessionRole === "orchestrator" || !startup
+											? undefined
+											: {
+												...startup,
+												onOpenProjectSettings: session?.workspaceId
+													? () => useUiStore.getState().openProjectSettings(session.workspaceId, activeRemoteHostId ? { hostId: activeRemoteHostId } : undefined)
+													: undefined,
+											}
+									}
 									openingStartedAt={openingStartedAt}
 									// A Freestyle Chat session started from this device: the row under its
 									// brief says the session is still starting until its worker connects.
@@ -2798,7 +2807,16 @@ function ChatWorkspaceContent({
 									/>}
 								</div>
 								{conversationEmpty && composerTray ? <div className="chat-composer-tray flex items-center">{composerTray}</div> : null}
-								{compactStartup ? <OrchestratorStartupStatus {...compactStartup} /> : null}
+								{compactStartup ? (
+									<OrchestratorStartupStatus
+										{...compactStartup}
+										onOpenProjectSettings={
+											session?.workspaceId
+												? () => useUiStore.getState().openProjectSettings(session.workspaceId, activeRemoteHostId ? { hostId: activeRemoteHostId } : undefined)
+												: undefined
+										}
+									/>
+								) : null}
 								{draftNotice}
 							</div>
 						</div>
@@ -2944,15 +2962,30 @@ function RollbackConfirmation({
 	);
 }
 
-function OrchestratorStartupStatus({ error, errorDetail, errorId, onRetry, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
+function OrchestratorStartupStatus({ error, errorDetail, errorId, onRetry, onOpenProjectSettings, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
 	const { t } = useTranslation();
+	const defaultBranchUnresolved = isDefaultBranchUnresolvedError(error);
 	return (
 		<div data-testid="orchestrator-startup-status" className="px-2 text-xs text-muted-foreground">
 			<div role="alert" className="flex items-center gap-2">
 				<TriangleAlert aria-hidden="true" className="size-3.5 text-destructive" />
 				<span>{t("chat.startup.failed")}</span>
-				{onRetry ? <Button type="button" variant="link" className="ml-auto text-xs text-foreground" onClick={onRetry} disabled={retrying}>{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}</Button> : null}
+				<div className="ml-auto flex items-center gap-2">
+					{defaultBranchUnresolved && onOpenProjectSettings ? (
+						<Button type="button" variant="link" className="text-xs text-foreground" onClick={onOpenProjectSettings}>
+							{t("shell.projectSettings")}
+						</Button>
+					) : null}
+					{onRetry ? <Button type="button" variant="link" className="text-xs text-foreground" onClick={onRetry} disabled={retrying}>{retrying ? t("chat.startup.retrying") : t("chat.startup.retry")}</Button> : null}
+				</div>
 			</div>
+			{defaultBranchUnresolved ? (
+				<p className="mt-1.5 text-xs leading-snug text-foreground">
+					{t("newTask.branchUnresolved", {
+						defaultValue: "Choose a base branch in project settings, then start again.",
+					})}
+				</p>
+			) : null}
 			{error ? (
 				<details className="mt-2">
 					<summary className="cursor-pointer">Error details</summary>
