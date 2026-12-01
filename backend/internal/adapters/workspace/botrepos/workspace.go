@@ -479,6 +479,11 @@ func (w *Workspace) branchExists(ctx context.Context, repo, branch string) bool 
 	return err == nil
 }
 
+// CheckFolder refuses a session folder outside the root or reached through a
+// symlink below it. Callers that write into a session folder themselves
+// check it before their first write.
+func (w *Workspace) CheckFolder(folder string) error { return w.inside(folder) }
+
 // inside refuses a folder outside the root, so a bad id can never point
 // a removal elsewhere. Agents work in these folders, so a folder (or a folder
 // above it, up to the root) replaced by a symlink is refused too: it could

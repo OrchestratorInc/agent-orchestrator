@@ -316,6 +316,11 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 	if !samePathString(src.Folder, rec.Metadata.WorkspacePath) {
 		return SessionSource{}, fmt.Errorf("session folder %s is not where its bot keeps it", rec.Metadata.WorkspacePath)
 	}
+	// Before anything below writes into the folder (setup markers, the folder
+	// itself): a folder replaced by a symlink must not lead a write outside.
+	if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
+		return SessionSource{}, err
+	}
 	if src.Kind == domain.KindBot {
 		// A stale copy that cannot be removed cleanly is kept; Ensure then
 		// reports one that is in the way of a current repo.
@@ -663,7 +668,9 @@ func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error 
 				// The bot row goes next; keep the folder's cleanup steps so a
 				// later cleanup still runs them.
 				if src, srcErr := m.sessionSource(ctx, rec); srcErr == nil {
-					if err := savePendingBotCleanup(src); err != nil {
+					if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
+						m.logger.Warn("bot delete: not saving cleanup steps of a kept folder", "sessionID", rec.ID, "error", err)
+					} else if err := savePendingBotCleanup(src); err != nil {
 						m.logger.Warn("bot delete: save cleanup steps of a kept folder", "sessionID", rec.ID, "error", err)
 					}
 				}

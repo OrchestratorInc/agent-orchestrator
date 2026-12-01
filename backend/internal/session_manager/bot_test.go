@@ -850,3 +850,33 @@ func TestBotCleanupStepsOutliveTheDeletedBot(t *testing.T) {
 		t.Fatalf("deleted bot's folder still there: %v", err)
 	}
 }
+
+// A worker folder replaced by a symlink is refused before restore writes
+// anything, so no setup marker lands outside the bots folder.
+func TestBotRestoreRefusesASymlinkedFolderBeforeWriting(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	if _, err := f.m.Kill(ctx, worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	folder := f.folder(worker.ID)
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.placeBotSession(ctx, f.st.sessions[worker.ID], false); err == nil {
+		t.Fatal("placed a worker through a symlinked folder")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("restore wrote outside the bots folder: %v", entries)
+	}
+}
