@@ -1,0 +1,242 @@
+package botrepos
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// newRepo makes a clone with one commit on main.
+func newRepo(t *testing.T, name string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "v1")
+	return dir
+}
+
+func commit(t *testing.T, repo, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "commit", "-q", "-am", content)
+}
+
+func TestWorkerGetsABranchPerRepoInsideItsSessionFolder(t *testing.T) {
+	ctx := context.Background()
+	web, api := newRepo(t, "web"), newRepo(t, "api")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, err := w.SessionDir("bot-1", "s-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := "orchestrator/s-1/root"
+	placed, err := w.Ensure(ctx, folder, []Repo{
+		{Name: "web", Path: web, Ref: "main", Branch: branch},
+		{Name: "api", Path: api, Ref: "main", Branch: branch},
+	})
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	if len(placed) != 2 || placed[0].Dir != filepath.Join(folder, "web") || placed[1].Dir != filepath.Join(folder, "api") {
+		t.Fatalf("placed = %+v", placed)
+	}
+	for _, p := range placed {
+		if got := git(t, p.Dir, "rev-parse", "--abbrev-ref", "HEAD"); got != branch {
+			t.Fatalf("%s is on %q, want %q", p.Name, got, branch)
+		}
+	}
+
+	// The folder going missing is repaired by Ensure, on the same branch.
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main", Branch: branch}}); err != nil {
+		t.Fatalf("Ensure after folder removed: %v", err)
+	}
+	if got := git(t, filepath.Join(folder, "web"), "rev-parse", "--abbrev-ref", "HEAD"); got != branch {
+		t.Fatalf("restored worktree on %q", got)
+	}
+
+	if err := w.Destroy(ctx, folder, false); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("session folder still there: %v", err)
+	}
+	if list := git(t, web, "worktree", "list"); strings.Contains(list, folder) {
+		t.Fatalf("worktree still registered:\n%s", list)
+	}
+	// The branch outlives the worktree; the work on it is kept.
+	git(t, web, "rev-parse", "--verify", "refs/heads/"+branch)
+}
+
+func TestHomeCopiesAreDetachedAndRefreshToTheDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "home")
+	repos := []Repo{{Name: "web", Path: web, Ref: "main"}}
+	if _, err := w.Ensure(ctx, folder, repos); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	copyDir := filepath.Join(folder, "web")
+	if got := git(t, copyDir, "rev-parse", "--abbrev-ref", "HEAD"); got != "HEAD" {
+		t.Fatalf("home copy is on branch %q, want detached", got)
+	}
+
+	commit(t, web, "v2\n")
+	if err := w.Refresh(ctx, folder, repos); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(copyDir, "README.md")); string(got) != "v2\n" {
+		t.Fatalf("home copy reads %q after refresh", got)
+	}
+
+	if err := w.RemoveRepo(ctx, folder, repos[0], true); err != nil {
+		t.Fatalf("RemoveRepo: %v", err)
+	}
+	if _, err := os.Stat(copyDir); !os.IsNotExist(err) {
+		t.Fatalf("copy still there: %v", err)
+	}
+	if err := w.RemoveRepo(ctx, folder, repos[0], true); err != nil {
+		t.Fatalf("RemoveRepo of a missing copy: %v", err)
+	}
+	if _, err := os.Stat(folder); err != nil {
+		t.Fatalf("home folder removed with its copy: %v", err)
+	}
+}
+
+func TestDestroyKeepsUncommittedWorkUnlessForced(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "s-1")
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "web", "wip.txt"), []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy of dirty worktree: err = %v, want ErrDirty", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "web", "wip.txt")); err != nil {
+		t.Fatalf("uncommitted work lost: %v", err)
+	}
+	if err := w.Destroy(ctx, folder, true); err != nil {
+		t.Fatalf("forced Destroy: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("folder still there: %v", err)
+	}
+}
+
+func TestDestroyBotRemovesEverySessionAndUnregistersWorktrees(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	home, _ := w.SessionDir("bot-1", "home")
+	worker, _ := w.SessionDir("bot-1", "s-1")
+	other, _ := w.SessionDir("bot-2", "s-9")
+	for _, f := range []struct {
+		folder string
+		repo   Repo
+	}{
+		{home, Repo{Name: "web", Path: web, Ref: "main"}},
+		{worker, Repo{Name: "web", Path: web, Ref: "main", Branch: "w"}},
+		{other, Repo{Name: "web", Path: web, Ref: "main", Branch: "o"}},
+	} {
+		if _, err := w.Ensure(ctx, f.folder, []Repo{f.repo}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Dirty work in a bot being deleted goes with it.
+	if err := os.WriteFile(filepath.Join(worker, "web", "wip.txt"), []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.DestroyBot(ctx, "bot-1"); err != nil {
+		t.Fatalf("DestroyBot: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(home)); !os.IsNotExist(err) {
+		t.Fatalf("bot folder still there: %v", err)
+	}
+	list := git(t, web, "worktree", "list")
+	if strings.Contains(list, home) || strings.Contains(list, worker) {
+		t.Fatalf("deleted bot's worktrees still registered:\n%s", list)
+	}
+	if !strings.Contains(list, other) {
+		t.Fatalf("another bot's worktree was removed:\n%s", list)
+	}
+	if err := w.DestroyBot(ctx, "bot-1"); err != nil {
+		t.Fatalf("DestroyBot of a missing bot: %v", err)
+	}
+}
+
+func TestEnsureRefusesAFolderInTheWay(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "s-1")
+	if err := os.MkdirAll(filepath.Join(folder, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Branch: "b"}}); err == nil || !strings.Contains(err.Error(), "in the way") {
+		t.Fatalf("err = %v, want a folder-in-the-way error", err)
+	}
+}
+
+func TestPathsStayInsideTheRoot(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "bots")
+	w := New(root)
+	for _, bad := range []string{"", ".", "..", "a/b", `a\b`} {
+		if _, err := w.SessionDir(bad, "s"); err == nil {
+			t.Fatalf("bot id %q accepted", bad)
+		}
+		if _, err := w.SessionDir("b", bad); err == nil {
+			t.Fatalf("session id %q accepted", bad)
+		}
+	}
+	outside := t.TempDir()
+	if _, err := w.Ensure(ctx, outside, nil); err == nil {
+		t.Fatal("Ensure outside the root accepted")
+	}
+	if err := w.Destroy(ctx, outside, true); err == nil {
+		t.Fatal("Destroy outside the root accepted")
+	}
+	if err := w.Destroy(ctx, root, true); err == nil {
+		t.Fatal("Destroy of the root itself accepted")
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("outside folder touched: %v", err)
+	}
+}
