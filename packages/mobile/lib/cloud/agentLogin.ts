@@ -215,11 +215,11 @@ export async function waitForCodexApproval(device: CodexDeviceCode, deps: Pick<L
 				body: JSON.stringify({ device_auth_id: device.deviceAuthId, user_code: device.userCode }),
 			});
 		} catch (cause) {
-			if (signal?.aborted) throw Object.assign(new Error("Sign-in cancelled."), { name: "AbortError" });
 			if ((cause as { name?: string })?.name === "AbortError") throw cause;
 			// No network for this try: Android cuts a backgrounded app's network
-			// while the person approves the code in the browser. Try again.
-			await deps.sleep(device.intervalMs);
+			// while the person approves the code in the browser. Try again; a
+			// cancel meanwhile ends the loop at its top.
+			if (!signal?.aborted) await deps.sleep(device.intervalMs);
 			continue;
 		}
 		if (response.ok) {

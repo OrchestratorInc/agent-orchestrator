@@ -91,6 +91,15 @@ describe("Codex (ChatGPT) device sign-in", () => {
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 
+	it("ends as cancelled when a request fails after the person cancelled", async () => {
+		const controller = new AbortController();
+		const fetch = vi.fn(async () => { controller.abort(); throw new TypeError("fetch failed"); });
+		const sleep = vi.fn(async () => {});
+		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep }, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect(sleep).not.toHaveBeenCalled();
+	});
+
 	it("stops on a hard failure", async () => {
 		const fetch = vi.fn(async () => json({}, 500));
 		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep: async () => {} })).rejects.toThrow(/500/);
