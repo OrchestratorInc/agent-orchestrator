@@ -281,3 +281,145 @@ func TestStoredLaunchResultIsWhatTheTerminalUpdateSent(t *testing.T) {
 		t.Fatalf("result = %q; want the terminal content", got)
 	}
 }
+
+// dispatchingConversation tells launches the way Hermes's binding does: a
+// start text of "Delegating N tasks" with each task's goal, then a result
+// naming the children it dispatched.
+func dispatchingConversation() *conversation {
+	conv := storedTestConversation(&scriptedStore{script: func(int, []FollowedLaunch) ([]StoredUpdate, []string) { return nil, nil }})
+	conv.storedSubagents.Launch = func(call StoredCall) (StoredLaunch, bool) {
+		if !strings.HasPrefix(call.Title, "delegate") {
+			return StoredLaunch{}, false
+		}
+		launch := StoredLaunch{ToolName: "Task", Title: "the delegation"}
+		switch call.Text {
+		case "Delegating 2 tasks":
+			launch.Batch, launch.Tasks = true, []string{"Read A", "Read B"}
+		case "dispatched a, b":
+			launch.Batch, launch.Children = true, []string{"sa-a", "sa-b"}
+		case "dispatched a":
+			launch.Children = []string{"sa-a"}
+		}
+		return launch, true
+	}
+	return conv
+}
+
+func drainEvents(conv *conversation) []ports.ChatEvent {
+	var out []ports.ChatEvent
+	for {
+		select {
+		case e := <-conv.events:
+			out = append(out, e)
+		default:
+			return out
+		}
+	}
+}
+
+func eventDetail(e ports.ChatEvent) map[string]any {
+	var detail map[string]any
+	_ = json.Unmarshal(e.Detail, &detail)
+	return detail
+}
+
+func TestStoredChildRunsFromItsDispatchToItsEnd(t *testing.T) {
+	conv := dispatchingConversation()
+	t.Cleanup(func() { close(conv.closing) })
+	tool := delegateTool("dispatched a")
+	conv.observeStoredLaunch(tool, "turn-1", tool.content)
+	launch := conv.providerItemID("call_6")
+	opened := drainEvents(conv)
+	if len(opened) != 1 || opened[0].Summary != storedRunTool || opened[0].ActivityStatus != domain.ActivityStatusRunning ||
+		eventDetail(opened[0])["parentProviderItemId"] != launch || opened[0].ProviderTurnID != "turn-1" {
+		t.Fatalf("opened = %+v; want one running SubagentRun under the launch, on its turn", opened)
+	}
+	if !conv.backgroundObserved.Active(time.Now(), time.Hour) {
+		t.Fatal("an open run must keep the conversation from hibernating")
+	}
+
+	conv.mu.Lock()
+	follower := conv.stored
+	conv.mu.Unlock()
+	conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-a", End: &StoredEnd{Run: "sa-a", Status: domain.ActivityStatusCompleted, Report: "Done."}})
+	ended := drainEvents(conv)
+	if len(ended) != 2 || ended[0].ProviderItemID != opened[0].ProviderItemID || ended[0].ActivityStatus != domain.ActivityStatusCompleted ||
+		ended[1].Summary != storedHandbackTool || eventDetail(ended[1])["parentProviderItemId"] != launch {
+		t.Fatalf("ended = %+v; want the run closed, then the hand-back under the launch", ended)
+	}
+	if conv.backgroundObserved.Active(time.Now(), time.Hour) {
+		t.Fatal("an ended run must not hold the conversation awake")
+	}
+
+	// The same result seen again never reopens the run the store reported ended.
+	conv.observeStoredLaunch(tool, "turn-1", tool.content)
+	if again := drainEvents(conv); len(again) != 0 {
+		t.Fatalf("again = %+v; want no run reopened", again)
+	}
+}
+
+func TestEachChildOfABatchIsALaunchOfItsOwnAndEndsOnItsOwn(t *testing.T) {
+	conv := dispatchingConversation()
+	t.Cleanup(func() { close(conv.closing) })
+	start := delegateTool("")
+	start.content = []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("Delegating 2 tasks"))}
+	conv.observeStoredLaunch(start, "turn-1", start.content)
+	detail := map[string]any{}
+	conv.decorateStoredLaunch(start, detail)
+	if len(detail) != 0 {
+		t.Fatalf("batch detail = %v; a batch call is not a launch itself", detail)
+	}
+	done := delegateTool("dispatched a, b")
+	conv.observeStoredLaunch(done, "turn-1", done.content)
+
+	launches := map[string]string{}
+	runs := map[string]string{}
+	for _, e := range drainEvents(conv) {
+		d := eventDetail(e)
+		switch d["providerToolName"] {
+		case "Task":
+			input, _ := d["input"].(map[string]any)
+			if d["background"] != true || e.ProviderTurnID != "turn-1" || d["parentProviderItemId"] != nil {
+				t.Fatalf("child launch = %+v %v", e, d)
+			}
+			launches[input["description"].(string)] = e.ProviderItemID
+		case storedRunTool:
+			runs[d["parentProviderItemId"].(string)] = e.ProviderItemID
+		}
+	}
+	if len(launches) != 2 || launches["Read A"] == "" || launches["Read B"] == "" || launches["Read A"] == launches["Read B"] {
+		t.Fatalf("launches = %v; want one per child, titled by its task", launches)
+	}
+	if runs[launches["Read A"]] == "" || runs[launches["Read B"]] == "" {
+		t.Fatalf("runs = %v; want a run under each child's launch", runs)
+	}
+
+	conv.mu.Lock()
+	follower := conv.stored
+	conv.mu.Unlock()
+	step := acpsdk.StartToolCall("call_12", "ls", acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress))
+	conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-b", Update: &step})
+	conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-a", End: &StoredEnd{Run: "sa-a", Status: domain.ActivityStatusCompleted, Report: "A."}})
+	filed := drainEvents(conv)
+	if len(filed) != 3 {
+		t.Fatalf("filed = %+v; want B's step, A's run closed, A's hand-back", filed)
+	}
+	if eventDetail(filed[0])["parentProviderItemId"] != launches["Read B"] {
+		t.Fatalf("B's step = %v; want it under B's launch", eventDetail(filed[0]))
+	}
+	if filed[1].ProviderItemID != runs[launches["Read A"]] || filed[1].ActivityStatus != domain.ActivityStatusCompleted {
+		t.Fatalf("A's run = %+v; want it closed", filed[1])
+	}
+	if eventDetail(filed[2])["parentProviderItemId"] != launches["Read A"] {
+		t.Fatalf("A's hand-back = %v; want it under A's launch", eventDetail(filed[2]))
+	}
+	if !conv.backgroundObserved.Active(time.Now(), time.Hour) {
+		t.Fatal("B still runs: the conversation must stay awake")
+	}
+	conv.fileStoredUpdate(follower, StoredUpdate{Launch: "call_6", Child: "sa-b", End: &StoredEnd{Run: "sa-b", Status: domain.ActivityStatusFailed, Report: "No."}})
+	last := drainEvents(conv)
+	if len(last) != 2 || last[0].ProviderItemID != runs[launches["Read B"]] || last[0].ActivityStatus != domain.ActivityStatusFailed ||
+		eventDetail(last[1])["parentProviderItemId"] != launches["Read B"] {
+		t.Fatalf("B's end = %+v; want its run failed and its hand-back under its launch", last)
+	}
+}

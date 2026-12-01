@@ -24,6 +24,14 @@ import (
 // launch's children did; this file follows every launch until its children
 // have ended, whether or not its turn still runs, and files their steps,
 // messages and reports under the launch, on the turn that launched it.
+//
+// The chat reads one launch as one subagent. A call that starts one child is
+// that child's launch. A call that starts several (a batch) stays the tool
+// call it is, and each child it dispatched gets a launch of its own on the
+// same turn, titled by its task. Each child's run is a SubagentRun row under
+// its launch, open from the dispatch to the child's end: it is how the chat
+// reads the child as working while none of its steps runs, and it counts as a
+// background task, so the conversation does not hibernate under the child.
 
 // StoredSubagents is a binding's knowledge of subagents its agent records only
 // in its own store. Launch and Open are required.
@@ -48,6 +56,14 @@ type StoredCall struct {
 // completes when its children start.
 type StoredLaunch struct {
 	ToolName, Title, Prompt string
+	// Batch marks a call that starts several children. Tasks are their tasks
+	// in order, as far as the call says them; each child shows as a launch of
+	// its own, titled by its task.
+	Batch bool
+	Tasks []string
+	// Children are the ids of the children a call's result dispatched, in
+	// task order, once its text is that result.
+	Children []string
 }
 
 // FollowedLaunch is a launch whose children are still followed: its tool call
@@ -100,6 +116,11 @@ type storedFollower struct {
 	polling  bool
 	// tools are each child's open tool calls; touched only by the poll.
 	tools map[string]map[string]*toolState
+	// runs are the children's open runs, by launch and child; ran names every
+	// run opened, so a launch seen again never opens one the store already
+	// reported the end of.
+	runs map[string]*storedRun
+	ran  map[string]bool
 }
 
 type storedLaunchState struct {
@@ -107,6 +128,19 @@ type storedLaunchState struct {
 	result  string
 	since   time.Time
 	pending bool // still running: no result to read children from yet
+	// batch says each child shows as a launch of its own, titled by its task
+	// in tasks, or by the call's title when the call did not say it.
+	batch    bool
+	toolName string
+	title    string
+	tasks    []string
+}
+
+// storedRun is one child's run in progress: the call that dispatched the
+// child, its row's item, and the launch it runs under.
+type storedRun struct {
+	call, child         string
+	item, launch, title string
 }
 
 // storedLaunchShown is how the chat shows a tool call that launches stored
@@ -118,10 +152,11 @@ func (c *conversation) storedLaunchShown(tool *toolState) (StoredLaunch, bool) {
 	return c.storedSubagents.Launch(StoredCall{Title: tool.title, RawInput: tool.rawInput, Text: toolContentText(tool.content)})
 }
 
-// decorateStoredLaunch marks a launch in its activity detail.
+// decorateStoredLaunch marks a launch in its activity detail. A batch stays
+// the tool call it is: each of its children has a launch of its own.
 func (c *conversation) decorateStoredLaunch(tool *toolState, detail map[string]any) {
 	launch, ok := c.storedLaunchShown(tool)
-	if !ok {
+	if !ok || launch.Batch {
 		return
 	}
 	detail["providerToolName"] = launch.ToolName
@@ -137,8 +172,22 @@ func (c *conversation) decorateStoredLaunch(tool *toolState, detail map[string]a
 // processUpdate read it, and reads its children once its result names them. sent
 // is the content the update itself carried, nil when it sent none.
 func (c *conversation) observeStoredLaunch(tool *toolState, turnID string, sent []acpsdk.ToolCallContent) {
-	if _, ok := c.storedLaunchShown(tool); !ok {
+	shown, ok := c.storedLaunchShown(tool)
+	if !ok {
 		return
+	}
+	terminal := toolTerminal(tool.status)
+	var result string
+	var dispatched StoredLaunch
+	if terminal {
+		// The result is what the terminal update itself says. The tool keeps an
+		// earlier update's content when the terminal one sends none, and that is the
+		// start text ("Delegating task: …"), not the dispatch.
+		result = toolContentText(sent)
+		if result == "" {
+			result = toolOutputText(tool.rawOutput)
+		}
+		dispatched, _ = c.storedSubagents.Launch(StoredCall{Title: tool.title, RawInput: tool.rawInput, Text: result})
 	}
 	c.mu.Lock()
 	if c.sessionID == "" {
@@ -150,6 +199,8 @@ func (c *conversation) observeStoredLaunch(tool *toolState, turnID string, sent 
 			reader:   c.storedSubagents.Open(c.storedLaunch, c.sessionID),
 			launches: map[string]*storedLaunchState{},
 			tools:    map[string]map[string]*toolState{},
+			runs:     map[string]*storedRun{},
+			ran:      map[string]bool{},
 		}
 	}
 	follower := c.stored
@@ -159,20 +210,35 @@ func (c *conversation) observeStoredLaunch(tool *toolState, turnID string, sent 
 			c.mu.Unlock()
 			return
 		}
-		state = &storedLaunchState{turn: turnID, since: time.Now(), pending: true}
+		state = &storedLaunchState{turn: turnID, since: time.Now(), pending: true, toolName: shown.ToolName, title: shown.Title}
 		follower.launches[tool.id] = state
 	}
-	if toolTerminal(tool.status) {
-		// The result is what the terminal update itself says. The tool keeps an
-		// earlier update's content when the terminal one sends none, and that is the
-		// start text ("Delegating task: …"), not the dispatch.
-		state.pending = false
-		state.result = toolContentText(sent)
-		if state.result == "" {
-			state.result = toolOutputText(tool.rawOutput)
-		}
+	state.batch = state.batch || shown.Batch
+	if len(state.tasks) == 0 {
+		state.tasks = shown.Tasks
 	}
-	start := !follower.polling && !state.pending
+	if !terminal {
+		c.mu.Unlock()
+		return
+	}
+	state.result = result
+	state.batch = state.batch || dispatched.Batch
+	opened := c.openStoredRunsLocked(follower, tool.id, state, dispatched.Children)
+	turn, batch, toolName := state.turn, state.batch, state.toolName
+	c.mu.Unlock()
+	// The runs open before the poll reads the launch (it skips a pending one),
+	// so a child's end never comes before its start.
+	for _, run := range opened {
+		// The run counts as a background task until the child ends.
+		c.backgroundObserved.Update(storedChildTask(run.child, run, "running"), time.Now())
+		if batch {
+			c.emit(c.storedChildLaunchEvent(turn, run, toolName))
+		}
+		c.emit(c.storedRunEvent(turn, run, domain.ActivityStatusRunning))
+	}
+	c.mu.Lock()
+	state.pending = false
+	start := !follower.polling
 	if start {
 		follower.polling = true
 	}
@@ -180,6 +246,98 @@ func (c *conversation) observeStoredLaunch(tool *toolState, turnID string, sent 
 	if start {
 		go c.pollStoredSubagents(follower)
 	}
+}
+
+// openStoredRunsLocked opens a run for each child a launch dispatched that has
+// none yet.
+func (c *conversation) openStoredRunsLocked(follower *storedFollower, launch string, state *storedLaunchState, children []string) []*storedRun {
+	var opened []*storedRun
+	for index, child := range children {
+		key := lengthPrefixedTuple(launch, child)
+		if child == "" || follower.ran[key] {
+			continue
+		}
+		follower.ran[key] = true
+		run := &storedRun{
+			call: launch, child: child,
+			item:   c.providerItemID("subagent-run:" + key),
+			launch: c.storedChildLaunch(launch, child, state.batch),
+			title:  state.title,
+		}
+		if state.batch && index < len(state.tasks) && state.tasks[index] != "" {
+			run.title = state.tasks[index]
+		}
+		follower.runs[key] = run
+		opened = append(opened, run)
+	}
+	return opened
+}
+
+// storedChildLaunch is the item a child's work files under: the call that
+// launched it, or for a batch, the child's own launch.
+func (c *conversation) storedChildLaunch(launch, child string, batch bool) string {
+	if batch {
+		return c.providerItemID("subagent-launch:" + lengthPrefixedTuple(launch, child))
+	}
+	return c.providerItemID(launch)
+}
+
+// storedChildLaunchEvent is a batch child's own launch, on the batch's turn.
+func (c *conversation) storedChildLaunchEvent(turn string, run *storedRun, toolName string) ports.ChatEvent {
+	detail, _ := json.Marshal(map[string]any{
+		"providerToolName": toolName,
+		"background":       true,
+		"input":            cappedPayload(map[string]any{"description": run.title, "prompt": run.title}),
+	})
+	return ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turn, ProviderItemID: run.launch,
+		ActivityKind: domain.ActivityKindMCPTool, ActivityStatus: domain.ActivityStatusCompleted,
+		Summary: run.title, Detail: detail,
+	}
+}
+
+// storedRunEvent opens or ends a child's run under its launch.
+func (c *conversation) storedRunEvent(turn string, run *storedRun, status domain.ActivityStatus) ports.ChatEvent {
+	detail, _ := json.Marshal(map[string]any{"parentProviderItemId": run.launch, "providerToolName": storedRunTool})
+	event := ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turn, ProviderItemID: run.item,
+		ActivityKind: domain.ActivityKindMCPTool, ActivityStatus: status,
+		Summary: storedRunTool, Detail: detail,
+	}
+	if status == domain.ActivityStatusRunning {
+		event.Kind = ports.ChatEventActivityStarted
+	}
+	return event
+}
+
+// storedChildTask is a child's run as a background task, which keeps the
+// conversation from hibernating while it runs (CanHibernate).
+func storedChildTask(child string, run *storedRun, state string) ports.ChatBackgroundTask {
+	return ports.ChatBackgroundTask{ID: "stored-subagent:" + child, RunID: run.item, Kind: "agent", Description: run.title, State: state}
+}
+
+// endStoredRun closes a child's open run, if it has one, as status.
+func (c *conversation) endStoredRun(follower *storedFollower, turn, launch, child string, status domain.ActivityStatus) {
+	key := lengthPrefixedTuple(launch, child)
+	c.mu.Lock()
+	run := follower.runs[key]
+	delete(follower.runs, key)
+	c.mu.Unlock()
+	if run != nil {
+		c.closeStoredRun(turn, run, status)
+	}
+}
+
+func (c *conversation) closeStoredRun(turn string, run *storedRun, status domain.ActivityStatus) {
+	state := "completed"
+	switch status {
+	case domain.ActivityStatusFailed:
+		state = "failed"
+	case domain.ActivityStatusCancelled:
+		state = "stopped"
+	}
+	c.backgroundObserved.Finish(storedChildTask(run.child, run, state).ID, state, time.Now())
+	c.emit(c.storedRunEvent(turn, run, status))
 }
 
 // pollStoredSubagents reads the store until every followed launch is done.
@@ -200,9 +358,21 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 		// read is each launch's result as Read sees it: a launch it reports done
 		// stays followed if its result changed meanwhile.
 		read := map[string]string{}
+		type expiredRun struct {
+			turn string
+			run  *storedRun
+		}
+		var expired []expiredRun
 		for id, state := range follower.launches {
 			if time.Since(state.since) > storedSubagentFollowFor {
+				// No end will come for a child still running: its run fails.
 				delete(follower.launches, id)
+				for key, run := range follower.runs {
+					if run.call == id {
+						delete(follower.runs, key)
+						expired = append(expired, expiredRun{state.turn, run})
+					}
+				}
 				continue
 			}
 			if !state.pending {
@@ -213,10 +383,14 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 		if len(launches) == 0 {
 			closeReader()
 			follower.polling = false
-			c.mu.Unlock()
-			return
 		}
 		c.mu.Unlock()
+		for _, each := range expired {
+			c.closeStoredRun(each.turn, each.run, domain.ActivityStatusFailed)
+		}
+		if len(launches) == 0 {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		updates, done := follower.reader.Read(ctx, launches)
 		cancel()
@@ -244,13 +418,20 @@ func (c *conversation) pollStoredSubagents(follower *storedFollower) {
 func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredUpdate) {
 	c.mu.Lock()
 	state := follower.launches[stored.Launch]
+	var batch bool
+	var run *storedRun
+	if state != nil {
+		batch = state.batch
+		run = follower.runs[lengthPrefixedTuple(stored.Launch, stored.Child)]
+	}
 	c.mu.Unlock()
 	if state == nil || stored.Child == "" {
 		return
 	}
-	launch := c.providerItemID(stored.Launch)
+	launch := c.storedChildLaunch(stored.Launch, stored.Child, batch)
 	scope := lengthPrefixedTuple(stored.Child)
 	if end := stored.End; end != nil {
+		c.endStoredRun(follower, state.turn, stored.Launch, stored.Child, end.Status)
 		detail := map[string]any{"parentProviderItemId": launch, "childId": stored.Child, "providerToolName": storedHandbackTool}
 		if report := strings.TrimSpace(end.Report); report != "" {
 			detail["input"] = map[string]any{"message": report}
@@ -268,6 +449,10 @@ func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredU
 	update := stored.Update
 	if update == nil {
 		return
+	}
+	if run != nil {
+		// Each thing the child does keeps its run from reading as stale.
+		c.backgroundObserved.Update(storedChildTask(stored.Child, run, "running"), time.Now())
 	}
 	switch {
 	case update.ToolCall != nil, update.ToolCallUpdate != nil:
@@ -316,6 +501,7 @@ func (c *conversation) fileStoredUpdate(follower *storedFollower, stored StoredU
 
 const (
 	storedHandbackTool    = "SubagentHandback"
+	storedRunTool         = "SubagentRun"
 	storedResponseSummary = "Subagent response"
 )
 

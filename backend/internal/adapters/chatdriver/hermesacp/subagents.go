@@ -59,25 +59,47 @@ func storedSubagents() *acpdriver.StoredSubagents {
 }
 
 // subagentLaunch tells a delegation that spawns children from delegate_task's
-// control actions (list, steer, stop), which spawn nothing.
+// control actions (list, steer, stop), which spawn nothing. A delegation of
+// several tasks is a batch: each child it dispatched shows on its own.
 func subagentLaunch(call acpdriver.StoredCall) (acpdriver.StoredLaunch, bool) {
 	if !strings.HasPrefix(call.Title, delegateTool) {
 		return acpdriver.StoredLaunch{}, false
 	}
 	text := strings.TrimSpace(call.Text)
-	var goal string
+	launch := acpdriver.StoredLaunch{ToolName: launchTool, Title: titleFrom(call.Title)}
 	switch {
 	case strings.HasPrefix(text, "Delegating task:"):
-		goal = strings.TrimSpace(strings.TrimPrefix(text, "Delegating task:"))
+		launch.Prompt = strings.TrimSpace(strings.TrimPrefix(text, "Delegating task:"))
 	case strings.HasPrefix(text, "Delegating ") && strings.Contains(firstLine(text), " tasks"):
-		goal = text
+		// "Delegating N tasks", then each task's goal on a numbered line.
+		launch.Prompt = text
+		count, _ := strconv.Atoi(strings.Fields(firstLine(text))[1])
+		launch.Tasks = numberedLines(text)
+		launch.Batch = count > 1 || len(launch.Tasks) > 1
 	case strings.Contains(text, `"subagent_ids"`) && strings.Contains(text, `"dispatched"`):
 		// The result replaced the start text: still the launch it was.
-		return acpdriver.StoredLaunch{ToolName: launchTool, Title: titleFrom(call.Title)}, true
+		var result dispatched
+		if json.Unmarshal([]byte(text), &result) == nil && result.Status == "dispatched" {
+			launch.Children = result.SubagentIDs
+			launch.Batch = len(result.SubagentIDs) > 1
+		}
 	default:
 		return acpdriver.StoredLaunch{}, false
 	}
-	return acpdriver.StoredLaunch{ToolName: launchTool, Title: titleFrom(call.Title), Prompt: goal}, true
+	return launch, true
+}
+
+// numberedLines are the "1. …" lines of a delegation's start text, in order.
+func numberedLines(text string) []string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		number, rest, ok := strings.Cut(strings.TrimSpace(line), ". ")
+		if !ok || number == "" || strings.Trim(number, "0123456789") != "" {
+			continue
+		}
+		lines = append(lines, strings.TrimSpace(rest))
+	}
+	return lines
 }
 
 // titleFrom is the delegation's goal as Hermes titles it.

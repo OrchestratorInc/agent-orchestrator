@@ -136,8 +136,24 @@ func TestDelegationsThatSpawnAreLaunches(t *testing.T) {
 		}
 	}
 	launch, _ := subagentLaunch(acpdriver.StoredCall{Title: "delegate_task: List the files", Text: "Delegating task: List the files"})
-	if launch.Title != "List the files" || launch.Prompt != "List the files" {
+	if launch.Title != "List the files" || launch.Prompt != "List the files" || launch.Batch {
 		t.Fatalf("launch = %+v", launch)
+	}
+	single, _ := subagentLaunch(acpdriver.StoredCall{Title: "delegate_task: 1 tasks: List the files", Text: dispatchResult})
+	if single.Batch || len(single.Children) != 1 || single.Children[0] != "sa-0-a" {
+		t.Fatalf("single dispatch = %+v; want its one child, not a batch", single)
+	}
+}
+
+func TestADelegationOfSeveralTasksIsABatchOfItsChildren(t *testing.T) {
+	start, ok := subagentLaunch(acpdriver.StoredCall{Title: "delegate_task: 2 tasks: Read A | Read B", Text: "Delegating 2 tasks\n\n1. Read A\n2. Read B"})
+	if !ok || !start.Batch || len(start.Tasks) != 2 || start.Tasks[0] != "Read A" || start.Tasks[1] != "Read B" {
+		t.Fatalf("start = %+v %v; want a batch with each task's goal", start, ok)
+	}
+	result, ok := subagentLaunch(acpdriver.StoredCall{Title: "delegate_task: 2 tasks: Read A | Read B",
+		Text: `{"status": "dispatched", "delegation_id": "deleg_2", "subagent_ids": ["sa-0-a", "sa-1-b"]}`})
+	if !ok || !result.Batch || len(result.Children) != 2 || result.Children[1] != "sa-1-b" {
+		t.Fatalf("result = %+v %v; want a batch naming both children in order", result, ok)
 	}
 }
 
