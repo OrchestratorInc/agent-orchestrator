@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 var pinMu sync.Mutex
@@ -17,7 +19,8 @@ var pinMu sync.Mutex
 // pinDirectory uses the install directory only when it contains no sibling
 // executables. Shared installs get a shim so pinning ao cannot promote node,
 // git, or other tools ahead of the agent's selected runtime.
-func pinDirectory(exe, dataDir string) (string, error) {
+func pinDirectory(exe, dataDir string) (_ string, err error) {
+	defer func() { err = atPlace(errid.AgentlaunchShimDirPrepareCauses, err) }()
 	dir := pinnedDirForExecutable(exe)
 	if dir == "" {
 		return "", nil
@@ -27,7 +30,7 @@ func pinDirectory(exe, dataDir string) (string, error) {
 		return dir, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("inspect AO install directory: %w", err)
+		return "", fmt.Errorf("inspect Orchestrator install directory: %w", err)
 	}
 	shared := false
 	for _, entry := range entries {
@@ -54,7 +57,7 @@ func pinDirectory(exe, dataDir string) (string, error) {
 		return dir, nil
 	}
 	if !filepath.IsAbs(dataDir) {
-		return "", fmt.Errorf("AO shim data directory must be absolute, got %q", dataDir)
+		return "", fmt.Errorf("the Orchestrator shim data directory must be absolute, got %q", dataDir)
 	}
 	absolute, err := filepath.Abs(exe)
 	if err != nil {
@@ -113,11 +116,12 @@ func ensureWindowsAOExecutable(shimDir, executable string) error {
 	return ensureWindowsAOExecutableWithLink(shimDir, executable, os.Link)
 }
 
-func ensureWindowsAOExecutableWithLink(shimDir, executable string, link func(string, string) error) error {
+func ensureWindowsAOExecutableWithLink(shimDir, executable string, link func(string, string) error) (err error) {
+	defer func() { err = atPlace(errid.AgentlaunchWindowsShimInstallCauses, err) }()
 	target := filepath.Join(shimDir, "ao.exe")
 	sourceInfo, err := os.Stat(executable)
 	if err != nil {
-		return fmt.Errorf("stat AO executable: %w", err)
+		return fmt.Errorf("stat Orchestrator executable: %w", err)
 	}
 	if targetInfo, targetErr := os.Stat(target); targetErr == nil && os.SameFile(sourceInfo, targetInfo) {
 		return nil
@@ -126,7 +130,7 @@ func ensureWindowsAOExecutableWithLink(shimDir, executable string, link func(str
 	}
 	temp, err := os.CreateTemp(shimDir, ".ao-exe-*")
 	if err != nil {
-		return fmt.Errorf("create AO executable shim: %w", err)
+		return fmt.Errorf("create Orchestrator executable shim: %w", err)
 	}
 	tempPath := temp.Name()
 	if err := temp.Close(); err != nil {
@@ -138,14 +142,14 @@ func ensureWindowsAOExecutableWithLink(shimDir, executable string, link func(str
 	}
 	if err := link(executable, tempPath); err != nil {
 		if err := copyExecutable(executable, tempPath, sourceInfo.ModTime()); err != nil {
-			return fmt.Errorf("copy AO executable after link failed: %w", err)
+			return fmt.Errorf("copy Orchestrator executable after link failed: %w", err)
 		}
 	}
 	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("replace AO executable shim: %w", err)
+		return fmt.Errorf("replace Orchestrator executable shim: %w", err)
 	}
 	if err := os.Rename(tempPath, target); err != nil {
-		return fmt.Errorf("install AO executable shim: %w", err)
+		return fmt.Errorf("install Orchestrator executable shim: %w", err)
 	}
 	return nil
 }

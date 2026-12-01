@@ -1,4 +1,4 @@
-import { branchKey } from "../lib/files-review-selection";
+import { annotationSource, branchKey } from "../lib/files-review-selection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,11 +14,13 @@ import {
  ListChevronsDownUp,
  ListChevronsUpDown,
 	Search,
-} from "lucide-react";
+} from "@/components/app-icons";
 import {
 	sessionSourceFileQueryOptions,
 	sessionWorkspaceFilesQueryOptions,
-	type FilesBranchTarget,
+	clearMissingWorkspace,
+	isMissingWorkspaceError,
+	isWorkspaceNotFoundError,
 	type FilesSource,
 	type WorkspaceFilesResponse,
 	useWorkspaceFileConnectionState,
@@ -49,22 +51,11 @@ import type { ProjectKind } from "../types/workspace";
 
 const WORKSPACE_SOURCE: FilesSource = { kind: "workspace" };
 
-// The agent reads which branch a comment is about from this.
-function annotationSource(branch: FilesBranchTarget): string {
-	if (branch.kind === "branch") return `Branch ${branch.name}`;
-	if (branch.kind === "pull_request") return `PR #${branch.number} (${branch.url})`;
-	return "Workspace";
-}
-
 function hasReviewableChanges(manifest: WorkspaceFilesResponse): boolean {
 	const { sections } = manifest;
 	return manifest.files.some((file) => file.status !== "unmodified")
 		|| [sections.uncommitted, sections.staged, sections.unstaged, sections.untracked, sections.committed].some((section) => (section?.length ?? 0) > 0);
 }
-
-// Mirrors the browser panel's tab strip (.browser-panel__tab): no container
-// box, 28px rounded tabs, filled only when active.
-const viewTabClass = "inline-flex h-control-md items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent/50";
 
 type SessionFileExplorerProps = {
 	sessionId: string;
@@ -78,9 +69,22 @@ type SessionFileExplorerProps = {
 	/** The session's branch, shown on the branch picker before its list loads. */
 	checkedOutBranch?: string;
 	split?: boolean;
+	/** The session's worktree is still being made, so there is nothing to read yet. */
+	workspacePending?: boolean;
 };
 
-export function SessionFileExplorer({
+/**
+ * Until a starting session publishes its worktree, every workspace read
+ * answers 404, so the explorer and its queries wait instead of showing it as
+ * a failure. They mount once the worktree exists.
+ */
+export function SessionFileExplorer({ workspacePending = false, ...props }: SessionFileExplorerProps) {
+	const { t } = useTranslation();
+	if (workspacePending) return <PanelMessage>{t("files.workspacePending")}</PanelMessage>;
+	return <SessionFileExplorerContent {...props} />;
+}
+
+function SessionFileExplorerContent({
 	sessionId,
 	hostId,
 	isMaximized = false,
@@ -90,7 +94,7 @@ export function SessionFileExplorer({
 	projectKind,
 	checkedOutBranch,
 	split: controlledSplit,
-}: SessionFileExplorerProps) {
+}: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
  const filtersBySource=useRef(new Map<string,string>());
@@ -116,7 +120,8 @@ export function SessionFileExplorer({
 
 	const filesQuery = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId),
-		refetchInterval: (query) => workspaceFilesRefetchInterval(connectionState, Boolean(query.state.data?.degraded)),
+		refetchInterval: (query) => isMissingWorkspaceError(query.state.error)
+			? false : workspaceFilesRefetchInterval(connectionState, Boolean(query.state.data?.degraded)),
 	});
 	useLayoutEffect(() => {
 		if (filesQuery.data) markFileViewerPerformance("manifest-ready");
@@ -323,11 +328,11 @@ export function SessionFileExplorer({
 				{/* Sized and toned like the pinned top-bar buttons beside it. */}
 				<Button
 					aria-label={isMaximized ? t("common.returnToPanel") : t("common.maximize")}
-					className="shrink-0 text-muted-foreground hover:text-foreground"
+					className="shrink-0"
 					onClick={() => onToggleMaximized(!isMaximized)}
 					size="icon-sm"
 					type="button"
-					variant="ghost"
+					variant="quiet"
 				>
 					{isMaximized ? (
 						<Minimize2 className="size-icon-md" aria-hidden="true" />
@@ -388,31 +393,31 @@ export function SessionFileExplorer({
 				<div aria-label={t("files.viewMode")} className="flex shrink-0 items-center gap-1" role="tablist">
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<button
+							<Button
 								aria-label={t("files.reviewChanges")}
-								aria-selected={showChanges}
-								className={cn(viewTabClass, "w-control-md justify-center px-0", showChanges ? "bg-interactive-active text-foreground" : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground")}
+								aria-selected={showChanges} data-active={showChanges} role="tab"
 								onClick={() => handleViewChange(true)}
-								role="tab"
+								size="icon-sm"
 								type="button"
+								variant="quiet"
 							>
 								<GitCompareArrows aria-hidden="true" className="size-icon-base" />
-							</button>
+							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{t("files.reviewChanges")}</TooltipContent>
 					</Tooltip>
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<button
+							<Button
 								aria-label={allFilesTabLabel}
-								aria-selected={!showChanges}
-								className={cn(viewTabClass, "w-control-md justify-center px-0", !showChanges ? "bg-interactive-active text-foreground" : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground")}
+								aria-selected={!showChanges} data-active={!showChanges} role="tab"
 								onClick={() => (!showChanges && splitView ? setTreeOpen((open) => !open) : handleViewChange(false))}
-								role="tab"
+								size="icon-sm"
 								type="button"
+								variant="quiet"
 							>
 								<Folders aria-hidden="true" className="size-icon-base" />
-							</button>
+							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{allFilesTabLabel}</TooltipContent>
 					</Tooltip>
@@ -474,12 +479,17 @@ export function SessionFileExplorer({
 					{review.notice}
 				</p>
 			) : null}
-   {!showChanges && source.kind === "snapshot" && review.target.state === "pending" ? <PanelMessage>{t("files.loading")}</PanelMessage> : showChanges ? (
+   {!showChanges && source.kind === "snapshot" && (review.target.state === "pending" || review.sourcePending) ? <PanelMessage>{t("files.loading")}</PanelMessage> : showChanges ? (
 				filesQuery.isPending ? (
 					<PanelMessage>{t("files.loading")}</PanelMessage>
 				) : filesQuery.isError ? (
-					<PanelMessage action={<RetryButton onClick={() => void filesQuery.refetch()} />}>
-						{filesQuery.error.message || t("files.error.loadWorkspace")}
+					<PanelMessage action={<RetryButton onClick={() => {
+						clearMissingWorkspace(sessionId, hostId);
+						void filesQuery.refetch();
+					}} />}>
+						{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
+							: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
+							: filesQuery.error.message || t("files.error.loadWorkspace")}
 					</PanelMessage>
 				) : filesData ? (
 					isMaximized ? (

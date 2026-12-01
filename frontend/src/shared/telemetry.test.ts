@@ -1,11 +1,15 @@
-import { access, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import {
+	boundCloudUserId,
 	bootstrapDistinctId,
 	buildTelemetryBootstrap,
+	claimFirstOpen,
 	defaultDataDir,
+	EXPERIMENT_COHORT_BUCKETS,
+	loadOrAssignExperimentCohort,
 	loadOrCreateTelemetryInstallId,
 	parseDisabledEvents,
 	readTelemetryInstallContext,
@@ -91,6 +95,18 @@ test("failure-reporting opt-out does not withhold PostHog identity", async () =>
 	});
 	expect(bootstrap?.eventsEnabled).toBe(false);
 	expect(bootstrap?.distinctId).toMatch(/^ins_/);
+});
+
+test("buildTelemetryBootstrap provides the install ID file timestamp for event age", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-"));
+	tempDirs.push(dir);
+	await loadOrCreateTelemetryInstallId(dir);
+	const installedAt = new Date(Date.now() - 60_000);
+	await utimes(path.join(dir, "telemetry_install_id"), installedAt, installedAt);
+	const bootstrap = await buildTelemetryBootstrap({ AO_DATA_DIR: dir }, "1.2.3", "linux", "/home/test", true, enabledPolicy);
+	expect(bootstrap?.installTimestampMs).toBeGreaterThan(0);
+	expect(bootstrap?.installTimestampMs).toBeCloseTo(installedAt.getTime(), -3);
+	expect(bootstrap?.daysSinceInstall).toBe(0);
 });
 
 test("buildTelemetryBootstrap carries the deny list across the process boundary", async () => {
@@ -185,7 +201,7 @@ test("readTelemetryInstallContext reads app-state.json and sends only enum and d
 	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-install-"));
 	tempDirs.push(dir);
 	const base = { stateDir: dir, arch: "arm64", osVersion: "15.1.2", env: {}, exists: () => false };
-	expect(await readTelemetryInstallContext(base)).toEqual({ arch: "arm64", osVersion: "15.1.2", installSource: "unknown", isCi: false });
+	expect(await readTelemetryInstallContext(base)).toEqual({ arch: "arm64", osVersion: "15.1.2", installSource: "unknown", isCi: false, isContainer: false });
 
 	await writeFile(
 		path.join(dir, "app-state.json"),
@@ -197,7 +213,7 @@ test("readTelemetryInstallContext reads app-state.json and sends only enum and d
 		installSource: "npm-bootstrap",
 		installedAt: "2026-10-20",
 		isCi: true,
-		ciSignal: "ci_env",
+		isContainer: false,
 	});
 
 	await writeFile(path.join(dir, "app-state.json"), JSON.stringify({ installSource: "/Users/me/Downloads" }));
@@ -208,7 +224,73 @@ test("readTelemetryInstallContext reads app-state.json and sends only enum and d
 test("buildTelemetryBootstrap carries the install context", async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-bootstrap-install-"));
 	tempDirs.push(dir);
-	const install = { arch: "x64", installSource: "exe", isCi: false };
+	const install = { arch: "x64", installSource: "exe", isCi: false, isContainer: false };
 	const bootstrap = await buildTelemetryBootstrap({ AO_DATA_DIR: dir }, "1.2.3", "win32", "/home/test", true, enabledPolicy, install);
 	expect(bootstrap?.install).toEqual(install);
+});
+
+test("loadOrAssignExperimentCohort assigns one sticky bucket shared with the daemon", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-"));
+	tempDirs.push(dir);
+	const first = await loadOrAssignExperimentCohort(dir);
+	expect(Number.isInteger(first)).toBe(true);
+	expect(first).toBeGreaterThanOrEqual(0);
+	expect(first).toBeLessThan(EXPERIMENT_COHORT_BUCKETS);
+	const concurrent = await Promise.all(Array.from({ length: 5 }, () => loadOrAssignExperimentCohort(dir)));
+	expect(new Set(concurrent)).toEqual(new Set([first]));
+	// Same file and format the daemon reads (backend/internal/adapters/telemetry/cohort.go).
+	expect((await readFile(path.join(dir, "telemetry_experiment_cohort"), "utf8")).trim()).toBe(String(first));
+});
+
+test("loadOrAssignExperimentCohort keeps the daemon's bucket and omits an invalid one", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-"));
+	tempDirs.push(dir);
+	await writeFile(path.join(dir, "telemetry_experiment_cohort"), "42\n");
+	expect(await loadOrAssignExperimentCohort(dir)).toBe(42);
+	await writeFile(path.join(dir, "telemetry_experiment_cohort"), "100\n");
+	expect(await loadOrAssignExperimentCohort(dir)).toBeUndefined();
+	expect(await readFile(path.join(dir, "telemetry_experiment_cohort"), "utf8")).toBe("100\n");
+});
+
+test("buildTelemetryBootstrap carries the experiment cohort", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-"));
+	tempDirs.push(dir);
+	await writeFile(path.join(dir, "telemetry_experiment_cohort"), "13\n");
+	const bootstrap = await buildTelemetryBootstrap({ AO_DATA_DIR: dir }, "1.0.0", "darwin", "/home/test", true, enabledPolicy);
+	expect(bootstrap?.experimentCohort).toBe(13);
+});
+
+test("claimFirstOpen claims once, for a fresh install only", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-open-"));
+	tempDirs.push(dir);
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 1, lifetimeSessions: 0 })).toBe("ineligible");
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0, lifetimeSessions: 3 })).toBe("ineligible");
+	// An unreadable count is not "no sessions": the CLI may already have started one.
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0 })).toBe("unknown");
+	expect(await claimFirstOpen(dir, {})).toBe("ineligible");
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0, lifetimeSessions: 0 })).toBe("claimed");
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0, lifetimeSessions: 0 })).toBe("ineligible");
+});
+
+test("claimFirstOpen never claims on an upgrade that already recorded the old install event", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-open-"));
+	tempDirs.push(dir);
+	// Builds that sent ao.install.created wrote the install ID here.
+	await writeFile(path.join(dir, "telemetry_first_open_emitted"), "ins_existing\n");
+	expect(await claimFirstOpen(dir, { daysSinceInstall: 0, lifetimeSessions: 0 })).toBe("ineligible");
+});
+
+test("boundCloudUserId reads only a plain, well-formed binding file", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-bound-"));
+	tempDirs.push(dir);
+	const file = path.join(dir, "telemetry_bound_user");
+	expect(await boundCloudUserId(dir)).toBeNull();
+	await writeFile(file, "user_01H\n");
+	expect(await boundCloudUserId(dir)).toBe("user_01H");
+	await writeFile(file, "../../etc/passwd\n");
+	expect(await boundCloudUserId(dir)).toBeNull();
+	await rm(file);
+	await writeFile(path.join(dir, "target"), "user_01H\n");
+	await symlink(path.join(dir, "target"), file);
+	expect(await boundCloudUserId(dir)).toBeNull();
 });

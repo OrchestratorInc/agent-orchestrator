@@ -191,6 +191,58 @@ func TestAutomationCreatePostsDaemonContract(t *testing.T) {
 	}
 }
 
+func TestAutomationCreateWhenCalledPostsHookSettings(t *testing.T) {
+	cfg := setConfigEnv(t)
+	server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1"}}`)
+	writeRunFileFor(t, cfg, server)
+	readSecret := func(io.Reader) ([]byte, error) { return []byte("s3cret \n"), nil }
+	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }, ReadSecret: readSecret}, "automation", "create", "--project", "demo", "--name", "Triage", "--prompt", "Triage {{body.issue.title}}", "--when-called", "--hook-secret", "-", "--hook-signature-header", "X-Hub-Signature-256", "--filter", "body.action=opened", "--filter", "headers.X-GitHub-Event=issues", "--dedupe-key", "{{headers.X-GitHub-Delivery}}")
+	if err != nil {
+		t.Fatalf("create: %v stderr=%s", err, stderr)
+	}
+	if !strings.Contains(out, "POST /hooks/k1") {
+		t.Fatalf("output=%s", out)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(capture.body, &body); err != nil {
+		t.Fatal(err)
+	}
+	filters, _ := body["hookFilters"].([]any)
+	if body["trigger"] != "call" || body["timezone"] != nil || body["hookSecret"] != "s3cret " || body["hookSignatureHeader"] != "X-Hub-Signature-256" || len(filters) != 2 || body["hookDedupeKey"] != "{{headers.X-GitHub-Delivery}}" {
+		t.Fatalf("body=%s", capture.body)
+	}
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "create", "--project", "demo", "--name", "x", "--prompt", "y", "--when-called", "--cron", "0 9 * * *"); err == nil {
+		t.Fatal("--when-called with --cron was accepted")
+	}
+}
+
+func TestAutomationUpdateEmptyFilterClearsFilters(t *testing.T) {
+	cfg := setConfigEnv(t)
+	server, capture := automationServer(t, http.StatusOK, `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1"}}`)
+	writeRunFileFor(t, cfg, server)
+	if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "update", "automation-1", "--filter", ""); err != nil {
+		t.Fatalf("update: %v stderr=%s", err, stderr)
+	}
+	if !strings.Contains(string(capture.body), `"hookFilters":[]`) {
+		t.Fatalf("body=%s", capture.body)
+	}
+}
+
+func TestAutomationGetPrintsHookSettings(t *testing.T) {
+	cfg := setConfigEnv(t)
+	server, _ := automationServer(t, http.StatusOK, `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1","hookSecretSet":true,"hookSignatureHeader":"X-Hub-Signature-256","hookFilters":["body.action=opened"],"hookDedupeKey":"{{headers.X-GitHub-Delivery}}"}}`)
+	writeRunFileFor(t, cfg, server)
+	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "get", "automation-1")
+	if err != nil {
+		t.Fatalf("get: %v stderr=%s", err, stderr)
+	}
+	for _, want := range []string{"Signature header: X-Hub-Signature-256", "Filter: body.action=opened", "Dedupe key: {{headers.X-GitHub-Delivery}}"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output=%s, missing %q", out, want)
+		}
+	}
+}
+
 func TestAutomationDeleteRequiresMatchingConfirmation(t *testing.T) {
 	setConfigEnv(t)
 	out, _, err := executeCLI(t, Deps{In: strings.NewReader("wrong\n")}, "automation", "delete", "automation-1")
@@ -221,5 +273,38 @@ func TestAutomationGetRequiresIDAsUsageError(t *testing.T) {
 	_, _, err := executeCLI(t, Deps{}, "automation", "get")
 	if err == nil || ExitCode(err) != 2 {
 		t.Fatalf("err=%v exit=%d", err, ExitCode(err))
+	}
+}
+
+func TestAutomationIntentMetadataWireContract(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var requests []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/telemetry/cli-invoked" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		requests = append(requests, body)
+		_ = json.NewEncoder(w).Encode(automationEnvelopeDTO{Automation: automationDTO{ID: "one", TemplateID: "daily_pr_review_v1", UseCase: "pr_review"}})
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "create", "--project", "demo", "--name", "Review", "--prompt", "Review", "--rrule", "FREQ=DAILY", "--timezone", "UTC", "--template-id", "daily_pr_review_v1", "--use-case", "pr_review", "--json")
+	if err != nil {
+		t.Fatalf("%v: %s", err, stderr)
+	}
+	if len(requests) != 1 || requests[0]["templateId"] != "daily_pr_review_v1" || requests[0]["useCase"] != "pr_review" || !strings.Contains(out, `"templateId": "daily_pr_review_v1"`) {
+		t.Fatalf("request=%#v output=%s", requests, out)
+	}
+	_, stderr, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "update", "one", "--use-case", "other")
+	if err != nil {
+		t.Fatalf("%v: %s", err, stderr)
+	}
+	if len(requests) != 2 || requests[1]["useCase"] != "other" || len(requests[1]) != 1 {
+		t.Fatalf("update request=%#v", requests)
 	}
 }

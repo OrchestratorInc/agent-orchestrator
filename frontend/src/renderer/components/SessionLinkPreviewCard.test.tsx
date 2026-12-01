@@ -7,7 +7,7 @@ import type { SessionLinkSource } from "../lib/use-session-link-navigation";
 import type { PullRequestFacts, SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, artifactExcerpt, markdownPreviewSource } from "./SessionLinkPreviewCard";
 
-const mocks = vi.hoisted(() => ({ restore: vi.fn(), source: vi.fn(), artifactFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ source: vi.fn(), artifactFile: vi.fn(), dismiss: vi.fn() }));
 
 vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	sessionArtifactFileQueryOptions: (sessionId: string, path: string, rawUrl: string) => ({
@@ -16,18 +16,15 @@ vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	}),
 }));
 
-vi.mock("../hooks/useRestoreSession", () => ({
-	useRestoreSession: () => mocks.restore,
-}));
-
 vi.mock("../lib/use-session-link-navigation", () => ({
 	useSessionLinkSource: (...args: unknown[]) => mocks.source(...args),
 }));
 
 vi.mock("./ui/hover-card", () => ({
-	HoverCardContent: ({ children, className }: { children: React.ReactNode; className?: string }) => (
-		<div className={className}>{children}</div>
+	HoverCardContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
+		<div {...props}>{children}</div>
 	),
+	useHoverCardDismiss: () => mocks.dismiss,
 }));
 
 function pr(
@@ -73,9 +70,8 @@ function source(overrides: Partial<SessionLinkSource> = {}): SessionLinkSource {
 
 describe("SessionLinkPreviewCard", () => {
 	beforeEach(() => {
-		mocks.restore.mockReset();
-		mocks.restore.mockResolvedValue({ status: "success" });
 		mocks.source.mockReset();
+		mocks.dismiss.mockReset();
 		mocks.source.mockReturnValue(source());
 	});
 
@@ -87,6 +83,25 @@ describe("SessionLinkPreviewCard", () => {
 
 		expect(mocks.source).toHaveBeenCalledWith("box-a", undefined);
 		expect(screen.getByText("Remote worker")).toBeInTheDocument();
+	});
+
+	// A worker whose start failed says why on its card, with the error ID under
+	// the reason. The whole card opens the session, so the ID has no copy button.
+	it("shows a failed start's reason and error ID, without a copy button", () => {
+		const failed = session({ provisionState: "failed" });
+		mocks.source.mockReturnValue(source({ workspaces: [workspace(failed)] }));
+
+		const { unmount } = render(
+			<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" detail="could not create the worktree" errorId="1418000121" />,
+		);
+		expect(screen.getByText("could not create the worktree")).toBeInTheDocument();
+		expect(screen.getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
+		expect(screen.queryByRole("button", { name: "Copy error ID" })).not.toBeInTheDocument();
+		unmount();
+
+		render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" detail="could not create the worktree" />);
+		expect(screen.getByText("could not create the worktree")).toBeInTheDocument();
+		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
 	});
 
 	it("keeps stale session data visible when the source refresh fails", () => {
@@ -135,28 +150,39 @@ describe("SessionLinkPreviewCard", () => {
 		expect(container.innerHTML).not.toContain("text-[");
 	});
 
-	it("replaces terminated session details with a remote aware resume action", async () => {
-		const terminated = session({ isTerminated: true, status: "terminated", prs: [pr(1)] });
-		mocks.source.mockReturnValue(source({ workspaces: [workspace(terminated)] }));
+	it("shows a terminated session like any other session, with no resume button", async () => {
+		mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ isTerminated: true, status: "terminated", prs: [pr(1)] }))] }));
+		const onOpen = vi.fn();
 
-		render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" sourceHostId="box-a" />);
+		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" onOpen={onOpen} />);
 
-		expect(screen.getByRole("status", { name: "Agent terminated" })).toBeInTheDocument();
-		expect(screen.queryByText("Implement worker link previews")).not.toBeInTheDocument();
-		expect(screen.queryByText("1 PR")).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Resume agent" }));
-		expect(mocks.restore).toHaveBeenCalledWith("worker-367", "box-a");
+		expect(screen.getByText("Implement worker link previews")).toBeInTheDocument();
+		expect(screen.getByText("PR #1")).toBeInTheDocument();
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+		await userEvent.click(container.firstElementChild as HTMLElement);
+		expect(onOpen).toHaveBeenCalledTimes(1);
 	});
 
-	it("shows restore failures inside the terminated card", async () => {
-		const terminated = session({ isTerminated: true, status: "terminated" });
-		mocks.source.mockReturnValue(source({ workspaces: [workspace(terminated)] }));
-		mocks.restore.mockResolvedValue({ status: "not_resumable", message: "No saved session is available." });
+	it("closes itself and opens the session when a live card is clicked", async () => {
+		mocks.source.mockReturnValue(source({ workspaces: [workspace(session())] }));
+		const onOpen = vi.fn();
 
-		render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
-		await userEvent.click(screen.getByRole("button", { name: "Resume agent" }));
+		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" onOpen={onOpen} />);
+		const card = container.firstElementChild as HTMLElement;
+		expect(card).toHaveClass("cursor-pointer");
 
-		expect(await screen.findByRole("alert")).toHaveTextContent("No saved session is available.");
+		await userEvent.click(card);
+		expect(onOpen).toHaveBeenCalledTimes(1);
+		// Closed before the session opens: otherwise it outlives its hidden link
+		// and is drawn at the window's top-left corner.
+		expect(mocks.dismiss).toHaveBeenCalledTimes(1);
+		expect(mocks.dismiss.mock.invocationCallOrder[0]).toBeLessThan(onOpen.mock.invocationCallOrder[0]!);
+	});
+
+	it("keeps the card inert without a handler", () => {
+		mocks.source.mockReturnValue(source({ workspaces: [workspace(session())] }));
+		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" />);
+		expect(container.firstElementChild).not.toHaveClass("cursor-pointer");
 	});
 
 	it("localizes the PR count instead of adding an English suffix", () => {

@@ -1,3 +1,4 @@
+import { limitBoardPullRequests } from "@aoagents/product-ui";
 import { BrowserIcon } from "./icons";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { useMemo, useState } from "react";
@@ -6,24 +7,24 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { FileText, LoaderCircle, Play, Sheet } from "lucide-react";
-import { useRestoreSession } from "../hooks/useRestoreSession";
+import { FileText, Sheet } from "@/components/app-icons";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { csvPreviewRows, tabularDelimiter } from "../lib/csv-preview";
 import { formatTimeCompact } from "../lib/format-time";
 import { clampPreviewText, parseMarkdownFrontmatter } from "../lib/markdown-frontmatter";
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
+import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
-import { prCanMerge, prCardPresentation, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
+import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
-import { Button } from "./ui/button";
-import { HoverCardContent } from "./ui/hover-card";
+import { ErrorIdNote } from "./ErrorIdNote";
+import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
@@ -43,38 +44,48 @@ function relativeTime(timestamp: string | undefined, format: (key: "shell.update
 	return format("shell.updatedAt", { time: formatTimeCompact(timestamp) });
 }
 
-function LoadingCard() {
+const SESSION_CARD_CLASS = "w-64 max-h-48 overflow-y-auto p-2";
+
+/** Where a session link's card opens, and one extra line it shows under the status. */
+export type SessionLinkPreview = {
+	side?: "top" | "bottom";
+	align?: "start" | "center";
+	/** A line the link's own surface has no room for, clamped to two lines. */
+	detail?: string;
+	/** The error ID of the failure that line explains, shown under it. */
+	errorId?: string;
+};
+
+type CardPlacement = Pick<SessionLinkPreview, "side" | "align">;
+
+function LoadingCard({ side, align }: CardPlacement) {
 	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 overflow-y-auto p-3">
-			<div role="status" aria-label={t("session.statusChecking")} className="space-y-3">
-				<div className="flex items-center gap-2.5">
-					<Skeleton className="size-7 shrink-0 rounded-md" />
-					<div className="min-w-0 flex-1 space-y-1.5"><Skeleton className="h-3 w-32" /><Skeleton className="h-2.5 w-24" /></div>
-				</div>
-				<Skeleton className="h-3 w-44" />
-				<Skeleton className="h-2.5 w-36" />
+		<HoverCardContent collisionPadding={8} sideOffset={6} side={side} align={align} className={SESSION_CARD_CLASS}>
+			<div role="status" aria-label={t("session.statusChecking")} className="flex items-center gap-2">
+				<Skeleton className="size-6 shrink-0 rounded-md" />
+				<div className="min-w-0 flex-1 space-y-1.5"><Skeleton className="h-3 w-32" /><Skeleton className="h-2.5 w-24" /></div>
 			</div>
 		</HoverCardContent>
 	);
 }
 
-function UnavailableCard() {
+function UnavailableCard({ side, align }: CardPlacement) {
 	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 overflow-y-auto p-3">
-			<p role="status" className="text-sm font-medium text-foreground">{t("session.statusUnavailable")}</p>
+		<HoverCardContent collisionPadding={8} sideOffset={6} side={side} align={align} className={SESSION_CARD_CLASS}>
+			<p role="status" className="text-xs font-medium text-foreground">{t("session.statusUnavailable")}</p>
 		</HoverCardContent>
 	);
 }
 
-function ErrorCard() {
+function ErrorCard({ side, align }: CardPlacement) {
 	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 overflow-y-auto p-3">
-			<div role="alert" className="space-y-1">
-				<p className="text-sm font-medium text-foreground">{t("session.statusUnavailable")}</p>
-				<p className="text-xs leading-4 text-muted-foreground">{t("shell.couldNotLoadSessions")}</p>
+		<HoverCardContent collisionPadding={8} sideOffset={6} side={side} align={align} className={SESSION_CARD_CLASS}>
+			<div role="alert" className="space-y-0.5">
+				<p className="text-xs font-medium text-foreground">{t("session.statusUnavailable")}</p>
+				<p className="text-caption leading-4 text-muted-foreground">{t("shell.couldNotLoadSessions")}</p>
 			</div>
 		</HoverCardContent>
 	);
@@ -91,7 +102,12 @@ function compactPRStatus(
 ): { label: string; tone: PRDisplayTone } {
 	const primary = prCardPresentation(pr).primary;
 	if (pr.state === "merged" || pr.state === "closed" || pr.state === "draft") return primary;
-	if (prCanMerge(pr)) return { label: t("pr.card.readyToMerge"), tone: "success" };
+	if (prCanMerge(pr)) {
+		// Ready, but only a maintainer can merge it: not this person's "ready to merge".
+		return prMergeRoute(pr) === "maintainer"
+			? { label: t("pr.card.readyForMaintainer"), tone: "neutral" }
+			: { label: t("pr.card.readyToMerge"), tone: "success" };
+	}
 	const blocked = pr.ci.state === "failing"
 		|| pr.mergeability.state === "conflicting"
 		|| pr.mergeability.state === "blocked"
@@ -104,22 +120,25 @@ function compactPRStatus(
 		: { label: t("pr.card.open"), tone: "neutral" };
 }
 
-function SessionCardBody({ session }: { session: WorkspaceSession }) {
+function SessionCardBody({ session, detail, errorId }: { session: WorkspaceSession; detail?: string; errorId?: string }) {
 	const { t } = useTranslation();
 	const prs = useMemo(() => sessionPRDisplaySummaries(session), [session]);
+	const { visible: visiblePRs, hiddenCount: hiddenPRCount } = useMemo(() => limitBoardPullRequests(prs), [prs]);
 	const status = session.statusReadiness === "unavailable"
 		? t("session.statusUnavailable")
-		: session.displayStatus || getSessionStatusView(session.status, t).label;
+		: session.needsResume && !session.isTerminated
+			? t("session.importedNotOpened")
+			: session.displayStatus || getSessionStatusView(session.status, t).label;
 	return (
-		<div className="space-y-3" role="status" aria-label={`${session.title}, ${status}`}>
-			<div className="flex min-w-0 items-start gap-2.5">
-				<AgentAvatar provider={session.provider} className="size-7 shrink-0" />
+		<div className="space-y-1.5" role="status" aria-label={`${session.title}, ${status}`}>
+			<div className="flex min-w-0 items-start gap-2">
+				<AgentAvatar provider={session.provider} className="size-6 shrink-0" />
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-baseline gap-1.5">
-						<p className="min-w-0 truncate text-sm font-semibold text-foreground">{session.title}</p>
-						<span className="shrink-0 font-mono text-xs text-muted-foreground">#{session.id.slice(-3)}</span>
+						<p className="min-w-0 truncate text-xs font-semibold text-foreground">{session.title}</p>
+						<span className="shrink-0 font-mono text-caption text-muted-foreground">#{session.id.slice(-3)}</span>
 					</div>
-					<p className="mt-0.5 truncate text-xs text-muted-foreground">{session.workspaceName}</p>
+					<p className="truncate text-caption text-muted-foreground">{session.workspaceName}</p>
 				</div>
 			</div>
 			<div className="flex items-center gap-1.5 text-xs">
@@ -127,11 +146,14 @@ function SessionCardBody({ session }: { session: WorkspaceSession }) {
 				<span className="min-w-0 truncate font-medium text-popover-foreground">{status}</span>
 				<span className="ml-auto shrink-0 text-xs text-muted-foreground">{relativeTime(session.updatedAt, t)}</span>
 			</div>
+			{detail ? <p className="line-clamp-2 text-xs leading-[1.45] text-muted-foreground">{detail}</p> : null}
+			{/* The whole card is one click target, so the ID has no copy button here. */}
+			<ErrorIdNote errorId={errorId} copyable={false} />
 			{prs.length > 0 && (
-				<div className="border-t border-border pt-2">
-					<p className="text-xs font-semibold text-muted-foreground">{t("pr.count", { count: prs.length })}</p>
-					<div className="mt-1.5 space-y-1.5">
-						{prs.map((pr) => {
+				<div className="border-t border-border pt-1.5">
+					<p className="sr-only">{t("pr.count", { count: prs.length })}</p>
+					<div className="space-y-1">
+						{visiblePRs.map((pr) => {
 							const status = compactPRStatus(pr, t);
 							const tone = prToneClasses[status.tone];
 							return (
@@ -142,51 +164,14 @@ function SessionCardBody({ session }: { session: WorkspaceSession }) {
 								</div>
 							);
 						})}
+						{hiddenPRCount > 0 && (
+							<p className="text-caption text-muted-foreground">
+								{t("pr.checks.more", { count: hiddenPRCount })}
+							</p>
+						)}
 					</div>
 				</div>
 			)}
-		</div>
-	);
-}
-
-function TerminatedCard({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
-	const { t } = useTranslation();
-	const restoreSession = useRestoreSession();
-	const [restoring, setRestoring] = useState(false);
-	const [error, setError] = useState<string>();
-	const resumeAgent = async () => {
-		if (restoring) return;
-		setRestoring(true);
-		setError(undefined);
-		try {
-			const result = await restoreSession(session.id, hostId);
-			if (result.status !== "success") setError(result.message);
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : t("terminal.unableRestore"));
-		} finally {
-			setRestoring(false);
-		}
-	};
-	return (
-		<div className="space-y-3" role="status" aria-label={t("session.agentTerminated")}>
-			<p className="text-sm font-semibold text-popover-foreground">{t("session.agentTerminated")}</p>
-			<Button
-				className="w-full"
-				disabled={restoring}
-				onClick={(event) => {
-					event.preventDefault();
-					event.stopPropagation();
-					void resumeAgent();
-				}}
-				size="sm"
-				type="button"
-			>
-				{restoring
-					? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" />
-					: <Play aria-hidden="true" className="size-icon-sm" />}
-				{t(restoring ? "inspector.resumingAgent" : "inspector.resumeAgent")}
-			</Button>
-			{error ? <p className="text-xs leading-4 text-destructive" role="alert">{error}</p> : null}
 		</div>
 	);
 }
@@ -195,26 +180,44 @@ export function SessionLinkPreviewCard({
 	href,
 	sourceHostId,
 	sourceKind,
+	onOpen,
+	side,
+	align,
+	detail,
+	errorId,
 }: {
 	href: string;
 	sourceHostId?: string;
 	sourceKind?: "cloud";
-}) {
+	/** Opens the session through the same path as clicking the link itself. */
+	onOpen?: () => void;
+} & SessionLinkPreview) {
 	const target = parseSessionLink(href);
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
-	const restoreHostId = sourceHostId && sourceHostId !== LOCAL_HOST ? sourceHostId : undefined;
-	if (session) return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 overflow-y-auto p-3">
-			{session.isTerminated === true || session.status === "terminated"
-				? <TerminatedCard session={session} hostId={restoreHostId} />
-				: <SessionCardBody session={session} />}
-		</HoverCardContent>
-	);
-	if (source.isLoading) return <LoadingCard />;
-	if (source.isError) return <ErrorCard />;
-	return <UnavailableCard />;
+	const dismiss = useHoverCardDismiss();
+	if (session) {
+		// Pointer only: the card is portaled and closes when the link blurs, so the link is the keyboard path.
+		return (
+			<HoverCardContent
+				collisionPadding={8}
+				sideOffset={6}
+				side={side}
+				align={align}
+				className={cn(SESSION_CARD_CLASS, onOpen && "cursor-pointer transition-colors hover:bg-accent")}
+				onClick={onOpen ? () => {
+					dismiss();
+					onOpen();
+				} : undefined}
+			>
+				<SessionCardBody session={session} detail={detail} errorId={errorId} />
+			</HoverCardContent>
+		);
+	}
+	if (source.isLoading) return <LoadingCard side={side} align={align} />;
+	if (source.isError) return <ErrorCard side={side} align={align} />;
+	return <UnavailableCard side={side} align={align} />;
 }
 
 const ARTIFACT_EXCERPT_CHARS = 480;
@@ -293,7 +296,6 @@ function ArtifactPagePreview({ url, title }: { url: string; title: string }) {
 				src={url}
 				title={title}
 				sandbox="allow-scripts allow-same-origin"
-				loading="lazy"
 				tabIndex={-1}
 				aria-hidden="true"
 				className="pointer-events-none absolute left-0 top-0 origin-top-left border-0"
@@ -429,7 +431,7 @@ export function ArtifactLinkPreviewCard({
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
 	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
-	const artifact = session?.artifactFiles?.find((candidate) => candidate.path === target?.path);
+	const artifact = target ? artifactAtPath(session?.artifactFiles, target.path) : undefined;
 	if (session && artifact) return (
 		<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3">
 			<ArtifactCardBody artifact={artifact} session={session} remote={sourceKind === "cloud" || Boolean(sourceHostId && sourceHostId !== LOCAL_HOST)} />

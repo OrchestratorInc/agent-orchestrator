@@ -1,14 +1,15 @@
 import { autoUpdater as stockAutoUpdater } from "electron-updater";
+import { StableGitHubProvider } from "./stable-github-provider";
 import { MacDifferentialV2Updater } from "./mac-differential-v2-updater";
 import macV2TrustedKeys from "../../scripts/mac-differential-v2-trust.json";
 import macDifferentialRollout from "../../scripts/mac-differential-rollout.json";
 import { CancellationToken } from "builder-util-runtime";
-import { app, dialog, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
+import { app, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
 import { startMacUpdateProgress } from "./mac-update-progress";
 import { markUpdateRelaunch } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import semver from "semver";
@@ -26,6 +27,7 @@ import {
   type UpdateInstallResult,
 } from "./update-settings";
 import { reconcileFeaturePin } from "./feature-builds";
+import { captureMainError, type MainErrorReason } from "./main-error-capture";
 import { evaluateEscalation } from "./escalation-evaluator";
 import {
   boundPlainReleaseNotes,
@@ -37,6 +39,15 @@ import {
   type UpdatePhase,
   type UpdateTrigger,
 } from "../shared/update-telemetry";
+import {
+  describeUpdateFailure,
+  isManifest404Error,
+  looksLikeRawUpdateError,
+  updateErrorText,
+  userFacingUpdateError,
+  type UpdateErrorPhase,
+  type UpdateFailure,
+} from "../shared/update-error-message";
 
 // Current AO uses the stock full-ZIP path. A future compatible build explicitly
 // selects the v2 subclass; old clients never learn its metadata or map URLs.
@@ -77,6 +88,10 @@ let updaterLoggerWired = false;
 // electron-updater defaults this flag to false on macOS. Override it before
 // any renderer or settings hydration can race an update operation.
 if (process.platform === "darwin") autoUpdater.disableDifferentialDownload = true;
+// The AppImage differential downloader needs blockMapSize in the feed, which
+// scripts/feed.mjs deliberately never publishes, so every Linux attempt fails
+// with a NaN RangeError before falling back to a full download. Skip it.
+if (process.platform === "linux") autoUpdater.disableDifferentialDownload = true;
 
 export function applyUpdaterPolicy(
   settings: UpdateSettings,
@@ -154,10 +169,8 @@ async function reconcileAndPersist(
 }
 
 // configureFeed sets the update channel on electron-updater. The repo/owner
-// are loaded automatically from app-update.yml (written by forge.config.ts's
-// postPackage hook into the app's Resources dir at build time). No runtime env
-// or setFeedURL call is needed; electron-updater reads the bundled yml on first
-// checkForUpdates.
+// come from app-update.yml, written by forge.config.ts at build time. Stable
+// uses the same GitHub download discovery with an exact-tag release-notes lookup.
 //
 // When settings.feature is set, the feed tracks the pr<N> prerelease channel
 // (e.g. "pr2270") with allowPrerelease enabled. Otherwise it uses the home
@@ -166,6 +179,16 @@ async function reconcileAndPersist(
 export function configureFeed(
   settings: Pick<UpdateSettings, "channel" | "feature">,
 ): void {
+  if (settings.channel === "latest" && !settings.feature) {
+    directFeedReleaseNotes = undefined;
+    directFeedDiscoveredAvailable = undefined;
+  }
+  const coordinates = readAppUpdateYml();
+  if (coordinates) {
+    autoUpdater.setFeedURL(settings.channel === "latest" && !settings.feature
+      ? { provider: "custom", updateProvider: StableGitHubProvider, ...coordinates }
+      : { provider: "github", ...coordinates });
+  }
   if (settings.feature !== null && settings.feature !== undefined) {
     // Feature build: pin to the pr<N> semver prerelease identifier channel.
     autoUpdater.channel = `pr${settings.feature.pr}`;
@@ -187,7 +210,7 @@ export function configureFeed(
 let lastStatus: UpdateStatus = { state: "idle" };
 let independentStatusRevision = 0;
 let eventsWired = false;
-let lastCheckError: string | undefined;
+let lastCheckError: UpdateFailure | undefined;
 
 // Staged-update tracking for the escalation evaluator: set on update-downloaded,
 // re-evaluated every 30 minutes while the update sits uninstalled. stateDir is
@@ -200,7 +223,7 @@ let stagedReleaseNotes: string | undefined;
 // MacUpdater has no native feed/server after relaunch until it downloads again.
 let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
-let macRestartRequested = false;
+let updateRestartRequested = false;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
 let nativeReadyVersion: string | undefined;
@@ -239,7 +262,7 @@ function requiredFreeBytesToStage(archiveBytes: number | undefined): number {
   return Math.min(STAGE_FREE_BYTES_CAP, Math.max(STAGE_FREE_BYTES_FLOOR, derived));
 }
 // Short user-facing lines; the raw ditto/pkzip/codesign detail is logged, not shown.
-const STAGE_STALL_MESSAGE = "Couldn't finish preparing the update. AO stayed open. Relaunch AO to try again.";
+const STAGE_STALL_MESSAGE = "Couldn't finish preparing the update. Orchestrator stayed open. Relaunch Orchestrator to try again.";
 const STAGE_DISK_MESSAGE = "Not enough disk space to install the update. Free up space, then try again.";
 let nativePreparationBlocked: Error | undefined;
 // A stage refused by the disk preflight. Unlike a stall nothing reached
@@ -322,7 +345,7 @@ function insufficientDiskForStaging(requiredBytes: number): boolean {
 // Rewrites only known extraction/verification failures to a short line; any
 // other error passes through so its own recovery and messaging stay intact.
 function shortStagingMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = updateErrorText(err);
   if (/no space left on device/i.test(raw)) return STAGE_DISK_MESSAGE;
   if (/ditto:|pkzip|code ?signature|codesign|failed to (?:extract|unzip)/i.test(raw)) return STAGE_STALL_MESSAGE;
   return raw;
@@ -349,6 +372,24 @@ function reprobeStagingDisk(): void {
 // deterministically. A fresh module import restores the defaults.
 let readStagingBytes: (dir: string | undefined) => number | undefined = shipItStagingBytes;
 let stagingDiskIsFull: (requiredBytes: number) => boolean = insufficientDiskForStaging;
+function nativeStagingFilesPresent(): boolean {
+  // Test and unpackaged processes have no Squirrel staging area.
+  const bundle = path.resolve(process.execPath, "..", "..", "..");
+  if (!app.isPackaged || !bundle.endsWith(".app")) return true;
+  const directory = macShipItDir();
+  if (!directory || !existsSync(path.join(directory, "ShipItState.plist"))) return false;
+  try {
+    return readdirSync(directory, { withFileTypes: true }).some(update => {
+      if (!update.isDirectory() || !/^update\.[^/]+$/.test(update.name)) return false;
+      try {
+        // Finder can rename the running app, but ShipIt extracts the zip's bundle name.
+        return readdirSync(path.join(directory, update.name), { withFileTypes: true }).some(candidate =>
+          candidate.isDirectory() && candidate.name.endsWith(".app") &&
+          existsSync(path.join(directory, update.name, candidate.name, "Contents", "Info.plist")));
+      } catch { return false; }
+    });
+  } catch { return false; }
+}
 export function __setStagingProbesForTesting(probes: {
   readStagingBytes?: (dir: string | undefined) => number | undefined;
   stagingDiskIsFull?: (requiredBytes: number) => boolean;
@@ -438,6 +479,7 @@ function beginNativePreparation(version: string, archiveBytes?: number): void {
     // No cancel API: do not start another native request on top of this one.
     // A matching late success can recover it; otherwise offer a plain relaunch.
     console.error(`native update preparation stalled after ${Math.round((preparationNow() - startedAt) / 1000)}s with no staging progress`);
+    captureMainError({ category: "update", reason: "stage", detail: "kind:stalled" });
     blockNativePreparation(STAGE_STALL_MESSAGE);
     timedOutNativePreparation = { version, error: nativePreparationBlocked! };
     preparation.finish(nativePreparationBlocked);
@@ -498,6 +540,28 @@ function beginNativePreparation(version: string, archiveBytes?: number): void {
 function isNativeInstallReady(): boolean {
   return process.platform !== "darwin" || (stagedInCurrentProcess && nativeReadyVersion !== undefined && nativeReadyVersion === stagedVersion);
 }
+
+function nativeStagingWasLost(): boolean {
+  return process.platform === "darwin" && isNativeInstallReady() &&
+    !nativeStagingFilesPresent();
+}
+
+function discardLostNativeStaging(): boolean {
+  if (!nativeStagingWasLost()) return false;
+  recordUpdateDiagnostic("native-staging-lost", { version: stagedVersion });
+  const failure = new Error("The staged update files are missing. Orchestrator is checking for a fresh update. Confirm installation again when it is ready.");
+  const restartWasRequested = updateRestartRequested;
+  discardStagedBuild();
+  updateRestartRequested = false;
+  macRestartPreparation = undefined;
+  if (activeUpdaterOperation === "manual-install") rejectNativeOperation?.(failure);
+  void macRestartProgress?.fail(failure.message).catch(() => undefined);
+  macRestartProgress = undefined;
+  if (restartWasRequested) restartFailureHandler?.();
+  applyInstallOnQuitPolicy();
+  broadcastUpdaterStatus({ state: "checking" });
+  return true;
+}
 // Sanitized release notes for the build currently on offer.
 let offeredReleaseNotes: string | undefined;
 // Notes resolved out-of-band for a feed whose provider cannot carry them.
@@ -539,7 +603,7 @@ export function recordUpdateDiagnostic(
       phase: activeUpdaterPhase, targetVersion: nativePreparation?.version ?? pendingUpdateVersion ?? stagedVersion,
       channel: autoUpdater.channel, stagedInCurrentProcess,
       nativeReadyVersion, preparationBlocked: nativePreparationBlocked !== undefined,
-      status: lastStatus.state, restartRequested: macRestartRequested,
+      status: lastStatus.state, restartRequested: updateRestartRequested,
       ...fields,
     }, error);
   } catch { /* Observability must not change updater behavior. */ }
@@ -572,6 +636,8 @@ function stagingDiagnosticSnapshot(): Record<string, number | boolean | undefine
 // within minutes rather than waiting out a day: a daily interval meant any
 // release we published took up to 24h to reach users who keep the app running.
 const AUTOMATIC_UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+const AUTOMATIC_UPDATE_RETRY_CAP_MS = 4 * 60 * 60 * 1000;
+let automaticRetryFailures = 0;
 let automaticUpdateTimer: ReturnType<typeof setInterval> | undefined;
 let automaticUpdateTimerIntervalMs: number | undefined;
 type UpdaterOperation =
@@ -721,8 +787,7 @@ function activeUpdateTrigger(): UpdateTrigger {
 
 function emitUpdateFailure(err: unknown): void {
   recordUpdateDiagnostic("update-failure", {}, err);
-  const message =
-    err instanceof Error ? err.message : err === undefined ? undefined : String(err);
+  const message = updateErrorText(err);
   emitUpdateOutcome(
     updateFailureOutcome(message, activeUpdaterPhase, activeUpdateTrigger(), pendingUpdateVersion),
   );
@@ -734,16 +799,23 @@ function broadcast(
   status: UpdateStatus,
   owner: "independent" | "automatic-operation" = "independent",
 ): void {
+  // Error paths rewrite their failure before broadcasting it. This catches one
+  // that builds its own message from updater text, so Settings never gets a
+  // dump (#5755).
+  const safeStatus: UpdateStatus =
+    status.state === "error" && status.message !== undefined && looksLikeRawUpdateError(status.message)
+      ? { ...status, ...updateErrorFields(status.message, failedUpdatePhase()) }
+      : status;
   const statusWithCheckTime: UpdateStatus =
-    lastCheckedAtMs === undefined || status.checkedAt !== undefined
-      ? status
-      : { ...status, checkedAt: lastCheckedAtMs };
+    lastCheckedAtMs === undefined || safeStatus.checkedAt !== undefined
+      ? safeStatus
+      : { ...safeStatus, checkedAt: lastCheckedAtMs };
   const { releaseNotes: _ignored, ...statusWithoutNotes } = statusWithCheckTime;
   const stamped: UpdateStatus = {
     ...statusWithoutNotes,
     ...stagedStamp(),
-    ...releaseNotesFor(status),
-    ...(lastCheckError ? { checkError: lastCheckError } : {}),
+    ...releaseNotesFor(safeStatus),
+    ...checkErrorFields(),
     ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD
       ? { staleCheckNudge: true }
       : {}),
@@ -800,12 +872,10 @@ function broadcastCompletedCheck(
 // (see issue #2270 for why this path must not broadcast errors).
 
 /** Owner/repo from the bundled app-update.yml; undefined in dev or on any failure. */
-async function readAppUpdateYml(): Promise<
-  { owner: string; repo: string } | undefined
-> {
+function readAppUpdateYml(): { owner: string; repo: string } | undefined {
   if (!app.isPackaged) return undefined;
   try {
-    const yml = await readFile(
+    const yml = readFileSync(
       path.join(process.resourcesPath, "app-update.yml"),
       "utf8",
     );
@@ -950,7 +1020,9 @@ async function configureDirectPrereleaseFeed(
     (semver.valid(runningVersion) === null || semver.gt(tag, runningVersion))
   ) {
     directFeedDiscoveredAvailable = {
-      version: tag,
+      // Release tags carry a "v" prefix; status versions are bare (electron-updater's
+      // info.version), and every label adds its own "v".
+      version: semver.valid(tag)!,
       ...(directFeedReleaseNotes !== undefined ? { notes: directFeedReleaseNotes } : {}),
     };
   }
@@ -1021,7 +1093,7 @@ function stagedStamp(): Pick<UpdateStatus, "staged"> {
       ...(stagedVersion === undefined ? {} : { version: stagedVersion }),
       stagedAt: stagedAtMs,
       escalated: stagedEscalated,
-      ...(isNativeInstallReady() ? {} : { ready: false }),
+      ...(isNativeInstallReady() && nativeStagingFilesPresent() ? {} : { ready: false }),
       ...(stagedReleaseNotes === undefined ? {} : { releaseNotes: stagedReleaseNotes }),
     },
   };
@@ -1190,7 +1262,7 @@ function unavailableChannelStatus(version?: string): UpdateStatus {
       semver.lt(version, app.getVersion())) {
     return {
       state: "unsupported",
-      message: "This channel's latest release is older than the installed build. AO will switch when a newer release is available.",
+      message: "This channel's latest release is older than the installed build. Orchestrator will switch when a newer release is available.",
     };
   }
   return { state: "not-available" };
@@ -1269,7 +1341,7 @@ const MAC_STAGING_FAILURE_MESSAGE =
 
 function handleMacStagingFailure(err: unknown, requestId = activeUpdaterRequestId): boolean {
   if (process.platform !== "darwin") return false;
-  const message = err instanceof Error ? err.message : String(err);
+  const message = updateErrorText(err);
   // Match the installer failure, not an unrelated ENOENT or download error.
   if (
     !/ditto:/i.test(message) ||
@@ -1277,6 +1349,7 @@ function handleMacStagingFailure(err: unknown, requestId = activeUpdaterRequestI
     !/No such file or directory/i.test(message)
   ) return false;
   console.error("macOS update staging failed:", err);
+  reportUpdateFailure(err, "install", "stage");
   // AO's download event precedes native extraction. A failure can also arrive
   // before that stamp exists; neither case proves an installer is ready.
   discardStagedBuild();
@@ -1601,9 +1674,7 @@ async function runRetirementPoll(stateDir: string): Promise<void> {
 // (net::ERR_*). When the network stack wedges, every updater request fails
 // this way until the app restarts (#3526).
 function isNetError(err: unknown): boolean {
-  return isNetErrorMessage(
-    err instanceof Error ? err.message : err === undefined ? undefined : String(err),
-  );
+  return isNetErrorMessage(updateErrorText(err));
 }
 
 // recordAutomaticNetFailure counts one net-level automatic-check failure,
@@ -1622,7 +1693,7 @@ function recordAutomaticNetFailure(): void {
 // server and so breaks the streak — otherwise a single interleaving non-net
 // error would let a stale streak still trip the nudge (#3526).
 function recordAutomaticCheckFailure(err: unknown): void {
-  lastCheckError = errorMessage(err);
+  lastCheckError = describeUpdateFailure(err, "check");
   if (isNetError(err)) recordAutomaticNetFailure();
   else consecutiveAutomaticNetFailures = 0;
   // Guarded like the net streak: one check can surface as both an "error" event
@@ -1677,26 +1748,50 @@ function clearUnrecoverableRememberedBuild(): void {
   stopEscalationTimer();
 }
 
-// errorMessage extracts the user-facing message for an update error status,
-// defaulting null/undefined to a generic label. Net-error restart guidance is
-// localized in the renderer from the netError flag instead of being built here
-// (#3526).
-function errorMessage(err: unknown): string {
-  return err instanceof Error
-    ? err.message
-    : err == null
-      ? "Update check failed"
-      : String(err);
+// The operation a failure belongs to, as the person sees it. A restart that has
+// to fetch its build again fails mid-check or mid-download, but the person asked
+// to install, and the restart dialog says the install failed, so Settings says
+// the same. Likewise a failed return-home check is a failed return.
+// Network loss, server outages, rate limits and a missing release are the
+// update server's or the connection's state, not AO faults; they stay out of
+// Sentry. Everything else (bad signature, unreadable feed, staging and install
+// failures, unrecognized errors) is reported under a fixed phase and kind.
+const UNREPORTED_UPDATE_KINDS = new Set(["timeout", "unreachable", "rate-limited", "not-found", "unavailable"]);
+
+export function reportUpdateFailure(err: unknown, phase: UpdateErrorPhase, reason?: MainErrorReason): void {
+  const kind = describeUpdateFailure(err, phase).info?.kind;
+  if (kind && UNREPORTED_UPDATE_KINDS.has(kind)) return;
+  captureMainError({ category: "update", reason: reason ?? phase, error: err, ...(kind ? { detail: `kind:${kind}` } : {}) });
 }
 
-// isManifest404Error checks whether the error is a 404 on a release
-// manifest YAML file — a routine condition that should not be surfaced
-// to users as an error dialog.
-function isManifest404Error(err: unknown): boolean {
-  const e = err as Error & { code?: string };
-  if (e.code === "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND") return true;
-  const msg = e.message ?? "";
-  return msg.includes("HttpError: 404") && /\.yml\b/i.test(msg);
+function failedUpdatePhase(): UpdateErrorPhase {
+  if (activeUpdaterOperation === "manual-install") return "install";
+  if (activeUpdaterOperation === "return-home" && activeUpdaterPhase === "check") return "return";
+  return activeUpdaterPhase;
+}
+
+// An error status's text: the English sentence and, when the failure was
+// rewritten, what it says, so the renderer can show it localized (#5755).
+function failureFields(failure: UpdateFailure): Pick<UpdateStatus, "message" | "errorInfo"> {
+  return failure.info ? { message: failure.message, errorInfo: failure.info } : { message: failure.message };
+}
+
+function updateErrorFields(err: unknown, phase: UpdateErrorPhase): Pick<UpdateStatus, "message" | "errorInfo"> {
+  return failureFields(describeUpdateFailure(err, phase));
+}
+
+function checkErrorFields(): Pick<UpdateStatus, "checkError" | "checkErrorInfo"> {
+  if (!lastCheckError) return {};
+  return lastCheckError.info
+    ? { checkError: lastCheckError.message, checkErrorInfo: lastCheckError.info }
+    : { checkError: lastCheckError.message };
+}
+
+// The restart dialog renders a rejected install's message, so it gets the
+// rewritten line too, never electron-updater's dump (#5755).
+function userFacingInstallError(err: unknown): unknown {
+  const message = userFacingUpdateError(err, "install");
+  return err instanceof Error && err.message === message ? err : new Error(message);
 }
 
 // A staged build that the native installer refused to install, as opposed to
@@ -1776,7 +1871,7 @@ function settleWithoutFailure(): void {
 }
 
 function isStagedInstallRejection(err: unknown): boolean {
-  return STAGED_INSTALL_REJECTION_PATTERN.test(errorMessage(err));
+  return STAGED_INSTALL_REJECTION_PATTERN.test(updateErrorText(err));
 }
 
 /**
@@ -1977,6 +2072,7 @@ function wireUpdaterEvents(): void {
       recordUpdateDiagnostic("native-error", { userMessage: shortStagingMessage(error) }, error);
       // Log the full detail; surface only a short line.
       console.error("native macOS updater error during staging:", error);
+      reportUpdateFailure(error, "install", "stage");
       const short = new Error(shortStagingMessage(error));
       nativePreparation?.finish(short);
       nativeReadyVersion = undefined;
@@ -1984,12 +2080,15 @@ function wireUpdaterEvents(): void {
       // Preparation may already be ready while install awaits the helper or
       // relaunch marker. Reject that request too, so late waits cannot quit AO.
       if (activeUpdaterOperation === "manual-install") rejectNativeOperation?.(short);
-      if (macRestartRequested) {
-        macRestartRequested = false;
+      if (updateRestartRequested) {
+        updateRestartRequested = false;
         macRestartPreparation = undefined;
         stagedInCurrentProcess = false;
-        void macRestartProgress?.fail(short.message).catch(() => undefined);
-        broadcast({ state: "error", message: short.message });
+        // shortStagingMessage passes an unrecognized failure through verbatim;
+        // the person asked to install, so they get the install sentence (#5755).
+        const failure = describeUpdateFailure(short, "install");
+        void macRestartProgress?.fail(failure.message).catch(() => undefined);
+        broadcast({ state: "error", ...failureFields(failure) });
         // Squirrel can close the windows, then fail to persist its relaunch
         // request. Restore AO in that still-running process instead of leaving
         // the user with no app window and no possible automatic restart.
@@ -2101,7 +2200,7 @@ function wireUpdaterEvents(): void {
     clearDownloadStallWatchdog();
     downloadStalled = false;
     emitUpdateOutcome({
-      event: "ao.renderer.update_downloaded",
+      event: "ao.updates.downloaded",
       phase: "download",
       trigger: activeUpdateTrigger(),
       ...(info?.version ? { to_version: info.version } : {}),
@@ -2162,6 +2261,10 @@ function wireUpdaterEvents(): void {
     }
   });
   autoUpdater.on("error", (err) => {
+    if (process.platform !== "darwin" && updateRestartRequested) {
+      clearUpdateRestartRequest();
+      restartFailureHandler?.();
+    }
     recordUpdateDiagnostic("electron-updater-error", {}, err);
     clearDownloadStallWatchdog();
     if (handleMacStagingFailure(err)) {
@@ -2258,23 +2361,25 @@ function wireUpdaterEvents(): void {
         `staged update rejected at install time (attempt ${failures}${exhausted ? ", discarding cached download and stopping automatic retries" : ""}):`,
         err,
       );
+      reportUpdateFailure(err, "install");
       broadcast(
         withActiveRequest({
           state: "error",
           message:
             exhausted
               ? "Couldn't install the update — the copy failed verification twice. " +
-                "AO has discarded the download and stopped retrying on its own. Check " +
+                "Orchestrator has discarded the download and stopped retrying on its own. Check " +
                 "for updates again to start a fresh one, or download the latest build " +
                 "manually and install it over this one."
               : "Couldn't install the update — the downloaded copy failed verification. " +
-                "AO will prepare it again on the next check.",
+                "Orchestrator will prepare it again on the next check.",
         }),
       );
       return;
     }
     if (activeUpdaterOperation === "automatic-check" && activeUpdaterPhase === "check") {
       console.error("auto-update check failed:", err);
+      reportUpdateFailure(err, "check");
       recordAutomaticCheckFailure(err);
       restoreAutomaticCheckPreviousStatus();
       publishFailingChecks();
@@ -2286,31 +2391,29 @@ function wireUpdaterEvents(): void {
     if (isManifest404Error(err)) {
       console.info("update check failed (404, manifest not found):", err);
       if (activeUpdaterOperation === "manual-download") {
-        broadcast(
-          withActiveRequest({
-            state: "error",
-            message:
-              "Download failed — the update file was not found on the server.",
-          }),
-        );
+        broadcast(withActiveRequest({ state: "error", ...updateErrorFields(err, "download") }));
       } else if (stagedAtMs !== undefined) {
-        lastCheckError = errorMessage(err);
+        lastCheckError = describeUpdateFailure(err, "check");
         broadcastUpdaterStatus(stagedDownloadedStatus());
       } else {
-        broadcastCompletedCheck({
-          state: "error",
-          message:
-            "Couldn't check for updates — the update information was not found on the server.",
-        });
+        broadcastCompletedCheck({ state: "error", ...updateErrorFields(err, "check") });
       }
       return;
     }
     // All other errors: broadcast so the user knows something went wrong.
     // Chromium network-stack failures carry a netError flag so the renderer can
     // localize restart guidance instead of showing the raw net:: string (#3526).
+    // The full error stays in the log; Settings gets one sentence (#5755).
+    // A manual operation's own catch logs the same failure, so log here only
+    // for one nobody awaits.
+    const failedAs = failedUpdatePhase();
+    if (activeUpdaterOperation === undefined || activeUpdaterOperation === "automatic-check") {
+      console.error(`update ${failedAs} failed:`, err);
+      reportUpdateFailure(err, failedAs);
+    }
     const status: UpdateStatus = {
       state: "error",
-      message: errorMessage(err),
+      ...updateErrorFields(err, failedAs),
       ...(isNetError(err) ? { netError: true } : {}),
     };
     if (activeUpdaterPhase === "check") broadcastCompletedCheck(status);
@@ -2327,7 +2430,7 @@ export function getUpdateStatus(): UpdateStatus {
     ...statusWithoutNotes,
     ...stagedStamp(),
     ...releaseNotesFor(lastStatus),
-    ...(lastCheckError ? { checkError: lastCheckError } : {}),
+    ...checkErrorFields(),
     ...(consecutiveAutomaticNetFailures >= STALE_CHECK_NUDGE_THRESHOLD
       ? { staleCheckNudge: true }
       : {}),
@@ -2388,8 +2491,8 @@ async function awaitStartedDownload(result: UpdateCheckOutcome): Promise<void> {
 async function runAutomaticUpdateCheck(
   stateDir: string,
 ): Promise<number> {
-  let nextIntervalMs =
-    automaticUpdateTimerIntervalMs ?? AUTOMATIC_UPDATE_CHECK_INTERVAL_MS;
+  let nextIntervalMs = AUTOMATIC_UPDATE_CHECK_INTERVAL_MS;
+  let failed = false;
   try {
     await runSerializedUpdaterOperation("automatic-check", async () => {
       const settings = await reconcileAndPersist(
@@ -2419,6 +2522,7 @@ async function runAutomaticUpdateCheck(
       // downloading is off, or quitting installs the build they moved away from.
       const staleStaged = stagedBuildIsStale(settings);
       if (staleStaged) discardStagedBuild();
+      else discardLostNativeStaging();
       // automaticRecoveryExhausted() breaks the re-download loop: without it a
       // build that keeps failing verification is fetched and re-prepared on
       // every check, forever. A stale staged build still overrides, because
@@ -2429,8 +2533,7 @@ async function runAutomaticUpdateCheck(
         staleStaged || (hasStagedBuild() && !isNativeInstallReady()) ||
         (settings.enabled && !hasStagedBuild() && !automaticRecoveryExhausted()));
       applyInstallOnQuitPolicy();
-      // Only prerelease channels resolve a direct feed. Skipping the await on
-      // stable keeps that check's event ordering exactly as it was.
+      // Stable configuration is synchronous so check events retain their ordering.
       const restoreFeed = directPrereleaseChannel(settings)
         ? await configureDirectPrereleaseFeed(settings)
         : undefined;
@@ -2463,7 +2566,7 @@ async function runAutomaticUpdateCheck(
         // (#3526). Record before restoring so the restore broadcast is stamped.
         if (handleMacStagingFailure(err)) return;
         if (activeUpdaterPhase === "download") {
-          if (!downloadStalled && lastStatus.state !== "error") broadcast(withActiveRequest({ state: "error", message: errorMessage(err), version: pendingUpdateVersion }));
+          if (!downloadStalled && lastStatus.state !== "error") broadcast(withActiveRequest({ state: "error", ...updateErrorFields(err, "download"), version: pendingUpdateVersion }));
         } else {
           recordAutomaticCheckFailure(err);
           restoreAutomaticCheckPreviousStatus();
@@ -2482,9 +2585,16 @@ async function runAutomaticUpdateCheck(
       }
     });
   } catch (err) {
+    failed = true;
     console.error("auto-update check failed:", err);
+    reportUpdateFailure(err, "check");
   }
-  return nextIntervalMs;
+  if (failed || automaticCheckFailureCounted) {
+    automaticRetryFailures = Math.min(automaticRetryFailures + 1, 5);
+  } else {
+    automaticRetryFailures = 0;
+  }
+  return Math.min(nextIntervalMs * 2 ** automaticRetryFailures, AUTOMATIC_UPDATE_RETRY_CAP_MS);
 }
 
 function schedulePeriodicAutomaticUpdateCheck(
@@ -2528,6 +2638,9 @@ function reconcileAutomaticUpdateSchedule(
 async function requestAutomaticUpdateCheck(
   stateDir: string,
 ): Promise<number | undefined> {
+  // This preflight must run before the queue and the in-flight guard: a lost
+  // native stage can leave a manual install pending ahead of every check.
+  discardLostNativeStaging();
   if (automaticCheckInFlight) return undefined;
   automaticCheckInFlight = true;
   try {
@@ -2673,22 +2786,22 @@ export async function checkForUpdatesNow(
     }
     if (isManifest404Error(err)) {
       console.info(`manual update ${failed.phase} failed:`, err);
+      const failure = describeUpdateFailure(err, failed.phase);
       broadcastCompletedCheck({
         state: "error",
-        message:
-          failed.phase === "download"
-            ? "Download failed — the update file was not found on the server."
-            : "Couldn't check for updates — the update information was not found on the server.",
+        ...failureFields(failure),
         ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
       });
       if (stagedAtMs !== undefined) {
-        lastCheckError = errorMessage(err);
+        lastCheckError = failure;
         broadcast(stagedDownloadedStatus());
       }
     } else {
+      console.error(`manual update ${failed.phase} failed:`, err);
+      reportUpdateFailure(err, failed.phase);
       broadcastCompletedCheck({
         state: "error",
-        message: errorMessage(err),
+        ...updateErrorFields(err, failed.phase),
         ...(isNetError(err) ? { netError: true } : {}),
         ...(options.requestId === undefined ? {} : { requestId: options.requestId }),
       });
@@ -2757,11 +2870,11 @@ export async function returnToHome(
       settleWithoutFailure();
       return;
     }
+    console.error(`return home ${failed.phase} failed:`, err);
+    reportUpdateFailure(err, failed.phase);
     broadcast({
       state: "error",
-      message:
-        (err as Error)?.message ??
-        (failed.phase === "download" ? "Download failed" : "Return failed"),
+      ...updateErrorFields(err, failed.phase === "check" ? "return" : "download"),
       ...(requestId === undefined ? {} : { requestId }),
     });
   }
@@ -2815,21 +2928,13 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
       settleWithoutFailure();
       return;
     }
-    if (isManifest404Error(err)) {
-      console.error("update download failed:", err);
-      broadcast({
-        state: "error",
-        message:
-          "Download failed — the update file was not found on the server.",
-        requestId,
-      });
-    } else {
-      broadcast({
-        state: "error",
-        message: (err as Error)?.message ?? "Download failed",
-        requestId,
-      });
-    }
+    console.error("update download failed:", err);
+    reportUpdateFailure(err, "download");
+    broadcast({
+      state: "error",
+      ...updateErrorFields(err, "download"),
+      requestId,
+    });
   } finally {
     manualDownloadPending = false;
     clearDownloadStallWatchdog();
@@ -2886,9 +2991,9 @@ export function getMacInstallBlocker(): string | undefined {
   if (!bundle.endsWith(".app")) return undefined;
   if (bundle.includes("/AppTranslocation/")) {
     return (
-      "macOS is running Agent Orchestrator from a temporary read-only location " +
+      "macOS is running Orchestrator from a temporary read-only location " +
       "because it was opened straight from where it was downloaded. Quit the app, " +
-      "move Agent Orchestrator.app into /Applications, reopen it from there, and " +
+      "move Orchestrator into /Applications, reopen it from there, and " +
       "then restart to update."
     );
   }
@@ -2901,9 +3006,9 @@ export function getMacInstallBlocker(): string | undefined {
     // Deliberately does NOT say "move it to /Applications": the app may already
     // be there, and telling someone to do what they have done reads as a bug.
     return (
-      "The update can't be installed because Agent Orchestrator's location isn't " +
+      "The update can't be installed because Orchestrator's location isn't " +
       `writable: ${path.dirname(bundle)}. Fix that folder's permissions, or move ` +
-      "Agent Orchestrator.app somewhere you can write to, reopen it, and then " +
+      "Orchestrator somewhere you can write to, reopen it, and then " +
       "restart to update."
     );
   }
@@ -2936,7 +3041,13 @@ function applyInstallOnQuitPolicy(): void {
 // false keeps the installer UI on Windows; isForceRunAfter relaunches the app.
 export function setUpdateRestartFailureHandler(handler: () => void): void { restartFailureHandler = handler; }
 
-export function isUpdateRestartRequested(): boolean { return macRestartRequested; }
+export function isUpdateRestartRequested(): boolean { return updateRestartRequested; }
+
+export function clearUpdateRestartRequest(): void {
+  if (!updateRestartRequested) return;
+  updateRestartRequested = false;
+  macRestartPreparation = undefined;
+}
 
 export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<UpdateInstallResult> {
   recordUpdateDiagnostic("install-requested", { confirmedVersion });
@@ -2956,9 +3067,15 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       throw new Error("The update is not ready to install. Check for updates again.");
     }
     if (!stagedInCurrentProcess) {
-      await runSerializedUpdaterOperation("manual-install", async () => {
-        await prepareRememberedNonDarwinUpdate();
-      });
+      try {
+        await runSerializedUpdaterOperation("manual-install", async () => {
+          await prepareRememberedNonDarwinUpdate();
+        });
+      } catch (err) {
+        console.error("failed to prepare update for restart:", err);
+        reportUpdateFailure(err, "install", "restart_prep");
+        throw userFacingInstallError(err);
+      }
     }
     if (confirmedVersion !== undefined && stagedVersion && confirmedVersion !== stagedVersion) {
       return { state: "confirmation-required", version: stagedVersion,
@@ -2978,8 +3095,18 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       ]);
     }
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
-    autoUpdater.quitAndInstall(false, true);
+    updateRestartRequested = true;
+    try {
+      autoUpdater.quitAndInstall(false, true);
+    } catch (error) {
+      clearUpdateRestartRequest();
+      throw error;
+    }
     return;
+  }
+  if (discardLostNativeStaging()) {
+    if (escalationStateDir) void runAutomaticUpdateCheck(escalationStateDir);
+    throw new Error("The staged update files are missing. Orchestrator is checking for a fresh update. Confirm installation again when it is ready.");
   }
   if (macRestartPreparation) return macRestartPreparation;
   let confirmation: UpdateInstallResult;
@@ -2987,7 +3114,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
   // cache transfer has no cancellation guarantee. Never let its late resolution
   // continue an install request whose caller already received a failure.
   let installAbandoned = false;
-  macRestartPreparation = runSerializedUpdaterOperation("manual-install", async () => {
+  const preparation = runSerializedUpdaterOperation("manual-install", async () => {
     const previousPreparationError = nativePreparationError;
     const assertInstallActive = () => {
       if (installAbandoned) throw new Error("Update preparation cancelled. Confirm installation again.");
@@ -3024,7 +3151,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       assertInstallActive();
       progress.assertAlive();
       macRestartProgress = progress;
-      macRestartRequested = true;
+      updateRestartRequested = true;
       // Same cross-platform post-update signal the renderer reads at boot. This
       // is separate from the helper's active.json handshake above and only drives
       // the startup loader copy; failing to write it must not abort the install.
@@ -3039,25 +3166,35 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       assertInstallActive();
       recordUpdateDiagnostic("quit-and-install", { version });
       autoUpdater.quitAndInstall(false, true);
-      if (!macRestartRequested) throw nativePreparationError ?? new Error("The installer could not restart AO.");
+      if (!updateRestartRequested) throw nativePreparationError ?? new Error("The installer could not restart Orchestrator.");
     } catch (err) {
       if (installAbandoned) {
-        await progress?.fail(errorMessage(err)).catch(() => undefined);
+        await progress?.fail(userFacingUpdateError(err, "install")).catch(() => undefined);
         return;
       }
       recordUpdateDiagnostic("install-preparation-failed", {}, err);
-      macRestartRequested = false;
+      updateRestartRequested = false;
       stagedInCurrentProcess = false;
       nativeReadyVersion = undefined;
       console.error("failed to prepare update for restart:", err);
-      await progress?.fail(errorMessage(err)).catch(() => undefined);
-      broadcast({ state: "error", message: errorMessage(err) });
-      throw err;
+      reportUpdateFailure(err, "install", "restart_prep");
+      const failure = describeUpdateFailure(err, "install");
+      await progress?.fail(failure.message).catch(() => undefined);
+      broadcast({ state: "error", ...failureFields(failure) });
+      throw userFacingInstallError(err);
     }
   }).then(() => confirmation, err => {
     installAbandoned = true;
-    throw err;
-  }).finally(() => { if (!macRestartRequested) macRestartPreparation = undefined; });
+    // A native failure can reject the queued operation before the catch above
+    // runs (while the progress helper starts, say), so rewrite it here too, and
+    // tell Settings unless it already shows this failure (#5755).
+    const failure = describeUpdateFailure(err, "install");
+    if (lastStatus.state !== "error" || lastStatus.message !== failure.message) {
+      broadcast({ state: "error", ...failureFields(failure) });
+    }
+    throw userFacingInstallError(err);
+  }).finally(() => { if (!updateRestartRequested && macRestartPreparation === preparation) macRestartPreparation = undefined; });
+  macRestartPreparation = preparation;
   return macRestartPreparation;
 }
 
@@ -3131,61 +3268,17 @@ async function prepareRememberedNonDarwinUpdate(): Promise<void> {
   }
 }
 
-// ensureUpdatePrefs prompts once (first run, before any settings file exists)
-// for auto-update opt-in + channel, with a nightly instability disclaimer.
+// ensureUpdatePrefs writes the first-run defaults once, without asking, when no
+// settings file exists: automatic downloads on, Stable channel. Both are changed
+// in Settings > Updates. A Nightly build stays on Nightly so it is never offered
+// Stable behind the user's back (#4954). Saved settings are never touched.
 export async function ensureUpdatePrefs(stateDir: string): Promise<void> {
   if (existsSync(path.join(stateDir, UPDATE_SETTINGS_FILE_NAME))) return;
-
   const installedNightly = installedUpdateChannel() === "nightly";
-  const optIn = await dialog.showMessageBox({
-    type: "question",
-    buttons: ["Enable auto-updates", "Not now"],
-    defaultId: 0,
-    cancelId: 1,
-    message: "Keep Agent Orchestrator up to date automatically?",
-    detail: "You can change this later in Settings.",
+  await writeUpdateSettings(stateDir, {
+    enabled: true,
+    channel: installedNightly ? "nightly" : "latest",
+    nightlyAck: installedNightly,
+    feature: null,
   });
-  if (optIn.response !== 0) {
-    await writeUpdateSettings(stateDir, {
-      enabled: false,
-      channel: installedNightly ? "nightly" : "latest",
-      nightlyAck: installedNightly,
-      feature: null,
-    });
-    return;
-  }
-
-  const chan = await dialog.showMessageBox({
-    type: "question",
-    buttons: ["Stable", "Nightly"],
-    defaultId: installedNightly ? 1 : 0,
-    cancelId: installedNightly ? 1 : 0,
-    message: "Which update channel?",
-    detail: "Stable is released and tested. Nightly is the newest daily build.",
-  });
-  if (chan.response !== 1) {
-    await writeUpdateSettings(stateDir, {
-      enabled: true,
-      channel: "latest",
-      nightlyAck: false,
-      feature: null,
-    });
-    return;
-  }
-
-  const ack = await dialog.showMessageBox({
-    type: "warning",
-    buttons: ["I understand, use Nightly", "Use Stable instead"],
-    defaultId: 1,
-    cancelId: 1,
-    message: "Nightly builds can be unstable",
-    detail:
-      "Nightly is built every day and may be broken or lose data. Only use it if you are comfortable with that.",
-  });
-  await writeUpdateSettings(
-    stateDir,
-    ack.response === 0
-      ? { enabled: true, channel: "nightly", nightlyAck: true, feature: null }
-      : { enabled: true, channel: "latest", nightlyAck: false, feature: null },
-  );
 }

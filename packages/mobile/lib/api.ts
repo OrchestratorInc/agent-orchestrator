@@ -1,10 +1,20 @@
+import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
+import { resolveArtifactReference } from "./artifactPageInliner";
+import { parseVersion, parseVersionSummaries, type ArtifactVersion, type ArtifactVersionSummary } from "./artifactVersions";
 import type { ArchiveSummary } from "./archive/archiveSummary";
 import { authHeaders, httpBase, normalizeServerHost, type ServerConfig } from "./config";
 import type { DesktopTelemetryIdentity } from "./telemetry/telemetry";
 import { cachedInstallId, getInstallId } from "./installId";
+import { apiOperation } from "./apiOperation";
 import { captureMobileApiError, httpCategory } from "./sentry";
+import { reportRequestTimed, requestStartedIn, transportOf } from "./telemetry/uiUsageRegistry";
+import { noteRequestAnswered } from "./answeredRequests";
 import { UnreachableError } from "./connectionError";
 import type { AttentionLevel } from "./theme";
+import type { ApprovalMode } from "./spawnApproval";
+import type { ChatSkill } from "./chat/types";
+import { parseErrorId, type ErrorId } from "../../shared/telemetry/error-id";
+import { isAbortError, isTimeoutError, request } from "./request";
 
 // ---- Types (subset of AO's DashboardSession we use on the phone) ------------
 
@@ -69,7 +79,7 @@ export type DashboardSession = {
 	kanbanColumn?: KanbanColumn | null;
 	/**
 	 * The daemon's phrase for what is happening inside that column — richer than
-	 * `status` ("Awaiting PR", "Fixing CI failures"), and already localized on the
+	 * `status` ("Awaiting review", "Fixing CI failures"), and already localized on the
 	 * wire so clients print it without a mapping table.
 	 */
 	displayStatus?: string | null;
@@ -108,8 +118,21 @@ export type DashboardSession = {
 	// finished status: a merged session whose agent is still running belongs on
 	// the board, only a terminated one belongs in the archive.
 	isTerminated?: boolean;
+	/**
+	 * False when the daemon recorded no workspace for this session: its spawn
+	 * failed before one existed, so a restore has nothing to bring back and the
+	 * daemon refuses it every time. Absent (unknown) from daemons before 0.15.
+	 */
+	workspacePublished?: boolean;
+	/**
+	 * An imported chat not opened yet: it has no workspace until its first open,
+	 * and the daemon restores it without one. Absent from daemons before 0.15.
+	 */
+	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
+	/** The error ID of a failed start, when the daemon knows it: ten digits. Absent from older daemons. */
+	provisionErrorId?: string;
 	/** The daemon's start-up stages while a Chat session provisions. Absent from older daemons. */
 	provisionSteps?: SessionProvisionStep[];
 	/** Set while the task's generated branch name is on the way; keep `branch` private meanwhile. */
@@ -126,6 +149,8 @@ export type DashboardSession = {
 	autoInjectReview?: boolean;
 	/** Automatically deliver failing CI checks to the worker. */
 	autoInjectCI?: boolean;
+	/** Files in the session's artifact directory, newest first. */
+	artifacts?: SessionArtifact[];
 };
 
 export type OrchestratorLink = {
@@ -156,9 +181,9 @@ export type ProjectInfo = {
 export type ProjectDetail = ProjectInfo & {
 	agent?: string;
 	config?: {
-		agentConfig?: { model?: string };
-		worker?: { agent?: string; agentConfig?: { model?: string } };
-		reviewers?: { harness?: string }[];
+		agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
+		worker?: { agent?: string; agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string } };
+		reviewers?: { harness?: string; agentConfig?: { model?: string; mode?: string; effort?: string } }[];
 	};
 };
 
@@ -258,8 +283,12 @@ type WireSession = {
 	displayName?: string;
 	activity?: unknown;
 	isTerminated?: boolean;
+	workspacePublished?: boolean;
+	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
+	/** The error ID of a failed start, when the daemon knows it: ten digits. Absent from older daemons. */
+	provisionErrorId?: string;
 	provisionSteps?: SessionProvisionStep[];
 	branchNaming?: boolean;
 	status?: string | null;
@@ -276,6 +305,8 @@ type WireSession = {
 	autoInjectReview?: boolean;
 	autoInjectCI?: boolean;
 	prs?: WirePR[];
+	/** SessionArtifactView[]; read through parseArtifacts. */
+	artifactFiles?: unknown;
 };
 
 type WireProject = {
@@ -363,8 +394,11 @@ function mapSession(s: WireSession): DashboardSession {
 		prs,
 		previewUrl: s.previewUrl ?? null,
 		isTerminated: !!s.isTerminated,
+		...(typeof s.workspacePublished === "boolean" ? { workspacePublished: s.workspacePublished } : {}),
+		...(s.needsResume === true ? { needsResume: true } : {}),
 		provisionState: s.provisionState,
 		provisionError: s.provisionError,
+		provisionErrorId: s.provisionErrorId,
 		provisionSteps: s.provisionSteps?.length ? s.provisionSteps : undefined,
 		branchNaming: !!s.branchNaming,
 		isPinned: !!s.isPinned,
@@ -374,6 +408,7 @@ function mapSession(s: WireSession): DashboardSession {
 		autoReviewEnabled: !!s.autoReviewEnabled,
 		autoInjectReview: s.autoInjectReview ?? true,
 		autoInjectCI: s.autoInjectCI ?? true,
+		artifacts: sortArtifacts(parseArtifacts(s.artifactFiles)),
 	};
 }
 
@@ -399,10 +434,69 @@ function mapOrchestrator(s: WireSession, projectName: string): OrchestratorLink 
 const REQUEST_TIMEOUT_MS = 12000;
 const DISCONNECT_REQUEST_TIMEOUT_MS = 2000;
 // The daemon gives attachment uploads 10 minutes; allow time for its response.
-// A cold agent resume spawns the chat host and reloads the transcript; the
-// daemon allows the driver 60s for that and cancels it if the client gives up.
-export const RESUME_REQUEST_TIMEOUT_MS = 70_000;
 export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
+// Opening a device can boot it after shutting idle ones down to make room:
+// outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
+// as a failure.
+export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
+// A spawn, an orchestrator start, a restore and a resume run the project's
+// Setup inside the request, and the daemon bounds them by Setup's own step
+// limits (30 minutes each by default) on top of a 2-minute base. Hanging up
+// first is not a harmless client timeout: the daemon cancels the operation and
+// kills the Setup step it was running. So the phone waits as long as the
+// daemon would for a one-step Setup, and leaves the real bound to the daemon.
+export const SETUP_REQUEST_TIMEOUT_MS = 32 * 60_000;
+// That long wait is only for a machine that is still there. While a Setup
+// request is pending the phone asks the machine who it is; a machine busy
+// running Setup still answers at once. A sleeping Mac or a dead link leaves the
+// request on a socket that never errors, so two unanswered checks give up on it
+// as unreachable instead of holding the screen (and any retry) for 32 minutes.
+export const SETUP_LIVENESS_INTERVAL_MS = 10_000;
+export const SETUP_LIVENESS_TIMEOUT_MS = 8_000;
+export const SETUP_LIVENESS_MISSES = 2;
+
+/**
+ * Whether the daemon itself answered a liveness check. Only its identity
+ * counts: a tunnel's own 502/503/504 proves the tunnel is up, not the machine.
+ * Every daemon the phone connects to serves this (the endpoint race requires
+ * it), so a refusal here is never a supported daemon's "not found".
+ */
+async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
+	try {
+		// The answer, body included, inside the liveness timeout (lib/request.ts).
+		return await request(`${httpBase(cfg)}${API}/identity`, { method: "GET", timeoutMs: SETUP_LIVENESS_TIMEOUT_MS }, async (res) => {
+			if (!res.ok) return false;
+			const body = await res.json() as { hostId?: unknown };
+			const hostId = typeof body?.hostId === "string" ? body.hostId : "";
+			// The same machine, when the phone knows which one it is talking to.
+			return hostId !== "" && (!cfg.hostId || hostId === cfg.hostId);
+		});
+	} catch {
+		return false;
+	}
+}
+
+/** Watches the machine while a long request runs; calls lost() once it stops answering. Returns the stop function. */
+function watchHost(cfg: ServerConfig, lost: () => void): () => void {
+	let stopped = false;
+	let misses = 0;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const schedule = () => {
+		timer = setTimeout(() => {
+			void hostAnswers(cfg).then((answered) => {
+				if (stopped) return;
+				misses = answered ? 0 : misses + 1;
+				if (misses >= SETUP_LIVENESS_MISSES) lost();
+				else schedule();
+			});
+		}, SETUP_LIVENESS_INTERVAL_MS);
+	};
+	schedule();
+	return () => {
+		stopped = true;
+		if (timer) clearTimeout(timer);
+	};
+}
 
 // The server answered, but with an error status. Distinct from the errors fetch
 // itself throws (DNS/refused/timeout), which mean the server was never reached —
@@ -410,6 +504,7 @@ export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
 // server is unreachable" need very different advice. The message keeps the
 // `${status} ${statusText}` prefix that call sites already match on.
 export class ApiError extends Error {
+	readonly telemetryCode: string = "API_ERROR";
 	constructor(
 		readonly status: number,
 		message: string,
@@ -423,47 +518,56 @@ export class ApiError extends Error {
 		// The daemon's human-readable message alone, without the status prefix.
 		// Screens render this (via userFacingError), never `message`.
 		readonly detail?: string,
+		// The daemon's error ID: ten digits naming the place and cause of the
+		// failure. Absent when the daemon sent none, as an older daemon does.
+		readonly errorId?: ErrorId,
 	) {
 		super(message);
 		this.name = "ApiError";
 	}
 }
 
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean }): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
-	// the call for the OS TCP timeout (~75-120s), freezing Kill/send and the poll.
-	const controller = new AbortController();
+	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
+	// Kill/send and the poll. lib/request.ts bounds it and honours init.signal.
 	const abortError = () => Object.assign(new Error("Request cancelled"), { name: "AbortError" });
 	if (init?.signal?.aborted) throw abortError();
+	// The request's one signal: the caller leaving, or (whileHostAnswers) losing
+	// the machine, which ends the request the way its timeout would: unreachable.
+	const controller = new AbortController();
 	const cancel = () => controller.abort();
 	init?.signal?.addEventListener("abort", cancel);
-	let rejectAbort!: () => void;
-	const aborted = new Promise<never>((_resolve, reject) => {
-		rejectAbort = () => reject(abortError());
-		controller.signal.addEventListener("abort", rejectAbort);
-	});
-	const timer = setTimeout(cancel, timeoutMs);
+	const stopWatching = options?.whileHostAnswers ? watchHost(cfg, cancel) : undefined;
 	let received: Response | undefined;
 	let bodyText = "";
+	// Time to the answer's headers, reported once the request's outcome is known.
+	let headersMs = 0;
+	// A background while this is in flight leaves it out of the timings.
+	const startedIn = requestStartedIn();
 	try {
 		const installId = cachedInstallId();
-		await Promise.race([aborted, (async () => {
-			received = await fetch(url, {
-				...init,
-				signal: controller.signal,
-				headers: {
-					...authHeaders(cfg),
-					"Content-Type": "application/json",
-					...(installId ? { "X-AO-Install-Id": installId } : {}),
-					...(init?.headers ?? {}),
-				},
-			});
+		const startedAt = Date.now();
+		await request(url, {
+			...init,
+			signal: controller.signal,
+			timeoutMs,
+			headers: {
+				...authHeaders(cfg),
+				"Content-Type": "application/json",
+				...(installId ? { "X-AO-Install-Id": installId } : {}),
+				...(init?.headers ?? {}),
+			},
+		}, async (response) => {
+			received = response;
+			noteRequestAnswered(startedAt);
+			headersMs = Date.now() - startedAt;
 			// This boundary serves finite JSON responses, not SSE or downloads.
 			// Finish loading here so writes with no body consumer also release their
 			// timer, and /sessions cannot fan out while its body is still stalled.
-			bodyText = await received.text();
-		})()]);
+			bodyText = await response.text();
+		});
 	} catch (e) {
 		// Leaving a screen/host is not a connectivity failure. The poll owner
 		// invalidates its result before cancelling the shared request lifecycle.
@@ -471,42 +575,50 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		if (received && !received.ok) {
 			// Headers already prove an auth/contract failure even if its optional
 			// error envelope stalls. Never turn a 401 into a retryable timeout.
-		} else if ((e as { name?: string })?.name === "AbortError") {
+		} else if (isTimeoutError(e) || isAbortError(e)) {
 			// Timed out reaching the host (commonly a sleeping Tailscale peer).
-			captureMobileApiError(path, "timeout");
+			captureMobileApiError(apiOperation(init?.method, path), "timeout", undefined, undefined, undefined, cfg.hostId, transportOf(cfg.endpointKind));
+			reportRequestTimed(null, transportOf(cfg.endpointKind), false, startedIn);
 			throw new UnreachableError("timeout", { cause: e });
 		} else {
-			captureMobileApiError(path, "offline");
+			captureMobileApiError(apiOperation(init?.method, path), "offline", undefined, undefined, undefined, cfg.hostId, transportOf(cfg.endpointKind));
+			reportRequestTimed(null, transportOf(cfg.endpointKind), false, startedIn);
 			throw new UnreachableError("offline", { cause: e });
 		}
 	} finally {
-		clearTimeout(timer);
+		stopWatching?.();
 		init?.signal?.removeEventListener("abort", cancel);
-		controller.signal.removeEventListener("abort", rejectAbort);
 	}
 	const res = received!;
+	// Once per answered request, by the kind of connection it went over. Timeouts
+	// and network failures were reported above; a cancelled request never is.
+	reportRequestTimed(headersMs, transportOf(cfg.endpointKind), res.ok, startedIn);
 	if (!res.ok) {
 		// The daemon returns a locked JSON envelope: { error, code, message, requestId }.
 		let detail = "";
 		let code: string | undefined;
 		let requestId: string | undefined;
+		let errorId: ErrorId | undefined;
 		try {
 			const body = JSON.parse(bodyText);
 			detail = body?.message ?? body?.error ?? "";
 			code = typeof body?.code === "string" ? body.code : undefined;
 			requestId = typeof body?.requestId === "string" ? body.requestId : undefined;
+			errorId = parseErrorId(body?.errorId);
 		} catch {
 			/* ignore */
 		}
-		// Server answered with an error: classify by status + daemon code, and tag
-		// the requestId so a mobile event pivots to the daemon's own capture.
-		captureMobileApiError(path, httpCategory(res.status), res.status, code, requestId);
+		// Server answered with an error: classify by status + daemon code, named
+		// by its route. The requestId stays on ApiError; the daemon's Sentry does
+		// not tag it, so sending it would correlate with nothing.
+		captureMobileApiError(apiOperation(init?.method, path), httpCategory(res.status), res.status, code, detail, cfg.hostId, transportOf(cfg.endpointKind));
 		throw new ApiError(
 			res.status,
 			`${res.status} ${res.statusText}${detail ? ` - ${detail}` : ""}`,
 			code,
 			requestId,
 			detail || undefined,
+			errorId,
 		);
 	}
 	// Keep the existing Response interface for callers; the network body is
@@ -514,6 +626,11 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 	return new Response([204, 205, 304].includes(res.status) ? null : bodyText, {
 		status: res.status, statusText: res.statusText, headers: res.headers,
 	});
+}
+
+/** A request that runs the project's Setup: waits as long as the daemon does, while the machine answers. */
+function setupReq(cfg: ServerConfig, path: string, init?: RequestInit): Promise<Response> {
+	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true });
 }
 
 /** Shared authenticated JSON request boundary for focused mobile feature modules. */
@@ -638,6 +755,45 @@ export async function getArchivedSessions(
 	};
 }
 
+/** The PR states an ended session's pull requests are read back in. */
+export type ArchivedPRState = "merged" | "closed";
+
+/** Archived workers owning a pull request in one state, a page at a time. */
+export type PRStatePage = ArchivePage & {
+	/** How many archived workers match, across every page. */
+	total: number;
+	/** Names the whole filtered list; equal versions mean the same list. Null from a daemon that sends none. */
+	version: string | null;
+};
+
+/** Pages of archived workers by PR state are larger than the archive's: they are read to the end. */
+export const PR_STATE_PAGE_SIZE = 100;
+
+/**
+ * One page of a machine's archived workers that own a PR in `prState`, newest
+ * state change first. Null from a daemon that predates the filter: it ignores
+ * the parameter and so does not echo it, and its page is the plain archive.
+ */
+export async function getArchivedPRSessions(
+	cfg: ServerConfig,
+	options: { prState: ArchivedPRState; cursor?: string | null; projectId?: string },
+	init?: Pick<RequestInit, "signal">,
+): Promise<PRStatePage | null> {
+	const query = new URLSearchParams({ active: "false", kind: "worker", prState: options.prState, limit: String(PR_STATE_PAGE_SIZE) });
+	if (options.cursor) query.set("cursor", options.cursor);
+	if (options.projectId) query.set("project", options.projectId);
+	const res = await req(cfg, `${API}/sessions?${query}`, init);
+	const data = await res.json();
+	if (data?.prState !== options.prState) return null;
+	const raw: WireSession[] = Array.isArray(data?.sessions) ? data.sessions : [];
+	return {
+		sessions: raw.filter((s) => s.kind !== "orchestrator" && s.isTerminated).map(mapSession),
+		nextCursor: typeof data?.nextCursor === "string" && data.nextCursor ? data.nextCursor : null,
+		total: typeof data?.total === "number" ? data.total : raw.length,
+		version: typeof data?.version === "string" && data.version ? data.version : null,
+	};
+}
+
 // ---- Preview (in-app browser) ----------------------------------------------
 
 // Load the session's selected app preview, never a discovered repository file.
@@ -649,6 +805,77 @@ export async function getArchivedSessions(
  */
 export function previewFilePath(sessionId: string, path: string): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+export type SessionDeviceLease = {
+	sessionId: string;
+	provider: string;
+	reason: string;
+	device: { id: string; name: string; platform: "ios" | "android"; version?: string; booted: boolean };
+	/** The device was shut down after going unused; the lease still holds it, and opening it starts it again. */
+	suspended?: boolean;
+	/** AO is booting the device now. */
+	starting?: boolean;
+};
+
+export type DeviceSummary = SessionDeviceLease["device"];
+
+/** The machine's device support: whether it is on, its devices, and which sessions hold which. */
+export type DeviceStatus = {
+	/** False while the desktop app's Developer mode is off: devices are a Developer mode preview. */
+	available: boolean;
+	enabled: boolean;
+	state: "off" | "installing" | "ready" | "error";
+	error?: string;
+	platforms: { platform: "ios" | "android"; available: boolean; reason?: string }[];
+	devices: DeviceSummary[];
+	leases: { sessionId: string; device: { id: string } }[];
+};
+
+export async function getDeviceStatus(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<DeviceStatus> {
+	const res = await req(cfg, `${API}/devices`, init);
+	return (await res.json()) as DeviceStatus;
+}
+
+/** The simulator or emulator this session holds, or null. */
+export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDeviceLease | null> {
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
+	const data = await res.json();
+	return (data?.lease ?? null) as SessionDeviceLease | null;
+}
+
+/** Leases (and boots, when it is off) a device for the session. */
+export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS);
+	const data = await res.json();
+	return (data?.lease ?? null) as SessionDeviceLease | null;
+}
+
+/** Releases the session's device; it keeps running unless `shutdown` powers it off too. */
+export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean } = {}): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown) }) });
+}
+
+/**
+ * Presses a device button through the daemon's own driver. False when the
+ * provider leaves that button to the input socket (the daemon answers 409
+ * DEVICE_BUTTON_UNSUPPORTED), so the caller sends it there instead.
+ */
+export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents"): Promise<boolean> {
+	try {
+		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify({ button }) });
+		return true;
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.code === "DEVICE_BUTTON_UNSUPPORTED") return false;
+		throw cause;
+	}
+}
+
+export type DeviceStreamQuality = "high" | "balanced" | "low";
+
+/** Sets how much the session's device stream costs the link; the daemon resets it when the lease ends. */
+export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality): Promise<void> {
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify({ quality }) });
 }
 
 /** The daemon's route for a file in a session's artifact folder, each segment escaped. */
@@ -667,6 +894,183 @@ export async function getPreview(cfg: ServerConfig, id: string): Promise<{ entry
 	}
 	const external = mobileReachablePreviewURL(typeof data?.previewUrl === "string" ? data.previewUrl : undefined, cfg.host);
 	return external ? { entry: external.hostname, url: external.href, authenticated: false } : null;
+}
+
+// ---- Artifacts --------------------------------------------------------------
+
+/** Full URL of one artifact's bytes, for a WebView or Image with auth headers. */
+/** The URL a WebView loads one artifact from by itself, with the preview cookie (see artifactFilePath). */
+export function artifactFileUrl(cfg: ServerConfig, sessionId: string, path: string): string | undefined {
+	const route = artifactFilePath(sessionId, path);
+	return route ? `${httpBase(cfg)}${route}` : undefined;
+}
+
+/**
+ * An authenticated source for a native player or downloader: the preview-files
+ * URL, which streams the file whatever its size and answers range requests,
+ * with the Bearer header the native side sends on every request (a WebView
+ * sends it only on the page load). `version` makes a rewritten file load again.
+ */
+export function artifactStreamSource(cfg: ServerConfig, sessionId: string, path: string, version?: string): { uri: string; headers: Record<string, string> } | undefined {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	return { uri: `${httpBase(cfg)}${route}${version ? `&v=${encodeURIComponent(version)}` : ""}`, headers: authHeaders(cfg) };
+}
+
+/** The first `bytes` of an artifact as text, to tell a large text file from a binary one. */
+export async function getArtifactHead(cfg: ServerConfig, sessionId: string, path: string, bytes: number, init?: Pick<RequestInit, "signal">): Promise<string> {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) throw new Error("This artifact's path can't be opened.");
+	const res = await req(cfg, route, { ...init, headers: { Range: `bytes=0-${Math.max(0, bytes - 1)}` } });
+	return res.text();
+}
+
+/**
+ * An artifact's size, for a file the session does not list (whose size the list
+ * would give): one byte is read, and the range response names the whole. An
+ * empty file has no byte to send: the daemon answers it whole (200, length 0);
+ * a server that refuses the range instead (416) is read as 0 bytes too.
+ */
+export async function getArtifactSize(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<number | undefined> {
+	const route = artifactFilePath(sessionId, path, { raw: true });
+	if (!route) return undefined;
+	try {
+		const res = await req(cfg, route, { ...init, headers: { Range: "bytes=0-0" } });
+		if (res.status === 206) return contentRangeTotal(res.headers.get("content-range"));
+		// No length (a chunked reply) is not "empty": the size is unknown, and the viewer falls back.
+		const header = res.headers.get("content-length")?.trim();
+		if (!header) return undefined;
+		const length = Number(header);
+		return Number.isInteger(length) && length >= 0 ? length : undefined;
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.status === 416) return 0;
+		throw cause;
+	}
+}
+
+/** The URL the app reads one artifact's bytes from, with the Bearer header (see artifactFilesPath). */
+export function artifactBytesUrl(cfg: ServerConfig, sessionId: string, path: string): string | undefined {
+	const route = artifactFilesPath(sessionId, path);
+	return route ? `${httpBase(cfg)}${route}` : undefined;
+}
+
+/**
+ * An authenticated image source for one artifact file. `version` (its modified
+ * time) busts the image cache when the agent rewrites the file. Pass it through
+ * `imageSourceForPlatform` (lib/imageSource.ts): React Native's Android Image
+ * forwards headers only for an array source.
+ */
+export function artifactImageSource(cfg: ServerConfig, sessionId: string, path: string, version?: string): { uri: string; headers: Record<string, string> } | undefined {
+	const url = artifactBytesUrl(cfg, sessionId, path);
+	if (!url) return undefined;
+	return { uri: version ? `${url}?v=${encodeURIComponent(version)}` : url, headers: authHeaders(cfg) };
+}
+
+/**
+ * What an image a markdown artifact names should load: a file of the artifact
+ * folder (beside the document, or by its absolute path into the folder, as an
+ * HTML page may name it), with the connection's credential, or a web image as
+ * it is, with none. Undefined when it names neither. `versionOf` gives a
+ * listed file's modified time, so a regenerated image is not served from the
+ * image cache.
+ */
+export function artifactMarkdownImageSource(cfg: ServerConfig, sessionId: string, documentPath: string, url: string, versionOf?: (path: string) => string | undefined): { uri: string; headers?: Record<string, string> } | undefined {
+	const trimmed = url.trim();
+	if (/^(https?:|data:)/i.test(trimmed)) return { uri: trimmed };
+	const path = resolveArtifactReference(documentPath, trimmed, sessionId);
+	return path ? artifactImageSource(cfg, sessionId, path, versionOf?.(path)) : undefined;
+}
+
+/**
+ * One artifact's contents as text. The caller decides whether it is really
+ * text. A page is read raw from the preview route: the artifact-files route
+ * would write AO's bootstrap into it.
+ */
+/** A text read stopped at its limit: the file is larger than the viewer loads. */
+export class ArtifactTextTooLargeError extends Error {
+	readonly code: string = "ARTIFACT_TEXT_TOO_LARGE_ERROR";
+	constructor() {
+		super("This file is too large to load as text.");
+		this.name = "ArtifactTextTooLargeError";
+	}
+}
+
+/**
+ * An artifact's text, read only if it is at most `maxBytes`: the read asks for
+ * one byte more than that (a range), so a file larger than the viewer loads
+ * (even one that grew after its size was known) rejects with
+ * ArtifactTextTooLargeError instead of being read whole.
+ */
+export async function getArtifactTextWithin(cfg: ServerConfig, sessionId: string, path: string, maxBytes: number, init?: Pick<RequestInit, "signal">): Promise<string> {
+	const route = /\.html?$/i.test(path) ? artifactFilePath(sessionId, path, { raw: true }) : artifactFilesPath(sessionId, path);
+	if (!route) throw new Error("This artifact's path can't be opened.");
+	const res = await req(cfg, route, { ...init, headers: { Range: `bytes=0-${maxBytes}` } });
+	const text = await res.text();
+	const total = res.status === 206 ? contentRangeTotal(res.headers.get("content-range")) : undefined;
+	// A server that ignores the range sends the whole file: its own length decides.
+	const length = total ?? Number(res.headers.get("content-length") || new TextEncoder().encode(text).length);
+	if (length > maxBytes) throw new ArtifactTextTooLargeError();
+	return text;
+}
+
+export async function getArtifactText(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<string> {
+	const route = /\.html?$/i.test(path) ? artifactFilePath(sessionId, path, { raw: true }) : artifactFilesPath(sessionId, path);
+	if (!route) throw new Error("This artifact's path can't be opened.");
+	const res = await req(cfg, route, init);
+	return res.text();
+}
+
+/** An HTML artifact as a page, with AO's theme bootstrap written in (see artifactFilesPath). */
+export async function getArtifactPage(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<string> {
+	const route = artifactFilesPath(sessionId, path);
+	if (!route) throw new Error("This artifact's path can't be opened.");
+	const res = await req(cfg, route, init);
+	return res.text();
+}
+
+/** Deletes one listed artifact file; returns the session with its refreshed list. */
+export async function deleteArtifact(cfg: ServerConfig, sessionId: string, path: string): Promise<DashboardSession> {
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-files?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+	const data = await res.json();
+	return mapSession(data?.session ?? data);
+}
+
+function artifactVersionsPath(sessionId: string): string {
+	return `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-versions`;
+}
+
+/** One file's kept versions, newest first; the first is current. Only reads. */
+export async function listArtifactVersions(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactVersionSummary[]> {
+	const res = await req(cfg, `${artifactVersionsPath(sessionId)}?path=${encodeURIComponent(path)}`, init);
+	const data = await res.json();
+	return parseVersionSummaries(data?.versions);
+}
+
+/**
+ * Records an edit of the file the daemon has not picked up yet, then lists the
+ * file's versions like listArtifactVersions. The daemon waits for the file to
+ * settle first, so this can take a couple of seconds.
+ */
+export async function syncArtifactVersions(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactVersionSummary[]> {
+	const res = await req(cfg, `${artifactVersionsPath(sessionId)}/sync`, { ...init, method: "POST", body: JSON.stringify({ path }) });
+	const data = await res.json();
+	return parseVersionSummaries(data?.versions);
+}
+
+/** One version's text. A saved version never changes. */
+export async function getArtifactVersion(cfg: ServerConfig, sessionId: string, path: string, version: number, init?: Pick<RequestInit, "signal">): Promise<ArtifactVersion> {
+	const res = await req(cfg, `${artifactVersionsPath(sessionId)}/${version}?path=${encodeURIComponent(path)}`, init);
+	const parsed = parseVersion(await res.json());
+	if (!parsed) throw new Error("This version couldn't be read.");
+	return parsed;
+}
+
+/**
+ * Rewrites the file with an earlier version. The content it replaces is kept
+ * as a version first, so the restore itself can be undone.
+ */
+export async function restoreArtifactVersion(cfg: ServerConfig, sessionId: string, path: string, version: number): Promise<void> {
+	await req(cfg, `${artifactVersionsPath(sessionId)}/restore`, { method: "POST", body: JSON.stringify({ path, version }) });
 }
 
 /** Rewrite host-loopback previews for the phone without ever forwarding AO auth. */
@@ -700,7 +1104,15 @@ export type AgentCatalog = {
 	authorized: AgentInfo[];
 };
 
-export type AgentModelInfo = { id: string; label: string; isDefault?: boolean; provider?: string };
+export type AgentModelInfo = {
+	id: string;
+	label: string;
+	isDefault?: boolean;
+	provider?: string;
+	/** The effort levels this model takes, lowest first; absent for one that takes none. */
+	efforts?: string[];
+	defaultEffort?: string;
+};
 export type AgentModelCatalog = {
 	agentId: string;
 	selectionMode: "catalog" | "text" | "mode";
@@ -744,6 +1156,9 @@ export async function getTelemetryIdentity(cfg: ServerConfig): Promise<DesktopTe
 		cloudUserId: str(data?.cloudUserId),
 		githubLogin: str(data?.githubLogin),
 		optedOut: data?.optedOut === true,
+		...(typeof data?.isSignedIn === "boolean" ? { isSignedIn: data.isSignedIn } : {}),
+		...(typeof data?.lifetimeSessions === "number" ? { lifetimeSessions: data.lifetimeSessions } : {}),
+		daemonVersion: str(data?.daemonVersion),
 	};
 }
 
@@ -797,10 +1212,30 @@ export async function getAgentModels(cfg: ServerConfig, agent: string, projectId
 	for (;;) {
 		const res = await req(cfg, `${API}/agents/${encodeURIComponent(agent)}/models${query}`);
 		const catalog = await res.json() as AgentModelCatalog;
-		const discovering = catalog?.refreshState === "refreshing" && !catalog.models?.length;
+		// Queued is discovery too: answering then hands back an empty list that
+		// a menu would show as "default only", with nothing coming to replace it.
+		const discovering = (catalog?.refreshState === "refreshing" || catalog?.refreshState === "queued") && !catalog.models?.length;
 		if (!discovering || signal?.aborted) return catalog;
 		await pollDelay(signal);
 		if (signal?.aborted) return catalog;
+	}
+}
+
+/**
+ * The skills an agent offers in a project before any session of it runs, read
+ * by the machine from the agent's own skill folders: the new task page's "/"
+ * list. Without a project only the user's own skills come back. A machine on a
+ * version without this route answers 404, which lists none.
+ */
+export async function getAgentSkills(cfg: ServerConfig, agent: string, projectId?: string): Promise<ChatSkill[]> {
+	const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+	try {
+		const res = await req(cfg, `${API}/agents/${encodeURIComponent(agent)}/skills${query}`);
+		const body = await res.json() as { skills?: ChatSkill[] };
+		return body.skills ?? [];
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.status === 404) return [];
+		throw cause;
 	}
 }
 
@@ -980,12 +1415,20 @@ export type PRReviewEntry = {
 	autoInjectReview: boolean;
 };
 
+/** A comment in a review thread, or a top-level PR comment. */
+export type PRComment = { id: string; author: string; body: string; createdAt?: string | null; isBot: boolean; url?: string };
+/** An inline review thread with its comments, oldest first. */
+export type PRThread = { id: string; path?: string; line?: number; resolved: boolean; comments: PRComment[] };
+export type PRRequestedReviewer = { login: string; isTeam?: boolean; avatarUrl?: string };
+
 export type SessionPRSummary = {
 	url: string;
 	htmlUrl?: string;
 	number: number;
 	title: string;
 	state: "draft" | "open" | "merged" | "closed";
+	/** Which forge hosts it; the daemon always says, an older Cloud may not. */
+	provider?: "github" | "gitlab";
 	repo: string;
 	author: string;
 	/** The head commit the merge is fenced to, so a newer push is never merged unseen. */
@@ -1003,6 +1446,14 @@ export type SessionPRSummary = {
 		resolvedBy?: PRUnresolvedReviewer[];
 		reviews?: PRReviewEntry[];
 	};
+	// The PR's details: read by the SCM observer for the open PRs it follows,
+	// or on request (POST /prs/{n}/details). Empty until detailsObservedAt is set.
+	detailsObservedAt?: string | null;
+	/** Inline review threads with their replies. */
+	threads?: PRThread[];
+	/** The newest top-level comments, oldest first. */
+	conversation?: PRComment[];
+	requestedReviewers?: PRRequestedReviewer[];
 	mergeability: {
 		state: "unknown" | "mergeable" | "conflicting" | "blocked" | "unstable";
 		reasons: string[];
@@ -1035,14 +1486,19 @@ export type ReviewRun = {
 	sessionId: string;
 	batchId: string;
 	harness: string;
-	triggerSource: "manual" | "auto";
+	triggerSource: "manual" | "auto" | "agent";
 	prUrl: string;
 	targetSha: string;
-	status: "running" | "complete" | "delivered" | "failed" | "cancelled";
+	// The daemon's run states (backend/internal/domain/review.go). Cloud's
+	// "complete" and "delivered" are read as "completed" (cloud/pullRequests.ts).
+	status: "queued" | "launching" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "superseded";
 	verdict: "" | "approved" | "changes_requested";
 	body: string;
 	githubReviewId: string;
 	createdAt: string;
+	/** When the daemon began launching the reviewer, then when the task reached it. */
+	launchingAt?: string | null;
+	startedAt?: string | null;
 	deliveredAt?: string | null;
 	autoInjectReview: boolean;
 };
@@ -1164,6 +1620,34 @@ export async function resolveSessionReviewComment(
 	});
 }
 
+/**
+ * Posts a reply on the provider as the machine's signed-in GitHub account:
+ * into a review thread when `threadId` is set, else a top-level PR comment.
+ */
+export async function postPRComment(
+	cfg: ServerConfig,
+	pr: { number: number; url: string },
+	body: string,
+	threadId?: string,
+): Promise<void> {
+	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/comments`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url, body, ...(threadId ? { threadId } : {}) }),
+	});
+}
+
+/**
+ * Asks the daemon to read a PR's details (threads, top-level comments,
+ * requested reviewers) when none are stored. The SCM observer reads them only
+ * for the open PRs it follows; the next GET /sessions/{id}/pr carries them.
+ */
+export async function loadPRDetails(cfg: ServerConfig, pr: { number: number; url: string }): Promise<void> {
+	await req(cfg, `${API}/prs/${encodeURIComponent(String(pr.number))}/details`, {
+		method: "POST",
+		body: JSON.stringify({ prUrl: pr.url }),
+	});
+}
+
 // ---- Writes / actions -------------------------------------------------------
 
 export async function killSession(cfg: ServerConfig, id: string): Promise<void> {
@@ -1216,13 +1700,61 @@ export async function setSessionAutoInjectCI(cfg: ServerConfig, id: string, auto
 	return mapSession(data?.session ?? data);
 }
 
-export async function restoreSession(cfg: ServerConfig, id: string): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/restore`, { method: "POST" });
+// Restore and resume ask for an end state: this session live, this agent
+// running. Every screen that offers them may be showing a board a poll behind,
+// and the daemon runs one such operation per session at a time, so:
+//  - a second request for a session joins the one already in flight instead of
+//    racing it into the daemon's "operation in progress" or "not restorable";
+//  - the daemon saying the end state already holds is success, not an error.
+const recoveriesInFlight = new Map<string, Promise<void>>();
+
+function recoverOnce(cfg: ServerConfig, kind: "restore" | "resume", id: string, run: () => Promise<void>): Promise<void> {
+	// Scoped to the endpoint as well as the machine: once the app moves to a
+	// working route, a request still stuck on the old one must not hold the
+	// new call hostage until its Setup-length timeout.
+	const key = `${kind}\n${cfg.hostId ?? ""}\n${httpBase(cfg)}\n${id}`;
+	const pending = recoveriesInFlight.get(key);
+	if (pending) return pending;
+	const recovery = run().finally(() => recoveriesInFlight.delete(key));
+	recoveriesInFlight.set(key, recovery);
+	return recovery;
 }
 
-/** Restart a stopped agent/controller without restoring a terminated AO session. */
-export async function resumeSessionAgent(cfg: ServerConfig, id: string): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/resume-agent`, { method: "POST" }, RESUME_REQUEST_TIMEOUT_MS);
+function alreadyThere(error: unknown, code: string): boolean {
+	return error instanceof ApiError && error.status === 409 && error.code === code;
+}
+
+/** Bring a terminated session back. Resolves when the session is live, including when it already was. */
+export function restoreSession(cfg: ServerConfig, id: string): Promise<void> {
+	return recoverOnce(cfg, "restore", id, async () => {
+		try {
+			await setupReq(cfg, `${API}/sessions/${encodeURIComponent(id)}/restore`, { method: "POST" });
+		} catch (error) {
+			// The daemon refuses only a session that is not terminated, i.e. live.
+			if (!alreadyThere(error, "SESSION_NOT_RESTORABLE")) throw error;
+		}
+	});
+}
+
+/**
+ * Restart a stopped agent/controller without restoring a terminated AO session.
+ * Resolves when the agent is running, including when it already was.
+ */
+export function resumeSessionAgent(cfg: ServerConfig, id: string): Promise<void> {
+	return recoverOnce(cfg, "resume", id, async () => {
+		try {
+			// The first open of an imported chat runs Setup inside this request.
+			await setupReq(cfg, `${API}/sessions/${encodeURIComponent(id)}/resume-agent`, { method: "POST" });
+		} catch (error) {
+			if (!alreadyThere(error, "AGENT_NOT_EXITED")) throw error;
+			// The daemon says the agent has not exited. That is done only if the
+			// session it now reports is not stopped; one it still reports as
+			// exited or errored keeps the refusal, so the user is not left with a
+			// silent no-op and a Resume that does nothing.
+			const current = await getSession(cfg, id).catch(() => null);
+			if (!current || current.status === "exited" || current.status === "errored") throw error;
+		}
+	});
 }
 
 /**
@@ -1241,9 +1773,9 @@ export async function sendMessage(cfg: ServerConfig, id: string, message: string
 
 export async function spawnSession(
 	cfg: ServerConfig,
-	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string },
+	opts: { projectId?: string; prompt?: string; issueId?: string; harness?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode?: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
-	const res = await req(cfg, `${API}/sessions`, {
+	const res = await setupReq(cfg, `${API}/sessions`, {
 		method: "POST",
 		headers: opts.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify({
@@ -1254,6 +1786,10 @@ export async function spawnSession(
 			// default worker.agent; the spawn screen lets the user pick one.
 			harness: opts.harness || undefined,
 			model: opts.model || undefined,
+			effort: opts.effort || undefined,
+			accountId: opts.accountId || undefined,
+			// Omitted keeps the project's policy (Auto when it names none).
+			approvalMode: opts.approvalMode || undefined,
 			// Mobile is Chat-first. Callers may deliberately request TUI for a harness
 			// that cannot expose a structured controller, but omission must never make
 			// the phone depend on a desktop preference it cannot see.
@@ -1262,7 +1798,7 @@ export async function spawnSession(
 			attachments: opts.attachments?.length ? opts.attachments : undefined,
 			clientRequestId: opts.clientRequestId,
 		}),
-	}, opts.attachments?.length ? ATTACHMENT_REQUEST_TIMEOUT_MS : undefined);
+	});
 	const data = await res.json();
 	return mapSession(data?.session ?? data);
 }
@@ -1280,9 +1816,9 @@ export async function getSession(cfg: ServerConfig, id: string): Promise<Dashboa
 
 export async function delegateTask(
 	cfg: ServerConfig,
-	opts: { projectId: string; brief: string; agent?: string; model?: string; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string },
+	opts: { projectId: string; brief: string; agent?: string; model?: string; effort?: string; approvalMode?: ApprovalMode; mode: SessionMode; attachments?: SpawnAttachmentInput[]; clientRequestId?: string; accountId?: string },
 ): Promise<DashboardSession> {
-	const res = await req(cfg, `${API}/orchestrators/delegate`, {
+	const res = await setupReq(cfg, `${API}/orchestrators/delegate`, {
 		method: "POST",
 		headers: opts.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify({
@@ -1290,25 +1826,35 @@ export async function delegateTask(
 			brief: opts.brief,
 			agent: opts.agent || undefined,
 			model: opts.model || undefined,
+			effort: opts.effort || undefined,
+			accountId: opts.accountId || undefined,
+			approvalMode: opts.approvalMode || undefined,
 			mode: opts.mode,
 			attachments: opts.attachments?.length ? opts.attachments : undefined,
 			clientRequestId: opts.clientRequestId,
 		}),
-	}, opts.attachments?.length ? ATTACHMENT_REQUEST_TIMEOUT_MS : undefined);
+	});
 	const data = await res.json();
 	if (!data?.workerId) throw new Error("Your machine didn't return the new worker. Refresh the board to check whether it started.");
 	return getSession(cfg, data.workerId);
 }
 
+/**
+ * Without `mode` the daemon starts the orchestrator in Chat and falls back to
+ * Terminal UI by itself when this harness or installation cannot run Chat (no
+ * Chat driver, missing adapter, not signed in). Naming Chat turns that fallback
+ * off and refuses instead, so only an explicit choice (the Terminal UI retry)
+ * is sent. Every daemon the app supports applies this precedence.
+ */
 export async function launchOrchestrator(
 	cfg: ServerConfig,
 	projectId: string,
 	clean = false,
-	mode: SessionMode = "chat",
+	mode?: SessionMode,
 ): Promise<OrchestratorLink> {
-	const res = await req(cfg, `${API}/orchestrators`, {
+	const res = await setupReq(cfg, `${API}/orchestrators`, {
 		method: "POST",
-		body: JSON.stringify({ projectId, clean, mode }),
+		body: JSON.stringify({ projectId, clean, ...(mode ? { mode } : {}) }),
 	});
 	const data = await res.json();
 	const o = data?.orchestrator ?? {};
@@ -1320,7 +1866,8 @@ export async function launchOrchestrator(
 		// active", not that a Chat session owns a tmux runtime handle.
 		hasRuntime: true,
 		isTerminal: false,
-		mode: o.mode === "tui" ? "tui" : o.mode === "chat" ? "chat" : mode,
+		// The daemon's reply names no mode; the next board refresh carries the one it chose.
+		mode: o.mode === "tui" ? "tui" : o.mode === "chat" ? "chat" : mode ?? "chat",
 	};
 }
 

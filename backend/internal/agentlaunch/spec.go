@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // EnvSpecPath is the environment variable that holds the path to the launch spec file.
@@ -18,7 +20,8 @@ type Spec struct {
 }
 
 // WriteTemp serialises spec to a temporary JSON file and returns its path.
-func WriteTemp(spec Spec) (string, error) {
+func WriteTemp(spec Spec) (_ string, err error) {
+	defer func() { err = atPlace(errid.AgentlaunchLaunchSpecWriteCauses, err) }()
 	file, err := os.CreateTemp(os.TempDir(), "ao-launch-*.json")
 	if err != nil {
 		return "", fmt.Errorf("create launch spec: %w", err)
@@ -39,7 +42,8 @@ func WriteTemp(spec Spec) (string, error) {
 }
 
 // ReadAndRemove reads and deletes the spec file at path, returning its contents.
-func ReadAndRemove(path string) (Spec, error) {
+func ReadAndRemove(path string) (_ Spec, err error) {
+	defer func() { err = atPlace(errid.AgentlaunchLaunchSpecReadCauses, err) }()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return Spec{}, fmt.Errorf("read launch spec: %w", err)

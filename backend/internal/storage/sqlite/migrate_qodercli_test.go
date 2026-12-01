@@ -7,7 +7,10 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-const qoderCLIMigrationVersion int64 = 20261201111900000
+const (
+	qoderCLIMigrationVersion  int64 = 20261201111900000
+	qoderCLIMigrationBaseline int64 = 20261130152106924
+)
 
 // TestMigrationQoderCLIAllowsAndReversesTheHarness mirrors the hermes coverage:
 // the new harness must be insertable, an unknown harness must still be rejected,
@@ -15,7 +18,7 @@ const qoderCLIMigrationVersion int64 = 20261201111900000
 // rollback must restore the exact prior constraint.
 func TestMigrationQoderCLIAllowsAndReversesTheHarness(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 215)
-	upTo(t, db, 20261019142324385)
+	upTo(t, db, qoderCLIMigrationBaseline)
 
 	var before string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&before); err != nil {
@@ -35,14 +38,14 @@ func TestMigrationQoderCLIAllowsAndReversesTheHarness(t *testing.T) {
 	}
 
 	gooseMu.Lock()
-	err := goose.DownTo(db, "migrations", 20261019142324385)
+	err := goose.DownTo(db, "migrations", qoderCLIMigrationBaseline)
 	gooseMu.Unlock()
 	if err == nil {
 		t.Fatal("rollback accepted an existing qodercli session")
 	}
 
 	mustExec(t, db, `UPDATE sessions SET harness = 'omp' WHERE harness = 'qodercli'`)
-	downTo(t, db, 20261019142324385)
+	downTo(t, db, qoderCLIMigrationBaseline)
 
 	var after string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&after); err != nil {
@@ -61,11 +64,10 @@ func TestMigrationQoderCLIAllowsAndReversesTheHarness(t *testing.T) {
 }
 
 func TestQoderCLIRepairMatchesMigration(t *testing.T) {
-	const baseline = 20261028124744441
 	migrated := openMigratedDatabaseCopy(t, 215)
 	repaired := openMigratedDatabaseCopy(t, 215)
-	upTo(t, migrated, baseline)
-	upTo(t, repaired, baseline)
+	upTo(t, migrated, qoderCLIMigrationBaseline)
+	upTo(t, repaired, qoderCLIMigrationBaseline)
 	upTo(t, migrated, qoderCLIMigrationVersion)
 	if err := reconcileHarnessConstraint(repaired); err != nil {
 		t.Fatalf("repair harness constraint: %v", err)
@@ -80,5 +82,43 @@ func TestQoderCLIRepairMatchesMigration(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("repair and migration produced different sessions schemas:\nmigration %s\nrepair %s", want, got)
+	}
+}
+
+func TestQoderCLIRepairNormalizesLegacyConstraintWithoutHermes(t *testing.T) {
+	db := openMigratedDatabaseCopy(t, 215)
+	upTo(t, db, qoderCLIMigrationVersion)
+
+	const query = `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`
+	var freshSchema string
+	if err := db.QueryRow(query).Scan(&freshSchema); err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "CHECK (harness IN ("
+	start := strings.Index(freshSchema, prefix)
+	if start == -1 {
+		t.Fatal("fresh sessions schema is missing the harness CHECK")
+	}
+	end := strings.Index(freshSchema[start:], "'fake'))")
+	if end == -1 {
+		t.Fatal("fresh sessions schema is missing the end of the harness CHECK")
+	}
+	end += start + len("'fake'))")
+	historical := strings.Replace(sessionsHarnessCheckWithoutMuse, "'fake'))", "'qodercli', 'fake'))", 1)
+	mustExec(t, db, `PRAGMA writable_schema = ON`)
+	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'sessions'`, freshSchema[start:end], historical)
+	mustExec(t, db, `PRAGMA writable_schema = RESET`)
+	if err := reconcileHarnessConstraint(db); err != nil {
+		t.Fatalf("repair historical harness constraint: %v", err)
+	}
+
+	var repaired string
+	if err := db.QueryRow(query).Scan(&repaired); err != nil {
+		t.Fatal(err)
+	}
+	for _, harness := range []string{"'muse'", "'hermes'", "'qodercli'"} {
+		if !strings.Contains(repaired, harness) {
+			t.Errorf("repaired schema is missing %s", harness)
+		}
 	}
 }
