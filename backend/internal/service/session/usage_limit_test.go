@@ -14,11 +14,20 @@ import (
 )
 
 type fakeUsageLimitAdvisor struct {
-	limits domain.AgentAccountLimits
-	target string
+	limits domain.AgentAccountLimits // the cached reading
+	fresh  *domain.AgentAccountLimits
+	// refreshErr fails a refreshing read; a nil fresh reading returns the cached one.
+	refreshErr error
+	target     string
 }
 
-func (f fakeUsageLimitAdvisor) SessionLimits(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+func (f fakeUsageLimitAdvisor) SessionLimits(_ context.Context, _ domain.SessionID, _ domain.AgentHarness, refresh bool) (string, domain.AgentAccountLimits, error) {
+	if refresh && f.refreshErr != nil {
+		return "acct", domain.AgentAccountLimits{}, f.refreshErr
+	}
+	if refresh && f.fresh != nil {
+		return "acct", *f.fresh, nil
+	}
 	return "acct", f.limits, nil
 }
 
@@ -30,6 +39,10 @@ func TestRestoreUsageLimitNamesTheModel(t *testing.T) {
 	fableFull := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{
 		{ID: "five_hour", UsedPercent: 20},
 		{ID: "model:Fable", Scope: "Fable", UsedPercent: 100},
+	}}
+	fableRoom := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{
+		{ID: "five_hour", UsedPercent: 20},
+		{ID: "model:Fable", Scope: "Fable", UsedPercent: 80},
 	}}
 	accountFull := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{
 		{ID: "five_hour", UsedPercent: 100},
@@ -47,6 +60,11 @@ func TestRestoreUsageLimitNamesTheModel(t *testing.T) {
 			wantMissing: []string{"another account"}},
 		{name: "model_limit_other_account_has_room", advisor: fakeUsageLimitAdvisor{limits: fableFull, target: "acct-2"}, terminated: true,
 			wantIn: []string{"The fable model reached its usage limit", "move it to another account"}},
+		{name: "cache_predates_the_limit", advisor: fakeUsageLimitAdvisor{limits: fableRoom, fresh: &fableFull}, terminated: true,
+			wantIn:      []string{"The fable model reached its usage limit"},
+			wantMissing: []string{"another account"}},
+		{name: "refresh_fails_uses_cache", advisor: fakeUsageLimitAdvisor{limits: fableFull, refreshErr: errors.New("provider timed out")}, terminated: true,
+			wantIn: []string{"The fable model reached its usage limit"}},
 		{name: "model_limit_on_resume", advisor: fakeUsageLimitAdvisor{limits: fableFull},
 			wantIn: []string{"Terminate the session and restore it on another model"}},
 		{name: "account_wide", advisor: fakeUsageLimitAdvisor{limits: accountFull}, terminated: true,

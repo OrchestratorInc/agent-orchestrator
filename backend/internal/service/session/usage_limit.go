@@ -25,6 +25,10 @@ func (s *Service) SetUsageLimitAdvisor(advisor UsageLimitAdvisor) { s.usageLimit
 // usageLimitAdviceBudget bounds the account reads on a refusal that is already failing.
 const usageLimitAdviceBudget = 5 * time.Second
 
+// usageLimitRefreshBudget is the part of it a fresh limits read may take,
+// leaving the rest for the cached fallback and the account lookup.
+const usageLimitRefreshBudget = 3 * time.Second
+
 // relaunchAPIError maps a failed restore (terminated) or resume, naming the
 // model a usage limit is for.
 func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err error, terminated bool) error {
@@ -38,7 +42,14 @@ func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err
 		return toAPIError(err)
 	}
 	model := rec.Metadata.Model
-	_, limits, limitsErr := s.usageLimits.SessionLimits(ctx, id, rec.Harness, false)
+	// The limit just fired, so a cached reading may not show it yet: read fresh,
+	// and fall back to the cached reading when the provider cannot answer in time.
+	refreshCtx, cancelRefresh := context.WithTimeout(ctx, usageLimitRefreshBudget)
+	_, limits, limitsErr := s.usageLimits.SessionLimits(refreshCtx, id, rec.Harness, true)
+	cancelRefresh()
+	if limitsErr != nil {
+		_, limits, limitsErr = s.usageLimits.SessionLimits(ctx, id, rec.Harness, false)
+	}
 	if limitsErr != nil || !limits.ModelLimited(model) {
 		// Account-wide, or AO cannot tell: moving accounts stays the advice.
 		return toAPIError(err)
