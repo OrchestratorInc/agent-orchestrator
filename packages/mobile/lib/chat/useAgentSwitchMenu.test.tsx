@@ -113,3 +113,34 @@ it("never offers the running agent from a list kept while the connection is away
 	await act(async () => { renderer!.update(<Switching />); });
 	expect(menu?.agents.map((agent) => agent.id)).toEqual(["cursor"]);
 });
+
+// Reuse is per agent: switching away and back within the reuse window must
+// list the agents read for the agent now running, not the last one's list.
+it("lists the right agents after switching away and back", async () => {
+	let current = "claude-code";
+	function Switching() { menu = useAgentSwitchMenu({ cfg: config, current, enabled: true }); return null; }
+	await act(async () => { renderer = create(<Switching />); });
+	current = "codex";
+	await act(async () => { renderer!.update(<Switching />); });
+	expect(menu?.agents.map((agent) => agent.id)).toEqual(["claude-code", "cursor"]);
+	current = "claude-code";
+	fixture.reads.length = 0;
+	await act(async () => { renderer!.update(<Switching />); });
+	expect(menu?.agents.map((agent) => agent.id)).toEqual(["codex", "cursor"]);
+	expect(fixture.reads).toEqual([]);
+});
+
+// Another set of agents starts the model lists over; one read a moment ago is
+// shown again rather than left out.
+it("keeps an agent's models listed when the other agents change", async () => {
+	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve({ models: [{ id: `${id}-1`, label: `${id} model` }] }));
+	let current = "claude-code";
+	function Switching() { menu = useAgentSwitchMenu({ cfg: config, current, enabled: true }); return null; }
+	await act(async () => { renderer = create(<Switching />); });
+	expect(menu?.models.cursor?.models.map((model) => model.label)).toEqual(["cursor model"]);
+	current = "codex";
+	await act(async () => { renderer!.update(<Switching />); });
+	expect(menu?.agents.map((agent) => agent.id)).toEqual(["claude-code", "cursor"]);
+	expect(menu?.models["claude-code"]?.models.map((model) => model.label)).toEqual(["claude-code model"]);
+	expect(menu?.models.cursor?.models.map((model) => model.label)).toEqual(["cursor model"]);
+});

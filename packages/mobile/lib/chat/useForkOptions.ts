@@ -10,7 +10,7 @@ import { getForkOptions, type ForkOptions } from "./api";
  */
 export function useForkOptions(config: ServerConfig | null, sessionId: string, turnCount: number, latestState: string | undefined): ForkOptions | null {
 	const [options, setOptions] = useState<ForkOptions | null>(null);
-	const [read] = useState(() => createReadMemo());
+	const [read] = useState(() => createReadMemo<ForkOptions | null>());
 	// Keyed on the connection, not the config object, which can be rebuilt on
 	// a render without anything changing; refetching then would never settle.
 	const configRef = useRef(config);
@@ -20,10 +20,13 @@ export function useForkOptions(config: ServerConfig | null, sessionId: string, t
 		const cfg = configRef.current;
 		if (!cfg) return;
 		const key = `${cfg.hostId || connection}|${sessionId}|${turnCount}|${latestState ?? ""}`;
-		if (read.fresh(key)) return;
+		// Read for this key a moment ago: shown again, whatever another key
+		// (another session, an earlier turn) left on screen meanwhile.
+		const kept = read.recall(key);
+		if (kept) { setOptions(kept.value); return; }
 		let live = true;
 		getForkOptions(cfg, sessionId)
-			.then((found) => { if (!live) return; read.mark(key); setOptions(found); })
+			.then((found) => { if (!live) return; read.mark(key, found); setOptions(found); })
 			.catch(() => { if (live) setOptions(null); });
 		return () => { live = false; };
 	}, [connection, latestState, read, sessionId, turnCount]);

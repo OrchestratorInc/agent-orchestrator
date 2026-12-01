@@ -12,12 +12,13 @@ let renderer: ReactTestRenderer | undefined;
 let options: ForkOptions | null = null;
 let cfg: ServerConfig | null = lan;
 let turns = 3;
-function Probe() { options = useForkOptions(cfg, "s1", turns, "completed"); return null; }
+let session = "s1";
+function Probe() { options = useForkOptions(cfg, session, turns, "completed"); return null; }
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	vi.useFakeTimers();
-	cfg = lan; turns = 3; options = null;
+	cfg = lan; turns = 3; session = "s1"; options = null;
 	fixture.getForkOptions.mockReset().mockResolvedValue({ allowed: true });
 });
 afterEach(async () => {
@@ -50,4 +51,18 @@ it("reads them again when the conversation moves on, or once they are old", asyn
 	cfg = { ...lan };
 	await act(async () => { renderer!.update(<Probe />); });
 	expect(fixture.getForkOptions).toHaveBeenCalledTimes(3);
+});
+
+// The chat screen stays mounted while it moves between sessions: coming back
+// to one shows its own options, not the last session's.
+it("shows a session's own options when the screen comes back to it", async () => {
+	fixture.getForkOptions.mockImplementation(async (_cfg: ServerConfig, id: string) => ({ allowed: id === "s1" }));
+	await act(async () => { renderer = create(<Probe />); });
+	session = "s2";
+	await act(async () => { renderer!.update(<Probe />); });
+	expect(options).toEqual({ allowed: false });
+	session = "s1";
+	await act(async () => { renderer!.update(<Probe />); });
+	expect(options).toEqual({ allowed: true });
+	expect(fixture.getForkOptions).toHaveBeenCalledTimes(2);
 });

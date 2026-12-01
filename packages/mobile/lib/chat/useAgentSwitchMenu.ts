@@ -31,7 +31,9 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 	const [agents, setAgents] = useState<AgentSwitchTarget[]>();
 	const [models, setModels] = useState<Record<string, SpawnAgentModels>>({});
 	const catalogProject = projectId && projectId !== STANDALONE_PROJECT ? projectId : undefined;
-	const [read] = useState(() => createReadMemo());
+	// What each agent list and model list read returned, by key (reuseOnReturn.ts).
+	const [readAgents] = useState(() => createReadMemo<AgentSwitchTarget[]>());
+	const [readModels] = useState(() => createReadMemo<SpawnAgentModels>());
 
 	useEffect(() => {
 		if (!enabled || !current) { setAgents(undefined); return; }
@@ -39,17 +41,21 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 		// listed until the verified one is back and lists them again.
 		if (!cfg) return;
 		const key = `agents|${machineOf(cfg)}|${current}`;
-		if (read.fresh(key)) return;
+		// Listed for this agent a moment ago: shown again, not the list read for
+		// the agent the chat ran before.
+		const kept = readAgents.recall(key);
+		if (kept) { setAgents(kept.value); return; }
 		let cancelled = false;
 		Promise.all([getAgents(cfg), getSettings(cfg)])
 			.then(([catalog, settings]) => {
 				if (cancelled) return;
-				read.mark(key);
-				setAgents(agentSwitchTargets(rankAgents(catalog), current, settings.chatHarnesses));
+				const listed = agentSwitchTargets(rankAgents(catalog), current, settings.chatHarnesses);
+				readAgents.mark(key, listed);
+				setAgents(listed);
 			})
 			.catch(() => { if (!cancelled) setAgents(undefined); });
 		return () => { cancelled = true; };
-	}, [cfg, current, enabled, read]);
+	}, [cfg, current, enabled, readAgents]);
 
 	const targets = useMemo(() => (agents ?? []).map((agent) => agent.id).join("|"), [agents]);
 	// What the model lists were read for: other agents or another project start
@@ -69,22 +75,28 @@ export function useAgentSwitchMenu({ cfg, current, projectId, enabled }: {
 		const abort = new AbortController();
 		const machine = machineOf(cfg);
 		for (const id of targets.split("|")) {
-			// A list read a moment ago is still on screen; one cut off when the
-			// app left is read again.
+			// A list read a moment ago is shown again (it may have been cleared
+			// above, when the other agents changed); one cut off when the app left
+			// is read again.
 			const key = `models|${machine}|${catalogProject ?? ""}|${id}`;
-			if (read.fresh(key)) continue;
+			const kept = readModels.recall(key);
+			if (kept) {
+				setModels((current) => current[id] === kept.value ? current : { ...current, [id]: kept.value });
+				continue;
+			}
 			void getAgentModels(cfg, id, catalogProject, abort.signal)
 				.then((catalog) => {
 					if (cancelled) return;
-					read.mark(key);
-					setModels((current) => ({ ...current, [id]: menuModels(catalog.models ?? [], AUTOMATIC_MODEL) }));
+					const listed = menuModels(catalog.models ?? [], AUTOMATIC_MODEL);
+					readModels.mark(key, listed);
+					setModels((current) => ({ ...current, [id]: listed }));
 				}, () => {
 					if (cancelled) return;
 					setModels((current) => ({ ...current, [id]: menuModels([], AUTOMATIC_MODEL) }));
 				});
 		}
 		return () => { cancelled = true; abort.abort(); };
-	}, [catalogProject, cfg, targets, read]);
+	}, [catalogProject, cfg, targets, readModels]);
 
 	// Never the running agent, even one listed before the chat moved to it while
 	// the connection was away (and the list could not be read again).
