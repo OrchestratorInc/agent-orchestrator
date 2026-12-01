@@ -82,19 +82,29 @@ type copilotHookSpec struct {
 // Native event names use Copilot's camelCase form, from
 // https://docs.github.com/en/copilot/reference/hooks-reference. preToolUse
 // fires before every tool call, approved or not, so it is tool traffic
-// (active). permissionRequest (Copilot CLI 1.0.16 and later) fires when a call
-// needs the user's decision and reads blocked until that tool's postToolUse.
-// Older versions ignore the event; their approval dialogs are read from the
-// rendered screen (DetectTerminalActivity). agentStop ends the turn (idle).
+// (active). A call that needs the user's decision is reported twice:
+//   - permissionRequest (1.0.16+) names the tool but fires before Copilot's
+//     rules engine, so also for calls that are then approved without a prompt.
+//     It is installed as permission-pending, which changes no state and lets
+//     lifecycle remember the tool's name.
+//   - notification (1.0.18+) with notification_type permission_prompt fires
+//     only when the prompt is shown, but names no tool. It reads blocked, and
+//     lifecycle attributes the block to the pending tool, so that tool's
+//     postToolUse or postToolUseFailure lifts it.
 //
-// permissionRequest hooks can approve or deny by printing a decision, so
-// `ao hooks copilot permission-request` must never write to stdout.
+// Older versions ignore events they do not know; their dialogs are read from
+// the rendered screen (DetectTerminalActivity). agentStop ends the turn (idle).
+//
+// permissionRequest hooks can approve or deny by printing a decision, so no
+// `ao hooks copilot` command may write to stdout.
 var copilotManagedHooks = []copilotHookSpec{
 	{Event: "sessionStart", Command: "session-start"},
 	{Event: "userPromptSubmitted", Command: "user-prompt-submit"},
 	{Event: "preToolUse", Command: "pre-tool-use"},
-	{Event: "permissionRequest", Command: "permission-request"},
+	{Event: "permissionRequest", Command: "permission-pending"},
+	{Event: "notification", Command: "notification"},
 	{Event: "postToolUse", Command: "post-tool-use"},
+	{Event: "postToolUseFailure", Command: "post-tool-use-failure"},
 	{Event: "agentStop", Command: "stop"},
 }
 
@@ -555,4 +565,14 @@ func removeCopilotManagedHooks(entries []copilotHookEntry) []copilotHookEntry {
 		}
 	}
 	return kept
+}
+
+// ManagedHookCommands lists the `ao hooks copilot` sub-commands AO installs,
+// so callers can check every one of them.
+func ManagedHookCommands() []string {
+	commands := make([]string, 0, len(copilotManagedHooks))
+	for _, spec := range copilotManagedHooks {
+		commands = append(commands, spec.Command)
+	}
+	return commands
 }
