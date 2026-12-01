@@ -876,6 +876,10 @@ function Timeline({
 							scrollToOverflowEnabled={Platform.OS === "ios" && underHeader > 0}
 							scrollIndicatorInsets={{ bottom: bottomInset }}
 							keyboardShouldPersistTaps="handled"
+							// A drag that reaches the keyboard pulls it down with the finger;
+							// a scroll above it leaves it open. Android's is the chat screen's
+							// KeyboardGestureArea.
+							keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
 							// A tap gives Android's selectable text focus, and scrolling it into
 							// view nudged the conversation as the keyboard closed. The list's
 							// fields reveal themselves: the message editor (`revealEdit`) and a

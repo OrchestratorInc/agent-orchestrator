@@ -5,6 +5,7 @@ const screenSource = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta
 const composerSource = readFileSync(new URL("./ChatComposer.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const cloudScreenSource = readFileSync(new URL("../cloud/CloudSessionScreen.tsx", import.meta.url), "utf8");
+const timelineSource = readFileSync(new URL("./ChatTimeline.tsx", import.meta.url), "utf8");
 
 describe("active turn controls", () => {
 	it("remounts the composer when a same-ID session changes host", () => {
@@ -185,5 +186,22 @@ describe("the bar over the conversation", () => {
 		expect(screenSource).toContain('const CLEAR_HEADER = (SYSTEM_GLASS_HEADER && parseInt(String(Platform.Version), 10) >= 27) || Platform.OS === "android";');
 		expect(screenSource).toContain("if (!CLEAR_HEADER) return;");
 		expect(screenSource).not.toContain("headerBlurEffect");
+	});
+});
+
+describe("dragging the keyboard down", () => {
+	it("closes the keyboard only for a drag that reaches the composer", () => {
+		// iOS: the list's own interactive dismissal, which follows the finger only
+		// once it reaches the keyboard; "on-drag" would close it on any scroll.
+		expect(timelineSource).toContain('keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}');
+		// Android: the same rule, driven by keyboard-controller ("ios" interpolator),
+		// never opening the keyboard on a swipe up.
+		expect(screenSource).toContain("<KeyboardGestureArea");
+		expect(screenSource).toContain('interpolator="ios"');
+		expect(screenSource).toContain("showOnSwipeUp={false}");
+		// Both start at the composer's top edge, not the keys' (iOS needs the field's nativeID).
+		expect(screenSource).toContain("offset={dragOffset}");
+		expect(screenSource).toContain("textInputNativeID={CHAT_COMPOSER_INPUT_ID}");
+		expect(composerSource).toContain("nativeID={CHAT_COMPOSER_INPUT_ID}");
 	});
 });

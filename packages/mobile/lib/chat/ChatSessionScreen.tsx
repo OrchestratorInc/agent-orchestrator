@@ -3,6 +3,7 @@ import { Stack, useIsFocused, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
 import { canRestore } from "../sessionStatus";
@@ -37,6 +38,7 @@ import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
 import { useKeepUnchanged } from "../keepUnchanged";
 import { useStableFunctionProps } from "../useStableFunctionProps";
+import { CHAT_COMPOSER_INPUT_ID, keyboardDragOffset } from "../session/keyboardInset";
 import { KeyboardFollower } from "./KeyboardFollower";
 import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -212,6 +214,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		composerSettle.current = setTimeout(() => setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value)), COMPOSER_SETTLE_MS);
 	}, [composerDeficit, composerFieldGrowth]);
 	const keyboardVisible = chatKeyboard.keyboardVisible;
+	// A drag down the conversation that reaches the composer pulls the keyboard
+	// down with the finger; a scroll above it leaves the keyboard open.
+	const dragOffset = keyboardDragOffset(composerHeight, chatKeyboard.restingInset);
 	const turnOptionsRequestedFor = useRef<string | undefined>(undefined);
 	const terminated = "projectName" in session ? Boolean(session.isTerminal) : Boolean(session.isTerminated);
 	// A worker whose spawn failed before it had a workspace is refused on every restore.
@@ -1064,7 +1069,19 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	return (
 		<ScreenActiveContext.Provider value={chatViewing}>
 		<KeyboardMotionScope>
-		<View style={styles.screen}>
+		{/* Drags that reach the composer move the keyboard with the finger, and
+		    let go it closes or springs back, as in Messages and WhatsApp. iOS
+		    does this itself for the list (`keyboardDismissMode`); this view
+		    moves its start up to the composer's top edge. On Android 11+ it
+		    drives the keyboard itself ("ios": only once the finger reaches it).
+		    Older Android leaves the keyboard alone, as before. */}
+		<KeyboardGestureArea
+			style={styles.screen}
+			interpolator="ios"
+			showOnSwipeUp={false}
+			offset={dragOffset}
+			textInputNativeID={CHAT_COMPOSER_INPUT_ID}
+		>
 		{/* Not padded for the keyboard: the timeline moves its content with the
 		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`). */}
 		<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>
@@ -1211,7 +1228,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				/>
 			</View>
 		</KeyboardFollower>
-		</View>
+		</KeyboardGestureArea>
 		</KeyboardMotionScope>
 		</ScreenActiveContext.Provider>
 	);
